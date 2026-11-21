@@ -18,6 +18,18 @@ Select a new-game profile with `--map-profile` or the `map_profile` field on `Ga
 
 All profiles share latitude-based terrain, resources, balanced starts, cliffs, wonders and NPC placement. Pangaea and Island Plates require all-land first rings so start balancing preserves their water channels. If a map and seed cannot fit the requested starts four hexes apart, setup returns an error. The profile controls landmass generation independently of the `--map-size` rules category and the board's width and height. Snapshots store the generated board and RNG states for resuming play.
 
+## World Age, Temperature and Rainfall
+
+All three new-game settings default to Standard and work with each map profile. The public Advanced Setup descriptions supply the labels and general effects. The generation probabilities below are simulator approximations. [Civilization Wiki, Advanced Setup](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6)#Advanced_Setup)
+
+| Setting | Values and effects |
+|---|---|
+| `--world-age` / `world_age` | New uses 34% hill and 10% mountain chances. Standard uses 23% and 6%. Old uses 14% and 3%. Mountain placement takes precedence over hills. |
+| `--temperature` / `temperature` | Cold expands the polar terrain bands and uses an 8% Desert chance outside those bands. Standard uses 18%. Hot shrinks the polar bands and uses 30%. The Tundra and Snow boundaries on the 0–100 latitude scale are 56 and 77 for Cold, 68 and 88 for Standard, and 80 and 95 for Hot. |
+| `--rainfall` / `rainfall` | Arid uses a 9% Woods or Rainforest chance on eligible tiles, Standard uses 22%, and Wet uses 40%. Wet also gives flat Grassland a separate 10% Marsh chance. |
+
+For any setting, `random` makes a uniform choice among its three named profiles. The choice depends on the seed and map profile. The options apply after the land mask is generated and before resources and start balancing. Standard preserves the existing seed-to-map output. Downstream placement can respond to changed terrain or features.
+
 ## Natural wonders
 
 All tile yields use hundredths internally. Adjacent grants stack for each adjacent tile of the instance. Torres del Paine doubles the underlying terrain/hill contribution once, excluding feature/resource/improvement contributions. The atomic-era Eye of the Sahara upgrade is checked against the world era.

@@ -1,0 +1,287 @@
+use super::GameConfig;
+use crate::{
+    hex::Board,
+    model::{Feature, Terrain},
+    rng::Rng,
+};
+use serde::{Deserialize, Serialize};
+use std::str::FromStr;
+
+/// Controls how common hills and mountains are during map generation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorldAge {
+    New,
+    #[default]
+    Standard,
+    Old,
+    Random,
+}
+
+impl WorldAge {
+    pub(super) fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+
+    fn chances(self, choice: usize) -> (u32, u32) {
+        const OLD: (u32, u32) = (14, 3);
+        const STANDARD: (u32, u32) = (23, STANDARD_MOUNTAIN_CHANCE);
+        const NEW: (u32, u32) = (34, 10);
+        match self {
+            Self::New => NEW,
+            Self::Standard => STANDARD,
+            Self::Old => OLD,
+            Self::Random => [OLD, STANDARD, NEW][choice],
+        }
+    }
+}
+
+impl FromStr for WorldAge {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "new" => Ok(Self::New),
+            "standard" => Ok(Self::Standard),
+            "old" => Ok(Self::Old),
+            "random" => Ok(Self::Random),
+            _ => Err("world age must be new, standard, old, or random"),
+        }
+    }
+}
+
+/// Controls how common woods, rainforest and marsh are during map generation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Rainfall {
+    Arid,
+    #[default]
+    Standard,
+    Wet,
+    Random,
+}
+
+impl Rainfall {
+    pub(super) fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+
+    fn chances(self, choice: usize) -> (u32, u32) {
+        const ARID: (u32, u32) = (9, 0);
+        const STANDARD: (u32, u32) = (22, 0);
+        const WET: (u32, u32) = (40, 10);
+        match self {
+            Self::Arid => ARID,
+            Self::Standard => STANDARD,
+            Self::Wet => WET,
+            Self::Random => [ARID, STANDARD, WET][choice],
+        }
+    }
+}
+
+impl FromStr for Rainfall {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "arid" => Ok(Self::Arid),
+            "standard" => Ok(Self::Standard),
+            "wet" => Ok(Self::Wet),
+            "random" => Ok(Self::Random),
+            _ => Err("rainfall must be arid, standard, wet, or random"),
+        }
+    }
+}
+
+/// Controls the distribution of Snow, Tundra and Desert during map generation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Temperature {
+    Cold,
+    #[default]
+    Standard,
+    Hot,
+    Random,
+}
+
+impl Temperature {
+    pub(super) fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+
+    fn bands(self, choice: usize) -> (u64, u64, u32) {
+        const COLD: (u64, u64, u32) = (77, 56, 8);
+        const STANDARD: (u64, u64, u32) = (STANDARD_SNOW_LINE, 68, 18);
+        const HOT: (u64, u64, u32) = (95, 80, 30);
+        match self {
+            Self::Cold => COLD,
+            Self::Standard => STANDARD,
+            Self::Hot => HOT,
+            Self::Random => [COLD, STANDARD, HOT][choice],
+        }
+    }
+}
+
+impl FromStr for Temperature {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "cold" => Ok(Self::Cold),
+            "standard" => Ok(Self::Standard),
+            "hot" => Ok(Self::Hot),
+            "random" => Ok(Self::Random),
+            _ => Err("temperature must be cold, standard, hot, or random"),
+        }
+    }
+}
+
+const STANDARD_SNOW_LINE: u64 = 88;
+const STANDARD_MOUNTAIN_CHANCE: u32 = 6;
+
+pub(super) fn generate_terrain(
+    board: &mut Board,
+    mask: &[bool],
+    config: &GameConfig,
+    map: &mut Rng,
+) {
+    // Keep the original map roll schedule tied to Standard Snow and Mountain
+    // eligibility. A derived map RNG supplies the option picks and rolls for plots
+    // where the original generator skipped elevation or vegetation.
+    let mut extra = Rng::new(!map.state);
+    let (hill_chance, mountain_chance) = config.world_age.chances(extra.below(3).unwrap() as usize);
+    let (snow_line, tundra_line, desert_chance) =
+        config.temperature.bands(extra.below(3).unwrap() as usize);
+    let (forest_chance, marsh_chance) = config.rainfall.chances(extra.below(3).unwrap() as usize);
+    let width = board.width as usize;
+    let height = i64::from(board.height);
+    for (i, (plot, &is_land)) in board.plots.iter_mut().zip(mask).enumerate() {
+        let terrain_roll = map.below(100).unwrap();
+        if !is_land {
+            plot.terrain = Terrain::Ocean;
+            continue;
+        }
+        let row = (i / width) as i64;
+        let latitude = (2 * row - (height - 1)).unsigned_abs() * 100 / height as u64;
+        let elevation_rng = if latitude <= STANDARD_SNOW_LINE {
+            &mut *map
+        } else {
+            &mut extra
+        };
+        let hill_roll = elevation_rng.below(100).unwrap();
+        let mountain_roll = elevation_rng.below(100).unwrap();
+        let feature_rng =
+            if latitude <= STANDARD_SNOW_LINE && mountain_roll >= STANDARD_MOUNTAIN_CHANCE {
+                &mut *map
+            } else {
+                &mut extra
+            };
+        let feature_roll = feature_rng.below(100).unwrap();
+
+        plot.terrain = if latitude > snow_line {
+            Terrain::Snow
+        } else if mountain_roll < mountain_chance {
+            Terrain::Mountain
+        } else if latitude > tundra_line {
+            Terrain::Tundra
+        } else if terrain_roll < desert_chance {
+            Terrain::Desert
+        } else if terrain_roll < 58 {
+            Terrain::Plains
+        } else {
+            Terrain::Grassland
+        };
+        if matches!(plot.terrain, Terrain::Snow | Terrain::Mountain) {
+            continue;
+        }
+        plot.hills = hill_roll < hill_chance;
+        plot.feature = if feature_roll < forest_chance {
+            match plot.terrain {
+                Terrain::Grassland | Terrain::Plains if latitude < 35 => Some(Feature::Rainforest),
+                Terrain::Grassland | Terrain::Plains | Terrain::Tundra => Some(Feature::Woods),
+                _ => None,
+            }
+        } else if feature_roll < forest_chance + marsh_chance
+            && !plot.hills
+            && plot.terrain == Terrain::Grassland
+        {
+            Some(Feature::Marsh)
+        } else {
+            None
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Plot;
+
+    #[test]
+    fn options_change_their_own_terrain_rolls() {
+        let generate = |world_age, temperature, rainfall| {
+            let config = GameConfig {
+                world_age,
+                temperature,
+                rainfall,
+                ..GameConfig::default()
+            };
+            let mut board = Board::new(40, 40, true, Plot::default());
+            let mut map = Rng::new(1);
+            generate_terrain(&mut board, &[true; 1600], &config, &mut map);
+            (board.plots, map)
+        };
+        let (standard, standard_rng) = generate(
+            WorldAge::Standard,
+            Temperature::Standard,
+            Rainfall::Standard,
+        );
+        let (new, new_rng) = generate(WorldAge::New, Temperature::Standard, Rainfall::Standard);
+        let (old, old_rng) = generate(WorldAge::Old, Temperature::Standard, Rainfall::Standard);
+        let (cold, cold_rng) = generate(WorldAge::Standard, Temperature::Cold, Rainfall::Standard);
+        let (hot, hot_rng) = generate(WorldAge::Standard, Temperature::Hot, Rainfall::Standard);
+        let (arid, arid_rng) = generate(WorldAge::Standard, Temperature::Standard, Rainfall::Arid);
+        let (wet, wet_rng) = generate(WorldAge::Standard, Temperature::Standard, Rainfall::Wet);
+        for rng in [new_rng, old_rng, cold_rng, hot_rng, arid_rng, wet_rng] {
+            assert_eq!(rng, standard_rng);
+        }
+
+        let count = |plots: &[Plot], predicate: fn(&Plot) -> bool| {
+            plots.iter().filter(|p| predicate(p)).count()
+        };
+        for predicate in [(|p: &Plot| p.hills) as fn(&Plot) -> bool, |p| {
+            p.terrain == Terrain::Mountain
+        }] {
+            assert!(count(&old, predicate) < count(&standard, predicate));
+            assert!(count(&standard, predicate) < count(&new, predicate));
+        }
+        for predicate in [
+            (|p: &Plot| p.terrain == Terrain::Snow) as fn(&Plot) -> bool,
+            |p| matches!(p.terrain, Terrain::Snow | Terrain::Tundra),
+        ] {
+            assert!(count(&hot, predicate) < count(&standard, predicate));
+            assert!(count(&standard, predicate) < count(&cold, predicate));
+        }
+        let desert = |p: &Plot| p.terrain == Terrain::Desert;
+        assert!(count(&cold, desert) < count(&standard, desert));
+        assert!(count(&standard, desert) < count(&hot, desert));
+
+        for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
+            let count =
+                |plots: &[Plot]| plots.iter().filter(|p| p.feature == Some(feature)).count();
+            assert!(count(&arid) <= count(&standard));
+            assert!(count(&standard) < count(&wet));
+        }
+        for ((standard, arid), wet) in standard.iter().zip(&arid).zip(&wet) {
+            assert_eq!(
+                (standard.terrain, standard.hills),
+                (arid.terrain, arid.hills)
+            );
+            assert_eq!((standard.terrain, standard.hills), (wet.terrain, wet.hills));
+            if wet.feature == Some(Feature::Marsh) {
+                assert_eq!(wet.terrain, Terrain::Grassland);
+                assert!(!wet.hills);
+            }
+        }
+    }
+}

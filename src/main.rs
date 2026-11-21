@@ -14,6 +14,8 @@ Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
               [--game-speed online|quick|standard|epic|marathon]\n\
               [--disaster-intensity 0|1|2|3|4]\n\
               [--map-profile continents|pangaea|island-plates]\n\
+              [--world-age new|standard|old|random] [--temperature cold|standard|hot|random]\n\
+              [--rainfall arid|standard|wet|random]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
               [--victories all|none|TYPES]\n\
@@ -79,6 +81,9 @@ fn parse() -> Result<Option<Args>, String> {
         list_leaders: false,
     };
     let mut map_profile = None;
+    let mut world_age = None;
+    let mut temperature = None;
+    let mut rainfall = None;
     let mut victory_conditions = None;
     let mut game_speed = None;
     let mut disaster_intensity = None;
@@ -101,6 +106,15 @@ fn parse() -> Result<Option<Args>, String> {
             }
             "--map-profile" => {
                 map_profile = Some(args.next().ok_or("missing map profile")?.parse()?);
+            }
+            "--world-age" => {
+                world_age = Some(args.next().ok_or("missing world age")?.parse()?);
+            }
+            "--temperature" => {
+                temperature = Some(args.next().ok_or("missing temperature")?.parse()?);
+            }
+            "--rainfall" => {
+                rainfall = Some(args.next().ok_or("missing rainfall")?.parse()?);
             }
             "--victories" => {
                 let value = args.next().ok_or("missing value for --victories")?;
@@ -217,6 +231,24 @@ fn parse() -> Result<Option<Args>, String> {
             return Err("--map-profile only applies to new games".into());
         }
         out.config.map_profile = profile;
+    }
+    if let Some(age) = world_age {
+        if out.load.is_some() {
+            return Err("--world-age only applies to new games".into());
+        }
+        out.config.world_age = age;
+    }
+    if let Some(setting) = temperature {
+        if out.load.is_some() {
+            return Err("--temperature only applies to new games".into());
+        }
+        out.config.temperature = setting;
+    }
+    if let Some(setting) = rainfall {
+        if out.load.is_some() {
+            return Err("--rainfall only applies to new games".into());
+        }
+        out.config.rainfall = setting;
     }
     if let Some(conditions) = victory_conditions {
         if out.load.is_some() {

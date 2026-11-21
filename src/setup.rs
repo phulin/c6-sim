@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
 
 mod game_speed;
+mod map_options;
 mod map_profiles;
 pub use crate::environment::DisasterIntensity;
 pub use game_speed::GameSpeed;
+pub use map_options::{Rainfall, Temperature, WorldAge};
 pub use map_profiles::MapProfile;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +17,12 @@ pub struct GameConfig {
     pub map_size: crate::model::MapSize,
     #[serde(default)]
     pub map_profile: MapProfile,
+    #[serde(default, skip_serializing_if = "WorldAge::is_standard")]
+    pub world_age: WorldAge,
+    #[serde(default, skip_serializing_if = "Temperature::is_standard")]
+    pub temperature: Temperature,
+    #[serde(default, skip_serializing_if = "Rainfall::is_standard")]
+    pub rainfall: Rainfall,
     #[serde(default, skip_serializing_if = "GameSpeed::is_standard")]
     pub game_speed: GameSpeed,
     #[serde(default, skip_serializing_if = "DisasterIntensity::is_moderate")]
@@ -44,6 +52,9 @@ impl Default for GameConfig {
         Self {
             map_size: crate::model::MapSize::Standard,
             map_profile: MapProfile::default(),
+            world_age: WorldAge::default(),
+            temperature: Temperature::default(),
+            rainfall: Rainfall::default(),
             game_speed: GameSpeed::default(),
             disaster_intensity: DisasterIntensity::default(),
             max_religions: None,
@@ -261,44 +272,7 @@ pub fn new_game_with_roster(
         MapProfile::Pangaea => map_profiles::pangaea(&board, &mut rng.map),
         MapProfile::IslandPlates => map_profiles::island_plates(&board, &mut rng.map),
     };
-    for id in board.ids().collect::<Vec<_>>() {
-        let row = id.0 / config.width;
-        let latitude = (2 * i64::from(row) - i64::from(config.height - 1)).unsigned_abs() * 100
-            / u64::from(config.height);
-        let roll = rng.map.below(100).unwrap();
-        let terrain = if !mask[id.0 as usize] {
-            Terrain::Ocean
-        } else if latitude > 88 {
-            Terrain::Snow
-        } else if latitude > 68 {
-            Terrain::Tundra
-        } else if roll < 18 {
-            Terrain::Desert
-        } else if roll < 58 {
-            Terrain::Plains
-        } else {
-            Terrain::Grassland
-        };
-        let plot = board.get_mut(id).unwrap();
-        plot.terrain = terrain;
-        if !matches!(terrain, Terrain::Ocean | Terrain::Snow) {
-            plot.hills = rng.map.below(100).unwrap() < 23;
-            if rng.map.below(100).unwrap() < 6 {
-                plot.terrain = Terrain::Mountain;
-                plot.hills = false;
-            } else if rng.map.below(100).unwrap() < 22 {
-                plot.feature = match terrain {
-                    Terrain::Grassland | Terrain::Plains => Some(if latitude < 35 {
-                        Feature::Rainforest
-                    } else {
-                        Feature::Woods
-                    }),
-                    Terrain::Tundra => Some(Feature::Woods),
-                    _ => None,
-                };
-            }
-        }
-    }
+    map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
     for id in board.ids().collect::<Vec<_>>() {
         if board.get(id).unwrap().terrain == Terrain::Ocean
             && board.neighbors(id).iter().any(|n| {

@@ -1,10 +1,10 @@
 use c6_sim::{
     engine::Simulator,
     hex::Board,
-    model::{Game, PlayerKind, Terrain},
+    model::{Feature, Game, OriginalVegetation, PlayerKind, Terrain, VegetationKind},
     query::{is_water, tile_yields},
     rules::Ruleset,
-    setup::{GameConfig, MapProfile, new_game},
+    setup::{GameConfig, MapProfile, Rainfall, Temperature, WorldAge, new_game},
 };
 use std::{collections::VecDeque, process::Command, sync::Arc};
 
@@ -209,6 +209,140 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
     );
     serialized["map_profile"] = "unavailable".into();
     assert!(serde_json::from_value::<GameConfig>(serialized).is_err());
+}
+
+#[test]
+fn terrain_options_compose_across_profiles_and_round_trip() {
+    let rules = Arc::new(Ruleset::stock());
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+    ] {
+        let defaults = GameConfig {
+            map_profile,
+            ..GameConfig::default()
+        };
+        let baseline = new_game(&rules, defaults.clone()).unwrap();
+        let config = GameConfig {
+            world_age: WorldAge::New,
+            temperature: Temperature::Hot,
+            rainfall: Rainfall::Wet,
+            ..defaults.clone()
+        };
+        let game = new_game(&rules, config).unwrap();
+        assert_balanced_starts(&rules, &game, 7);
+        assert_eq!(game.rng.gameplay, baseline.rng.gameplay);
+        assert_eq!(game.rng.policy, baseline.rng.policy);
+        assert!(
+            game.board
+                .plots
+                .iter()
+                .any(|p| p.feature == Some(Feature::Marsh)
+                    && p.original_vegetation == OriginalVegetation::Intact(VegetationKind::Marsh))
+        );
+        let snapshot = Simulator::new(rules.clone(), game)
+            .unwrap()
+            .snapshot_json()
+            .unwrap();
+        assert_eq!(
+            Simulator::from_snapshot_json(rules.clone(), &snapshot)
+                .unwrap()
+                .snapshot_json()
+                .unwrap(),
+            snapshot
+        );
+
+        let random_options = GameConfig {
+            world_age: WorldAge::Random,
+            temperature: Temperature::Random,
+            rainfall: Rainfall::Random,
+            ..defaults
+        };
+        let first = new_game(&rules, random_options.clone()).unwrap();
+        let second = new_game(&rules, random_options).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&first).unwrap(),
+            serde_json::to_vec(&second).unwrap()
+        );
+        assert_eq!(first.rng.gameplay, baseline.rng.gameplay);
+        assert_eq!(first.rng.policy, baseline.rng.policy);
+    }
+}
+
+#[test]
+fn terrain_options_deserialize_defaults_and_reject_invalid_values() {
+    let defaults = GameConfig::default();
+    let serialized = serde_json::to_value(&defaults).unwrap();
+    let legacy = serde_json::from_value::<GameConfig>(serialized.clone()).unwrap();
+    assert_eq!(legacy, defaults);
+    let config = GameConfig {
+        world_age: WorldAge::New,
+        temperature: Temperature::Random,
+        rainfall: Rainfall::Wet,
+        ..defaults
+    };
+    let selected = serde_json::to_value(&config).unwrap();
+    for (key, expected) in [
+        ("world_age", "new"),
+        ("temperature", "random"),
+        ("rainfall", "wet"),
+    ] {
+        assert!(serialized.get(key).is_none());
+        assert_eq!(selected[key], expected);
+        let mut invalid = selected.clone();
+        invalid[key] = "unavailable".into();
+        assert!(serde_json::from_value::<GameConfig>(invalid).is_err());
+    }
+    assert_eq!(
+        serde_json::from_value::<GameConfig>(selected).unwrap(),
+        config
+    );
+}
+
+#[test]
+fn cli_terrain_options_apply_only_to_new_games() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_c6-sim"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let result = run(&[
+        "--map-profile",
+        "pangaea",
+        "--world-age",
+        "new",
+        "--temperature",
+        "hot",
+        "--rainfall",
+        "wet",
+        "--turns",
+        "1",
+        "--json",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(serde_json::from_slice::<serde_json::Value>(&result.stdout).is_ok());
+
+    for (flag, name) in [
+        ("--world-age", "world age"),
+        ("--temperature", "temperature"),
+        ("--rainfall", "rainfall"),
+    ] {
+        let unknown = run(&[flag, "unavailable"]);
+        assert!(!unknown.status.success());
+        assert!(String::from_utf8_lossy(&unknown.stderr).contains(&format!("{name} must be")));
+        let load = run(&["--load", "unused.json", flag, "standard"]);
+        assert!(!load.status.success());
+        assert!(
+            String::from_utf8_lossy(&load.stderr)
+                .contains(&format!("{flag} only applies to new games"))
+        );
+    }
 }
 
 #[test]
