@@ -111,7 +111,10 @@ impl RandomPolicy {
         for _ in 0..32 {
             let Some(command) = ActionSpace::sample_families(
                 &mut self.rng,
-                space.families.iter(),
+                space
+                    .families
+                    .iter()
+                    .filter(|family| !matches!(family.choices, ActionFamily::MoveTo(_))),
                 &space.obligations,
                 sample,
             ) else {
@@ -494,7 +497,7 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             .is_none_or(|unit| unit.needs_orders())
     };
     match command {
-        Command::DisbandUnit { .. } => false,
+        Command::DisbandUnit { .. } | Command::MoveTo { .. } => false,
         Command::MoveUnit { unit, .. }
         | Command::SkipUnit { unit }
         | Command::FortifyUnit { unit }

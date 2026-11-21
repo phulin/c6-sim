@@ -1,10 +1,55 @@
 //! Ordinary persistent attention orders for the approximate simulator.
 use crate::{
     engine::Command,
-    ids::UnitId,
-    model::{Game, StandingOrder},
-    rules::Ruleset,
+    ids::{PlotId, UnitId},
+    model::{Game, StandingOrder, Unit},
+    rules::{Domain, Ruleset},
 };
+
+mod routes;
+pub use routes::plan_move_to;
+
+pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
+    unit.kind != "spy"
+        && rules
+            .units
+            .get(&unit.kind)
+            .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
+}
+
+pub(crate) fn validate_move_to(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    destination: PlotId,
+) -> Result<(), String> {
+    let unit = game.units.get(id).ok_or("missing unit")?;
+    if !has_route_domain(rules, unit) {
+        return Err("unit requires a domain-specific movement order".into());
+    }
+    if destination == unit.plot {
+        return Err("unit is already at the Move To destination".into());
+    }
+    if game.board.get(destination).is_none()
+        || !game
+            .players
+            .get(unit.owner)
+            .is_some_and(|player| player.known_plots.contains_key(&destination))
+    {
+        return Err("Move To destination must be a known plot".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn set_move_to(game: &mut Game, id: UnitId, destination: PlotId) {
+    if let Some(peer) = crate::tactics::escort(game, id)
+        && let Some(unit) = game.units.get_mut(peer)
+        && matches!(unit.standing_order, StandingOrder::MoveTo { .. })
+    {
+        unit.resume_attention();
+    }
+    game.units.get_mut(id).unwrap().standing_order = StandingOrder::MoveTo { destination };
+}
 
 pub(crate) fn validate(
     rules: &Ruleset,

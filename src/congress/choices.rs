@@ -70,14 +70,23 @@ pub struct PublicView {
     /// Complete finite choices only; scalar contribution/vote domains live above.
     pub commands: Vec<super::Command>,
 }
+pub(crate) fn observe_movement(
+    game: &crate::model::Game,
+    actor: crate::ids::PlayerId,
+) -> PublicView {
+    PublicView {
+        actor,
+        emergencies: super::emergency_views(game),
+        ..Default::default()
+    }
+}
+
 pub fn observe(
     rules: &crate::rules::Ruleset,
     game: &crate::model::Game,
     actor: crate::ids::PlayerId,
 ) -> PublicView {
     let mut view = PublicView {
-        actor,
-        emergencies: super::emergency_views(game),
         active: game
             .systems
             .congress
@@ -102,7 +111,7 @@ pub fn observe(
             .cloned()
             .unwrap_or_default(),
         ballots: super::ballot_options(rules, game, actor),
-        ..Default::default()
+        ..observe_movement(game, actor)
     };
     let favor = game
         .players

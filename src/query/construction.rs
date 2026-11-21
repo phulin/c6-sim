@@ -352,22 +352,28 @@ fn check_feature_clearing(
     )
 }
 
+pub(crate) fn observe_wonder_sites(
+    game: &Game,
+    actor: PlayerId,
+) -> BTreeMap<PlotId, crate::model::WonderSite> {
+    game.world
+        .wonder_sites
+        .iter()
+        .filter(|(plot, site)| {
+            game.cities.get(site.city).is_some_and(|c| c.owner == actor)
+                || game
+                    .players
+                    .get(actor)
+                    .is_some_and(|p| p.visible.contains(plot))
+        })
+        .map(|(plot, site)| (*plot, site.clone()))
+        .collect()
+}
+
 fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
     ConstructionFacts {
         start_era: game.world.start_era,
-        wonder_sites: game
-            .world
-            .wonder_sites
-            .iter()
-            .filter(|(plot, site)| {
-                game.cities.get(site.city).is_some_and(|c| c.owner == actor)
-                    || game
-                        .players
-                        .get(actor)
-                        .is_some_and(|p| p.visible.contains(plot))
-            })
-            .map(|(plot, site)| (*plot, site.clone()))
-            .collect(),
+        wonder_sites: observe_wonder_sites(game, actor),
         own_wonders_in_progress: game
             .world
             .wonder_sites

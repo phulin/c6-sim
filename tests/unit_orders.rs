@@ -10,13 +10,16 @@ use c6_sim::{
 use std::sync::Arc;
 const OWNER: PlayerId = PlayerId(0);
 fn fixture() -> Simulator {
+    fixture_with_majors(2)
+}
+fn fixture_with_majors(major_players: u32) -> Simulator {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
         GameConfig {
             width: 24,
             height: 16,
-            major_players: 2,
+            major_players,
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
@@ -25,7 +28,7 @@ fn fixture() -> Simulator {
     )
     .unwrap();
     let mut sim = Simulator { rules, game };
-    for owner in [OWNER, PlayerId(1)] {
+    for owner in (0..major_players).map(PlayerId) {
         sim.game.active_player = owner;
         let settler = sim
             .game
@@ -1049,4 +1052,392 @@ fn last_loaded_carrier_removes_cargo_before_terminal_elimination() {
     assert_ne!(sim.game.active_player, OWNER);
     assert_ne!(report.next_player, Some(OWNER));
     Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+}
+
+fn move_to_fixture() -> (Simulator, [PlotId; 7]) {
+    move_to_fixture_with_majors(2)
+}
+
+fn move_to_fixture_with_majors(majors: u32) -> (Simulator, [PlotId; 7]) {
+    let mut sim = fixture_with_majors(majors);
+    sim.game.board.cliff_edges.clear();
+    sim.game.board.river_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
+    for plot in &mut sim.game.board.plots {
+        plot.terrain = Terrain::Grassland;
+        plot.feature = None;
+        plot.hills = false;
+        plot.road = c6_sim::RouteTier::None;
+        plot.river = false;
+        plot.original_vegetation = Default::default();
+    }
+    let width = sim.game.board.width;
+    let line = (0..sim.game.board.height)
+        .map(|row| std::array::from_fn(|i| PlotId(row * width + 4 + i as u32)))
+        .find(|line| {
+            line.iter().all(|&p| {
+                sim.game
+                    .board
+                    .get(p)
+                    .is_some_and(|tile| tile.owner.is_none() && tile.city.is_none())
+            })
+        })
+        .unwrap();
+    for plot in line {
+        let tile = sim.game.board.get(plot).unwrap().clone();
+        sim.game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .known_plots
+            .insert(plot, tile);
+    }
+    (sim, line)
+}
+
+#[test]
+fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay() {
+    let (mut sim, line) = move_to_fixture();
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let destination = line[6];
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&Command::MoveTo {
+        unit,
+        destination: line[2],
+    }));
+    assert_eq!(
+        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), unit, destination),
+        Some(line[1..].to_vec())
+    );
+    let rng = sim.game.rng.clone();
+    let report = sim
+        .execute(OWNER, Command::MoveTo { unit, destination })
+        .unwrap();
+    assert_eq!(sim.game.rng, rng);
+    assert_eq!(
+        report
+            .events
+            .iter()
+            .filter(|e| e.contains("moved to"))
+            .count(),
+        2
+    );
+    let route = StandingOrder::MoveTo { destination };
+    let warrior = sim.game.units.get(unit).unwrap();
+    assert_eq!(warrior.plot, line[2]);
+    assert_eq!(warrior.standing_order, route);
+    assert!(!warrior.needs_orders());
+    let rival = c6_sim::visibility::UnitView::from_unit(warrior, PlayerId(1));
+    assert!(rival.owned.is_none());
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for next in [line[4], destination] {
+        activate(&mut sim);
+        activate(&mut replay);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+        assert_eq!(sim.game.units.get(unit).unwrap().plot, next);
+    }
+    assert!(sim.game.units.get(unit).unwrap().needs_orders());
+}
+
+#[test]
+fn move_to_can_queue_at_zero_movement_and_wake_or_move_can_override_it() {
+    let (mut sim, line) = move_to_fixture();
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let command = Command::MoveTo {
+        unit,
+        destination: line[2],
+    };
+    sim.execute(OWNER, Command::SkipUnit { unit }).unwrap();
+    assert!(sim.decision().action_space.contains(&command));
+    sim.execute(OWNER, command.clone()).unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+    sim.execute(OWNER, Command::WakeUnit { unit }).unwrap();
+    activate(&mut sim);
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ONE;
+    sim.execute(OWNER, command).unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[1]);
+    assert!(!sim.game.units.get(unit).unwrap().needs_orders());
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ONE;
+    sim.execute(OWNER, Command::MoveUnit { unit, to: line[0] })
+        .unwrap();
+    assert!(sim.game.units.get(unit).unwrap().needs_orders());
+    activate(&mut sim);
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+    let before = sim.snapshot_json().unwrap();
+    for destination in [line[0], PlotId(u32::MAX)] {
+        assert!(
+            sim.execute(OWNER, Command::MoveTo { unit, destination })
+                .is_err()
+        );
+    }
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
+fn move_to_uses_weighted_terrain_and_stops_when_a_remembered_route_is_disconnected() {
+    let (mut sim, line) = move_to_fixture();
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let tile = sim.game.board.get_mut(line[1]).unwrap();
+    tile.hills = true;
+    tile.feature = Some(c6_sim::model::Feature::Woods);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let frame = sim.decision_frame().unwrap();
+    let route =
+        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), unit, line[2]).unwrap();
+    assert_eq!(route.len(), 3);
+    assert!(!route.contains(&line[1]));
+
+    let destination = line[6];
+    for neighbor in sim.game.board.neighbors(destination) {
+        let tile = sim.game.board.get_mut(neighbor).unwrap();
+        tile.terrain = Terrain::Mountain;
+        tile.hills = false;
+        tile.feature = None;
+        let tile = tile.clone();
+        sim.game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .known_plots
+            .insert(neighbor, tile);
+    }
+    let report = sim
+        .execute(OWNER, Command::MoveTo { unit, destination })
+        .unwrap();
+    let warrior = sim.game.units.get(unit).unwrap();
+    assert_eq!(warrior.plot, line[0]);
+    assert_eq!(warrior.movement, c6_sim::MovementPoints::from_whole(2));
+    assert!(warrior.needs_orders());
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("needs new orders"))
+    );
+}
+
+#[test]
+fn move_to_commits_the_same_hidden_stop_and_escort_budgets_as_an_ordinary_step() {
+    let (mut clear, line) = move_to_fixture();
+    let unit = add(&mut clear, OWNER, "warrior", line[0]);
+    let civilian = add(&mut clear, OWNER, "builder", line[0]);
+    clear
+        .execute(
+            OWNER,
+            Command::System(c6_sim::systems::SystemCommand::Tactics(
+                c6_sim::tactics::Command::LinkEscort {
+                    military: unit,
+                    civilian,
+                },
+            )),
+        )
+        .unwrap();
+    let destination = line[1];
+    clear.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    clear
+        .game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .visible
+        .remove(&destination);
+    let mut blocked = Simulator {
+        rules: clear.rules.clone(),
+        game: clear.game.clone(),
+    };
+    add(&mut blocked, PlayerId(1), "warrior", destination);
+    let clear_frame = clear.decision_frame().unwrap();
+    let blocked_frame = blocked.decision_frame().unwrap();
+    assert_eq!(
+        serde_json::to_value(clear_frame.observation()).unwrap(),
+        serde_json::to_value(blocked_frame.observation()).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(clear_frame.action_space()).unwrap(),
+        serde_json::to_value(blocked_frame.action_space()).unwrap()
+    );
+    let command = Command::MoveTo { unit, destination };
+    let rng = blocked.game.rng.clone();
+    clear.execute(OWNER, command.clone()).unwrap();
+    blocked.execute(OWNER, command).unwrap();
+    for id in [unit, civilian] {
+        assert_eq!(clear.game.units.get(id).unwrap().plot, destination);
+        let member = blocked.game.units.get(id).unwrap();
+        assert_eq!(member.plot, line[0]);
+        assert!(member.movement.is_empty());
+        assert!(member.needs_orders());
+        assert_eq!(member.activity, UnitActivity::Active);
+    }
+    assert_eq!(blocked.game.rng, rng);
+}
+
+#[test]
+fn move_to_pauses_for_a_civilian_disposition_and_continues_after_the_policy_decides() {
+    use c6_sim::{engine::Obligation, systems::SystemCommand, tactics};
+
+    let (mut sim, line) = move_to_fixture_with_majors(3);
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let civilian = add(&mut sim, PlayerId(1), "builder", line[1]);
+    sim.game
+        .systems
+        .tactics
+        .civilian_origins
+        .insert(civilian, PlayerId(2));
+    sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let destination = line[3];
+    sim.execute(OWNER, Command::MoveTo { unit, destination })
+        .unwrap();
+    let warrior = sim.game.units.get(unit).unwrap();
+    assert_eq!(warrior.plot, line[1]);
+    assert_eq!(warrior.movement, c6_sim::MovementPoints::ONE);
+    assert_eq!(
+        warrior.standing_order,
+        StandingOrder::MoveTo { destination }
+    );
+    assert!(
+        sim.decision()
+            .mandatory
+            .contains(&Obligation::Civilian(civilian))
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+
+    let decision = Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian {
+        unit: civilian,
+        liberate: false,
+    }));
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for sim in [&mut sim, &mut replay] {
+        sim.execute(OWNER, decision.clone()).unwrap();
+        let warrior = sim.game.units.get(unit).unwrap();
+        assert_eq!(warrior.plot, line[2]);
+        assert_eq!(
+            warrior.standing_order,
+            StandingOrder::MoveTo { destination }
+        );
+        assert_eq!(sim.game.units.get(civilian).unwrap().owner, OWNER);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn move_to_follows_naval_routes_and_preserves_embarkation_transitions() {
+    let (mut naval, line) = move_to_fixture();
+    for plot in line[..5].iter().copied() {
+        let tile = naval.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Coast;
+        naval
+            .game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .known_plots
+            .insert(plot, tile.clone());
+    }
+    let galley = add(&mut naval, OWNER, "galley", line[0]);
+    c6_sim::visibility::refresh_visibility(&naval.rules, &mut naval.game);
+    let destination = line[4];
+    naval
+        .execute(
+            OWNER,
+            Command::MoveTo {
+                unit: galley,
+                destination,
+            },
+        )
+        .unwrap();
+    assert_eq!(naval.game.units.get(galley).unwrap().plot, line[3]);
+    activate(&mut naval);
+    let ship = naval.game.units.get(galley).unwrap();
+    assert_eq!(ship.plot, destination);
+    assert!(!ship.embarked);
+    assert!(ship.needs_orders());
+
+    let (mut land, line) = move_to_fixture();
+    let warrior = add(&mut land, OWNER, "warrior", line[0]);
+    for coast in [line[1], line[2]] {
+        land.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    }
+    land.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    c6_sim::visibility::refresh_visibility(&land.rules, &mut land.game);
+    land.execute(
+        OWNER,
+        Command::MoveTo {
+            unit: warrior,
+            destination: line[2],
+        },
+    )
+    .unwrap();
+    let unit = land.game.units.get(warrior).unwrap();
+    assert_eq!(unit.plot, line[1]);
+    assert!(unit.embarked);
+    assert!(unit.movement.is_empty());
+    activate(&mut land);
+    let unit = land.game.units.get(warrior).unwrap();
+    assert_eq!(unit.plot, line[2]);
+    assert!(unit.embarked);
+    land.execute(
+        OWNER,
+        Command::MoveTo {
+            unit: warrior,
+            destination: line[3],
+        },
+    )
+    .unwrap();
+    let unit = land.game.units.get(warrior).unwrap();
+    assert_eq!(unit.plot, line[3]);
+    assert!(!unit.embarked);
+}
+
+#[test]
+fn move_to_takes_a_known_tunnel_and_settles_the_ordinary_step_cost() {
+    let (mut sim, line) = move_to_fixture();
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    for (i, plot) in line.iter().copied().enumerate().take(5).skip(1) {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Mountain;
+        if i == 1 || i == 4 {
+            tile.improvement = Some(c6_sim::model::Improvement {
+                kind: "mountain_tunnel".into(),
+                pillaged: false,
+            });
+        }
+        sim.game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .known_plots
+            .insert(plot, tile.clone());
+    }
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let destination = line[5];
+    let view = sim.decision_frame().unwrap();
+    assert_eq!(
+        c6_sim::unit_orders::plan_move_to(&sim.rules, view.observation(), unit, destination),
+        Some(vec![destination])
+    );
+    sim.execute(OWNER, Command::MoveTo { unit, destination })
+        .unwrap();
+    let warrior = sim.game.units.get(unit).unwrap();
+    assert_eq!(warrior.plot, destination);
+    assert!(warrior.movement.is_empty());
+    assert!(warrior.needs_orders());
 }

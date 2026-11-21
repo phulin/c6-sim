@@ -1,13 +1,14 @@
 //! Adjacent navigation, founding, and bounded era reward placement.
 use super::*;
 use crate::{
-    model::{PlayerKind, Terrain, Unit},
+    model::{PlayerKind, Terrain},
     rules::{Domain, Ruleset, UnitClass},
     visibility::Observation,
 };
 use std::collections::BTreeSet;
 
 pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
+    let geometry = crate::hex::HexGeometry::new(o.width, o.height, o.wrap_x);
     let active_traders: BTreeSet<_> = o
         .domains
         .trade
@@ -22,7 +23,6 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         };
         if u.owner != o.player_id
             || u.hp <= 0
-            || u.movement.is_empty()
             || u.kind == "spy"
             || active_traders.contains(id)
             || o.domains
@@ -38,12 +38,51 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         if def.domain == Domain::Air {
             continue;
         }
-        if !o.unit_movement.contains_key(id) {
+        let Some(capabilities) = o.unit_movement.get(id) else {
             super::observe::missing(
                 out,
                 ActionDomain::Navigation,
                 "Owned movement capabilities were not requested",
             );
+            continue;
+        };
+        // Local endpoint suggestions require only a two-ring geometry lookup.
+        // Route search runs on demand for the chosen unit and destination.
+        if let Some(geometry) = geometry {
+            let neighbors = geometry.neighbors(u.plot);
+            let destinations: BTreeSet<_> = neighbors
+                .iter()
+                .copied()
+                .chain(neighbors.iter().flat_map(|&plot| geometry.neighbors(plot)))
+                .filter(|&plot| {
+                    plot != u.plot
+                        && o.visible.contains(&plot)
+                        && o.known_tiles.get(&plot).is_some_and(|tile| {
+                            (tile.city.is_none() || tile.owner == Some(o.player_id))
+                                && (crate::query::terrain_entry_allowed_with_passage(
+                                    capabilities,
+                                    tile,
+                                    def.domain == Domain::Sea
+                                        && crate::canals::observed_naval_passage(rules, o, plot),
+                                ) || def.domain == Domain::Land
+                                    && crate::bridges::observed_deck(rules, o, plot))
+                        })
+                })
+                .collect();
+            if !destinations.is_empty() {
+                out.push(
+                    ActionFamily::MoveTo(NavigationOptions {
+                        unit: *id,
+                        destinations: destinations.into_iter().collect(),
+                    }),
+                    Availability::Conditional {
+                        reason: "Move To may stop if the route is obstructed".into(),
+                    },
+                    vec![],
+                );
+            }
+        }
+        if u.movement.is_empty() {
             continue;
         }
         let escort = o
@@ -63,12 +102,26 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         let destinations = crate::query::movement::observed_destinations(o, *id)
             .into_iter()
             .filter(|plot| {
-                observed_member_can_enter(rules, o, *id, u, *plot, &active_traders)
-                    && escort.is_none_or(|(peer, unit)| {
-                        observed_member_can_enter(rules, o, peer, unit, *plot, &active_traders)
-                    })
-                    && crate::query::movement::observed_affordability(rules, o, *id, *plot)
-                        != crate::query::movement::Affordability::Unaffordable
+                crate::query::movement::observed_member_can_enter(
+                    rules,
+                    o,
+                    *id,
+                    u,
+                    *plot,
+                    &active_traders,
+                    o.units.iter().map(|(id, view)| (*id, view)),
+                ) && escort.is_none_or(|(peer, unit)| {
+                    crate::query::movement::observed_member_can_enter(
+                        rules,
+                        o,
+                        peer,
+                        unit,
+                        *plot,
+                        &active_traders,
+                        o.units.iter().map(|(id, view)| (*id, view)),
+                    )
+                }) && crate::query::movement::observed_affordability(rules, o, *id, *plot)
+                    != crate::query::movement::Affordability::Unaffordable
             })
             .collect::<Vec<_>>();
         if !destinations.is_empty() {
@@ -104,96 +157,6 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         }
     }
 }
-/// Missing destination facts keep the order conditional. Each member of an
-/// escort pair must pass the same observed terrain and stacking checks.
-fn observed_member_can_enter(
-    rules: &Ruleset,
-    o: &Observation,
-    id: UnitId,
-    unit: &Unit,
-    plot: PlotId,
-    active_traders: &BTreeSet<UnitId>,
-) -> bool {
-    if crate::cliffs::observed_blocked(rules, o, id, unit, plot) {
-        return false;
-    }
-    let Some(tile) = o.known_tiles.get(&plot) else {
-        return true;
-    };
-    if crate::fortifications::observed_protects(o, tile.owner.unwrap_or(unit.owner), plot)
-        && tile.owner.is_some_and(|owner| owner != unit.owner)
-    {
-        return false;
-    }
-    if crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
-        && !crate::query::is_water(tile)
-        && crate::bridges::observed_deck(rules, o, unit.plot)
-        && !crate::bridges::observed_land_edge(rules, o, unit.plot, plot)
-    {
-        return false;
-    }
-    if o.unit_movement.get(&id).is_some_and(|caps| {
-        caps.domain == crate::rules::Domain::Sea
-            && !crate::canals::observed_naval_edge(o, unit.plot, plot)
-    }) {
-        return false;
-    }
-    if o.unit_movement.get(&id).is_some_and(|caps| {
-        !(caps.domain == crate::rules::Domain::Land
-            && !unit.embarked
-            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot))
-            && !crate::query::terrain_entry_allowed_with_passage(
-                caps,
-                tile,
-                crate::canals::observed_naval_passage(rules, o, plot),
-            )
-    }) {
-        return false;
-    }
-    if !o.visible.contains(&plot) {
-        return true;
-    }
-    let Some(def) = rules.units.get(&unit.kind) else {
-        return true;
-    };
-    !o.units.iter().any(|(other, v)| {
-        let arriving_deck = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
-            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot);
-        if *other == id
-            || v.plot != plot
-            || crate::bridges::observed_deck(rules, o, plot)
-                && arriving_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
-        {
-            return false;
-        }
-        if crate::query::stacking_layer(def.class) == 0
-            && v.kind == "trader"
-            && o.domains.trade.is_none()
-        {
-            return false;
-        }
-        !crate::tactics::hostile_entry_allowed_observed(rules, o, id, *other)
-            && crate::query::entry_blocks(
-                def.class,
-                rules.units.get(&v.kind).map(|d| d.class),
-                v.owner == o.player_id,
-                active_traders.contains(other),
-                v.kind == "spy",
-            )
-    }) && !o
-        .geography
-        .wonders
-        .values()
-        .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
-        && !o
-            .cities
-            .iter()
-            .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
-        && crate::query::movement::observed_territorial_entry_allowed(
-            rules, o, id, unit, tile.owner,
-        )
-}
-
 pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
     if !o.player.alive || o.player.kind != PlayerKind::Major {
         return;

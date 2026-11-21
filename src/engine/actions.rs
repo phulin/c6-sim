@@ -120,6 +120,10 @@ pub(super) struct MovementAttempt {
 }
 
 impl MovementAttempt {
+    pub(super) fn new(unit: UnitId, from: PlotId, to: PlotId) -> Self {
+        Self { unit, from, to }
+    }
+
     // Transition callbacks can remove or relocate the initiating unit.
     pub(super) fn finish(self, game: &Game) -> MovementOutcome {
         let unit = game.units.get(self.unit);
@@ -211,6 +215,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 },
                 plan,
             });
+        }
+        Command::MoveTo { unit, destination } => {
+            own_unit(game, actor, *unit)?;
+            crate::unit_orders::validate_move_to(rules, game, *unit, *destination)
         }
         Command::Attack {
             attacker,
@@ -523,7 +531,7 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
     .map(|_| PreparedAction::Legacy(command))
 }
 
-fn blocking_obligations<'a>(
+pub(super) fn blocking_obligations<'a>(
     rules: &Ruleset,
     game: &'a Game,
     actor: PlayerId,
@@ -745,7 +753,7 @@ pub(super) fn apply(
     AppliedAction { events, movement }
 }
 
-fn apply_move(
+pub(super) fn apply_move(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
@@ -815,6 +823,9 @@ fn apply_legacy(
 ) {
     match cmd {
         Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
+        Command::MoveTo { unit, destination } => {
+            crate::unit_orders::set_move_to(game, unit, destination);
+        }
         Command::SkipUnit { unit } => {
             game.units.get_mut(unit).unwrap().standing_order = crate::model::StandingOrder::None;
             game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;

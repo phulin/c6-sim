@@ -513,6 +513,9 @@ pub enum StandingOrder {
     Sleep,
     Alert,
     Fortify,
+    MoveTo {
+        destination: PlotId,
+    },
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {

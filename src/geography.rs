@@ -1276,6 +1276,30 @@ pub struct Observation {
     pub discoveries: Vec<Discovery>,
     pub unit_gifts: BTreeMap<UnitId, BTreeSet<Gift>>,
 }
+pub(crate) fn observed_wonders(game: &Game, actor: PlayerId) -> BTreeMap<WonderId, WonderInstance> {
+    let Some(player) = game.players.get(actor) else {
+        return BTreeMap::new();
+    };
+    let state = &game.systems.geography;
+    let Some(knowledge) = state.knowledge.get(&actor) else {
+        return BTreeMap::new();
+    };
+    state
+        .wonders
+        .iter()
+        .filter(|(id, _)| knowledge.wonders.contains(id))
+        .map(|(id, w)| {
+            (
+                *id,
+                WonderInstance {
+                    kind: w.kind,
+                    tiles: w.tiles.intersection(&player.discovered).copied().collect(),
+                },
+            )
+        })
+        .collect()
+}
+
 pub fn observe(game: &Game, actor: PlayerId) -> Observation {
     let Some(player) = game.players.get(actor) else {
         return Observation::default();
@@ -1296,20 +1320,7 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
             .filter(|(p, _)| player.discovered.contains(p))
             .map(|(p, c)| (*p, *c))
             .collect(),
-        wonders: s
-            .wonders
-            .iter()
-            .filter(|(id, _)| knowledge.wonders.contains(id))
-            .map(|(id, w)| {
-                (
-                    *id,
-                    WonderInstance {
-                        kind: w.kind,
-                        tiles: w.tiles.intersection(&player.discovered).copied().collect(),
-                    },
-                )
-            })
-            .collect(),
+        wonders: observed_wonders(game, actor),
         discoveries: s
             .discoveries
             .iter()

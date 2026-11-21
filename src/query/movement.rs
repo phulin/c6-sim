@@ -571,6 +571,198 @@ pub(crate) fn observed_zone_of_control(
     })
 }
 
+/// Missing destination facts keep the order conditional. Each member of an
+/// escort pair must pass the same observed terrain and stacking checks.
+pub(crate) fn observed_member_can_enter<'a>(
+    rules: &Ruleset,
+    o: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    plot: PlotId,
+    active_traders: &std::collections::BTreeSet<UnitId>,
+    mut occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
+) -> bool {
+    if crate::cliffs::observed_blocked(rules, o, id, unit, plot) {
+        return false;
+    }
+    let Some(tile) = o.known_tiles.get(&plot) else {
+        return true;
+    };
+    if crate::fortifications::observed_protects(o, tile.owner.unwrap_or(unit.owner), plot)
+        && tile.owner.is_some_and(|owner| owner != unit.owner)
+    {
+        return false;
+    }
+    if crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+        && !crate::query::is_water(tile)
+        && crate::bridges::observed_deck(rules, o, unit.plot)
+        && !crate::bridges::observed_land_edge(rules, o, unit.plot, plot)
+    {
+        return false;
+    }
+    if o.unit_movement.get(&id).is_some_and(|caps| {
+        caps.domain == crate::rules::Domain::Sea
+            && !crate::canals::observed_naval_edge(o, unit.plot, plot)
+    }) {
+        return false;
+    }
+    if o.unit_movement.get(&id).is_some_and(|caps| {
+        !(caps.domain == crate::rules::Domain::Land
+            && !unit.embarked
+            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot))
+            && !crate::query::terrain_entry_allowed_with_passage(
+                caps,
+                tile,
+                crate::canals::observed_naval_passage(rules, o, plot),
+            )
+    }) {
+        return false;
+    }
+    if !o.visible.contains(&plot) {
+        return true;
+    }
+    let Some(def) = rules.units.get(&unit.kind) else {
+        return true;
+    };
+    !occupants.any(|(other, v)| {
+        let arriving_deck = crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot);
+        if other == id
+            || v.plot != plot
+            || crate::bridges::observed_deck(rules, o, plot)
+                && arriving_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
+        {
+            return false;
+        }
+        if crate::query::stacking_layer(def.class) == 0
+            && v.kind == "trader"
+            && o.domains.trade.is_none()
+        {
+            return false;
+        }
+        !crate::tactics::observed_hostile_entry_for(rules, o, id, unit, v)
+            && crate::query::entry_blocks(
+                def.class,
+                rules.units.get(&v.kind).map(|d| d.class),
+                v.owner == o.player_id,
+                active_traders.contains(&other),
+                v.kind == "spy",
+            )
+    }) && !o
+        .geography
+        .wonders
+        .values()
+        .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
+        && !o
+            .cities
+            .iter()
+            .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
+        && crate::query::movement::observed_territorial_entry_allowed(
+            rules, o, id, unit, tile.owner,
+        )
+}
+
+#[derive(Clone, Copy)]
+struct ObservedCost {
+    to: PlotId,
+    adjacent: bool,
+    zone_of_control: bool,
+}
+
+fn observed_step_cost(
+    rules: &Ruleset,
+    observation: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    facts: ObservedCost,
+    tunnel: impl Fn() -> bool,
+) -> Option<StepCost> {
+    let ObservedCost {
+        to,
+        adjacent,
+        zone_of_control,
+    } = facts;
+    let profile = *observation.movement_cost_profiles.get(&id)?;
+    let tunnel_cost = |stop| StepCost {
+        price: MovementPoints::from_whole(2),
+        strict: true,
+        spend_up_to_price: false,
+        stop,
+    };
+    if !adjacent && tunnel() {
+        return Some(tunnel_cost(
+            profile.affected_by_zone_of_control && zone_of_control,
+        ));
+    }
+    let step = StepTerrain {
+        from: observation.known_tiles.get(&unit.plot)?,
+        to: observation.known_tiles.get(&to)?,
+        river_crossing: observation
+            .known_river_edges
+            .contains(&(unit.plot.min(to), unit.plot.max(to))),
+        natural_wonder: observation
+            .geography
+            .wonders
+            .values()
+            .find(|wonder| wonder.tiles.contains(&to))
+            .map(|wonder| wonder.kind),
+        embark_facility: observation.embark_facilities.contains(&unit.plot)
+            || observation.embark_facilities.contains(&to),
+        deck_edge: !profile.naval
+            && !unit.embarked
+            && crate::bridges::observed_land_edge(rules, observation, unit.plot, to),
+        from_deck: !profile.naval
+            && !unit.embarked
+            && crate::bridges::observed_deck(rules, observation, unit.plot),
+    };
+    let ordinary = step_cost(unit, profile, &step, zone_of_control);
+    if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
+        Some(tunnel_cost(ordinary.stop))
+    } else {
+        Some(ordinary)
+    }
+}
+
+/// Estimate a future move using remembered facts. Actual movement admission and
+/// zone-of-control settlement still come from the normal step resolver.
+pub(crate) fn observed_route_step(
+    rules: &Ruleset,
+    observation: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    to: PlotId,
+    (adjacent, tunnel): (bool, bool),
+) -> Option<(MovementPoints, bool)> {
+    let cost = observed_step_cost(
+        rules,
+        observation,
+        id,
+        unit,
+        ObservedCost {
+            to,
+            adjacent,
+            zone_of_control: false,
+        },
+        || tunnel,
+    )?;
+    let current_full = unit.movement_start.unwrap_or(MovementPoints::ZERO);
+    let future_full = observation
+        .owned_unit_stats
+        .get(&id)
+        .map_or(current_full, |stats| stats.movement.max(current_full));
+    if cost.strict && future_full < cost.price {
+        return None;
+    }
+    let embarked = observation.movement_cost_profiles.get(&id)?.land_transition
+        && observation
+            .known_tiles
+            .get(&to)
+            .is_some_and(super::is_water)
+        && (unit.embarked
+            || !crate::bridges::observed_land_edge(rules, observation, unit.plot, to));
+    Some((cost.price, embarked))
+}
+
 /// Cost admission uses current, observed terrain and known zones of control.
 /// Concealed units can affect the actual step when the engine resolves it.
 pub fn observed_affordability(
@@ -605,12 +797,6 @@ pub fn observed_affordability(
             .is_some_and(super::is_water)
             && !crate::bridges::observed_land_edge(rules, observation, unit.plot, to);
     let zone_of_control = observed_zone_of_control(rules, observation, geometry, to, naval_target);
-    let wonder = observation
-        .geography
-        .wonders
-        .values()
-        .find(|wonder| wonder.tiles.contains(&to))
-        .map(|wonder| wonder.kind);
     let current_tile = |plot| {
         observation
             .visible
@@ -627,47 +813,19 @@ pub fn observed_affordability(
                 && observed_tunnel(observation, unit.plot, to)
         };
         let adjacent = geometry.distance(unit.plot, to) == Some(1);
-        if !adjacent && tunnel() {
-            return Some(StepCost {
-                price: MovementPoints::from_whole(2),
-                strict: true,
-                spend_up_to_price: false,
-                stop: observation
-                    .movement_cost_profiles
-                    .get(&id)
-                    .is_some_and(|p| p.affected_by_zone_of_control)
-                    && zone_of_control,
-            });
-        }
-        let profile = *observation.movement_cost_profiles.get(&id)?;
-        let edge = (unit.plot.min(to), unit.plot.max(to));
-        let step = StepTerrain {
-            from: current_tile(unit.plot)?,
-            to: current_tile(to)?,
-            river_crossing: observation.known_river_edges.contains(&edge),
-            natural_wonder: wonder,
-            embark_facility: observation.embark_facilities.contains(&unit.plot)
-                || observation.embark_facilities.contains(&to),
-            deck_edge: !profile.naval
-                && !unit.embarked
-                && crate::bridges::observed_land_edge(rules, observation, unit.plot, to),
-            from_deck: !profile.naval
-                && !unit.embarked
-                && crate::bridges::observed_deck(rules, observation, unit.plot),
+        let known_jump = !adjacent && tunnel();
+        let facts = ObservedCost {
+            to,
+            adjacent,
+            zone_of_control,
         };
-        let ordinary = step_cost(unit, profile, &step, zone_of_control);
-        Some(
-            if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
-                StepCost {
-                    price: MovementPoints::from_whole(2),
-                    strict: true,
-                    spend_up_to_price: false,
-                    stop: ordinary.stop,
-                }
-            } else {
-                ordinary
-            },
-        )
+        if !known_jump {
+            current_tile(unit.plot)?;
+            current_tile(to)?;
+        }
+        observed_step_cost(rules, observation, id, unit, facts, || {
+            known_jump || adjacent && tunnel()
+        })
     };
     let full = |id, unit: &Unit| {
         unit.movement_start.or_else(|| {

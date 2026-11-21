@@ -23,6 +23,10 @@ pub enum Command {
         unit: UnitId,
         to: PlotId,
     },
+    MoveTo {
+        unit: UnitId,
+        destination: PlotId,
+    },
     Attack {
         mode: AttackMode,
         attacker: UnitId,

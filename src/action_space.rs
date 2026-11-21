@@ -84,6 +84,9 @@ pub struct ActionSpace {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ActionFamily {
     Navigation(NavigationOptions),
+    /// Nearby visible endpoints for persistent travel. Policies may query a
+    /// longer route through remembered plots on demand.
+    MoveTo(NavigationOptions),
     Attack(AttackOptions),
     FoundCity(FoundCityOptions),
     PolicyLoadout(PolicyLoadoutOptions),
@@ -483,6 +486,10 @@ impl ActionFamily {
                 unit: o.unit,
                 to: pick(rng, &o.destinations)?,
             },
+            Self::MoveTo(o) => Command::MoveTo {
+                unit: o.unit,
+                destination: pick(rng, &o.destinations)?,
+            },
             Self::Attack(o) => Command::Attack {
                 mode: o.mode,
                 attacker: o.attacker,
@@ -561,6 +568,9 @@ impl ActionFamily {
         match (self, command) {
             (Self::Navigation(o), Command::MoveUnit { unit, to }) => {
                 o.unit == *unit && o.destinations.contains(to)
+            }
+            (Self::MoveTo(o), Command::MoveTo { unit, destination }) => {
+                o.unit == *unit && o.destinations.contains(destination)
             }
             (
                 Self::Attack(o),

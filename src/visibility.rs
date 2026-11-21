@@ -440,7 +440,7 @@ pub fn observe(
     game: &Game,
     player_id: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, player_id)?;
+    let mut view = observe_base(rules, game, player_id, true)?;
     view.expedition_speed = crate::space_race::expedition_speed(rules, game, player_id);
     Ok(view)
 }
@@ -449,46 +449,62 @@ fn observe_base(
     rules: &crate::rules::Ruleset,
     game: &Game,
     player_id: PlayerId,
+    include_policy_facts: bool,
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
-    let mut governors = std::mem::take(&mut player.governors);
-    crate::diplomacy::filter_observed_governor_history(&mut governors, &player);
-    player.governors = governors;
-    for key in rules
-        .resources
-        .keys()
-        .filter(|key| rules.resources[*key].class == crate::rules::ResourceClass::Luxury)
-    {
-        player.resources.remove(key);
+    if include_policy_facts {
+        let mut governors = std::mem::take(&mut player.governors);
+        crate::diplomacy::filter_observed_governor_history(&mut governors, &player);
+        player.governors = governors;
+        for key in rules
+            .resources
+            .keys()
+            .filter(|key| rules.resources[*key].class == crate::rules::ResourceClass::Luxury)
+        {
+            player.resources.remove(key);
+        }
+        player
+            .resources
+            .extend(crate::resources::luxury_availability(
+                rules, game, player_id,
+            ));
     }
-    player
-        .resources
-        .extend(crate::resources::luxury_availability(
-            rules, game, player_id,
-        ));
     let cities = game
         .cities
         .iter()
         .filter(|(_, c)| c.owner == player_id || player.visible.contains(&c.plot))
         .map(|(id, c)| (id, CityView::new(rules, game, id, c, player_id)))
         .collect();
-    let units = game
-        .units
-        .iter()
-        // Rule-free observation cannot determine promotion/class concealment.
-        // Foreign unit visibility is populated by observe_with_rules below.
-        .filter(|(_, u)| u.owner == player_id)
-        .map(|(id, u)| (id, UnitView::from_unit(u, player_id)))
-        .collect();
-    let mut city_economy = game.systems.city_economy.clone();
-    city_economy
-        .cities
-        .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner == player_id));
-    let mut air = game.systems.air.clone();
-    air.aircraft
-        .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
-    air.arsenals.retain(|id, _| *id == player_id);
-    air.fallout.retain(|id, _| player.visible.contains(id));
+    let (units, city_economy, air, espionage, founding) = if include_policy_facts {
+        let units = game
+            .units
+            .iter()
+            // Rule-free observation cannot determine promotion/class concealment.
+            // Foreign unit visibility is populated by observe_with_rules below.
+            .filter(|(_, u)| u.owner == player_id)
+            .map(|(id, u)| (id, UnitView::from_unit(u, player_id)))
+            .collect();
+        let mut city_economy = game.systems.city_economy.clone();
+        city_economy
+            .cities
+            .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner == player_id));
+        let mut air = game.systems.air.clone();
+        air.aircraft
+            .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
+        air.arsenals.retain(|id, _| *id == player_id);
+        air.fallout.retain(|id, _| player.visible.contains(id));
+        let espionage = crate::espionage::observe(rules, game, player_id);
+        let founding = player
+            .units
+            .iter()
+            .filter_map(|&id| {
+                crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
+            })
+            .collect();
+        (units, city_economy, air, espionage, founding)
+    } else {
+        Default::default()
+    };
     Ok(Observation {
         domains: DomainViews::default(),
         construction: None,
@@ -533,13 +549,7 @@ fn observe_base(
             })
             .copied()
             .collect(),
-        founding: player
-            .units
-            .iter()
-            .filter_map(|&id| {
-                crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
-            })
-            .collect(),
+        founding,
         unit_movement: BTreeMap::new(),
         embark_facilities: BTreeSet::new(),
         movement_cost_profiles: BTreeMap::new(),
@@ -566,18 +576,24 @@ fn observe_base(
         units,
         city_economy,
         air,
-        espionage: crate::espionage::observe(rules, game, player_id),
-        geography: crate::geography::observe(game, player_id),
+        espionage,
+        geography: if include_policy_facts {
+            crate::geography::observe(game, player_id)
+        } else {
+            crate::geography::Observation {
+                wonders: crate::geography::observed_wonders(game, player_id),
+                ..Default::default()
+            }
+        },
     })
 }
 
-/// Full external-policy view, assembled only through each domain's visibility contract.
-pub fn observe_with_rules(
+fn populate_movement_facts(
     rules: &crate::rules::Ruleset,
     game: &Game,
     actor: PlayerId,
-) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, actor)?;
+    view: &mut Observation,
+) {
     view.units = game
         .units
         .iter()
@@ -621,21 +637,6 @@ pub fn observe_with_rules(
                 });
         }
     }
-    // Both WMD and environmental radiation share the same visible cleanup facts.
-    for (&plot, hazard) in &game.systems.environment.hazards {
-        if view.visible.contains(&plot) && hazard.fallout_until > game.turn {
-            view.air
-                .fallout
-                .entry(plot)
-                .and_modify(|until| *until = (*until).max(hazard.fallout_until))
-                .or_insert(hazard.fallout_until);
-        }
-    }
-    view.construction = Some(crate::query::construction::observe_facts(
-        rules, game, actor,
-    ));
-    view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
-    view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
     let archaeology_access = crate::ordinary_content::archaeologist_open_borders(rules, game, actor);
     view.unit_movement = game
         .units
@@ -671,6 +672,55 @@ pub fn observe_with_rules(
         .filter(|(_, u)| u.owner == actor)
         .filter_map(|(id, _)| crate::query::unit_stats(rules, game, id).map(|c| (id, c)))
         .collect();
+}
+
+/// Uses the same disclosed movement facts as a policy frame without computing
+/// quotes, construction choices, research plans or intelligence operations.
+pub(crate) fn observe_movement(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> Result<Observation, String> {
+    let mut view = observe_base(rules, game, actor, false)?;
+    populate_movement_facts(rules, game, actor, &mut view);
+    view.construction = Some(crate::query::construction::ConstructionFacts {
+        wonder_sites: crate::query::construction::observe_wonder_sites(game, actor),
+        ..Default::default()
+    });
+    view.domains.congress = Some(crate::congress::observe_movement(game, actor));
+    view.domains.trade = Some(crate::trade::Observation {
+        capacity: None,
+        available_orders: None,
+        routes: crate::trade::visible_routes(rules, game, actor),
+        trading_posts: Vec::new(),
+    });
+    view.domains.tactics = Some(crate::tactics::observe_movement(rules, game, actor));
+    Ok(view)
+}
+
+/// Full external-policy view, assembled only through each domain's visibility contract.
+pub fn observe_with_rules(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> Result<Observation, String> {
+    let mut view = observe_base(rules, game, actor, true)?;
+    populate_movement_facts(rules, game, actor, &mut view);
+    // Both WMD and environmental radiation share the same visible cleanup facts.
+    for (&plot, hazard) in &game.systems.environment.hazards {
+        if view.visible.contains(&plot) && hazard.fallout_until > game.turn {
+            view.air
+                .fallout
+                .entry(plot)
+                .and_modify(|until| *until = (*until).max(hazard.fallout_until))
+                .or_insert(hazard.fallout_until);
+        }
+    }
+    view.construction = Some(crate::query::construction::observe_facts(
+        rules, game, actor,
+    ));
+    view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
+    view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
     view.upgrade_facts = game
         .units
         .iter()

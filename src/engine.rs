@@ -18,6 +18,7 @@ pub use events::{
 /// Pre-release simulator snapshot contract; incompatible schemas reject explicitly.
 pub const SNAPSHOT_VERSION: u32 = 35;
 mod commands;
+mod routes;
 mod turn;
 use crate::{
     ids::*,
@@ -110,12 +111,21 @@ impl Simulator {
     }
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         self.validate_actor(actor)?;
+        let opening_turn = self.game.turn;
+        let move_to = match &command {
+            Command::MoveTo { unit, .. } => Some(*unit),
+            _ => None,
+        };
         let action =
             actions::prepare(&self.rules, &self.game, actor, command).map_err(Error::Invalid)?;
+        let resume_routes = routes::resolves_gate(&self.rules, &self.game, actor, &action);
         let actions::AppliedAction {
             mut events,
             movement,
         } = actions::apply(&self.rules, &mut self.game, actor, action);
+        if let Some(unit) = move_to {
+            routes::advance(&self.rules, &mut self.game, unit, &mut events);
+        }
         if !self
             .game
             .players
@@ -127,6 +137,9 @@ impl Simulator {
             events.push("Game finished without a winner: no surviving major civilizations".into());
         }
         events::publish_decisions(&self.rules, &mut self.game, &mut events);
+        if resume_routes || (opening_turn, actor) != (self.game.turn, self.game.active_player) {
+            routes::advance_activation(&self.rules, &mut self.game, &mut events);
+        }
         Ok(Report {
             movement: movement.map(|attempt| attempt.finish(&self.game)),
             events,

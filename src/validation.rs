@@ -499,6 +499,14 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             (1..=100).contains(&u.hp) && u.religious_strength >= 0,
             "invalid unit health, movement or religious strength",
         )?;
+        if let crate::model::StandingOrder::MoveTo { destination } = u.standing_order {
+            require(
+                crate::unit_orders::has_route_domain(rules, u)
+                    && game.board.get(destination).is_some()
+                    && destination != u.plot,
+                "invalid Move To standing order",
+            )?;
+        }
         if let Some(r) = u.religion {
             require(game.world.religions.contains(r), "missing unit religion")?;
         }

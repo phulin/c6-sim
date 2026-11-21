@@ -1304,22 +1304,11 @@ pub struct VisibleDistrict {
     pub kind: String,
     pub pillaged: bool,
 }
-pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
+pub(crate) fn observe_movement(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     let Some(player) = game.players.get(actor) else {
         return Observation::default();
     };
     Observation {
-        outer_recovery: player
-            .cities
-            .iter()
-            .copied()
-            .map(|city| {
-                (
-                    city,
-                    crate::fortifications::recovery_view(rules, game, city),
-                )
-            })
-            .collect(),
         fortified_sites: game
             .districts
             .iter()
@@ -1335,6 +1324,60 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
                     actor,
                 )
                 .map(|s| (id, s))
+            })
+            .collect(),
+        visible_districts: game
+            .districts
+            .iter()
+            .filter(|(_, d)| player.visible.contains(&d.plot))
+            .map(|(id, d)| {
+                (
+                    id,
+                    VisibleDistrict {
+                        layout: d.layout.clone(),
+                        construction: d.construction,
+                        city: d.city,
+                        plot: d.plot,
+                        kind: d.kind.clone(),
+                        pillaged: d.pillaged,
+                    },
+                )
+            })
+            .collect(),
+        units: game
+            .systems
+            .tactics
+            .units
+            .iter()
+            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
+            .map(|(id, s)| (*id, s.clone()))
+            .collect(),
+        liberation: game
+            .systems
+            .tactics
+            .liberation
+            .iter()
+            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
+            .map(|(id, p)| (*id, *p))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
+    let Some(player) = game.players.get(actor) else {
+        return Observation::default();
+    };
+    Observation {
+        outer_recovery: player
+            .cities
+            .iter()
+            .copied()
+            .map(|city| {
+                (
+                    city,
+                    crate::fortifications::recovery_view(rules, game, city),
+                )
             })
             .collect(),
         promotion_levels: game
@@ -1396,24 +1439,6 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .filter(|(id, _)| crate::civilization::complete::can_coastal_raid(rules, game, *id))
             .map(|(id, _)| id)
             .collect(),
-        visible_districts: game
-            .districts
-            .iter()
-            .filter(|(_, d)| player.visible.contains(&d.plot))
-            .map(|(id, d)| {
-                (
-                    id,
-                    VisibleDistrict {
-                        layout: d.layout.clone(),
-                        construction: d.construction,
-                        city: d.city,
-                        plot: d.plot,
-                        kind: d.kind.clone(),
-                        pillaged: d.pillaged,
-                    },
-                )
-            })
-            .collect(),
         local_pillage_buildings: pillage::observe_buildings(rules, game, actor, player),
         visible_outposts: game
             .world
@@ -1438,14 +1463,6 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
             .map(|(id, n)| (*id, *n))
             .collect(),
-        units: game
-            .systems
-            .tactics
-            .units
-            .iter()
-            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
-            .map(|(id, s)| (*id, s.clone()))
-            .collect(),
         promotion_choices: game
             .units
             .iter()
@@ -1460,14 +1477,6 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
                 )
             })
             .collect(),
-        liberation: game
-            .systems
-            .tactics
-            .liberation
-            .iter()
-            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
-            .map(|(id, p)| (*id, *p))
-            .collect(),
         city_attacks: game
             .systems
             .tactics
@@ -1476,6 +1485,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .filter(|id| game.cities.get(**id).is_some_and(|c| c.owner == actor))
             .copied()
             .collect(),
+        ..observe_movement(rules, game, actor)
     }
 }
 pub fn unit_pending(game: &Game, id: UnitId) -> bool {
@@ -1670,15 +1680,23 @@ pub fn hostile_entry_allowed_observed(
         .find(|(id, _)| *id == mover)
         .and_then(|(_, v)| v.owned.as_ref())
         .zip(o.units.iter().find(|(id, _)| *id == target).map(|(_, v)| v))
-        .is_some_and(|(u, v)| {
-            o.known_players.get(&v.owner).is_some_and(|p| p.at_war)
-                && (!u.embarked
-                    || o.known_tiles
-                        .get(&v.plot)
-                        .is_some_and(|p| !crate::query::is_water(p)))
-                && !crate::cliffs::observed_blocked(rules, o, mover, u, v.plot)
-                && hostile_entry_kind(rules, u, &v.kind)
-        })
+        .is_some_and(|(u, v)| observed_hostile_entry_for(rules, o, mover, u, v))
+}
+
+pub(crate) fn observed_hostile_entry_for(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    mover: UnitId,
+    unit: &Unit,
+    target: &crate::visibility::UnitView,
+) -> bool {
+    o.known_players.get(&target.owner).is_some_and(|p| p.at_war)
+        && (!unit.embarked
+            || o.known_tiles
+                .get(&target.plot)
+                .is_some_and(|p| !crate::query::is_water(p)))
+        && !crate::cliffs::observed_blocked(rules, o, mover, unit, target.plot)
+        && hostile_entry_kind(rules, unit, &target.kind)
 }
 
 fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {

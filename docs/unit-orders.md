@@ -3,7 +3,8 @@
 This independent simulator implements an approximate, public-documentation-inspired
 profile. It does not claim native Civilization VI parity.
 
-`Unit.standing_order` is `None`, `Sleep`, `Alert`, or `Fortify`. It is serialized
+`Unit.standing_order` is `None`, `Sleep`, `Alert`, `Fortify`, or
+`MoveTo { destination }`. It is serialized
 with the unit and survives activation resets. `Unit::needs_orders()` derives
 policy attention from that intent. Movement, attacks, charges, activity history,
 and defensive fortification remain separate state. No readiness cache is stored.
@@ -70,6 +71,48 @@ A major with no cities and no units after deletion is eliminated in this profile
 Sequencing advances to the next living actor without settling dead-actor upkeep;
 with no surviving major the game finishes before an NPC activation. This is a
 simulator rule for an explicit terminal command, not an implicit player policy.
+
+## Move To
+
+`Command::MoveTo { unit, destination }` stores a destination chosen by the
+acting policy for an owned ordinary land or sea unit. A spent unit can queue
+the order for its next activation. The unit starts moving immediately if it
+has movement and continues after the normal allowance reset in later
+activations. The owning policy can see the order and replace or cancel it
+through the existing activity and Wake commands. Arrival clears the order.
+An escort pair follows its most recently issued Move To order.
+No route path, allowance estimate, or RNG state is stored with the destination.
+
+The action space suggests visible endpoints within two hexes without searching
+for paths. Policies can submit longer remembered endpoints directly and use
+`unit_orders::plan_move_to` to inspect a route from their observation. The
+planner minimizes estimated movement cost, then step count, with stable
+plot and surface tie breaks. It uses remembered terrain, rivers, cliffs and
+roads, currently disclosed occupants and border information, and known
+infrastructure connections. Ordinary embarkation, naval passage, bridge
+decks, and tunnel exits are available within these knowledge limits. Paths
+through uncharted plots, air movement, spy travel, active trade routes, and
+special movement orders require their own commands. Search is bounded to
+4,096 expanded route states and 16,384 tunnel tile reads.
+
+Before each step, the route uses the current owner observation again. Actual
+steps run ordinary movement resolution, including escort movement, zone of
+control, entry and civilian capture effects, research triggers and refreshed
+visibility. Move To never chooses a combat command. A mandatory city, civilian
+or policy decision pauses the route until the policy resolves the gate.
+An exhausted budget or an unaffordable step leaves the destination queued.
+An unreachable or newly blocked route requests new orders. A hidden
+obstruction takes the normal committed stop, exhausts the movement budgets,
+and reveals the attempted tile. Finding no route in disclosed facts leaves
+current budgets intact. The planner estimates movement price, while turn
+costs, stale facts, zones of control, and the 64-step activation work limit can
+alter arrival timing. Route steps appear in the normal event trace. The direct
+single-step report remains specific to individual movement commands.
+
+The official manual describes shortest-route continuation, queueing at zero
+movement, overrides and return to attention when obstacles make travel
+impossible. This profile uses the simulator's own movement costs and
+disclosure rules. [Official manual, Multiple-Turn Move Orders](https://steamcdn-a.akamaihd.net/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Civilization Wiki, Unit](https://civilization.fandom.com/wiki/Unit_%28Civ6%29)
 
 ## Public sources and evidence limits
 

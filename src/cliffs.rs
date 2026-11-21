@@ -178,8 +178,9 @@ pub(crate) fn known_blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId
 }
 
 pub(crate) fn own_harbors(game: &Game, owner: PlayerId) -> std::collections::BTreeSet<PlotId> {
-    game.board
-        .ids()
+    game.districts
+        .iter()
+        .map(|(_, district)| district.plot)
         .filter(|&p| harbor(game, owner, p))
         .collect()
 }
