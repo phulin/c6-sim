@@ -39,8 +39,14 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 58. Older contracts reject explicitly. These JSON
+and mechanics revision 59. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
+
+Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
+district reservations with a fixed Production cost. The saved RNG streams and
+each reservation's recorded basis remain authoritative. The revision also
+includes the shared Great Person point conversion, foreign city impact gate for
+Nuclear Emergencies, and the public city yield percentage query fix.
 
 Mechanics revision 58 saves an optional destination on each research track.
 Policies receive the disclosed unfinished graph and can derive the route to an
