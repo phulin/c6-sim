@@ -358,6 +358,7 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
         military_partners.entry(a).or_default().push(b);
         military_partners.entry(b).or_default().push(a);
     }
+    let mut cliff_sight = vec![false; game.board.plots.len()];
     for (&id, sight) in &base_sight {
         let mut visible = sight.clone();
         let emergency_partners = crate::congress::emergency_vision_partners(game, id);
@@ -410,15 +411,12 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             )
             .collect();
         if let Some(player) = game.players.get_mut(id) {
-            for &a in &visible {
-                for b in game.board.neighbors(a) {
-                    if a < b && visible.contains(&b) {
-                        player
-                            .known_cliff_edges
-                            .insert((a, b), game.board.has_cliff(a, b));
-                    }
-                }
-            }
+            record_visible_cliffs(
+                &game.board,
+                &visible,
+                &mut cliff_sight,
+                &mut player.known_cliff_edges,
+            );
             player.discovered.extend(visible.iter().copied());
             player.known_plots.extend(known);
             player.visible = visible;
@@ -430,6 +428,38 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
     }
     crate::geography::refresh_discoveries(rules, game);
 }
+
+fn record_visible_cliffs(
+    board: &crate::hex::Board,
+    visible: &BTreeSet<PlotId>,
+    cliff_sight: &mut [bool],
+    known: &mut BTreeMap<(PlotId, PlotId), bool>,
+) {
+    let geometry = board.geometry();
+    for &plot in visible {
+        if let Some(mark) = cliff_sight.get_mut(plot.0 as usize) {
+            *mark = true;
+        }
+    }
+    let mut neighbors = [PlotId(0); 6];
+    for &a in visible {
+        let Some(mark) = cliff_sight.get_mut(a.0 as usize) else {
+            continue;
+        };
+        // Clear each mark in PlotId order so an edge is recorded only from its lower endpoint.
+        *mark = false;
+        for &b in geometry.neighbors_into(a, &mut neighbors) {
+            if cliff_sight
+                .get(b.0 as usize)
+                .copied()
+                .unwrap_or_else(|| visible.contains(&b))
+            {
+                known.insert((a, b), board.has_cliff(a, b));
+            }
+        }
+    }
+}
+
 fn reveal_radius(
     game: &Game,
     center: PlotId,
@@ -880,5 +910,49 @@ impl UnitSight<'_> {
                 .get(&unit.kind)
                 .is_some_and(|d| d.class == crate::rules::UnitClass::NavalRaider)
                 && unit.attacks_remaining < crate::tactics::attacks_per_turn(self.game, target))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapped_cliff_knowledge_updates_only_when_both_endpoints_are_visible() {
+        let (west, center, east) = (PlotId(0), PlotId(1), PlotId(2));
+        let mut board = crate::hex::Board::new(3, 1, true, Plot::default());
+        board.get_mut(west).unwrap().hills = true;
+        board.get_mut(east).unwrap().terrain = Terrain::Coast;
+        assert!(board.set_cliff(west, east, true));
+
+        let mut cliff_sight = [false; 3];
+        let mut record = |board: &_, visible: &[PlotId], known: &mut _| {
+            record_visible_cliffs(
+                board,
+                &visible.iter().copied().collect(),
+                &mut cliff_sight,
+                known,
+            );
+        };
+        let mut known = BTreeMap::new();
+        record(&board, &[west, center, east], &mut known);
+        assert_eq!(
+            known,
+            BTreeMap::from([
+                ((west, center), false),
+                ((west, east), true),
+                ((center, east), false)
+            ])
+        );
+
+        let mut other_known = BTreeMap::new();
+        record(&board, &[west], &mut other_known);
+        assert!(other_known.is_empty());
+
+        assert!(board.set_cliff(west, east, false));
+        record(&board, &[east], &mut known);
+        assert_eq!(known.get(&(west, east)), Some(&true));
+        record(&board, &[west, east], &mut known);
+        assert_eq!(known.get(&(west, east)), Some(&false));
     }
 }

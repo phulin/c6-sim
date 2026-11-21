@@ -79,19 +79,24 @@ impl HexGeometry {
     }
     /// Direction order is preserved, with wrapped duplicates and the origin omitted.
     pub fn neighbors(&self, id: PlotId) -> Vec<PlotId> {
+        let mut out = [PlotId(0); 6];
+        self.neighbors_into(id, &mut out).to_vec()
+    }
+    pub(crate) fn neighbors_into<'a>(&self, id: PlotId, out: &'a mut [PlotId; 6]) -> &'a [PlotId] {
         let Some(h) = self.hex(id) else {
-            return vec![];
+            return &[];
         };
-        let mut out = Vec::with_capacity(6);
+        let mut len = 0;
         for direction in 0..6 {
             if let Some(next) = self.id_at(h.neighbor(direction))
                 && next != id
-                && !out.contains(&next)
+                && !out[..len].contains(&next)
             {
-                out.push(next);
+                out[len] = next;
+                len += 1;
             }
         }
-        out
+        &out[..len]
     }
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
         let a = self.hex(a)?;
