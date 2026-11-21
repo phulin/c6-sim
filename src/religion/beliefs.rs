@@ -1,5 +1,8 @@
 use super::*;
-use crate::civilization::traits::{Trait, has as has_trait};
+use crate::civilization::{
+    ContentKind, infrastructure,
+    traits::{Trait, has as has_trait},
+};
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Category {
@@ -15,8 +18,33 @@ pub struct Belief {
     pub name: &'static str,
     pub category: Category,
 }
+const fn worship(key: &'static str, name: &'static str) -> Belief {
+    Belief {
+        key,
+        name,
+        category: Category::Worship,
+    }
+}
+
+const WORSHIP_BELIEFS: &[Belief] = &[
+    worship("gurdwara", "Gurdwara"),
+    worship("meeting_house", "Meeting House"),
+    worship("mosque", "Mosque"),
+    worship("pagoda", "Pagoda"),
+    worship("synagogue", "Synagogue"),
+    worship("wat", "Wat"),
+    worship("stupa", "Stupa"),
+    worship("cathedral", "Cathedral"),
+    worship("dar_e_mehr", "Dar-e Mehr"),
+];
+
 fn definitions() -> impl Iterator<Item = Belief> {
     use Category::*;
+    let belief = |(key, name, category)| Belief {
+        key,
+        name,
+        category,
+    };
     [
         ("city_patron_goddess", "City Patron Goddess", Pantheon),
         ("god_of_healing", "God of Healing", Pantheon),
@@ -72,26 +100,22 @@ fn definitions() -> impl Iterator<Item = Belief> {
         ("zen_meditation", "Zen Meditation", Follower),
         ("choral_music", "Choral Music", Follower),
         ("jesuit_education", "Jesuit Education", Follower),
-        ("gurdwara", "Gurdwara", Worship),
-        ("meeting_house", "Meeting House", Worship),
-        ("mosque", "Mosque", Worship),
-        ("pagoda", "Pagoda", Worship),
-        ("synagogue", "Synagogue", Worship),
-        ("wat", "Wat", Worship),
-        ("stupa", "Stupa", Worship),
-        ("cathedral", "Cathedral", Worship),
-        ("dar_e_mehr", "Dar-e Mehr", Worship),
-        ("holy_order", "Holy Order", Enhancer),
-        ("scripture", "Scripture", Enhancer),
-        ("itinerant_preachers", "Itinerant Preachers", Enhancer),
-        ("monastic_isolation", "Monastic Isolation", Enhancer),
     ]
-    .into_iter()
-    .map(|(key, name, category)| Belief {
-        key,
-        name,
-        category,
-    })
+    .iter()
+    .copied()
+    .map(belief)
+    .chain(WORSHIP_BELIEFS.iter().copied())
+    .chain(
+        [
+            ("holy_order", "Holy Order", Enhancer),
+            ("scripture", "Scripture", Enhancer),
+            ("itinerant_preachers", "Itinerant Preachers", Enhancer),
+            ("monastic_isolation", "Monastic Isolation", Enhancer),
+        ]
+        .iter()
+        .copied()
+        .map(belief),
+    )
 }
 /// Only selectable beliefs with implemented effects are registered.
 pub fn beliefs() -> Vec<Belief> {
@@ -174,10 +198,7 @@ pub fn install_rules(rules: &mut Ruleset) {
             ..Default::default()
         },
     );
-    for b in beliefs()
-        .into_iter()
-        .filter(|b| b.category == Category::Worship)
-    {
+    for b in WORSHIP_BELIEFS {
         let mut yields = Yields {
             faith: 300,
             ..Yields::ZERO
@@ -200,9 +221,9 @@ pub fn install_rules(rules: &mut Ruleset) {
                 amenities: i32::from(b.key == "stupa"),
                 housing: i32::from(b.key == "gurdwara"),
                 prerequisite_building: Some("temple".into()),
-                mutually_exclusive_buildings: beliefs()
-                    .into_iter()
-                    .filter(|other| other.category == Category::Worship && other.key != b.key)
+                mutually_exclusive_buildings: WORSHIP_BELIEFS
+                    .iter()
+                    .filter(|other| other.key != b.key)
                     .map(|other| other.key.into())
                     .collect(),
                 ..Default::default()
@@ -505,21 +526,23 @@ pub fn allows_building_faith_purchase(
         })
 }
 fn worship_base(rules: &Ruleset, key: &str) -> Option<Belief> {
-    let mut worship = definitions().filter(|belief| belief.category == Category::Worship);
+    let catalog_position = |key: &str| WORSHIP_BELIEFS.iter().position(|belief| belief.key == key);
     // A key without a replacement declaration can match only itself.
     if !rules.unique_content.contains_key(key) {
-        return worship
-            .find(|belief| belief.key == key)
-            .filter(|_| rules.buildings.contains_key(key));
+        let index = catalog_position(key)?;
+        return rules
+            .buildings
+            .contains_key(key)
+            .then_some(WORSHIP_BELIEFS[index]);
     }
-    worship.find(|belief| {
-        crate::civilization::is_kind(
-            rules,
-            crate::civilization::ContentKind::Building,
-            key,
-            belief.key,
-        )
+    // Validate the chain through its root before looking for the earliest catalog match.
+    infrastructure::root(rules, ContentKind::Building, key).ok()?;
+    std::iter::successors(Some(key), |&ancestor| {
+        rules.unique_content.get(ancestor)?.replaces.as_deref()
     })
+    .filter_map(catalog_position)
+    .min()
+    .map(|index| WORSHIP_BELIEFS[index])
 }
 fn city_has_worship_belief(game: &Game, city: CityId, belief: Belief) -> bool {
     game.cities
@@ -591,4 +614,53 @@ pub fn follower_belief_active(rules: &Ruleset, game: &Game, city: CityId, key: &
     game.cities
         .get(city)
         .is_some_and(|c| FollowerBenefits::new(rules, game, c).includes(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::civilization::UniqueContent;
+
+    #[test]
+    fn worship_replacement_uses_the_first_catalog_match_in_a_valid_chain() {
+        let mut rules = Ruleset::default();
+        install_rules(&mut rules);
+        assert_eq!(worship_base(&rules, "mosque").unwrap().key, "mosque");
+        assert!(worship_base(&rules, "not_a_building").is_none());
+
+        let replacement = |kind, parent: &str| UniqueContent {
+            constructible: true,
+            kind,
+            civilization: None,
+            leader: None,
+            replaces: Some(parent.into()),
+        };
+        rules
+            .buildings
+            .insert("new_worship".into(), BuildingDef::default());
+        for (key, parent) in [
+            ("new_worship", "mosque"),
+            ("mosque", "gurdwara"),
+            ("gurdwara", "wat"),
+        ] {
+            rules
+                .unique_content
+                .insert(key.into(), replacement(ContentKind::Building, parent));
+        }
+        assert_eq!(worship_base(&rules, "new_worship").unwrap().key, "gurdwara");
+
+        let wat = rules.buildings.remove("wat").unwrap();
+        assert!(worship_base(&rules, "wat").is_none());
+        assert!(worship_base(&rules, "new_worship").is_none());
+        rules.buildings.insert("wat".into(), wat);
+
+        rules
+            .unique_content
+            .insert("wat".into(), replacement(ContentKind::Unit, "mosque"));
+        assert!(worship_base(&rules, "new_worship").is_none());
+        rules
+            .unique_content
+            .insert("wat".into(), replacement(ContentKind::Building, "mosque"));
+        assert!(worship_base(&rules, "new_worship").is_none());
+    }
 }
