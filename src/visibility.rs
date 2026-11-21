@@ -431,8 +431,12 @@ pub(crate) fn refresh_visibility_with_passage(
     passage: Option<&PassageSight>,
 ) {
     // Freeze every player's own sight before sharing: no stale or transitive sight.
-    let mut base_sight: BTreeMap<_, _> =
-        game.players.ids().map(|id| (id, BTreeSet::new())).collect();
+    let plot_count = game.board.plots.len();
+    let mut base_sight: BTreeMap<_, _> = game
+        .players
+        .ids()
+        .map(|id| (id, SightPlots::new(plot_count)))
+        .collect();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     for (unit_id, unit) in game.units.iter() {
         let Some(source) = SightSource::from_unit(rules, game, unit_id, unit) else {
@@ -466,7 +470,9 @@ pub(crate) fn refresh_visibility_with_passage(
                 SightLine::Ground,
                 visible,
             );
-            visible.extend(city.territory.iter().copied());
+            for &plot in &city.territory {
+                visible.record(plot);
+            }
         }
         let suzerain = suzerains.entry(city.owner).or_insert_with(|| {
             let owner = game.players.get(city.owner)?;
@@ -489,7 +495,7 @@ pub(crate) fn refresh_visibility_with_passage(
     let mut journey_sight = BTreeSet::new();
     if let Some(passage) = passage {
         for waypoint in &passage.waypoints {
-            let mut known = BTreeSet::new();
+            let mut known = SightPlots::new(plot_count);
             for (index, &unit) in passage.participants.iter().enumerate() {
                 if let Some(sight) = passage.sight_at(rules, game, unit, index, waypoint) {
                     reveal_radius(
@@ -501,12 +507,17 @@ pub(crate) fn refresh_visibility_with_passage(
                     );
                 }
             }
+            let known = known.into_ordered();
             journey_sight.extend(known.iter().copied());
             waypoint_sight.push(known);
         }
     }
+    let base_sight: BTreeMap<_, _> = base_sight
+        .into_iter()
+        .map(|(id, sight)| (id, sight.into_ordered()))
+        .collect();
     let mut passage_players = BTreeSet::new();
-    let mut cliff_sight = vec![false; game.board.plots.len()];
+    let mut cliff_sight = vec![false; plot_count];
     for (&id, sight) in &base_sight {
         let mut visible = sight.clone();
         let emergency_partners = crate::congress::emergency_vision_partners(game, id);
@@ -523,14 +534,21 @@ pub(crate) fn refresh_visibility_with_passage(
             }
         }
         // Suzerainty grants city-center sight directly, outside the shareable base sight.
-        for &center in suzerain_sources.get(&id).into_iter().flatten() {
-            reveal_radius(
-                game,
-                center,
-                CITY_SIGHT_RANGE,
-                SightLine::Ground,
-                &mut visible,
-            );
+        if let Some(centers) = suzerain_sources.get(&id) {
+            let mut shared = SightPlots::new(plot_count);
+            for plot in visible {
+                shared.record(plot);
+            }
+            for &center in centers {
+                reveal_radius(
+                    game,
+                    center,
+                    CITY_SIGHT_RANGE,
+                    SightLine::Ground,
+                    &mut shared,
+                );
+            }
+            visible = shared.into_ordered();
         }
         let glimpsed = passage_for_player.map(|_| {
             passage_players.insert(id);
@@ -540,27 +558,6 @@ pub(crate) fn refresh_visibility_with_passage(
                 .collect::<BTreeSet<_>>()
         });
         let observed = glimpsed.as_ref().unwrap_or(&visible);
-        let technologies = &game.players.get(id).unwrap().technologies;
-        let known: Vec<_> = observed
-            .iter()
-            .filter_map(|p| {
-                game.board.get(*p).cloned().map(|mut v| {
-                    if v.resource
-                        .as_ref()
-                        .and_then(|k| rules.resources.get(k))
-                        .and_then(|r| r.reveal_technology.as_ref())
-                        .is_some_and(|k| !technologies.contains(k))
-                        && !v
-                            .resource
-                            .as_ref()
-                            .is_some_and(|key| crate::culture::resource_revealed(game, id, key))
-                    {
-                        v.resource = None;
-                    }
-                    (*p, v)
-                })
-            })
-            .collect();
         let already_met = &game.players.get(id).unwrap().met;
         let needs_contact = |owner| owner != id && !already_met.contains(&owner);
         // Keep unit and city encounter order for the first-meet callbacks.
@@ -606,7 +603,28 @@ pub(crate) fn refresh_visibility_with_passage(
                 }
             }
             player.discovered.extend(observed.iter().copied());
-            player.known_plots.extend(known);
+            let revealed = game
+                .systems
+                .culture
+                .people_effects
+                .revealed_resources
+                .get(&id);
+            for &plot in observed {
+                let Some(mut known) = game.board.get(plot).cloned() else {
+                    continue;
+                };
+                if let Some(resource) = &known.resource
+                    && rules
+                        .resources
+                        .get(resource)
+                        .and_then(|r| r.reveal_technology.as_ref())
+                        .is_some_and(|tech| !player.technologies.contains(tech))
+                    && !revealed.is_some_and(|resources| resources.contains(resource))
+                {
+                    known.resource = None;
+                }
+                player.known_plots.insert(plot, known);
+            }
             player.visible = visible;
             player.met.extend(new_contacts.iter().copied());
         }
@@ -654,26 +672,60 @@ fn record_visible_cliffs(
     }
 }
 
+/// Temporary radius membership with only the visited plots to sort for publication.
+struct SightPlots {
+    marks: Vec<bool>,
+    plots: Vec<PlotId>,
+}
+
+impl SightPlots {
+    fn new(plot_count: usize) -> Self {
+        Self {
+            marks: vec![false; plot_count],
+            plots: Vec::new(),
+        }
+    }
+
+    fn contains(&self, plot: PlotId) -> bool {
+        self.marks
+            .get(plot.index())
+            .copied()
+            .unwrap_or_else(|| self.plots.contains(&plot))
+    }
+
+    fn record(&mut self, plot: PlotId) {
+        if let Some(mark) = self.marks.get_mut(plot.index()) {
+            *mark = true;
+        }
+        self.plots.push(plot);
+    }
+
+    fn into_ordered(self) -> BTreeSet<PlotId> {
+        self.plots.into_iter().collect()
+    }
+}
+
 fn reveal_radius(
     game: &Game,
     center: PlotId,
     radius: u32,
     line: SightLine,
-    visible: &mut BTreeSet<PlotId>,
+    visible: &mut SightPlots,
 ) {
     let Some(hex) = game.board.hex(center) else {
         return;
     };
+    let geometry = game.board.geometry();
     let radius = radius as i32;
     for dq in -radius..=radius {
         for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
-            if let Some(p) = game.board.id_at(crate::hex::Hex {
+            if let Some(p) = geometry.id_at(crate::hex::Hex {
                 q: hex.q + dq,
                 r: hex.r + dr,
-            }) && !visible.contains(&p)
+            }) && !visible.contains(p)
                 && line.unobstructed(game, center, p)
             {
-                visible.insert(p);
+                visible.record(p);
             }
         }
     }
