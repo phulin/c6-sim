@@ -1720,8 +1720,23 @@ pub fn on_citystate_event(
                     Era::Renaissance | Era::Industrial => 6,
                     _ => 9,
                 };
-                place_envoys(rules, game, *actor, cs, EnvoyAward::Liberation(envoys));
+                trace.extend(place_envoys(
+                    rules,
+                    game,
+                    *actor,
+                    cs,
+                    EnvoyAward::Liberation(envoys),
+                ));
                 align_city_state_wars(game);
+                super::border_expulsion::relocate(
+                    rules,
+                    game,
+                    super::border_expulsion::AccessLoss::CityStateLiberation {
+                        city: *city,
+                        liberator: *actor,
+                    },
+                    &mut trace,
+                );
             }
         }
 

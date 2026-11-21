@@ -1,6 +1,6 @@
 use crate::{
     air::{Aircraft, Base},
-    ids::{PlayerId, PlotId, UnitId},
+    ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Game, Unit},
     query::{
         self,
@@ -19,10 +19,11 @@ pub(super) enum AccessLoss<'a> {
     DeclaredWars(&'a BTreeSet<(PlayerId, PlayerId)>),
     EndedWars(&'a BTreeSet<(PlayerId, PlayerId)>),
     LoyaltyFlip(&'a BTreeSet<PlotId>),
+    CityStateLiberation { city: CityId, liberator: PlayerId },
 }
 
 impl AccessLoss<'_> {
-    fn affects(&self, plot: PlotId, owner: PlayerId, visitor: PlayerId) -> bool {
+    fn affects(&self, game: &Game, plot: PlotId, owner: PlayerId, visitor: PlayerId) -> bool {
         match self {
             Self::ExpiredAgreements(pairs)
             | Self::LostSuzerainty(pairs)
@@ -31,6 +32,13 @@ impl AccessLoss<'_> {
             Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
             Self::CityTransfer(plots) | Self::LoyaltyFlip(plots) => {
                 plots.contains(&plot) && visitor != owner
+            }
+            Self::CityStateLiberation { city, .. } => {
+                visitor != owner
+                    && game
+                        .cities
+                        .get(*city)
+                        .is_some_and(|city| city.owner == owner && city.territory.contains(&plot))
             }
         }
     }
@@ -47,7 +55,7 @@ impl AccessLoss<'_> {
             let class = rules.units[&unit.kind].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
         }
-        self.forbids_landing(game, unit.plot, owner, unit.owner)
+        self.forbids_landing(rules, game, unit, unit.plot, owner)
             || !territorial_entry_allowed(rules, game, id, Some(owner))
             || matches!(self, Self::LoyaltyFlip(_))
                 && (foreign_site_blocks_placement(game, unit.owner, unit.plot)
@@ -58,15 +66,30 @@ impl AccessLoss<'_> {
     // into enemy territory is legal once the war has begun.
     fn forbids_landing(
         &self,
+        rules: &Ruleset,
         game: &Game,
+        unit: &Unit,
         plot: PlotId,
         owner: PlayerId,
-        visitor: PlayerId,
     ) -> bool {
         match self {
-            Self::DeclaredWars(pairs) => pairs.contains(&(owner, visitor)),
+            Self::DeclaredWars(pairs) => pairs.contains(&(owner, unit.owner)),
             Self::CityTransfer(plots) => {
-                plots.contains(&plot) && crate::systems::is_at_war(game, owner, visitor)
+                plots.contains(&plot) && crate::systems::is_at_war(game, owner, unit.owner)
+            }
+            Self::CityStateLiberation { city, liberator } => {
+                unit.owner == *liberator
+                    && game.cities.get(*city).is_some_and(|city| {
+                        city.owner == owner
+                            && city.territory.contains(&plot)
+                            && game
+                                .board
+                                .geometry()
+                                .distance(city.plot, plot)
+                                .is_some_and(|d| d <= 1)
+                    })
+                    && query::OccupancyLayer::for_unit(rules, &unit.kind, unit.embarked)
+                        .is_some_and(query::OccupancyLayer::is_surface_combat)
             }
             _ => false,
         }
@@ -115,13 +138,17 @@ pub(super) fn relocate(
             "A unit was expelled after a Loyalty flip",
             "Loyalty flip left no legal tile for a displaced unit",
         ),
+        AccessLoss::CityStateLiberation { .. } => (
+            "A unit was expelled after City-State liberation",
+            "City-State liberation left no legal tile for a displaced unit",
+        ),
     };
     let mut displaced: BTreeSet<_> = game
         .units
         .iter()
         .filter_map(|(id, unit)| {
             let owner = game.board.get(unit.plot)?.owner?;
-            (loss.affects(unit.plot, owner, unit.owner)
+            (loss.affects(game, unit.plot, owner, unit.owner)
                 && unit.hp > 0
                 && crate::unit_orders::has_route_domain(rules, unit)
                 && loss.requires_displacement(rules, game, id, unit, owner))
@@ -228,7 +255,7 @@ fn legal_landing(
         || !territorial_entry_allowed(rules, game, id, tile.owner)
         || tile
             .owner
-            .is_some_and(|owner| loss.forbids_landing(game, to, owner, unit.owner))
+            .is_some_and(|owner| loss.forbids_landing(rules, game, unit, to, owner))
         || foreign_site_blocks_placement(game, unit.owner, to)
         || matches!(loss, AccessLoss::LoyaltyFlip(_))
             && crate::rock_bands::may_enter(rules, game, id, to) == Some(false)
