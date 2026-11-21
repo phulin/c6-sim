@@ -259,6 +259,12 @@ pub(super) fn publish_decisions_with_passage(
     }
     // Resolve all queued recruitments before failing any remaining Great Person quests.
     crate::diplomacy::reconcile_great_person_quests(rules, game);
+    finish_if_no_surviving_majors(game, trace);
+    game.flow.phase = ResolutionPhase::Decisions;
+}
+
+/// Major extinction keeps the historical actor and ends play before another activation.
+pub(super) fn finish_if_no_surviving_majors(game: &mut Game, trace: &mut Vec<String>) -> bool {
     if game.phase != Phase::Finished
         && !game
             .players
@@ -269,5 +275,5 @@ pub(super) fn publish_decisions_with_passage(
         game.world.winner = None;
         trace.push("Game finished without a winner: no surviving major civilizations".into());
     }
-    game.flow.phase = ResolutionPhase::Decisions;
+    game.phase == Phase::Finished
 }

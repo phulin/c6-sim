@@ -192,16 +192,19 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
             || !game.world.victory_conditions.is_enabled(VictoryKind::Score),
         "No Turn Limit requires Score Victory to be disabled",
     )?;
-    require(
-        game.players
-            .get(game.active_player)
-            .is_some_and(|p| p.alive),
-        "active player must exist and be alive",
-    )?;
+    let active_player = game
+        .players
+        .get(game.active_player)
+        .ok_or("active player must exist")?;
     let has_alive_major = game
         .players
         .iter()
         .any(|(_, p)| p.alive && p.kind == PlayerKind::Major);
+    let major_extinction = !has_alive_major && game.world.winner.is_none();
+    require(
+        active_player.alive || (game.phase == Phase::Finished && major_extinction),
+        "active player must be alive outside winnerless major extinction",
+    )?;
     let phase_valid = match game.phase {
         Phase::Decisions => game.world.winner.is_none() && has_alive_major,
         Phase::Finished => {

@@ -1,5 +1,5 @@
 use super::{
-    events::{publish_decisions, settle_semantic_effects},
+    events::{finish_if_no_surviving_majors, publish_decisions, settle_semantic_effects},
     *,
 };
 use crate::{query, research::ResearchKind};
@@ -14,25 +14,27 @@ pub(super) fn end_turn(
     advance_after_activation(rules, game, actor, events);
 }
 
-/// Finish sequencing after a removed actor without awarding that actor upkeep.
+/// Sequence the next activation after upkeep or voluntary removal of the actor.
 pub(super) fn advance_after_activation(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
-    let Some((next, round)) = next_activation(game, actor, &std::collections::BTreeSet::new()) else {
-        game.phase = Phase::Finished;
+    if finish_if_no_surviving_majors(game, events) {
         return;
-    };
+    }
+    let (next, round) = next_activation(game, actor, &std::collections::BTreeSet::new())
+        .expect("a surviving major has an activation");
     let next = if round {
         advance_round(rules, game, events);
         // Round effects such as loyalty can change the living roster.
-        let Some(first) = living_players(game).next() else {
-            game.phase = Phase::Finished;
+        if finish_if_no_surviving_majors(game, events) {
             return;
-        };
-        first
+        }
+        living_players(game)
+            .next()
+            .expect("a surviving major has an activation")
     } else {
         next
     };
