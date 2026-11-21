@@ -4,7 +4,7 @@ use c6_sim::{
     hex::Hex,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Player, PlayerKind, Plot, Terrain, Unit},
-    npc::{self, CampPhase, CampUnit, RaidTarget, Role},
+    npc::{self, CampKind, CampPhase, CampUnit, RaidTarget, Role},
     policy::{NpcPolicy, Policy},
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -232,5 +232,167 @@ fn returning_scout_uses_the_same_observed_route_or_fallback_across_hidden_change
             choices.push(chosen);
         }
         assert_eq!(choices, [expected.clone(), expected]);
+    }
+}
+
+fn exploration() -> RouteFixture {
+    let mut fixture = detour();
+    let game = &mut fixture.sim.game;
+    game.systems.npc.units.get_mut(&fixture.scout).unwrap().role = Role::Scout { report: None };
+    let player = game.players.get_mut(fixture.barbarian).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    // The Scout has remembered terrain around both offered moves. The only
+    // frontier lies beyond several steps of the passable detour.
+    player.known_plots = game
+        .board
+        .plots
+        .iter()
+        .enumerate()
+        .map(|(index, tile)| (PlotId(index as u32), tile.clone()))
+        .filter(|(plot, _)| *plot != fixture.path[4])
+        .collect();
+    player.discovered = player.known_plots.keys().copied().collect();
+    fixture
+}
+
+#[test]
+fn searching_scout_crosses_explored_terrain_to_reach_the_frontier() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        dead_end,
+        path,
+        ..
+    } = exploration();
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&Command::MoveUnit {
+        unit: scout,
+        to: dead_end,
+    }));
+    for seed in 0..8 {
+        assert_eq!(
+            NpcPolicy::new(seed).choose_frame(&frame),
+            Some(Command::MoveUnit {
+                unit: scout,
+                to: path[0]
+            })
+        );
+    }
+
+    let frontier = path[4];
+    let mut policy = NpcPolicy::new(4);
+    for to in path.into_iter().take(3) {
+        let frame = sim.decision_frame().unwrap();
+        assert!(!frame.observation().known_tiles.contains_key(&frontier));
+        let step = Command::MoveUnit { unit: scout, to };
+        assert_eq!(policy.choose_frame(&frame), Some(step.clone()));
+        sim.execute(barbarian, step).unwrap();
+    }
+    assert!(
+        sim.game
+            .players
+            .get(barbarian)
+            .unwrap()
+            .discovered
+            .contains(&frontier)
+    );
+}
+
+#[test]
+fn searching_scout_routes_using_remembered_terrain_and_ignores_hidden_changes() {
+    let RouteFixture {
+        sim, scout, path, ..
+    } = exploration();
+    let mut changed = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    changed.game.board.get_mut(path[2]).unwrap().terrain = Terrain::Mountain;
+    changed.game.board.get_mut(path[4]).unwrap().terrain = Terrain::Ocean;
+    for world in [&sim, &changed] {
+        let frame = world.decision_frame().unwrap();
+        let observation = frame.observation();
+        assert!(!observation.visible.contains(&path[2]));
+        assert_eq!(
+            observation.known_tiles[&path[2]].terrain,
+            Terrain::Grassland
+        );
+        assert!(!observation.known_tiles.contains_key(&path[4]));
+        let expected = Some(Command::MoveUnit {
+            unit: scout,
+            to: path[0],
+        });
+        assert_eq!(NpcPolicy::new(19).choose_frame(&frame), expected);
+        assert_eq!(
+            NpcPolicy::new(19).choose(observation, &world.decision()),
+            expected
+        );
+    }
+}
+
+#[test]
+fn searching_scout_prefers_an_immediate_frontier() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        dead_end,
+        ..
+    } = exploration();
+    let geometry = sim.game.board.geometry();
+    let adjacent = geometry
+        .id_at(geometry.hex(dead_end).unwrap().neighbor(0))
+        .unwrap();
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    assert!(!player.visible.contains(&adjacent));
+    player.known_plots.remove(&adjacent);
+    player.discovered.remove(&adjacent);
+    assert_eq!(
+        NpcPolicy::new(19).choose_frame(&sim.decision_frame().unwrap()),
+        Some(Command::MoveUnit {
+            unit: scout,
+            to: dead_end
+        })
+    );
+}
+
+#[test]
+fn searching_naval_scout_routes_through_known_coast() {
+    let RouteFixture {
+        mut sim,
+        barbarian,
+        scout,
+        home,
+        dead_end,
+        path,
+        ..
+    } = exploration();
+    let game = &mut sim.game;
+    let unit = game.units.get_mut(scout).unwrap();
+    unit.kind = "galley".into();
+    let origin = unit.plot;
+    game.world.camps.get_mut(&home).unwrap().kind = CampKind::Naval;
+    let player = game.players.get_mut(barbarian).unwrap();
+    for plot in [origin, dead_end].into_iter().chain(path) {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        if let Some(tile) = player.known_plots.get_mut(&plot) {
+            tile.terrain = Terrain::Coast;
+        }
+    }
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&Command::MoveUnit {
+        unit: scout,
+        to: dead_end
+    }));
+    for seed in 0..8 {
+        assert_eq!(
+            NpcPolicy::new(seed).choose_frame(&frame),
+            Some(Command::MoveUnit {
+                unit: scout,
+                to: path[0]
+            })
+        );
     }
 }

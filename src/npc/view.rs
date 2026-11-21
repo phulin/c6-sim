@@ -56,14 +56,14 @@ pub fn policy_score(
     npc: &Observation,
     command: &Command,
 ) -> Option<i64> {
-    policy_score_with_routes(o, npc, command, &ScoutReturnRoutes::default())
+    policy_score_with_routes(o, npc, command, &ScoutRoutes::default())
 }
 
 pub(crate) fn policy_score_with_routes(
     o: &crate::visibility::Observation,
     npc: &Observation,
     command: &Command,
-    routes: &ScoutReturnRoutes,
+    routes: &ScoutRoutes,
 ) -> Option<i64> {
     let (unit, to) = match command {
         Command::MoveUnit { unit, to } => (unit, to),
@@ -94,7 +94,12 @@ pub(crate) fn policy_score_with_routes(
                 .into_iter()
                 .filter(|plot| !o.known_tiles.contains_key(plot))
                 .count();
-            return Some(1500 + frontier as i64 * 100);
+            let route_bonus = if routes.preferred(*unit, *to) == Some(true) {
+                50
+            } else {
+                0
+            };
+            return Some(1500 + frontier as i64 * 100 + route_bonus);
         }
         UnitMission::Raid {
             destination: Some(plot),

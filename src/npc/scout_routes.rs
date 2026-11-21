@@ -12,14 +12,23 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_CONTINUATION_STEPS: u32 = 12;
 
 #[derive(Default)]
-pub(crate) struct ScoutReturnRoutes(BTreeMap<UnitId, BTreeSet<PlotId>>);
+pub(crate) struct ScoutRoutes(BTreeMap<UnitId, BTreeSet<PlotId>>);
 
 struct Obstacles {
     occupied: BTreeSet<PlotId>,
     blocked: BTreeSet<PlotId>,
 }
 
-impl ScoutReturnRoutes {
+impl Obstacles {
+    fn passable(&self, o: &Observation, caps: &MovementCapabilities, plot: PlotId) -> bool {
+        !self.blocked.contains(&plot)
+            && o.known_tiles
+                .get(&plot)
+                .is_some_and(|tile| terrain_entry_allowed(caps, tile))
+    }
+}
+
+impl ScoutRoutes {
     pub(crate) fn for_choices<'a>(
         o: &Observation,
         choices: impl Iterator<Item = &'a Command>,
@@ -27,22 +36,27 @@ impl ScoutReturnRoutes {
         let Some(npc) = &o.domains.npc else {
             return Self::default();
         };
-        let mut offered = BTreeMap::<_, BTreeSet<_>>::new();
-        for command in choices {
-            if let Command::MoveUnit { unit, to } = command
-                && let Some(UnitMission::Scout {
-                    return_to: Some(home),
-                }) = npc.missions.get(unit)
-            {
-                offered.entry((*unit, *home)).or_default().insert(*to);
-            }
-        }
-        if offered.is_empty() {
-            return Self::default();
-        }
         let Some(geometry) = HexGeometry::new(o.width, o.height, o.wrap_x) else {
             return Self::default();
         };
+        let mut offered = BTreeMap::<_, BTreeSet<_>>::new();
+        for command in choices {
+            if let Command::MoveUnit { unit, to } = command
+                && let Some(UnitMission::Scout { return_to }) = npc.missions.get(unit)
+            {
+                offered.entry((*unit, *return_to)).or_default().insert(*to);
+            }
+        }
+        offered.retain(|(_, home), destinations| {
+            home.is_some()
+                || destinations.len() > 1
+                    && !destinations.iter().any(|&plot| {
+                        !o.known_tiles.contains_key(&plot) || borders_unknown(o, geometry, plot)
+                    })
+        });
+        if offered.is_empty() {
+            return Self::default();
+        }
 
         let mut blocked: BTreeSet<_> = o
             .cities
@@ -79,15 +93,18 @@ impl ScoutReturnRoutes {
             ) else {
                 continue;
             };
-            let best = preferred_steps(
-                o,
-                geometry,
-                caps,
-                scout.plot,
-                home,
-                &destinations,
-                &obstacles,
-            );
+            let best = match home {
+                Some(home) => return_steps(
+                    o,
+                    geometry,
+                    caps,
+                    scout.plot,
+                    home,
+                    &destinations,
+                    &obstacles,
+                ),
+                None => exploration_steps(o, geometry, caps, scout.plot, &destinations, &obstacles),
+            };
             if !best.is_empty() {
                 preferred.insert(unit, best);
             }
@@ -100,7 +117,21 @@ impl ScoutReturnRoutes {
     }
 }
 
-fn preferred_steps(
+fn open_edge(o: &Observation, caps: &MovementCapabilities, from: PlotId, to: PlotId) -> bool {
+    match caps.domain {
+        Domain::Land => !crate::cliffs::observed_surface_blocked(
+            o,
+            from,
+            to,
+            is_water(&o.known_tiles[&from]),
+            is_water(&o.known_tiles[&to]),
+        ),
+        Domain::Sea => crate::canals::observed_naval_edge(o, from, to),
+        Domain::Air => false,
+    }
+}
+
+fn return_steps(
     o: &Observation,
     geometry: HexGeometry,
     caps: &MovementCapabilities,
@@ -113,22 +144,8 @@ fn preferred_steps(
     // occupied offered tile enters the search, that layer ends the search.
     let enterable = |plot| {
         plot != origin
-            && !obstacles.blocked.contains(&plot)
             && (!obstacles.occupied.contains(&plot) || offered.contains(&plot))
-            && o.known_tiles
-                .get(&plot)
-                .is_some_and(|tile| terrain_entry_allowed(caps, tile))
-    };
-    let open_edge = |from, to| match caps.domain {
-        Domain::Land => !crate::cliffs::observed_surface_blocked(
-            o,
-            from,
-            to,
-            is_water(&o.known_tiles[&from]),
-            is_water(&o.known_tiles[&to]),
-        ),
-        Domain::Sea => crate::canals::observed_naval_edge(o, from, to),
-        Domain::Air => false,
+            && obstacles.passable(o, caps, plot)
     };
 
     // Search back from the report ring. The first layer with an offered move
@@ -155,10 +172,60 @@ fn preferred_steps(
                 geometry
                     .neighbors(to)
                     .into_iter()
-                    .filter(move |&from| enterable(from) && open_edge(from, to))
+                    .filter(move |&from| enterable(from) && open_edge(o, caps, from, to))
             })
             .filter(|&plot| visited.insert(plot))
             .collect();
+        steps += 1;
+    }
+}
+
+fn borders_unknown(o: &Observation, geometry: HexGeometry, plot: PlotId) -> bool {
+    geometry
+        .neighbors(plot)
+        .into_iter()
+        .any(|neighbor| !o.known_tiles.contains_key(&neighbor))
+}
+
+fn exploration_steps(
+    o: &Observation,
+    geometry: HexGeometry,
+    caps: &MovementCapabilities,
+    origin: PlotId,
+    offered: &BTreeSet<PlotId>,
+    obstacles: &Obstacles,
+) -> BTreeSet<PlotId> {
+    // Search from all offered moves at once. Nodes reached in the same layer
+    // keep every shortest first step. Exclude the origin to avoid backtracking.
+    let mut visited = BTreeSet::from([origin]);
+    let mut layer: BTreeMap<_, _> = offered
+        .iter()
+        .map(|&plot| (plot, BTreeSet::from([plot])))
+        .collect();
+    let mut steps = 0;
+    loop {
+        let best: BTreeSet<_> = layer
+            .iter()
+            .filter(|(plot, _)| borders_unknown(o, geometry, **plot))
+            .flat_map(|(_, first_steps)| first_steps.iter().copied())
+            .collect();
+        if !best.is_empty() || layer.is_empty() || steps == MAX_CONTINUATION_STEPS {
+            return best;
+        }
+
+        visited.extend(layer.keys().copied());
+        let mut next_layer = BTreeMap::<_, BTreeSet<_>>::new();
+        for (plot, first_steps) in layer {
+            for next in geometry.neighbors(plot).into_iter().filter(|&next| {
+                !visited.contains(&next)
+                    && !obstacles.occupied.contains(&next)
+                    && obstacles.passable(o, caps, next)
+                    && open_edge(o, caps, plot, next)
+            }) {
+                next_layer.entry(next).or_default().extend(&first_steps);
+            }
+        }
+        layer = next_layer;
         steps += 1;
     }
 }

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) use camps::clear_camp;
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
-pub(crate) use scout_routes::ScoutReturnRoutes;
+pub(crate) use scout_routes::ScoutRoutes;
 pub(crate) use view::policy_score_with_routes;
 pub use view::{Observation, UnitMission, observe, policy_score};
 
