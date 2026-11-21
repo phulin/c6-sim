@@ -110,7 +110,7 @@ pub enum PolicyEffect {
     WallHousing(i32),
     ClassCombat(Vec<UnitClass>, i32),
     CityYields(CityCondition, Yields),
-    /// A conditional flat city yield using the definition-owned modifier rules.
+    /// A conditional city yield addition or percentage.
     CityYieldModifier(crate::modifier::Rule),
     CityYieldPercent(CityCondition, Yields),
     Housing(CityCondition, i32),
