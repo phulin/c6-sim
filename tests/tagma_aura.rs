@@ -100,6 +100,29 @@ fn radius_domain_owner_nonstacking_and_installed_definition_authority() {
 }
 
 #[test]
+fn wrapped_radius_and_strongest_source_are_evaluated_per_strength() {
+    let (mut r, mut g) = fixture();
+    g.board.wrap_x = true;
+    let west = 0;
+    let east = g.board.width - 1;
+    let recipient = unit(&mut g, 0, "warrior", west);
+    unit(&mut g, 0, "tagma", east);
+    unit(&mut g, 0, "warrior", west + 1);
+    r.units.get_mut("warrior").unwrap().support_aura = Some(UnitSupportAura {
+        range: 1,
+        recipient_domain: Domain::Land,
+        combat_strength: 7,
+        religious_strength: 3,
+    });
+    assert_eq!(strength_bonus(&r, &g, recipient, Strength::Combat), 7);
+    assert_eq!(strength_bonus(&r, &g, recipient, Strength::Religious), 4);
+
+    g.board.wrap_x = false;
+    assert_eq!(strength_bonus(&r, &g, recipient, Strength::Combat), 7);
+    assert_eq!(strength_bonus(&r, &g, recipient, Strength::Religious), 3);
+}
+
+#[test]
 fn self_exclusion_mutual_tagmas_colocated_apostles_and_query_purity() {
     let (r, mut g) = fixture();
     let first = unit(&mut g, 0, "tagma", 0);

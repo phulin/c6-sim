@@ -1,6 +1,7 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
 use super::{Condition, Context};
 use crate::{
+    hex::Board,
     ids::{CityId, PlayerId, PlotId},
     model::{City, Feature, Game, Plot},
     rules::Ruleset,
@@ -126,13 +127,30 @@ pub struct WonderModifier<'a> {
     pub adjustments: Adjustments,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct RecipientLocation {
+    pub owner: PlayerId,
+    pub plot: PlotId,
+}
+
+impl RecipientLocation {
+    pub(crate) fn same_owner(self, source_owner: PlayerId) -> bool {
+        self.owner == source_owner
+    }
+
+    pub(crate) fn within_radius(self, board: &Board, source_plot: PlotId, radius: u32) -> bool {
+        board
+            .distance(source_plot, self.plot)
+            .is_some_and(|distance| distance <= radius)
+    }
+}
+
 #[derive(Clone)]
 struct RecipientFacts<'a> {
     kind: RecipientKind,
     city_id: CityId,
     city: &'a City,
-    owner: PlayerId,
-    plot_id: PlotId,
+    location: RecipientLocation,
     plot: Option<&'a Plot>,
     context: OnceCell<Context<'a>>,
 }
@@ -158,8 +176,10 @@ impl<'a> RecipientFacts<'a> {
             kind,
             city_id,
             city,
-            owner: city.owner,
-            plot_id,
+            location: RecipientLocation {
+                owner: city.owner,
+                plot: plot_id,
+            },
             plot,
             context: OnceCell::new(),
         })
@@ -186,11 +206,10 @@ impl<'a> RecipientFacts<'a> {
         condition: &RecipientCondition,
     ) -> bool {
         match condition {
-            RecipientCondition::SameOwner => self.owner == source_owner,
+            RecipientCondition::SameOwner => self.location.same_owner(source_owner),
             RecipientCondition::SameCity => self.city_id == source_city,
             RecipientCondition::WithinRadius(radius) => source_plot()
-                .and_then(|plot| game.board.distance(plot, self.plot_id))
-                .is_some_and(|distance| distance <= *radius),
+                .is_some_and(|plot| self.location.within_radius(&game.board, plot, *radius)),
             RecipientCondition::ExcludesFeature(feature) => {
                 self.plot.is_some_and(|plot| plot.feature != Some(*feature))
             }

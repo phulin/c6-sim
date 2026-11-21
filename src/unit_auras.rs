@@ -1,5 +1,5 @@
 //! Installed, contextual unit support. Queries do not mutate units or draw RNG.
-use crate::{ids::UnitId, model::Game, rules::Ruleset};
+use crate::{ids::UnitId, model::Game, modifier::RecipientLocation, rules::Ruleset};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strength {
@@ -20,17 +20,21 @@ pub fn strength_bonus(rules: &Ruleset, game: &Game, id: UnitId, effect: Strength
     let Some(owner) = game.players.get(unit.owner) else {
         return 0;
     };
+    let location = RecipientLocation {
+        owner: unit.owner,
+        plot: unit.plot,
+    };
     owner
         .units
         .iter()
         .filter_map(|source_id| {
             let source = game.units.get(*source_id)?;
-            if *source_id == id || source.owner != unit.owner {
+            if *source_id == id || !location.same_owner(source.owner) {
                 return None;
             }
             let aura = rules.units.get(&source.kind)?.support_aura?;
             if aura.recipient_domain != recipient.domain
-                || game.board.distance(unit.plot, source.plot)? > aura.range
+                || !location.within_radius(&game.board, source.plot, aura.range)
             {
                 return None;
             }
