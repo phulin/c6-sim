@@ -532,25 +532,15 @@ pub fn validate(
         }
         Command::Recruit { class, payment } => candidate(game, *class).is_some_and(|d| {
             !p.cities.is_empty()
-                && crate::civilization::complete::can_earn_person(rules, p, *class)
+                && eligible_to_earn_person(rules, game, actor, *class)
                 && (*class != Class::Prophet
-                    || (p.religion.is_none()
-                        && !p.units.iter().any(|u| {
-                            game.units
-                                .get(*u)
-                                .is_some_and(|u| u.kind == "great_prophet")
-                        })
-                        && game.world.religions.len() < crate::religion::religion_limit(game)
-                        && !game.systems.culture.people.iter().any(|p| {
-                            p.owner == actor
-                                && roster()
-                                    .iter()
-                                    .any(|d| d.id == p.definition && d.class == Class::Prophet)
-                        })
-                        && crate::civilization::complete::can_found_religion(rules, game, actor)
-                        && p.capital.is_some_and(|c| {
-                            crate::query::deployment_plot(rules, game, c, "great_prophet").is_some()
-                        })))
+                    || (!p.units.iter().any(|u| {
+                        game.units
+                            .get(*u)
+                            .is_some_and(|u| u.kind == "great_prophet")
+                    }) && p.capital.is_some_and(|c| {
+                        crate::query::deployment_plot(rules, game, c, "great_prophet").is_some()
+                    })))
                 && !game
                     .systems
                     .culture

@@ -312,7 +312,10 @@ fn eligible_quest_kind(
                     .get(*target)
                     .is_some_and(|p| crate::research::ResearchKind::Civic.can_receive_boost(p, k))
         }
-        Quest::RecruitGreatPerson(_) => true,
+        Quest::RecruitGreatPerson(class) => {
+            crate::culture::race_is_open(game, *class)
+                && crate::culture::eligible_to_earn_person(rules, game, *target, *class)
+        }
         Quest::TrainUnit(k) => game.players.get(*target).is_some_and(|player| {
             crate::unit_economy::availability(rules, player, k)
                 .is_some_and(|available| available.can_train())
@@ -933,6 +936,7 @@ pub fn on_player_turn(_rules: &Ruleset, _game: &mut Game, _actor: PlayerId) -> V
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
     reconcile_train_unit_quests(rules, game, None);
+    reconcile_great_person_quests(rules, game);
     let mut events = reconcile_luxury_leases(rules, game);
     events.extend(expire_and_pay(game));
     advance_alliances(rules, game);

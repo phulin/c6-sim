@@ -60,6 +60,20 @@ ResearchCompleted and round reconciliation fail requests only for an explicit
 hard cutoff or identity exclusion, through the canonical matching failure path.
 Missing unlocks and temporary acquisition failures never cancel a request. Stock
 coverage remains partial and resource-sensitive successor suppression is
-unsupported. Great-person exhaustion and other arbitrary impossible objectives
-still need their own established availability rules. These limits do not make
-ordinary incomplete requests expire with eras.
+unsupported.
+
+Recruit a Great Person requests follow the simulator's shared class races.
+An active candidate can outlast its era. If it is gone, the race stays open only
+while its era-eligible pool has an unclaimed and unskipped candidate. The Great
+Prophet race also uses the existing recruitment and religion limits. A player
+who previously recruited a Great Prophet or founded a religion cannot receive
+another Great Prophet request. Permanent civilization and leader restrictions
+apply to their respective classes. [City-state quests](https://civilization.fandom.com/wiki/City-state_%28Civ6%29#City-state_quests) ·
+[Gathering Storm Civilopedia — Earning Great People](https://www.civilopedia.net/en-US/gathering-storm/concepts/greatpeople_2/)
+
+Points, patronage funds, deployment space, and personal passes on a candidate
+have no effect on quest feasibility. Every queued recruitment completes eligible
+matching requests before exhaustion fails remaining requests at the decision
+boundary. Round reconciliation also covers stale requests. Both outcomes use
+the usual World Era reissue rules, and other impossible objectives still need
+their own availability rules.

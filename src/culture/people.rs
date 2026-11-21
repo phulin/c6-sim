@@ -202,25 +202,22 @@ pub struct Race {
     pub cost: i32,
     pub appearance_era: Era,
 }
-fn race_pool(game: &Game, class: Class) -> Vec<&'static PersonDef> {
-    let available: Vec<_> = roster()
-        .iter()
-        .filter(|d| {
-            d.class == class
-                && !game.systems.culture.claimed.contains(&d.id)
-                && !game.systems.culture.skipped.contains(&d.id)
-        })
-        .collect();
+fn unclaimed_person(game: &Game, d: &PersonDef) -> bool {
+    !game.systems.culture.claimed.contains(&d.id) && !game.systems.culture.skipped.contains(&d.id)
+}
+fn future_race_candidates(
+    game: &Game,
+    class: Class,
+) -> impl Iterator<Item = &'static PersonDef> + Clone + '_ {
     let world = game.world.era.max(Era::Classical);
-    let era = available
+    roster()
         .iter()
-        .filter(|d| d.era >= world)
-        .map(|d| d.era)
-        .min();
-    available
-        .into_iter()
-        .filter(|d| Some(d.era) == era)
-        .collect()
+        .filter(move |d| d.class == class && d.era >= world && unclaimed_person(game, d))
+}
+fn race_pool(game: &Game, class: Class) -> Vec<&'static PersonDef> {
+    let available = future_race_candidates(game, class);
+    let era = available.clone().map(|d| d.era).min();
+    available.filter(|d| Some(d.era) == era).collect()
 }
 fn race_base_cost(game: &Game, d: &PersonDef) -> i32 {
     let mut cost = i64::from(era_cost(d.era));
@@ -236,20 +233,28 @@ fn race_base_cost(game: &Game, d: &PersonDef) -> i32 {
     let speed = crate::environment::speed_percent(game);
     (cost * i64::from(speed) / 100).min(i64::from(i32::MAX)) as i32 / 100 * 100
 }
+fn race_has_capacity(game: &Game, class: Class) -> bool {
+    class != Class::Prophet
+        || (remaining_prophets(game) > 0
+            && game.world.religions.len() < crate::religion::religion_limit(game))
+}
+fn active_race_candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
+    let race = game.systems.culture.people_effects.races.get(&class)?;
+    roster()
+        .iter()
+        .find(|d| d.id == race.definition && unclaimed_person(game, d))
+}
+/// An active candidate can outlast its era; the fallback pool observes the era cutoff.
+pub(crate) fn race_is_open(game: &Game, class: Class) -> bool {
+    race_has_capacity(game, class)
+        && (active_race_candidate(game, class).is_some()
+            || future_race_candidates(game, class).next().is_some())
+}
 pub(super) fn race_candidate(game: &Game, class: Class) -> Option<&'static PersonDef> {
-    if class == Class::Prophet
-        && (remaining_prophets(game) == 0
-            || game.world.religions.len() >= crate::religion::religion_limit(game))
-    {
+    if !race_has_capacity(game, class) {
         return None;
     }
-    if let Some(r) = game.systems.culture.people_effects.races.get(&class)
-        && let Some(d) = roster().iter().find(|d| {
-            d.id == r.definition
-                && !game.systems.culture.claimed.contains(&d.id)
-                && !game.systems.culture.skipped.contains(&d.id)
-        })
-    {
+    if let Some(d) = active_race_candidate(game, class) {
         return Some(d);
     }
     let pool = race_pool(game, class);
@@ -262,6 +267,26 @@ pub(super) fn race_candidate(game: &Game, class: Class) -> Option<&'static Perso
         .cloned()
         .unwrap_or_else(|| crate::rng::Rng::new(game.seed ^ class as u64));
     Some(pool[rng.below(pool.len() as u32)? as usize])
+}
+/// Rules and retained history can permanently exclude a player from a class.
+pub(crate) fn eligible_to_earn_person(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    class: Class,
+) -> bool {
+    game.players.get(actor).is_some_and(|player| {
+        crate::civilization::complete::can_earn_person(rules, player, class)
+            && (class != Class::Prophet
+                || (player.religion.is_none()
+                    && crate::civilization::complete::can_found_religion(rules, game, actor)
+                    && !game.systems.culture.people.iter().any(|person| {
+                        person.owner == actor
+                            && roster()
+                                .iter()
+                                .any(|d| d.id == person.definition && d.class == Class::Prophet)
+                    })))
+    })
 }
 pub fn initialize_people_races(game: &mut Game) {
     for class in Class::ALL {

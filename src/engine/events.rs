@@ -243,5 +243,7 @@ pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Ve
             break;
         }
     }
+    // Resolve all queued recruitments before failing any remaining Great Person quests.
+    crate::diplomacy::reconcile_great_person_quests(rules, game);
     game.flow.phase = ResolutionPhase::Decisions;
 }

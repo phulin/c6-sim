@@ -4,10 +4,11 @@ mod configuration_fixture;
 use c6_sim::{
     Command, Simulator,
     content::stock_ruleset,
+    culture::{self, Class, Payment},
     diplomacy::{self as d, Quest},
     engine::{self, GameEvent},
     ids::{PlayerId, PlotId},
-    model::{Era, PlayerKind},
+    model::{Era, PlayerKind, Religion},
     research::{self, ResearchKind},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -111,6 +112,228 @@ fn next_world_era(s: &mut Simulator) {
     s.execute(CS, Command::EndTurn).unwrap();
     assert!(s.game.world.era > era);
 }
+
+fn great_person_offer(s: &Simulator, actor: PlayerId, class: Class) -> bool {
+    d::observe(&s.rules, &s.game, CS)
+        .eligibility
+        .quest_offers
+        .get(&actor)
+        .is_some_and(|offers| offers.contains(&Quest::RecruitGreatPerson(class)))
+}
+
+fn keep_last_candidate(s: &mut Simulator, class: Class) -> String {
+    let last = culture::candidate(&s.game, class).unwrap().id.clone();
+    s.game.systems.culture.claimed.extend(
+        culture::roster()
+            .iter()
+            .filter(|person| person.class == class && person.id != last)
+            .map(|person| person.id.clone()),
+    );
+    last
+}
+
+fn fund_candidate(s: &mut Simulator, actor: PlayerId, class: Class) {
+    let person = culture::candidate(&s.game, class).unwrap();
+    let points = culture::recruitment_cost(&s.game, actor, person);
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert(class.key().into(), points);
+}
+
+fn found_capital(s: &mut Simulator, actor: PlayerId) {
+    s.game.active_player = actor;
+    let (settler, _) = s
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == actor && unit.kind == "settler")
+        .unwrap();
+    s.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: format!("Capital {}", actor.0),
+        },
+    )
+    .unwrap();
+}
+
+fn recruit(s: &mut Simulator, actor: PlayerId, class: Class) {
+    fund_candidate(s, actor, class);
+    s.game.active_player = actor;
+    s.execute(
+        actor,
+        Command::System(SystemCommand::Culture(culture::Command::Recruit {
+            class,
+            payment: Payment::Points,
+        })),
+    )
+    .unwrap();
+}
+
+#[test]
+fn last_great_scientist_rewards_the_recruiter_and_fails_rival_quests() {
+    let mut s = fixture();
+    found_capital(&mut s, A);
+    let class = Class::Scientist;
+    keep_last_candidate(&mut s, class);
+    issue(&mut s, A, Quest::RecruitGreatPerson(class));
+    issue(&mut s, B, Quest::RecruitGreatPerson(class));
+
+    recruit(&mut s, A, class);
+    assert!(culture::candidate(&s.game, class).is_none());
+    assert!(pending(&s, A).is_none());
+    assert!(pending(&s, B).is_none());
+    assert!(resolution(&s, A, true));
+    assert!(!resolution(&s, A, false));
+    assert!(resolution(&s, B, false));
+    assert!(!resolution(&s, B, true));
+    assert_eq!(envoys(&s, A), 1);
+    assert_eq!(envoys(&s, B), 0);
+    assert!(!offers(&s, B));
+
+    next_world_era(&mut s);
+    assert!(offers(&s, B));
+    s.game.active_player = CS;
+    let before = s.snapshot_json().unwrap();
+    assert!(!great_person_offer(&s, B, class));
+    assert!(
+        s.execute(
+            CS,
+            Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
+                target: B,
+                quest: Quest::RecruitGreatPerson(class),
+            })),
+        )
+        .is_err()
+    );
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    issue(&mut s, B, Quest::RecruitGreatPerson(Class::Merchant));
+}
+
+#[test]
+fn personal_pass_keeps_great_person_quests_until_the_race_closes() {
+    let mut s = fixture();
+    let class = Class::Scientist;
+    let last = keep_last_candidate(&mut s, class);
+    let quest = Quest::RecruitGreatPerson(class);
+    fund_candidate(&mut s, A, class);
+    s.game.active_player = A;
+    let pass = Command::System(SystemCommand::Culture(culture::Command::Pass { class }));
+    s.execute(A, pass.clone()).unwrap();
+    let player = s.game.players.get_mut(A).unwrap();
+    assert!(player.cities.is_empty());
+    player.great_people_points.clear();
+    player.gold = 0;
+    player.faith = 0;
+    assert!(great_person_offer(&s, A, class));
+    issue(&mut s, A, quest.clone());
+    assert_eq!(pending(&s, A), Some(&quest));
+
+    fund_candidate(&mut s, B, class);
+    s.game.active_player = B;
+    s.execute(B, pass).unwrap();
+    assert!(s.game.systems.culture.skipped.contains(&last));
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, false));
+    assert_eq!(envoys(&s, A), 0);
+}
+
+#[test]
+fn last_prophet_grant_rewards_both_queued_recruiters() {
+    let mut s = fixture();
+    for actor in [A, B] {
+        found_capital(&mut s, actor);
+    }
+    s.game.players.get_mut(B).unwrap().civilization = "arabia".into();
+    s.game.max_religions = Some(2);
+    for actor in [A, B] {
+        issue(&mut s, actor, Quest::RecruitGreatPerson(Class::Prophet));
+    }
+
+    recruit(&mut s, A, Class::Prophet);
+    assert_eq!(culture::remaining_prophets(&s.game), 0);
+    assert!(culture::candidate(&s.game, Class::Prophet).is_none());
+    for actor in [A, B] {
+        assert!(pending(&s, actor).is_none());
+        assert!(resolution(&s, actor, true));
+        assert!(!resolution(&s, actor, false));
+        assert_eq!(envoys(&s, actor), 1);
+    }
+}
+
+#[test]
+fn permanent_personal_eligibility_filters_prophet_and_writer_requests() {
+    let mut s = fixture();
+    found_capital(&mut s, A);
+    s.game.max_religions = Some(3);
+    recruit(&mut s, A, Class::Prophet);
+    assert!(culture::candidate(&s.game, Class::Prophet).is_some());
+    assert!(!great_person_offer(&s, A, Class::Prophet));
+    assert!(great_person_offer(&s, B, Class::Prophet));
+    let player = s.game.players.get_mut(B).unwrap();
+    player.civilization = "kongo".into();
+    player.leader = "mvemba_a_nzinga".into();
+    assert!(!great_person_offer(&s, B, Class::Prophet));
+    let player = s.game.players.get_mut(B).unwrap();
+    player.civilization = "maori".into();
+    player.leader = "kupe".into();
+    assert!(!great_person_offer(&s, B, Class::Writer));
+    assert!(great_person_offer(&s, B, Class::Prophet));
+}
+
+#[test]
+fn round_reconciles_founded_religion_and_global_slot_exhaustion() {
+    for limit in [1, 2] {
+        let mut s = fixture();
+        s.game.max_religions = Some(limit);
+        let quest = Quest::RecruitGreatPerson(Class::Prophet);
+        issue(&mut s, A, quest.clone());
+        issue(&mut s, B, quest.clone());
+        let religion = s.game.world.religions.insert(Religion {
+            founder: A,
+            name: "Founded religion".into(),
+            ..Religion::default()
+        });
+        s.game.players.get_mut(A).unwrap().religion = Some(religion);
+        assert_eq!(culture::remaining_prophets(&s.game), limit as usize);
+
+        d::on_round(&s.rules, &mut s.game);
+        assert!(pending(&s, A).is_none());
+        assert!(resolution(&s, A, false));
+        assert_eq!(pending(&s, B), (limit == 2).then_some(&quest));
+        assert_eq!(resolution(&s, B, false), limit == 1);
+        assert_eq!(envoys(&s, A), 0);
+        assert_eq!(envoys(&s, B), 0);
+    }
+}
+
+#[test]
+fn world_era_rechecks_the_prophet_pool_and_preserves_an_active_candidate() {
+    for has_active_candidate in [false, true] {
+        let mut s = fixture();
+        s.game.world.era = Era::Renaissance;
+        if !has_active_candidate {
+            s.game
+                .systems
+                .culture
+                .people_effects
+                .races
+                .remove(&Class::Prophet);
+        }
+        let quest = Quest::RecruitGreatPerson(Class::Prophet);
+        issue(&mut s, A, quest.clone());
+        next_world_era(&mut s);
+        assert_eq!(s.game.world.era, Era::Industrial);
+        assert_eq!(pending(&s, A), has_active_candidate.then_some(&quest));
+        assert_eq!(resolution(&s, A, false), !has_active_candidate);
+        assert_eq!(envoys(&s, A), 0);
+    }
+}
+
 #[test]
 fn boost_success_precedes_instant_research_and_duplicate_callbacks() {
     for (civic, key) in [(false, "pottery"), (true, "craftsmanship")] {

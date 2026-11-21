@@ -2014,6 +2014,33 @@ pub fn on_great_person_recruited(
         complete_quest(rules, game, cs, actor, &Quest::RecruitGreatPerson(class));
     }
 }
+pub(crate) fn reconcile_great_person_quests(rules: &Ruleset, game: &mut Game) {
+    let mut open_races = BTreeMap::new();
+    let mut failed = Vec::new();
+    for (&cs, state) in &game.systems.diplomacy.city_states {
+        for (&recipient, quest) in &state.quests {
+            let Quest::RecruitGreatPerson(class) = *quest else {
+                continue;
+            };
+            let open = *open_races
+                .entry(class)
+                .or_insert_with(|| crate::culture::race_is_open(game, class));
+            if (open && crate::culture::eligible_to_earn_person(rules, game, recipient, class))
+                || game.flow.pending_events.iter().any(|event| {
+                    matches!(event, crate::engine::GameEvent::GreatPersonRecruited {
+                        actor, class: recruited, ..
+                    } if *actor == recipient && *recruited == class)
+                })
+            {
+                continue;
+            }
+            failed.push((cs, recipient, class));
+        }
+    }
+    for (cs, recipient, class) in failed {
+        fail_quest(game, cs, recipient, &Quest::RecruitGreatPerson(class));
+    }
+}
 /// Resolve neutral removals immediately; successful clearing preserves only its
 /// actor until OutpostCleared reaches the normal envoy completion callback.
 pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: Option<PlayerId>) {
