@@ -97,7 +97,7 @@ impl<'a> Targets<'a> {
             }
             let range = mode.max_target_distance();
             // Prefer a linear scan when the range could require many row lookups.
-            if u64::from(range) * 2 + 1 <= (by_plot.len() / 2) as u64 {
+            if u64::from(range) * 2 < (by_plot.len() / 2) as u64 {
                 self.local.clear();
                 collect_local(o, by_plot, from, range, &mut self.local);
                 // Imported observations can have unsorted or duplicate IDs.

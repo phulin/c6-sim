@@ -410,15 +410,15 @@ fn power_amenities_probe(
                 ("industrial_zone", Some("factory")),
                 (
                     "neighborhood",
-                    Some("shopping_mall").filter(|_| amenities && i % 4 == 0),
+                    (amenities && i % 4 == 0).then_some("shopping_mall"),
                 ),
                 (
                     "entertainment_complex",
-                    Some("stadium").filter(|_| amenities && i % 4 == 1),
+                    (amenities && i % 4 == 1).then_some("stadium"),
                 ),
                 (
                     "water_park",
-                    Some("aquatic_center").filter(|_| amenities && i % 4 == 2),
+                    (amenities && i % 4 == 2).then_some("aquatic_center"),
                 ),
             ];
             for (plot, (kind, building)) in sites.into_iter().zip(buildings) {

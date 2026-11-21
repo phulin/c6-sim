@@ -122,7 +122,8 @@ fn found_nearby_city(sim: &mut Simulator, owner: PlayerId, source: CityId) -> Ci
 
 #[test]
 fn active_projects_earn_their_recurring_yield_once_per_turn() {
-    let cases: [(&str, fn(i32) -> Yields, i32); 7] = [
+    type ProjectCase = (&'static str, fn(i32) -> Yields, i32);
+    let cases: [ProjectCase; 7] = [
         (
             "campus_research_grants",
             |science| Yields {

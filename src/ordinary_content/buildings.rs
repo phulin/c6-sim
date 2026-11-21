@@ -667,7 +667,10 @@ mod tests {
             conditions: vec![RecipientCondition::LoyaltyAtLeast(100)],
             operations: vec![Operation::Add(Value::Culture(100))],
         };
-        assert_eq!(rules.buildings["monument"].modifier_rules, [rule.clone()]);
+        assert_eq!(
+            rules.buildings["monument"].modifier_rules,
+            std::slice::from_ref(&rule)
+        );
 
         let mut replacement = rules.buildings["monument"].clone();
         let own_rule = Rule {
@@ -690,7 +693,10 @@ mod tests {
         install_building_effects(&mut rules);
         install_building_effects(&mut rules);
 
-        assert_eq!(rules.buildings["monument"].modifier_rules, [rule.clone()]);
+        assert_eq!(
+            rules.buildings["monument"].modifier_rules,
+            std::slice::from_ref(&rule)
+        );
         assert_eq!(rules.buildings["memorial"].modifier_rules, [own_rule, rule]);
     }
 }
