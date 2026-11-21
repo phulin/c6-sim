@@ -396,36 +396,36 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
     }
     trace
 }
-pub(crate) fn settle_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+pub(crate) fn government_and_policy_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
     let favor = active_policy_effects(rules, game, actor)
         .map(|e| match e {
-            PolicyEffect::Favor(n) => *n,
+            PolicyEffect::Favor(n) => i64::from(*n),
             PolicyEffect::FavorPerBuilding(k, n) => {
                 game.cities
                     .iter()
                     .filter(|(id, c)| c.owner == actor && has_building(rules, game, *id, k))
-                    .count() as i32
-                    * n
+                    .count() as i64
+                    * i64::from(*n)
             }
             _ => 0,
         })
-        .sum::<i32>();
+        .sum::<i64>();
     let government = crate::government::abilities(rules, game, actor).map_or(0, |a| {
-        a.favor_per_turn
+        i64::from(a.favor_per_turn)
             + if a.renaissance_walls_favor == 0 {
                 0
             } else {
-                a.renaissance_walls_favor
+                i64::from(a.renaissance_walls_favor)
                     * game
                         .cities
                         .iter()
                         .filter(|(id, c)| {
                             c.owner == actor && has_building(rules, game, *id, "renaissance_walls")
                         })
-                        .count() as i32
+                        .count() as i64
             }
     });
-    crate::congress::add_favor(game, actor, favor + government);
+    favor + government
 }
 
 /// Pending automatic rewards are exposed semantically and remain in snapshots when deployment is full.

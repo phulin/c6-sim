@@ -448,10 +448,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     }
     events
 }
-pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    let favor =
-        policy_favor(rules, game, actor).saturating_sub(pollution_favor_penalty(game, actor));
-    add_favor(game, actor, favor);
+pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let gold = emergency_envoy_gold(game, actor);
     if let Some(player) = game.players.get_mut(actor) {
         player.add_generated_gold_saturating(gold);

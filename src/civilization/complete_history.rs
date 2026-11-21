@@ -19,20 +19,20 @@ pub fn starting_technology_boosts(r: &Ruleset, player: &Player) -> &'static [&'s
     }
 }
 
-/// Apply recurring civilization income with the owner's other settlement yields.
-pub(crate) fn settle_recurring_yields(r: &Ruleset, g: &mut Game, actor: PlayerId) {
-    let Some(p) = g.players.get(actor).cloned() else {
-        return;
+pub(crate) fn recurring_favor(r: &Ruleset, g: &Game, actor: PlayerId) -> i64 {
+    let Some(p) = g.players.get(actor) else {
+        return 0;
     };
-    if has(r, &p, Trait::FoundingFathers) {
-        let slots = crate::ordinary_content::policy_slots(r, g, actor)
-            .map_or(0, |slots| slots[2].saturating_add(slots[3]));
-        crate::congress::add_favor(g, actor, slots as i32);
+    let mut favor = 0;
+    if has(r, p, Trait::FoundingFathers) {
+        favor += crate::ordinary_content::policy_slots(r, g, actor)
+            .map_or(0, |slots| i64::from(slots[2].saturating_add(slots[3])));
     }
-    if has(r, &p, Trait::FourFacesPeace) {
+    if has(r, p, Trait::FourFacesPeace) {
         let tourism = crate::culture::tourism(r, g, actor);
-        crate::congress::add_favor(g, actor, tourism / 10000);
+        favor += i64::from(tourism / 10000);
     }
+    favor
 }
 
 /// Kupe's pre-founding Science is recurring income, not an instant reward.

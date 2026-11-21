@@ -451,19 +451,51 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     start(&rules, &mut game, ScoredKind::NobelPeace);
-    // Chiefdom has no tier Favor; use an actual recurring producer rather than
-    // the removed unconditional system-upkeep placeholder.
     let city = game.players.get(actor).unwrap().cities[0];
     district(&mut game, city, "holy_site", &["pagoda"]);
-    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
-    assert!(game.systems.congress.scored[0].scores[&actor] > 0);
-    let score = game.systems.congress.scored[0].scores[&actor];
-    let city = game.players.get(actor).unwrap().cities[0];
-    c6_sim::environment::project_completed(&mut game, actor, city, "carbon_recapture");
-    assert_eq!(
-        game.systems.congress.scored[0].scores[&actor],
-        score + 30_000
+    let partner = PlayerId(1);
+    let alliance_key = Diplomacy::key(actor, partner);
+    game.systems.diplomacy.alliances.insert(
+        alliance_key,
+        c6_sim::diplomacy::Alliance {
+            a: actor,
+            b: partner,
+            kind: c6_sim::diplomacy::AllianceKind::Military,
+            experience: 0,
+            until: game.turn + 10,
+            boost_elapsed: 0,
+        },
     );
+    // Four living majors, with 12 displayed pollution from the actor alone:
+    // +1 Pagoda, +1 alliance, -3 pollution leaves no positive credit.
+    game.systems.environment.emissions.insert(actor, 12_000);
+    game.players.get_mut(actor).unwrap().diplomatic_favor = 0;
+    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 0);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
+
+    // The level-three alliance raises the same sources to a net gain of one.
+    game.systems
+        .diplomacy
+        .alliances
+        .get_mut(&alliance_key)
+        .unwrap()
+        .experience = 24_000;
+    game.turn += 1;
+    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 1);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+
+    game.players.get_mut(actor).unwrap().diplomatic_favor = i32::MAX;
+    game.turn += 1;
+    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, i32::MAX);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+
+    game.players.get_mut(actor).unwrap().diplomatic_favor = 1;
+    c6_sim::environment::project_completed(&mut game, actor, city, "carbon_recapture");
+    assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 31);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 31_000);
     finish(&rules, &mut game);
     for class in [
         Class::Musician,

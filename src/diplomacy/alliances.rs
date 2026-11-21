@@ -46,6 +46,15 @@ pub fn alliance(game: &Game, a: PlayerId, b: PlayerId) -> Option<&Alliance> {
         .get(&Diplomacy::key(a, b))
         .filter(|a| a.active(game))
 }
+pub(crate) fn alliance_favor(game: &Game, actor: PlayerId) -> i64 {
+    game.systems
+        .diplomacy
+        .alliances
+        .values()
+        .filter(|a| a.partner(actor).is_some() && a.active(game))
+        .map(|a| i64::from(a.level()))
+        .sum()
+}
 pub fn alliance_trade_yields(game: &Game, owner: PlayerId, destination: PlayerId) -> Yields {
     let mut y = Yields::ZERO;
     if let Some(a) = alliance(game, owner, destination) {
@@ -257,9 +266,6 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                     ),
                 );
             }
-        }
-        for p in [a.a, a.b] {
-            crate::congress::add_favor(game, p, i32::from(a.level()));
         }
         if a.kind == AllianceKind::Research && a.level() >= 2 {
             a.boost_elapsed += 1;

@@ -1268,16 +1268,15 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
 pub fn plot_yields(_rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Yields {
     beliefs::plot_yields(_rules, game, owner, plot)
 }
-pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    grant_pending_units(rules, game);
-    // Buildings and healing apply to owners regardless of whether they founded a faith.
-    let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
-    let favor = game
-        .cities
+pub(crate) fn pagoda_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    game.cities
         .iter()
         .filter(|(id, c)| c.owner == actor && building(rules, game, *id, "pagoda"))
-        .count() as i32;
-    crate::congress::add_favor(game, actor, favor);
+        .count() as i64
+}
+pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    grant_pending_units(rules, game);
+    let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
     if let Some(p) = game.players.get_mut(actor) {
         p.add_generated_faith_saturating(alliance_faith);
     }

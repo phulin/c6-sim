@@ -724,6 +724,70 @@ fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
     assert!(Simulator::from_snapshot_json(Arc::new(changed), &json).is_err());
 }
 #[test]
+fn alliance_favor_uses_each_owners_settlement_and_the_active_term() {
+    use c6_sim::systems::SystemCommand;
+
+    let (mut sim, _, _) = fixture(Ruleset::stock());
+    let first = PlayerId(0);
+    let second = PlayerId(1);
+    let key = Diplomacy::key(first, second);
+    for (_, player) in sim.game.players.iter_mut() {
+        player.civics.insert("civil_service".into());
+        player.diplomatic_favor = 0;
+    }
+    sim.game.diplomacy.relation_mut(first, second).friendship = true;
+    let terms = diplomacy::Terms {
+        alliance: Some(diplomacy::AllianceKind::Economic),
+        ..Default::default()
+    };
+    configuration_fixture::repair(&mut sim, first);
+    sim.execute(
+        first,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::Propose {
+            target: second,
+            give: terms.clone(),
+            receive: terms,
+            duration: 10,
+        })),
+    )
+    .unwrap();
+    end(&mut sim);
+    configuration_fixture::repair(&mut sim, second);
+    sim.execute(
+        second,
+        Command::System(SystemCommand::Diplomacy(diplomacy::Command::Respond {
+            offer: 0,
+            accept: true,
+        })),
+    )
+    .unwrap();
+    let alliance = sim.game.systems.diplomacy.alliances.get_mut(&key).unwrap();
+    alliance.experience = 7_900;
+    let favor = |sim: &Simulator| {
+        [first, second].map(|actor| sim.game.players.get(actor).unwrap().diplomatic_favor)
+    };
+    assert_eq!(favor(&sim), [0, 0]);
+    end(&mut sim);
+    assert_eq!(favor(&sim), [0, 1]);
+    let alliance = diplomacy::alliance(&sim.game, first, second).unwrap();
+    assert_eq!(alliance.level(), 2);
+    let expiry = alliance.until;
+
+    end(&mut sim);
+    assert_eq!(favor(&sim), [2, 1]);
+    end(&mut sim);
+    assert_eq!(favor(&sim), [2, 3]);
+    while sim.game.turn < expiry {
+        end(&mut sim);
+        end(&mut sim);
+    }
+    assert!(diplomacy::alliance(&sim.game, first, second).is_none());
+    assert_eq!(favor(&sim), [18, 19]);
+    end(&mut sim);
+    end(&mut sim);
+    assert_eq!(favor(&sim), [18, 19]);
+}
+#[test]
 fn installed_trade_alliance_influence_and_gpp_clauses_remove_without_fallback() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
