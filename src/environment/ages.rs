@@ -264,6 +264,9 @@ pub enum HistoricMoment {
     CivilizationEliminated {
         player: PlayerId,
     },
+    CityReturnedToOriginalOwner {
+        plot: PlotId,
+    },
     ReligionConversion {
         city: CityId,
         holy_city: bool,
@@ -479,6 +482,9 @@ impl HistoricMoment {
                 0,
             ),
             CivilizationEliminated { player } => (format!("eliminated:{}", player.0), 5, None, 0),
+            CityReturnedToOriginalOwner { plot } => {
+                (format!("city-returned:{}", plot.0), 2, None, 0)
+            }
             ReligionConversion {
                 city,
                 holy_city,
@@ -570,6 +576,16 @@ pub(crate) const CIRCUMNAVIGATION_KEY: &str = "circumnavigation";
 
 pub fn historic_moment(game: &mut Game, actor: PlayerId, moment: HistoricMoment) {
     record_historic_moment(game, actor, moment, true);
+}
+
+pub(crate) fn city_return_to_original_owner(
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+) -> Option<HistoricMoment> {
+    let city = game.cities.get(city)?;
+    (city.owner == actor && city.founder == actor)
+        .then_some(HistoricMoment::CityReturnedToOriginalOwner { plot: city.plot })
 }
 
 /// First-faith Exodus has already settled in the common religion kernel.
@@ -1132,14 +1148,33 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                 }
             }
         }
-        E::CityCaptured { actor, city, .. } => {
+        E::CityCaptured {
+            actor,
+            city,
+            previous_owner,
+        } => {
+            // The checked attack has finished transferring the city and eliminating
+            // a major defender whose city roster is now empty.
+            let final_city = game
+                .players
+                .get(*previous_owner)
+                .is_some_and(|p| p.kind == PlayerKind::Major && !p.alive && p.cities.is_empty());
             moments.push((
                 *actor,
-                HistoricMoment::CityConquered {
-                    city: *city,
-                    capital: crate::capital::has_foreign_major_claim(game, *actor, *city),
+                if final_city {
+                    HistoricMoment::CivilizationEliminated {
+                        player: *previous_owner,
+                    }
+                } else {
+                    HistoricMoment::CityConquered {
+                        city: *city,
+                        capital: crate::capital::has_foreign_major_claim(game, *actor, *city),
+                    }
                 },
             ));
+            if let Some(moment) = city_return_to_original_owner(game, *actor, *city) {
+                moments.push((*actor, moment));
+            }
         }
         E::ImprovementBuilt { actor, plot, kind } => {
             if matches!(

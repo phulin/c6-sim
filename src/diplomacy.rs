@@ -659,6 +659,12 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                 {
                     p.alive = false;
                 }
+                if intent.kind == DefectionKind::FreeCity
+                    && let Some(moment) =
+                        crate::environment::city_return_to_original_owner(game, actor, city)
+                {
+                    historic_moment(game, actor, moment);
+                }
                 finish_action(_rules, game, &mut events);
                 border_expulsion::relocate(
                     _rules,
