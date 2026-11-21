@@ -290,6 +290,12 @@ fn generated_horse_camp_chariots_receive_same_deployment_readiness() {
         npc,
     };
     let mut s = fixture();
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .technologies
+        .insert("wheel".into());
     let owner = s.game.players.insert(Player {
         kind: PlayerKind::Barbarian,
         alive: true,
