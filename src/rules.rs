@@ -666,6 +666,9 @@ pub struct WonderDef {
     pub effects: Vec<crate::ordinary_content::WonderEffect>,
     #[serde(default)]
     pub grants: Vec<crate::ordinary_content::WonderGrant>,
+    #[serde(default)]
+    pub modifier_rules: Vec<crate::modifier::Rule>,
+    /// Legacy flat yields for a custom wonder's own city.
     pub yields: Yields,
     pub housing: i32,
     pub amenities: i32,

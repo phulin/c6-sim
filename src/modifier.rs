@@ -3,6 +3,14 @@ use crate::{
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
+
+mod conditional;
+pub use conditional::{
+    Adjustments, Operation, Recipient, RecipientCondition, RecipientKind, Rule, Value, Values,
+    WonderModifier, wonder_modifiers,
+};
+pub(crate) use conditional::{city_modifiers, plot_modifiers};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Player,

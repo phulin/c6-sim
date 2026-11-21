@@ -1,5 +1,8 @@
 //! Public Civilopedia GS/NFP wonder facts, with typed placement and effects.
 use super::*;
+use crate::modifier::{
+    Condition, Operation, Operation::Add, RecipientCondition, RecipientKind, Rule, Value,
+};
 use WonderEffect::*;
 use WonderGrant::*;
 use WonderPlacement::*;
@@ -27,12 +30,20 @@ struct WonderRule {
     technology: Option<&'static str>,
     civic: Option<&'static str>,
     placement: Vec<WonderPlacement>,
-    yields: Yields,
     housing: i32,
     amenities: i32,
     effects: Vec<WonderEffect>,
+    modifier_rules: Vec<Rule>,
     grants: Vec<WonderGrant>,
 }
+fn local_city_yields(operations: Vec<Operation>) -> Rule {
+    Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::SameCity],
+        operations,
+    }
+}
+
 fn build_wonder_rules() -> Vec<WonderRule> {
     vec![
         WonderRule {
@@ -42,7 +53,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("castles"),
             civic: None,
             placement: vec![Land, Hills, AdjacentDistrict("encampment".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 2,
             effects: vec![
@@ -53,6 +63,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 200,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -66,7 +77,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Terrain(crate::model::Terrain::Snow),
                 AdjacentBuilding("research_lab".into()),
             ],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -76,6 +86,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 500,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -85,10 +96,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("medieval_faires"),
             placement: vec![Land, AdjacentDistrict("aqueduct".into())],
-            yields: y(0, 0, 0, 0, 0, 200),
             housing: 0,
             amenities: 0,
             effects: vec![],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(200))])],
             grants: vec![Population(1), WonderGrant::Housing(1)],
         },
         WonderRule {
@@ -98,7 +109,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("political_philosophy"),
             placement: vec![Land, AdjacentCapital],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -110,6 +120,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 2,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -119,7 +130,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("economics"),
             civic: None,
             placement: vec![Land, River, AdjacentBuilding("bank".into())],
-            yields: y(0, 0, 600, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -129,6 +139,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 300,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(600))])],
             grants: vec![GoldPercent(50)],
         },
         WonderRule {
@@ -138,7 +149,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("synthetic_materials"),
             civic: None,
             placement: vec![Land, River, AdjacentDistrict("neighborhood".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -146,6 +156,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 RenewablePowerTourism,
                 MarshAdjacentAppeal(1),
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -155,7 +166,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("opera_and_ballet"),
             placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -174,6 +184,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![Civic(2)],
         },
         WonderRule {
@@ -183,7 +194,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("mass_media"),
             placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -203,6 +213,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![CivicBoost(Era::Atomic)],
         },
         WonderRule {
@@ -212,7 +223,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("cartography"),
             civic: None,
             placement: vec![Land, AdjacentDistrict("government_plaza".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -222,6 +232,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 300,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![GovernorTitles(3)],
         },
         WonderRule {
@@ -231,7 +242,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("guilds"),
             placement: vec![Land, Feature(crate::model::Feature::Rainforest)],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -246,6 +256,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     yields: y(0, 100, 0, 0, 200, 0),
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -255,14 +266,20 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("games_and_recreation"),
             placement: vec![Land, Flat, AdjacentBuilding("arena".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
-            effects: vec![RegionalYields {
-                radius: 6,
-                yields: y(0, 0, 0, 0, 200, 0),
-                amenities: 2,
-                loyalty: 2,
+            effects: vec![],
+            modifier_rules: vec![Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::WithinRadius(6),
+                ],
+                operations: vec![
+                    Add(Value::Culture(200)),
+                    Add(Value::Amenities(2)),
+                    Add(Value::Loyalty(2)),
+                ],
             }],
             grants: vec![],
         },
@@ -273,7 +290,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("shipbuilding"),
             civic: None,
             placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
-            yields: y(0, 0, 300, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -283,6 +299,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 100,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(300))])],
             grants: vec![WonderGrant::Unit("trader".into(), 1)],
         },
         WonderRule {
@@ -292,10 +309,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("mass_media"),
             placement: vec![Land, Hills],
-            yields: y(0, 0, 0, 0, 400, 0),
             housing: 0,
             amenities: 0,
             effects: vec![NoReligiousTourismPenalty, SeasideResortTourism(100)],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(400))])],
             grants: vec![],
         },
         WonderRule {
@@ -305,10 +322,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("steel"),
             civic: None,
             placement: vec![Land, Flat, AdjacentDistrict("city_center".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![Appeal(2)],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -318,10 +335,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("professional_sports"),
             placement: vec![Land, Flat, AdjacentBuilding("stadium".into())],
-            yields: y(0, 0, 0, 0, 600, 0),
             housing: 0,
             amenities: 0,
             effects: vec![EmpireAmenities(2)],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(600))])],
             grants: vec![],
         },
         WonderRule {
@@ -337,7 +354,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     crate::model::Feature::Floodplains,
                 ),
             ],
-            yields: y(0, 0, 0, 200, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -360,6 +376,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     yields: y(0, 100, 0, 100, 0, 0),
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Science(200))])],
             grants: vec![],
         },
         WonderRule {
@@ -369,10 +386,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("printing"),
             civic: None,
             placement: vec![Land, Flat, AdjacentDistrict("city_center".into())],
-            yields: y(0, 0, 0, 0, 500, 0),
             housing: 0,
             amenities: 0,
             effects: vec![PolicySlot(crate::rules::PolicySlot::Wildcard)],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(500))])],
             grants: vec![],
         },
         WonderRule {
@@ -382,10 +399,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("combustion"),
             civic: None,
             placement: vec![Coast, Bridge],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 3,
             effects: vec![CityAppeal(4), Tourism(TourismSource::NationalParks, 100)],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -395,10 +412,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("pottery"),
             civic: None,
             placement: vec![Land, Feature(crate::model::Feature::Floodplains)],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 3,
             amenities: 1,
             effects: vec![DisasterImmunity],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -408,7 +425,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("recorded_history"),
             placement: vec![Land, Flat, AdjacentBuilding("library".into())],
-            yields: y(0, 0, 0, 200, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -428,6 +444,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Science(200))])],
             grants: vec![TechnologyBoosts(Era::Ancient, Era::Classical)],
         },
         WonderRule {
@@ -437,7 +454,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("celestial_navigation"),
             civic: None,
             placement: vec![Coast, AdjacentLand, AdjacentBuilding("lighthouse".into())],
-            yields: y(0, 0, 300, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -447,6 +463,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 100,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(300))])],
             grants: vec![],
         },
         WonderRule {
@@ -460,7 +477,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 AdjacentBuilding("market".into()),
                 AdjacentResource("cattle".into()),
             ],
-            yields: y(0, 0, 500, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -471,6 +487,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 200,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(500))])],
             grants: vec![],
         },
         WonderRule {
@@ -485,10 +502,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Flat,
                 AdjacentDistrict("holy_site".into()),
             ],
-            yields: y(0, 0, 0, 0, 0, 400),
             housing: 0,
             amenities: 0,
             effects: vec![SpreadCharges(1)],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(400))])],
             grants: vec![],
         },
         WonderRule {
@@ -498,7 +515,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("defensive_tactics"),
             placement: vec![Land, AdjacentDistrict("harbor".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -513,6 +529,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     yields: y(0, 0, 0, 100, 100, 100),
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -522,10 +539,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("irrigation"),
             civic: None,
             placement: vec![Land, River],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 2,
             amenities: 0,
             effects: vec![WonderEffect::Growth(15)],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -535,7 +552,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("natural_history"),
             placement: vec![Land, River],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -550,6 +566,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -559,10 +576,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("military_tactics"),
             civic: None,
             placement: vec![Lake, AdjacentLand],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![LakeYields(y(100, 100, 0, 0, 0, 0)), LakeAmenities],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -572,7 +589,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("iron_working"),
             civic: None,
             placement: vec![Land, Hills, Terrain(crate::model::Terrain::Desert)],
-            yields: y(0, 0, 0, 0, 0, 400),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -582,6 +598,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 },
                 Resource("iron".into(), 4),
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(400))])],
             grants: vec![],
         },
         WonderRule {
@@ -591,10 +608,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("machinery"),
             civic: None,
             placement: vec![Land, Flat, AdjacentCoast],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![SuzerainYieldPercent(15)],
+            modifier_rules: Vec::new(),
             grants: vec![Envoys(3)],
         },
         WonderRule {
@@ -604,10 +621,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("divine_right"),
             placement: vec![Land, AdjacentBuilding("temple".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![CityYieldPercent(CityCondition::All, y(0, 0, 0, 0, 0, 20))],
+            modifier_rules: Vec::new(),
             grants: vec![WonderGrant::ReligiousUnit("warrior_monk".into(), 4)],
         },
         WonderRule {
@@ -617,10 +634,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("engineering"),
             civic: None,
             placement: vec![Mountain],
-            yields: y(0, 0, 400, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![MountainAdjacency],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(400))])],
             grants: vec![],
         },
         WonderRule {
@@ -635,10 +652,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Feature(crate::model::Feature::Woods),
                 AdjacentDistrictWithBuilding("holy_site".into(), "temple".into()),
             ],
-            yields: y(0, 0, 0, 0, 0, 400),
             housing: 0,
             amenities: 0,
             effects: vec![PreserveFeature(crate::model::Feature::Woods)],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(400))])],
             grants: vec![QueuedReligiousUnit("apostle".into(), 2)],
         },
         WonderRule {
@@ -648,13 +665,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("civil_service"),
             placement: vec![FoundedReligion, Land, AdjacentDistrict("holy_site".into())],
-            yields: y(0, 0, 0, 0, 0, 300),
             housing: 0,
             amenities: 0,
             effects: vec![
                 GuruProximityMovement(1),
                 ReligiousUnitPurchaseDiscount("guru".into(), 30),
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(300))])],
             grants: vec![QueuedReligiousUnit("guru".into(), 2)],
         },
         WonderRule {
@@ -670,10 +687,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     crate::model::Feature::Marsh,
                 ),
             ],
-            yields: y(0, 0, 0, 0, 0, 200),
             housing: 0,
             amenities: 0,
             effects: vec![GreatWorkSlotsRelics(2), ApostleMartyrPromotion],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(200))])],
             grants: vec![],
         },
         WonderRule {
@@ -683,10 +700,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("mysticism"),
             placement: vec![Land, Hills],
-            yields: y(0, 0, 0, 0, 100, 100),
             housing: 0,
             amenities: 0,
             effects: vec![GreatPersonPatronageDiscount(25), DistrictGreatPeople(200)],
+            modifier_rules: vec![local_city_yields(vec![
+                Add(Value::Culture(100)),
+                Add(Value::Faith(100)),
+            ])],
             grants: vec![],
         },
         WonderRule {
@@ -696,10 +716,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("sanitation"),
             civic: None,
             placement: vec![Land, River],
-            yields: y(0, 0, 0, 0, 400, 0),
             housing: 0,
             amenities: 0,
             effects: vec![FavorSuzeraintyPercent(100)],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(400))])],
             grants: vec![],
         },
         WonderRule {
@@ -714,7 +734,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Flat,
                 AdjacentBuilding("university".into()),
             ],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -730,6 +749,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![Technology(2)],
         },
         WonderRule {
@@ -739,10 +759,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("steam_power"),
             civic: None,
             placement: vec![Land, Flat, Canal],
-            yields: y(0, 0, 1000, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![Canals],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(1000))])],
             grants: vec![],
         },
         WonderRule {
@@ -752,17 +772,21 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("mathematics"),
             civic: None,
             placement: vec![Land, Flat, Terrain(crate::model::Terrain::Desert)],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
-            effects: vec![PlotYields {
-                empire: false,
-                terrain: Some(crate::model::Terrain::Desert),
-                feature: None,
-                improvement: None,
-                hills: None,
-                exclude_floodplains: true,
-                yields: y(200, 100, 200, 0, 0, 0),
+            effects: vec![],
+            modifier_rules: vec![Rule {
+                recipient: RecipientKind::Plot,
+                conditions: vec![
+                    RecipientCondition::SameCity,
+                    RecipientCondition::Fact(Condition::Terrain(crate::model::Terrain::Desert)),
+                    RecipientCondition::ExcludesFeature(crate::model::Feature::Floodplains),
+                ],
+                operations: vec![
+                    Add(Value::Food(200)),
+                    Add(Value::Production(100)),
+                    Add(Value::Gold(200)),
+                ],
             }],
             grants: vec![],
         },
@@ -773,10 +797,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("astronomy"),
             civic: None,
             placement: vec![Hills, AdjacentMountain],
-            yields: y(0, 0, 0, 0, 200, 300),
             housing: 0,
             amenities: 0,
             effects: vec![PolicySlot(crate::rules::PolicySlot::Diplomatic)],
+            modifier_rules: vec![local_city_yields(vec![
+                Add(Value::Culture(200)),
+                Add(Value::Faith(300)),
+            ])],
             grants: vec![DiplomaticVictory(1)],
         },
         WonderRule {
@@ -786,10 +813,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("masonry"),
             civic: None,
             placement: vec![Land, Flat, Terrain(crate::model::Terrain::Desert)],
-            yields: y(0, 0, 0, 0, 200, 0),
             housing: 0,
             amenities: 0,
             effects: vec![WonderEffect::BuilderCharges(1)],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(200))])],
             grants: vec![WonderGrant::Unit("builder".into(), 1)],
         },
         WonderRule {
@@ -799,13 +826,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("industrialization"),
             civic: None,
             placement: vec![Land, River, AdjacentBuilding("factory".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
                 CityYieldPercent(CityCondition::All, y(0, 20, 0, 0, 0, 0)),
                 MineQuarryProduction(100),
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -815,7 +842,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("reformed_church"),
             placement: vec![Land, AdjacentDistrict("city_center".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -823,6 +849,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 TundraYields(y(100, 100, 0, 0, 100, 0)),
                 GreatWorkSlotsRelics(3),
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -832,10 +859,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("civil_engineering"),
             placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![LoyaltyAlways { radius: 6 }],
+            modifier_rules: Vec::new(),
             grants: vec![DiplomaticVictory(4)],
         },
         WonderRule {
@@ -845,13 +872,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("military_training"),
             placement: vec![Land, Flat, AdjacentBuilding("barracks".into())],
-            yields: y(0, 0, 300, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![UnitProduction {
                 class: UnitClass::AntiCavalry,
                 percent: 50,
             }],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(300))])],
             grants: vec![
                 WonderGrant::Unit("archer".into(), 3),
                 WonderGrant::Unit("spearman".into(), 3),
@@ -865,10 +892,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("astrology"),
             civic: None,
             placement: vec![Land, Flat, AdjacentResource("stone".into())],
-            yields: y(0, 0, 0, 0, 0, 200),
             housing: 0,
             amenities: 0,
             effects: vec![ProphetFoundingSite],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(200))])],
             grants: vec![],
         },
         WonderRule {
@@ -878,7 +905,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("cultural_heritage"),
             placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
-            yields: y(0, 0, 0, 0, 800, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -893,6 +919,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(800))])],
             grants: vec![],
         },
         WonderRule {
@@ -902,13 +929,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("humanism"),
             placement: vec![Land, River],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![EraScoreThresholdBonus {
                 threshold: 2,
                 bonus: 1,
             }],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -918,7 +945,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("archery"),
             civic: None,
             placement: vec![Land, AdjacentImprovement("camp".into())],
-            yields: y(400, 0, 0, 0, 0, 0),
             housing: 3,
             amenities: 0,
             effects: vec![ImprovementAmenities {
@@ -926,6 +952,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 kinds: vec!["camp".into(), "pasture".into(), "plantation".into()],
                 amount: 1,
             }],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Food(400))])],
             grants: vec![],
         },
         WonderRule {
@@ -940,7 +967,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 GrasslandOrPlains,
                 AdjacentBuildingEither("barracks".into(), "stable".into()),
             ],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -950,6 +976,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 100,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![AllUnitsPromotion],
         },
         WonderRule {
@@ -959,7 +986,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: None,
             civic: Some("mercantilism"),
             placement: vec![Coast, AdjacentDistrict("harbor".into())],
-            yields: y(0, 0, 500, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -969,6 +995,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 100,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(500))])],
             grants: vec![ForeignContinentLowerTierBuildings],
         },
         WonderRule {
@@ -982,7 +1009,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 Terrain(crate::model::Terrain::Desert),
                 AdjacentBuilding("university".into()),
             ],
-            yields: y(0, 0, 0, 300, 0, 100),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -994,6 +1020,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 200,
                 },
             ],
+            modifier_rules: vec![local_city_yields(vec![
+                Add(Value::Science(300)),
+                Add(Value::Faith(100)),
+            ])],
             grants: vec![],
         },
         WonderRule {
@@ -1003,7 +1033,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             technology: Some("mass_production"),
             civic: None,
             placement: vec![Coast, AdjacentDistrict("industrial_zone".into())],
-            yields: y(0, 0, 0, 0, 0, 0),
             housing: 0,
             amenities: 0,
             effects: vec![
@@ -1013,6 +1042,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     points: 200,
                 },
             ],
+            modifier_rules: Vec::new(),
             grants: vec![],
         },
     ]
@@ -1034,7 +1064,8 @@ pub(super) fn install(rules: &mut Ruleset) {
                     placement: w.placement,
                     effects: w.effects,
                     grants: w.grants,
-                    yields: w.yields,
+                    modifier_rules: w.modifier_rules,
+                    yields: Yields::ZERO,
                     housing: w.housing,
                     amenities: w.amenities,
                     modifiers: Vec::new(),

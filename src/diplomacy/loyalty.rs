@@ -16,6 +16,8 @@ pub struct LoyaltyBreakdown {
     pub governor_auras: i32,
     pub city_state: i32,
     #[serde(default)]
+    pub wonders: i32,
+    #[serde(default)]
     pub congress: i32,
 }
 impl LoyaltyBreakdown {
@@ -32,6 +34,7 @@ impl LoyaltyBreakdown {
             + self.governor_auras
             + self.city_state
             + self.congress
+            + self.wonders
     }
 }
 pub fn loyalty_change(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
@@ -161,6 +164,13 @@ fn loyalty_breakdown_with_works(
     }
     out.city_state += citystate_loyalty(game, city);
     out.policy += crate::environment::foreign_continent_loyalty(game, city);
+    let wonder = crate::modifier::city_modifiers(rules, game, city);
+    let base = out.total();
+    let adjusted = crate::query::apply_percent(
+        base.saturating_add(wonder.add.loyalty),
+        wonder.percent.loyalty,
+    );
+    out.wonders = adjusted.saturating_sub(base);
     out
 }
 /// Pressure scaled by twenty, preserving half-age factors without float arithmetic.

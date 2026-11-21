@@ -4,7 +4,7 @@ pub mod housing;
 pub mod improvement_adjacency;
 pub mod movement;
 use crate::civilization::{self, ContentKind};
-use crate::modifier::{Context, Effect, Modifier, Target};
+use crate::modifier::{Adjustments, Context, Effect, Modifier, Target, city_modifiers};
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 
 pub fn is_water(plot: &Plot) -> bool {
@@ -80,6 +80,15 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     housing::whole(rules, game, city)
 }
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    amenities_with_modifiers(rules, game, city, city_modifiers(rules, game, city))
+}
+
+fn amenities_with_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    wonder_modifiers: Adjustments,
+) -> i32 {
     let city_id = city;
     let Some(city) = game.cities.get(city) else {
         return 0;
@@ -117,18 +126,21 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             total += v;
         }
     }
-    total
-        + crate::geography::city_amenities(game, city_id)
+    total += crate::geography::city_amenities(game, city_id)
         + crate::diplomacy::city_amenities(rules, game, city_id)
         + crate::civilization::traits::amenities(rules, game, city_id)
         + crate::religion::amenities(rules, game, city_id)
         + crate::environment::city_amenities(rules, game, city_id)
-        + crate::ordinary_content::amenities(rules, game, city_id)
+        + crate::ordinary_content::amenities_without_modifiers(rules, game, city_id)
         + crate::diplomacy::citystate_amenities(game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
         + crate::culture::regional_bonuses(game, city_id).1
         - crate::bankruptcy::amenity_penalty(game, city.owner)
-        - (city.population.saturating_sub(1) / 2) as i32
+        - (city.population.saturating_sub(1) / 2) as i32;
+    apply_percent(
+        total.saturating_add(wonder_modifiers.add.amenities),
+        wonder_modifiers.percent.amenities,
+    )
 }
 
 pub fn zone_of_control(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
@@ -325,13 +337,8 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
             }
         }
     }
-    for (wonder, city) in &game.world.wonders {
-        if *city == id
-            && let Some(d) = rules.wonders.get(wonder)
-        {
-            y += d.yields;
-        }
-    }
+    let wonder_modifiers = city_modifiers(rules, game, id);
+    y += wonder_modifiers.add.yields;
     for (_, route) in game.trade_routes.iter() {
         if route.origin == id {
             y += trade_route_yields(rules, game, route);
@@ -340,7 +347,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y += crate::trade::incoming_yields(rules, game, id);
     y += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
     y += crate::religion::city_yields(rules, game, id);
-    y += crate::ordinary_content::city_yields(rules, game, id);
+    y += crate::ordinary_content::city_yields_without_modifiers(rules, game, id);
     y.culture += crate::government::city_culture(rules, game, id);
     y += crate::government::city_yields(rules, game, id);
     y += crate::civilization::traits::city_yields(rules, game, id);
@@ -348,7 +355,8 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y += crate::environment::city_yield_adjustment(rules, game, id);
     let context = city_context(game, c);
     let mut percent = crate::civilization::traits::city_yield_percent_by_type(rules, game, id)
-        + crate::ordinary_content::city_yield_percent(rules, game, id);
+        + crate::ordinary_content::city_yield_percent(rules, game, id)
+        + wonder_modifiers.percent.yields;
     percent.production += crate::government::city_production_percent(rules, game, id);
     percent.gold += crate::government::abilities(rules, game, c.owner).map_or(0, |a| {
         if a.established_governor_gold_percent != 0
@@ -389,7 +397,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y = apply_yield_percent(y, percent);
     let y = crate::diplomacy::modify_city_yields(rules, game, id, y)
         .scale_percent(100 + crate::civilization::traits::city_yield_percent(rules, game, id));
-    let happiness = match amenities(rules, game, id) {
+    let happiness = match amenities_with_modifiers(rules, game, id, wonder_modifiers) {
         n if n >= 5 => 20,
         3..=4 => 10,
         -2..=-1 => -10,
@@ -1097,7 +1105,7 @@ pub(crate) fn apply_yield_percent(y: Yields, p: Yields) -> Yields {
     }
 }
 
-fn apply_percent(value: i32, percent: i32) -> i32 {
+pub(crate) fn apply_percent(value: i32, percent: i32) -> i32 {
     (i64::from(value) * (100 + i64::from(percent)) / 100)
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
@@ -1438,10 +1446,10 @@ fn composed_plot_yields(
     if crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot) {
         return Yields::ZERO;
     }
-    tile_yields_inner(rules, game, plot, flight)
+    let base = tile_yields_inner(rules, game, plot, flight)
         + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
-        + crate::diplomacy::special_improvement_yields(rules, game, city, plot)
-        + crate::ordinary_content::plot_yields(rules, game, city, plot)
+        + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
+    crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base)
 }
 
 /// Civilization restrictions on a potential route; action validation adds trader,

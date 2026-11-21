@@ -1,0 +1,383 @@
+//! Definition-owned recurring adjustments and their live recipient assessment.
+use super::{Condition, Context};
+use crate::{
+    ids::{CityId, PlayerId, PlotId},
+    model::{City, Feature, Game, Plot},
+    rules::Ruleset,
+    yields::Yields,
+};
+use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecipientKind {
+    City,
+    Plot,
+}
+
+/// A plot is evaluated in the context of the city to which it is assigned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recipient {
+    City(CityId),
+    Plot { city: CityId, plot: PlotId },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RecipientCondition {
+    SameOwner,
+    SameCity,
+    WithinRadius(u32),
+    ExcludesFeature(Feature),
+    Fact(Condition),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Value {
+    Food(i32),
+    Production(i32),
+    Gold(i32),
+    Science(i32),
+    Culture(i32),
+    Faith(i32),
+    Amenities(i32),
+    Loyalty(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Operation {
+    Add(Value),
+    AddPercent(Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub recipient: RecipientKind,
+    /// All conditions must match the same source and recipient.
+    #[serde(default)]
+    pub conditions: Vec<RecipientCondition>,
+    pub operations: Vec<Operation>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Values {
+    pub yields: Yields,
+    pub amenities: i32,
+    pub loyalty: i32,
+}
+
+impl Values {
+    fn add(&mut self, value: Value) {
+        let (total, amount) = match value {
+            Value::Food(n) => (&mut self.yields.food, n),
+            Value::Production(n) => (&mut self.yields.production, n),
+            Value::Gold(n) => (&mut self.yields.gold, n),
+            Value::Science(n) => (&mut self.yields.science, n),
+            Value::Culture(n) => (&mut self.yields.culture, n),
+            Value::Faith(n) => (&mut self.yields.faith, n),
+            Value::Amenities(n) => (&mut self.amenities, n),
+            Value::Loyalty(n) => (&mut self.loyalty, n),
+        };
+        *total = total.saturating_add(amount);
+    }
+
+    fn accumulate(&mut self, other: Self) {
+        self.yields += other.yields;
+        self.amenities = self.amenities.saturating_add(other.amenities);
+        self.loyalty = self.loyalty.saturating_add(other.loyalty);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Adjustments {
+    pub add: Values,
+    pub percent: Values,
+}
+
+impl Adjustments {
+    fn from_operations(operations: &[Operation]) -> Self {
+        let mut result = Self::default();
+        for &operation in operations {
+            match operation {
+                Operation::Add(value) => result.add.add(value),
+                Operation::AddPercent(value) => result.percent.add(value),
+            }
+        }
+        result
+    }
+
+    fn accumulate<'a>(contributions: impl Iterator<Item = WonderModifier<'a>>) -> Self {
+        let mut total = Self::default();
+        for contribution in contributions {
+            total.add.accumulate(contribution.adjustments.add);
+            total.percent.accumulate(contribution.adjustments.percent);
+        }
+        total
+    }
+}
+
+/// An applicable rule from a completed wonder, in definition order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WonderModifier<'a> {
+    pub wonder: &'a str,
+    pub city: CityId,
+    /// Absent for the legacy flat city yield field.
+    pub rule_index: Option<usize>,
+    pub adjustments: Adjustments,
+}
+
+#[derive(Clone)]
+struct RecipientFacts<'a> {
+    kind: RecipientKind,
+    city_id: CityId,
+    city: &'a City,
+    owner: PlayerId,
+    plot_id: PlotId,
+    plot: Option<&'a Plot>,
+    context: OnceCell<Context<'a>>,
+}
+
+impl<'a> RecipientFacts<'a> {
+    fn resolve(game: &'a Game, recipient: Recipient) -> Option<Self> {
+        let (city_id, explicit_plot) = match recipient {
+            Recipient::City(city) => (city, None),
+            Recipient::Plot { city, plot } => (city, Some(plot)),
+        };
+        let city = game.cities.get(city_id)?;
+        let plot_id = explicit_plot.unwrap_or(city.plot);
+        let plot = game.board.get(plot_id);
+        let kind = if explicit_plot.is_some() {
+            if plot?.owner != Some(city.owner) || !city.territory.contains(&plot_id) {
+                return None;
+            }
+            RecipientKind::Plot
+        } else {
+            RecipientKind::City
+        };
+        Some(Self {
+            kind,
+            city_id,
+            city,
+            owner: city.owner,
+            plot_id,
+            plot,
+            context: OnceCell::new(),
+        })
+    }
+
+    fn context(&self, game: &'a Game) -> &Context<'a> {
+        self.context.get_or_init(|| {
+            let mut context = crate::query::city_context(game, self.city);
+            context.terrain = self.plot.map(|plot| plot.terrain);
+            context.district = self.plot.and_then(|plot| {
+                let district = game.districts.get(plot.district?)?;
+                crate::production::district_operational(district).then_some(district.kind.as_str())
+            });
+            context
+        })
+    }
+
+    fn matches(
+        &self,
+        game: &'a Game,
+        source_city: CityId,
+        source_owner: PlayerId,
+        source_plot: impl Fn() -> Option<PlotId>,
+        condition: &RecipientCondition,
+    ) -> bool {
+        match condition {
+            RecipientCondition::SameOwner => self.owner == source_owner,
+            RecipientCondition::SameCity => self.city_id == source_city,
+            RecipientCondition::WithinRadius(radius) => source_plot()
+                .and_then(|plot| game.board.distance(plot, self.plot_id))
+                .is_some_and(|distance| distance <= *radius),
+            RecipientCondition::ExcludesFeature(feature) => {
+                self.plot.is_some_and(|plot| plot.feature != Some(*feature))
+            }
+            RecipientCondition::Fact(Condition::Terrain(terrain)) => {
+                self.plot.is_some_and(|plot| plot.terrain == *terrain)
+            }
+            RecipientCondition::Fact(Condition::Always) => true,
+            RecipientCondition::Fact(condition) => condition.matches(self.context(game)),
+        }
+    }
+}
+
+/// Resolve live source and recipient facts from immutable rules and game state.
+/// Results follow wonder key order, then rule declaration order.
+pub fn wonder_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    recipient: Recipient,
+) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
+    let facts = RecipientFacts::resolve(game, recipient);
+    game.world
+        .wonders
+        .iter()
+        .filter_map(move |(key, &city)| {
+            Some((
+                key.as_str(),
+                city,
+                game.cities.get(city)?.owner,
+                rules.wonders.get(key)?,
+            ))
+        })
+        .flat_map(move |(key, city, owner, definition)| {
+            let facts = facts.clone();
+            let legacy = facts
+                .as_ref()
+                .filter(|facts| {
+                    facts.kind == RecipientKind::City
+                        && facts.city_id == city
+                        && definition.yields != Yields::ZERO
+                })
+                .map(|_| WonderModifier {
+                    wonder: key,
+                    city,
+                    rule_index: None,
+                    adjustments: Adjustments {
+                        add: Values {
+                            yields: definition.yields,
+                            ..Values::default()
+                        },
+                        ..Adjustments::default()
+                    },
+                });
+            let source_plot = OnceCell::new();
+            let matched =
+                definition
+                    .modifier_rules
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(index, rule)| {
+                        let facts = facts.as_ref()?;
+                        (rule.recipient == facts.kind
+                            && rule.conditions.iter().all(|condition| {
+                                facts.matches(
+                                    game,
+                                    city,
+                                    owner,
+                                    || {
+                                        *source_plot.get_or_init(|| {
+                                            crate::ordinary_content::wonder_plot(game, city, key)
+                                        })
+                                    },
+                                    condition,
+                                )
+                            }))
+                        .then(|| WonderModifier {
+                            wonder: key,
+                            city,
+                            rule_index: Some(index),
+                            adjustments: Adjustments::from_operations(&rule.operations),
+                        })
+                    });
+            legacy.into_iter().chain(matched)
+        })
+}
+
+pub(crate) fn city_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> Adjustments {
+    Adjustments::accumulate(wonder_modifiers(rules, game, Recipient::City(city)))
+}
+
+pub(crate) fn plot_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+) -> Adjustments {
+    Adjustments::accumulate(wonder_modifiers(
+        rules,
+        game,
+        Recipient::Plot { city, plot },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        hex::Board,
+        rules::WonderDef,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn owner_and_wrapped_radius_use_the_same_facts_for_city_and_plot() {
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(8, 1, true, Plot::default());
+
+        let owner = PlayerId(0);
+        let site = PlotId(0);
+        let receiving_plot = PlotId(7);
+        let source = game.cities.insert(City {
+            owner,
+            plot: PlotId(4),
+            territory: [site, PlotId(4)].into(),
+            ..City::default()
+        });
+        let receiver = game.cities.insert(City {
+            owner,
+            plot: receiving_plot,
+            territory: [receiving_plot].into(),
+            ..City::default()
+        });
+        for plot in [site, PlotId(4), receiving_plot] {
+            game.board.get_mut(plot).unwrap().owner = Some(owner);
+        }
+        game.board.get_mut(site).unwrap().wonder = Some("fixture_wonder".into());
+        game.world.wonders.insert("fixture_wonder".into(), source);
+        rules.wonders.insert(
+            "fixture_wonder".into(),
+            WonderDef {
+                modifier_rules: [RecipientKind::City, RecipientKind::Plot]
+                    .map(|recipient| Rule {
+                        recipient,
+                        conditions: vec![
+                            RecipientCondition::SameOwner,
+                            RecipientCondition::WithinRadius(1),
+                        ],
+                        operations: vec![Operation::Add(Value::Gold(100))],
+                    })
+                    .into(),
+                ..WonderDef::default()
+            },
+        );
+        let city = Recipient::City(receiver);
+        let plot = Recipient::Plot {
+            city: receiver,
+            plot: receiving_plot,
+        };
+        for (index, recipient) in [city, plot].into_iter().enumerate() {
+            let results: Vec<_> = wonder_modifiers(&rules, &game, recipient).collect();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].wonder, "fixture_wonder");
+            assert_eq!(results[0].city, source);
+            assert_eq!(results[0].rule_index, Some(index));
+            assert_eq!(results[0].adjustments.add.yields.gold, 100);
+        }
+
+        game.cities.get_mut(source).unwrap().owner = PlayerId(1);
+        game.board.get_mut(site).unwrap().owner = Some(PlayerId(1));
+        assert_eq!(wonder_modifiers(&rules, &game, city).count(), 0);
+        assert_eq!(wonder_modifiers(&rules, &game, plot).count(), 0);
+    }
+
+    #[test]
+    fn additive_amounts_and_percentages_accumulate_independently() {
+        let adjustments = Adjustments::from_operations(&[
+            Operation::Add(Value::Gold(200)),
+            Operation::AddPercent(Value::Gold(25)),
+            Operation::Add(Value::Gold(-50)),
+            Operation::Add(Value::Amenities(2)),
+            Operation::Add(Value::Loyalty(2)),
+            Operation::AddPercent(Value::Gold(10)),
+        ]);
+
+        assert_eq!(adjustments.add.yields.gold, 150);
+        assert_eq!(adjustments.percent.yields.gold, 35);
+        assert_eq!(adjustments.add.amenities, 2);
+        assert_eq!(adjustments.add.loyalty, 2);
+    }
+}

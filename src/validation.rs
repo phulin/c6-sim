@@ -579,20 +579,47 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     Ok(())
 }
+fn validate_modifier_condition(rules: &Ruleset, condition: &Condition) -> Result<(), String> {
+    match condition {
+        Condition::HasTechnology(k) => require(
+            rules.technologies.contains_key(k),
+            "unknown modifier technology",
+        ),
+        Condition::HasCivic(k) => require(rules.civics.contains_key(k), "unknown modifier civic"),
+        Condition::District(k) => {
+            require(rules.districts.contains_key(k), "unknown modifier district")
+        }
+        _ => Ok(()),
+    }
+}
 fn validate_modifiers(rules: &Ruleset, modifiers: &[Modifier]) -> Result<(), String> {
-    for m in modifiers {
-        match &m.condition {
-            Condition::HasTechnology(k) => require(
-                rules.technologies.contains_key(k),
-                "unknown modifier technology",
-            )?,
-            Condition::HasCivic(k) => {
-                require(rules.civics.contains_key(k), "unknown modifier civic")?
-            }
-            Condition::District(k) => {
-                require(rules.districts.contains_key(k), "unknown modifier district")?
-            }
-            _ => {}
+    modifiers
+        .iter()
+        .try_for_each(|m| validate_modifier_condition(rules, &m.condition))
+}
+fn validate_wonder_modifier(rules: &Ruleset, rule: &crate::modifier::Rule) -> Result<(), String> {
+    use crate::modifier::{Operation, RecipientCondition, RecipientKind, Value};
+
+    require(
+        !rule.operations.is_empty(),
+        "wonder modifier has no operations",
+    )?;
+    if rule.recipient == RecipientKind::Plot {
+        for operation in &rule.operations {
+            let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
+            require(
+                !matches!(value, Value::Amenities(_) | Value::Loyalty(_)),
+                "plot modifier requires a plot yield",
+            )?;
+        }
+    }
+    for condition in &rule.conditions {
+        if let RecipientCondition::Fact(condition) = condition {
+            require(
+                !matches!(condition, Condition::UnitClass(_)),
+                "wonder modifier condition requires a unit recipient",
+            )?;
+            validate_modifier_condition(rules, condition)?;
         }
     }
     Ok(())
@@ -820,6 +847,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         require(d.cost > 0, "invalid wonder cost")?;
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers)?;
+        for modifier in &d.modifier_rules {
+            validate_wonder_modifier(rules, modifier)?;
+        }
         use crate::ordinary_content::{
             WonderEffect, WonderGrant, WonderPlacement, city_condition_references_valid,
         };

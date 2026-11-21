@@ -1,5 +1,6 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
+use crate::modifier::{city_modifiers, plot_modifiers};
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -177,6 +178,9 @@ pub fn specialty_district_count(rules: &Ruleset, game: &Game, city: CityId) -> u
         .count() as u32
 }
 pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    city_yields_without_modifiers(rules, game, city) + city_modifiers(rules, game, city).add.yields
+}
+pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
@@ -286,19 +290,9 @@ pub fn regional_wonder(
     let Some(c) = game.cities.get(target) else {
         return false;
     };
-    game.world
-        .wonders
-        .iter()
-        .filter(|(k, id)| k.as_str() == key && **id == source)
-        .any(|(key, _)| {
-            game.board.plots.iter().enumerate().any(|(i, p)| {
-                p.wonder.as_deref() == Some(key.as_str())
-                    && game
-                        .board
-                        .distance(PlotId(i as u32), c.plot)
-                        .is_some_and(|d| d <= radius)
-            })
-        })
+    wonder_plot(game, source, key)
+        .and_then(|plot| game.board.distance(plot, c.plot))
+        .is_some_and(|distance| distance <= radius)
 }
 pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
@@ -422,6 +416,13 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     crate::query::housing::subset_whole(rules, game, city, housing_sources)
 }
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let wonder = city_modifiers(rules, game, city);
+    crate::query::apply_percent(
+        amenities_without_modifiers(rules, game, city).saturating_add(wonder.add.amenities),
+        wonder.percent.amenities,
+    )
+}
+pub(crate) fn amenities_without_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -483,11 +484,16 @@ pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
     if game.world.wonders.get(key) != Some(&city) {
         return None;
     }
-    game.board
-        .plots
+    game.cities
+        .get(city)?
+        .territory
         .iter()
-        .position(|p| p.wonder.as_deref() == Some(key))
-        .map(|i| PlotId(i as u32))
+        .copied()
+        .find(|&plot| {
+            game.board
+                .get(plot)
+                .is_some_and(|p| p.wonder.as_deref() == Some(key))
+        })
 }
 pub fn district_adjacency_percent(
     rules: &Ruleset,
@@ -637,6 +643,15 @@ fn non_unit_production_matches(
     }
 }
 pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Yields {
+    plot_yields_from_base(rules, game, city, plot, Yields::ZERO)
+}
+pub(crate) fn plot_yields_from_base(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+    base: Yields,
+) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
@@ -691,8 +706,15 @@ pub fn plot_yields(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> 
             _ => {}
         }
     }
-    out + infrastructure_plot_yields(rules, game, city, plot)
-        + ordinary_building_plot_yields(rules, game, city, plot)
+    out += infrastructure_plot_yields(rules, game, city, plot);
+    out += ordinary_building_plot_yields(rules, game, city, plot);
+    let wonder = plot_modifiers(rules, game, city, plot);
+    let total = base + out + wonder.add.yields;
+    if wonder.percent.yields == Yields::ZERO {
+        total
+    } else {
+        crate::query::apply_yield_percent(total, wonder.percent.yields)
+    }
 }
 pub fn building_yield_percent(
     rules: &Ruleset,
@@ -801,7 +823,7 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    active_policy_effects(rules, game, c.owner)
+    let ordinary = active_policy_effects(rules, game, c.owner)
         .map(|e| match e {
             PolicyEffect::Loyalty(cond, n) if city_condition(rules, game, city, cond) => *n,
             PolicyEffect::GovernorLoyaltyPerPromotion(n) => {
@@ -820,7 +842,12 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 _ => 0,
             })
             .sum::<i32>()
-        + infrastructure_loyalty(game, city)
+        + infrastructure_loyalty(game, city);
+    let wonder = city_modifiers(rules, game, city);
+    crate::query::apply_percent(
+        ordinary.saturating_add(wonder.add.loyalty),
+        wonder.percent.loyalty,
+    )
 }
 pub fn trade_capacity_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
     wonder_effects(rules, game, actor)

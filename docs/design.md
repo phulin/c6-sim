@@ -28,7 +28,13 @@ Derive tile and city yields, adjacency, housing, amenities, movement cost, legal
 
 ## Modifiers
 
-A modifier has a bounded typed target, condition and effect. Context is passed explicitly to pure condition evaluation. Effects include flat and percentage yields, strength, movement, housing, amenities, production, trade capacity and religious strength. Definitions, policies, beliefs and instance state may hold modifiers. This avoids an untyped scripting system; new mechanics extend enums and query handling deliberately. Adding a declaration without implementing its effect is not feature completion.
+Recurring wonder modifiers live in the granting definition. A rule selects a recipient kind, checks all of its typed conditions once for each source and recipient, then contributes its typed additive amounts and percentages. A rule can combine the same-owner, source-city, radius, feature and context conditions. A city supplies its current owner and center. A plot supplies its own location and terrain, and it must belong to the city in whose yields it will participate. A radius uses the completed wonder's physical plot and the board's wrap-aware distance.
+
+Stock city yield grants, including the Colossus's Gold, use a local city rule. The Colosseum combines Culture, Amenities and Loyalty in one rule for qualifying cities. Petra contributes its desert yields through city-aware plot composition, including Flight where the existing tourism rules apply. Additive city yields enter before the city percentage, happiness and loyalty adjustments. An amenities modifier contributes before the yield calculation assesses happiness. Loyalty uses the same wonder component in the public breakdown and round settlement. Wonder construction and completion grants, including the Colossus's Trader, still use placement and typed events.
+
+The evaluator resolves completed wonder sources and recipient facts from the current Game and the installed Ruleset. Contributions follow wonder key and rule order and identify their source and rule index. This assessment is derived on demand. Legacy custom definitions can still declare flat city yields with `WonderDef.yields` or use their supported typed wonder effects. The flat yield field enters the same assessment as a local additive city contribution.
+
+The earlier typed modifier contexts still serve policies, beliefs, combat and production. A future Tagma migration could supply the unit's current owner and position as source facts and select unit recipients for the existing domain and range conditions. Agoge could supply the active policy as a source and select unit production orders, so class and era can gate a percentage change to the rate. These extensions would keep recipient selection, eligibility and arithmetic independent.
 
 ## Decisions and lifecycle
 
