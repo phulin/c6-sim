@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 36, matching installed definitions
-and mechanics revision 132. Older contracts reject explicitly. These JSON
+and mechanics revision 133. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -297,6 +297,10 @@ eligible battery’s [Anti-Air Strength](air.md) to resolve missile interception
 Revision 132 requires [Condemn Heretic](religion.md) to target a visible foreign
 religious unit on the same tile. Surface military and religious units can share
 a tile under the ordinary movement and border rules.
+
+Revision 133 generates [Coastal Lowlands](environment.md) on 45% of eligible
+maritime shore tiles, rounded to the nearest whole plot. Saved hazard metadata
+remains authoritative on load.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
