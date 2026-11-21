@@ -2244,9 +2244,44 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         facts
     });
     let facts = invalid_facts.as_ref().unwrap_or(facts);
+    let mut cities = o
+        .cities
+        .iter()
+        .filter_map(|(id, view)| {
+            let city = view.owned.as_ref().filter(|c| c.owner == o.player_id)?;
+            Some((id, city, facts.cities.get(id)?))
+        })
+        .peekable();
+    if cities.peek().is_none() {
+        return Vec::new();
+    }
     let Some(map) = observed_map(o) else {
         return Vec::new();
     };
+    // Each acquisition method requires these owner-wide prerequisites. Apply
+    // them before expanding the catalog into per-city candidates.
+    let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
+    let non_spatial_items: Vec<_> = rules
+        .units
+        .iter()
+        .filter(|(_, def)| prerequisites_met(&def.requirements))
+        .flat_map(|(key, _)| crate::formation_production::orders(key))
+        .map(Production::Unit)
+        .chain(
+            rules
+                .buildings
+                .iter()
+                .filter(|(_, def)| prerequisites_met(&def.requirements))
+                .map(|(key, _)| Production::Building(key.clone())),
+        )
+        .chain(
+            rules
+                .projects
+                .iter()
+                .filter(|(_, def)| prerequisites_met(&def.requirements))
+                .map(|(key, _)| Production::Project(key.clone())),
+        )
+        .collect();
     // These gates apply to new sites and to existing commitments. Apply them
     // once per observation before expanding each catalog key across territory.
     let districts: Vec<_> = rules
@@ -2258,8 +2293,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         .wonders
         .iter()
         .filter(|(kind, def)| {
-            !facts.completed_wonders.contains(*kind)
-                && super::requirements_met(&o.player, &def.requirements)
+            !facts.completed_wonders.contains(*kind) && prerequisites_met(&def.requirements)
         })
         .map(|(kind, _)| {
             (
@@ -2275,13 +2309,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         .map(|(_, u)| (u.owner, u.kind.as_str(), u.plot))
         .collect();
     let mut out = Vec::new();
-    for (city, view) in &o.cities {
-        let Some(c) = view.owned.as_ref().filter(|c| c.owner == o.player_id) else {
-            continue;
-        };
-        let Some(cf) = facts.cities.get(city) else {
-            continue;
-        };
+    for (city, c, cf) in cities {
         let context = ConstructionContext {
             rules,
             player: &o.player,
@@ -2291,14 +2319,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             facts,
             map: &map,
         };
-        let mut items: Vec<_> = rules
-            .units
-            .keys()
-            .flat_map(|k| crate::formation_production::orders(k))
-            .map(Production::Unit)
-            .chain(rules.buildings.keys().cloned().map(Production::Building))
-            .chain(rules.projects.keys().cloned().map(Production::Project))
-            .collect();
+        let mut items = Vec::new();
         for &plot in &c.territory {
             for &(kind, def) in &districts {
                 if !def.naval_passage {
@@ -2410,14 +2431,14 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             queue_edits.push(edit_queue(QueueEdit::Retry));
         }
         let starting = c.production.is_none() && queue.is_empty();
-        for item in items {
-            let spatial = spatial_site(&item).is_some();
-            let can_append = check_append(rules, c, &item).is_ok();
+        for item in non_spatial_items.iter().chain(&items) {
+            let spatial = spatial_site(item).is_some();
+            let can_append = check_append(rules, c, item).is_ok();
             let append_order = || edit_queue(QueueEdit::Append { item: item.clone() });
             if can_append
                 && !starting
                 && !spatial
-                && let Ok(assessment) = eligibility(&context, &item, AcquisitionMethod::Queue)
+                && let Ok(assessment) = eligibility(&context, item, AcquisitionMethod::Queue)
             {
                 if let Some(reason) = assessment.uncertain {
                     out.push(Family {
@@ -2429,8 +2450,8 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                     queue_edits.push(append_order());
                 }
             }
-            let purchase_key = item_key(&item);
-            let purchases = match &item {
+            let purchase_key = item_key(item);
+            let purchases = match item {
                 Production::District { .. } => {
                     [cf.district_purchase.map(|terms| terms.currency), None]
                 }
@@ -2447,12 +2468,12 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             );
             for method in methods {
                 if matches!(method, AcquisitionMethod::Selection)
-                    && (c.production.as_ref() == Some(&item)
-                        || check_direct_selection(rules, c, &item).is_err())
+                    && (c.production.as_ref() == Some(item)
+                        || check_direct_selection(rules, c, item).is_err())
                 {
                     continue;
                 }
-                let Ok(assessment) = eligibility(&context, &item, method) else {
+                let Ok(assessment) = eligibility(&context, item, method) else {
                     continue;
                 };
                 let mut uncertain = assessment.uncertain;
@@ -2478,7 +2499,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                         {
                             continue;
                         }
-                        if let Production::Unit(key) = &item {
+                        if let Production::Unit(key) = item {
                             match deployment(rules, c, key.as_str(), cf, &map, &occupants) {
                                 Check::No => continue,
                                 Check::Unknown => {
