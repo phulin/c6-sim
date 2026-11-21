@@ -592,7 +592,11 @@ impl OfferResponse {
         });
         match self.outcome {
             ResponseOutcome::Accepted(plan) => accept_offer(rules, game, self.id, *plan),
-            ResponseOutcome::Declined => finish_action(rules, game),
+            ResponseOutcome::Declined => {
+                let mut events = Vec::new();
+                finish_action(rules, game, &mut events);
+                events
+            }
             ResponseOutcome::Unavailable => {
                 vec!["Offer resolved unavailable; no assets transferred".into()]
             }
@@ -655,7 +659,7 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                 {
                     p.alive = false;
                 }
-                let mut events = finish_action(_rules, game);
+                finish_action(_rules, game, &mut events);
                 border_expulsion::relocate(
                     _rules,
                     game,
@@ -780,16 +784,21 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                 .insert(target, quest);
         }
     }
-    events.extend(finish_action(_rules, game));
+    finish_action(_rules, game, &mut events);
     let lost = lost_suzerainties(game, previous);
     expel_former_suzerains(_rules, game, &lost, &mut events);
     events
 }
 
-fn finish_action(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    align_city_state_wars(game);
+fn finish_action(
+    rules: &Ruleset,
+    game: &mut Game,
+    events: &mut Vec<String>,
+) -> BTreeSet<(PlayerId, PlayerId)> {
+    let ended_wars = align_city_state_wars(game);
     advance_levies(rules, game);
-    vec!["Diplomatic action completed".into()]
+    events.push("Diplomatic action completed".into());
+    ended_wars
 }
 
 fn amani_host(game: &Game, actor: PlayerId) -> Option<PlayerId> {

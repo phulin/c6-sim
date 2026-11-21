@@ -17,6 +17,7 @@ pub(super) enum AccessLoss<'a> {
     EarlyEmpire(PlayerId),
     CityTransfer(&'a BTreeSet<PlotId>),
     DeclaredWars(&'a BTreeSet<(PlayerId, PlayerId)>),
+    EndedWars(&'a BTreeSet<(PlayerId, PlayerId)>),
     LoyaltyFlip(&'a BTreeSet<PlotId>),
 }
 
@@ -25,7 +26,8 @@ impl AccessLoss<'_> {
         match self {
             Self::ExpiredAgreements(pairs)
             | Self::LostSuzerainty(pairs)
-            | Self::DeclaredWars(pairs) => pairs.contains(&(owner, visitor)),
+            | Self::DeclaredWars(pairs)
+            | Self::EndedWars(pairs) => pairs.contains(&(owner, visitor)),
             Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
             Self::CityTransfer(plots) | Self::LoyaltyFlip(plots) => {
                 plots.contains(&plot) && visitor != owner
@@ -102,6 +104,11 @@ pub(super) fn relocate(
         AccessLoss::DeclaredWars(_) => (
             "A unit was expelled after a war declaration",
             "War declaration left no legal tile for a displaced unit",
+        ),
+        AccessLoss::EndedWars(pairs) if pairs.is_empty() => return,
+        AccessLoss::EndedWars(_) => (
+            "A unit was expelled after peace was made",
+            "Peace left no legal tile for a displaced unit",
         ),
         AccessLoss::LoyaltyFlip(plots) if plots.is_empty() => return,
         AccessLoss::LoyaltyFlip(_) => (

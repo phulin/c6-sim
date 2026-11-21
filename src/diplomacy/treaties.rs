@@ -522,7 +522,8 @@ pub(super) fn accept_offer(
         .flat_map(|&city| &game.cities.get(city).unwrap().territory)
         .copied()
         .collect::<BTreeSet<_>>();
-    if offer.give.peace {
+    let concludes_peace = offer.give.peace;
+    if concludes_peace {
         settle_occupations(game, &offer);
     }
     let mut declared_wars = BTreeSet::new();
@@ -596,7 +597,7 @@ pub(super) fn accept_offer(
     } else {
         reconcile_luxury_leases(rules, game)
     };
-    events.extend(super::finish_action(rules, game));
+    let mut ended_wars = super::finish_action(rules, game, &mut events);
     // Place both partners' units against the completed deal. A unit cannot
     // land inside a different border it must also leave under this offer.
     super::border_expulsion::relocate(
@@ -611,6 +612,17 @@ pub(super) fn accept_offer(
         super::border_expulsion::AccessLoss::CityTransfer(&transferred_plots),
         &mut events,
     );
+    if concludes_peace {
+        let [a, b] = partners;
+        ended_wars.extend([(a, b), (b, a)]);
+        // Alignment can restart a war, and access can survive in either direction.
+        super::border_expulsion::relocate(
+            rules,
+            game,
+            super::border_expulsion::AccessLoss::EndedWars(&ended_wars),
+            &mut events,
+        );
+    }
     events
 }
 pub(super) fn validate_war(
@@ -647,7 +659,8 @@ pub(super) fn declare_war(
     let declared_wars = begin_offensive_war(game, actor, target, casus_belli, exempt)
         .into_iter()
         .collect();
-    let mut events = super::finish_action(rules, game);
+    let mut events = Vec::new();
+    super::finish_action(rules, game, &mut events);
     super::border_expulsion::relocate(
         rules,
         game,
@@ -1042,7 +1055,7 @@ pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     );
     events
 }
-pub(super) fn align_city_state_wars(game: &mut Game) {
+pub(super) fn align_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, PlayerId)> {
     let stale: Vec<_> = game
         .systems
         .diplomacy
@@ -1064,11 +1077,9 @@ pub(super) fn align_city_state_wars(game: &mut Game) {
         })
         .map(|(&key, _)| key)
         .collect();
+    let mut ended = BTreeSet::new();
     for key in stale {
-        game.systems.diplomacy.aligned_wars.remove(&key);
-        if let Some(r) = game.diplomacy.relations.get_mut(&key) {
-            r.at_war = false;
-        }
+        end_aligned_war(game, key, &mut ended);
     }
     let states: Vec<_> = game
         .players
@@ -1099,12 +1110,26 @@ pub(super) fn align_city_state_wars(game: &mut Game) {
                 if war && !old {
                     begin_war(game, cs, major, WarDeclaration::Obligation);
                     game.systems.diplomacy.aligned_wars.insert(key, suz);
-                } else if !war && old && game.systems.diplomacy.aligned_wars.remove(&key).is_some()
-                {
-                    game.diplomacy.relation_mut(cs, major).at_war = false;
+                } else if !war && old {
+                    end_aligned_war(game, key, &mut ended);
                 }
             }
         }
+    }
+    ended
+}
+
+fn end_aligned_war(game: &mut Game, key: u64, ended: &mut BTreeSet<(PlayerId, PlayerId)>) {
+    if game.systems.diplomacy.aligned_wars.remove(&key).is_some()
+        && game
+            .diplomacy
+            .relations
+            .get_mut(&key)
+            .is_some_and(|relation| std::mem::take(&mut relation.at_war))
+    {
+        let a = PlayerId((key >> 32) as u32);
+        let b = PlayerId(key as u32);
+        ended.extend([(a, b), (b, a)]);
     }
 }
 fn unique<T: Ord + Copy>(items: &[T]) -> bool {
