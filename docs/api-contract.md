@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 86. Older contracts reject explicitly. These JSON
+and mechanics revision 87. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -145,6 +145,9 @@ Envoy grants and disables their ordinary Culture and Gold border expansion.
 
 Revision 86 applies [excessive Grievance penalties](congress.md) to recurring
 Diplomatic Favor and standard Aid Request scores.
+
+Revision 87 permits [fighter patrols](air.md) over allied territory and recalls
+fighters whose patrol tile becomes ineligible during reconciliation.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
