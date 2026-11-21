@@ -3,7 +3,7 @@ use c6_sim::{
     MovementPoints,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity, Quest},
     engine::{Command, Simulator},
-    environment::{Age, Dedication},
+    environment::{Age, Dedication, HistoricMoment, historic_moment},
     geography::ContinentId,
     hex::Board,
     ids::*,
@@ -199,6 +199,13 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
     let cs = fez(&r, &mut g, A);
+    // The fixture establishes Fez's suzerain by seeding envoys.
+    let suzerain = diplomacy::suzerain(&g, cs).unwrap();
+    historic_moment(
+        &mut g,
+        suzerain,
+        HistoricMoment::CityStateFirstSuzerain { city_state: cs },
+    );
     // This city-state has a quest for B's founded faith and a decoy A quest.
     c6_sim::engine::transfer_city(&r, &mut g, c[2], cs).unwrap();
     g.systems.diplomacy.city_states.get_mut(&cs).unwrap().quests =
@@ -212,6 +219,7 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
     faith(&mut g, c[2], f[2], 100);
     let u = missionary(&mut g, A, c[2], f[1]);
     let rng = g.rng.clone();
+    let [actor_score, founder_score] = [A, B].map(|id| g.players.get(id).unwrap().era_score);
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -245,8 +253,8 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
             .quests
             .contains_key(&B)
     );
-    assert_eq!(s.game.players.get(A).unwrap().era_score, 0);
-    assert_eq!(s.game.players.get(B).unwrap().era_score, 2);
+    assert_eq!(s.game.players.get(A).unwrap().era_score, actor_score);
+    assert_eq!(s.game.players.get(B).unwrap().era_score, founder_score + 2);
     assert_eq!(s.game.systems.diplomacy.conversions.last().unwrap().by, A);
     assert!(s.game.systems.diplomacy.fez_converted.contains(&(A, c[2])));
     assert!(!s.game.systems.diplomacy.fez_converted.contains(&(B, c[2])));
