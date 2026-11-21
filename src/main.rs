@@ -11,6 +11,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 const HELP: &str = "c6-sim: approximate Civilization-inspired self-play\n\
 Usage: c6-sim [--seed N] [--turns N] [--width N] [--height N]\n\
+              [--game-speed online|quick|standard|epic|marathon]\n\
               [--map-profile continents|pangaea|island-plates]\n\
               [--map-size duel|tiny|small|standard|large|huge] [--max-religions N]\n\
               [--players N] [--city-states N] [--barbarians true|false] [--tribal-villages true|false]\n\
@@ -76,6 +77,7 @@ fn parse() -> Result<Option<Args>, String> {
     };
     let mut map_profile = None;
     let mut victory_conditions = None;
+    let mut game_speed = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
@@ -83,6 +85,9 @@ fn parse() -> Result<Option<Args>, String> {
             return Ok(None);
         }
         match arg.as_str() {
+            "--game-speed" => {
+                game_speed = Some(args.next().ok_or("missing game speed")?.parse()?);
+            }
             "--map-profile" => {
                 map_profile = Some(args.next().ok_or("missing map profile")?.parse()?);
             }
@@ -183,6 +188,12 @@ fn parse() -> Result<Option<Args>, String> {
     }
     if out.load.is_some() && (out.civilizations.is_some() || out.leaders.is_some()) {
         return Err("--load uses the saved roster; roster flags only apply to new games".into());
+    }
+    if let Some(speed) = game_speed {
+        if out.load.is_some() {
+            return Err("--game-speed only applies to new games".into());
+        }
+        out.config.game_speed = speed;
     }
     if let Some(profile) = map_profile {
         if out.load.is_some() {

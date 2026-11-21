@@ -1,0 +1,19 @@
+# Game Speed
+
+Select a speed for new games with `--game-speed online|quick|standard|epic|marathon` or the library's `GameConfig.game_speed` field. The presets use these cost and duration percentages. [Official game setup manual](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Civilization Wiki speed overview](https://civilization.fandom.com/wiki/Speed_(Civ6))
+
+| Game Speed | Percentage of Standard |
+| --- | ---: |
+| Online | 50% |
+| Quick | 67% |
+| Standard (default) | 100% |
+| Epic | 150% |
+| Marathon | 300% |
+
+The snapshot stores the resolved percentage in `game.systems.environment.speed_percent`. Standard keeps the historic zero encoding, which resolves to 100%. Valid hand-authored percentages still work. Loading uses the saved value and rejects an explicit `--game-speed` option.
+
+Technology and civic prices combine the speed and world-era percentages, round down once, and have a minimum of one. This applies to seeded Future-era layouts and repeatable research. Eurekas and Inspirations calculate their credit from that price, and previously invested work and ordinary income keep their original amounts. See [research investment](research-progress.md) for completion, overflow, and scripted grants.
+
+The setting also drives existing speed-aware behavior, including Trade Route minimums, spy clocks, World Congress timing, world era pacing and drought duration, government anarchy, Great Person thresholds, tourism conversion, religious unit and Rock Band purchases, and supported lump-sum rewards such as harvesting, pillaging, Tribal Villages and Barbarian Outposts. These systems keep their individual rounding and timing rules.
+
+General production prices, fortification repair, ordinary Gold purchases, food and border growth, per-turn yields, unit movement, and calendar progression are outside this speed model. An explicit `--turns` limit is measured in turns at every speed, and the default limit stays 500.

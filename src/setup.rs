@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, VecDeque};
 
+mod game_speed;
 mod map_profiles;
+pub use game_speed::GameSpeed;
 pub use map_profiles::MapProfile;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +14,8 @@ pub struct GameConfig {
     pub map_size: crate::model::MapSize,
     #[serde(default)]
     pub map_profile: MapProfile,
+    #[serde(default, skip_serializing_if = "GameSpeed::is_standard")]
+    pub game_speed: GameSpeed,
     #[serde(default)]
     pub max_religions: Option<u32>,
     pub seed: u64,
@@ -37,6 +41,7 @@ impl Default for GameConfig {
         Self {
             map_size: crate::model::MapSize::Standard,
             map_profile: MapProfile::default(),
+            game_speed: GameSpeed::default(),
             max_religions: None,
             seed: 1,
             width: 36,
@@ -425,6 +430,10 @@ pub fn new_game_with_roster(
         rng,
         systems: Default::default(),
     };
+    // Preserve the existing Standard snapshot value (zero means 100%).
+    if config.game_speed != GameSpeed::Standard {
+        game.systems.environment.speed_percent = config.game_speed.percent();
+    }
     game.systems.culture.corporations.enabled = config.monopolies_and_corporations;
     for (i, start) in starts.iter().enumerate() {
         let major = (i as u32) < config.major_players;

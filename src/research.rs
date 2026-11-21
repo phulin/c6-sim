@@ -128,16 +128,18 @@ impl ResearchTrack {
     }
 }
 
-/// Full world-era price before considering investment or banked overflow.
+/// Full world-era and game-speed price before considering investment or banked overflow.
 pub fn full_cost(rules: &Ruleset, game: &Game, kind: ResearchKind, key: &str) -> Option<i32> {
     let definition = kind.definitions(rules).get(key)?;
-    let percent = match definition.era.cmp(&game.world.era) {
+    let era_percent = match definition.era.cmp(&game.world.era) {
         Ordering::Less => 80,
         Ordering::Equal => 100,
         Ordering::Greater => 120,
     };
     let node = layout::resolve(rules, game, kind, key)?;
-    Some((i64::from(node.cost) * percent / 100).clamp(1, i64::from(i32::MAX)) as i32)
+    let speed_percent = i64::from(crate::environment::speed_percent(game));
+    let scaled = (i64::from(node.cost) * era_percent).saturating_mul(speed_percent) / 10_000;
+    Some(scaled.clamp(1, i64::from(i32::MAX)) as i32)
 }
 
 /// Current full price minus investment already committed to this item.
@@ -270,7 +272,7 @@ pub fn grant_boost(
             crate::civilization::traits::Trait::EnumaAnuEnlil,
         );
     let available = kind.available(rules, game, player, key);
-    let remaining = remaining_cost(rules, game, actor, kind, key).expect("known research");
+    let remaining = remaining_at_price(player, kind, key, price);
     let credit = ((i64::from(price) * i64::from(percent) / 100) as i32).min(remaining);
     let player = game.players.get_mut(actor).unwrap();
     match kind {
