@@ -1,5 +1,5 @@
 //! Public-documentation-inspired, approximate Gathering Storm environment and ages.
-use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+use crate::{geography, ids::*, model::*, query, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -149,30 +149,130 @@ pub struct State {
     pub world_era_transition_turn: Option<u32>,
 }
 
-/// Map seed-derived metadata consumes none of the three random streams.
+fn hazard_hash(seed: u64, id: PlotId) -> u64 {
+    seed.wrapping_add(u64::from(id.0).wrapping_mul(0x9e3779b97f4a7c15))
+}
+
+fn protected_volcano_plots(game: &Game) -> BTreeSet<PlotId> {
+    game.units
+        .iter()
+        .map(|(_, unit)| unit.plot)
+        .chain(game.world.camps.keys().copied())
+        .chain(game.world.wonder_sites.keys().copied())
+        .chain(game.systems.npc.villages.iter().copied())
+        .chain(
+            game.systems
+                .geography
+                .wonders
+                .values()
+                .flat_map(|wonder| wonder.tiles.iter().copied()),
+        )
+        .collect()
+}
+
+fn bare_volcano_plot(plot: &Plot) -> bool {
+    plot.feature.is_none()
+        && plot.resource.is_none()
+        && plot.city.is_none()
+        && plot.district.is_none()
+        && plot.improvement.is_none()
+        && plot.wonder.is_none()
+        && !plot.road.exists()
+}
+
+/// Give mountainless generated continents an inland candidate where terrain can safely change.
+pub(crate) fn prepare_volcano_mountains(game: &mut Game, reserved: &BTreeSet<PlotId>) {
+    let seed = game.map_seed.unwrap_or(game.seed);
+    let protected = protected_volcano_plots(game);
+    let mut existing = BTreeSet::new();
+    let mut candidates = BTreeMap::<_, Vec<_>>::new();
+    for (&id, &continent) in &game.systems.geography.continents {
+        if existing.contains(&continent) {
+            continue;
+        }
+        let plot = game.board.get(id).unwrap();
+        let bare = !protected.contains(&id) && bare_volcano_plot(plot);
+        if geography::volcano_profile(game, id).is_some_and(|profile| profile.active)
+            || bare && plot.terrain == Terrain::Mountain
+        {
+            existing.insert(continent);
+            candidates.remove(&continent);
+        } else if bare
+            && query::is_passable_land(plot)
+            && plot.owner.is_none()
+            && !plot.river
+            && !reserved.contains(&id)
+        {
+            candidates
+                .entry(continent)
+                .or_default()
+                .push((!plot.hills, hazard_hash(seed, id), id));
+        }
+    }
+    for (_, mut sites) in candidates {
+        sites.sort_unstable();
+        let candidate = sites.into_iter().find(|&(_, _, id)| {
+            // An intact passable ring preserves land routes around the new mountain
+            // and keeps every shoreline landing and cliff edge intact.
+            let neighbors = game.board.neighbors(id);
+            neighbors.len() == 6
+                && neighbors.iter().all(|&neighbor| {
+                    query::is_passable_land(game.board.get(neighbor).unwrap())
+                        && geography::passable(game, neighbor)
+                })
+        });
+        if let Some((_, _, id)) = candidate {
+            let plot = game.board.get_mut(id).unwrap();
+            plot.terrain = Terrain::Mountain;
+            plot.hills = false;
+        }
+    }
+}
+
+/// Initialize fresh-game hazards from the map seed without consuming any random stream.
 pub fn init_game(game: &mut Game) {
     let mut hazards = BTreeMap::new();
     let seed = game.map_seed.unwrap_or(game.seed);
+    let protected = protected_volcano_plots(game);
+    let mut volcanic_continents = BTreeSet::new();
+    let mut mountain_candidates = BTreeMap::new();
     for id in game.board.ids() {
         let p = game.board.get(id).unwrap();
-        let hash = seed.wrapping_add(u64::from(id.0).wrapping_mul(0x9e3779b97f4a7c15));
-        let coastal = !crate::query::is_water(p)
-            && p.terrain != Terrain::Mountain
+        let hash = hazard_hash(seed, id);
+        let mountain =
+            p.terrain == Terrain::Mountain && !protected.contains(&id) && bare_volcano_plot(p);
+        let volcano = geography::volcano_profile(game, id).is_some_and(|profile| profile.active)
+            || mountain && hash.is_multiple_of(11);
+        if let Some(continent) = geography::continent(game, id) {
+            if volcano {
+                volcanic_continents.insert(continent);
+            } else if mountain {
+                let candidate = (hash, id);
+                let best = mountain_candidates.entry(continent).or_insert(candidate);
+                *best = (*best).min(candidate);
+            }
+        }
+        let coastal = query::is_passable_land(p)
             && !p.hills
             && game
                 .board
                 .neighbors(id)
                 .iter()
-                .any(|n| crate::query::is_water(game.board.get(*n).unwrap()));
+                .any(|n| query::is_water(game.board.get(*n).unwrap()));
         hazards.insert(
             id,
             HazardMetadata {
-                lowland: (coastal && hash % 3 == 0).then_some(((hash >> 17) % 3 + 1) as u8),
-                volcano: crate::geography::volcano_profile(game, id).is_some_and(|v| v.active)
-                    || p.terrain == Terrain::Mountain && hash % 11 == 0,
+                lowland: (coastal && hash.is_multiple_of(3))
+                    .then_some(((hash >> 17) % 3 + 1) as u8),
+                volcano,
                 ..Default::default()
             },
         );
+    }
+    for (continent, (_, id)) in mountain_candidates {
+        if !volcanic_continents.contains(&continent) {
+            hazards.get_mut(&id).unwrap().volcano = true;
+        }
     }
     game.systems.environment.hazards = hazards;
     // Custom dimensions use nearest stock map area; explicit setup may override.

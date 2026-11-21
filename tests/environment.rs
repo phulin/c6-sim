@@ -3,12 +3,179 @@ mod vegetation_fixture;
 use c6_sim::{
     Simulator,
     environment::*,
+    geography::{ContinentId, natural_wonder_at, volcano_profile},
     ids::*,
     model::*,
+    query::{is_passable_land, is_water},
     rules::Ruleset,
-    setup::{GameConfig, GameSpeed, StartEra, new_game},
+    setup::{GameConfig, GameSpeed, MapProfile, StartEra, new_game},
 };
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+fn volcano_plots(game: &Game) -> BTreeSet<PlotId> {
+    game.systems
+        .environment
+        .hazards
+        .iter()
+        .filter_map(|(&id, hazard)| hazard.volcano.then_some(id))
+        .collect()
+}
+
+#[test]
+fn generated_volcano_coverage_uses_only_the_map_seed() {
+    let rules = Ruleset::stock();
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::ContinentsAndIslands,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+        MapProfile::Fractal,
+        MapProfile::SplinteredFractal,
+        MapProfile::Terra,
+        MapProfile::InlandSea,
+        MapProfile::Lakes,
+    ] {
+        for seed in [1u64, 9, 42] {
+            let config = GameConfig {
+                map_seed: Some(seed),
+                map_profile,
+                ..GameConfig::default()
+            };
+            let original = new_game(&rules, config.clone()).unwrap();
+            let same_map = new_game(&rules, GameConfig { seed: 7, ..config }).unwrap();
+            let volcanoes = volcano_plots(&original);
+            assert_eq!(
+                volcanoes,
+                volcano_plots(&same_map),
+                "{map_profile:?}/{seed}"
+            );
+            assert_eq!(original.rng.map, same_map.rng.map);
+            assert_ne!(original.rng.gameplay, same_map.rng.gameplay);
+            assert_ne!(original.rng.policy, same_map.rng.policy);
+
+            let mut continents = BTreeMap::<_, Vec<_>>::new();
+            for (&plot, &continent) in &original.systems.geography.continents {
+                continents.entry(continent).or_default().push(plot);
+            }
+            assert!(volcanoes.iter().all(|id| {
+                original.systems.geography.continents.contains_key(id)
+                    && !is_water(original.board.get(*id).unwrap())
+            }));
+            for (continent, plots) in continents {
+                let mut seeded = 0;
+                let mut bare_mountains = 0;
+                let mut volcanic = 0;
+                for id in plots {
+                    let tile = original.board.get(id).unwrap();
+                    let wonder = natural_wonder_at(&original, id).is_some();
+                    let volcanic_wonder = volcano_profile(&original, id).is_some_and(|v| v.active);
+                    let mountain = tile.terrain == Terrain::Mountain
+                        && !wonder
+                        && tile.resource.is_none()
+                        && tile.feature.is_none();
+                    let hash = seed.wrapping_add(u64::from(id.0).wrapping_mul(0x9e3779b97f4a7c15));
+                    if volcanic_wonder || mountain && hash.is_multiple_of(11) {
+                        seeded += 1;
+                        assert!(volcanoes.contains(&id), "{map_profile:?}/{seed}/{id:?}");
+                    }
+                    if mountain {
+                        bare_mountains += 1;
+                    }
+                    if volcanoes.contains(&id) {
+                        volcanic += 1;
+                        assert!(volcanic_wonder || mountain);
+                        assert!(tile.city.is_none() && tile.district.is_none());
+                        assert!(!original.world.camps.contains_key(&id));
+                        assert!(!original.systems.npc.villages.contains(&id));
+                        assert!(original.units.iter().all(|(_, unit)| unit.plot != id));
+                    }
+                }
+                assert_eq!(
+                    volcanic,
+                    seeded.max(usize::from(bare_mountains > 0)),
+                    "{map_profile:?}/{seed}/{continent:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn mountainless_island_gains_an_inland_volcano_and_tiny_island_stays_passable() {
+    let rules = Ruleset::stock();
+    let islands = new_game(
+        &rules,
+        GameConfig {
+            map_seed: Some(42),
+            map_profile: MapProfile::IslandPlates,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let land = &islands.systems.geography.continents;
+    let big_island = ContinentId(2);
+    assert_eq!(land.values().filter(|&&c| c == big_island).count(), 60);
+    let volcanoes: Vec<_> = volcano_plots(&islands)
+        .into_iter()
+        .filter(|id| land[id] == big_island)
+        .collect();
+    assert_eq!(volcanoes.len(), 1);
+    let volcano = volcanoes[0];
+    let plot = islands.board.get(volcano).unwrap();
+    assert_eq!(plot.terrain, Terrain::Mountain);
+    assert!(!plot.hills && !plot.river && plot.owner.is_none());
+    let neighbors = islands.board.neighbors(volcano);
+    assert_eq!(neighbors.len(), 6);
+    assert!(neighbors.iter().all(|&neighbor| {
+        is_passable_land(islands.board.get(neighbor).unwrap())
+            && !islands.board.has_cliff(volcano, neighbor)
+    }));
+
+    let tiny_islands = new_game(
+        &rules,
+        GameConfig {
+            map_seed: Some(42),
+            map_profile: MapProfile::SplinteredFractal,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let land = &tiny_islands.systems.geography.continents;
+    let single_plot_islands: Vec<_> = land
+        .iter()
+        .filter(|&(_, continent)| land.values().filter(|&c| c == continent).count() == 1)
+        .map(|(&plot, _)| plot)
+        .collect();
+    assert!(!single_plot_islands.is_empty());
+    for id in single_plot_islands {
+        assert!(is_passable_land(tiny_islands.board.get(id).unwrap()));
+        assert!(!tiny_islands.systems.environment.hazards[&id].volcano);
+    }
+}
+
+#[test]
+fn snapshot_load_keeps_authored_volcano_metadata() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(&rules, GameConfig::default()).unwrap();
+    let volcano = volcano_plots(&game).first().copied().unwrap();
+    game.systems
+        .environment
+        .hazards
+        .get_mut(&volcano)
+        .unwrap()
+        .volcano = false;
+    let saved = Simulator::new(Arc::clone(&rules), game)
+        .unwrap()
+        .snapshot_json()
+        .unwrap();
+    let restored = Simulator::from_snapshot_json(rules, &saved).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), saved);
+    assert!(!restored.game.systems.environment.hazards[&volcano].volcano);
+}
+
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let rules = Ruleset::stock();
     let mut game = new_game(&rules, GameConfig::default()).unwrap();
@@ -616,7 +783,9 @@ fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     empty.cities = Default::default();
     empty.districts = Default::default();
     empty.board.cliff_edges.clear();
-    for (_, player) in empty.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in empty.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in &mut empty.board.plots {
         *plot = Plot {
             owner: Some(p),

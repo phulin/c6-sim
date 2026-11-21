@@ -785,6 +785,7 @@ pub fn new_game_with_roster(
         &wonder_reservations,
         natural_wonders.as_ref(),
     );
+    crate::environment::prepare_volcano_mountains(&mut game, &wonder_reservations);
     crate::npc::seed_map(
         rules,
         &mut game,
