@@ -1144,9 +1144,10 @@ fn completed_request_stays_successful_after_war_without_a_second_reward() {
     let mut s = fixture();
     issue(&mut s, A, Quest::TrainUnit("warrior".into()));
     d::on_unit_acquired(&s.rules, &mut s.game, A, "warrior");
+    assert_eq!(envoys(&s, A), 1);
     war(&mut s, A, CS);
     d::on_unit_acquired(&s.rules, &mut s.game, A, "warrior");
-    assert_eq!(envoys(&s, A), 1);
+    assert_eq!(envoys(&s, A), 0);
     assert!(resolution(&s, A, true));
     assert!(!resolution(&s, A, false));
     assert!(
