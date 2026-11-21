@@ -34,6 +34,9 @@ pub struct LoyaltyBreakdown {
     pub policy: i32,
     pub governor_auras: i32,
     pub city_state: i32,
+    /// The base Loyalty bonus for independent Free Cities.
+    #[serde(default)]
+    pub free_city: i32,
     #[serde(default)]
     pub wonders: i32,
     #[serde(default)]
@@ -62,6 +65,7 @@ impl LoyaltyBreakdown {
             + self.policy
             + self.governor_auras
             + self.city_state
+            + self.free_city
             + self.congress
             + self.wonders
     }
@@ -207,6 +211,11 @@ fn loyalty_breakdown_with_facts(
             }),
         city_state: if p.kind == PlayerKind::CityState {
             20
+        } else {
+            0
+        },
+        free_city: if p.kind == PlayerKind::FreeCities {
+            10
         } else {
             0
         },
@@ -488,7 +497,7 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
     // the normal turn roster both require its recipient to be alive.
     game.players.get_mut(free).unwrap().alive = true;
     if crate::engine::transfer_city(rules, game, id, free).is_ok() {
-        write_loyalty(rules, game, id, |_| 50);
+        write_loyalty(rules, game, id, |_| 100);
         game.cities.get_mut(id).unwrap().occupied = false;
         if let Some(p) = game.players.get_mut(owner)
             && p.cities.is_empty()
@@ -541,7 +550,7 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let shared = LoyaltyFacts::new(game);
     let mut cities_by_owner = BTreeMap::<_, Vec<_>>::new();
     for (id, city) in game.cities.iter() {
-        // A fallback rebellion has already settled this city at 50 this round.
+        // A fallback rebellion already reset this city's Loyalty this round.
         if transferred.contains(&id) || game.systems.diplomacy.defections.contains_key(&id) {
             continue;
         }

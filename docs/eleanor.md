@@ -26,14 +26,14 @@ owner eligibility are checked again at response, while the pressure facts that
 created the offer remain frozen. Capture or destruction clears ownership-bound
 decisions; a stale invitation is rejected. On the next loyalty settlement, an invalid Court
 offer for a still-zero, still-original-owned city completes ordinary Free City
-rebellion at 50 loyalty. Changed ownership or removal only discards the stale
+rebellion at 100 loyalty. Changed ownership or removal only discards the stale
 offer; reconciliation never transfers a new owner's city.
 
 Acceptance uses the existing city transfer lifecycle, clears occupation, sets
 loyalty to 100 and removes accumulated Free City pressure. The normal simulator
 entity reconciliation checkpoint handles aircraft and religious references.
 This peaceful transfer creates no conquest disposition, plunder or declaration/
-conquest grievance reward. Refusal creates an ordinary Free City with 50 loyalty
+conquest grievance reward. Refusal creates an ordinary Free City with 100 loyalty
 and records the recipient's rejection. Ordinary rebellion reactivates and reuses
 an existing inactive Free Cities faction rather than failing transfer into a
 dead recipient. This is robust handling for restored or synthetic state; the

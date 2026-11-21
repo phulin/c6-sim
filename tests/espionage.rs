@@ -995,7 +995,7 @@ fn foment_unrest_triggers_ordinary_rebellion_at_zero_loyalty() {
         g.players.get(city.owner).unwrap().kind,
         PlayerKind::FreeCities
     );
-    assert_eq!(city.loyalty, 50);
+    assert_eq!(city.loyalty, 100);
     assert_eq!(g.systems.espionage.spies[&spy].status, MissionState::Home);
     assert!(events.iter().any(|s| s.contains("rebelled")));
 }

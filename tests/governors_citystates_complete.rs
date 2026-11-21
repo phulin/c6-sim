@@ -319,6 +319,93 @@ fn low_loyalty_thresholds_and_age_pressure() {
 }
 
 #[test]
+fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
+    let (rules, mut game, city) = fixture();
+    let owner = PlayerId(0);
+    let rival = PlayerId(1);
+    let city_state = PlayerId(2);
+    let center = game.cities.get(city).unwrap().plot;
+    let nearby = game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|&plot| game.board.get(plot).unwrap().city.is_none())
+        .unwrap();
+    let source = add_city(&mut game, rival, nearby, 30);
+    *game.board.get_mut(center).unwrap() = Plot {
+        terrain: Terrain::Grassland,
+        city: Some(city),
+        owner: Some(owner),
+        ..Plot::default()
+    };
+    let target = game.cities.get_mut(city).unwrap();
+    target.population = 1;
+    target.loyalty = 1;
+    for actor in [owner, rival] {
+        let player = game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    for id in [city, source] {
+        c6_sim::production::select(&rules, &mut game, id, Production::Unit("warrior".into()))
+            .unwrap();
+    }
+    let before = d::loyalty_breakdown(&rules, &game, city);
+    assert_eq!(before.free_city, 0);
+    assert!(before.total() < 0);
+    let city_state_capital = game.players.get(city_state).unwrap().capital.unwrap();
+    let city_state_loyalty = d::loyalty_breakdown(&rules, &game, city_state_capital);
+    assert_eq!(city_state_loyalty.city_state, 20);
+    assert_eq!(city_state_loyalty.free_city, 0);
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    for actor in [owner, rival, city_state] {
+        sim.execute(actor, engine::Command::EndTurn).unwrap();
+    }
+    let independent = sim.game.cities.get(city).unwrap();
+    let free = independent.owner;
+    assert_eq!(
+        sim.game.players.get(free).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(independent.loyalty, 100);
+    assert!(!sim.game.systems.diplomacy.defections.contains_key(&city));
+    assert!(
+        !sim.game
+            .systems
+            .diplomacy
+            .free_city_pressure
+            .contains_key(&city)
+    );
+
+    for actor in [owner, rival, city_state] {
+        sim.execute(actor, engine::Command::EndTurn).unwrap();
+    }
+    let breakdown = d::loyalty_breakdown(&sim.rules, &sim.game, city);
+    assert_eq!(breakdown.city_state, 0);
+    assert_eq!(breakdown.free_city, 10);
+    assert_eq!(breakdown.population, -20);
+    let mut without_resistance = breakdown.clone();
+    without_resistance.free_city = 0;
+    assert_eq!(breakdown.total(), without_resistance.total() + 10);
+    let pressure = d::citizen_pressure(&sim.rules, &sim.game, city);
+    assert!(!pressure.contains_key(&free));
+    sim.execute(free, engine::Command::EndTurn).unwrap();
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().loyalty,
+        100 + breakdown.total()
+    );
+    assert_eq!(
+        sim.game.systems.diplomacy.free_city_pressure[&city],
+        pressure
+    );
+    assert!(!sim.game.systems.diplomacy.defections.contains_key(&city));
+}
+
+#[test]
 fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     let (rules, mut game, city) = fixture();
     let owner = PlayerId(0);

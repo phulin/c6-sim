@@ -244,7 +244,7 @@ fn decline_creates_free_city_and_blocks_repeat_offer() {
             .kind,
         PlayerKind::FreeCities
     );
-    assert_eq!(game.cities.get(target).unwrap().loyalty, 50);
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
     assert!(game.systems.diplomacy.defection_rejections[&target].contains(&E));
     game.cities.get_mut(target).unwrap().loyalty = 0;
     d::on_round(&rules, &mut game);
@@ -532,7 +532,7 @@ fn invalid_direct_recipient_completes_revolt_even_if_new_loyalty_delta_is_positi
             game.players.get(city.owner).unwrap().kind,
             PlayerKind::FreeCities
         );
-        assert_eq!(city.loyalty, 50);
+        assert_eq!(city.loyalty, 100);
         assert!(!game.systems.diplomacy.defections.contains_key(&target));
         assert!(
             events
@@ -594,7 +594,7 @@ fn court_decline_and_invalid_offer_reuse_inactive_free_city_identity_across_cycl
                 d::on_round(&rules, &mut game);
             }
             assert_eq!(game.cities.get(target).unwrap().owner, free);
-            assert_eq!(game.cities.get(target).unwrap().loyalty, 50);
+            assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
             assert!(game.players.get(free).unwrap().alive);
             assert_eq!(game.players.get(free).unwrap().cities, vec![target]);
             assert_eq!(
