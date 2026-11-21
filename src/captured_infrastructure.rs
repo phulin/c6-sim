@@ -110,68 +110,12 @@ pub(crate) fn validate_automatic_transfer_state(
     }
     Ok(())
 }
-/// Only actor-owned, currently due unrest missions can reach zero-loyalty
-/// rebellion during activation upkeep; travel and ready states do not choose missions.
-pub(crate) fn upkeep_loyalty_targets(game: &Game, actor: PlayerId) -> BTreeSet<CityId> {
-    game.systems
-        .espionage
-        .spies
-        .iter()
-        .filter_map(|(id, spy)| {
-            if !game
-                .units
-                .get(*id)
-                .is_some_and(|unit| unit.owner == actor && unit.kind == "spy")
-            {
-                return None;
-            }
-            match spy.status {
-                crate::espionage::MissionState::Active {
-                    city,
-                    mission: crate::espionage::Mission::FomentUnrest,
-                    due,
-                    ..
-                } if due <= game.turn => Some(city),
-                _ => None,
-            }
-        })
-        .collect()
-}
-pub(crate) fn preflight_end_turn(
-    rules: &Ruleset,
-    game: &Game,
-    round: bool,
-    targets: &BTreeSet<CityId>,
-) -> Result<(), String> {
-    if !round && targets.is_empty() {
+pub(crate) fn preflight_end_turn(rules: &Ruleset, game: &Game, round: bool) -> Result<(), String> {
+    if !round {
         return Ok(());
     }
     infrastructure::validate_rules(rules)?;
-    if round {
-        return validate_automatic_transfer_state(rules, game);
-    }
-    let fallback = Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Player::default()
-    };
-    let free = game
-        .players
-        .iter()
-        .find(|(_, p)| p.kind == PlayerKind::FreeCities)
-        .map_or(&fallback, |(_, p)| p);
-    for &city in targets {
-        if game
-            .cities
-            .get(city)
-            .and_then(|c| game.players.get(c.owner))
-            .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
-        {
-            prepare_validated(rules, game, city, free)
-                .map_err(|error| format!("unsupported automatic city transfer: {error}"))?;
-        }
-    }
-    Ok(())
+    validate_automatic_transfer_state(rules, game)
 }
 /// Pure preflight, shared by command admission and the direct transfer helper.
 pub(crate) fn prepare(

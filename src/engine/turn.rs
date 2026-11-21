@@ -24,8 +24,7 @@ pub(super) fn advance_after_activation(
     if finish_if_no_surviving_majors(game, events) {
         return;
     }
-    let (next, round) = next_activation(game, actor, &std::collections::BTreeSet::new())
-        .expect("a surviving major has an activation");
+    let (next, round) = next_activation(game, actor).expect("a surviving major has an activation");
     let next = if round {
         advance_round(rules, game, events);
         // Round effects such as loyalty can change the living roster.
@@ -61,20 +60,18 @@ fn living_players(game: &Game) -> impl Iterator<Item = PlayerId> + '_ {
         .map(|(id, _)| id)
 }
 
-fn next_activation(
-    game: &Game, actor: PlayerId, excluded: &std::collections::BTreeSet<PlayerId>,
-) -> Option<(PlayerId, bool)> {
-    let mut alive = living_players(game).filter(|id| !excluded.contains(id));
+fn next_activation(game: &Game, actor: PlayerId) -> Option<(PlayerId, bool)> {
+    let mut alive = living_players(game);
     let first = alive.next()?;
-    let next = if first > actor { first } else { alive.find(|&id| id > actor).unwrap_or(first) };
+    let next = if first > actor {
+        first
+    } else {
+        alive.find(|&id| id > actor).unwrap_or(first)
+    };
     Some((next, next <= actor))
 }
-/// Share actual sequencing with a conservative view of due-upkeep roster loss.
-pub(super) fn end_turn_may_reach_round(
-    game: &Game, actor: PlayerId, possibly_eliminated: &std::collections::BTreeSet<PlayerId>,
-) -> bool {
-    next_activation(game, actor, &std::collections::BTreeSet::new()).is_some_and(|(_, round)| round)
-        || next_activation(game, actor, possibly_eliminated).is_some_and(|(_, round)| round)
+pub(super) fn end_turn_may_reach_round(game: &Game, actor: PlayerId) -> bool {
+    next_activation(game, actor).is_some_and(|(_, round)| round)
 }
 
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {

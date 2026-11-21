@@ -34,11 +34,15 @@ Gain Sources creates a network for that owner and city for 24 Standard-speed rou
 | Sabotage Production | Put the district's buildings into the existing pillaged-building inventory. Retain the district and existing production investments. |
 | Breach Dam | Pillage the dam and run the existing river flood transition at severity two. |
 | Recruit Partisans | Pillage the neighborhood and spawn up to a gameplay-RNG-selected two to four era-appropriate barbarian anti-cavalry units in available adjacent land. |
-| Foment Unrest | Remove 20 loyalty plus 5 per rank from an eligible foreign major city. A major city reduced to zero loyalty enters the ordinary revolt transition immediately. |
+| Foment Unrest | Remove 20 Loyalty plus 5 per rank from an eligible foreign major city. |
 | Neutralize Governor | Remove an established governor and block reassignment for seven Standard-speed rounds plus one per rank. The owner then chooses where to assign the recovered governor. |
 | Fabricate Scandal | In a non-suzerained city-state, remove three actual envoys plus one per rank from its top rival by effective envoys, breaking ties by player ID. |
 
 Eureka and Great Work targets are chosen during resolution. City governor status, inventory, and research remain hidden from legality queries. An operation may fail if it rolls successfully and has no eligible effect. Zombie Defense operations require a separate mode. [Espionage mission reference](https://civilization.fandom.com/wiki/Espionage_(Civ6)) [Envoys](https://www.civilopedia.net/en-US/gathering-storm/concepts/citystates_4/)
+
+### Foment Unrest
+
+Foment Unrest lowers current Loyalty to a minimum of zero when the mission succeeds. The simulator settles possible rebellion at the next round boundary, which can occur during the same EndTurn command. A negative ongoing Loyalty change that leaves a city at zero triggers the ordinary revolt process, including Court of Love where applicable. Positive change restores Loyalty, and zero change leaves the city at zero under its current owner. Loyalty protection such as the Statue of Liberty still applies. [Rise and Fall manual, p. 22](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/645402/manuals/CIV_VI_EXP_ONLINE_MANUAL_ENG.PDF?t=1734133062#page=22) [Foment Unrest play report](https://forums.civfanatics.com/threads/cultists-not-flipping-city-even-when-loyalty-should-drop-below-zero.664040/) [Turn timing discussion](https://steamcommunity.com/app/289070/discussions/0/4358998752031149519/)
 
 ### Siphon Funds
 

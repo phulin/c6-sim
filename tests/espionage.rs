@@ -1337,32 +1337,63 @@ fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
 }
 
 #[test]
-fn foment_unrest_triggers_ordinary_rebellion_at_zero_loyalty() {
-    let (r, mut g, spy, _, away, _) = fixture();
-    let actor = PlayerId(0);
-    g.cities.get_mut(away).unwrap().loyalty = 15;
-    establish(&r, &mut g, spy, away);
-    act(
-        &r,
-        &mut g,
-        actor,
-        Command::Start {
-            spy,
-            mission: Mission::FomentUnrest,
-            district: None,
-        },
-    );
-    force_success(&mut g);
-    g.turn += 8;
-    let events = espionage::on_player_turn(&r, &mut g, actor);
-    let city = g.cities.get(away).unwrap();
-    assert_eq!(
-        g.players.get(city.owner).unwrap().kind,
-        PlayerKind::FreeCities
-    );
-    assert_eq!(city.loyalty, 100);
-    assert_eq!(g.systems.espionage.spies[&spy].status, MissionState::Home);
-    assert!(events.iter().any(|s| s.contains("rebelled")));
+fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
+    use c6_sim::diplomacy;
+
+    for (home_population, sign) in [(1, 1), (4, 0)] {
+        let (rules, mut game, spy, home, target, _) = fixture();
+        let actor = PlayerId(0);
+        let host = PlayerId(1);
+        game.cities.get_mut(home).unwrap().population = home_population;
+        let city = game.cities.get_mut(target).unwrap();
+        city.population = 3;
+        city.amenities_bonus = 2;
+        city.loyalty = 15;
+        establish(&rules, &mut game, spy, target);
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Start {
+                spy,
+                mission: Mission::FomentUnrest,
+                district: None,
+            },
+        );
+        force_success(&mut game);
+        game.turn += 8;
+        let events = espionage::on_player_turn(&rules, &mut game, actor);
+        assert!(events.iter().any(|event| event.contains("success=true")));
+        assert_eq!(game.systems.espionage.spies[&spy].level, 1);
+        let city = game.cities.get(target).unwrap();
+        assert_eq!((city.owner, city.loyalty), (host, 0));
+
+        let delta = diplomacy::loyalty_change(&rules, &game, target);
+        assert_eq!(delta.signum(), sign);
+        game.turn += 1;
+        diplomacy::on_round(&rules, &mut game);
+        let city = game.cities.get(target).unwrap();
+        assert_eq!((city.owner, city.loyalty), (host, delta));
+        assert!(!game.systems.diplomacy.defections.contains_key(&target));
+        assert!(
+            !game
+                .players
+                .iter()
+                .any(|(_, player)| player.kind == PlayerKind::FreeCities)
+        );
+
+        if sign == 0 {
+            game.cities.get_mut(home).unwrap().population = 30;
+            assert!(diplomacy::loyalty_change(&rules, &game, target) < 0);
+            game.turn += 1;
+            diplomacy::on_round(&rules, &mut game);
+            let owner = game.cities.get(target).unwrap().owner;
+            assert_eq!(
+                game.players.get(owner).unwrap().kind,
+                PlayerKind::FreeCities
+            );
+        }
+    }
 }
 
 #[test]

@@ -421,15 +421,6 @@ pub(crate) fn settle_wonder_loyalty(rules: &Ruleset, game: &mut Game, source: Ci
     }
 }
 
-/// Shared zero-loyalty resolver for upkeep and Foment Unrest.
-pub(crate) fn revolt_at_zero(rules: &Ruleset, game: &mut Game, id: CityId) -> bool {
-    if write_loyalty(rules, game, id, std::convert::identity) != Some(0) {
-        return false;
-    }
-    let pressure = citizen_pressure(rules, game, id);
-    let recipient = crate::civilization::court_love::recipient(rules, game, id, &pressure);
-    resolve_revolt(rules, game, id, recipient)
-}
 fn resolve_revolt(
     rules: &Ruleset,
     game: &mut Game,

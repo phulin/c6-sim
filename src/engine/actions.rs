@@ -537,10 +537,8 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => {
-            let targets = crate::captured_infrastructure::upkeep_loyalty_targets(game, actor);
-            let possibly_eliminated = targets.iter().filter_map(|city| game.cities.get(*city).map(|c| c.owner)).collect();
-            let round = super::turn::end_turn_may_reach_round(game, actor, &possibly_eliminated);
-            crate::captured_infrastructure::preflight_end_turn(rules, game, round, &targets)?;
+            let round = super::turn::end_turn_may_reach_round(game, actor);
+            crate::captured_infrastructure::preflight_end_turn(rules, game, round)?;
             require(obligations(rules, game, actor).is_empty(), "mandatory decisions remain",
             )
         }

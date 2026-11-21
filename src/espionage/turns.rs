@@ -392,17 +392,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                         "spy {} {mission:?}: success={succeeded}, detected={detected}",
                         id.0
                     ));
-                    if succeeded
-                        && mission == Mission::FomentUnrest
-                        && crate::diplomacy::revolt_at_zero(rules, game, city)
-                    {
-                        events.push(format!(
-                            "City {} rebelled at the loyalty decision boundary",
-                            city.0
-                        ));
-                        reconcile(rules, game);
-                        continue;
-                    }
                 }
                 refresh(rules, game, id, city);
             }

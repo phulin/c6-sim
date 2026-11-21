@@ -149,11 +149,9 @@ fn court_of_love_spawns_only_when_the_offer_falls_back_to_rebellion() {
 }
 
 #[test]
-fn successful_foment_unrest_deploys_defenders_at_mission_resolution() {
-    let (mut sim, _, city, _, _) = support::fixture();
-    let target = sim.game.cities.get_mut(city).unwrap();
-    target.loyalty = 1;
-    let center = target.plot;
+fn successful_foment_unrest_deploys_defenders_at_loyalty_settlement() {
+    let (mut sim, city) = pressured_city();
+    let center = sim.game.cities.get(city).unwrap().plot;
     let spy_id = support::unit(&mut sim, CHALLENGER.0, "spy", center);
     let mission = Mission::FomentUnrest;
     sim.game.systems.espionage.spies.insert(
@@ -184,6 +182,13 @@ fn successful_foment_unrest_deploys_defenders_at_mission_resolution() {
     expected_rng.gameplay.below(100).unwrap();
 
     espionage::on_player_turn(&sim.rules, &mut sim.game, CHALLENGER);
+    let target = sim.game.cities.get(city).unwrap();
+    assert_eq!((target.owner, target.loyalty), (OUTGOING, 0));
+    assert_eq!(sim.game.units.len(), 1);
+    assert_eq!(sim.game.rng, expected_rng);
+
+    sim.game.turn += 1;
+    diplomacy::on_round(&sim.rules, &mut sim.game);
     let spawned = defenders(&sim.game, city);
     assert_eq!(spawned.len(), 2);
     assert_eq!(spawned[0].2, center);

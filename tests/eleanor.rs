@@ -566,6 +566,13 @@ fn foment_unrest_uses_same_direct_acquisition_boundary() {
     game.rng.gameplay = c6_sim::rng::Rng::new(seed);
     game.turn += 8;
     espionage::on_player_turn(&rules, &mut game, E);
+    let city = game.cities.get(target).unwrap();
+    assert_eq!((city.owner, city.loyalty), (FOREIGN, 0));
+    assert!(!game.systems.diplomacy.defections.contains_key(&target));
+    assert!(d::loyalty_change(&rules, &game, target) < 0);
+
+    game.turn += 1;
+    d::on_round(&rules, &mut game);
     assert_eq!(game.cities.get(target).unwrap().owner, FOREIGN);
     assert_eq!(
         game.systems.diplomacy.defections[&target].kind,

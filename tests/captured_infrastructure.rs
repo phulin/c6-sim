@@ -1318,38 +1318,23 @@ fn ordinary_nonwrap_without_due_unrest_skips_global_rebellion_preflight() {
     assert_eq!(simulator.game.active_player, NEW);
     assert_eq!(simulator.game.cities.get(city).unwrap().owner, OLD);
 }
-#[test]
-fn due_unrest_nonwrap_rejects_unsupported_transfer_before_spy_rng_or_any_progress() {
+fn due_foment_unrest(game: &mut Game, actor: PlayerId, city: CityId) {
     use c6_sim::espionage::{Mission, MissionState, Spy};
-    let (mut rules, mut game, city, district) = fixture("rome", "mongolia", "encampment");
-    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
-    let free = game.players.insert(Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Default::default()
-    });
-    c6_sim::district_pricing::refresh(&rules, &mut game, free);
-    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
-    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
-    bank(&mut game, city, Production::Building("ordu".into()), 23);
-    bank(&mut game, city, Production::Building("stable".into()), 47);
-    game.districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .install("ordu".into());
+    use c6_sim::rng::Rng;
+
+    let target = game.cities.get(city).unwrap();
     let spy = game.units.insert(Unit {
-        owner: OLD,
+        owner: actor,
         kind: "spy".into(),
-        plot: PlotId(65),
+        plot: target.plot,
         hp: 100,
         ..Default::default()
     });
-    game.players.get_mut(OLD).unwrap().units.push(spy);
+    game.players.get_mut(actor).unwrap().units.push(spy);
     game.systems.espionage.spies.insert(
         spy,
         Spy {
-            owner: OLD,
+            owner: actor,
             level: 0,
             promotions: Default::default(),
             promotion_pending: false,
@@ -1358,26 +1343,103 @@ fn due_unrest_nonwrap_rejects_unsupported_transfer_before_spy_rng_or_any_progres
             intel: vec![],
             status: MissionState::Active {
                 city,
-                owner: NEW,
+                owner: target.owner,
                 mission: Mission::FomentUnrest,
                 district: None,
                 due: game.turn,
             },
         },
     );
-    // Free Cities remains later in the living roster even if the spy's host
-    // owner disappears, so this is the target-only, non-round demand path.
-    let mut simulator = Simulator {
+    let seed = (0..1000)
+        .find(|&seed| {
+            let mut rng = Rng::new(seed);
+            rng.below(100).unwrap() < 5 && rng.below(100).unwrap() >= 20
+        })
+        .unwrap();
+    game.rng.gameplay = Rng::new(seed);
+}
+
+#[test]
+fn due_unrest_on_nonwrap_transfers_only_when_round_settlement_runs() {
+    let (mut rules, mut game, city, district) = fixture("rome", "mongolia", "encampment");
+    engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
+    let pressure = add_city(&mut game, OLD, PlotId(64));
+    game.cities.get_mut(pressure).unwrap().population = 100;
+    let target = game.cities.get_mut(city).unwrap();
+    target.population = 1;
+    target.loyalty = 15;
+    configuration_fixture::repair_state(&mut rules, &mut game, OLD);
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    ready_turn(&rules, &mut game, OLD);
+    ready_turn(&rules, &mut game, NEW);
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("ordu".into());
+    due_foment_unrest(&mut game, OLD, city);
+    let turn = game.turn;
+    let mut supported = Simulator {
         rules: Arc::new(rules),
         game,
     };
-    let before = serde_json::to_value(&simulator.game).unwrap();
-    let error = simulator.execute(OLD, Command::EndTurn).unwrap_err();
+    let mut unsupported = Simulator {
+        rules: supported.rules.clone(),
+        game: supported.game.clone(),
+    };
+    // These commitments collide when both are normalized to Stables.
+    bank(
+        &mut unsupported.game,
+        city,
+        Production::Building("ordu".into()),
+        23,
+    );
+    bank(
+        &mut unsupported.game,
+        city,
+        Production::Building("stable".into()),
+        47,
+    );
+
+    for simulator in [&mut supported, &mut unsupported] {
+        let report = simulator.execute(OLD, Command::EndTurn).unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event.contains("success=true"))
+        );
+        assert_eq!(simulator.game.turn, turn);
+        assert_eq!(simulator.game.active_player, NEW);
+        let target = simulator.game.cities.get(city).unwrap();
+        assert_eq!((target.owner, target.loyalty), (NEW, 0));
+        assert!(diplomacy::loyalty_change(&simulator.rules, &simulator.game, city) < 0);
+    }
+
+    let before = serde_json::to_value(&unsupported.game).unwrap();
+    let error = unsupported.execute(NEW, Command::EndTurn).unwrap_err();
     assert!(
         format!("{error:?}").contains("unsupported automatic city transfer"),
         "{error:?}"
     );
-    assert_eq!(serde_json::to_value(&simulator.game).unwrap(), before);
+    assert_eq!(serde_json::to_value(&unsupported.game).unwrap(), before);
+
+    supported.execute(NEW, Command::EndTurn).unwrap();
+    assert_eq!(supported.game.turn, turn + 1);
+    let target = supported.game.cities.get(city).unwrap();
+    assert_eq!(
+        supported.game.players.get(target.owner).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(target.loyalty, 100);
+    assert!(
+        supported
+            .game
+            .districts
+            .get(district)
+            .unwrap()
+            .building_operational("stable")
+    );
 }
 #[test]
 fn ordinary_stock_round_end_turn_completes_loyalty_transfer_and_normalization() {
@@ -1385,14 +1447,21 @@ fn ordinary_stock_round_end_turn_completes_loyalty_transfer_and_normalization() 
     let pressure = add_city(&mut game, NEW, PlotId(64));
     game.cities.get_mut(pressure).unwrap().population = 100;
     game.cities.get_mut(city).unwrap().population = 1;
-    game.cities.get_mut(city).unwrap().loyalty = 0;
+    game.cities.get_mut(city).unwrap().loyalty = 30;
     configuration_fixture::repair_state(&mut rules, &mut game, OLD);
     configuration_fixture::repair_state(&mut rules, &mut game, NEW);
     ready_turn(&rules, &mut game, NEW);
     game.active_player = NEW;
+    due_foment_unrest(&mut game, NEW, city);
     let turn = game.turn;
     let mut simulator = Simulator::new(Arc::new(rules), game).unwrap();
-    simulator.execute(NEW, Command::EndTurn).unwrap();
+    let report = simulator.execute(NEW, Command::EndTurn).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("success=true"))
+    );
     assert_eq!(simulator.game.turn, turn + 1);
     let owner = simulator.game.cities.get(city).unwrap().owner;
     assert_eq!(
