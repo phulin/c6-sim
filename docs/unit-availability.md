@@ -18,11 +18,27 @@ Field upgrades intentionally do not apply training hard stops to their targets.
 They select the latest consecutively researched actual owner successor before
 checking final funding; see [field progression](unit-progression.md).
 
-Training, purchasing and observed construction queries share this kernel.
-Strategic stock, funds, city constraints, formation gates and deployment remain
-separate acquisition checks. A researched successor does not suppress its older
-unit in this first profile. Resource-sensitive soft successor suppression remains
-unsupported; sufficient resources do not imply permanent obsolescence.
+Training, purchasing and observed construction queries share this kernel. A
+fresh military order gives way to any later same-domain kind in its owner's
+consecutively researched upgrade chain that can be recruited in the same rank
+with current strategic stock. The check uses actual owner replacements, the
+city's resource discount and the full formation charge. It considers each
+researched tier, including through hard-stopped or strategically unaffordable
+intermediates, and stops at a missing, unowned or unresearched edge. A cyclic
+custom chain leaves the older option eligible for the regular checks. The
+successor must pass its own recruitment, hard-stop and purchase-currency gates.
+Current currency balances and deployment space remain separate acquisition
+checks. This approximation follows reports that Gathering Storm makes an older
+unit available when stock needed for its successor runs low. [Warrior and
+Swordsman purchase and production reports](https://steamcommunity.com/app/289070/discussions/0/6760518612027541798/),
+[fallback across strategic resources](https://steamcommunity.com/app/289070/discussions/0/1638675549014174291/).
+
+The stock check applies to new selections, purchases and unfunded queue
+appends, and again when an unfunded order reaches the queue head. A suppressed
+order stays queued and can be retried when stock drops. An existing investment
+for the same kind and formation can resume subject to hard availability and
+city constraints. A second copy needs its own admission. Waiting directives
+defer their own strategic payment until they start.
 
 TrainUnit offers require an actual owned, unlocked, trainable and non-obsolete
 kind. They exclude foreign uniques, replaced bases, PurchaseOnly, GrantedOnly
@@ -51,8 +67,8 @@ snapshot round trips. Research callbacks and round reconciliation consider only
 unavailable orders, so repeated callbacks cannot migrate a still-available result
 again. Normal turn settlement retains its existing opportunistic migration of
 available orders. New production credit reconciles unavailable selections first.
-Native conversion timing, discounts, payment/refund and resource-sensitive
-suppression are not claimed complete.
+Native conversion timing and payment rules, and special cases in successor
+suppression, remain outside this profile.
 
 ## Installed ordinary cutoff coverage
 

@@ -188,6 +188,17 @@ fn unit_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(
     let _ = rules;
     Ok(())
 }
+
+fn unit_recruitment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    order: &UnitOrder,
+) -> Result<(), String> {
+    unit_gate(rules, game, city, order.as_str())
+        .and_then(|()| crate::formation_production::gate(rules, game, city, order))
+}
+
 fn building_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
     if crate::fortifications::wall_family(rules, kind) {
         if crate::fortifications::steel(game, game.cities.get(city).ok_or("unknown city")?.owner) {
@@ -232,11 +243,11 @@ fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Resul
     }
     Ok(())
 }
-fn city_facts(
+fn city_facts<'a>(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    items: &[Production],
+    items: impl IntoIterator<Item = &'a Production>,
 ) -> Option<CityConstructionFacts> {
     let c = game.cities.get(city)?;
     let mut facts = CityConstructionFacts {
@@ -249,8 +260,7 @@ fn city_facts(
     for item in items {
         let key = match item {
             Production::Unit(k) => {
-                let recruitment = unit_gate(rules, game, city, k.as_str())
-                    .and_then(|()| crate::formation_production::gate(rules, game, city, k));
+                let recruitment = unit_recruitment(rules, game, city, k);
                 let quote = recruitment.is_ok();
                 facts.unit_recruitment.insert(k.clone(), recruitment);
                 quote.then(|| PurchaseItem::Unit(k.clone()))
@@ -838,6 +848,7 @@ pub(crate) fn confirm_spatial_acquisition(
         city_facts: &city_facts,
         facts: &facts,
         map: &map,
+        fundable_successors: None,
     };
     let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
         AcquisitionMethod::Purchase {
@@ -860,6 +871,8 @@ struct ConstructionContext<'a> {
     city_facts: &'a CityConstructionFacts,
     facts: &'a ConstructionFacts,
     map: &'a PlacementMap<'a>,
+    /// Admission only projects facts for the requested order and these candidates.
+    fundable_successors: Option<&'a [UnitOrder]>,
 }
 
 fn district_unlock(
@@ -917,6 +930,7 @@ fn district_placement_inner(
         city_facts,
         facts,
         map,
+        ..
     } = *context;
     let def = rules.districts.get(kind).ok_or("unknown district")?;
     district_unlock(rules, player, kind, &def.requirements)?;
@@ -1489,6 +1503,64 @@ pub(crate) struct AcquisitionAssessment {
     pub(crate) district_purchase: Option<DistrictPurchasePlan>,
 }
 
+/// Additional recruitment gates for a successor of the same domain and rank.
+/// Its predecessors already share the same coast and harbor requirement.
+fn can_recruit_successor(
+    context: &ConstructionContext<'_>,
+    order: &UnitOrder,
+    method: AcquisitionMethod,
+) -> bool {
+    let ConstructionContext {
+        rules,
+        player,
+        city,
+        city_facts,
+        facts,
+        ..
+    } = *context;
+    let def = &rules.units[order.as_str()];
+    if matches!(
+        order.as_str(),
+        "great_prophet" | "naturalist" | "warrior_monk"
+    ) || def.can_found && (player.kind != PlayerKind::Major || city.population < 2)
+        || !super::requirements_met(player, &def.requirements)
+    {
+        return false;
+    }
+    let key = PurchaseItem::Unit(order.clone());
+    if def.can_trade && facts.trader_capacity_available != Some(true)
+        || facts.blocked_production.contains(&key)
+        || !city_facts
+            .unit_recruitment
+            .get(order)
+            .is_some_and(Result::is_ok)
+    {
+        return false;
+    }
+    match method {
+        AcquisitionMethod::Purchase { faith } => city_facts
+            .prices
+            .get(&key)
+            .is_some_and(|price| if faith { price.faith } else { price.gold }.is_some()),
+        _ => true,
+    }
+}
+
+fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
+    let invested = city.production_bank.investment(item).is_some();
+    match method {
+        AcquisitionMethod::Production => false,
+        AcquisitionMethod::Purchase { .. } => true,
+        AcquisitionMethod::Selection => !invested,
+        // A banked investment covers one order. Further copies need fresh admission.
+        AcquisitionMethod::Queue => {
+            !invested
+                || city.production.as_ref() == Some(item)
+                || city.production_bank.queue.contains(item)
+        }
+    }
+}
+
 fn eligibility(
     context: &ConstructionContext<'_>,
     item: &Production,
@@ -1502,6 +1574,7 @@ fn eligibility(
         city_facts: cf,
         facts,
         map,
+        ..
     } = *context;
     let mut assessment = AcquisitionAssessment::default();
     let unknown = &mut assessment.uncertain;
@@ -1585,17 +1658,31 @@ fn eligibility(
                     unknown,
                 )?;
             }
-            if matches!(method, AcquisitionMethod::Purchase { .. })
-                || matches!(method, AcquisitionMethod::Selection)
-                    && c.production_bank.investment(item).is_none()
-            {
-                assessment.resource_payment = crate::formation_production::resource_cost(
-                    d,
-                    k,
-                    cf.resource_retained_percent.unwrap_or(100),
-                );
-                if !unit_economy::can_pay(&player.resources, assessment.resource_payment.as_ref()) {
-                    return Err("insufficient strategic stock".into());
+            let new_commitment = new_unit_commitment(c, item, method);
+            let retained = cf.resource_retained_percent.unwrap_or(100);
+            if new_commitment {
+                let derived;
+                let successors = if let Some(projected) = context.fundable_successors {
+                    projected
+                } else {
+                    derived = unit_economy::fundable_successors(rules, player, k, retained);
+                    &derived
+                };
+                if successors
+                    .iter()
+                    .any(|successor| can_recruit_successor(context, successor, method))
+                {
+                    return Err("unit superseded by a strategically affordable successor".into());
+                }
+                if !matches!(method, AcquisitionMethod::Queue) {
+                    assessment.resource_payment =
+                        crate::formation_production::resource_cost(d, k, retained);
+                    if !unit_economy::can_pay(
+                        &player.resources,
+                        assessment.resource_payment.as_ref(),
+                    ) {
+                        return Err("insufficient strategic stock".into());
+                    }
                 }
             }
             &d.requirements
@@ -1979,7 +2066,17 @@ fn truth_acquisition_assessment(
 ) -> Result<AcquisitionAssessment, String> {
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
-    let mut cf = city_facts(rules, game, city, std::slice::from_ref(item)).ok_or("unknown city")?;
+    let successors = if let Production::Unit(order) = item
+        && new_unit_commitment(c, item, method)
+    {
+        let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
+        unit_economy::fundable_successors(rules, player, order, retained)
+    } else {
+        Vec::new()
+    };
+    let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
+    let orders = std::iter::once(item).chain(&successor_items);
+    let mut cf = city_facts(rules, game, city, orders.clone()).ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
     {
@@ -1991,8 +2088,10 @@ fn truth_acquisition_assessment(
     }
     // Unrelated construction and automatic production continuation need no capacity scan.
     if !matches!(method, AcquisitionMethod::Production)
-        && matches!(item, Production::Unit(order)
+        && orders.clone().any(|item| {
+            matches!(item, Production::Unit(order)
             if rules.units.get(order.as_str()).is_some_and(|def| def.can_trade))
+        })
     {
         facts.trader_capacity_available = Some(
             super::owned_trader_count(rules, game, c.owner)
@@ -2008,6 +2107,13 @@ fn truth_acquisition_assessment(
     if !crate::congress::production_allowed(rules, game, item) {
         return Err("production blocked by world congress".into());
     }
+    for item in &successor_items {
+        if !crate::congress::production_allowed(rules, game, item)
+            && let Some(key) = item_key(item)
+        {
+            facts.blocked_production.insert(key);
+        }
+    }
     let map = truth_map(game);
     let context = ConstructionContext {
         rules,
@@ -2017,6 +2123,7 @@ fn truth_acquisition_assessment(
         city_facts: &cf,
         facts: &facts,
         map: &map,
+        fundable_successors: Some(&successors),
     };
     let assessment = eligibility(&context, item, method)?;
     if let Some(reason) = assessment.uncertain {
@@ -2067,6 +2174,7 @@ pub fn canal_wonder_plans(
         city_facts: &cf,
         facts: &facts,
         map: &map,
+        fundable_successors: None,
     };
     canal_plans(&context, plot).0
 }
@@ -2094,6 +2202,7 @@ pub(crate) fn truth_wonder_placement(
         city_facts: &cf,
         facts: &facts,
         map: &map,
+        fundable_successors: None,
     };
     let mut uncertain = None;
     wonder_placement(&context, plot, kind, &mut uncertain)?;
@@ -2318,6 +2427,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             city_facts: cf,
             facts,
             map: &map,
+            fundable_successors: None,
         };
         let mut items = Vec::new();
         for &plot in &c.territory {

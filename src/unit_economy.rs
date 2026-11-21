@@ -3,9 +3,9 @@
 //! Calculation uses definitions, owned funds, and explicit facts. The adapter
 //! reads world state and performs neither price calculation nor affordability checks.
 use crate::{
-    model::{Key, Player, Unit},
+    model::{Key, Player, Unit, UnitOrder},
     ordinary_content::PolicyEffect,
-    rules::{ResourceClass, Ruleset, UnitDef},
+    rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,6 @@ pub use upkeep::{
 };
 
 /// Definition/research availability, independent of funds, stock and deployment.
-/// No successor suppression is inferred from the upgrade graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnitAvailability {
     pub owned_identity: bool,
@@ -75,6 +74,54 @@ pub fn availability(rules: &Ruleset, player: &Player, kind: &str) -> Option<Unit
                 .is_some_and(|k| player.civics.contains(k)),
         acquisition: def.acquisition,
     })
+}
+
+/// Strategically fundable successors of the same military formation rank.
+/// City recruitment gates are checked separately by the acquisition caller.
+pub(crate) fn fundable_successors(
+    rules: &Ruleset,
+    player: &Player,
+    order: &UnitOrder,
+    retained: i32,
+) -> Vec<UnitOrder> {
+    let military = |def: &UnitDef| {
+        !matches!(
+            def.class,
+            UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+        )
+    };
+    let Some(source) = rules.units.get(order.as_str()).filter(|def| military(def)) else {
+        return Vec::new();
+    };
+    let mut current = source;
+    let mut visited = BTreeSet::new();
+    let mut candidates = Vec::new();
+    while let Some(base) = current.upgrades_to.as_deref() {
+        let next = crate::civilization::replacement_for(
+            rules,
+            player,
+            crate::civilization::ContentKind::Unit,
+            base,
+        );
+        if next == order.as_str() || !visited.insert(next) {
+            return Vec::new();
+        }
+        let Some(state) = availability(rules, player, next) else {
+            break;
+        };
+        if !state.owned_identity || !state.unlocked {
+            break;
+        }
+        current = &rules.units[next];
+        if state.can_train() && current.domain == source.domain && military(current) {
+            let successor = UnitOrder::new(next, order.formation);
+            let payment = crate::formation_production::resource_cost(current, &successor, retained);
+            if can_pay(&player.resources, payment.as_ref()) {
+                candidates.push(successor);
+            }
+        }
+    }
+    candidates
 }
 
 /// Quantities are whole resources. Gold costs elsewhere are in hundredths.
