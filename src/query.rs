@@ -82,25 +82,74 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 /// Net Amenities after population demand.
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    amenities_with_modifiers(rules, game, city, city_modifiers(rules, game, city))
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let balance = non_luxury_amenities(rules, game, city, c);
+    balance.with_luxuries(luxury_amenities_for_city(
+        rules,
+        game,
+        c.owner,
+        city,
+        Some(balance),
+    ))
 }
 
 pub fn happiness(rules: &Ruleset, game: &Game, city: CityId) -> HappinessLevel {
     HappinessLevel::from_amenities(amenities(rules, game, city))
 }
 
-fn amenities_with_modifiers(
+#[derive(Clone, Copy)]
+struct AmenityBalance {
+    base: i32,
+    add: i32,
+    percent: i32,
+}
+
+impl AmenityBalance {
+    fn with_luxuries(self, luxuries: i32) -> i32 {
+        apply_percent(
+            self.base.saturating_add(luxuries).saturating_add(self.add),
+            self.percent,
+        )
+    }
+}
+
+fn non_luxury_amenities(
     rules: &Ruleset,
     game: &Game,
-    city: CityId,
+    city_id: CityId,
+    city: &City,
+) -> AmenityBalance {
+    let context = city_context(game, city);
+    let modifier_amenities = modifiers(rules, game, city.owner, Some(city))
+        .into_iter()
+        .filter_map(|m| match m.effect {
+            Effect::Amenities(v) if m.target == Target::City && m.condition.matches(&context) => {
+                Some(v)
+            }
+            _ => None,
+        })
+        .sum();
+    non_luxury_amenities_with_modifiers(
+        rules,
+        game,
+        city_id,
+        city,
+        city_modifiers(rules, game, city_id),
+        modifier_amenities,
+    )
+}
+
+fn non_luxury_amenities_with_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city_id: CityId,
+    city: &City,
     wonder_modifiers: Adjustments,
-) -> i32 {
-    let city_id = city;
-    let Some(city) = game.cities.get(city) else {
-        return 0;
-    };
+    modifier_amenities: i32,
+) -> AmenityBalance {
     let mut total = city.amenities_bonus + 2 * i32::from(crate::capital::has_palace(game, city_id));
-    total += luxury_amenities(rules, game, city_id);
     for id in &city.districts {
         if let Some(d) = game.districts.get(*id)
             && crate::production::district_operational(d)
@@ -123,16 +172,8 @@ fn amenities_with_modifiers(
             total += rules.wonders.get(kind).map_or(0, |d| d.amenities);
         }
     }
-    let context = city_context(game, city);
-    for m in modifiers(rules, game, city.owner, Some(city)) {
-        if m.target == Target::City
-            && m.condition.matches(&context)
-            && let Effect::Amenities(v) = m.effect
-        {
-            total += v;
-        }
-    }
-    total += crate::geography::city_amenities(game, city_id)
+    total += modifier_amenities
+        + crate::geography::city_amenities(game, city_id)
         + crate::diplomacy::city_amenities(rules, game, city_id)
         + crate::civilization::traits::amenities(rules, game, city_id)
         + crate::religion::amenities(rules, game, city_id)
@@ -143,10 +184,11 @@ fn amenities_with_modifiers(
         + crate::culture::regional_bonuses(game, city_id).1
         - crate::bankruptcy::amenity_penalty(game, city.owner)
         - amenity_demand(city.population);
-    apply_percent(
-        total.saturating_add(wonder_modifiers.add.amenities),
-        wonder_modifiers.percent.amenities,
-    )
+    AmenityBalance {
+        base: total,
+        add: wonder_modifiers.add.amenities,
+        percent: wonder_modifiers.percent.amenities,
+    }
 }
 
 pub fn zone_of_control(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {
@@ -394,11 +436,13 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     percent.faith +=
         crate::culture::corporation_city_bonus(game, id, crate::culture::IndustryBonus::Faith);
     percent.science += crate::diplomacy::citystate_science_percent(rules, game, id);
+    let mut modifier_amenities = 0;
     for m in modifiers(rules, game, c.owner, Some(c)) {
         if m.target == Target::City && m.condition.matches(&context) {
             match m.effect {
                 Effect::FlatYields(v) => y += v,
                 Effect::YieldPercent(v) => percent += v,
+                Effect::Amenities(v) => modifier_amenities += v,
                 Effect::ProductionPercent(v)
                     if !matches!(
                         m.condition,
@@ -415,9 +459,17 @@ pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
     y = apply_yield_percent(y, percent);
     let y = crate::diplomacy::modify_city_yields(rules, game, id, y)
         .scale_percent(100 + crate::civilization::traits::city_yield_percent(rules, game, id));
+    let balance = non_luxury_amenities_with_modifiers(
+        rules,
+        game,
+        id,
+        c,
+        wonder_modifiers,
+        modifier_amenities,
+    );
+    let luxuries = luxury_amenities_for_city(rules, game, c.owner, id, Some(balance));
     let happiness =
-        HappinessLevel::from_amenities(amenities_with_modifiers(rules, game, id, wonder_modifiers))
-            .non_food_yield_percent();
+        HappinessLevel::from_amenities(balance.with_luxuries(luxuries)).non_food_yield_percent();
     let happiness = if happiness > 0 {
         apply_percent(
             happiness,
@@ -1680,36 +1732,69 @@ pub fn purchase_cost(
     )
 }
 
-/// One amenity per distinct available resource, allocated to the largest cities.
-/// Capacity belongs to immutable resource definitions; copies remain tradable.
+/// Amenities from the owner's available luxury types, allocated by city need.
 pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let mut cities: Vec<_> = game
-        .cities
-        .iter()
-        .filter(|(_, c2)| c2.owner == c.owner)
-        .map(|(id, c2)| (std::cmp::Reverse(c2.population), id))
-        .collect();
-    cities.sort();
-    let Some(rank) = cities.iter().position(|(_, id)| *id == city) else {
-        return 0;
-    };
-    let mut resources = crate::resources::luxury_availability(rules, game, c.owner);
-    for key in crate::diplomacy::amenity_resource_keys(rules, game, c.owner) {
+    luxury_amenities_for_city(rules, game, c.owner, city, None)
+}
+
+fn luxury_amenities_for_city(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    requested: CityId,
+    requested_balance: Option<AmenityBalance>,
+) -> i32 {
+    let mut resources = crate::resources::luxury_availability(rules, game, owner);
+    for key in crate::diplomacy::amenity_resource_keys(rules, game, owner) {
         resources.entry(key).or_insert(1);
     }
-    resources
-        .iter()
-        .filter(|(key, _)| {
-            rules
-                .resources
-                .get(*key)
-                .is_some_and(|d| rank < d.amenity_cities as usize)
-        })
-        .map(|(key, count)| 1 + crate::congress::luxury_amenity_delta(game, key, *count))
-        .sum()
+    if resources.is_empty() {
+        return 0;
+    }
+    let owned_cities = || game.cities.iter().filter(|(_, c)| c.owner == owner);
+    let city_count = owned_cities().count();
+    let mut universal = 0_i32;
+    let mut cities = None;
+    // Resource keys and CityIds define stable ordering when public rules leave a choice.
+    for (key, count) in resources {
+        let capacity = rules.resources.get(&key).map_or(0, |d| d.amenity_cities) as usize;
+        let amount = 1_i32.saturating_add(crate::congress::luxury_amenity_delta(game, &key, count));
+        if capacity == 0 || amount == 0 {
+            continue;
+        }
+        if capacity >= city_count {
+            universal = universal.saturating_add(amount);
+            continue;
+        }
+        // Calculate non-luxury balances only when cities compete for a resource.
+        let cities = cities.get_or_insert_with(|| {
+            owned_cities()
+                .map(|(id, city)| {
+                    let balance = requested_balance
+                        .filter(|_| id == requested)
+                        .unwrap_or_else(|| non_luxury_amenities(rules, game, id, city));
+                    (id, balance, 0_i32)
+                })
+                .collect::<Vec<_>>()
+        });
+        let (recipients, _, _) =
+            cities.select_nth_unstable_by_key(capacity, |&(id, balance, allocated)| {
+                (
+                    balance.with_luxuries(universal.saturating_add(allocated)),
+                    id,
+                )
+            });
+        for (_, _, allocated) in recipients {
+            *allocated = allocated.saturating_add(amount);
+        }
+    }
+    let allocated = cities
+        .and_then(|cities| cities.into_iter().find(|&(id, _, _)| id == requested))
+        .map_or(0, |(_, _, allocated)| allocated);
+    universal.saturating_add(allocated)
 }
 
 /// Contextual eligibility; generated Future Era prerequisites are authoritative.

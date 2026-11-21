@@ -525,6 +525,120 @@ fn custom_granted_luxuries_use_definition_capacity_and_one_source_per_type() {
 }
 
 #[test]
+fn luxury_allocation_tracks_operating_amenities_and_connected_sources() {
+    let (rules, mut game, a, b) = fixture();
+    let capital = city(&mut game, a, PlotId(20));
+    let towns = [30, 40, 50, 60].map(|plot| city(&mut game, a, PlotId(plot)));
+    let foreign = city(&mut game, b, PlotId(70));
+    game.players.get_mut(a).unwrap().capital = Some(capital);
+    let entertainment = game.districts.insert(District {
+        city: capital,
+        plot: PlotId(21),
+        kind: "entertainment_complex".into(),
+        buildings: ["arena".into()].into(),
+        ..Default::default()
+    });
+    let honey = PlotId(22);
+    let c = game.cities.get_mut(capital).unwrap();
+    c.population = 7;
+    c.districts.push(entertainment);
+    c.territory.insert(honey);
+    *game.board.get_mut(honey).unwrap() = Plot {
+        owner: Some(a),
+        terrain: Terrain::Grassland,
+        resource: Some("honey".into()),
+        improvement: Some(Improvement {
+            kind: "camp".into(),
+            pillaged: false,
+        }),
+        ..Default::default()
+    };
+
+    assert_eq!(query::luxury_amenities(&rules, &game, capital), 0);
+    assert_eq!(query::luxury_amenities(&rules, &game, foreign), 0);
+    for town in towns {
+        assert_eq!(query::luxury_amenities(&rules, &game, town), 1);
+        assert_eq!(query::amenities(&rules, &game, town), 0);
+    }
+
+    let last = towns[3];
+    let content = query::city_yields(&rules, &game, last);
+    game.districts
+        .get_mut(entertainment)
+        .unwrap()
+        .buildings
+        .pillage_all();
+    assert_eq!(query::luxury_amenities(&rules, &game, capital), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, last), 0);
+    assert_eq!(query::amenities(&rules, &game, capital), 0);
+    assert_eq!(query::amenities(&rules, &game, last), -1);
+    assert_eq!(
+        query::city_yields(&rules, &game, last).science,
+        content.science * 90 / 100
+    );
+
+    let tile = game.board.get_mut(honey).unwrap();
+    tile.improvement.as_mut().unwrap().pillaged = true;
+    assert_eq!(query::luxury_amenities(&rules, &game, capital), 0);
+    let tile = game.board.get_mut(honey).unwrap();
+    tile.improvement.as_mut().unwrap().pillaged = false;
+    tile.owner = Some(b);
+    assert_eq!(query::luxury_amenities(&rules, &game, capital), 0);
+    assert_eq!(query::luxury_amenities(&rules, &game, foreign), 1);
+}
+
+#[test]
+fn luxury_allocation_uses_earlier_type_grants_and_live_luxury_policy() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+    use c6_sim::modifier::{Condition, Effect, Modifier, Target as ModifierTarget};
+    use c6_sim::rules::{ResourceAcquisition, ResourceClass, ResourceDef};
+
+    let (mut rules, mut game, a, _) = fixture();
+    let cities = [20, 30, 40].map(|plot| city(&mut game, a, PlotId(plot)));
+    game.cities
+        .get_mut(cities[0])
+        .unwrap()
+        .modifiers
+        .push(Modifier {
+            target: ModifierTarget::City,
+            condition: Condition::Always,
+            effect: Effect::Amenities(-1),
+        });
+    for (key, capacity) in [("ceramics", 1), ("textiles", 2)] {
+        rules.resources.insert(
+            key.into(),
+            ResourceDef {
+                class: ResourceClass::Luxury,
+                acquisition: ResourceAcquisition::Granted,
+                amenity_cities: capacity,
+                ..Default::default()
+            },
+        );
+        game.players
+            .get_mut(a)
+            .unwrap()
+            .resources
+            .insert(key.into(), 2);
+    }
+    let allocation = |game: &Game| cities.map(|id| query::luxury_amenities(&rules, game, id));
+
+    // Ceramics first raises the most needy city to a tie. Then Textiles uses CityId.
+    assert_eq!(allocation(&game), [2, 1, 0]);
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::LuxuryPolicy,
+        side: Side::A,
+        target: Target::Resource("ceramics".into()),
+        expires: game.turn + 1,
+    });
+    // Extra Ceramics copies make the other two cities the neediest for Textiles.
+    assert_eq!(allocation(&game), [2, 1, 1]);
+    game.systems.congress.active[0].side = Side::B;
+    assert_eq!(allocation(&game), [1, 1, 0]);
+    game.turn += 1;
+    assert_eq!(allocation(&game), [2, 1, 0]);
+}
+
+#[test]
 fn warrior_monks_cannot_bypass_religion_purchase_by_training() {
     let (rules, mut game, a, _) = fixture();
     let city_id = city(&mut game, a, PlotId(20));

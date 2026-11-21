@@ -6,6 +6,8 @@ City centers yield at least 2 food and 1 production and are collected automatica
 
 A city requires one Amenity per two citizens, rounded up. Population 1 and 2 require one Amenity, and population 3 and 4 require two. The current capital's Palace provides two Amenities. Subtract demand from available Amenities to derive the city's Happiness level. [August 2020 patch notes](https://support.civilization.com/hc/en-us/articles/37661296703507-Patch-Notes-August-27-2020), [December 2020 patch notes](https://support.civilization.com/hc/en-us/articles/37661096258323-Patch-Notes-December-17-2020), [Gathering Storm Palace](https://www.civilopedia.net/en-US/gathering-storm/buildings/building_palace/).
 
+Each available luxury type supplies one Amenity per recipient city by default, up to its resource definition's capacity (four for ordinary luxuries). The simulator starts with each city's net Amenities from other sources, then assigns each type to the cities with the lowest current balance. Each type can select a given city once. Luxury types are processed in resource-key order, with previous grants affecting the next type's ranking and lower CityIds breaking ties. These ordering rules are simulator choices. The active World Congress Luxury Policy can change the amount supplied per recipient. [Gathering Storm Amenity Sources](https://www.civilopedia.net/en-US/gathering-storm/concepts/cities_17/), [Gathering Storm Resources](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_2/).
+
 | Happiness | Net Amenities | Non-Food yield change | Growth change | Loyalty per round |
 | --- | ---: | ---: | ---: | ---: |
 | Ecstatic | +5 or more | +20% | +20% | +6 |
