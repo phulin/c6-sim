@@ -277,6 +277,7 @@ fn production_and_purchase_use_deployment_terrain_then_next_coast_activation() {
         let p = s.game.players.get_mut(A).unwrap();
         p.civilization = "norway".into();
         p.leader = "harald_hardrada".into();
+        p.technologies.remove("cartography");
         p.technologies.insert("sailing".into());
         p.gold = 1_000_000;
         let item = Production::Unit("viking_longship".into());
