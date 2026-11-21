@@ -3,6 +3,7 @@ use c6_sim::{
     civilization::CivilizationSelection,
     engine::{complete_city_production, grant_research},
     fortifications,
+    geography::Discovery,
     ids::{CityId, PlayerId},
     model::{DistrictLayout, Game, Production},
     production, query,
@@ -155,7 +156,35 @@ fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
     assert_eq!(unit_count(&hard, SECOND, "warrior"), 1);
     assert_eq!(unit_count(&hard, SECOND, "builder"), 0);
     let player = hard.players.get(FIRST).unwrap();
-    assert_eq!(player.boosted_techs.len() + player.boosted_civics.len(), 5);
+    assert_eq!(
+        player
+            .boosted_techs
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["archery", "astrology", "bronze_working"]
+    );
+    assert_eq!(
+        player
+            .boosted_civics
+            .iter()
+            .map(String::as_str)
+            .filter(|&key| key != "foreign_trade")
+            .collect::<Vec<_>>(),
+        ["craftsmanship", "early_empire"]
+    );
+    // First-decision publication also awards the Inspiration earned by discovery.
+    assert!(hard.systems.geography.discoveries.iter().any(|discovery| {
+        matches!(
+            discovery,
+            Discovery::Continent {
+                player: FIRST,
+                foreign: true,
+                ..
+            }
+        )
+    }));
+    assert!(player.boosted_civics.contains("foreign_trade"));
     let occupied: BTreeSet<_> = player
         .units
         .iter()
