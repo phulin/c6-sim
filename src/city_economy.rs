@@ -465,9 +465,19 @@ fn normalize_assignments(rules: &Ruleset, game: &mut Game, city: CityId) {
 }
 /// Publicly documented standard-speed threshold 15+8*(pop-1)+(pop-1)^1.5 food.
 pub fn growth_threshold(population: u32) -> i32 {
+    standard_growth_threshold(population).min(i32::MAX as u128) as i32
+}
+fn standard_growth_threshold(population: u32) -> u128 {
     let n = u128::from(population.saturating_sub(1));
     let nonlinear = (n * n * n * 10_000).isqrt();
-    (1500 + 800 * n + nonlinear).min(i32::MAX as u128) as i32
+    1500 + 800 * n + nonlinear
+}
+/// Food required for the next citizen, in hundredths, at the saved Game Speed.
+/// Scale the Standard fixed-point threshold, floor to hundredths, then clamp.
+pub fn growth_threshold_for_game(game: &Game, population: u32) -> i32 {
+    (standard_growth_threshold(population) * u128::from(crate::environment::speed_percent(game))
+        / 100)
+        .min(i32::MAX as u128) as i32
 }
 /// Half-housing improvements are counted together before rounding.
 pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
@@ -537,11 +547,11 @@ pub(crate) fn credit_food(
     city: CityId,
     amount: i32,
 ) -> Vec<String> {
+    let threshold = growth_threshold_for_game(game, game.cities.get(city).unwrap().population);
     let c = game.cities.get_mut(city).unwrap();
     c.food = c.food.saturating_add(amount);
     let mut events = vec![];
     // One citizen per credit; retain overflow for subsequent growth.
-    let threshold = growth_threshold(c.population);
     if amount > 0 && c.food >= threshold && c.population < i32::MAX as u32 {
         c.food -= threshold;
         c.population = c.population.saturating_add(1);

@@ -302,3 +302,92 @@ fn semantic_pantheon_and_wonder_bonuses_change_their_actual_growth_counters() {
         base * 125 / 100
     );
 }
+
+#[test]
+fn population_food_threshold_scales_saved_speed_and_preserves_standard() {
+    let (_, mut game, _, _) = fixture();
+    for (speed, first, third) in [
+        (0, 1500, 3382),
+        (50, 750, 1691),
+        (67, 1005, 2265),
+        (100, 1500, 3382),
+        (150, 2250, 5073),
+        (300, 4500, 10146),
+        (1, 15, 33),
+        (1000, 15000, 33820),
+    ] {
+        game.systems.environment.speed_percent = speed;
+        assert_eq!(economy::growth_threshold_for_game(&game, 1), first);
+        assert_eq!(economy::growth_threshold_for_game(&game, 3), third);
+        assert_eq!(
+            economy::growth_threshold_for_game(&game, u32::MAX),
+            i32::MAX
+        );
+        if speed == 0 || speed == 100 {
+            for population in 0..100 {
+                assert_eq!(
+                    economy::growth_threshold_for_game(&game, population),
+                    economy::growth_threshold(population)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn population_growth_clears_speed_threshold_and_retains_overflow() {
+    let (rules, original, _, city) = fixture();
+    for (speed, threshold) in [
+        (0, 1500),
+        (50, 750),
+        (67, 1005),
+        (100, 1500),
+        (150, 2250),
+        (300, 4500),
+    ] {
+        let mut game = original.clone();
+        game.systems.environment.speed_percent = speed;
+        let c = game.cities.get_mut(city).unwrap();
+        c.population = 1;
+        c.housing_bonus = 100;
+        c.food = threshold - 2;
+        assert_eq!(economy::growth_percent(&rules, &game, city), 100);
+        // Citizen consumption stays 200: one surplus hundredth stops below threshold.
+        assert!(economy::advance_growth(&rules, &mut game, city, 201).is_empty());
+        assert_eq!(game.cities.get(city).unwrap().population, 1);
+        assert_eq!(game.cities.get(city).unwrap().food, threshold - 1);
+        economy::advance_growth(&rules, &mut game, city, 208);
+        assert_eq!(game.cities.get(city).unwrap().population, 2);
+        assert_eq!(game.cities.get(city).unwrap().food, 7);
+
+        // A very large credit still adds only one citizen and banks the remainder.
+        let next_threshold = economy::growth_threshold_for_game(&game, 2);
+        let surplus = next_threshold * 3;
+        economy::advance_growth(&rules, &mut game, city, 400 + surplus);
+        assert_eq!(game.cities.get(city).unwrap().population, 3);
+        assert_eq!(
+            game.cities.get(city).unwrap().food,
+            7 + surplus - next_threshold
+        );
+    }
+}
+
+#[test]
+fn starvation_and_growth_modifiers_do_not_scale_with_speed() {
+    let (rules, mut original, _, city) = fixture();
+    let c = original.cities.get_mut(city).unwrap();
+    c.population = 3;
+    c.food = 1;
+    let expected_percent = economy::growth_percent(&rules, &original, city);
+    for speed in [0, 50, 67, 100, 150, 300] {
+        let mut game = original.clone();
+        game.systems.environment.speed_percent = speed;
+        assert_eq!(
+            economy::growth_percent(&rules, &game, city),
+            expected_percent
+        );
+        economy::advance_growth(&rules, &mut game, city, 598);
+        assert_eq!(game.cities.get(city).unwrap().population, 2);
+        assert_eq!(game.cities.get(city).unwrap().food, 0);
+    }
+}
