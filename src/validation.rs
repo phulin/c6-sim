@@ -455,6 +455,14 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .is_some_and(|p| p.district == Some(id)),
             "invalid district kind or plot link",
         )?;
+        require(
+            !d.construction_cost_is_fixed
+                || (d.kind != "city_center"
+                    && crate::district_pricing::uses_late_start_prices(game.world.start_era)
+                    && d.construction_cost
+                        == crate::district_pricing::LATE_START_CONSTRUCTION_COST),
+            "invalid fixed district construction cost",
+        )?;
         for k in d.buildings.installed() {
             require(
                 rules.buildings.get(k).is_some_and(|b| {

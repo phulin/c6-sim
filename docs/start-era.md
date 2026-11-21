@@ -59,9 +59,19 @@ The opening budgets and turn scaling are simulator approximations. The public
 Medieval profile grants four Governor Titles. Later openings use the same count
 as an approximation. [Medieval Era](https://civilization.fandom.com/wiki/Medieval_Era_(Civ6))
 
+From a Modern, Atomic, or Information start, new district sites cost 1 Production.
+Reyna's Contractor and Moksha's Divine Architect allow free
+district purchases in their established cities, using Gold and Faith respectively.
+This simulator uses a fixed 1 Production across Game Speeds because the public
+Start Era descriptions leave speed scaling unspecified. The selected Start Era
+determines the price rule throughout the match.
+[District prices](district-pricing.md)
+[Era reference](https://civilization.fandom.com/wiki/Era_(Civ6))
+[Modern Era](https://civilization.fandom.com/wiki/Modern_Era_(Civ6))
+[Atomic Era](https://civilization.fandom.com/wiki/Atomic_Era_(Civ6))
+
 City-State starting cities and garrisons use the ordinary
-setup profile. Modern and later districts use normal production and purchase
-prices. Civilization-specific exceptions include Trajan's Column, which
+setup profile. Civilization-specific exceptions include Trajan's Column, which
 continues to grant a Monument. Māori use the land start if their roster cannot
 be deployed at the available ocean start. The simulation begins with a fresh
 map and fresh geopolitical, religious, and climate state.

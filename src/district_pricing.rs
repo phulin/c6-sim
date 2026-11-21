@@ -5,6 +5,7 @@ use crate::{
     ids::*,
     model::{Game, Player},
     rules::Ruleset,
+    setup::StartEra,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -180,13 +181,32 @@ pub fn context(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<Context>
         unlocked: families,
     })
 }
+/// One Production in the simulator's hundredths.
+pub(crate) const LATE_START_CONSTRUCTION_COST: i32 = 100;
+
+pub(crate) fn uses_late_start_prices(start_era: StartEra) -> bool {
+    matches!(
+        start_era,
+        StartEra::Modern | StartEra::Atomic | StartEra::Information
+    )
+}
+
 /// New-site price only. Existing sites always use District::construction_cost.
-pub fn quote(rules: &Ruleset, context: &Context, kind: &str, purchase: bool) -> Option<i32> {
+pub fn quote(
+    rules: &Ruleset,
+    context: &Context,
+    start_era: StartEra,
+    kind: &str,
+    purchase: bool,
+) -> Option<i32> {
     let def = rules.districts.get(kind)?;
     if !(0..=100).contains(&context.progress_percent) {
         return None;
     }
     let family = family(rules, kind)?;
+    if uses_late_start_prices(start_era) {
+        return Some(LATE_START_CONSTRUCTION_COST);
+    }
     let copies = u64::from(*context.copies.get(family).unwrap_or(&0));
     let denominator = context.unlocked.len() as u64;
     let completed = u64::from(context.completed);
@@ -212,6 +232,7 @@ pub fn cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str, purchase: bo
     quote(
         rules,
         &context(rules, game, game.cities.get(city)?.owner)?,
+        game.world.start_era,
         kind,
         purchase,
     )

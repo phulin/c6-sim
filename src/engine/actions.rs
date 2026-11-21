@@ -1625,6 +1625,9 @@ pub(super) fn complete_production(
                     let id = game.districts.insert(District {
                         layout,
                         construction_cost,
+                        construction_cost_is_fixed: crate::district_pricing::uses_late_start_prices(
+                            game.world.start_era,
+                        ),
                         city,
                         kind: kind.clone(),
                         plot,

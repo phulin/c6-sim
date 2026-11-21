@@ -1403,7 +1403,15 @@ pub fn production_cost_in_city(
 ) -> Option<i32> {
     let cost = production_cost_basis(rules, game, city, item)?;
     let scaled = match item {
-        Production::Unit(_) | Production::District { .. } | Production::Wonder { .. } => true,
+        Production::Unit(_) | Production::Wonder { .. } => true,
+        Production::District { kind, plot, .. } => {
+            crate::production::placed_district(game, city, kind, *plot)
+                .and_then(|id| game.districts.get(id))
+                .map_or_else(
+                    || !crate::district_pricing::uses_late_start_prices(game.world.start_era),
+                    |district| !district.construction_cost_is_fixed,
+                )
+        }
         Production::Building(key) => key != "flood_barrier",
         Production::Project(_) => !crate::fortifications::recovery(rules, item),
         Production::Repair(_) => false,

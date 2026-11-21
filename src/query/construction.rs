@@ -34,9 +34,17 @@ pub struct DistrictPurchaseTerms {
 }
 
 impl DistrictPurchaseTerms {
-    fn cost(self, construction_cost: i32, currency: Currency) -> Option<i32> {
+    fn cost(
+        self,
+        construction_cost: i32,
+        currency: Currency,
+        start_era: crate::setup::StartEra,
+    ) -> Option<i32> {
         if self.currency != currency {
             return None;
+        }
+        if crate::district_pricing::uses_late_start_prices(start_era) {
+            return Some(0);
         }
         let multiplier = match currency {
             Currency::Gold => 4,
@@ -121,7 +129,7 @@ pub(super) fn truth_district_purchase_cost(
         Some(d) => d.construction_cost,
         None => crate::district_pricing::cost(rules, game, city, kind, true)?,
     };
-    district_purchase_terms(rules, game, city)?.cost(price, currency)
+    district_purchase_terms(rules, game, city)?.cost(price, currency, game.world.start_era)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1108,6 +1116,7 @@ fn assess_district_purchase(
                 .as_ref()
                 .filter(|price| price.actor == context.city.owner)
                 .ok_or("district pricing context unavailable")?,
+            context.facts.start_era,
             kind,
             true,
         )
@@ -1121,7 +1130,7 @@ fn assess_district_purchase(
         )
     };
     let currency_cost = terms
-        .cost(construction_cost, currency)
+        .cost(construction_cost, currency, context.facts.start_era)
         .ok_or("item cannot be purchased with this currency")?;
     Ok(DistrictPurchasePlan {
         site,

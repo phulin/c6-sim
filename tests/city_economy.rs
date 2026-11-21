@@ -149,6 +149,7 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
         pillaged: false,
         construction: Default::default(),
         construction_cost: 0,
+        construction_cost_is_fixed: false,
     });
     game.cities.get_mut(city).unwrap().districts.push(district);
     let command = Command::AssignSpecialists {

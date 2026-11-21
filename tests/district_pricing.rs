@@ -4,10 +4,10 @@ use c6_sim::{
     engine::{Command, Currency, Simulator, grant_research},
     ids::*,
     model::*,
-    production::{self, ConstructionStatus},
+    production::{self, ConstructionStatus, QueueEdit},
     query,
     rules::Ruleset,
-    setup::{GameConfig, new_game_with_roster},
+    setup::{GameConfig, StartEra, new_game_with_roster},
 };
 use std::sync::Arc;
 
@@ -329,6 +329,212 @@ fn governor(game: &mut Game, actor: PlayerId, city: CityId, faith: bool) {
 }
 
 #[test]
+fn start_era_sets_the_district_price_and_queued_sites_lock_the_fixed_basis() {
+    let (mut rules, mut game, actor, cities) = fixture();
+    rules.districts.get_mut("holy_site").unwrap().cost = 100;
+    let city = cities[0];
+    let legacy = item(&rules, &game, cities[1], "holy_site");
+    let item = item(&rules, &game, city, "campus");
+    let Production::District { plot, .. } = item else {
+        unreachable!()
+    };
+    game.world.era = Era::Future;
+    game.systems.environment.speed_percent = 300;
+    for start in [StartEra::Ancient, StartEra::Industrial] {
+        game.world.start_era = start;
+        assert_eq!(quote(&rules, &game, city, "campus"), 10_000);
+        assert_eq!(
+            query::production_cost_in_city(&rules, &game, city, &item),
+            Some(30_000)
+        );
+    }
+    // The same stored basis can also come from an ordinary pre-existing reservation.
+    production::select(&rules, &mut game, cities[1], legacy.clone()).unwrap();
+    for start in [StartEra::Modern, StartEra::Atomic, StartEra::Information] {
+        game.world.start_era = start;
+        assert_eq!(quote(&rules, &game, city, "campus"), 100);
+        assert_eq!(
+            query::production_cost_in_city(&rules, &game, city, &item),
+            Some(100)
+        );
+    }
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let scout = Production::Unit("scout".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: scout.clone(),
+        },
+    )
+    .unwrap();
+    let append = Command::EditProductionQueue {
+        city,
+        edit: QueueEdit::Append { item: item.clone() },
+    };
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&append)
+    );
+    sim.execute(actor, append).unwrap();
+    let site = sim.game.board.get(plot).unwrap().district.unwrap();
+    let district = sim.game.districts.get(site).unwrap();
+    assert_eq!(
+        (district.construction, district.construction_cost),
+        (ConstructionStatus::Placed, 100)
+    );
+    assert!(district.construction_cost_is_fixed);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production.as_ref(),
+        Some(&scout)
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    assert_eq!(
+        snapshot.matches("\"construction_cost_is_fixed\"").count(),
+        1
+    );
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(sim.game.world.start_era, StartEra::Information);
+    assert_eq!(
+        query::production_cost_in_city(&sim.rules, &sim.game, cities[1], &legacy),
+        Some(300)
+    );
+    let mut invalid = sim.game.clone();
+    invalid.districts.get_mut(site).unwrap().construction_cost = 99;
+    let error = Simulator::new(sim.rules.clone(), invalid).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("invalid fixed district construction cost")
+    );
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::SwapActive { index: 0 },
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        query::production_cost_in_city(&sim.rules, &sim.game, city, &item),
+        Some(100)
+    );
+    production::add(&sim.rules, &mut sim.game, city, 99).unwrap();
+    assert!(!c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    let district = sim.game.districts.get(site).unwrap();
+    assert_eq!(
+        (district.construction, district.construction_cost),
+        (ConstructionStatus::Complete, 100)
+    );
+}
+
+#[test]
+fn late_start_purchases_are_free_for_the_established_governors_currency() {
+    for faith in [false, true] {
+        for placed in [false, true] {
+            let (rules, mut game, actor, cities) = fixture();
+            let city = cities[0];
+            game.world.era = Era::Atomic;
+            game.world.start_era = StartEra::Modern;
+            game.systems.environment.speed_percent = 300;
+            let p = game.players.get_mut(actor).unwrap();
+            p.gold = 0;
+            p.faith = 0;
+            let item = item(&rules, &game, city, "campus");
+            let Production::District { plot, .. } = item else {
+                unreachable!()
+            };
+            let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+            if placed {
+                sim.execute(
+                    actor,
+                    Command::SetProduction {
+                        city,
+                        production: item.clone(),
+                    },
+                )
+                .unwrap();
+            }
+            let previous = sim.game.board.get(plot).unwrap().district;
+            let purchase = |currency| Command::Purchase {
+                city,
+                item: item.clone(),
+                currency,
+            };
+            let currency = if faith {
+                Currency::Faith
+            } else {
+                Currency::Gold
+            };
+            let command = purchase(currency);
+            let wrong = purchase(if faith {
+                Currency::Gold
+            } else {
+                Currency::Faith
+            });
+            assert!(sim.execute(actor, command.clone()).is_err());
+            governor(&mut sim.game, actor, city, faith);
+            let turn = sim.game.turn;
+            sim.game.players.get_mut(actor).unwrap().governors[0].established_turn = turn + 1;
+            assert!(sim.execute(actor, command.clone()).is_err());
+            sim.game.players.get_mut(actor).unwrap().governors[0].established_turn = turn;
+            assert_eq!(
+                query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, faith),
+                Some(0)
+            );
+            assert_eq!(
+                query::purchase_cost(&sim.rules, &sim.game, actor, city, &item, !faith),
+                None
+            );
+            let frame = sim.decision_frame().unwrap();
+            let space = frame.action_space();
+            assert!(space.contains(&command));
+            assert!(!space.contains(&wrong));
+            assert!(sim.execute(actor, wrong).is_err());
+            let occupied = Command::Purchase {
+                city,
+                item: Production::District {
+                    kind: "campus".into(),
+                    plot: sim.game.cities.get(city).unwrap().plot,
+                    layout: Default::default(),
+                },
+                currency,
+            };
+            assert!(!space.contains(&occupied));
+            assert!(sim.execute(actor, occupied).is_err());
+            sim.execute(actor, command).unwrap();
+            let id = sim.game.board.get(plot).unwrap().district.unwrap();
+            if let Some(previous) = previous {
+                assert_eq!(id, previous);
+            }
+            let district = sim.game.districts.get(id).unwrap();
+            assert_eq!(
+                (district.construction, district.construction_cost),
+                (ConstructionStatus::Complete, 100)
+            );
+            assert!(district.construction_cost_is_fixed);
+            let p = sim.game.players.get(actor).unwrap();
+            assert_eq!((p.gold, p.faith), (0, 0));
+        }
+    }
+}
+
+#[test]
 fn both_currencies_new_first_copy_and_placed_discounted_purchase_agree_with_observation() {
     for speed in [0, 50, 67, 100, 150, 300] {
         for faith in [false, true] {
@@ -513,12 +719,12 @@ fn preserve_thanh_government_receipts_and_captured_unique_families_use_installed
         .into();
     context.completed = 3;
     assert_eq!(
-        pricing::quote(&rules, &context, "preserve", false),
+        pricing::quote(&rules, &context, StartEra::Ancient, "preserve", false),
         Some(stock.districts["preserve"].cost)
     );
     for key in ["government_plaza", "diplomatic_quarter"] {
         assert_eq!(
-            pricing::quote(&rules, &context, key, false),
+            pricing::quote(&rules, &context, StartEra::Ancient, key, false),
             Some(stock.districts[key].cost * 75 / 100)
         );
     }
@@ -893,7 +1099,7 @@ fn cyclic_replacement_rules_and_direct_quotes_reject_instead_of_selecting_a_fami
     rules.unique_content.insert("campus".into(), replacement);
     assert!(pricing::family(&rules, "campus").is_none());
     assert!(pricing::family(&rules, "seowon").is_none());
-    assert!(pricing::quote(&rules, &context, "campus", false).is_none());
+    assert!(pricing::quote(&rules, &context, StartEra::Ancient, "campus", false).is_none());
     let error = Simulator::new(Arc::new(rules), game)
         .err()
         .unwrap()

@@ -366,6 +366,9 @@ pub struct District {
     pub construction: crate::production::ConstructionStatus,
     #[serde(default)]
     pub construction_cost: i32,
+    /// True when the stored construction cost is independent of Game Speed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub construction_cost_is_fixed: bool,
     pub city: CityId,
     pub kind: Key,
     pub plot: PlotId,

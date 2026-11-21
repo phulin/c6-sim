@@ -78,6 +78,7 @@ fn building(rules: &Ruleset, game: &mut Game, city: CityId, key: &str) -> Distri
         pillaged: false,
         construction: ConstructionStatus::Complete,
         construction_cost: 0,
+        construction_cost_is_fixed: false,
     });
     game.cities.get_mut(city).unwrap().districts.push(id);
     id

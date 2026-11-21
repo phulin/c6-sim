@@ -330,6 +330,7 @@ fn building_dependent_envoy_tiers() {
         pillaged: false,
         construction: Default::default(),
         construction_cost: 0,
+        construction_cost_is_fixed: false,
     });
     g.cities.get_mut(c).unwrap().districts.push(district);
     assert_eq!(d::envoy_city_yield_amount(&r, &g, c, cs), 600);
