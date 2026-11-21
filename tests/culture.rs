@@ -5,6 +5,8 @@ use c6_sim::{
     model::*,
     setup::{GameConfig, new_game},
 };
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
     let rules = stock_ruleset();
     let mut g = new_game(
@@ -450,6 +452,123 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
         1
     );
 }
+#[test]
+fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
+    let actor = PlayerId(0);
+    for (speed, prices) in [
+        (0, [60000, 70000]),
+        (100, [60000, 70000]),
+        (67, [40200, 46900]),
+        (300, [180000, 210000]),
+    ] {
+        let r = stock_ruleset();
+        let mut g = new_game(
+            &r,
+            GameConfig {
+                major_players: 3,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        g.systems.environment.speed_percent = speed;
+        let settler = g
+            .units
+            .iter()
+            .find(|(_, u)| u.owner == actor && u.kind == "settler")
+            .unwrap()
+            .0;
+        let mut sim = c6_sim::Simulator::new(std::sync::Arc::new(r), g).unwrap();
+        sim.execute(
+            actor,
+            c6_sim::Command::FoundCity {
+                settler,
+                name: "Speed".into(),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(actor).unwrap().cities[0];
+        let command = c6_sim::Command::System(c6_sim::systems::SystemCommand::Culture(
+            Command::PurchaseNaturalist { city },
+        ));
+        sim.game.players.get_mut(actor).unwrap().faith = prices[0];
+        assert!(sim.execute(actor, command.clone()).is_err());
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("conservation".into());
+        configuration_fixture::repair(&mut sim, actor);
+        for (n, price) in prices.into_iter().enumerate() {
+            assert_eq!(
+                culture::naturalist_cost(&sim.rules, &sim.game, actor),
+                price
+            );
+            assert_eq!(
+                c6_sim::query::purchase_cost(
+                    &sim.rules,
+                    &sim.game,
+                    actor,
+                    city,
+                    &Production::Unit("naturalist".into()),
+                    true,
+                ),
+                Some(price),
+            );
+            assert_eq!(
+                culture::observation_with_rules(&sim.rules, &sim.game, actor)
+                    .actions
+                    .unwrap()
+                    .naturalist_price,
+                price,
+            );
+            sim.game.players.get_mut(actor).unwrap().faith = price - 1;
+            let before = sim.snapshot_json().unwrap();
+            assert!(sim.execute(actor, command.clone()).is_err());
+            assert_eq!(sim.snapshot_json().unwrap(), before);
+            sim.game.players.get_mut(actor).unwrap().faith = price;
+            sim.execute(actor, command.clone()).unwrap();
+            assert_eq!(sim.game.players.get(actor).unwrap().faith, 0);
+            assert_eq!(
+                sim.game.systems.culture.naturalists_purchased[&actor],
+                n as u32 + 1
+            );
+            let unit = sim
+                .game
+                .units
+                .iter()
+                .find(|(_, u)| u.kind == "naturalist")
+                .unwrap()
+                .0;
+            // Clear the deployment tile so the next purchase has the same eligibility.
+            sim.execute(actor, c6_sim::Command::DisbandUnit { unit })
+                .unwrap();
+        }
+        assert!(!culture::unit_available(&sim.game, city, "naturalist"));
+    }
+}
+
+#[test]
+fn naturalist_speed_price_retains_modifiers_and_clamps_large_costs() {
+    let (r, mut g, _) = fixture();
+    let actor = PlayerId(0);
+    g.players.get_mut(actor).unwrap().government = "theocracy".into();
+    assert_eq!(culture::naturalist_cost(&r, &g, actor), 51000);
+    g.systems.environment.speed_percent = 150;
+    assert_eq!(culture::naturalist_cost(&r, &g, actor), 76500);
+    g.systems
+        .culture
+        .naturalists_purchased
+        .insert(actor, 100000);
+    // This product exceeds i32 before division, but the final cost fits.
+    g.players.get_mut(actor).unwrap().government = "chiefdom".into();
+    assert_eq!(culture::naturalist_cost(&r, &g, actor), 1500090000);
+    g.systems.environment.speed_percent = 300;
+    assert_eq!(culture::naturalist_cost(&r, &g, actor), i32::MAX);
+}
+
 #[test]
 fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
     let (r, mut g, city) = fixture();
