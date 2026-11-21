@@ -124,7 +124,7 @@ footprints instead of changing land terrain into water.
 | Project | During production | Base Great Person points at completion |
 | --- | --- | --- |
 | Campus Research Grants | 15% of Production as Science | 10 Scientist |
-| Holy Site Prayers | 15% of Production as Faith | 10 Prophet |
+| Holy Site Prayers | 15% of Production as Faith and double passive pressure from the city's majority religion | 10 Prophet |
 | Theater Square Festival | 15% of Production as Culture | 5 each for Writer, Artist, and Musician |
 | Commercial Hub Investment | 30% of Production as Gold | 10 Merchant |
 | Encampment Training | 15% of Production as Gold | 10 General |
@@ -135,11 +135,17 @@ The active order uses the city's positive Production rate for that turn,
 including project bonuses. The city gains the extra yield alongside full work
 on the project. A queued or interrupted project keeps any invested work. Chops,
 Production grants, and carried overflow contribute to completion without another
-recurring yield payment. The simulator models Holy Site Prayers' Faith and Great
-Prophet points. The extra religious pressure described for Gathering Storm is
-outside this economy profile. [City project list](https://civilization.fandom.com/wiki/List_of_projects_in_Civ6),
-[Industrial Zone Logistics](https://civilization.fandom.com/wiki/Industrial_Zone_Logistics_%28Civ6%29),
-[Holy Site Prayers](https://civilization.fandom.com/wiki/Holy_Site_Prayers_%28Civ6%29).
+recurring yield payment. [City project list](https://civilization.fandom.com/wiki/List_of_projects_in_Civ6),
+[Industrial Zone Logistics](https://civilization.fandom.com/wiki/Industrial_Zone_Logistics_%28Civ6%29).
+
+The simulator samples Holy Site Prayers during simultaneous religious pressure
+settlement at the round boundary, after players finish Production. A project
+still selected in a city with an operational Holy Site and a majority religion
+doubles that city's passive pressure. A completed order stops contributing at
+that boundary. A queued copy begins contributing once it becomes the selected
+order. Trade routes and religious units use their own pressure calculations.
+[Gathering Storm Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/wonders/project_enhance_district_holy_site/),
+[religious pressure](https://civilization.fandom.com/wiki/Religion_%28Civ6%29#Conversion_by_Religious_Pressure).
 
 Development is the greater of the player's completed fractions of the
 Technology and Civics trees. Each known research node counts once. The base

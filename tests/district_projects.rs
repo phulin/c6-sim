@@ -2,9 +2,9 @@ use c6_sim::{
     congress::{Enactment, Resolution, Side, Target},
     engine::{Command, Simulator, complete_city_production},
     ids::{CityId, DistrictId, PlayerId},
-    model::{District, Production},
+    model::{District, Production, Religion},
     production::{self, QueueEdit},
-    query,
+    query, religion,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
     yields::Yields,
@@ -308,4 +308,95 @@ fn waiting_and_pillaged_projects_preserve_work_without_yield() {
     assert_eq!(c.production.as_ref(), Some(&waiting_item));
     assert_eq!(c.production_bank.invested(&item), 123);
     assert_eq!(c.completed_projects.get(key), None);
+}
+
+#[test]
+fn holy_site_prayers_sample_the_selected_order_after_turn_production() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
+    let key = "holy_site_prayers";
+    let prayers = Production::Project(key.into());
+    let scout = Production::Unit("scout".into());
+    install_project_district(&mut sim, actor, city, key);
+    select(&mut sim, actor, city, scout.clone());
+    sim.execute(actor, Command::EndTurn).unwrap();
+
+    let neighbor = sim.game.active_player;
+    let command = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .unwrap();
+    let Command::FoundCity { settler, .. } = command else {
+        unreachable!();
+    };
+    let source_plot = sim.game.cities.get(city).unwrap().plot;
+    // Place the test settler inside the normal passive pressure range.
+    let nearby: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| matches!(sim.game.board.distance(source_plot, plot), Some(4..=10)))
+        .collect();
+    let destination = nearby.into_iter().find(|&plot| {
+        sim.game.units.get_mut(settler).unwrap().plot = plot;
+        sim.validate(neighbor, &command).is_ok()
+    });
+    assert!(
+        destination.is_some(),
+        "no nearby city site for pressure test"
+    );
+    sim.execute(neighbor, command).unwrap();
+    let player = sim.game.players.get_mut(neighbor).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    let target = player.cities[0];
+    select(&mut sim, neighbor, target, scout.clone());
+    sim.execute(neighbor, Command::EndTurn).unwrap();
+
+    let faith = sim.game.world.religions.insert(Religion {
+        name: "Test Faith".into(),
+        founder: actor,
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().religion = Some(faith);
+    let source = sim.game.cities.get_mut(city).unwrap();
+    source.religious_pressure.insert(faith, 2_000);
+    religion::recompute_followers(source);
+
+    let mut completing = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    select(&mut completing, actor, city, prayers.clone());
+    let cost = query::production_cost_in_city(&completing.rules, &completing.game, city, &prayers)
+        .unwrap();
+    production::add(&completing.rules, &mut completing.game, city, cost).unwrap();
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: prayers.clone(),
+            },
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+
+    completing.execute(actor, Command::EndTurn).unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    let completed = completing.game.cities.get(city).unwrap();
+    assert_eq!(completed.completed_projects[key], 1);
+    assert_eq!(completed.production, None);
+    assert_eq!(sim.game.cities.get(city).unwrap().production, Some(prayers));
+
+    completing.execute(neighbor, Command::EndTurn).unwrap();
+    sim.execute(neighbor, Command::EndTurn).unwrap();
+    let pressure_at_target =
+        |sim: &Simulator| sim.game.cities.get(target).unwrap().religious_pressure[&faith];
+    assert_eq!(pressure_at_target(&completing), 8);
+    assert_eq!(pressure_at_target(&sim), 16);
 }

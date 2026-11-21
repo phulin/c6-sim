@@ -983,6 +983,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     use crate::civilization::traits::{Trait, has as has_trait};
+    use crate::production::district_projects;
     reconcile(game);
     promotions::refresh_pilgrims(rules, game);
     grant_pending_units(rules, game);
@@ -1011,6 +1012,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             100
         };
         let source_owner = game.cities.get(source).unwrap().owner;
+        let has_site = holy_site(rules, game, source);
         let jerusalem = crate::diplomacy::has_suzerain_ability(
             game,
             source_owner,
@@ -1019,11 +1021,16 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             .players
             .get(source_owner)
             .is_some_and(|p| p.religion == Some(religion))
-            && holy_site(rules, game, source);
+            && has_site;
         let holy =
             game.world.religions.get(religion).unwrap().holy_city == Some(source) || jerusalem;
-        let base =
-            100 * if holy { 4 } else { 1 } * if holy_site(rules, game, source) { 2 } else { 1 };
+        // Sample the selected order at round upkeep, after production settlement.
+        let prayers =
+            has_site && district_projects::active(rules, game, source, "holy_site_prayers");
+        let base = 100
+            * if holy { 4 } else { 1 }
+            * if has_site { 2 } else { 1 }
+            * if prayers { 2 } else { 1 };
         let amount =
             base * percent / 100 * crate::diplomacy::religious_pressure_percent(game, source) / 100;
         for &city in &cities {

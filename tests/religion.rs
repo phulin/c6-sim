@@ -231,6 +231,86 @@ fn conversion_persists_across_capture_growth_and_drives_victory() {
     assert!(c.religion_followers.values().sum::<u32>() <= 7);
 }
 #[test]
+fn holy_site_prayers_boost_only_the_active_city_source() {
+    use c6_sim::production;
+    let (rules, mut game, source, target) = fixture();
+    let faith = found(&rules, &mut game, source);
+    game.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("scripture".into());
+    let owner = PlayerId(0);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("astrology".into());
+    let other_plot = PlotId(12);
+    let other = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot: other_plot,
+        population: 4,
+        religious_pressure: [(faith, 2000)].into(),
+        ..Default::default()
+    });
+    let other_site = game.districts.insert(District {
+        city: other,
+        kind: "holy_site".into(),
+        plot: other_plot,
+        ..Default::default()
+    });
+    let city = game.cities.get_mut(other).unwrap();
+    city.districts.push(other_site);
+    religion::recompute_followers(city);
+    game.players.get_mut(owner).unwrap().cities.push(other);
+    let trader = add_unit(&mut game, owner, PlotId(10), "trader", None, 0);
+    game.trade_routes.insert(TradeRoute {
+        owner,
+        origin: source,
+        destination: target,
+        trader,
+        path: vec![PlotId(10), PlotId(11)],
+        path_domains: vec![],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    });
+    let pressure_at_target = |mut game: Game| {
+        religion::on_round(&rules, &mut game);
+        game.cities.get(target).unwrap().religious_pressure[&faith]
+    };
+
+    // Scripture increases both city sources. The second site and route contribute
+    // the same 2.5 and 1 pressure throughout while their source remains religious.
+    assert_eq!(pressure_at_target(game.clone()), 13);
+    let prayers = Production::Project("holy_site_prayers".into());
+    production::select(&rules, &mut game, source, prayers.clone()).unwrap();
+    production::add(&rules, &mut game, source, 100).unwrap();
+    assert_eq!(pressure_at_target(game.clone()), 23);
+
+    let mut pillaged = game.clone();
+    let site = pillaged.cities.get(source).unwrap().districts[0];
+    pillaged.districts.get_mut(site).unwrap().pillaged = true;
+    assert_eq!(pressure_at_target(pillaged), 8);
+
+    let mut secular = game.clone();
+    let city = secular.cities.get_mut(source).unwrap();
+    city.religion_followers.clear();
+    city.religious_pressure.clear();
+    assert_eq!(pressure_at_target(secular), 2);
+
+    let scout = Production::Unit("scout".into());
+    production::select(&rules, &mut game, source, scout).unwrap();
+    assert_eq!(pressure_at_target(game.clone()), 13);
+    let city = game.cities.get_mut(source).unwrap();
+    assert_eq!(city.production_bank.invested(&prayers), 100);
+    city.production_bank.queue.push(prayers);
+    assert_eq!(pressure_at_target(game), 13);
+}
+#[test]
 fn purchased_units_use_local_faith_and_beliefs_not_owner_faith() {
     let (r, mut g, a, b) = fixture();
     let faith = found(&r, &mut g, a);

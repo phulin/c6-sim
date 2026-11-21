@@ -2,7 +2,7 @@
 use crate::{
     civilization::{self, ContentKind},
     ids::{CityId, PlayerId},
-    model::{Game, Player},
+    model::{Game, Player, Production},
     research::ResearchKind,
     rules::{DistrictProjectEconomy, DistrictProjectYield, ProjectDef, Ruleset},
     yields::Yields,
@@ -25,6 +25,16 @@ pub(super) fn available(rules: &Ruleset, game: &Game, city: CityId, project: &Pr
                 })
             })
         })
+}
+
+pub(crate) fn active(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
+    matches!(
+        game.cities.get(city).and_then(|c| c.production.as_ref()),
+        Some(Production::Project(selected)) if selected == key
+    ) && rules
+        .projects
+        .get(key)
+        .is_some_and(|project| available(rules, game, city, project))
 }
 
 pub(crate) fn recurring_yield(
