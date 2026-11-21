@@ -795,15 +795,25 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
         } else {
             "custom_cheaper"
         };
+        if matches!(blocked_by, "exclusion" | "replacement") {
+            Arc::make_mut(&mut s.rules).buildings.insert(
+                "marker".into(),
+                BuildingDef {
+                    district: "campus".into(),
+                    cost: 1,
+                    ..Default::default()
+                },
+            );
+            s.game
+                .districts
+                .get_mut(d)
+                .unwrap()
+                .buildings
+                .install("marker".into());
+        }
         match blocked_by {
             "exclusion" => {
                 candidate.mutually_exclusive_buildings.push("marker".into());
-                s.game
-                    .districts
-                    .get_mut(d)
-                    .unwrap()
-                    .buildings
-                    .install("marker".into());
             }
             "research" => candidate.requirements.civic = Some("future_civic".into()),
             "river" => {
@@ -824,12 +834,6 @@ fn shared_ninu_eligibility_honors_exclusions_replacements_and_placement() {
                         constructible: true,
                     },
                 );
-                s.game
-                    .districts
-                    .get_mut(d)
-                    .unwrap()
-                    .buildings
-                    .install("marker".into());
             }
             _ => unreachable!(),
         }

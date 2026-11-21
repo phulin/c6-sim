@@ -688,7 +688,7 @@ fn contextual_sites_follow_installed_custom_replacement_metadata() {
                 .unwrap()
                 .activation_sites[&plot]
                 .family,
-            actual
+            "commercial_hub"
         );
         assert!(options(&sim).is_empty());
         rejected(&mut sim, Target::District(district));

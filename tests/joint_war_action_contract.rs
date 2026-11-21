@@ -31,6 +31,7 @@ fn fixture() -> Simulator {
     for a in [ACTOR, PARTNER, ENEMY, CS] {
         let player = game.players.get_mut(a).unwrap();
         player.civics.insert("foreign_trade".into());
+        player.civic_research.investments.remove("foreign_trade");
         player.gold = 100000;
         player
             .met
