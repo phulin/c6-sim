@@ -23,6 +23,12 @@ struct Position {
     escort_embarked: bool,
 }
 
+#[derive(Clone, Copy)]
+enum Goal {
+    Destination(PlotId),
+    Frontier,
+}
+
 /// Find a lowest estimated movement-cost route through remembered plots, with
 /// stable tie breaking. The returned sequence excludes the unit's origin.
 /// Returns no route if the supplied observation is incomplete or the search
@@ -35,6 +41,30 @@ pub fn plan_move_to(
 ) -> Option<Vec<PlotId>> {
     let geometry = HexGeometry::new(o.width, o.height, o.wrap_x)?;
     geometry.hex(destination)?;
+    if !o.known_tiles.contains_key(&destination) {
+        return None;
+    }
+    plan_route(rules, o, geometry, id, Goal::Destination(destination))
+}
+
+pub(crate) fn plan_exploration_step(
+    rules: &Ruleset,
+    o: &Observation,
+    id: UnitId,
+) -> Option<PlotId> {
+    let geometry = HexGeometry::new(o.width, o.height, o.wrap_x)?;
+    plan_route(rules, o, geometry, id, Goal::Frontier)?
+        .first()
+        .copied()
+}
+
+fn plan_route(
+    rules: &Ruleset,
+    o: &Observation,
+    geometry: HexGeometry,
+    id: UnitId,
+    goal: Goal,
+) -> Option<Vec<PlotId>> {
     let owned = |id| {
         o.units
             .iter()
@@ -47,8 +77,7 @@ pub fn plan_move_to(
     let routes = &o.domains.trade.as_ref()?.routes;
     let tactics = o.domains.tactics.as_ref()?;
     if unit.hp <= 0
-        || unit.plot == destination
-        || !o.known_tiles.contains_key(&destination)
+        || matches!(goal, Goal::Destination(destination) if unit.plot == destination)
         || !super::has_route_domain(rules, &unit)
         || tactics.liberation.contains_key(&id)
     {
@@ -91,7 +120,36 @@ pub fn plan_move_to(
         if paths[&position].0 != distance {
             continue;
         }
-        if position.plot == destination {
+        unit.plot = position.plot;
+        unit.embarked = position.embarked;
+        if let Some((_, peer)) = &mut escort {
+            peer.plot = position.plot;
+            peer.embarked = position.escort_embarked;
+        }
+        let adjacent = geometry.neighbors(position.plot);
+        let reached_goal = match goal {
+            Goal::Destination(destination) => position.plot == destination,
+            Goal::Frontier => {
+                let uncharted = adjacent
+                    .iter()
+                    .copied()
+                    .filter(|plot| {
+                        !o.known_tiles.contains_key(plot)
+                            && !crate::cliffs::observed_blocked(rules, o, id, &unit, *plot)
+                            && escort.as_ref().is_none_or(|(peer, member)| {
+                                !crate::cliffs::observed_blocked(rules, o, *peer, member, *plot)
+                            })
+                    })
+                    .min();
+                if position == origin
+                    && let Some(to) = uncharted
+                {
+                    return Some(vec![to]);
+                }
+                uncharted.is_some()
+            }
+        };
+        if reached_goal {
             let mut node = position;
             let mut route = Vec::new();
             while node != origin {
@@ -105,13 +163,6 @@ pub fn plan_move_to(
             break;
         }
         expanded += 1;
-        unit.plot = position.plot;
-        unit.embarked = position.embarked;
-        if let Some((_, peer)) = &mut escort {
-            peer.plot = position.plot;
-            peer.embarked = position.escort_embarked;
-        }
-        let adjacent = geometry.neighbors(position.plot);
         let tunnel_exits = if can_use_tunnels
             && adjacent.iter().any(|plot| {
                 o.known_tiles
@@ -136,7 +187,17 @@ pub fn plan_move_to(
                 .copied()
                 .filter(|to| !adjacent.contains(to)),
         ) {
-            if !o.known_tiles.contains_key(&to) {
+            let Some(tile) = o.known_tiles.get(&to) else {
+                continue;
+            };
+            if matches!(goal, Goal::Frontier)
+                && (tile.city.is_some() && tile.owner != Some(o.player_id)
+                    || occupants.get(&to).into_iter().flatten().any(|(_, view)| {
+                        o.known_players
+                            .get(&view.owner)
+                            .is_some_and(|player| player.at_war)
+                    }))
+            {
                 continue;
             }
             let edge = (adjacent.contains(&to), tunnel_exits.contains(&to));

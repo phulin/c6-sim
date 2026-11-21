@@ -516,6 +516,12 @@ pub enum StandingOrder {
     MoveTo {
         destination: PlotId,
     },
+    AutomateExploration,
+}
+impl StandingOrder {
+    pub(crate) fn automates_movement(self) -> bool {
+        matches!(self, Self::MoveTo { .. } | Self::AutomateExploration)
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {

@@ -43,6 +43,7 @@ pub(crate) fn observed_primitive_choices(
             Command::AlertUnit { unit: *id },
             Command::WakeUnit { unit: *id },
             Command::DisbandUnit { unit: *id },
+            Command::AutomateExploration { unit: *id },
             Command::PromoteUnit { unit: *id },
         ]);
     }

@@ -823,28 +823,34 @@ pub(crate) fn unit_sight<'a>(
 }
 
 impl UnitSight<'_> {
-    pub(crate) fn spots(&self, target: UnitId) -> bool {
-        let Some(unit) = self.game.units.get(target) else {
-            return false;
-        };
-        if unit.kind == "spy" {
-            return false;
-        }
-        let distance = self
-            .game
-            .board
-            .distance(self.plot, unit.plot)
-            .unwrap_or(u32::MAX);
-        if distance > self.range
-            || !crate::geography::line_of_sight_with_woods(
+    fn visible_distance(&self, plot: PlotId) -> Option<u32> {
+        let distance = self.game.board.distance(self.plot, plot)?;
+        (distance <= self.range
+            && crate::geography::line_of_sight_with_woods(
                 self.game,
                 self.plot,
-                unit.plot,
+                plot,
                 self.ignore_woods,
-            )
-        {
+            ))
+        .then_some(distance)
+    }
+
+    pub(crate) fn sees_plot(&self, plot: PlotId) -> bool {
+        self.visible_distance(plot).is_some()
+    }
+
+    pub(crate) fn spots(&self, target: UnitId) -> bool {
+        let Some(unit) = self
+            .game
+            .units
+            .get(target)
+            .filter(|unit| unit.kind != "spy")
+        else {
             return false;
-        }
+        };
+        let Some(distance) = self.visible_distance(unit.plot) else {
+            return false;
+        };
         !crate::tactics::concealed(self.rules, self.game, target)
             || distance <= 1
             || self.reveals_concealed

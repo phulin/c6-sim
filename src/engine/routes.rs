@@ -5,13 +5,14 @@ use super::{
 };
 use crate::{
     engine::Command,
-    ids::{PlayerId, UnitId},
+    ids::{PlayerId, PlotId, UnitId},
     model::{Game, Phase, StandingOrder},
     query::movement::{self, Affordability, StepPlan},
-    rules::Ruleset,
+    rules::{Domain, Ruleset},
     systems::SystemCommand,
-    unit_orders::{has_route_domain, plan_move_to},
+    unit_orders::{exploration_stop_reason, has_route_domain, plan_exploration_step, plan_move_to},
 };
+use std::collections::BTreeSet;
 
 const MAX_STEPS_PER_ACTIVATION: usize = 64;
 
@@ -54,7 +55,7 @@ pub(super) fn advance_activation(rules: &Ruleset, game: &mut Game, events: &mut 
         .filter(|&id| {
             game.units
                 .get(id)
-                .is_some_and(|u| matches!(u.standing_order, StandingOrder::MoveTo { .. }))
+                .is_some_and(|u| u.standing_order.automates_movement())
         })
         .collect();
     units.sort_unstable();
@@ -65,13 +66,21 @@ pub(super) fn advance_activation(rules: &Ruleset, game: &mut Game, events: &mut 
 
 pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut Vec<String>) {
     let actor = game.active_player;
-    for _ in 0..MAX_STEPS_PER_ACTIVATION {
+    for step_index in 0..MAX_STEPS_PER_ACTIVATION {
         let Some(unit) = game.units.get(id).filter(|u| u.owner == actor) else {
             return;
         };
-        let StandingOrder::MoveTo { destination } = unit.standing_order else {
+        let order = unit.standing_order;
+        if !order.automates_movement() {
             return;
-        };
+        }
+        if step_index == 0
+            && order == StandingOrder::AutomateExploration
+            && let Some(reason) = exploration_stop_reason(rules, game, id, unit)
+        {
+            stop(game, id, reason, events);
+            return;
+        }
         if unit.movement.is_empty() || blocked(rules, game) {
             return;
         }
@@ -80,29 +89,61 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
             || crate::trade::is_active_trader(game, id)
             || crate::tactics::unit_pending(game, id)
         {
-            stop(game, id, events);
+            stop(game, id, "the unit cannot move on this order", events);
             return;
         }
+        let exploring = order == StandingOrder::AutomateExploration;
+        let land_explorer = exploring && rules.units[&unit.kind].domain == Domain::Land;
+        let villages_before = land_explorer.then(|| villages_in_sight(rules, game, actor, id));
         let Ok(observation) = crate::visibility::observe_movement(rules, game, actor) else {
-            stop(game, id, events);
+            stop(game, id, "movement facts are unavailable", events);
             return;
         };
-        let Some(to) = plan_move_to(rules, &observation, id, destination)
-            .and_then(|route| route.first().copied())
-        else {
-            stop(game, id, events);
+        let goal = match order {
+            StandingOrder::MoveTo { destination } => {
+                plan_move_to(rules, &observation, id, destination)
+                    .and_then(|route| route.first().copied())
+            }
+            StandingOrder::AutomateExploration => plan_exploration_step(rules, &observation, id),
+            _ => unreachable!(),
+        };
+        let Some(to) = goal else {
+            stop(game, id, "no reachable frontier was found", events);
             return;
         };
+        if land_explorer
+            && observation.visible.contains(&to)
+            && game.systems.npc.villages.contains(&to)
+        {
+            stop(
+                game,
+                id,
+                &format!("a Tribal Village is at plot {}", to.0),
+                events,
+            );
+            return;
+        }
         if movement::observed_affordability(rules, &observation, id, to)
             == Affordability::Unaffordable
         {
             // The route is still usable when the formation's budget refreshes.
             return;
         }
-        let Ok(plan) = movement::prepare_step(rules, game, id, to) else {
-            stop(game, id, events);
+        // The destination is fixed by the observation. Any undisclosed
+        // obstruction now settles as an attempted step.
+        let Ok(mut plan) = movement::prepare_step(rules, game, id, to) else {
+            stop(game, id, "the plotted step is obstructed", events);
             return;
         };
+        let planned_entry = matches!(plan, StepPlan::Move { .. });
+        let hidden_village =
+            planned_entry && land_explorer && game.systems.npc.villages.contains(&to);
+        if hidden_village || planned_entry && exploring && has_hostile_occupant(game, actor, to) {
+            // Stop before a hidden village reward or hostile entry effect.
+            plan = StepPlan::Stop {
+                escort: crate::tactics::escort(game, id),
+            };
+        }
         let moved = matches!(plan, StepPlan::Move { .. });
         let attempt = MovementAttempt::new(id, from, to);
         actions::apply_move(rules, game, actor, &attempt, plan, events);
@@ -111,25 +152,84 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
                 .units
                 .get(id)
                 .is_some_and(|unit| unit.owner == actor && unit.plot == to);
+        let reached_destination =
+            matches!(order, StandingOrder::MoveTo { destination } if to == destination);
         if arrived {
-            if to == destination {
+            if reached_destination {
                 events.push(format!("Unit {} reached its Move To destination", id.0));
             } else {
-                game.units.get_mut(id).unwrap().standing_order =
-                    StandingOrder::MoveTo { destination };
+                game.units.get_mut(id).unwrap().standing_order = order;
             }
         }
         publish_decisions(rules, game, events);
-        if !arrived || to == destination {
+        if hidden_village {
+            events.push(format!(
+                "Unit {} discovered a Tribal Village at plot {}",
+                id.0, to.0
+            ));
+        }
+        if !arrived || reached_destination {
+            return;
+        }
+        if let Some(before) = villages_before
+            && game
+                .units
+                .get(id)
+                .is_some_and(|unit| unit.standing_order == order)
+            && let Some(village) = villages_in_sight(rules, game, actor, id)
+                .difference(&before)
+                .next()
+        {
+            stop(
+                game,
+                id,
+                &format!("a Tribal Village was spotted at plot {}", village.0),
+                events,
+            );
             return;
         }
     }
 }
 
-fn stop(game: &mut Game, id: UnitId, events: &mut Vec<String>) {
-    game.units.get_mut(id).unwrap().resume_attention();
-    events.push(format!(
-        "Unit {} stopped its Move To order and needs new orders",
-        id.0
-    ));
+fn villages_in_sight(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+) -> BTreeSet<PlotId> {
+    let Some(sight) = crate::visibility::unit_sight(rules, game, id) else {
+        return BTreeSet::new();
+    };
+    game.systems
+        .npc
+        .villages
+        .intersection(&game.players.get(actor).unwrap().visible)
+        .copied()
+        .filter(|&plot| sight.sees_plot(plot))
+        .collect()
+}
+
+fn has_hostile_occupant(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    game.units.iter().any(|(_, unit)| {
+        unit.plot == plot && unit.kind != "spy" && crate::query::at_war(game, actor, unit.owner)
+    }) || game.systems.culture.people.iter().any(|person| {
+        crate::query::at_war(game, actor, person.owner)
+            && person.on_map().is_some_and(|(current, _)| current == plot)
+            && crate::culture::person_active(game, person)
+    })
+}
+
+fn stop(game: &mut Game, id: UnitId, reason: &str, events: &mut Vec<String>) {
+    let unit = game.units.get_mut(id).unwrap();
+    let message = match unit.standing_order {
+        StandingOrder::AutomateExploration => {
+            format!("Unit {} ended Automate Exploration because {reason}", id.0)
+        }
+        _ => format!(
+            "Unit {} stopped its Move To order and needs new orders",
+            id.0
+        ),
+    };
+    unit.resume_attention();
+    events.push(message);
 }

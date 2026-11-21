@@ -112,8 +112,8 @@ impl Simulator {
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         self.validate_actor(actor)?;
         let opening_turn = self.game.turn;
-        let move_to = match &command {
-            Command::MoveTo { unit, .. } => Some(*unit),
+        let routed_unit = match &command {
+            Command::MoveTo { unit, .. } | Command::AutomateExploration { unit } => Some(*unit),
             _ => None,
         };
         let action =
@@ -123,7 +123,7 @@ impl Simulator {
             mut events,
             movement,
         } = actions::apply(&self.rules, &mut self.game, actor, action);
-        if let Some(unit) = move_to {
+        if let Some(unit) = routed_unit {
             routes::advance(&self.rules, &mut self.game, unit, &mut events);
         }
         if !self

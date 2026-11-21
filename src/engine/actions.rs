@@ -220,6 +220,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             own_unit(game, actor, *unit)?;
             crate::unit_orders::validate_move_to(rules, game, *unit, *destination)
         }
+        Command::AutomateExploration { unit } => {
+            let unit = own_unit(game, actor, *unit)?;
+            require(
+                crate::unit_orders::has_route_domain(rules, unit),
+                "unit requires a domain-specific movement order",
+            )
+        }
         Command::Attack {
             attacker,
             target,
@@ -824,7 +831,18 @@ fn apply_legacy(
     match cmd {
         Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
         Command::MoveTo { unit, destination } => {
-            crate::unit_orders::set_move_to(game, unit, destination);
+            crate::unit_orders::set_route(
+                game,
+                unit,
+                crate::model::StandingOrder::MoveTo { destination },
+            );
+        }
+        Command::AutomateExploration { unit } => {
+            crate::unit_orders::set_route(
+                game,
+                unit,
+                crate::model::StandingOrder::AutomateExploration,
+            );
         }
         Command::SkipUnit { unit } => {
             game.units.get_mut(unit).unwrap().standing_order = crate::model::StandingOrder::None;

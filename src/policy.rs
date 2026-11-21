@@ -104,6 +104,7 @@ impl RandomPolicy {
                                 | Command::CancelResearchDestination { .. }
                                 | Command::SetProduction { .. }
                                 | Command::EditProductionQueue { .. }
+                                | Command::AutomateExploration { .. }
                         )
                 })
             }
@@ -497,7 +498,9 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             .is_none_or(|unit| unit.needs_orders())
     };
     match command {
-        Command::DisbandUnit { .. } | Command::MoveTo { .. } => false,
+        Command::DisbandUnit { .. }
+        | Command::MoveTo { .. }
+        | Command::AutomateExploration { .. } => false,
         Command::MoveUnit { unit, .. }
         | Command::SkipUnit { unit }
         | Command::FortifyUnit { unit }

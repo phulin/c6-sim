@@ -27,6 +27,9 @@ pub enum Command {
         unit: UnitId,
         destination: PlotId,
     },
+    AutomateExploration {
+        unit: UnitId,
+    },
     Attack {
         mode: AttackMode,
         attacker: UnitId,

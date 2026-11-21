@@ -3,16 +3,16 @@
 This independent simulator implements an approximate, public-documentation-inspired
 profile. It does not claim native Civilization VI parity.
 
-`Unit.standing_order` is `None`, `Sleep`, `Alert`, `Fortify`, or
-`MoveTo { destination }`. It is serialized
+`Unit.standing_order` is `None`, `Sleep`, `Alert`, `Fortify`,
+`MoveTo { destination }`, or `AutomateExploration`. It is serialized
 with the unit and survives activation resets. `Unit::needs_orders()` derives
 policy attention from that intent. Movement, attacks, charges, activity history,
 and defensive fortification remain separate state. No readiness cache is stored.
 The prior inert `asleep` field is removed; the enclosing snapshot schema changes
 with this release and old snapshots are rejected rather than silently migrated.
 
-The owned primitive action family advertises legal Sleep/Alert/Fortify/Wake and
-Disband commands. Waiting does not disable other legal commands: an external
+The owned primitive action family advertises legal Sleep, Alert, Fortify,
+Wake, Disband and Automate Exploration commands. Waiting does not disable other legal commands: an external
 policy may explicitly move, attack, work, promote, upgrade, or issue a domain
 command. Existing activity/attack callbacks clear the order. Explicit rest-preserving repairs and spy operational commands resume attention without marking activity or changing defense and allowances. Cosmetic naming and passive targets remain unchanged. Explicit escort
 link/unlink and ownership transfer also clear attention intent. Carried aircraft
@@ -80,7 +80,8 @@ the order for its next activation. The unit starts moving immediately if it
 has movement and continues after the normal allowance reset in later
 activations. The owning policy can see the order and replace or cancel it
 through the existing activity and Wake commands. Arrival clears the order.
-An escort pair follows its most recently issued Move To order.
+An escort pair follows the most recently issued Move To or Automate
+Exploration order.
 No route path, allowance estimate, or RNG state is stored with the destination.
 
 The action space suggests visible endpoints within two hexes without searching
@@ -114,6 +115,54 @@ movement, overrides and return to attention when obstacles make travel
 impossible. This profile uses the simulator's own movement costs and
 disclosure rules. [Official manual, Multiple-Turn Move Orders](https://steamcdn-a.akamaihd.net/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Civilization Wiki, Unit](https://civilization.fandom.com/wiki/Unit_%28Civ6%29)
 
+## Automate Exploration
+
+`Command::AutomateExploration { unit }` delegates recurring movement toward
+uncharted tiles for an owned ordinary land or sea unit. The order starts with
+the current movement budget and continues at the next owner activation after
+movement resets. At zero movement it queues until then. Wake and the usual
+explicit activity and replacement orders cancel it. The unit never selects
+combat, foreign diplomacy, or End Turn. A blocking city, civilian or policy
+decision leaves the order queued until the policy resolves the decision.
+
+A frontier is a reachable remembered plot beside an uncharted plot. The same
+bounded route search as Move To selects the frontier with the least estimated
+movement cost, then fewest steps, then stable plot and surface order. At the
+frontier, any still-uncharted neighbor can be attempted as one ordinary step
+in ascending plot-ID order, subject to known obstacles. Exploration replans
+after each step and stores only standing intent. Normal decision discovery can
+offer the command from ownership and domain facts without looking for routes.
+Aircraft, spies, active trade routes, and units with pending civilian disposition
+require their own commands. The search makes no plans for airlifts, raids,
+attacks or other special movement orders.
+
+A disclosed hostile unit in the explorer's own sight ends the order without
+spending movement. Other units' sight can inform route avoidance of disclosed
+hostile occupants but cannot provide this local interruption. Exploration
+also avoids remembered foreign city centers, including stale memories and
+peacetime cities, because ordinary entry requires an owned city. Concealment
+uses the same local sight and detection as Alert. A step encountering an
+undisclosed blocker, or an enemy occupant the ordinary step would otherwise
+enter, uses the normal committed stop and consumes movement without entering.
+This avoids attacks, captures, destruction and Great Person retreat from
+automated movement. A fully charted map or a search that finds no reachable
+frontier returns the unit to attention. An unaffordable step can wait for the
+next activation. Automatic steps use the same limits, settlement and trace as
+Move To.
+
+Land explorers stop when their movement brings an owner-disclosed Tribal
+Village into their own sight or their next step would enter a visible
+village. Any remaining movement stays available. A blind attempt that would
+enter an undisclosed village spends the usual stopped-step budget, remembers
+the attempted terrain and reports the village's plot. Village rewards remain
+available through ordinary manual entry.
+
+The official manual describes a recurring exploration order. The publisher's
+preview identifies land and sea exploration and interruption for enemy sight
+and Tribal Villages. The frontier heuristic and exact stop timing are
+simulator choices.
+[Official manual, Automate Explore](https://downloads.2kgames.com/civilization/vi/manuals/eu/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Publisher preview, automation](https://store.steampowered.com/news/posts/?appids=289070&enddate=1467986409&feed=steam_community_announcements)
+
 ## Public sources and evidence limits
 
 Accessed 2026-11-11. Sources establish broad behavior; exact UI availability,
@@ -133,6 +182,7 @@ loss rule remain explicit simulator profile choices above.
 Wake, local/concealed contact, direct override, NPC attention, zero-refund deletion,
 terminal actor sequencing, escort cleanup, loaded-carrier cargo and patrol removal,
 RNG preservation, snapshot replay and explicit invalid-branch atomicity.
-Existing airlift/forced-retreat tests retain their semantic order-clear assertions.
+Exploration checks include land and naval continuation, fogged obstructions,
+local sight, decision gates and manual Tribal Village claims. Existing airlift/forced-retreat tests retain their semantic order-clear assertions.
 No proprietary material, original-game execution or reverse-engineering evidence
 was consulted or used.

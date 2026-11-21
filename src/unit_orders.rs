@@ -7,6 +7,7 @@ use crate::{
 };
 
 mod routes;
+pub(crate) use routes::plan_exploration_step;
 pub use routes::plan_move_to;
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
@@ -41,14 +42,14 @@ pub(crate) fn validate_move_to(
     Ok(())
 }
 
-pub(crate) fn set_move_to(game: &mut Game, id: UnitId, destination: PlotId) {
+pub(crate) fn set_route(game: &mut Game, id: UnitId, order: StandingOrder) {
     if let Some(peer) = crate::tactics::escort(game, id)
         && let Some(unit) = game.units.get_mut(peer)
-        && matches!(unit.standing_order, StandingOrder::MoveTo { .. })
+        && unit.standing_order.automates_movement()
     {
         unit.resume_attention();
     }
-    game.units.get_mut(id).unwrap().standing_order = StandingOrder::MoveTo { destination };
+    game.units.get_mut(id).unwrap().standing_order = order;
 }
 
 pub(crate) fn validate(
@@ -149,22 +150,61 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, id: UnitId, command: &Comm
     }
 }
 
-/// Local sight only: other units, cities and shared empire sight cannot wake Alert.
-pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game) {
+/// Local sight and concealment apply even if another unit disclosed the target.
+fn spots_hostile(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    disclosed: impl Fn(PlotId) -> bool,
+) -> bool {
+    crate::visibility::unit_sight(rules, game, id).is_some_and(|sight| {
+        game.units.iter().any(|(target, enemy)| {
+            disclosed(enemy.plot)
+                && crate::query::at_war(game, unit.owner, enemy.owner)
+                && sight.spots(target)
+        })
+    })
+}
+
+/// Evaluate only danger or completion already disclosed to the owner.
+pub(crate) fn exploration_stop_reason(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+) -> Option<&'static str> {
+    let player = game.players.get(unit.owner)?;
+    if spots_hostile(rules, game, id, unit, |plot| player.visible.contains(&plot)) {
+        Some("a hostile unit is in sight")
+    } else if player.known_plots.len() == game.board.plots.len() {
+        Some("the map is charted")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     let wake: Vec<_> = game
         .units
         .iter()
-        .filter(|(id, unit)| {
-            unit.standing_order == StandingOrder::Alert
-                && crate::visibility::unit_sight(rules, game, *id).is_some_and(|sight| {
-                    game.units.iter().any(|(target, enemy)| {
-                        crate::query::at_war(game, unit.owner, enemy.owner) && sight.spots(target)
-                    })
-                })
+        .filter_map(|(id, unit)| match unit.standing_order {
+            StandingOrder::Alert if spots_hostile(rules, game, id, unit, |_| true) => {
+                Some((id, None))
+            }
+            StandingOrder::AutomateExploration => {
+                exploration_stop_reason(rules, game, id, unit).map(|reason| (id, Some(reason)))
+            }
+            _ => None,
         })
-        .map(|(id, _)| id)
         .collect();
-    for id in wake {
-        game.units.get_mut(id).unwrap().standing_order = StandingOrder::None;
+    for (id, reason) in wake {
+        game.units.get_mut(id).unwrap().resume_attention();
+        if let Some(reason) = reason {
+            events.push(format!(
+                "Unit {} ended Automate Exploration because {reason}",
+                id.0
+            ));
+        }
     }
 }

@@ -1441,3 +1441,426 @@ fn move_to_takes_a_known_tunnel_and_settles_the_ordinary_step_cost() {
     assert!(warrior.movement.is_empty());
     assert!(warrior.needs_orders());
 }
+
+fn exploration_corridor(corridor: Terrain, wall: Terrain) -> (Simulator, [PlotId; 7]) {
+    let (mut sim, line) = move_to_fixture();
+    for (i, plot) in sim.game.board.plots.iter_mut().enumerate() {
+        let id = PlotId(i as u32);
+        if line.contains(&id) {
+            plot.terrain = corridor;
+        } else if plot.city.is_none() {
+            plot.terrain = wall;
+        }
+    }
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.known_plots = sim
+        .game
+        .board
+        .plots
+        .iter()
+        .enumerate()
+        .map(|(i, tile)| (PlotId(i as u32), tile.clone()))
+        .filter(|(id, _)| *id != line[6])
+        .collect();
+    player.discovered = player.known_plots.keys().copied().collect();
+    (sim, line)
+}
+
+#[test]
+fn automate_exploration_persists_for_land_and_naval_units_until_the_map_is_charted() {
+    for (kind, terrain, wall, steps) in [
+        ("warrior", Terrain::Grassland, Terrain::Mountain, 2),
+        ("galley", Terrain::Coast, Terrain::Grassland, 3),
+    ] {
+        let (mut sim, line) = exploration_corridor(terrain, wall);
+        let unit = add(&mut sim, OWNER, kind, line[0]);
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert!(
+            !sim.game
+                .players
+                .get(OWNER)
+                .unwrap()
+                .known_plots
+                .contains_key(&line[6])
+        );
+
+        let command = Command::AutomateExploration { unit };
+        assert!(sim.decision().action_space.contains(&command));
+        let rng = sim.game.rng.clone();
+        let report = sim.execute(OWNER, command).unwrap();
+        assert_eq!(sim.game.rng, rng);
+        assert!(report.movement.is_none());
+        let explorer = sim.game.units.get(unit).unwrap();
+        assert_eq!(explorer.plot, line[steps]);
+        assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
+        assert!(!explorer.needs_orders());
+        assert!(
+            c6_sim::visibility::UnitView::from_unit(explorer, PlayerId(1))
+                .owned
+                .is_none()
+        );
+
+        let mut replay =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        activate(&mut sim);
+        activate(&mut replay);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+        assert_eq!(sim.game.units.get(unit).unwrap().plot, line[4]);
+        assert!(sim.game.units.get(unit).unwrap().needs_orders());
+        assert!(
+            sim.game
+                .players
+                .get(OWNER)
+                .unwrap()
+                .known_plots
+                .contains_key(&line[6])
+        );
+    }
+}
+
+#[test]
+fn automate_exploration_queues_and_can_be_replaced_or_woken() {
+    let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(OWNER, Command::SkipUnit { unit }).unwrap();
+    sim.execute(OWNER, Command::AutomateExploration { unit })
+        .unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+    assert_eq!(
+        sim.game.units.get(unit).unwrap().standing_order,
+        StandingOrder::AutomateExploration
+    );
+    sim.execute(OWNER, Command::WakeUnit { unit }).unwrap();
+    activate(&mut sim);
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ONE;
+    sim.execute(OWNER, Command::AutomateExploration { unit })
+        .unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[1]);
+    sim.execute(
+        OWNER,
+        Command::MoveTo {
+            unit,
+            destination: line[0],
+        },
+    )
+    .unwrap();
+    activate(&mut sim);
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+    assert!(sim.game.units.get(unit).unwrap().needs_orders());
+}
+
+#[test]
+fn automate_exploration_stops_after_dedicated_sight_reveals_a_concealed_naval_unit() {
+    let (mut sim, line) = exploration_corridor(Terrain::Coast, Terrain::Grassland);
+    let unit = add(&mut sim, OWNER, "galley", line[0]);
+    let enemy = add(&mut sim, PlayerId(1), "privateer", line[3]);
+    sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(!c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, OWNER, enemy
+    ));
+    let report = sim
+        .execute(OWNER, Command::AutomateExploration { unit })
+        .unwrap();
+    let explorer = sim.game.units.get(unit).unwrap();
+    assert_eq!(explorer.plot, line[2]);
+    assert!(explorer.movement.is_empty()); // Ordinary naval zone of control.
+    assert!(explorer.needs_orders());
+    assert_eq!(explorer.attacks_remaining, 1);
+    assert_eq!(sim.game.units.get(enemy).unwrap().hp, 100);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("a hostile unit is in sight"))
+    );
+}
+
+#[test]
+fn automate_exploration_ignores_shared_sight_for_the_local_danger_stop() {
+    let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let city = center(&sim);
+    let enemy_plot = sim
+        .game
+        .board
+        .neighbors(city)
+        .into_iter()
+        .find(|&plot| {
+            !line.contains(&plot)
+                && line[..=2]
+                    .iter()
+                    .all(|&p| sim.game.board.distance(p, plot).unwrap() > 2)
+                && sim.game.board.get(plot).unwrap().city.is_none()
+        })
+        .unwrap();
+    sim.game.board.get_mut(enemy_plot).unwrap().terrain = Terrain::Grassland;
+    let enemy = add(&mut sim, PlayerId(1), "warrior", enemy_plot);
+    sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, OWNER, enemy
+    ));
+    assert!(!c6_sim::visibility::unit_spots(
+        &sim.rules, &sim.game, unit, enemy
+    ));
+
+    sim.execute(OWNER, Command::AutomateExploration { unit })
+        .unwrap();
+    let explorer = sim.game.units.get(unit).unwrap();
+    assert_eq!(explorer.plot, line[2]);
+    assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
+}
+
+#[test]
+fn automate_exploration_commits_a_hidden_stop_before_civilian_capture() {
+    let (mut clear, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+    let unit = add(&mut clear, OWNER, "warrior", line[0]);
+    for (index, plot) in line[1..5].iter().copied().enumerate() {
+        let tile = clear.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Mountain;
+        if index == 0 || index == 3 {
+            tile.improvement = Some(c6_sim::model::Improvement {
+                kind: "mountain_tunnel".into(),
+                pillaged: false,
+            });
+        }
+        clear
+            .game
+            .players
+            .get_mut(OWNER)
+            .unwrap()
+            .known_plots
+            .insert(plot, tile.clone());
+    }
+    clear.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    c6_sim::visibility::refresh_visibility(&clear.rules, &mut clear.game);
+    let mut blocked = Simulator {
+        rules: clear.rules.clone(),
+        game: clear.game.clone(),
+    };
+    let civilian = add(&mut blocked, PlayerId(1), "builder", line[5]);
+    let clear_frame = clear.decision_frame().unwrap();
+    let blocked_frame = blocked.decision_frame().unwrap();
+    assert_eq!(
+        serde_json::to_value(clear_frame.observation()).unwrap(),
+        serde_json::to_value(blocked_frame.observation()).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(clear_frame.action_space()).unwrap(),
+        serde_json::to_value(blocked_frame.action_space()).unwrap()
+    );
+    let rng = blocked.game.rng.clone();
+    let command = Command::AutomateExploration { unit };
+    clear.execute(OWNER, command.clone()).unwrap();
+    let report = blocked.execute(OWNER, command).unwrap();
+    assert_eq!(clear.game.units.get(unit).unwrap().plot, line[5]);
+    let explorer = blocked.game.units.get(unit).unwrap();
+    assert_eq!(explorer.plot, line[0]);
+    assert!(explorer.movement.is_empty());
+    assert!(explorer.needs_orders());
+    assert_eq!(blocked.game.units.get(civilian).unwrap().owner, PlayerId(1));
+    assert_eq!(blocked.game.rng, rng);
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == &format!("Unit {} movement stopped at {}", unit.0, line[5].0))
+    );
+}
+
+#[test]
+fn automate_exploration_stops_with_no_reachable_frontier_and_rejects_unsupported_units() {
+    let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let spy = add(&mut sim, OWNER, "spy", line[0]);
+    let foreign = add(&mut sim, PlayerId(1), "warrior", line[6]);
+    let wall = sim.game.board.get_mut(line[3]).unwrap();
+    wall.terrain = Terrain::Mountain;
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .known_plots
+        .insert(line[3], wall.clone());
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let before = sim.snapshot_json().unwrap();
+    for id in [spy, foreign] {
+        let command = Command::AutomateExploration { unit: id };
+        assert!(!sim.decision().action_space.contains(&command));
+        assert!(sim.execute(OWNER, command).is_err());
+    }
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let report = sim
+        .execute(OWNER, Command::AutomateExploration { unit })
+        .unwrap();
+    let explorer = sim.game.units.get(unit).unwrap();
+    assert_eq!(explorer.plot, line[0]);
+    assert_eq!(explorer.movement, c6_sim::MovementPoints::from_whole(2));
+    assert!(explorer.needs_orders());
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("no reachable frontier"))
+    );
+}
+
+#[test]
+fn automate_exploration_resumes_only_after_a_blocking_civilian_decision() {
+    use c6_sim::{engine::Obligation, systems::SystemCommand, tactics};
+
+    let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(OWNER, Command::SkipUnit { unit }).unwrap();
+    sim.execute(OWNER, Command::AutomateExploration { unit })
+        .unwrap();
+
+    let city_plot = center(&sim);
+    let civilian = add(&mut sim, OWNER, "builder", city_plot);
+    sim.game
+        .systems
+        .tactics
+        .civilian_origins
+        .insert(civilian, PlayerId(1));
+    sim.game
+        .systems
+        .tactics
+        .liberation
+        .insert(civilian, PlayerId(1));
+    sim.game.active_player = PlayerId(1);
+    activate(&mut sim);
+    assert!(
+        sim.decision()
+            .mandatory
+            .contains(&Obligation::Civilian(civilian))
+    );
+    let explorer = sim.game.units.get(unit).unwrap();
+    assert_eq!(explorer.plot, line[0]);
+    assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
+
+    let decision = Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian {
+        unit: civilian,
+        liberate: false,
+    }));
+    sim.execute(OWNER, decision).unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[2]);
+}
+
+#[test]
+fn automate_exploration_leaves_visible_and_newly_spotted_tribal_villages_for_manual_entry() {
+    for (village_index, stopped_index) in [(1, 0), (3, 1)] {
+        let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+        let village = line[village_index];
+        sim.game.board.get_mut(village).unwrap().resource = None;
+        c6_sim::npc::place_village(&mut sim.game, village).unwrap();
+        let unit = add(&mut sim, OWNER, "warrior", line[0]);
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert_eq!(
+            c6_sim::npc::observe(&sim.game, OWNER)
+                .visible_villages
+                .contains(&village),
+            village_index == 1
+        );
+        let rng = sim.game.rng.clone();
+        let report = sim
+            .execute(OWNER, Command::AutomateExploration { unit })
+            .unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event.contains("a Tribal Village"))
+        );
+        assert_eq!(sim.game.rng, rng);
+        let explorer = sim.game.units.get(unit).unwrap();
+        assert_eq!(explorer.plot, line[stopped_index]);
+        assert_eq!(
+            explorer.movement,
+            c6_sim::MovementPoints::from_whole(2 - stopped_index as i32)
+        );
+        assert!(explorer.needs_orders());
+        assert!(
+            c6_sim::npc::observe(&sim.game, OWNER)
+                .visible_villages
+                .contains(&village)
+        );
+
+        if village_index == 1 {
+            let report = sim
+                .execute(OWNER, Command::MoveUnit { unit, to: village })
+                .unwrap();
+            assert!(
+                report
+                    .events
+                    .iter()
+                    .any(|event| event.contains("Tribal village reward"))
+            );
+            assert!(!sim.game.systems.npc.villages.contains(&village));
+        }
+    }
+}
+
+#[test]
+fn automate_exploration_discloses_a_blind_tribal_village_attempt_without_claiming_it() {
+    let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("warrior")
+        .unwrap()
+        .sight = 0;
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    let village = line[1];
+    let player = sim.game.players.get_mut(OWNER).unwrap();
+    player.known_plots.remove(&village);
+    player.discovered.remove(&village);
+    sim.game.board.get_mut(village).unwrap().resource = None;
+    c6_sim::npc::place_village(&mut sim.game, village).unwrap();
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert!(
+        !sim.game
+            .players
+            .get(OWNER)
+            .unwrap()
+            .known_plots
+            .contains_key(&village)
+    );
+
+    let rng = sim.game.rng.clone();
+    let report = sim
+        .execute(OWNER, Command::AutomateExploration { unit })
+        .unwrap();
+    let explorer = sim.game.units.get(unit).unwrap();
+    assert_eq!(explorer.plot, line[0]);
+    assert!(explorer.movement.is_empty());
+    assert!(explorer.needs_orders());
+    assert_eq!(sim.game.rng, rng);
+    assert!(
+        sim.game
+            .players
+            .get(OWNER)
+            .unwrap()
+            .known_plots
+            .contains_key(&village)
+    );
+    assert!(report.events.iter().any(|event| event.contains(&format!(
+        "discovered a Tribal Village at plot {}",
+        village.0
+    ))));
+    assert!(sim.game.systems.npc.villages.contains(&village));
+
+    activate(&mut sim);
+    sim.execute(OWNER, Command::MoveUnit { unit, to: village })
+        .unwrap();
+    assert!(!sim.game.systems.npc.villages.contains(&village));
+}
