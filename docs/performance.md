@@ -155,14 +155,47 @@ Dense full-decision timings overlapped between builds and include work from
 other action families. The probe measures a synthetic query workload with a
 fully visible board.
 
+## Production choice discovery
+
+```sh
+cargo build --release --example query_bench
+taskset -c 5 target/release/examples/query_bench 350 --construction
+```
+
+The probe times construction choices from a prebuilt observation on a fully
+visible 48×32 board with seed 42. One fixture uses a newly founded city. Two
+fixtures expand four owned cities to three rings and population 12. One uses
+starting research and the other installs every technology and civic. Each row
+includes a checksum of the serialized action families in their original order.
+
+Discovery filters civilization and unlock requirements for districts, and
+research requirements and known completion claims for wonders, before generating
+layouts. It only evaluates district purchases in the city's disclosed purchase
+currency. Placement and queue eligibility still use the existing assessment.
+
+A CPU-clock sample of the release baseline at `cde2692` placed 25% of samples
+in string comparison and 7% in civilization replacement lookup. Construction
+placement, feature clearing and allocation also appeared among the top samples.
+
+On 2026-11-21, the baseline and updated release builds each ran the probe three
+times on the same pinned AMD EPYC 7642 virtual CPU with rustc 1.98.1. Family
+counts and ordered checksums matched in all six runs.
+
+| Cities | Territory plots | Research | Families | Ordered checksum | Baseline ms, median (range) | Updated ms, median (range) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 7 | Starting | 5 | `38d539d4d597ebcf` | 1.947 (1.848–2.225) | 0.679 (0.652–0.714) |
+| 4 | 148 | Starting | 24 | `7a3ebec06f85fa35` | 28.061 (27.961–42.495) | 2.699 (2.652–2.718) |
+| 4 | 148 | All | 1,816 | `3c91dfcf897e1d15` | 45.787 (43.833–70.375) | 18.339 (18.081–18.375) |
+
+Median elapsed time fell by 60–90% across these fixtures. Other development
+builds were running on the host, which widened timing ranges. Observation
+construction and the rest of decision enumeration were outside the timed region.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,
-  purchase, research and policy candidates at every decision. District/wonder
-  placement scales with city territory × catalog size; each production item also
-  creates two purchase candidates. Reject obviously ineligible families before
-  allocating owned strings if larger rulesets make this dominant. Preserve the
-  existing ordering and final validation.
+  purchase, research and policy candidates at every decision. With more unlocks,
+  construction still evaluates district and wonder layouts across city territory.
 - Ordinary attack discovery uses a temporary plot index in dense observations.
   Other tactical families, including escorts and formations, still scan units
   per owned unit. Measure their contribution separately if dense decisions are

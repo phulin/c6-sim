@@ -3,8 +3,10 @@
 use c6_sim::{
     action_space::ActionFamily,
     content::stock_ruleset,
-    engine::Simulator,
+    engine::{Command, Simulator},
     model::{PlayerKind, Unit},
+    query::construction::observed_production_options,
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     tactics,
     visibility::{observe, observe_with_rules, refresh_visibility},
@@ -22,6 +24,120 @@ fn micros(iterations: u32, mut operation: impl FnMut()) -> f64 {
     started.elapsed().as_secs_f64() * 1e6 / f64::from(iterations)
 }
 
+fn construction_probe(
+    rules: Arc<Ruleset>,
+    iterations: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    println!("cities,territory_plots,unlocked,families,ordered_checksum,construction_us");
+    for (count, expanded, unlocked) in [(1, false, false), (4, true, false), (4, true, true)] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                seed: 42,
+                width: 48,
+                height: 32,
+                major_players: 4,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )?;
+        let mut sim = Simulator::new(rules.clone(), game)?;
+        let actor = sim.game.active_player;
+        let settlers: Vec<_> = sim
+            .game
+            .units
+            .iter()
+            .filter(|(_, unit)| rules.units[&unit.kind].can_found)
+            .map(|(id, unit)| (id, unit.owner))
+            .take(count)
+            .collect();
+        for (settler, owner) in settlers {
+            if owner != actor {
+                sim.game
+                    .players
+                    .get_mut(owner)
+                    .unwrap()
+                    .units
+                    .retain(|id| *id != settler);
+                sim.game.players.get_mut(actor).unwrap().units.push(settler);
+                sim.game.units.get_mut(settler).unwrap().owner = actor;
+            }
+            sim.execute(
+                actor,
+                Command::FoundCity {
+                    settler,
+                    name: "Probe".into(),
+                },
+            )?;
+        }
+        let game = &mut sim.game;
+        let player = game.players.get_mut(actor).unwrap();
+        if unlocked {
+            player
+                .technologies
+                .extend(rules.technologies.keys().cloned());
+            player.civics.extend(rules.civics.keys().cloned());
+        }
+        let cities = player.cities.clone();
+        assert_eq!(cities.len(), count);
+        if expanded {
+            // Synthetic three-ring ownership around real city centers. Plots
+            // already claimed by another city keep their original assignment.
+            for city in &cities {
+                let city = game.cities.get_mut(*city).unwrap();
+                city.population = 12;
+                let nearby: Vec<_> = game
+                    .board
+                    .ids()
+                    .filter(|plot| {
+                        game.board
+                            .distance(city.plot, *plot)
+                            .is_some_and(|distance| distance <= 3)
+                            && game
+                                .board
+                                .get(*plot)
+                                .is_some_and(|tile| tile.owner.is_none())
+                    })
+                    .collect();
+                for plot in nearby {
+                    city.territory.insert(plot);
+                    game.board.get_mut(plot).unwrap().owner = Some(actor);
+                }
+            }
+        }
+        let player = game.players.get_mut(actor).unwrap();
+        player.visible = game.board.ids().collect();
+        player.discovered = player.visible.clone();
+        player.known_plots = game
+            .board
+            .ids()
+            .map(|id| (id, game.board.get(id).unwrap().clone()))
+            .collect();
+        let territory = cities
+            .iter()
+            .map(|city| game.cities.get(*city).unwrap().territory.len())
+            .sum::<usize>();
+        let observation = observe_with_rules(&rules, game, actor)?;
+        let families = observed_production_options(&rules, &observation);
+        // FNV-1a over the full serialization, so ordering and availability are
+        // checked alongside the number of families between builds.
+        let checksum = serde_json::to_vec(&families)?
+            .into_iter()
+            .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        let time = micros(iterations, || {
+            black_box(observed_production_options(&rules, &observation));
+        });
+        println!(
+            "{count},{territory},{unlocked},{},{checksum:016x},{time:.3}",
+            families.len()
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let iterations = std::env::args()
         .nth(1)
@@ -31,6 +147,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max(1);
     let hostile = std::env::args().any(|arg| arg == "--hostile");
     let rules = Arc::new(stock_ruleset());
+    if std::env::args().any(|arg| arg == "--construction") {
+        return construction_probe(rules, iterations);
+    }
     println!(
         "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us{}",
         if hostile {

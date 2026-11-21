@@ -848,14 +848,18 @@ struct ConstructionContext<'a> {
     map: &'a PlacementMap<'a>,
 }
 
-/// The installed Mandate ability adds an earlier ordinary Canal technology route.
-/// Custom technologies and all other installed requirements retain authority.
-fn district_requirements_met(rules: &Ruleset, player: &Player, kind: &str) -> bool {
-    let Some(def) = rules.districts.get(kind) else {
-        return false;
-    };
-    let requirements = &def.requirements;
-    if requirements.technology.as_deref() == Some("steam_power")
+fn district_unlock(
+    rules: &Ruleset,
+    player: &Player,
+    kind: &str,
+    requirements: &Requirements,
+) -> Result<(), &'static str> {
+    if !civilization::content_available(rules, player, ContentKind::District, kind) {
+        return Err("district unavailable to this civilization");
+    }
+    // Mandate adds an earlier ordinary Canal technology route. Custom
+    // technologies and all other installed requirements retain authority.
+    let unlocked = if requirements.technology.as_deref() == Some("steam_power")
         && civilization::is_kind(rules, civilization::ContentKind::District, kind, "canal")
         && civilization::traits::has(rules, player, civilization::traits::Trait::MandateHeaven)
     {
@@ -870,7 +874,8 @@ fn district_requirements_met(rules: &Ruleset, player: &Player, kind: &str) -> bo
                 .is_none_or(|key| player.resources.get(key).is_some_and(|amount| *amount > 0))
     } else {
         super::requirements_met(player, requirements)
-    }
+    };
+    unlocked.then_some(()).ok_or("district prerequisites unmet")
 }
 
 fn district_placement(
@@ -900,12 +905,7 @@ fn district_placement_inner(
         map,
     } = *context;
     let def = rules.districts.get(kind).ok_or("unknown district")?;
-    if !civilization::content_available(rules, player, ContentKind::District, kind) {
-        return Err("district unavailable to this civilization".into());
-    }
-    if !district_requirements_met(rules, player, kind) {
-        return Err("district prerequisites unmet".into());
-    }
+    district_unlock(rules, player, kind, &def.requirements)?;
     if kind == "city_center"
         || !c.territory.contains(&plot)
         || map.geometry.distance(c.plot, plot).is_none_or(|d| d > 3)
@@ -1505,7 +1505,9 @@ fn eligibility(
                         if *plot == district.plot && kind == district.kind)
                 }))
     };
-    if item_key(item).is_some_and(|key| facts.blocked_production.contains(&key)) {
+    if !facts.blocked_production.is_empty()
+        && item_key(item).is_some_and(|key| facts.blocked_production.contains(&key))
+    {
         return Err("production blocked by world congress".into());
     }
     let requirements = match item {
@@ -1705,7 +1707,7 @@ fn eligibility(
                     context, kind, *plot, placed, currency,
                 )?);
             }
-            &rules.districts[kind].requirements
+            return Ok(assessment);
         }
         Production::Wonder { kind, plot, layout } => {
             if facts
@@ -1838,11 +1840,7 @@ fn eligibility(
             return Ok(assessment);
         }
     };
-    let prerequisites_met = match item {
-        Production::District { kind, .. } => district_requirements_met(rules, player, kind),
-        _ => super::requirements_met(player, requirements),
-    };
-    if !prerequisites_met {
+    if !super::requirements_met(player, requirements) {
         return Err("acquisition prerequisites unmet".into());
     }
     if let AcquisitionMethod::Purchase { faith } = method
@@ -2238,6 +2236,28 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let Some(map) = observed_map(o) else {
         return Vec::new();
     };
+    // These gates apply to new sites and to existing commitments. Apply them
+    // once per observation before expanding each catalog key across territory.
+    let districts: Vec<_> = rules
+        .districts
+        .iter()
+        .filter(|(kind, def)| district_unlock(rules, &o.player, kind, &def.requirements).is_ok())
+        .collect();
+    let wonders: Vec<_> = rules
+        .wonders
+        .iter()
+        .filter(|(kind, def)| {
+            !facts.completed_wonders.contains(*kind)
+                && super::requirements_met(&o.player, &def.requirements)
+        })
+        .map(|(kind, _)| {
+            (
+                kind,
+                crate::canals::is_panama(rules, kind),
+                crate::bridges::is_bridge(rules, kind),
+            )
+        })
+        .collect();
     let occupants: Vec<_> = o
         .units
         .iter()
@@ -2251,37 +2271,86 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         let Some(cf) = facts.cities.get(city) else {
             continue;
         };
-        let items: Vec<_> = rules
+        let context = ConstructionContext {
+            rules,
+            player: &o.player,
+            city_id: *city,
+            city: c,
+            city_facts: cf,
+            facts,
+            map: &map,
+        };
+        let mut items: Vec<_> = rules
             .units
             .keys()
             .flat_map(|k| crate::formation_production::orders(k))
             .map(Production::Unit)
             .chain(rules.buildings.keys().cloned().map(Production::Building))
             .chain(rules.projects.keys().cloned().map(Production::Project))
-            .chain(c.territory.iter().copied().flat_map(|plot| {
-                rules
-                    .districts
-                    .keys()
-                    .cloned()
-                    .map(move |kind| Production::District {
-                        kind,
-                        plot,
-                        layout: Default::default(),
-                    })
-            }))
-            .chain(c.territory.iter().copied().flat_map(|plot| {
-                rules
-                    .wonders
-                    .keys()
-                    .cloned()
-                    .map(move |kind| Production::Wonder {
-                        kind,
-                        plot,
-                        layout: Default::default(),
-                    })
-            }))
             .collect();
-        let mut items = items;
+        for &plot in &c.territory {
+            for &(kind, def) in &districts {
+                if !def.naval_passage {
+                    items.push(Production::District {
+                        kind: kind.clone(),
+                        plot,
+                        layout: DistrictLayout::SinglePlot,
+                    });
+                } else if let Some(d) = map
+                    .districts
+                    .values()
+                    .find(|d| d.plot == plot && d.city == *city && d.kind == kind)
+                {
+                    items.push(Production::District {
+                        kind: kind.clone(),
+                        plot,
+                        layout: d.layout.clone(),
+                    });
+                } else if let Some(pairs) =
+                    crate::canals::ordinary_port_pairs(map.geometry, plot, None, |id| {
+                        map.tile(id).cloned()
+                    })
+                {
+                    items.extend(pairs.into_iter().map(|ports| Production::District {
+                        kind: kind.clone(),
+                        plot,
+                        layout: DistrictLayout::NavalPassage { ports },
+                    }));
+                }
+            }
+        }
+        for &plot in &c.territory {
+            for &(kind, panama, bridge) in &wonders {
+                if panama {
+                    items.extend(canal_plans(&context, plot).0.into_iter().map(|plan| {
+                        Production::Wonder {
+                            kind: kind.clone(),
+                            plot,
+                            layout: WonderLayout::Canal(plan),
+                        }
+                    }));
+                } else if bridge && !facts.wonder_sites.contains_key(&plot) {
+                    let axes = crate::bridges::axes(map.geometry, plot, |id| map.tile(id).cloned())
+                        .unwrap_or_else(|| vec![0, 1, 2]);
+                    items.extend(axes.into_iter().map(|axis| Production::Wonder {
+                        kind: kind.clone(),
+                        plot,
+                        layout: WonderLayout::Bridge { axis },
+                    }));
+                } else {
+                    let layout = if bridge {
+                        facts.wonder_sites[&plot].layout.clone()
+                    } else {
+                        WonderLayout::SinglePlot
+                    };
+                    items.push(Production::Wonder {
+                        kind: kind.clone(),
+                        plot,
+                        layout,
+                    });
+                }
+            }
+        }
         for (id, d) in &map.districts {
             if d.city == *city && d.pillaged {
                 items.push(Production::Repair(crate::tactics::RepairTarget::District(
@@ -2301,15 +2370,6 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                 }
             }
         }
-        let context = ConstructionContext {
-            rules,
-            player: &o.player,
-            city_id: *city,
-            city: c,
-            city_facts: cf,
-            facts,
-            map: &map,
-        };
         let edit_queue = |edit| Command::EditProductionQueue { city: *city, edit };
         let queue = &c.production_bank.queue;
         let mut queue_edits = Vec::new();
@@ -2339,73 +2399,6 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             queue_edits.push(edit_queue(QueueEdit::Retry));
         }
         let starting = c.production.is_none() && queue.is_empty();
-        let items: Vec<_> = items
-            .into_iter()
-            .flat_map(|item| match item {
-                Production::District { kind, plot, .. } if rules.districts[&kind].naval_passage => {
-                    let layouts = map
-                        .districts
-                        .values()
-                        .find(|d| d.plot == plot && d.city == *city && d.kind == kind)
-                        .map(|d| vec![d.layout.clone()])
-                        .or_else(|| {
-                            crate::canals::ordinary_port_pairs(map.geometry, plot, None, |id| {
-                                map.tile(id).cloned()
-                            })
-                            .map(|pairs| {
-                                pairs
-                                    .into_iter()
-                                    .map(|ports| DistrictLayout::NavalPassage { ports })
-                                    .collect()
-                            })
-                        })
-                        .unwrap_or_default();
-                    layouts
-                        .into_iter()
-                        .map(|layout| Production::District {
-                            kind: kind.clone(),
-                            plot,
-                            layout,
-                        })
-                        .collect::<Vec<_>>()
-                }
-                Production::Wonder { kind, plot, .. } if crate::canals::is_panama(rules, &kind) => {
-                    canal_plans(&context, plot)
-                        .0
-                        .into_iter()
-                        .map(|plan| Production::Wonder {
-                            kind: kind.clone(),
-                            plot,
-                            layout: WonderLayout::Canal(plan),
-                        })
-                        .collect()
-                }
-                Production::Wonder { kind, plot, .. }
-                    if crate::bridges::is_bridge(rules, &kind) =>
-                {
-                    if let Some(site) = context.facts.wonder_sites.get(&plot) {
-                        vec![Production::Wonder {
-                            kind,
-                            plot,
-                            layout: site.layout.clone(),
-                        }]
-                    } else {
-                        crate::bridges::axes(context.map.geometry, plot, |id| {
-                            context.map.tile(id).cloned()
-                        })
-                        .unwrap_or_else(|| vec![0, 1, 2])
-                        .into_iter()
-                        .map(|axis| Production::Wonder {
-                            kind: kind.clone(),
-                            plot,
-                            layout: WonderLayout::Bridge { axis },
-                        })
-                        .collect()
-                    }
-                }
-                item => vec![item],
-            })
-            .collect();
         for item in items {
             let spatial = spatial_site(&item).is_some();
             let can_append = check_append(rules, c, &item).is_ok();
@@ -2425,11 +2418,23 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                     queue_edits.push(append_order());
                 }
             }
-            for method in [
-                AcquisitionMethod::Selection,
-                AcquisitionMethod::Purchase { faith: false },
-                AcquisitionMethod::Purchase { faith: true },
-            ] {
+            let purchase_key = item_key(&item);
+            let purchases = match &item {
+                Production::District { .. } => {
+                    [cf.district_purchase.map(|terms| terms.currency), None]
+                }
+                _ if purchase_key.is_some() => [Some(Currency::Gold), Some(Currency::Faith)],
+                _ => [None, None],
+            };
+            let methods = std::iter::once(AcquisitionMethod::Selection).chain(
+                purchases
+                    .into_iter()
+                    .flatten()
+                    .map(|currency| AcquisitionMethod::Purchase {
+                        faith: currency == Currency::Faith,
+                    }),
+            );
+            for method in methods {
                 if matches!(method, AcquisitionMethod::Selection)
                     && (c.production.as_ref() == Some(&item)
                         || check_direct_selection(rules, c, &item).is_err())
@@ -2452,8 +2457,9 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                         let price = if let Some(plan) = assessment.district_purchase {
                             Some(plan.currency_cost)
                         } else {
-                            item_key(&item)
-                                .and_then(|key| cf.prices.get(&key))
+                            purchase_key
+                                .as_ref()
+                                .and_then(|key| cf.prices.get(key))
                                 .and_then(|prices| if faith { prices.faith } else { prices.gold })
                         };
                         if let Some(price) = price

@@ -907,6 +907,9 @@ fn observed_construction_has_spatial_production_and_unit_purchases_with_known_ma
                 .is_ok(),
                 "{command:?}"
             ),
+            Command::EditProductionQueue { .. } => {
+                assert!(sim.validate(actor, command).is_ok(), "{command:?}");
+            }
             _ => panic!("unexpected construction command"),
         }
     }
@@ -1015,10 +1018,77 @@ fn construction_is_hidden_state_equivalent_and_stale_placement_is_unconfirmed() 
 }
 
 #[test]
+fn construction_discovery_applies_known_catalog_gates_to_unconfirmed_sites() {
+    use c6_sim::{Command, action_space::Availability};
+
+    let (rules, game, actor, city) = construction_fixture();
+    let mut observation = c6_sim::visibility::observe_with_rules(&rules, &game, actor).unwrap();
+    let target = game.board.neighbors(game.cities.get(city).unwrap().plot)[0];
+    observation.visible.remove(&target);
+    observation
+        .construction
+        .as_mut()
+        .unwrap()
+        .completed_wonders_known = false;
+    let campus = Command::SetProduction {
+        city,
+        production: Production::District {
+            kind: "campus".into(),
+            plot: target,
+            layout: Default::default(),
+        },
+    };
+    let oracle = Command::SetProduction {
+        city,
+        production: Production::Wonder {
+            kind: "oracle".into(),
+            plot: target,
+            layout: Default::default(),
+        },
+    };
+    let availability = |o: &c6_sim::visibility::Observation, command: &Command| {
+        query::construction::observed_production_options(&rules, o)
+            .into_iter()
+            .find(|family| family.choices.contains(command))
+            .map(|family| family.availability)
+    };
+    assert!(matches!(
+        availability(&observation, &campus),
+        Some(Availability::Unconfirmed { .. })
+    ));
+    assert_eq!(
+        availability(&observation, &oracle),
+        Some(Availability::Unconfirmed {
+            reason: "world wonder completion claims unavailable".into(),
+        })
+    );
+
+    let campus_tech = rules.districts["campus"]
+        .requirements
+        .technology
+        .as_ref()
+        .unwrap();
+    let oracle_civic = rules.wonders["oracle"].requirements.civic.as_ref().unwrap();
+    assert!(observation.player.technologies.remove(campus_tech));
+    assert!(observation.player.civics.remove(oracle_civic));
+    assert_eq!(availability(&observation, &campus), None);
+    assert_eq!(availability(&observation, &oracle), None);
+
+    observation.player.civics.insert(oracle_civic.clone());
+    observation
+        .construction
+        .as_mut()
+        .unwrap()
+        .completed_wonders
+        .insert("oracle".into());
+    assert_eq!(availability(&observation, &oracle), None);
+}
+
+#[test]
 fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     use c6_sim::{
         Command, Simulator,
-        action_space::{ActionSpace, Availability},
+        action_space::{ActionFamily, ActionSpace, Availability},
         engine::Error,
         rng::Rng,
     };
@@ -1076,6 +1146,7 @@ fn construction_requires_confirmed_adjacency_for_discovery_and_execution() {
     assert_eq!(only_unconfirmed.sample(&mut Rng::new(1)), None);
     let mut confirmed_family = only_unconfirmed.families[0].clone();
     confirmed_family.availability = Availability::Known;
+    confirmed_family.choices = ActionFamily::Base(vec![command.clone()]);
     only_unconfirmed.families.push(confirmed_family);
     assert_eq!(
         only_unconfirmed.availability(&command),
