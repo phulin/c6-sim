@@ -345,6 +345,43 @@ pub fn transfer_unit(
     )
 }
 
+fn completed_building_site<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    city: &City,
+    key: &str,
+) -> Option<(DistrictId, &'a District)> {
+    use crate::civilization::{ContentKind, is_kind};
+
+    let required = &rules.buildings.get(key)?.district;
+    let hydroelectric = key == "hydroelectric_dam";
+    let mut districts = city
+        .districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id).map(|district| (id, district)))
+        .filter(|(_, district)| {
+            crate::production::district_completed(district)
+                && (!hydroelectric || !district.pillaged)
+                && is_kind(rules, ContentKind::District, &district.kind, required)
+        });
+    if hydroelectric {
+        districts.min_by_key(|&(id, _)| id)
+    } else {
+        districts.next()
+    }
+}
+
+fn installed_and_pending_buildings<'a>(
+    district: &'a District,
+    pending: &'a [(PlotId, &'a str)],
+) -> impl Iterator<Item = &'a str> {
+    district.buildings.installed().map(String::as_str).chain(
+        pending
+            .iter()
+            .filter_map(|(plot, key)| (*plot == district.plot).then_some(*key)),
+    )
+}
+
 /// Prepare a free building, accounting for earlier grants in the same ability.
 pub(crate) fn prepare_building_grant(
     rules: &Ruleset,
@@ -353,26 +390,31 @@ pub(crate) fn prepare_building_grant(
     key: &str,
     pending: &[(PlotId, &str)],
 ) -> Result<Option<PlotId>, String> {
-    use crate::civilization::{ContentKind, infrastructure, is_kind};
+    use crate::civilization::{ContentKind, infrastructure};
 
     let c = game.cities.get(city).ok_or("unknown city")?;
     let definition = rules.buildings.get(key).ok_or("unknown building")?;
-    let district = c
-        .districts
-        .iter()
-        .filter_map(|id| game.districts.get(*id))
-        .find(|d| {
-            crate::production::district_completed(d)
-                && is_kind(rules, ContentKind::District, &d.kind, &definition.district)
-        })
-        .ok_or("grant requires matching district")?;
-    let installed = district.buildings.installed().map(String::as_str).chain(
-        pending
+    if key == "hydroelectric_dam"
+        && c.districts
             .iter()
-            .filter_map(|(plot, key)| (*plot == district.plot).then_some(*key)),
-    );
-    infrastructure::check_building_grant(rules, key, definition, installed)
-        .map(|install| install.then_some(district.plot))
+            .filter_map(|&id| game.districts.get(id))
+            .any(|district| {
+                installed_and_pending_buildings(district, pending).any(|actual| {
+                    infrastructure::same_family(rules, ContentKind::Building, actual, key)
+                })
+            })
+    {
+        return Ok(None);
+    }
+    let (_, district) =
+        completed_building_site(rules, game, c, key).ok_or("grant requires matching district")?;
+    infrastructure::check_building_grant(
+        rules,
+        key,
+        definition,
+        installed_and_pending_buildings(district, pending),
+    )
+    .map(|install| install.then_some(district.plot))
 }
 
 /// Apply a free building through the authoritative construction callback.

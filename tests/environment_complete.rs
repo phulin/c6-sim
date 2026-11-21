@@ -1531,6 +1531,36 @@ fn dam_placement_needs_two_sides_of_one_river_and_protection_follows_completion_
     assert!(query::can_produce(&rules, &game, city, &hydro).is_err());
 }
 
+#[test]
+fn hydroelectric_grant_requires_an_operational_dam_and_is_unique_in_its_city() {
+    use c6_sim::engine::grant_building;
+
+    let (rules, mut game, _, city, _) = fixture();
+    let key = "hydroelectric_dam";
+    let damaged = add_power_test_district(&mut game, city, PlotId(1), "dam", None);
+    game.districts.get_mut(damaged).unwrap().pillaged = true;
+    let before = serde_json::to_vec(&game).unwrap();
+    assert!(grant_building(&rules, &mut game, city, key).is_err());
+    assert_eq!(serde_json::to_vec(&game).unwrap(), before);
+
+    let preferred = add_power_test_district(&mut game, city, PlotId(2), "dam", None);
+    let other = add_power_test_district(&mut game, city, PlotId(3), "dam", None);
+    game.cities.get_mut(city).unwrap().districts.reverse();
+    assert!(grant_building(&rules, &mut game, city, key).unwrap());
+    for id in [damaged, preferred, other] {
+        assert_eq!(
+            game.districts.get(id).unwrap().buildings.is_installed(key),
+            id == preferred,
+        );
+    }
+
+    game.districts.get_mut(damaged).unwrap().pillaged = false;
+    game.districts.get_mut(preferred).unwrap().pillaged = true;
+    let before = serde_json::to_vec(&game).unwrap();
+    assert!(!grant_building(&rules, &mut game, city, key).unwrap());
+    assert_eq!(serde_json::to_vec(&game).unwrap(), before);
+}
+
 fn dam_race() -> (c6_sim::Simulator, CityId, CityId, PlotId, PlotId) {
     use std::sync::Arc;
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::research::{self, ResearchKind};
 use crate::{
-    civilization::{self, ContentKind},
+    civilization,
     hex::Hex,
     model::Player,
     query,
@@ -1691,33 +1691,8 @@ pub(super) fn complete_production(
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::Building(k) => {
-            let d = &rules.buildings[&k];
-            let hydroelectric = k == "hydroelectric_dam";
-            let mut districts = game
-                .cities
-                .get(city)
-                .unwrap()
-                .districts
-                .iter()
-                .copied()
-                .filter(|id| {
-                    game.districts.get(*id).is_some_and(|d2| {
-                        crate::production::district_completed(d2)
-                            && (!hydroelectric || !d2.pillaged)
-                            && civilization::is_kind(
-                                rules,
-                                ContentKind::District,
-                                &d2.kind,
-                                &d.district,
-                            )
-                    })
-                });
-            let district = if hydroelectric {
-                districts.min()
-            } else {
-                districts.next()
-            }
-            .unwrap();
+            let (district, _) = completed_building_site(rules, game, c, &k)
+                .expect("building completion requires an eligible district");
             game.districts
                 .get_mut(district)
                 .unwrap()
