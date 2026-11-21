@@ -670,6 +670,9 @@ pub struct EnvironmentObservation {
     pub known_hazards: BTreeMap<PlotId, HazardMetadata>,
     pub era: Option<PlayerEra>,
     pub available_dedications: Vec<Dedication>,
+    /// Rounds until the announced World Era transition, if scheduled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_era_rounds_remaining: Option<u32>,
 }
 pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> EnvironmentObservation {
     let p = game.players.get(actor);
@@ -702,6 +705,11 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Environment
             .collect(),
         era: game.systems.environment.eras.get(&actor).cloned(),
         available_dedications: available_dedications(game.world.era),
+        world_era_rounds_remaining: game
+            .systems
+            .environment
+            .world_era_transition_turn
+            .map(|turn| turn.saturating_sub(game.turn)),
     }
 }
 

@@ -2,6 +2,7 @@
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 mod disasters;
 pub use disasters::*;
 mod ages;
@@ -143,6 +144,9 @@ pub struct State {
     pub events: Vec<Event>,
     pub climate_phase: u8,
     pub world_era_started: u32,
+    /// The round at which the current World Era's announced countdown ends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub world_era_transition_turn: Option<u32>,
 }
 
 /// Map seed-derived metadata consumes none of the three random streams.
@@ -971,27 +975,46 @@ fn living_majors(game: &Game) -> impl Iterator<Item = (PlayerId, &Player)> {
         .filter(|(_, player)| player.alive && player.kind == PlayerKind::Major)
 }
 
-fn next_world_era(game: &Game) -> Option<Era> {
-    let current = ERAS.iter().position(|&era| era == game.world.era)?;
-    let &next = ERAS.get(current + 1)?;
-    let elapsed = game
-        .turn
-        .saturating_sub(game.systems.environment.world_era_started);
+fn world_era_timing(game: &Game) -> (RangeInclusive<u32>, u32) {
+    let started = game.systems.environment.world_era_started;
     let speed = speed_percent(game);
-    if elapsed < 40 * speed / 100 {
-        return None;
-    }
-    if elapsed >= 60 * speed / 100 {
-        return Some(next);
-    }
+    let scaled = |standard: u32| standard.saturating_mul(speed) / 100;
+    (
+        started.saturating_add(scaled(40))..=started.saturating_add(scaled(60)),
+        scaled(10),
+    )
+}
 
+fn world_era_ready(game: &Game, next: Era) -> bool {
     let mut total = 0usize;
     let mut advanced = 0;
     for (_, player) in living_majors(game) {
         total += 1;
         advanced += usize::from(player.era >= next);
     }
-    (total != 0 && advanced >= total.div_ceil(2)).then_some(next)
+    total != 0 && advanced >= total.div_ceil(2)
+}
+
+fn update_world_era_countdown(game: &mut Game) -> Option<Era> {
+    let current = ERAS.iter().position(|&era| era == game.world.era)?;
+    let &next = ERAS.get(current + 1)?;
+    let transition_turn = match game.systems.environment.world_era_transition_turn {
+        Some(turn) => turn,
+        None => {
+            let (window, warning) = world_era_timing(game);
+            let proposed = game.turn.saturating_add(warning);
+            let turn = if proposed >= *window.end() {
+                *window.end()
+            } else if proposed >= *window.start() && world_era_ready(game, next) {
+                proposed
+            } else {
+                return None;
+            };
+            game.systems.environment.world_era_transition_turn = Some(turn);
+            turn
+        }
+    };
+    (game.turn >= transition_turn).then_some(next)
 }
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
@@ -1004,11 +1027,12 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         game.systems.environment.climate_phase = phase;
         game.world.climate = i32::from(phase);
     }
-    if let Some(era) = next_world_era(game) {
+    if let Some(era) = update_world_era_countdown(game) {
         let majors: Vec<_> = living_majors(game).map(|(id, _)| id).collect();
         game.world.era = era;
         crate::diplomacy::on_quest_world_era_changed(game);
         game.systems.environment.world_era_started = game.turn;
+        game.systems.environment.world_era_transition_turn = None;
         for id in majors {
             let score = game.players.get(id).unwrap().era_score;
             let cities = game.players.get(id).unwrap().cities.len() as i32;
@@ -1107,6 +1131,15 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     if game.systems.environment.climate_phase > 7 {
         return Err("invalid climate phase".into());
+    }
+    if let Some(turn) = state.world_era_transition_turn {
+        let (window, warning) = world_era_timing(game);
+        if game.world.era == Era::Future
+            || !window.contains(&turn)
+            || !(1..=warning).contains(&turn.saturating_sub(game.turn))
+        {
+            return Err("invalid World Era countdown".into());
+        }
     }
     Ok(())
 }

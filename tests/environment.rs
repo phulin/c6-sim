@@ -1,12 +1,14 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
+    Simulator,
     environment::*,
     ids::*,
     model::*,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, StartEra, new_game},
 };
+use std::sync::Arc;
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     let rules = Ruleset::stock();
     let mut game = new_game(&rules, GameConfig::default()).unwrap();
@@ -153,7 +155,7 @@ fn era_transitions_require_external_dedication_and_awards_once() {
 }
 
 #[test]
-fn world_era_advances_when_half_the_majors_reach_the_next_individual_era() {
+fn world_era_announces_a_countdown_when_half_the_majors_reach_the_next_individual_era() {
     let (rules, mut g, first, _) = fixture();
     let second = PlayerId(1);
     c6_sim::engine::grant_research(&rules, &mut g, first, "iron_working", false).unwrap();
@@ -166,14 +168,44 @@ fn world_era_advances_when_half_the_majors_reach_the_next_individual_era() {
     c6_sim::engine::grant_research(&rules, &mut g, second, "political_philosophy", true).unwrap();
     assert_eq!(g.players.get(second).unwrap().era, Era::Classical);
     assert_eq!(g.world.era, Era::Ancient);
+    assert_eq!(
+        observation(&rules, &g, first).world_era_rounds_remaining,
+        None
+    );
+    g.turn += 1;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Ancient);
+    let before = serde_json::to_vec(&g).unwrap();
+    for viewer in [first, PlayerId(2)] {
+        let view = c6_sim::visibility::observe_with_rules(&rules, &g, viewer).unwrap();
+        assert_eq!(
+            view.domains.environment.unwrap().world_era_rounds_remaining,
+            Some(10)
+        );
+    }
+    assert_eq!(serde_json::to_vec(&g).unwrap(), before);
+
+    g.turn = 50;
+    on_round(&rules, &mut g);
+    assert_eq!(g.world.era, Era::Ancient);
+    assert_eq!(
+        observation(&rules, &g, first).world_era_rounds_remaining,
+        Some(1)
+    );
+    assert!(!g.systems.environment.eras[&first].pending_dedication);
     g.turn += 1;
     on_round(&rules, &mut g);
     assert_eq!(g.world.era, Era::Classical);
     assert_eq!(g.players.get(PlayerId(2)).unwrap().era, Era::Ancient);
+    assert!(g.systems.environment.eras[&first].pending_dedication);
+    assert_eq!(
+        observation(&rules, &g, first).world_era_rounds_remaining,
+        None
+    );
 }
 
 #[test]
-fn world_era_progress_counts_only_living_major_civilizations() {
+fn world_era_countdown_uses_the_living_major_roster_until_it_is_announced() {
     let (rules, mut g, first, _) = fixture();
     for (_, player) in g.players.iter_mut() {
         if player.kind == PlayerKind::CityState {
@@ -187,23 +219,34 @@ fn world_era_progress_counts_only_living_major_civilizations() {
 
     g.turn = 40;
     on_round(&rules, &mut g);
-    assert_eq!(g.world.era, Era::Ancient);
+    assert_eq!(g.systems.environment.world_era_transition_turn, None);
 
     g.players.get_mut(PlayerId(2)).unwrap().alive = false;
     g.turn += 1;
+    on_round(&rules, &mut g);
+    assert_eq!(g.systems.environment.world_era_transition_turn, Some(51));
+    g.players.get_mut(PlayerId(2)).unwrap().alive = true;
+    g.turn += 1;
+    on_round(&rules, &mut g);
+    assert_eq!(
+        observation(&rules, &g, first).world_era_rounds_remaining,
+        Some(9)
+    );
+
+    g.turn = 51;
     on_round(&rules, &mut g);
     assert_eq!(g.world.era, Era::Classical);
 }
 
 #[test]
-fn world_era_minimum_scales_with_game_speed_and_allows_one_transition() {
+fn world_era_earliest_countdown_scales_with_game_speed_and_advances_one_era() {
     let rules = Ruleset::stock();
-    for (game_speed, minimum) in [
-        (GameSpeed::Online, 20),
-        (GameSpeed::Quick, 26),
-        (GameSpeed::Standard, 40),
-        (GameSpeed::Epic, 60),
-        (GameSpeed::Marathon, 120),
+    for (game_speed, minimum, warning) in [
+        (GameSpeed::Online, 20, 5),
+        (GameSpeed::Quick, 26, 6),
+        (GameSpeed::Standard, 40, 10),
+        (GameSpeed::Epic, 60, 15),
+        (GameSpeed::Marathon, 120, 30),
     ] {
         let mut g = new_game(
             &rules,
@@ -216,6 +259,15 @@ fn world_era_minimum_scales_with_game_speed_and_allows_one_transition() {
         for id in [PlayerId(0), PlayerId(1)] {
             g.players.get_mut(id).unwrap().era = Era::Modern;
         }
+        g.turn = minimum - warning - 1;
+        on_round(&rules, &mut g);
+        assert_eq!(g.systems.environment.world_era_transition_turn, None);
+        g.turn += 1;
+        on_round(&rules, &mut g);
+        assert_eq!(
+            observation(&rules, &g, PlayerId(0)).world_era_rounds_remaining,
+            Some(warning)
+        );
         g.turn = minimum - 1;
         on_round(&rules, &mut g);
         assert_eq!(g.world.era, Era::Ancient, "{game_speed:?}");
@@ -226,13 +278,52 @@ fn world_era_minimum_scales_with_game_speed_and_allows_one_transition() {
         g.turn += 1;
         on_round(&rules, &mut g);
         assert_eq!(g.world.era, Era::Classical, "{game_speed:?}");
+        assert_eq!(g.systems.environment.world_era_transition_turn, None);
+    }
+}
+
+#[test]
+fn world_era_countdown_observes_the_latest_boundary_with_or_without_readiness() {
+    let (rules, mut g, first, _) = fixture();
+    g.turn = 49;
+    let mut ready = g.clone();
+    for id in [first, PlayerId(1)] {
+        ready.players.get_mut(id).unwrap().era = Era::Classical;
+    }
+    on_round(&rules, &mut ready);
+    assert_eq!(
+        ready.systems.environment.world_era_transition_turn,
+        Some(59)
+    );
+
+    on_round(&rules, &mut g);
+    assert_eq!(g.systems.environment.world_era_transition_turn, None);
+    g.turn += 1;
+    on_round(&rules, &mut g);
+    assert_eq!(
+        observation(&rules, &g, first).world_era_rounds_remaining,
+        Some(10)
+    );
+    for id in [first, PlayerId(1)] {
+        g.players.get_mut(id).unwrap().era = Era::Classical;
+    }
+    g.turn += 1;
+    on_round(&rules, &mut g);
+    assert_eq!(g.systems.environment.world_era_transition_turn, Some(60));
+    for (game, boundary) in [(&mut ready, 59), (&mut g, 60)] {
+        game.turn = boundary - 1;
+        on_round(&rules, game);
+        assert_eq!(game.world.era, Era::Ancient);
+        game.turn += 1;
+        on_round(&rules, game);
+        assert_eq!(game.world.era, Era::Classical);
     }
 }
 
 #[test]
 fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future() {
-    let rules = Ruleset::stock();
-    let mut g = new_game(
+    let rules = Arc::new(Ruleset::stock());
+    let g = new_game(
         &rules,
         GameConfig {
             game_speed: GameSpeed::Marathon,
@@ -241,15 +332,30 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
         },
     )
     .unwrap();
+    let mut original = Simulator::new(Arc::clone(&rules), g).unwrap();
+    let g = &mut original.game;
     let opening_turn = g.turn;
-    on_round(&rules, &mut g);
+    g.turn = opening_turn + 149;
+    on_round(&rules, g);
     assert_eq!(g.world.era, Era::Information);
-    g.turn = opening_turn + 179;
-    on_round(&rules, &mut g);
-    assert_eq!(g.world.era, Era::Information);
+    assert_eq!(g.systems.environment.world_era_transition_turn, None);
+    g.turn += 1;
+    on_round(&rules, g);
+    assert_eq!(
+        observation(&rules, g, PlayerId(0)).world_era_rounds_remaining,
+        Some(30)
+    );
 
-    let mut restored: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
-    for game in [&mut g, &mut restored] {
+    let snapshot = original.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
+    for game in [&mut original.game, &mut restored.game] {
+        assert_eq!(
+            game.systems.environment.world_era_transition_turn,
+            Some(opening_turn + 180)
+        );
+        game.turn = opening_turn + 179;
+        on_round(&rules, game);
+        assert_eq!(game.world.era, Era::Information);
         game.turn += 1;
         on_round(&rules, game);
         assert_eq!(game.world.era, Era::Future);
@@ -258,6 +364,10 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
             opening_turn + 180
         );
         assert_eq!(game.players.get(PlayerId(0)).unwrap().era, Era::Information);
+        assert_eq!(
+            observation(&rules, game, PlayerId(0)).world_era_rounds_remaining,
+            None
+        );
         game.turn += 180;
         on_round(&rules, game);
         assert_eq!(game.world.era, Era::Future);
@@ -265,11 +375,66 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
             game.systems.environment.world_era_started,
             opening_turn + 180
         );
+        assert_eq!(game.systems.environment.world_era_transition_turn, None);
     }
     assert_eq!(
-        serde_json::to_string(&g).unwrap(),
-        serde_json::to_string(&restored).unwrap()
+        original.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
     );
+}
+
+#[test]
+fn world_era_countdown_snapshot_accepts_omissions_and_rejects_invalid_schedules() {
+    let rules = Arc::new(Ruleset::stock());
+    let g = new_game(&rules, GameConfig::default()).unwrap();
+    let mut sim = Simulator::new(Arc::clone(&rules), g).unwrap();
+    sim.game.turn = 50;
+    on_round(&rules, &mut sim.game);
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    let env = &mut snapshot["game"]["systems"]["environment"];
+    env.as_object_mut()
+        .unwrap()
+        .remove("world_era_transition_turn");
+    let mut restored =
+        Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot.to_string()).unwrap();
+    assert_eq!(
+        restored.game.systems.environment.world_era_transition_turn,
+        None
+    );
+
+    let old_observation =
+        serde_json::to_value(observation(&rules, &restored.game, PlayerId(0))).unwrap();
+    assert!(old_observation.get("world_era_rounds_remaining").is_none());
+    let old_observation: EnvironmentObservation = serde_json::from_value(old_observation).unwrap();
+    assert_eq!(old_observation.world_era_rounds_remaining, None);
+
+    restored.game.turn += 1;
+    on_round(&rules, &mut restored.game);
+    assert_eq!(
+        restored.game.systems.environment.world_era_transition_turn,
+        Some(60)
+    );
+    assert_eq!(
+        observation(&rules, &restored.game, PlayerId(0)).world_era_rounds_remaining,
+        Some(9)
+    );
+
+    for (current, era, transition) in [
+        (30, "Ancient", 39),
+        (30, "Ancient", 41),
+        (50, "Ancient", 50),
+        (52, "Ancient", 61),
+        (50, "Future", 60),
+    ] {
+        snapshot["game"]["turn"] = current.into();
+        snapshot["game"]["world"]["era"] = era.into();
+        snapshot["game"]["systems"]["environment"]["world_era_transition_turn"] = transition.into();
+        let error = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot.to_string())
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("invalid World Era countdown"));
+    }
 }
 #[test]
 fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
