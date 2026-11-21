@@ -146,21 +146,30 @@ pub fn base_info(
 /// Capacity belongs to the base, not to each civilization. Territorial bases
 /// retain owner-only access; alliances and open borders do not grant basing.
 pub fn base_access(rules: &Ruleset, game: &Game, actor: PlayerId, base: Base) -> bool {
-    base_info(rules, game, base).is_some_and(|(owner, plot, _)| {
-        if let Some(owner) = owner {
-            return owner == actor;
-        }
-        !game.units.iter().any(|(id, unit)| {
-            unit.hp > 0
-                && crate::systems::is_at_war(game, actor, unit.owner)
-                && ((unit.plot == plot && blocking_surface_unit(rules, &unit.kind))
-                    || game
-                        .systems
-                        .air
-                        .aircraft
-                        .get(&id)
-                        .is_some_and(|a| a.base == base))
-        })
+    base_info(rules, game, base)
+        .is_some_and(|(owner, plot, _)| has_base_access(rules, game, actor, base, owner, plot))
+}
+fn has_base_access(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    base: Base,
+    owner: Option<PlayerId>,
+    plot: PlotId,
+) -> bool {
+    if let Some(owner) = owner {
+        return owner == actor;
+    }
+    !game.units.iter().any(|(id, unit)| {
+        unit.hp > 0
+            && crate::systems::is_at_war(game, actor, unit.owner)
+            && ((unit.plot == plot && blocking_surface_unit(rules, &unit.kind))
+                || game
+                    .systems
+                    .air
+                    .aircraft
+                    .get(&id)
+                    .is_some_and(|a| a.base == base))
     })
 }
 pub(crate) fn blocking_surface_unit(rules: &Ruleset, kind: &str) -> bool {
@@ -198,6 +207,50 @@ pub fn can_deploy(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -
         base_info(rules, game, b).is_some_and(|(_, p, n)| p == plot && occupancy(game, b) < n)
     })
 }
+
+/// Project remaining slots only at the requested plots. Capacity is per base,
+/// including when several bases share a plot.
+pub(crate) fn available_deployment_plots(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plots: &BTreeSet<PlotId>,
+) -> BTreeSet<PlotId> {
+    if plots.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut occupied = BTreeMap::<Base, usize>::new();
+    for aircraft in game.systems.air.aircraft.values() {
+        *occupied.entry(aircraft.base).or_default() += 1;
+    }
+    let bases = game
+        .cities
+        .iter()
+        .filter(|(_, city)| city.owner == actor && plots.contains(&city.plot))
+        .map(|(id, _)| Base::City(id))
+        .chain(
+            game.districts
+                .iter()
+                .filter(|(_, district)| plots.contains(&district.plot))
+                .map(|(id, _)| Base::Aerodrome(id)),
+        )
+        .chain(plots.iter().copied().map(Base::Airstrip))
+        .chain(
+            game.units
+                .iter()
+                .filter(|(_, unit)| unit.owner == actor && plots.contains(&unit.plot))
+                .map(|(id, _)| Base::Carrier(id)),
+        );
+    bases
+        .filter_map(|base| {
+            let (owner, plot, capacity) = base_info(rules, game, base)?;
+            (occupied.get(&base).copied().unwrap_or(0) < capacity
+                && has_base_access(rules, game, actor, base, owner, plot))
+            .then_some(plot)
+        })
+        .collect()
+}
+
 fn ready<'a>(
     rules: &Ruleset,
     game: &'a Game,
