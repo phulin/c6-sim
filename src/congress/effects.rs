@@ -1,5 +1,5 @@
 use super::*;
-fn active(game: &Game, r: Resolution) -> impl Iterator<Item = &Enactment> {
+fn active(game: &Game, r: Resolution) -> impl Iterator<Item = &Enactment> + Clone {
     game.systems
         .congress
         .active
@@ -37,9 +37,44 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
     }
     n
 }
-pub fn production_allowed(rules: &Ruleset, game: &Game, p: &Production) -> bool {
-    !matches!(p,Production::Building(k) if active(game,Resolution::UrbanDevelopment).any(|e|e.side==Side::B&&matches!(&e.target,Target::District(d) if rules.buildings.get(k).is_some_and(|b|b.district==*d))) || active(game,Resolution::GlobalEnergyTreaty).any(|e|e.side==Side::B&&e.target==Target::Building(k.clone())))
+fn building_bans(game: &Game) -> impl Iterator<Item = &Target> + Clone {
+    active(game, Resolution::UrbanDevelopment)
+        .filter(|e| e.side == Side::B && matches!(e.target, Target::District(_)))
+        .chain(
+            active(game, Resolution::GlobalEnergyTreaty)
+                .filter(|e| e.side == Side::B && matches!(e.target, Target::Building(_))),
+        )
+        .map(|e| &e.target)
 }
+
+fn blocks_building(rules: &Ruleset, kind: &str, target: &Target) -> bool {
+    match target {
+        Target::District(district) => rules
+            .buildings
+            .get(kind)
+            .is_some_and(|def| def.district == *district),
+        Target::Building(building) => kind == building,
+        _ => false,
+    }
+}
+
+pub fn production_allowed(rules: &Ruleset, game: &Game, p: &Production) -> bool {
+    !matches!(p, Production::Building(kind)
+        if building_bans(game).any(|target| blocks_building(rules, kind, target)))
+}
+
+pub(crate) fn blocked_buildings<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+) -> impl Iterator<Item = &'a Key> {
+    let bans = building_bans(game);
+    let candidates = bans.clone().next().map(|_| rules.buildings.keys());
+    candidates.into_iter().flatten().filter(move |kind| {
+        bans.clone()
+            .any(|target| blocks_building(rules, kind, target))
+    })
+}
+
 pub fn purchase_percent(game: &Game, currency: &str) -> i32 {
     active(game, Resolution::MercenaryCompanies)
         .filter(|e| matches!(&e.target,Target::Currency(c) if c==currency))

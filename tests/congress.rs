@@ -327,3 +327,51 @@ fn timed_effects_change_real_unit_stats_and_production_validation() {
         before.melee
     );
 }
+
+#[test]
+fn construction_facts_project_active_building_bans() {
+    use c6_sim::query::construction::{PurchaseItem, observe_facts};
+
+    let (rules, mut game) = fixture();
+    let coal = "coal_power_plant";
+    assert!(rules.buildings.contains_key(coal));
+    game.systems.congress.active = vec![
+        Enactment {
+            resolution: Resolution::UrbanDevelopment,
+            side: Side::B,
+            target: Target::District("campus".into()),
+            expires: 3,
+        },
+        Enactment {
+            resolution: Resolution::GlobalEnergyTreaty,
+            side: Side::B,
+            target: Target::Building(coal.into()),
+            expires: 5,
+        },
+        Enactment {
+            resolution: Resolution::UrbanDevelopment,
+            side: Side::A,
+            target: Target::District("holy_site".into()),
+            expires: 10,
+        },
+    ];
+
+    assert!(rules.buildings.values().any(|def| def.district == "campus"));
+    for turn in [0, 3, 5] {
+        game.turn = turn;
+        let facts = observe_facts(&rules, &game, PlayerId(0));
+        assert!(facts.cities.is_empty());
+        assert!(facts.blocked_projects.is_empty());
+        let expected = rules
+            .buildings
+            .iter()
+            .filter_map(|(kind, def)| {
+                let banned = (def.district == "campus" && turn < 3) || (kind == coal && turn < 5);
+                let item = Production::Building(kind.clone());
+                assert_eq!(production_allowed(&rules, &game, &item), !banned);
+                banned.then(|| PurchaseItem::Building(kind.clone()))
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(facts.blocked_production, expected);
+    }
+}

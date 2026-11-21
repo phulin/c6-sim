@@ -517,27 +517,10 @@ pub(crate) fn observe_facts_with_air_access(
                 .filter(|p| crate::culture::protected_plot(game, *p)),
         );
     }
-    for (kind, item) in rules
-        .units
-        .keys()
-        .flat_map(|k| crate::formation_production::orders(k))
-        .map(|k| (PurchaseItem::Unit(k.clone()), Production::Unit(k)))
-        .chain(rules.buildings.keys().map(|k| {
-            (
-                PurchaseItem::Building(k.clone()),
-                Production::Building(k.clone()),
-            )
-        }))
-    {
-        if !crate::congress::production_allowed(rules, game, &item) {
-            facts.blocked_production.insert(kind);
-        }
-    }
-    for k in rules.projects.keys() {
-        if !crate::congress::production_allowed(rules, game, &Production::Project(k.clone())) {
-            facts.blocked_projects.insert(k.clone());
-        }
-    }
+    facts.blocked_production = crate::congress::blocked_buildings(rules, game)
+        .cloned()
+        .map(PurchaseItem::Building)
+        .collect();
     facts
 }
 
