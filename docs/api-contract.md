@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 35, matching installed definitions
-and mechanics revision 106. Older contracts reject explicitly. These JSON
+and mechanics revision 107. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -210,6 +210,9 @@ and bases newly recruited aircraft there or at that city's City Center.
 
 Revision 106 grants [Supply Convoy movement](tactics.md#supply-convoy-movement)
 at the owner's activation start and saves it in the unit's movement allowance.
+
+Revision 107 gives [Support units](tactics.md#surface-stacking) their own slot
+alongside friendly combat units and Civilians for movement and deployment.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
