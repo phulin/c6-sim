@@ -55,6 +55,7 @@ fn settle_diplomatic_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         + crate::ordinary_content::infrastructure_favor(rules, game, actor)
         + i64::from(crate::congress::policy_favor(rules, game, actor))
         - i64::from(crate::congress::pollution_favor_penalty(game, actor))
+        - i64::from(crate::diplomacy::grievance_favor_penalty(game, actor))
         - 5 * i64::from(occupied_capitals);
     // Score only what the owner actually gains from the combined flow.
     crate::congress::add_favor(

@@ -93,6 +93,21 @@ pub fn grievances(game: &Game, victim: PlayerId, offender: PlayerId) -> i32 {
 pub(super) fn grievance_balance(victim_total: i64, offender_total: i64) -> i32 {
     (victim_total - offender_total).clamp(0, i64::from(i32::MAX)) as i32
 }
+
+/// Approximate recurring Favor deduction from outstanding Grievances.
+pub(crate) fn grievance_favor_penalty(game: &Game, offender: PlayerId) -> i32 {
+    let total = game
+        .players
+        .iter()
+        .filter(|(id, player)| *id != offender && player.alive && player.kind == PlayerKind::Major)
+        .map(|(victim, _)| i64::from(grievances(game, victim, offender)))
+        .sum::<i64>();
+    if total < 200 {
+        return 0;
+    }
+    (1 + (total - 200) / 50).min(10) as i32
+}
+
 fn append_grievances(
     game: &mut Game,
     victim: PlayerId,

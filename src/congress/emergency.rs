@@ -816,7 +816,9 @@ fn score_emergency_round(game: &mut Game, index: usize) {
                 0
             };
             war - if matches!(kind, EmergencyKind::Aid { .. }) {
-                i64::from(pollution_favor_penalty(game, actor)) * 2000
+                let pollution = pollution_favor_penalty(game, actor);
+                let grievances = crate::diplomacy::grievance_favor_penalty(game, actor);
+                (i64::from(pollution) + i64::from(grievances)) * 2000
             } else {
                 0
             }
