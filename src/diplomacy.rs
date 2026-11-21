@@ -1,5 +1,6 @@
 //! Approximate, deterministic diplomatic rules. Decisions are external commands.
 mod alliances;
+mod border_expulsion;
 mod citystates;
 mod governors;
 mod loyalty;
@@ -968,7 +969,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile_train_unit_quests(rules, game, None);
     reconcile_great_person_quests(rules, game);
     let mut events = reconcile_luxury_leases(rules, game);
-    events.extend(expire_and_pay(game));
+    events.extend(expire_and_pay(rules, game));
     advance_alliances(rules, game);
     advance_negotiation(rules, game);
     advance_levies(rules, game);

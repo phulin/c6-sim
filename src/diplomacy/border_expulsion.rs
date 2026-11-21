@@ -1,0 +1,178 @@
+use crate::{
+    air::{Aircraft, Base},
+    ids::{PlayerId, PlotId, UnitId},
+    model::Game,
+    query::{self, movement::territorial_entry_allowed},
+    rules::{Domain, Ruleset, UnitClass},
+    tactics,
+};
+use std::collections::BTreeSet;
+
+/// Resolve ordinary expiration after all grants for this round have been removed.
+pub(super) fn relocate(
+    rules: &Ruleset,
+    game: &mut Game,
+    expired_access: &BTreeSet<(PlayerId, PlayerId)>,
+    events: &mut Vec<String>,
+) {
+    if expired_access.is_empty() {
+        return;
+    }
+    let mut displaced: BTreeSet<_> = game
+        .units
+        .iter()
+        .filter_map(|(id, unit)| {
+            let owner = game.board.get(unit.plot)?.owner?;
+            (expired_access.contains(&(owner, unit.owner))
+                && unit.hp > 0
+                && crate::unit_orders::has_route_domain(rules, unit)
+                && !crate::trade::is_active_trader(game, id)
+                && !territorial_entry_allowed(rules, game, id, Some(owner)))
+            .then_some(id)
+        })
+        .collect();
+
+    let mut moved_carrier = false;
+    while let Some(id) = displaced.pop_first() {
+        let origin = game.units.get(id).unwrap().plot;
+        if let Some(peer) = tactics::reciprocal_escort(rules, game, id)
+            && displaced.contains(&peer)
+            && let Some((plot, (embarked, peer_embarked))) = nearest(game, origin, |plot| {
+                let embarked = legal_landing(rules, game, id, plot)?;
+                let peer_embarked = legal_landing(rules, game, peer, plot)?;
+                let mut unit = game.units.get(id)?.clone();
+                let mut companion = game.units.get(peer)?.clone();
+                unit.embarked = embarked;
+                companion.embarked = peer_embarked;
+                (tactics::escort_compatible(rules, &unit, &companion)
+                    || tactics::escort_compatible(rules, &companion, &unit))
+                .then_some((embarked, peer_embarked))
+            })
+        {
+            moved_carrier |= relocate_unit(rules, game, id, plot, embarked, events);
+            moved_carrier |= relocate_unit(rules, game, peer, plot, peer_embarked, events);
+            displaced.remove(&peer);
+        } else if let Some((plot, embarked)) =
+            nearest(game, origin, |plot| legal_landing(rules, game, id, plot))
+        {
+            if tactics::escort(game, id).is_some() {
+                tactics::detach_unit(rules, game, id);
+            }
+            moved_carrier |= relocate_unit(rules, game, id, plot, embarked, events);
+        } else {
+            events.push("Open Borders expired with no legal tile for a displaced unit".into());
+        }
+    }
+    if moved_carrier {
+        // Disasters and NPCs read unit positions before normal entity reconciliation.
+        events.extend(crate::air::reconcile(rules, game));
+    }
+}
+
+/// Plot IDs increase in board order, so the first legal plot at a distance wins.
+fn nearest<T>(
+    game: &Game,
+    origin: PlotId,
+    legal: impl Fn(PlotId) -> Option<T>,
+) -> Option<(PlotId, T)> {
+    let geometry = game.board.geometry();
+    let mut best = None;
+    for plot in game.board.ids() {
+        let Some(distance) = geometry.distance(origin, plot) else {
+            continue;
+        };
+        if distance > 0
+            && best
+                .as_ref()
+                .is_none_or(|(closest, _, _)| distance < *closest)
+            && let Some(state) = legal(plot)
+        {
+            if distance == 1 {
+                return Some((plot, state));
+            }
+            best = Some((distance, plot, state));
+        }
+    }
+    best.map(|(_, plot, state)| (plot, state))
+}
+
+/// A relocation has no approach edge and cannot initiate combat or capture.
+fn legal_landing(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> Option<bool> {
+    let unit = game.units.get(id)?;
+    let definition = rules.units.get(&unit.kind)?;
+    let tile = game.board.get(to)?;
+    let capabilities = query::movement_capabilities(rules, game, id)?;
+    let water = query::is_water(tile);
+    let passage = crate::canals::naval_passage(rules, game, to);
+    if !query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
+        || !crate::geography::passable(game, to)
+        || !territorial_entry_allowed(rules, game, id, tile.owner)
+        || crate::fortifications::blocks_entry(game, unit.owner, to)
+        || tile
+            .city
+            .and_then(|city| game.cities.get(city))
+            .is_some_and(|city| city.owner != unit.owner)
+        || capabilities.domain == Domain::Sea
+            && !water
+            && !passage
+            && !game.board.neighbors(to).into_iter().any(|neighbor| {
+                let Some(next) = game.board.get(neighbor) else {
+                    return false;
+                };
+                let canal = crate::canals::naval_passage(rules, game, neighbor);
+                (query::is_water(next) || canal)
+                    && query::terrain_entry_allowed_with_passage(&capabilities, next, canal)
+                    && crate::canals::naval_edge(rules, game, to, neighbor)
+            })
+    {
+        return None;
+    }
+    let embarked = capabilities.domain == Domain::Land
+        && water
+        && definition.class != UnitClass::GiantDeathRobot;
+    let deck = crate::bridges::deck(rules, game, to);
+    let landing_on_deck = capabilities.domain == Domain::Land && !embarked;
+    (!game.units.iter().any(|(other, occupant)| {
+        // Parked aircraft follow the carrier's authoritative position before
+        // the air checkpoint updates the cached unit position.
+        let occupied_plot = match game.systems.air.aircraft.get(&other) {
+            Some(Aircraft {
+                base: Base::Carrier(carrier),
+                patrol: None,
+            }) => game
+                .units
+                .get(*carrier)
+                .map_or(occupant.plot, |home| home.plot),
+            _ => occupant.plot,
+        };
+        other != id
+            && occupied_plot == to
+            && (!deck
+                || landing_on_deck
+                    == crate::bridges::deck_unit(rules, &occupant.kind, occupant.embarked))
+            && query::entry_blocks(
+                definition.class,
+                rules.units.get(&occupant.kind).map(|def| def.class),
+                occupant.owner == unit.owner,
+                crate::trade::is_active_trader(game, other),
+                crate::espionage::is_covert_unit(game, other),
+            )
+    }))
+    .then_some(embarked)
+}
+
+fn relocate_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    plot: PlotId,
+    embarked: bool,
+    events: &mut Vec<String>,
+) -> bool {
+    let unit = game.units.get_mut(id).unwrap();
+    unit.plot = plot;
+    unit.embarked = embarked;
+    unit.mark_activity();
+    events.push("A unit was expelled after Open Borders expired".into());
+    rules.units[&unit.kind].class == UnitClass::NavalCarrier
+}

@@ -1374,3 +1374,327 @@ fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume()
     assert_eq!(s.game.rng, resumed.game.rng);
     assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
 }
+
+fn border_expiry_fixture() -> (Ruleset, Game) {
+    let (rules, mut game) = fixture();
+    game.board = c6_sim::hex::Board::new(
+        8,
+        5,
+        true,
+        Plot {
+            terrain: Terrain::Mountain,
+            ..Plot::default()
+        },
+    );
+    game.units = Default::default();
+    game.cities = Default::default();
+    game.districts = Default::default();
+    game.world = Default::default();
+    game.systems = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.cities.clear();
+        player.capital = None;
+        player.capital_identity = None;
+        player
+            .civics
+            .extend(["early_empire".into(), "civil_service".into()]);
+    }
+    (rules, game)
+}
+
+fn border_plot(game: &mut Game, at: u32, owner: Option<PlayerId>, terrain: Terrain) {
+    let tile = game.board.get_mut(PlotId(at)).unwrap();
+    tile.owner = owner;
+    tile.terrain = terrain;
+}
+
+fn border_unit(game: &mut Game, owner: PlayerId, at: u32, kind: &str) -> UnitId {
+    let id = game.units.insert(Unit {
+        owner,
+        plot: PlotId(at),
+        kind: kind.into(),
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_quarters(5),
+        attacks_remaining: 1,
+        ..Unit::default()
+    });
+    game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn accept_border_agreement(
+    rules: &Ruleset,
+    game: &mut Game,
+    from: PlayerId,
+    to: PlayerId,
+    give: Terms,
+    receive: Terms,
+    duration: u32,
+) {
+    let offer = game.systems.diplomacy.offers.len() as u32;
+    act(
+        rules,
+        game,
+        from,
+        Command::Propose {
+            target: to,
+            give,
+            receive,
+            duration,
+        },
+    );
+    act(
+        rules,
+        game,
+        to,
+        Command::Respond {
+            offer,
+            accept: true,
+        },
+    );
+}
+
+fn open_borders_terms() -> Terms {
+    Terms {
+        open_borders: true,
+        ..Terms::default()
+    }
+}
+
+#[test]
+fn open_borders_expiry_is_directional_with_wrapped_stable_landing_slots() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    for at in [8, 16] {
+        border_plot(&mut game, at, Some(owner), Terrain::Grassland);
+    }
+    border_plot(&mut game, 17, Some(visitor), Terrain::Grassland);
+    for at in [13, 15, 31] {
+        border_plot(&mut game, at, None, Terrain::Grassland);
+    }
+    let first = border_unit(&mut game, visitor, 8, "warrior");
+    let second = border_unit(&mut game, visitor, 16, "warrior");
+    let reverse = border_unit(&mut game, owner, 17, "warrior");
+    let missionary = border_unit(&mut game, visitor, 8, "missionary");
+    let prepared = game.units.get_mut(first).unwrap();
+    prepared.fortified = true;
+    prepared.fortified_turns = 2;
+    prepared.standing_order = StandingOrder::MoveTo {
+        destination: PlotId(17),
+    };
+    let movement = prepared.movement;
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        10,
+    );
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        visitor,
+        owner,
+        open_borders_terms(),
+        Terms::default(),
+        20,
+    );
+
+    game.turn = 9;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.units.get(first).unwrap().plot, PlotId(8));
+    let rng = game.rng.clone();
+    game.turn = 10;
+    d::on_round(&rules, &mut game);
+    let relocated = game.units.get(first).unwrap();
+    assert_eq!(relocated.plot, PlotId(15));
+    assert_eq!(game.units.get(second).unwrap().plot, PlotId(31));
+    assert_eq!(game.units.get(reverse).unwrap().plot, PlotId(17));
+    assert_eq!(game.units.get(missionary).unwrap().plot, PlotId(8));
+    assert_eq!(relocated.movement, movement);
+    assert_eq!(relocated.attacks_remaining, 1);
+    assert_eq!(relocated.activity, UnitActivity::Active);
+    assert!(relocated.needs_orders());
+    assert!(!relocated.fortified);
+    assert_eq!(relocated.fortified_turns, 0);
+    assert_eq!(game.rng, rng);
+}
+
+#[test]
+fn open_borders_expiry_respects_overlapping_directional_and_alliance_access() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (a, b) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 8, Some(a), Terrain::Grassland);
+    border_plot(&mut game, 9, Some(b), Terrain::Grassland);
+    border_plot(&mut game, 10, None, Terrain::Grassland);
+    border_plot(&mut game, 15, None, Terrain::Grassland);
+    let a_unit = border_unit(&mut game, a, 9, "warrior");
+    let b_unit = border_unit(&mut game, b, 8, "warrior");
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        a,
+        b,
+        open_borders_terms(),
+        Terms::default(),
+        20,
+    );
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        b,
+        a,
+        open_borders_terms(),
+        Terms::default(),
+        10,
+    );
+    let friendship = Terms {
+        friendship: true,
+        ..Terms::default()
+    };
+    accept_border_agreement(&rules, &mut game, a, b, friendship.clone(), friendship, 20);
+    let alliance = Terms {
+        alliance: Some(d::AllianceKind::Research),
+        ..Terms::default()
+    };
+    accept_border_agreement(&rules, &mut game, a, b, alliance.clone(), alliance, 15);
+
+    game.turn = 10;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.units.get(a_unit).unwrap().plot, PlotId(9));
+    assert_eq!(game.units.get(b_unit).unwrap().plot, PlotId(8));
+    game.turn = 15;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.units.get(a_unit).unwrap().plot, PlotId(10));
+    assert_eq!(game.units.get(b_unit).unwrap().plot, PlotId(8));
+    game.turn = 20;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.units.get(b_unit).unwrap().plot, PlotId(9));
+}
+
+#[test]
+fn open_borders_expiry_uses_individual_slots_when_an_escort_cannot_land_together() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    game.players
+        .get_mut(visitor)
+        .unwrap()
+        .technologies
+        .insert("shipbuilding".into());
+    border_plot(&mut game, 8, Some(owner), Terrain::Grassland);
+    border_plot(&mut game, 9, None, Terrain::Grassland);
+    border_plot(&mut game, 15, None, Terrain::Coast);
+    let military = border_unit(&mut game, visitor, 8, "warrior");
+    let civilian = border_unit(&mut game, visitor, 8, "builder");
+    let land_blocker = border_unit(&mut game, visitor, 9, "builder");
+    let water_blocker = border_unit(&mut game, visitor, 15, "galley");
+    c6_sim::tactics::apply(
+        &rules,
+        &mut game,
+        visitor,
+        c6_sim::tactics::Command::LinkEscort { military, civilian },
+    );
+    assert_eq!(c6_sim::tactics::escort(&game, military), Some(civilian));
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        10,
+    );
+
+    let mut common_slot = game.clone();
+    common_slot.units.get_mut(water_blocker).unwrap().plot = PlotId(9);
+    common_slot.board.get_mut(PlotId(9)).unwrap().terrain = Terrain::Coast;
+    common_slot.units.get_mut(land_blocker).unwrap().embarked = true;
+    common_slot.turn = 10;
+    d::on_round(&rules, &mut common_slot);
+    for id in [military, civilian] {
+        let unit = common_slot.units.get(id).unwrap();
+        assert_eq!(unit.plot, PlotId(15));
+        assert!(unit.embarked);
+    }
+    assert_eq!(
+        c6_sim::tactics::escort(&common_slot, military),
+        Some(civilian)
+    );
+    c6_sim::tactics::validate_state(&rules, &common_slot).unwrap();
+
+    game.turn = 10;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.units.get(military).unwrap().plot, PlotId(9));
+    assert!(!game.units.get(military).unwrap().embarked);
+    assert_eq!(game.units.get(civilian).unwrap().plot, PlotId(15));
+    assert!(game.units.get(civilian).unwrap().embarked);
+    assert_eq!(c6_sim::tactics::escort(&game, military), None);
+    assert_eq!(c6_sim::tactics::escort(&game, civilian), None);
+    c6_sim::tactics::validate_state(&rules, &game).unwrap();
+}
+
+#[test]
+fn open_borders_expiry_keeps_a_unit_when_no_legal_tile_exists() {
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 8, Some(owner), Terrain::Coast);
+    border_plot(&mut game, 9, None, Terrain::Ocean);
+    border_plot(&mut game, 15, None, Terrain::Grassland);
+    let galley = border_unit(&mut game, visitor, 8, "galley");
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        Terms::default(),
+        10,
+    );
+    game.turn = 10;
+    let events = d::on_round(&rules, &mut game);
+    assert!(events.iter().any(|event| event.contains("no legal tile")));
+    assert_eq!(game.units.get(galley).unwrap().plot, PlotId(8));
+    assert!(!d::has_open_borders(&rules, &game, owner, visitor));
+}
+
+#[test]
+fn open_borders_expiry_reconciles_aircraft_on_an_expelled_carrier() {
+    use c6_sim::air::{self, Aircraft, Base};
+
+    let (rules, mut game) = border_expiry_fixture();
+    let (owner, visitor) = (PlayerId(0), PlayerId(1));
+    border_plot(&mut game, 8, Some(owner), Terrain::Coast);
+    border_plot(&mut game, 9, Some(visitor), Terrain::Coast);
+    border_plot(&mut game, 15, None, Terrain::Coast);
+    let carrier = border_unit(&mut game, visitor, 8, "aircraft_carrier");
+    let fighter = border_unit(&mut game, visitor, 8, "fighter");
+    let reverse = border_unit(&mut game, owner, 9, "galley");
+    let base = Base::Carrier(carrier);
+    game.systems
+        .air
+        .aircraft
+        .insert(fighter, Aircraft { base, patrol: None });
+    air::validate_state(&rules, &game).unwrap();
+    accept_border_agreement(
+        &rules,
+        &mut game,
+        owner,
+        visitor,
+        open_borders_terms(),
+        open_borders_terms(),
+        10,
+    );
+
+    game.turn = 10;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.units.get(carrier).unwrap().plot, PlotId(15));
+    assert_eq!(game.units.get(reverse).unwrap().plot, PlotId(8));
+    let aircraft = game.units.get(fighter).unwrap();
+    assert_eq!(aircraft.plot, PlotId(15));
+    assert_eq!(aircraft.activity, UnitActivity::Idle);
+    assert_eq!(game.systems.air.aircraft[&fighter].base, base);
+    air::validate_state(&rules, &game).unwrap();
+}

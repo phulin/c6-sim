@@ -904,18 +904,26 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     r.friendship = false;
     r.alliance = false;
 }
-pub(super) fn expire_and_pay(game: &mut Game) -> Vec<String> {
+pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
+    let mut expired_access = BTreeSet::new();
     game.systems
         .diplomacy
         .denouncements
         .retain(|_, d| d.until > game.turn);
     let treaties = std::mem::take(&mut game.systems.diplomacy.treaties);
     for treaty in treaties {
-        let active = treaty.until >= game.turn
-            && game.players.get(treaty.from).is_some_and(|p| p.alive)
+        let living_parties = game.players.get(treaty.from).is_some_and(|p| p.alive)
             && game.players.get(treaty.to).is_some_and(|p| p.alive);
-        if active {
+        if living_parties && treaty.until <= game.turn {
+            if treaty.terms.open_borders || treaty.terms.alliance.is_some() {
+                expired_access.insert((treaty.from, treaty.to));
+            }
+            if treaty.terms.alliance.is_some() {
+                expired_access.insert((treaty.to, treaty.from));
+            }
+        }
+        if living_parties && treaty.until >= game.turn {
             let payment = treaty.terms.gold_per_turn;
             if payment > 0 {
                 let p = game.players.get_mut(treaty.from).unwrap();
@@ -957,6 +965,7 @@ pub(super) fn expire_and_pay(game: &mut Game) -> Vec<String> {
         // Directional grievance history is authoritative; legacy aggregate is empty.
         r.grievances = 0;
     }
+    super::border_expulsion::relocate(rules, game, &expired_access, &mut events);
     events
 }
 pub(super) fn align_city_state_wars(game: &mut Game) {
