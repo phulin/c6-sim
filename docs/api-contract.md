@@ -43,8 +43,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 37, matching installed definitions
-and mechanics revision 140. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 38, matching installed definitions
+and mechanics revision 141. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -326,6 +326,11 @@ the adjacent terrain edge and updates embarkation when they advance after a kill
 Revision 140 applies [immediate defeat](tactics.md) when hostile capture takes
 an unfounded major civilization's last Settler. Decision publication checks for
 surviving major civilizations after each automated movement step.
+
+Schema 38 and revision 141 record each plot's river flood history for
+[Great Bath Faith, river floods and Dams](environment.md). Policies see the
+yield on currently visible tiles. Older snapshots omit the flood history that
+determines this yield and are rejected.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
