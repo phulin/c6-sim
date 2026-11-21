@@ -202,9 +202,24 @@ fn footprint_valid(board: &Board, tiles: &BTreeSet<PlotId>, shape: Shape) -> boo
         .iter()
         .any(|p| (0..6).any(|r| footprint(board, *p, shape, r).as_ref() == Some(tiles)))
 }
+
+pub(crate) fn resolve_wonder_pool(keys: &[String]) -> Result<BTreeSet<NaturalWonder>, String> {
+    let mut pool = BTreeSet::new();
+    for key in keys {
+        let def = natural_wonder_defs()
+            .iter()
+            .find(|def| def.key == key)
+            .ok_or_else(|| format!("unknown natural wonder key {key:?}"))?;
+        if !pool.insert(def.kind) {
+            return Err(format!("duplicate natural wonder key {key:?}"));
+        }
+    }
+    Ok(pool)
+}
+
 /// Independent map script: land components, split large landmasses by two seeded Voronoi regions.
 pub fn initialize(rules: &Ruleset, game: &mut Game) {
-    initialize_preserving(rules, game, &BTreeSet::new());
+    initialize_preserving(rules, game, &BTreeSet::new(), None);
 }
 
 /// Setup reserves its balanced starting patches from generated wonder footprints.
@@ -213,6 +228,7 @@ pub(crate) fn initialize_preserving(
     _rules: &Ruleset,
     game: &mut Game,
     reserved: &BTreeSet<PlotId>,
+    wonder_pool: Option<&BTreeSet<NaturalWonder>>,
 ) {
     if game.systems.geography.initialized {
         return;
@@ -270,12 +286,14 @@ pub(crate) fn initialize_preserving(
         next += seeds.len() as u32;
     }
     let count = (game.board.plots.len() / 180).clamp(1, 7);
-    let defs = natural_wonder_defs();
-    let mut available: Vec<_> = (0..defs.len()).collect();
+    let mut available: Vec<_> = natural_wonder_defs()
+        .iter()
+        .filter(|def| wonder_pool.is_none_or(|pool| pool.contains(&def.kind)))
+        .collect();
     let mut placed = 0;
     while placed < count && !available.is_empty() {
         let i = game.rng.map.below(available.len() as u32).unwrap() as usize;
-        let d = &defs[available.remove(i)];
+        let d = available.remove(i);
         let offset = game.rng.map.below(game.board.plots.len() as u32).unwrap();
         for step in 0..game.board.plots.len() as u32 {
             let anchor = PlotId((offset + step) % game.board.plots.len() as u32);

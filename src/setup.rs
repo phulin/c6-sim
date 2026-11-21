@@ -72,6 +72,9 @@ pub struct GameConfig {
     /// City-State Picker keys. A supplied pool caps the city-state count at its size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub city_state_pool: Option<Vec<String>>,
+    /// Natural Wonder Picker keys. An omitted pool uses the full catalog.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub natural_wonder_pool: Option<Vec<String>>,
     pub barbarians: bool,
     #[serde(default = "default_tribal_villages")]
     pub tribal_villages: bool,
@@ -114,6 +117,7 @@ impl Default for GameConfig {
             major_players: 4,
             city_states: 3,
             city_state_pool: None,
+            natural_wonder_pool: None,
             barbarians: true,
             tribal_villages: default_tribal_villages(),
             monopolies_and_corporations: false,
@@ -356,6 +360,11 @@ pub fn new_game_with_roster(
     if let Some(picked) = &city_states {
         config.city_states = picked.len() as u32;
     }
+    let natural_wonders = config
+        .natural_wonder_pool
+        .as_deref()
+        .map(crate::geography::resolve_wonder_pool)
+        .transpose()?;
     let count = config
         .major_players
         .checked_add(config.city_states)
@@ -768,7 +777,12 @@ pub fn new_game_with_roster(
             col == 0 || col == width - 1 || row == 0 || row == height - 1
         }));
     }
-    crate::geography::initialize_preserving(rules, &mut game, &wonder_reservations);
+    crate::geography::initialize_preserving(
+        rules,
+        &mut game,
+        &wonder_reservations,
+        natural_wonders.as_ref(),
+    );
     crate::npc::seed_map(
         rules,
         &mut game,

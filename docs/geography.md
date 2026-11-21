@@ -71,6 +71,12 @@ Use `--city-state-picker geneva,valletta,zanzibar` or set `GameConfig.city_state
 
 With a picker, the simulator treats `--city-states` (default 3) or `GameConfig.city_states` as a maximum. An undersized pool supplies every available identity, and `--city-state-picker none` or an empty list creates zero city-states. Unknown and repeated keys are setup errors. The picker uses a map-derived random stream for identities. City-states follow ordinary start placement, and their identities determine their names, categories and existing suzerain abilities. Omitting the picker preserves the previous catalog order. Snapshots retain each placed identity, so both city-state flags apply only to new games.
 
+## Natural Wonder Picker
+
+Use `--natural-wonder-picker matterhorn,uluru,ha_long_bay` or set `GameConfig.natural_wonder_pool` to a list of keys from `geography::natural_wonder_defs()`. These keys select Matterhorn, Uluru and Hạ Long Bay. The selected identities enter the eligible placement pool for a new game. [Natural wonder catalog](../src/geography/catalog.rs) · [Civilization VI August 2020 update notes](https://support.civilization.com/hc/en-us/articles/37661296703507-Patch-Notes-August-27-2020)
+
+Omitting the picker uses the full catalog and preserves the existing seed sequence. The simulator treats `--natural-wonder-picker none` or an empty list as an explicit request for zero generated natural wonders. Unknown and repeated keys are setup errors. Placement uses the Map Random Seed independently of the order of the keys. The existing map-area target still applies, and the generator may place fewer wonders when the pool is small or habitats and spacing limit placement. Snapshots retain the placed wonders, and the picker applies only to new games.
+
 ## Natural wonders
 
 All tile yields use hundredths internally. Adjacent grants stack for each adjacent tile of the instance. Torres del Paine doubles the underlying terrain/hill contribution once, excluding feature/resource/improvement contributions. The atomic-era Eye of the Sahara upgrade is checked against the world era.
