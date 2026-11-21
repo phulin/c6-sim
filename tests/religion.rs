@@ -4,6 +4,7 @@ use c6_sim::{
     model::*,
     religion::{self, Command},
     setup::{GameConfig, new_game},
+    systems,
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     let mut r = stock_ruleset();
@@ -481,10 +482,19 @@ fn current_worship_upkeep_applies_without_a_founded_religion_and_age_survives_ca
     g.world.era = Era::Classical;
     religion::building_completed(&mut g, b, "dar_e_mehr");
     g.world.era = Era::Renaissance;
-    let favor = g.players.get(PlayerId(1)).unwrap().diplomatic_favor;
-    religion::on_player_turn(&r, &mut g, PlayerId(1));
+    let actor = PlayerId(1);
+    let mut without_pagoda = g.clone();
+    without_pagoda
+        .districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .remove("pagoda");
+    systems::on_player_turn(&r, &mut g, actor);
+    systems::on_player_turn(&r, &mut without_pagoda, actor);
     assert_eq!(
-        g.players.get(PlayerId(1)).unwrap().diplomatic_favor - favor,
+        g.players.get(actor).unwrap().diplomatic_favor
+            - without_pagoda.players.get(actor).unwrap().diplomatic_favor,
         1
     );
     assert_eq!(religion::city_yields(&r, &g, b).faith, 200);

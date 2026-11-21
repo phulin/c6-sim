@@ -605,15 +605,6 @@ fn end_turn_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     .to_owned();
     let payment = c6_sim::unit_economy::acquisition_cost(&rules.units[&target], 100).unwrap();
     let player = game.players.get_mut(actor).unwrap();
-    player
-        .technologies
-        .extend(rules.units[&target].requirements.technology.clone());
-    player
-        .civics
-        .extend(rules.units[&target].requirements.civic.clone());
-    player
-        .resources
-        .insert(payment.resource.clone(), payment.amount);
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
@@ -627,6 +618,13 @@ fn end_turn_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     )
     .unwrap();
     production::add(&sim.rules, &mut sim.game, city, 101).unwrap();
+    let requirements = &sim.rules.units[&target].requirements;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.extend(requirements.technology.clone());
+    player.civics.extend(requirements.civic.clone());
+    player
+        .resources
+        .insert(payment.resource.clone(), payment.amount);
     sim.execute(actor, Command::EndTurn).unwrap();
     let c = sim.game.cities.get(city).unwrap();
     let successor = Production::Unit(target.into());
