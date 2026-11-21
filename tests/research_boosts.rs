@@ -2,7 +2,7 @@ use c6_sim::{
     content::stock_ruleset,
     ids::*,
     model::*,
-    research_boosts::{self as boosts, Condition, Event, Historical},
+    research_boosts::{self as boosts, Boost, Condition, Event, Historical},
     rules::{Ruleset, UnitClass},
     setup::{GameConfig, new_game},
 };
@@ -176,6 +176,83 @@ fn contacts_religion_government_and_terrain_are_cross_domain_inputs() {
     g.board.get_mut(adjacent).unwrap().terrain = Terrain::Plains;
     assert!(!has(&r, &g, a, "astronomy", false));
 }
+
+#[test]
+fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
+    let (r, mut g, actor, origin) = fixture();
+    let rival = PlayerId(1);
+    let religion = ReligionId(0);
+    let player = g.players.get_mut(actor).unwrap();
+    player.religion = Some(religion);
+    player.met.insert(rival);
+    player.technologies.insert("writing".into());
+    player.boosted_civics.insert("theology".into());
+    g.cities
+        .get_mut(origin)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+    let mut destination = origin;
+    for followers in [2, 2, 2, 2, 1] {
+        destination = g.cities.insert(City {
+            owner: rival,
+            population: 2,
+            religion_followers: [(religion, followers)].into(),
+            ..City::default()
+        });
+    }
+    let trader = g.units.insert(Unit {
+        owner: rival,
+        kind: "trader".into(),
+        ..Unit::default()
+    });
+    let route = g.trade_routes.insert(c6_sim::trade::TradeRoute {
+        owner: rival,
+        origin,
+        destination,
+        trader,
+        path: vec![],
+        path_domains: vec![],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    });
+    g.units.insert(Unit {
+        owner: actor,
+        kind: "ironclad".into(),
+        ..Unit::default()
+    });
+    assert!(boosts::eligible(&r, &g, actor).is_empty());
+
+    g.trade_routes.get_mut(route).unwrap().owner = actor;
+    g.units.get_mut(trader).unwrap().owner = actor;
+    g.cities
+        .get_mut(destination)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 2);
+    boosts::record(&mut g, actor, Event::Occurred(Historical::CoalMineBuilt));
+    let expected = [
+        Boost {
+            key: "currency".into(),
+            civic: false,
+        },
+        Boost {
+            key: "steel".into(),
+            civic: false,
+        },
+        Boost {
+            key: "reformed_church".into(),
+            civic: true,
+        },
+    ];
+    let rng = g.rng.clone();
+    assert_eq!(boosts::eligible(&r, &g, actor), expected);
+    assert_eq!(boosts::apply(&r, &mut g, actor), expected);
+    assert!(boosts::apply(&r, &mut g, actor).is_empty());
+    assert_eq!(g.rng, rng);
+}
+
 #[test]
 fn wonder_era_history_is_not_inferred_from_current_owner() {
     let (r, mut g, a, _) = fixture();

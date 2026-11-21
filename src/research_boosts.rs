@@ -167,32 +167,36 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
 pub mod catalog;
 mod evaluate;
 pub use catalog::{Condition, Definition, Metric};
-/// Every research entry gets a typed condition or an explicit unavailable reason.
-pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
+
+fn research_keys(rules: &Ruleset) -> impl Iterator<Item = (bool, &String)> {
     [(false, &rules.technologies), (true, &rules.civics)]
         .into_iter()
-        .flat_map(|(civic, tree)| {
-            tree.keys().map(move |key| Definition {
-                key: key.clone(),
-                civic,
-                condition: catalog::condition(key, civic),
-            })
+        .flat_map(|(civic, tree)| tree.keys().map(move |key| (civic, key)))
+}
+
+/// Every research entry gets a typed condition or an explicit unavailable reason.
+pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
+    research_keys(rules)
+        .map(|(civic, key)| Definition {
+            key: key.clone(),
+            civic,
+            condition: catalog::condition(key, civic),
         })
         .collect()
 }
 pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
-    let Some(p) = game.players.get(actor) else {
+    let Some(player) = game.players.get(actor) else {
         return vec![];
     };
-    definitions(rules)
-        .into_iter()
-        .filter(|d| {
-            crate::research::ResearchKind::from_civic(d.civic).can_receive_boost(p, &d.key)
-                && evaluate::matches(rules, game, actor, &d.condition)
+    let evaluation = evaluate::Evaluation::new(rules, game, actor, player);
+    research_keys(rules)
+        .filter(|(civic, key)| {
+            crate::research::ResearchKind::from_civic(*civic).can_receive_boost(player, key)
+                && evaluate::matches(&evaluation, &catalog::condition(key, *civic))
         })
-        .map(|d| Boost {
-            key: d.key,
-            civic: d.civic,
+        .map(|(civic, key)| Boost {
+            key: key.clone(),
+            civic,
         })
         .collect()
 }

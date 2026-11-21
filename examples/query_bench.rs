@@ -7,8 +7,9 @@ use c6_sim::{
     environment,
     hex::Board,
     ids::{PlayerId, PlotId},
-    model::{City, District, PlayerKind, Plot, Terrain, Unit},
+    model::{City, District, Era, Improvement, PlayerKind, Plot, Terrain, Unit},
     query::construction::observed_production_options,
+    research_boosts::{self, Event, Historical},
     rules::Ruleset,
     setup::{GameConfig, new_game},
     tactics, trade,
@@ -372,6 +373,134 @@ fn power_amenities_probe(
     Ok(())
 }
 
+fn research_triggers_probe(
+    rules: &Ruleset,
+    iterations: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    println!("fixture,cities,districts,units,eligibles,ordered_checksum,research_triggers_us");
+    for developed in [false, true] {
+        let mut game = new_game(
+            rules,
+            GameConfig {
+                seed: 42,
+                width: 48,
+                height: 32,
+                ..GameConfig::default()
+            },
+        )?;
+        let actor = game.active_player;
+        if developed {
+            // Synthetic Industrial-era snapshot with owned and foreign assets.
+            let rival = game
+                .players
+                .iter()
+                .find(|(id, p)| *id != actor && p.kind == PlayerKind::Major)
+                .unwrap()
+                .0;
+            for i in 0..12 {
+                let owner = if i < 6 { actor } else { rival };
+                let plot = PlotId((6 + 6 * (i / 6)) * 48 + 5 + 6 * (i % 6));
+                let city = game.cities.insert(City {
+                    owner,
+                    founder: owner,
+                    plot,
+                    population: 7 + i % 6,
+                    territory: [plot].into(),
+                    ..City::default()
+                });
+                game.players.get_mut(owner).unwrap().cities.push(city);
+                let tile = game.board.get_mut(plot).unwrap();
+                tile.city = Some(city);
+                tile.owner = Some(owner);
+                for (n, site) in game.board.neighbors(plot).into_iter().enumerate() {
+                    game.cities.get_mut(city).unwrap().territory.insert(site);
+                    let tile = game.board.get_mut(site).unwrap();
+                    tile.owner = Some(owner);
+                    if n < 3 {
+                        let (kind, building) = [
+                            ("campus", "university"),
+                            ("commercial_hub", "bank"),
+                            ("industrial_zone", "workshop"),
+                        ][n];
+                        let district = game.districts.insert(District {
+                            city,
+                            plot: site,
+                            kind: kind.into(),
+                            buildings: [building.to_owned()].into_iter().collect(),
+                            ..District::default()
+                        });
+                        game.cities.get_mut(city).unwrap().districts.push(district);
+                        tile.district = Some(district);
+                    } else {
+                        tile.improvement = Some(Improvement {
+                            kind: ["mine", "farm", "lumber_mill"][n - 3].into(),
+                            pillaged: i % 5 == 0,
+                        });
+                    }
+                    let unit = game.units.insert(Unit {
+                        owner,
+                        plot: site,
+                        kind: ["musketman", "crossbowman", "trebuchet"][n % 3].into(),
+                        hp: 100,
+                        ..Unit::default()
+                    });
+                    game.players.get_mut(owner).unwrap().units.push(unit);
+                }
+            }
+            let player = game.players.get_mut(actor).unwrap();
+            player.technologies.extend(
+                rules
+                    .technologies
+                    .iter()
+                    .filter(|(_, item)| item.era < Era::Renaissance)
+                    .map(|(key, _)| key.clone()),
+            );
+            player.civics.extend(
+                rules
+                    .civics
+                    .iter()
+                    .filter(|(_, item)| item.era < Era::Renaissance)
+                    .map(|(key, _)| key.clone()),
+            );
+            player.government = "merchant_republic".into();
+            research_boosts::record(
+                &mut game,
+                actor,
+                Event::WonderCompleted {
+                    era: Era::Industrial,
+                },
+            );
+            research_boosts::record(&mut game, actor, Event::Occurred(Historical::OilWellBuilt));
+        }
+
+        let rng = game.rng.clone();
+        let query = || research_boosts::eligible(rules, &game, actor);
+        let boosts = query();
+        let ordered: Vec<_> = boosts
+            .iter()
+            .map(|boost| (boost.civic, &boost.key))
+            .collect();
+        let checksum = serde_json::to_vec(&ordered)?
+            .into_iter()
+            .fold(0xcbf29ce484222325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+            });
+        let time = micros(iterations, || {
+            black_box(query());
+        });
+        assert_eq!(game.rng, rng);
+        let fixture = if developed { "developed" } else { "fresh" };
+        println!(
+            "{fixture},{},{},{},{},{checksum:016x},{time:.3}",
+            game.cities.len(),
+            game.districts.len(),
+            game.units.len(),
+            boosts.len()
+        );
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let iterations = std::env::args()
         .nth(1)
@@ -389,6 +518,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|arg| arg == "--power-amenities") {
         return power_amenities_probe(&rules, iterations);
+    }
+    if std::env::args().any(|arg| arg == "--research-triggers") {
+        return research_triggers_probe(&rules, iterations);
     }
     println!(
         "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,observe_us,refresh_us,snapshot_us{}",

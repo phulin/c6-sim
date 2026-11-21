@@ -285,6 +285,39 @@ results for every city and matched across all runs.
 These timings cover the powered Amenity query. The processes were unpinned and
 development builds ran concurrently.
 
+## Research trigger eligibility
+
+```sh
+cargo build --locked --release --example query_bench
+taskset -c 10 target/release/examples/query_bench 2000 --research-triggers
+```
+
+The probe checks one major player's eligibility on a generated 48×32 board
+with seed 42. The fresh fixture uses the starting game. The developed fixture
+adds six cities for the player and six for a rival, with districts, units,
+improvements, completed research, and event history. The checksum covers every
+eligible technology and civic in result order. The probe also checks all RNG
+streams.
+
+The eligibility pass evaluates conditions only for research that can still
+receive a Eureka or Inspiration. It collects owned cities, operational
+districts, units, and improvements on first use and reuses those inputs
+throughout that player's pass.
+
+On 2026-11-21, baseline `2de51a0` and the updated release build each ran
+three times on the same pinned AMD EPYC 7642 vCPU with rustc 1.98.1. Each run
+timed 2,000 eligibility queries per fixture after three warmup calls. Counts,
+ordered checksums, and RNG checks matched across both builds.
+
+| Fixture | Total cities | Total districts | Total units | Eligible boosts | Ordered checksum | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Fresh | 3 | 3 | 19 | 0 | `09612b07b5ecb5a5` | 136.92 (136.73–149.49) | 7.29 (7.26–7.39) |
+| Developed | 15 | 39 | 91 | 9 | `95c4c1e499565067` | 246.75 (238.20–249.62) | 82.68 (82.50–82.91) |
+
+A second batch with the updated build alongside concurrent compilation
+measured 13.04–13.66 µs in the fresh fixture and 169.33–178.02 µs in the
+developed fixture. The timed region contains the eligibility query.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,
