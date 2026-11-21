@@ -361,10 +361,18 @@ fn tile_yields_inner(rules: &Ruleset, game: &Game, plot: PlotId, flight: bool) -
     y
 }
 pub fn city_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
-    let Some(c) = game.cities.get(id) else {
-        return Yields::ZERO;
-    };
-    city_yields_inner(rules, game, id, c, None)
+    city_yield_facts(rules, game, id).map_or(Yields::ZERO, |facts| facts.yields)
+}
+
+pub(crate) struct CityYieldFacts {
+    pub(crate) yields: Yields,
+    pub(crate) happiness: HappinessLevel,
+    pub(crate) wonder_modifiers: Adjustments,
+}
+
+pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Option<CityYieldFacts> {
+    let city = game.cities.get(id)?;
+    Some(city_yields_inner(rules, game, id, city, None))
 }
 
 /// Sample yields in the supplied city order from a single immutable game state.
@@ -374,6 +382,15 @@ pub(crate) fn owner_city_yields<'a>(
     owner: PlayerId,
     cities: &'a [CityId],
 ) -> impl Iterator<Item = (CityId, Yields)> + 'a {
+    owner_city_yield_facts(rules, game, owner, cities).map(|(id, facts)| (id, facts.yields))
+}
+
+pub(crate) fn owner_city_yield_facts<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+    cities: &'a [CityId],
+) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
     let owner_allocation = OnceCell::new();
     cities.iter().copied().filter_map(move |id| {
         let city = game.cities.get(id)?;
@@ -388,7 +405,7 @@ fn city_yields_inner(
     id: CityId,
     c: &City,
     owner_allocation: Option<&OnceCell<LuxuryAllocation>>,
-) -> Yields {
+) -> CityYieldFacts {
     let mut y = worked_plot_yields(rules, game, id, c.plot);
     if crate::capital::has_palace(game, id) {
         y += Yields {
@@ -504,10 +521,11 @@ fn city_yields_inner(
             modifier_amenities,
         )
     });
-    let happiness = HappinessLevel::from_amenities(amenities).non_food_yield_percent();
-    let happiness = if happiness > 0 {
+    let happiness = HappinessLevel::from_amenities(amenities);
+    let happiness_yields = happiness.non_food_yield_percent();
+    let happiness_yields = if happiness_yields > 0 {
         apply_percent(
-            happiness,
+            happiness_yields,
             crate::culture::empire_bonus(
                 game,
                 c.owner,
@@ -515,14 +533,14 @@ fn city_yields_inner(
             ),
         )
     } else {
-        happiness
+        happiness_yields
     };
     let mut y = y;
-    y.production = apply_percent(y.production, happiness);
-    y.gold = apply_percent(y.gold, happiness);
-    y.science = apply_percent(y.science, happiness);
-    y.culture = apply_percent(y.culture, happiness);
-    y.faith = apply_percent(y.faith, happiness);
+    y.production = apply_percent(y.production, happiness_yields);
+    y.gold = apply_percent(y.gold, happiness_yields);
+    y.science = apply_percent(y.science, happiness_yields);
+    y.culture = apply_percent(y.culture, happiness_yields);
+    y.faith = apply_percent(y.faith, happiness_yields);
     let mut y = y.scale_percent(100 + crate::diplomacy::loyalty_yield_percent(game, id));
     y.production = apply_percent(
         y.production,
@@ -550,9 +568,15 @@ fn city_yields_inner(
         }
     }
     let y = crate::civilization::complete::final_city_yields(rules, game, id, y);
-    game.players
+    let yields = game
+        .players
         .get(c.owner)
-        .map_or(y, |p| p.generated_yields(y))
+        .map_or(y, |p| p.generated_yields(y));
+    CityYieldFacts {
+        yields,
+        happiness,
+        wonder_modifiers,
+    }
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct UnitStats {

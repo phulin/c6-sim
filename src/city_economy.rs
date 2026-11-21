@@ -580,6 +580,21 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         / 1_000_000)
         .min(i64::from(i32::MAX)) as i32
 }
+
+/// Food earned this turn minus consumption, in hundredths.
+pub(crate) struct FoodBalance(i32);
+
+impl FoodBalance {
+    pub(crate) fn new(population: u32, food_yield: i32) -> Self {
+        let surplus = i64::from(food_yield) - i64::from(population) * 200;
+        Self(surplus.max(i64::from(i32::MIN)) as i32)
+    }
+
+    pub(crate) fn is_starving(&self) -> bool {
+        self.0 < 0
+    }
+}
+
 pub fn advance_growth(
     rules: &Ruleset,
     game: &mut Game,
@@ -589,7 +604,7 @@ pub fn advance_growth(
     let Some(c) = game.cities.get(city) else {
         return vec![];
     };
-    let surplus = food_yield.saturating_sub((c.population as i32).saturating_mul(200));
+    let FoodBalance(surplus) = FoodBalance::new(c.population, food_yield);
     let amount = if surplus > 0 {
         (i64::from(surplus) * i64::from(growth_percent(rules, game, city)) / 100)
             .min(i32::MAX as i64) as i32

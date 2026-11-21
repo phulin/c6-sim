@@ -1,5 +1,12 @@
 use super::*;
-use crate::city_economy::HappinessLevel;
+use crate::{
+    city_economy::{FoodBalance, HappinessLevel},
+    ordinary_content::{
+        CityCondition, PolicyEffect, active_policy_effects, city_condition,
+        city_infrastructure_loyalty, ungoverned_loyalty,
+    },
+    query::{CityYieldFacts, city_yield_facts, owner_city_yield_facts},
+};
 /// Public-rule components. Values are integer loyalty points per round.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoyaltyBreakdown {
@@ -8,8 +15,12 @@ pub struct LoyaltyBreakdown {
     pub great_works: i32,
     #[serde(default)]
     pub districts: i32,
+    #[serde(default)]
+    pub infrastructure: i32,
     pub governor: i32,
     pub happiness: i32,
+    #[serde(default)]
+    pub starvation: i32,
     pub occupation: i32,
     pub monument: i32,
     pub religion: i32,
@@ -26,8 +37,10 @@ impl LoyaltyBreakdown {
         self.population
             + self.great_works
             + self.districts
+            + self.infrastructure
             + self.governor
             + self.happiness
+            + self.starvation
             + self.occupation
             + self.monument
             + self.religion
@@ -42,16 +55,25 @@ pub fn loyalty_change(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     loyalty_breakdown(rules, game, city).total()
 }
 pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyBreakdown {
+    let Some(c) = game.cities.get(city) else {
+        return LoyaltyBreakdown::default();
+    };
+    let Some(facts) = city_yield_facts(rules, game, city) else {
+        return LoyaltyBreakdown::default();
+    };
     let counts = crate::civilization::court_love::work_counts(game);
     let pressure = citizen_pressure(rules, game, city);
-    loyalty_breakdown_with_works(rules, game, city, &counts, &pressure)
+    let ungoverned = ungoverned_loyalty(rules, game, c.owner);
+    loyalty_breakdown_with_facts(rules, game, city, &counts, &pressure, facts, ungoverned)
 }
-fn loyalty_breakdown_with_works(
+fn loyalty_breakdown_with_facts(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     counts: &BTreeMap<CityId, i32>,
     pressures: &BTreeMap<PlayerId, i64>,
+    facts: CityYieldFacts,
+    ungoverned: i32,
 ) -> LoyaltyBreakdown {
     let Some(c) = game.cities.get(city) else {
         return LoyaltyBreakdown::default();
@@ -68,12 +90,8 @@ fn loyalty_breakdown_with_works(
     // Pressure is stored in twentieths of a citizen; +0.5 denominator is ten.
     let population = (10 * (own - foreign) / (own.min(foreign) + 10)).clamp(-20, 20) as i32;
     let governor = p.governors.iter().find(|g| g.city == Some(city));
-    let garrison = crate::ordinary_content::city_condition(
-        rules,
-        game,
-        city,
-        &crate::ordinary_content::CityCondition::<Key>::Garrison,
-    );
+    let garrison = city_condition(rules, game, city, &CityCondition::<Key>::Garrison);
+    let food_balance = FoodBalance::new(c.population, facts.yields.food);
     let mut out = LoyaltyBreakdown {
         population,
         great_works: crate::civilization::court_love::penalty(rules, game, city, counts),
@@ -89,14 +107,16 @@ fn loyalty_breakdown_with_works(
                     .map(|d| d.foreign_continent_loyalty)
                     .sum()
             }),
+        infrastructure: city_infrastructure_loyalty(rules, game, city, ungoverned),
         governor: if governor.is_some() { 8 } else { 0 },
-        happiness: match crate::query::happiness(rules, game, city) {
+        happiness: match facts.happiness {
             HappinessLevel::Ecstatic => 6,
             HappinessLevel::Happy => 3,
             HappinessLevel::Content => 0,
             HappinessLevel::Displeased => -3,
             HappinessLevel::Unhappy | HappinessLevel::Unrest | HappinessLevel::Revolt => -6,
         },
+        starvation: if food_balance.is_starving() { -4 } else { 0 },
         occupation: if c.occupied && !garrison { -5 } else { 0 },
         monument: i32::from(c.districts.iter().any(|&id| {
             game.districts
@@ -118,9 +138,6 @@ fn loyalty_breakdown_with_works(
         congress: crate::congress::loyalty_delta(game, c.owner)
             + crate::congress::emergency_city_loyalty(game, city),
         ..LoyaltyBreakdown::default()
-    };
-    use crate::ordinary_content::{
-        CityCondition, PolicyEffect, active_policy_effects, city_condition,
     };
     out.policy = active_policy_effects(rules, game, c.owner)
         .map(|effect| match effect {
@@ -166,7 +183,7 @@ fn loyalty_breakdown_with_works(
     }
     out.city_state += citystate_loyalty(game, city);
     out.policy += crate::environment::foreign_continent_loyalty(game, city);
-    let wonder = crate::modifier::city_modifiers(rules, game, city);
+    let wonder = facts.wonder_modifiers;
     let base = out.total();
     let adjusted = crate::query::apply_percent(
         base.saturating_add(wonder.add.loyalty),
@@ -387,34 +404,45 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let (mut events, transferred) = reconcile_defections(rules, game);
     let counts = crate::civilization::court_love::work_counts(game);
     let dominance = crate::culture::DominanceFacts::new(game);
-    let changes: Vec<_> = game
-        .cities
-        .iter()
-        .map(|(id, c)| {
-            let pressure = citizen_pressure_with_facts(rules, game, id, &dominance);
-            let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
-            (
-                id,
-                c.owner,
-                loyalty_breakdown_with_works(rules, game, id, &counts, &pressure).total()
-                    + crate::civilization::traits::city_loyalty(rules, game, id),
-                pressure,
-                direct,
-            )
-        })
-        .collect();
-    for (id, owner, delta, pressure, direct) in changes {
+    let mut cities_by_owner = BTreeMap::<_, Vec<_>>::new();
+    for (id, city) in game.cities.iter() {
         // A fallback rebellion has already settled this city at 50 this round.
         if transferred.contains(&id) || game.systems.diplomacy.defections.contains_key(&id) {
             continue;
         }
-        let kind = game.players.get(owner).map(|p| p.kind);
-        if !matches!(
-            kind,
+        if matches!(
+            game.players.get(city.owner).map(|player| player.kind),
             Some(PlayerKind::Major | PlayerKind::CityState | PlayerKind::FreeCities)
         ) {
+            cities_by_owner.entry(city.owner).or_default().push(id);
+        }
+    }
+    let mut changes = Vec::new();
+    for (owner, cities) in cities_by_owner {
+        let ungoverned = ungoverned_loyalty(rules, game, owner);
+        for (id, facts) in owner_city_yield_facts(rules, game, owner, &cities) {
+            let pressure = citizen_pressure_with_facts(rules, game, id, &dominance);
+            let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
+            changes.push((
+                id,
+                owner,
+                loyalty_breakdown_with_facts(
+                    rules, game, id, &counts, &pressure, facts, ungoverned,
+                )
+                .total()
+                    + crate::civilization::traits::city_loyalty(rules, game, id),
+                pressure,
+                direct,
+            ));
+        }
+    }
+    // Yield queries share work per owner. Revolts still settle in CityId order.
+    changes.sort_unstable_by_key(|(id, ..)| *id);
+    for (id, owner, delta, pressure, direct) in changes {
+        if game.systems.diplomacy.defections.contains_key(&id) {
             continue;
         }
+        let kind = game.players.get(owner).map(|p| p.kind);
         if kind == Some(PlayerKind::FreeCities) {
             let cumulative = game
                 .systems
@@ -498,20 +526,25 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     events
 }
 
-/// One immutable tourist scan per observation, rather than one per city.
+/// Share immutable tourist, city yield and infrastructure work across the owner's cities.
 pub(super) fn loyalty_breakdowns(
     rules: &Ruleset,
     game: &Game,
-    cities: impl Iterator<Item = CityId>,
+    owner: PlayerId,
+    cities: &[CityId],
 ) -> BTreeMap<CityId, LoyaltyBreakdown> {
     let counts = crate::civilization::court_love::work_counts(game);
     let dominance = crate::culture::DominanceFacts::new(game);
-    cities
-        .map(|id| {
+    let ungoverned = ungoverned_loyalty(rules, game, owner);
+    owner_city_yield_facts(rules, game, owner, cities)
+        .filter(|(id, _)| game.cities.get(*id).is_some_and(|c| c.owner == owner))
+        .map(|(id, facts)| {
             let pressure = citizen_pressure_with_facts(rules, game, id, &dominance);
             (
                 id,
-                loyalty_breakdown_with_works(rules, game, id, &counts, &pressure),
+                loyalty_breakdown_with_facts(
+                    rules, game, id, &counts, &pressure, facts, ungoverned,
+                ),
             )
         })
         .collect()

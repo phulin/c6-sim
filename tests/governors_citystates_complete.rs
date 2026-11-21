@@ -1,8 +1,10 @@
 use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as d, CityStateIdentity, Command, GovernorKind, Promotion},
+    engine::{self, Simulator},
     ids::*,
     model::*,
+    production::ConstructionStatus,
     setup::{GameConfig, new_game},
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
@@ -24,20 +26,24 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId) {
             }
         }
     }
-    let plot = PlotId(0);
+    let c = add_city(&mut g, PlayerId(0), PlotId(0), 5);
+    (r, g, c)
+}
+
+fn add_city(g: &mut Game, owner: PlayerId, plot: PlotId, population: u32) -> CityId {
     let c = g.cities.insert(City {
-        owner: PlayerId(0),
-        founder: PlayerId(0),
+        owner,
+        founder: owner,
         plot,
-        population: 5,
+        population,
         loyalty: 100,
         territory: [plot].into(),
         ..City::default()
     });
-    g.players.get_mut(PlayerId(0)).unwrap().cities.push(c);
+    g.players.get_mut(owner).unwrap().cities.push(c);
     g.board.get_mut(plot).unwrap().city = Some(c);
-    g.board.get_mut(plot).unwrap().owner = Some(PlayerId(0));
-    (r, g, c)
+    g.board.get_mut(plot).unwrap().owner = Some(owner);
+    c
 }
 #[test]
 fn every_governor_tree_is_reachable_and_rejects_unowned_titles() {
@@ -311,6 +317,168 @@ fn low_loyalty_thresholds_and_age_pressure() {
         .age = c6_sim::environment::Age::Golden;
     assert_eq!(d::citizen_pressure(&r, &g, c)[&PlayerId(0)], dark * 3);
 }
+
+#[test]
+fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
+    let (rules, mut game, city) = fixture();
+    let owner = PlayerId(0);
+    let center = game.cities.get(city).unwrap().plot;
+    *game.board.get_mut(center).unwrap() = Plot {
+        terrain: Terrain::Grassland,
+        city: Some(city),
+        owner: Some(owner),
+        ..Plot::default()
+    };
+    let site = game.cities.get_mut(city).unwrap();
+    site.population = 2;
+    site.food = 300;
+    site.loyalty = 76;
+    for actor in [owner, PlayerId(1)] {
+        let player = game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+
+    assert_eq!(c6_sim::query::city_yields(&rules, &game, city).food, 200);
+    let preview = d::loyalty_breakdown(&rules, &game, city);
+    assert_eq!(preview.starvation, -4);
+    assert_eq!(
+        d::observe_governors_citystates(&rules, &game, owner).loyalty[&city],
+        preview
+    );
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(
+        owner,
+        engine::Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(owner, engine::Command::EndTurn).unwrap();
+    assert_eq!(sim.game.cities.get(city).unwrap().food, 100);
+    assert_eq!(sim.game.cities.get(city).unwrap().population, 2);
+    assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 76);
+    for actor in [PlayerId(1), PlayerId(2)] {
+        sim.execute(actor, engine::Command::EndTurn).unwrap();
+    }
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().loyalty,
+        76 + preview.total()
+    );
+
+    // A population loss can restore a zero surplus before the next Loyalty check.
+    sim.game.cities.get_mut(city).unwrap().loyalty = 76;
+    sim.execute(owner, engine::Command::EndTurn).unwrap();
+    assert_eq!(sim.game.cities.get(city).unwrap().population, 1);
+    assert_eq!(sim.game.cities.get(city).unwrap().food, 0);
+    assert_eq!(
+        c6_sim::query::city_yields(&sim.rules, &sim.game, city).food,
+        200
+    );
+    let recovered = d::loyalty_breakdown(&sim.rules, &sim.game, city);
+    assert_eq!(recovered.starvation, 0);
+    for actor in [PlayerId(1), PlayerId(2)] {
+        sim.execute(actor, engine::Command::EndTurn).unwrap();
+    }
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().loyalty,
+        76 + recovered.total()
+    );
+}
+
+#[test]
+fn government_infrastructure_loyalty_tracks_construction_pillage_governors_and_transfer() {
+    let (rules, mut game, city) = fixture();
+    let owner = PlayerId(0);
+    let other = add_city(&mut game, owner, PlotId(2), 2);
+    let plot = PlotId(1);
+    let plaza = game.districts.insert(District {
+        city,
+        plot,
+        kind: "government_plaza".into(),
+        construction: ConstructionStatus::Placed,
+        ..District::default()
+    });
+    let site = game.cities.get_mut(city).unwrap();
+    site.population = 10;
+    site.districts.push(plaza);
+    site.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.district = Some(plaza);
+    tile.owner = Some(owner);
+
+    let assert_infrastructure = |game: &Game, local: i32, remote: i32| {
+        let observed = d::observe_governors_citystates(&rules, game, owner);
+        for (id, expected) in [(city, local), (other, remote)] {
+            let breakdown = d::loyalty_breakdown(&rules, game, id);
+            assert_eq!(breakdown.infrastructure, expected);
+            assert_eq!(observed.loyalty[&id], breakdown);
+            assert_eq!(
+                c6_sim::ordinary_content::loyalty_per_turn(&rules, game, id),
+                expected
+            );
+        }
+    };
+    assert_infrastructure(&game, 0, 0);
+    game.districts.get_mut(plaza).unwrap().construction = ConstructionStatus::Complete;
+    assert_infrastructure(&game, 8, 0);
+    game.districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .install("audience_chamber".into());
+    assert_infrastructure(&game, 6, -2);
+
+    game.players.get_mut(owner).unwrap().governor_titles = 1;
+    d::apply(
+        &rules,
+        &mut game,
+        owner,
+        Command::AppointGovernor {
+            kind: GovernorKind::Magnus,
+            city: other,
+        },
+    );
+    assert!(d::established_governor(&game, other).is_none());
+    assert_infrastructure(&game, 6, 0);
+    d::apply(
+        &rules,
+        &mut game,
+        owner,
+        Command::AssignGovernor {
+            kind: GovernorKind::Magnus,
+            city: None,
+        },
+    );
+    assert_infrastructure(&game, 6, -2);
+
+    game.districts
+        .get_mut(plaza)
+        .unwrap()
+        .buildings
+        .set_pillaged("audience_chamber", true);
+    assert_infrastructure(&game, 8, 0);
+    let district = game.districts.get_mut(plaza).unwrap();
+    district.buildings.set_pillaged("audience_chamber", false);
+    district.pillaged = true;
+    assert_infrastructure(&game, 0, 0);
+    game.districts.get_mut(plaza).unwrap().pillaged = false;
+    assert_infrastructure(&game, 6, -2);
+
+    assert_eq!(d::loyalty_breakdown(&rules, &game, city).starvation, -4);
+    engine::transfer_city(&rules, &mut game, city, PlayerId(1)).unwrap();
+    assert!(!game.districts.contains(plaza));
+    let transferred = d::loyalty_breakdown(&rules, &game, city);
+    assert_eq!(transferred.infrastructure, 0);
+    assert_eq!(transferred.starvation, -4);
+    assert_eq!(d::loyalty_breakdown(&rules, &game, other).infrastructure, 0);
+}
+
 #[test]
 fn building_dependent_envoy_tiers() {
     let (r, mut g, c) = fixture();

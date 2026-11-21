@@ -842,7 +842,7 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 _ => 0,
             })
             .sum::<i32>()
-        + infrastructure_loyalty(game, city);
+        + city_infrastructure_loyalty(rules, game, city, ungoverned_loyalty(rules, game, c.owner));
     let wonder = city_modifiers(rules, game, city);
     crate::query::apply_percent(
         ordinary.saturating_add(wonder.add.loyalty),

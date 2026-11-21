@@ -2412,14 +2412,7 @@ pub fn observe_governors_citystates(
     GovernorCitystateObservation {
         governors: observed_governors(p),
         city_states,
-        loyalty: loyalty_breakdowns(
-            rules,
-            game,
-            p.cities
-                .iter()
-                .copied()
-                .filter(|&id| game.cities.get(id).is_some_and(|c| c.owner == actor)),
-        ),
+        loyalty: loyalty_breakdowns(rules, game, actor, &p.cities),
         levies: game
             .systems
             .diplomacy

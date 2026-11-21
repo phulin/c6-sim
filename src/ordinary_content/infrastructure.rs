@@ -448,27 +448,65 @@ pub fn infrastructure_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i
         })
         .sum()
 }
-pub fn infrastructure_loyalty(game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
+pub(crate) fn ungoverned_loyalty(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
+    ungoverned_loyalty_with(game, owner, |city, key| {
+        super::city_condition(rules, game, city, &CityCondition::Building(key))
+    })
+}
+
+fn ungoverned_loyalty_with(
+    game: &Game,
+    owner: PlayerId,
+    operational_building: impl Fn(CityId, &str) -> bool,
+) -> i32 {
+    let Some(player) = game.players.get(owner) else {
         return 0;
     };
-    if c.governor.is_none()
-        && game.players.get(c.owner).is_some_and(|p| {
-            p.cities.iter().any(|id| {
-                game.cities.get(*id).is_some_and(|c| {
-                    c.districts.iter().any(|d| {
-                        game.districts
-                            .get(*d)
-                            .is_some_and(|d| d.building_operational("audience_chamber"))
-                    })
+    INFRASTRUCTURE
+        .iter()
+        .filter_map(|definition| {
+            let amount = definition.effects.iter().find_map(|effect| match *effect {
+                UngovernedLoyalty(amount) => Some(amount),
+                _ => None,
+            })?;
+            player
+                .cities
+                .iter()
+                .copied()
+                .any(|city| {
+                    game.cities.get(city).is_some_and(|c| c.owner == owner)
+                        && operational_building(city, definition.key)
                 })
+                .then_some(amount)
+        })
+        .sum()
+}
+
+/// Building Loyalty for callers without ruleset context.
+pub fn infrastructure_loyalty(game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city).filter(|c| c.governor.is_none()) else {
+        return 0;
+    };
+    ungoverned_loyalty_with(game, c.owner, |city, key| {
+        game.cities.get(city).is_some_and(|c| {
+            c.districts.iter().any(|&id| {
+                game.districts
+                    .get(id)
+                    .is_some_and(|d| d.building_operational(key))
             })
         })
-    {
-        -2
-    } else {
-        0
-    }
+    })
+}
+
+pub(crate) fn city_infrastructure_loyalty(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    ungoverned: i32,
+) -> i32 {
+    let plaza = super::city_condition(rules, game, city, &CityCondition::District("government_plaza"));
+    let governed = super::city_condition(rules, game, city, &CityCondition::<Key>::Governor);
+    8 * i32::from(plaza) + if governed { 0 } else { ungoverned }
 }
 /// The shared capture bonus for the legacy non-unit rate path.
 pub fn infrastructure_production_percent(
