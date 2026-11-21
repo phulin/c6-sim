@@ -1,4 +1,5 @@
 //! Movement costs from owned unit abilities and the facts of a single step.
+use super::{Entry, Landing};
 use crate::{
     MovementPoints,
     geography::NaturalWonder,
@@ -10,6 +11,12 @@ use crate::{
     visibility::Observation,
 };
 use serde::{Deserialize, Serialize};
+
+mod transit;
+pub(crate) use transit::{
+    PreparedTransit, TransitBudget, TransitWaypoint, observed_transit_budget,
+    observed_transit_edge, prepare_transit,
+};
 
 /// Cost rules known to the unit's owner, independent of destination state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -466,6 +473,24 @@ fn member_cost(
     classify_hidden: bool,
 ) -> Result<(StepCost, bool), String> {
     let unit = game.units.get(id).ok_or("unknown unit")?;
+    let profile = cost_profile(rules, game, id).ok_or("unknown movement capabilities")?;
+    let (cost, entry) =
+        member_cost_for(rules, game, (id, unit, profile), to, classify_hidden, &[])?;
+    match entry {
+        Entry::Known(landing) if landing.can_stop() => Ok((cost, false)),
+        Entry::HiddenBlock => Ok((cost, true)),
+        _ => Err("destination is impassable, closed, or occupied".into()),
+    }
+}
+
+fn member_cost_for(
+    rules: &Ruleset,
+    game: &Game,
+    (id, unit, profile): (UnitId, &Unit, MovementCostProfile),
+    to: PlotId,
+    classify_hidden: bool,
+    participants: &[UnitId],
+) -> Result<(StepCost, Entry), String> {
     let definition = rules.units.get(&unit.kind).ok_or("unknown unit kind")?;
     let adjacent = game.board.distance(unit.plot, to) == Some(1);
     if !adjacent
@@ -473,11 +498,10 @@ fn member_cost(
     {
         return Err("destination is not adjacent".into());
     }
-    let entry = super::assess_entry(rules, game, id, to, classify_hidden);
-    if entry == super::Entry::KnownBlock {
+    let entry = super::assess_entry_for(rules, game, id, unit, to, classify_hidden, participants);
+    if entry == Entry::Known(Landing::Blocked) {
         return Err("destination is impassable, closed, or occupied".into());
     }
-    let profile = cost_profile(rules, game, id).ok_or("unknown movement capabilities")?;
     let from = game.board.get(unit.plot).ok_or("unknown origin")?;
     let destination = game.board.get(to).ok_or("unknown destination")?;
     let step = StepTerrain {
@@ -526,7 +550,7 @@ fn member_cost(
                 ordinary
             }
         },
-        entry == super::Entry::HiddenBlock,
+        entry,
     ))
 }
 
@@ -620,31 +644,42 @@ pub(crate) fn observed_member_can_enter<'a>(
     plot: PlotId,
     occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
 ) -> bool {
+    observed_member_landing(rules, o, id, unit, plot, occupants).can_stop()
+}
+
+pub(crate) fn observed_member_landing<'a>(
+    rules: &Ruleset,
+    o: &Observation,
+    id: UnitId,
+    unit: &Unit,
+    plot: PlotId,
+    occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
+) -> Landing {
     if !crate::unit_orders::has_route_domain(rules, unit)
         || crate::cliffs::observed_blocked(rules, o, id, unit, plot)
     {
-        return false;
+        return Landing::Blocked;
     }
     let Some(tile) = o.known_tiles.get(&plot) else {
-        return true;
+        return Landing::Open;
     };
     if crate::fortifications::observed_protects(o, tile.owner.unwrap_or(unit.owner), plot)
         && tile.owner.is_some_and(|owner| owner != unit.owner)
     {
-        return false;
+        return Landing::Blocked;
     }
     if crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
         && !crate::query::is_water(tile)
         && crate::bridges::observed_deck(rules, o, unit.plot)
         && !crate::bridges::observed_land_edge(rules, o, unit.plot, plot)
     {
-        return false;
+        return Landing::Blocked;
     }
     if o.unit_movement.get(&id).is_some_and(|caps| {
         caps.domain == crate::rules::Domain::Sea
             && !crate::canals::observed_naval_edge(o, unit.plot, plot)
     }) {
-        return false;
+        return Landing::Blocked;
     }
     if o.unit_movement.get(&id).is_some_and(|caps| {
         !(caps.domain == crate::rules::Domain::Land
@@ -656,50 +691,59 @@ pub(crate) fn observed_member_can_enter<'a>(
                 crate::canals::observed_naval_passage(rules, o, plot),
             )
     }) {
-        return false;
+        return Landing::Blocked;
     }
     if !o.visible.contains(&plot) {
-        return true;
+        return Landing::Open;
     }
     let Some(def) = rules.units.get(&unit.kind) else {
-        return true;
+        return Landing::Open;
     };
+    if o.geography
+        .wonders
+        .values()
+        .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
+        || o.cities
+            .iter()
+            .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
+        || !observed_territorial_entry_allowed(rules, o, id, unit, tile.owner)
+    {
+        return Landing::Blocked;
+    }
     let mut occupants = occupants
         .filter(|&(other, v)| other != id && v.plot == plot)
         .peekable();
-    let blocked = occupants.peek().is_some() && {
-        let embarked = observed_embarked_after(rules, o, unit, plot).unwrap_or(false);
-        let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
-        let bridge_deck = crate::bridges::observed_deck(rules, o, plot);
-        let arriving_on_deck = def.domain == crate::rules::Domain::Land && !embarked;
-        occupants.any(|(_, v)| {
-            if bridge_deck
-                && arriving_on_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
-            {
-                return false;
-            }
-            !crate::tactics::observed_hostile_entry_for(rules, o, id, unit, v)
-                && crate::query::occupancy_blocks(
-                    mover,
-                    super::OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
-                    v.owner == o.player_id,
-                    v.kind == "spy",
-                )
-        })
-    };
-    !blocked
-        && !o
-            .geography
-            .wonders
-            .values()
-            .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
-        && !o
-            .cities
-            .iter()
-            .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
-        && crate::query::movement::observed_territorial_entry_allowed(
-            rules, o, id, unit, tile.owner,
-        )
+    if occupants.peek().is_none() {
+        return Landing::Open;
+    }
+    let embarked = observed_embarked_after(rules, o, unit, plot).unwrap_or(false);
+    let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
+    let bridge_deck = crate::bridges::observed_deck(rules, o, plot);
+    let arriving_on_deck = def.domain == Domain::Land && !embarked;
+    let mut landing = Landing::Open;
+    for (_, view) in occupants {
+        if bridge_deck
+            && arriving_on_deck != crate::bridges::deck_unit(rules, &view.kind, view.embarked)
+        {
+            continue;
+        }
+        let hostile = o
+            .known_players
+            .get(&view.owner)
+            .is_some_and(|player| player.at_war);
+        landing = landing.combine(super::occupancy_landing(
+            mover,
+            super::OccupancyLayer::for_unit(rules, &view.kind, view.embarked),
+            view.owner == o.player_id,
+            hostile,
+            hostile && crate::tactics::observed_hostile_entry_for(rules, o, id, unit, view),
+            view.kind == "spy",
+        ));
+        if landing == Landing::Blocked {
+            break;
+        }
+    }
+    landing
 }
 
 fn observed_step_cost(
@@ -712,6 +756,18 @@ fn observed_step_cost(
     tunnel: impl Fn() -> bool,
 ) -> Option<StepCost> {
     let profile = *observation.movement_cost_profiles.get(&id)?;
+    observed_step_cost_with_profile(rules, observation, unit, to, adjacent, tunnel, profile)
+}
+
+fn observed_step_cost_with_profile(
+    rules: &Ruleset,
+    observation: &Observation,
+    unit: &Unit,
+    to: PlotId,
+    adjacent: bool,
+    tunnel: impl Fn() -> bool,
+    profile: MovementCostProfile,
+) -> Option<StepCost> {
     let tunnel_cost = StepCost {
         price: MovementPoints::from_whole(2),
         strict: true,
@@ -750,6 +806,13 @@ fn observed_step_cost(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct RouteEdge {
+    pub to: PlotId,
+    pub adjacent: bool,
+    pub tunnel: bool,
+}
+
 /// Estimate a future move using remembered facts. Actual movement admission and
 /// zone-of-control settlement still come from the normal step resolver.
 pub(crate) fn observed_route_step(
@@ -757,8 +820,11 @@ pub(crate) fn observed_route_step(
     observation: &Observation,
     id: UnitId,
     unit: &Unit,
-    to: PlotId,
-    (adjacent, tunnel): (bool, bool),
+    RouteEdge {
+        to,
+        adjacent,
+        tunnel,
+    }: RouteEdge,
 ) -> Option<(MovementPoints, bool)> {
     let cost = observed_step_cost(rules, observation, id, unit, to, adjacent, || tunnel)?;
     let current_full = unit.movement_start.unwrap_or(MovementPoints::ZERO);
@@ -860,36 +926,17 @@ pub(crate) fn observed_affordability_for<'a>(
                 .map(|stats| stats.movement)
         })
     };
-    let movement_delta = |unit: &Unit| {
-        let congress = observation.domains.congress.as_ref()?;
-        let bonus = |plot| {
-            let owner = current_tile(plot)?.owner;
-            Some(
-                congress
-                    .emergencies
-                    .iter()
-                    .filter(|c| {
-                        c.started
-                            && !c.resolved
-                            && c.deadline > observation.turn
-                            && c.members.contains(&unit.owner)
-                            && c.kind.aggressor() == owner
-                    })
-                    .map(|c| {
-                        c.kind
-                            .armed()
-                            .map_or(0, crate::congress::ArmedKind::active_movement)
-                    })
-                    .sum::<i32>(),
-            )
-        };
-        Some(bonus(to)? - bonus(unit.plot)?)
-    };
     let affordability = |cost, id, unit: &Unit| {
         if unit.movement.is_empty() {
             return Affordability::Unaffordable;
         }
-        let Some(delta) = movement_delta(unit) else {
+        let Some(delta) =
+            current_tile(unit.plot)
+                .zip(current_tile(to))
+                .and_then(|(from, destination)| {
+                    observed_movement_delta(observation, unit.owner, from, destination)
+                })
+        else {
             return Affordability::Unresolved;
         };
         member_affordability(
@@ -955,6 +1002,34 @@ pub(crate) fn observed_affordability_for<'a>(
         .fold(own_affordability.and(landing), |result, (member, peer)| {
             result.and(affordability(combined, member, peer))
         })
+}
+
+fn observed_movement_delta(
+    observation: &Observation,
+    owner: crate::ids::PlayerId,
+    from: &Plot,
+    to: &Plot,
+) -> Option<i32> {
+    let congress = observation.domains.congress.as_ref()?;
+    let bonus = |plot: &Plot| {
+        congress
+            .emergencies
+            .iter()
+            .filter(|c| {
+                c.started
+                    && !c.resolved
+                    && c.deadline > observation.turn
+                    && c.members.contains(&owner)
+                    && c.kind.aggressor() == plot.owner
+            })
+            .map(|c| {
+                c.kind
+                    .armed()
+                    .map_or(0, crate::congress::ArmedKind::active_movement)
+            })
+            .sum::<i32>()
+    };
+    Some(bonus(to) - bonus(from))
 }
 
 fn truth_tunnel(game: &Game, from: PlotId, to: PlotId) -> bool {

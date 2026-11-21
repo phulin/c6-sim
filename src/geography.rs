@@ -896,10 +896,65 @@ pub fn terrain_movement_cost(game: &Game, plot: PlotId) -> i32 {
 }
 /// Grants semantic permanent abilities. Lysefjord supplies XP sufficient for the next external promotion decision.
 pub fn unit_moved(rules: &Ruleset, game: &mut Game, unit: UnitId) {
-    grant_unit_abilities(rules, game, unit, true);
+    if let Some(plot) = game.units.get(unit).map(|u| u.plot) {
+        grant_unit_abilities(rules, game, unit, plot, true);
+    }
 }
-fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered: bool) {
-    let Some(u) = game.units.get(unit).cloned() else {
+
+/// Waypoints have no occupancy and cannot trigger entry displacement.
+pub(crate) fn unit_passed_through(rules: &Ruleset, game: &mut Game, unit: UnitId, plot: PlotId) {
+    grant_unit_abilities(rules, game, unit, plot, false);
+}
+
+fn adjacent_unit_gift(def: &crate::rules::UnitDef, wonder: NaturalWonder) -> Option<Gift> {
+    let land_combat = def.domain == Domain::Land && def.melee > 0;
+    match wonder {
+        NaturalWonder::GiantsCauseway if land_combat => Some(Gift::SpearOfFionn),
+        NaturalWonder::Matterhorn if land_combat => Some(Gift::AlpineTraining),
+        NaturalWonder::MountEverest if def.class == crate::rules::UnitClass::Religious => {
+            Some(Gift::EverestTraining)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn entry_hill_discount(
+    definition: &crate::rules::UnitDef,
+    adjacent: impl IntoIterator<Item = NaturalWonder>,
+) -> bool {
+    adjacent.into_iter().any(|wonder| {
+        matches!(
+            adjacent_unit_gift(definition, wonder),
+            Some(Gift::AlpineTraining | Gift::EverestTraining)
+        )
+    })
+}
+
+pub(crate) fn truth_entry_hill_discount(
+    game: &Game,
+    definition: &crate::rules::UnitDef,
+    plot: PlotId,
+) -> bool {
+    entry_hill_discount(
+        definition,
+        adjacent_instances(game, plot)
+            .into_iter()
+            .map(|(_, w, _)| w.kind),
+    )
+}
+
+pub(crate) fn entry_displaces(wonder: NaturalWonder) -> bool {
+    wonder == NaturalWonder::BermudaTriangle
+}
+
+fn grant_unit_abilities(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    plot: PlotId,
+    entered: bool,
+) {
+    let Some(u) = game.units.get(unit) else {
         return;
     };
     let Some(def) = rules.units.get(&u.kind) else {
@@ -907,17 +962,15 @@ fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered:
     };
     let land_combat = def.domain == Domain::Land && def.melee > 0;
     let naval = def.domain == Domain::Sea && def.melee > 0;
-    let religious = def.class == crate::rules::UnitClass::Religious;
-    let adj: Vec<_> = adjacent_instances(game, u.plot)
+    let adj: Vec<_> = adjacent_instances(game, plot)
         .into_iter()
         .map(|(id, w, _)| (id, w.kind))
         .collect();
+    let kind = u.kind.clone();
     let mut gifts = Vec::new();
     for (id, k) in adj {
+        gifts.extend(adjacent_unit_gift(def, k));
         match k {
-            NaturalWonder::GiantsCauseway if land_combat => gifts.push(Gift::SpearOfFionn),
-            NaturalWonder::Matterhorn if land_combat => gifts.push(Gift::AlpineTraining),
-            NaturalWonder::MountEverest if religious => gifts.push(Gift::EverestTraining),
             NaturalWonder::Lysefjord
                 if naval
                     && game
@@ -926,7 +979,7 @@ fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered:
                         .fjord_visits
                         .entry(unit)
                         .or_default()
-                        .insert(format!("{}:{}", id.0, u.kind)) =>
+                        .insert(format!("{}:{}", id.0, kind)) =>
             {
                 let u = game.units.get_mut(unit).unwrap();
                 u.experience = u.experience.max(15 * (u.promotions.len() as u32 + 1));
@@ -934,10 +987,10 @@ fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered:
             _ => {}
         }
     }
-    if let Some((_, k)) = natural_wonder_at(game, u.plot) {
+    if let Some((_, k)) = natural_wonder_at(game, plot) {
         match k {
             NaturalWonder::FountainOfYouth if land_combat => gifts.push(Gift::WaterOfLife),
-            NaturalWonder::BermudaTriangle if entered => {
+            k if entered && entry_displaces(k) => {
                 if naval {
                     gifts.push(Gift::MysteriousCurrents)
                 }
@@ -955,7 +1008,7 @@ fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered:
                 // Destination distribution is this simulator's explicit approximation; gameplay RNG only.
                 candidates.sort_by_key(|p| {
                     (
-                        std::cmp::Reverse(game.board.distance(u.plot, *p).unwrap_or(0)),
+                        std::cmp::Reverse(game.board.distance(plot, *p).unwrap_or(0)),
                         *p,
                     )
                 });
@@ -978,10 +1031,21 @@ fn grant_unit_abilities(rules: &Ruleset, game: &mut Game, unit: UnitId, entered:
         .extend(gifts);
 }
 pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
+    refresh_discoveries_with_passage(rules, game, None, &BTreeSet::new(), &BTreeSet::new());
+}
+
+pub(crate) fn refresh_discoveries_with_passage(
+    rules: &Ruleset,
+    game: &mut Game,
+    passage: Option<&crate::visibility::PassageSight>,
+    passage_players: &BTreeSet<PlayerId>,
+    journey_sight: &BTreeSet<PlotId>,
+) {
     refresh_city_effects(game);
     let units: Vec<_> = game.units.ids().collect();
     for unit in units {
-        grant_unit_abilities(rules, game, unit, false);
+        let plot = game.units.get(unit).unwrap().plot;
+        grant_unit_abilities(rules, game, unit, plot, false);
     }
     game.systems
         .geography
@@ -994,7 +1058,10 @@ pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
     let players: Vec<_> = game.players.ids().collect();
     for actor in players {
         let p = game.players.get(actor).unwrap();
-        let visible = p.visible.clone();
+        let mut visible = p.visible.clone();
+        if passage_players.contains(&actor) {
+            visible.extend(journey_sight.iter().copied());
+        }
         let home = p
             .capital
             .and_then(|c| game.cities.get(c))
@@ -1145,13 +1212,21 @@ pub fn refresh_discoveries(rules: &Ruleset, game: &mut Game) {
                             .get(&u.kind)
                             .is_some_and(|d| d.class == crate::rules::UnitClass::Recon)
                 })
-                .find(|(_, u)| {
-                    tiles.iter().any(|p| {
-                        game.board
-                            .distance(u.plot, *p)
-                            .is_some_and(|d| d <= rules.units[&u.kind].sight)
-                            && line_of_sight(game, u.plot, *p)
-                    })
+                .find(|(unit, u)| {
+                    let sees = |from| {
+                        tiles.iter().any(|p| {
+                            game.board
+                                .distance(from, *p)
+                                .is_some_and(|d| d <= rules.units[&u.kind].sight)
+                                && line_of_sight(game, from, *p)
+                        })
+                    };
+                    sees(u.plot)
+                        || passage.is_some_and(|passage| {
+                            passage.actor == actor
+                                && passage.participants.contains(unit)
+                                && passage.waypoints.iter().any(|waypoint| sees(waypoint.plot))
+                        })
                 })
                 .map(|(id, _)| id);
             if let Some(unit) = explorer {
@@ -1187,8 +1262,9 @@ pub fn turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .filter(|(_, u)| u.owner == actor)
         .map(|(id, _)| id)
         .collect();
-    for u in units {
-        grant_unit_abilities(rules, game, u, false)
+    for id in units {
+        let plot = game.units.get(id).unwrap().plot;
+        grant_unit_abilities(rules, game, id, plot, false);
     }
     game.systems
         .geography

@@ -103,6 +103,10 @@ pub fn blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
     let Some(u) = game.units.get(id) else {
         return true;
     };
+    blocked_for(rules, game, u, to)
+}
+
+pub(crate) fn blocked_for(rules: &Ruleset, game: &Game, u: &Unit, to: PlotId) -> bool {
     if !rules
         .units
         .get(&u.kind)

@@ -616,21 +616,37 @@ pub(crate) fn unit_sight_range_with_carriers(
         rules,
         game,
         id,
-        unit.owner,
+        unit,
         definition,
         carrier_ranges,
     ))
+}
+
+pub(crate) fn unit_sight_range_with_embarkation(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    embarked: bool,
+) -> Option<u32> {
+    let unit = game.units.get(id)?;
+    if unit.embarked == embarked {
+        return unit_sight_range(rules, game, id);
+    }
+    let definition = rules.units.get(&unit.kind)?;
+    game.players.get(unit.owner)?;
+    // Only land units change embarkation, so carrier sight is irrelevant here.
+    Some(intrinsic_sight(rules, game, id, unit, definition, embarked))
 }
 
 fn effective_sight(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
-    owner: PlayerId,
+    unit: &Unit,
     definition: &UnitDef,
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> u32 {
-    let own = intrinsic_sight(rules, game, id, owner, definition);
+    let own = intrinsic_sight(rules, game, id, unit, definition, unit.embarked);
     if definition.class != UnitClass::NavalCarrier {
         return own;
     }
@@ -647,15 +663,20 @@ fn intrinsic_sight(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
-    owner: PlayerId,
+    unit: &Unit,
     definition: &UnitDef,
+    embarked: bool,
 ) -> u32 {
     definition.sight
-        + crate::civilization::complete::sight_bonus(rules, game, id)
+        + crate::civilization::complete::sight_bonus_for(rules, game, unit, embarked)
         + crate::tactics::sight_bonus(game, id)
         + if definition.domain == Domain::Sea {
-            crate::culture::empire_bonus(game, owner, crate::culture::EmpireBonusKind::NavalSight)
-                .max(0) as u32
+            crate::culture::empire_bonus(
+                game,
+                unit.owner,
+                crate::culture::EmpireBonusKind::NavalSight,
+            )
+            .max(0) as u32
         } else {
             0
         }
@@ -698,7 +719,7 @@ fn onboard_sight<'a>(
                 .then(|| {
                     (
                         carrier,
-                        intrinsic_sight(rules, game, id, unit.owner, definition),
+                        intrinsic_sight(rules, game, id, unit, definition, unit.embarked),
                     )
                 })
         })
@@ -883,7 +904,7 @@ fn unescorted_stats(
             } else {
                 0
             },
-        sight: effective_sight(rules, game, id, unit.owner, d, None),
+        sight: effective_sight(rules, game, id, unit, d, None),
     })
 }
 /// Own-unit capabilities, independent of destination knowledge or occupancy.
@@ -1054,14 +1075,61 @@ pub(crate) fn occupancy_blocks(
     !covert && !mover.shares_tile_as_trader(other) && (!same_owner || other == Some(mover))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Landing {
+    Open,
+    PassThrough,
+    StopOnly,
+    Blocked,
+}
+
+impl Landing {
+    pub(crate) fn can_stop(self) -> bool {
+        matches!(self, Self::Open | Self::StopOnly)
+    }
+
+    pub(crate) fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Blocked, _)
+            | (_, Self::Blocked)
+            | (Self::PassThrough, Self::StopOnly)
+            | (Self::StopOnly, Self::PassThrough) => Self::Blocked,
+            (Self::PassThrough, _) | (_, Self::PassThrough) => Self::PassThrough,
+            (Self::StopOnly, _) | (_, Self::StopOnly) => Self::StopOnly,
+            _ => Self::Open,
+        }
+    }
+}
+
+fn occupancy_landing(
+    mover: OccupancyLayer,
+    other: Option<OccupancyLayer>,
+    friendly: bool,
+    hostile: bool,
+    hostile_entry: bool,
+    covert: bool,
+) -> Landing {
+    if covert || mover.shares_tile_as_trader(other) {
+        return Landing::Open;
+    }
+    if hostile_entry {
+        return Landing::StopOnly;
+    }
+    match (occupancy_blocks(mover, other, friendly, covert), hostile) {
+        (true, true) => Landing::Blocked,
+        (true, false) => Landing::PassThrough,
+        (false, true) => Landing::StopOnly,
+        (false, false) => Landing::Open,
+    }
+}
+
 pub fn can_enter(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
-    assess_entry(rules, game, id, to, false) == Entry::Open
+    matches!(assess_entry(rules, game, id, to, false), Entry::Known(landing) if landing.can_stop())
 }
 
 #[derive(PartialEq, Eq)]
 enum Entry {
-    Open,
-    KnownBlock,
+    Known(Landing),
     HiddenBlock,
 }
 
@@ -1075,19 +1143,31 @@ fn assess_entry(
     classify_hidden: bool,
 ) -> Entry {
     let Some(u) = game.units.get(id) else {
-        return Entry::KnownBlock;
+        return Entry::Known(Landing::Blocked);
     };
+    assess_entry_for(rules, game, id, u, to, classify_hidden, &[])
+}
+
+fn assess_entry_for(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    u: &Unit,
+    to: PlotId,
+    classify_hidden: bool,
+    participants: &[UnitId],
+) -> Entry {
     if crate::trade::is_trader(&u.kind) {
-        return Entry::KnownBlock;
+        return Entry::Known(Landing::Blocked);
     }
     let Some(d) = rules.units.get(&u.kind) else {
-        return Entry::KnownBlock;
+        return Entry::Known(Landing::Blocked);
     };
     let Some(p) = game.board.get(to) else {
-        return Entry::KnownBlock;
+        return Entry::Known(Landing::Blocked);
     };
     let capabilities = movement_capabilities(rules, game, id);
-    if crate::cliffs::blocked(rules, game, id, to)
+    if crate::cliffs::blocked_for(rules, game, u, to)
         || d.domain == Domain::Land
             && !u.embarked
             && crate::bridges::deck(rules, game, u.plot)
@@ -1119,47 +1199,57 @@ fn assess_entry(
                 || capabilities.is_some_and(|c| c.archaeologist_borders),
         )
     {
-        return Entry::KnownBlock;
+        return Entry::Known(Landing::Blocked);
     }
     // Music Censorship is a foreign policy absent from the actor's view.
     let mut hidden =
         u.kind == "rock_band" && crate::rock_bands::may_enter(rules, game, id, to) == Some(false);
     if hidden && !classify_hidden {
-        return Entry::KnownBlock;
+        return Entry::Known(Landing::Blocked);
     }
     let mut occupants = game
         .units
         .iter()
-        .filter(|&(other, v)| other != id && v.plot == to)
+        .filter(|&(other, v)| other != id && v.plot == to && !participants.contains(&other))
         .peekable();
+    let mut landing = Landing::Open;
     if occupants.peek().is_some() {
         let embarked = crate::bridges::embarked_after(rules, game, u, to);
         let mover = OccupancyLayer::new(d.domain, d.class, embarked);
         let bridge_deck = crate::bridges::deck(rules, game, to);
         let arriving_on_deck = d.domain == Domain::Land && !embarked;
         for (other, v) in occupants {
-            if (!bridge_deck
-                || arriving_on_deck == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
-                && !crate::tactics::hostile_entry_allowed(rules, game, id, other)
-                && occupancy_blocks(
-                    mover,
-                    OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
-                    v.owner == u.owner,
-                    v.kind == "spy",
-                )
+            if bridge_deck
+                && arriving_on_deck != crate::bridges::deck_unit(rules, &v.kind, v.embarked)
             {
-                if !classify_hidden || crate::visibility::unit_visible(rules, game, u.owner, other)
-                {
-                    return Entry::KnownBlock;
-                }
+                continue;
+            }
+            let hostile = at_war(game, u.owner, v.owner);
+            let entry = occupancy_landing(
+                mover,
+                OccupancyLayer::for_unit(rules, &v.kind, v.embarked),
+                v.owner == u.owner,
+                hostile,
+                hostile && crate::tactics::hostile_entry_allowed_for(rules, game, u, other, v),
+                v.kind == "spy",
+            );
+            if classify_hidden
+                && matches!(entry, Landing::Blocked | Landing::PassThrough)
+                && !crate::visibility::unit_visible(rules, game, u.owner, other)
+            {
                 hidden = true;
+                continue;
+            }
+            landing = landing.combine(entry);
+            if landing == Landing::Blocked {
+                return Entry::Known(landing);
             }
         }
     }
-    if hidden {
+    if hidden && (landing != Landing::PassThrough || !participants.is_empty()) {
         Entry::HiddenBlock
     } else {
-        Entry::Open
+        Entry::Known(landing)
     }
 }
 

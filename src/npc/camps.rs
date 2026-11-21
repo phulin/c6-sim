@@ -215,6 +215,12 @@ fn maintain_camp(rules: &Ruleset, game: &mut Game, owner: PlayerId, home: PlotId
 /// A scout's own line of sight records the city. The scout must return to its home
 /// neighborhood after scouting, including when the outpost is guarded or on land.
 pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) {
+    if let Some(unit) = game.units.get(id) {
+        on_unit_enter_at(rules, game, id, unit.plot);
+    }
+}
+
+pub(crate) fn on_unit_enter_at(rules: &Ruleset, game: &mut Game, id: UnitId, position: PlotId) {
     let Some(CampUnit {
         home,
         role: Role::Scout { report },
@@ -231,7 +237,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) {
     if !matches!(camp.phase, CampPhase::Scouting) {
         return;
     }
-    let (owner, position) = (unit.owner, unit.plot);
+    let owner = unit.owner;
     let Some(distance) = game.board.distance(position, home) else {
         return;
     };

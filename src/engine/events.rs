@@ -216,13 +216,22 @@ fn settle_effects(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
 /// Reconcile and refresh knowledge before evaluating research triggers. Any
 /// effects from the refresh or triggers settle before publishing the decision.
 pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
+    publish_decisions_with_passage(rules, game, trace, None);
+}
+
+pub(super) fn publish_decisions_with_passage(
+    rules: &Ruleset,
+    game: &mut Game,
+    trace: &mut Vec<String>,
+    mut passage: Option<&crate::visibility::PassageSight>,
+) {
     settle_effects(rules, game, trace);
     // Each city-state awards its first-meet envoys once. Each successful
     // research trigger consumes one boost for a player and catalog entry.
     loop {
         game.flow.phase = ResolutionPhase::Visibility;
         let first_meets = game.systems.diplomacy.first_meet_envoys.len();
-        crate::visibility::refresh_visibility(rules, game);
+        crate::visibility::refresh_visibility_with_passage(rules, game, passage.take());
         crate::unit_orders::reconcile(rules, game, trace);
         if !game.flow.pending_events.is_empty() {
             settle_effects(rules, game, trace);

@@ -4,6 +4,8 @@ use crate::{engine::Command, ids::PlayerId, model::Game};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
     pub visible_villages: BTreeSet<PlotId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub visible_outposts: BTreeSet<PlotId>,
     /// Only this observer's own camp assignments.
     pub missions: BTreeMap<UnitId, UnitMission>,
 }
@@ -16,10 +18,8 @@ pub enum UnitMission {
 }
 
 pub fn observe(game: &Game, actor: PlayerId) -> Observation {
-    let Some(player) = game.players.get(actor) else {
-        return Observation::default();
-    };
-    let missions = game
+    let mut view = observe_movement(game, actor);
+    view.missions = game
         .systems
         .npc
         .units
@@ -38,6 +38,13 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
             (*id, mission)
         })
         .collect();
+    view
+}
+
+pub(crate) fn observe_movement(game: &Game, actor: PlayerId) -> Observation {
+    let Some(player) = game.players.get(actor) else {
+        return Observation::default();
+    };
     Observation {
         visible_villages: game
             .systems
@@ -46,7 +53,14 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
             .intersection(&player.visible)
             .copied()
             .collect(),
-        missions,
+        visible_outposts: game
+            .world
+            .camps
+            .keys()
+            .copied()
+            .filter(|plot| player.visible.contains(plot))
+            .collect(),
+        ..Default::default()
     }
 }
 

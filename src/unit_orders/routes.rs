@@ -3,7 +3,10 @@ use crate::{
     hex::HexGeometry,
     ids::{PlotId, UnitId},
     model::Terrain,
-    query::movement,
+    query::{
+        Landing,
+        movement::{self, TransitBudget},
+    },
     rules::{Domain, Ruleset},
     visibility::{Observation, UnitView},
 };
@@ -22,6 +25,34 @@ struct Position {
     embarked: u8,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Transit {
+    refreshed: TransitBudget,
+    current: Option<TransitBudget>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Node {
+    position: Position,
+    transit: Option<Transit>,
+}
+
+pub(crate) struct PlannedRoute {
+    plots: Vec<PlotId>,
+    first_stop: usize,
+    first_ready: bool,
+}
+
+impl PlannedRoute {
+    pub(crate) fn first_segment(&self) -> &[PlotId] {
+        &self.plots[..self.first_stop]
+    }
+
+    pub(crate) fn first_ready(&self) -> bool {
+        self.first_ready
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Goal {
     Destination(PlotId),
@@ -38,6 +69,15 @@ pub fn plan_move_to(
     id: UnitId,
     destination: PlotId,
 ) -> Option<Vec<PlotId>> {
+    plan_move_to_route(rules, o, id, destination).map(|route| route.plots)
+}
+
+pub(crate) fn plan_move_to_route(
+    rules: &Ruleset,
+    o: &Observation,
+    id: UnitId,
+    destination: PlotId,
+) -> Option<PlannedRoute> {
     let geometry = HexGeometry::new(o.width, o.height, o.wrap_x)?;
     geometry.hex(destination)?;
     if !o.known_tiles.contains_key(&destination) {
@@ -46,15 +86,13 @@ pub fn plan_move_to(
     plan_route(rules, o, geometry, id, Goal::Destination(destination))
 }
 
-pub(crate) fn plan_exploration_step(
+pub(crate) fn plan_exploration_route(
     rules: &Ruleset,
     o: &Observation,
     id: UnitId,
-) -> Option<PlotId> {
+) -> Option<PlannedRoute> {
     let geometry = HexGeometry::new(o.width, o.height, o.wrap_x)?;
-    plan_route(rules, o, geometry, id, Goal::Frontier)?
-        .first()
-        .copied()
+    plan_route(rules, o, geometry, id, Goal::Frontier)
 }
 
 fn plan_route(
@@ -63,7 +101,7 @@ fn plan_route(
     geometry: HexGeometry,
     id: UnitId,
     goal: Goal,
-) -> Option<Vec<PlotId>> {
+) -> Option<PlannedRoute> {
     let owned = |id| {
         o.units
             .iter()
@@ -106,7 +144,7 @@ fn plan_route(
     let can_use_tunnels = members
         .iter()
         .all(|(_, member)| rules.units[&member.kind].domain == Domain::Land);
-    let origin = Position {
+    let origin_position = Position {
         plot: unit.plot,
         embarked: members
             .iter()
@@ -115,50 +153,71 @@ fn plan_route(
                 bits | (u8::from(unit.embarked) << index)
             }),
     };
+    let origin = Node {
+        position: origin_position,
+        transit: None,
+    };
     let origin_cost = (0u64, 0u32);
-    let mut paths = BTreeMap::from([(origin, (origin_cost, origin))]);
+    let mut paths = BTreeMap::from([(origin, (origin_cost, origin, true))]);
     let mut open = BinaryHeap::from([Reverse((origin_cost, origin))]);
     let tunnel_reads = Cell::new(MAX_TUNNEL_TILE_READS);
     let mut expanded = 0;
-    while let Some(Reverse((distance, position))) = open.pop() {
-        if paths[&position].0 != distance {
+    while let Some(Reverse((distance, node))) = open.pop() {
+        if paths[&node].0 != distance {
             continue;
         }
+        let position = node.position;
         for (index, (_, member)) in members.iter_mut().enumerate() {
             member.plot = position.plot;
             member.embarked = position.embarked & (1 << index) != 0;
         }
         let adjacent = geometry.neighbors(position.plot);
-        let reached_goal = match goal {
-            Goal::Destination(destination) => position.plot == destination,
-            Goal::Frontier => {
-                let uncharted = adjacent
-                    .iter()
-                    .copied()
-                    .filter(|plot| {
-                        !o.known_tiles.contains_key(plot)
-                            && members.iter().all(|(peer, member)| {
-                                !crate::cliffs::observed_blocked(rules, o, *peer, member, *plot)
-                            })
-                    })
-                    .min();
-                if position == origin
-                    && let Some(to) = uncharted
-                {
-                    return Some(vec![to]);
+        let reached_goal = node.transit.is_none()
+            && match goal {
+                Goal::Destination(destination) => position.plot == destination,
+                Goal::Frontier => {
+                    let uncharted = adjacent
+                        .iter()
+                        .copied()
+                        .filter(|plot| {
+                            !o.known_tiles.contains_key(plot)
+                                && members.iter().all(|(peer, member)| {
+                                    !crate::cliffs::observed_blocked(rules, o, *peer, member, *plot)
+                                })
+                        })
+                        .min();
+                    if node == origin
+                        && let Some(to) = uncharted
+                    {
+                        return Some(PlannedRoute {
+                            plots: vec![to],
+                            first_stop: 1,
+                            first_ready: true,
+                        });
+                    }
+                    uncharted.is_some()
                 }
-                uncharted.is_some()
-            }
-        };
+            };
         if reached_goal {
-            let mut node = position;
-            let mut route = Vec::new();
-            while node != origin {
-                route.push(node.plot);
-                node = paths[&node].1;
+            let mut cursor = node;
+            let mut reverse_plots = Vec::new();
+            let mut after_first_stop = 0;
+            let mut first_ready = true;
+            while cursor != origin {
+                if cursor.transit.is_none() {
+                    after_first_stop = reverse_plots.len();
+                    first_ready = paths[&cursor].2;
+                }
+                reverse_plots.push(cursor.position.plot);
+                cursor = paths[&cursor].1;
             }
-            route.reverse();
-            return Some(route);
+            let first_stop = reverse_plots.len() - after_first_stop;
+            reverse_plots.reverse();
+            return Some(PlannedRoute {
+                plots: reverse_plots,
+                first_stop,
+                first_ready,
+            });
         }
         if expanded == MAX_EXPANDED_STATES {
             break;
@@ -201,31 +260,39 @@ fn plan_route(
             {
                 continue;
             }
-            let edge = (adjacent.contains(&to), tunnel_exits.contains(&to));
-            let step = |id, member| {
-                let entering = movement::observed_member_can_enter(
+            let edge = movement::RouteEdge {
+                to,
+                adjacent: adjacent.contains(&to),
+                tunnel: tunnel_exits.contains(&to),
+            };
+            let mut landing = Landing::Open;
+            let mut price = crate::MovementPoints::ZERO;
+            let mut embarked = 0;
+            for (index, (id, member)) in members.iter().enumerate() {
+                let member_landing = movement::observed_member_landing(
                     rules,
                     o,
-                    id,
+                    *id,
                     member,
                     to,
                     occupants.get(&to).into_iter().flatten().copied(),
                 );
-                if !entering {
-                    return None;
+                landing = landing.combine(member_landing);
+                if landing == Landing::Blocked {
+                    break;
                 }
-                movement::observed_route_step(rules, o, id, member, to, edge)
-            };
-            let landing = members.iter().enumerate().try_fold(
-                (crate::MovementPoints::ZERO, 0u8),
-                |(price, embarked), (index, (id, member))| {
-                    let (cost, state) = step(*id, member)?;
-                    Some((price.max(cost), embarked | (u8::from(state) << index)))
-                },
-            );
-            let Some((price, embarked)) = landing else {
+                let Some((edge_price, state)) =
+                    movement::observed_route_step(rules, o, *id, member, edge)
+                else {
+                    landing = Landing::Blocked;
+                    break;
+                };
+                price = price.max(edge_price);
+                embarked |= u8::from(state) << index;
+            }
+            if landing == Landing::Blocked {
                 continue;
-            };
+            }
             if group.is_some()
                 && !crate::tactics::compatible_escort_members(
                     rules,
@@ -240,11 +307,56 @@ fn plan_route(
             {
                 continue;
             }
-            let next = Position { plot: to, embarked };
+            let passing_through = landing == Landing::PassThrough;
+            let mut transit = None;
+            let mut ready = true;
+            if passing_through || node.transit.is_some() {
+                let Some(refreshed) =
+                    node.transit.map(|progress| progress.refreshed).or_else(|| {
+                        movement::observed_transit_budget(o, &members, origin.position.plot, true)
+                    })
+                else {
+                    continue;
+                };
+                let current = if node == origin {
+                    movement::observed_transit_budget(o, &members, origin.position.plot, false)
+                } else {
+                    node.transit.and_then(|progress| progress.current)
+                };
+                let quote = |budget| {
+                    movement::observed_transit_edge(
+                        rules,
+                        o,
+                        geometry,
+                        &members,
+                        edge,
+                        (embarked, passing_through),
+                        budget,
+                    )
+                };
+                let Some((refreshed, passage_price)) = quote(refreshed) else {
+                    continue;
+                };
+                let current = current.and_then(quote);
+                ready = current.is_some();
+                price = passage_price;
+                if passing_through {
+                    transit = Some(Transit {
+                        refreshed,
+                        current: current.map(|(budget, _)| budget),
+                    });
+                }
+            }
+            let next = Node {
+                position: Position { plot: to, embarked },
+                transit,
+            };
             // Break ties on step count so zero-price edges cannot form cycles.
             let new_distance = (distance.0 + price.quarters(), distance.1 + 1);
-            if paths.get(&next).is_none_or(|&(old, _)| new_distance < old) {
-                paths.insert(next, (new_distance, position));
+            if paths.get(&next).is_none_or(|&(old, _, old_ready)| {
+                new_distance < old || new_distance == old && ready && !old_ready
+            }) {
+                paths.insert(next, (new_distance, node, ready));
                 open.push(Reverse((new_distance, next)));
             }
         }

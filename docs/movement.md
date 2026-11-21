@@ -110,3 +110,26 @@ the same [chariot readiness](chariot-readiness.md) capability. Viking Longship
 installs sea-only [Coast readiness](longship-mobility.md) +1. Their base movement
 remains distinct from the assigned budget, and subsequent entry/exit grants
 nothing. The sea timing is an explicit public-rule inference.
+
+## Passing through occupied tiles
+
+Move To and Automate Exploration can cross a visible, nonhostile unit's tile
+even when the stacking rules prevent stopping there. This includes passing
+through a friendly garrison at a City Center. Borders, terrain, domain, and deck
+access still apply. Move Unit needs a legal endpoint for its single step.
+
+A passage spans the entire run of occupied tiles and ends at the next legal
+stop. Every Escort Formation member must be able to reach it during the current
+activation. The simulator charges each edge at the formation's highest
+applicable cost. If an occupied tile exhausts any member's movement through its
+price, a shore transition, or a zone of control, the route cannot use it for
+passage. A route that fits after a budget reset can wait at the current legal
+stop. A hidden obstruction stops every member at that stop and reveals the
+attempted tile.
+
+The formation occupies only the legal destination. Recognized waypoint sight
+can chart terrain and trigger discoveries, and passage can grant natural wonder
+and Pilgrim benefits. Ongoing visibility is based on the final position.
+Hostile entry effects, Tribal Village rewards, Barbarian Outpost clearing, and
+Bermuda Triangle displacement require a legal stop for their normal callbacks.
+These settlement details are simulator rules. [Civilization VI manual, Stacking and Zones of Control](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf?t=1740607040#page=71)

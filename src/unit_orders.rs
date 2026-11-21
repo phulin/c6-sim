@@ -7,8 +7,8 @@ use crate::{
 };
 
 mod routes;
-pub(crate) use routes::plan_exploration_step;
 pub use routes::plan_move_to;
+pub(crate) use routes::{plan_exploration_route, plan_move_to_route};
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
     unit.kind != "spy"

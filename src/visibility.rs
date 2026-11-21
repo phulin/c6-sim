@@ -375,8 +375,54 @@ impl SightSource {
 
 const CITY_SIGHT_RANGE: u32 = 3;
 
+/// Sight sampled at waypoints that a prepared journey cleared.
+pub(crate) struct PassageSight {
+    pub actor: PlayerId,
+    pub participants: Vec<UnitId>,
+    pub waypoints: Vec<crate::query::movement::TransitWaypoint>,
+}
+
+impl PassageSight {
+    pub(crate) fn sights<'a>(
+        &'a self,
+        rules: &'a crate::rules::Ruleset,
+        game: &'a Game,
+        id: UnitId,
+    ) -> impl Iterator<Item = UnitSight<'a>> {
+        let index = self.participants.iter().position(|&member| member == id);
+        self.waypoints
+            .iter()
+            .filter_map(move |waypoint| self.sight_at(rules, game, id, index?, waypoint))
+    }
+
+    fn sight_at<'a>(
+        &self,
+        rules: &'a crate::rules::Ruleset,
+        game: &'a Game,
+        id: UnitId,
+        index: usize,
+        waypoint: &crate::query::movement::TransitWaypoint,
+    ) -> Option<UnitSight<'a>> {
+        unit_sight_at(
+            rules,
+            game,
+            id,
+            waypoint.plot,
+            waypoint.embarked & (1 << index) != 0,
+        )
+    }
+}
+
 /// Refresh unit, city and shared sight using the simulator's terrain rules.
 pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
+    refresh_visibility_with_passage(rules, game, None);
+}
+
+pub(crate) fn refresh_visibility_with_passage(
+    rules: &crate::rules::Ruleset,
+    game: &mut Game,
+    passage: Option<&PassageSight>,
+) {
     // Freeze every player's own sight before sharing: no stale or transitive sight.
     let mut base_sight: BTreeMap<_, _> =
         game.players.ids().map(|id| (id, BTreeSet::new())).collect();
@@ -432,12 +478,39 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
         military_partners.entry(a).or_default().push(b);
         military_partners.entry(b).or_default().push(a);
     }
+    let mut waypoint_sight = Vec::new();
+    let mut journey_sight = BTreeSet::new();
+    if let Some(passage) = passage {
+        for waypoint in &passage.waypoints {
+            let mut known = BTreeSet::new();
+            for (index, &unit) in passage.participants.iter().enumerate() {
+                if let Some(sight) = passage.sight_at(rules, game, unit, index, waypoint) {
+                    reveal_radius(
+                        game,
+                        sight.source.plot,
+                        sight.range,
+                        sight.source.line,
+                        &mut known,
+                    );
+                }
+            }
+            journey_sight.extend(known.iter().copied());
+            waypoint_sight.push(known);
+        }
+    }
+    let mut passage_players = BTreeSet::new();
     let mut cliff_sight = vec![false; game.board.plots.len()];
     for (&id, sight) in &base_sight {
         let mut visible = sight.clone();
         let emergency_partners = crate::congress::emergency_vision_partners(game, id);
-        let military = military_partners.get(&id).into_iter().flatten().copied();
-        for partner in emergency_partners.into_iter().chain(military) {
+        let detects_in_passage =
+            passage.is_some_and(|p| id == p.actor || emergency_partners.contains(&p.actor));
+        let partners = emergency_partners
+            .into_iter()
+            .chain(military_partners.get(&id).into_iter().flatten().copied());
+        let passage_for_player =
+            passage.filter(|p| id == p.actor || partners.clone().any(|partner| partner == p.actor));
+        for partner in partners {
             if let Some(sight) = base_sight.get(&partner) {
                 visible.extend(sight.iter().copied());
             }
@@ -452,8 +525,16 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
                 &mut visible,
             );
         }
+        let glimpsed = passage_for_player.map(|_| {
+            passage_players.insert(id);
+            visible
+                .union(&journey_sight)
+                .copied()
+                .collect::<BTreeSet<_>>()
+        });
+        let observed = glimpsed.as_ref().unwrap_or(&visible);
         let technologies = &game.players.get(id).unwrap().technologies;
-        let known: Vec<_> = visible
+        let known: Vec<_> = observed
             .iter()
             .filter_map(|p| {
                 game.board.get(*p).cloned().map(|mut v| {
@@ -481,13 +562,22 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             .iter()
             .filter(|(unit, u)| {
                 needs_contact(u.owner)
-                    && unit_visible_in(rules, game, id, *unit, &visible, Some(&carrier_ranges))
+                    && (unit_visible_in(rules, game, id, *unit, observed, Some(&carrier_ranges))
+                        || passage_for_player.is_some_and(|passage| {
+                            detects_in_passage
+                                && journey_sight.contains(&u.plot)
+                                && passage.participants.iter().any(|&observer| {
+                                    passage
+                                        .sights(rules, game, observer)
+                                        .any(|sight| sight.spots(*unit))
+                                })
+                        }))
             })
             .map(|(_, u)| u.owner)
             .chain(
                 game.cities
                     .iter()
-                    .filter(|(_, c)| needs_contact(c.owner) && visible.contains(&c.plot))
+                    .filter(|(_, c)| needs_contact(c.owner) && observed.contains(&c.plot))
                     .map(|(_, c)| c.owner),
             )
             .collect();
@@ -498,7 +588,17 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
                 &mut cliff_sight,
                 &mut player.known_cliff_edges,
             );
-            player.discovered.extend(visible.iter().copied());
+            if passage_for_player.is_some() {
+                for sight in &waypoint_sight {
+                    record_visible_cliffs(
+                        &game.board,
+                        sight,
+                        &mut cliff_sight,
+                        &mut player.known_cliff_edges,
+                    );
+                }
+            }
+            player.discovered.extend(observed.iter().copied());
             player.known_plots.extend(known);
             player.visible = visible;
             player.met.extend(new_contacts.iter().copied());
@@ -507,7 +607,13 @@ pub fn refresh_visibility(rules: &crate::rules::Ruleset, game: &mut Game) {
             crate::diplomacy::on_players_met(rules, game, id, target);
         }
     }
-    crate::geography::refresh_discoveries(rules, game);
+    crate::geography::refresh_discoveries_with_passage(
+        rules,
+        game,
+        passage,
+        &passage_players,
+        &journey_sight,
+    );
 }
 
 fn record_visible_cliffs(
@@ -827,6 +933,7 @@ pub(crate) fn observe_movement(
         trading_posts: Vec::new(),
     });
     view.domains.tactics = Some(crate::tactics::observe_movement(rules, game, actor));
+    view.domains.npc = Some(crate::npc::observe_movement(game, actor));
     Ok(view)
 }
 
@@ -954,6 +1061,25 @@ pub(crate) fn unit_sight<'a>(
         game,
         source: SightSource::from_unit(rules, game, observer, unit)?,
         range: crate::query::unit_sight_range(rules, game, observer)?,
+        reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
+    })
+}
+
+fn unit_sight_at<'a>(
+    rules: &'a crate::rules::Ruleset,
+    game: &'a Game,
+    observer: UnitId,
+    plot: PlotId,
+    embarked: bool,
+) -> Option<UnitSight<'a>> {
+    let unit = game.units.get(observer)?;
+    let mut source = SightSource::from_unit(rules, game, observer, unit)?;
+    source.plot = plot;
+    Some(UnitSight {
+        rules,
+        game,
+        source,
+        range: crate::query::unit_sight_range_with_embarkation(rules, game, observer, embarked)?,
         reveals_concealed: crate::tactics::reveals_concealed(rules, game, observer),
     })
 }

@@ -456,6 +456,11 @@ pub(super) fn tactical_strength(
 pub fn on_unit_moved(rules: &Ruleset, game: &mut Game) {
     super::promotions::refresh_pilgrims(rules, game);
 }
+
+pub(crate) fn unit_passed_through(game: &mut Game, unit: UnitId, plot: PlotId) {
+    super::promotions::visit_pilgrim_waypoint(game, unit, plot);
+}
+
 pub fn religion_limit(game: &Game) -> usize {
     game.max_religions
         .unwrap_or_else(|| game.map_size.religion_limit()) as usize

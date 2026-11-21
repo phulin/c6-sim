@@ -12,11 +12,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use camps::clear_camp;
+pub(crate) use camps::{clear_camp, on_unit_enter_at};
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub(crate) use partisans::partisan_kind;
 pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
 pub(crate) use scout_routes::ScoutRoutes;
+pub(crate) use view::observe_movement;
 pub(crate) use view::policy_score_with_routes;
 pub use view::{Observation, UnitMission, observe, policy_score};
 

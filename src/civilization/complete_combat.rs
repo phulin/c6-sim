@@ -499,13 +499,18 @@ pub fn embark_movement_cost(r: &Ruleset, g: &Game, id: UnitId) -> Option<i32> {
 }
 
 pub fn sight_bonus(r: &Ruleset, g: &Game, id: UnitId) -> u32 {
-    let Some(u) = g.units.get(id) else { return 0 };
-    let Some(p) = g.players.get(u.owner) else {
+    g.units
+        .get(id)
+        .map_or(0, |unit| sight_bonus_for(r, g, unit, unit.embarked))
+}
+
+pub(crate) fn sight_bonus_for(r: &Ruleset, g: &Game, unit: &Unit, embarked: bool) -> u32 {
+    let Some(p) = g.players.get(unit.owner) else {
         return 0;
     };
     u32::from(has(r, p, Trait::PortaCerco))
         + 2 * u32::from(
-            has(r, p, Trait::MediterraneanColonies) && u.kind == "settler" && u.embarked,
+            has(r, p, Trait::MediterraneanColonies) && unit.kind == "settler" && embarked,
         )
 }
 

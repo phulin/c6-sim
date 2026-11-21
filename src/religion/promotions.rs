@@ -272,18 +272,31 @@ pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {
     let ids: Vec<_> = game
         .units
         .iter()
-        .filter(|(_, u)| {
-            u.promotions.contains("pilgrim")
-                && !u.promotions.contains("pilgrim_visited")
-                && std::iter::once(u.plot)
-                    .chain(game.board.neighbors(u.plot))
-                    .any(|id| game.board.get(id).is_some_and(|p| p.wonder.is_some()))
-        })
+        .filter(|(_, u)| pilgrim_can_visit(u) && pilgrim_site(game, u.plot))
         .map(|(id, _)| id)
         .collect();
     for id in ids {
-        let u = game.units.get_mut(id).unwrap();
-        u.charges += 3;
-        u.promotions.insert("pilgrim_visited".into());
+        claim_pilgrim_visit(game.units.get_mut(id).unwrap());
+    }
+}
+
+fn pilgrim_can_visit(u: &crate::model::Unit) -> bool {
+    u.promotions.contains("pilgrim") && !u.promotions.contains("pilgrim_visited")
+}
+
+fn pilgrim_site(game: &Game, plot: crate::ids::PlotId) -> bool {
+    std::iter::once(plot)
+        .chain(game.board.neighbors(plot))
+        .any(|id| game.board.get(id).is_some_and(|p| p.wonder.is_some()))
+}
+
+fn claim_pilgrim_visit(u: &mut crate::model::Unit) {
+    u.charges += 3;
+    u.promotions.insert("pilgrim_visited".into());
+}
+
+pub(super) fn visit_pilgrim_waypoint(game: &mut Game, id: UnitId, plot: crate::ids::PlotId) {
+    if game.units.get(id).is_some_and(pilgrim_can_visit) && pilgrim_site(game, plot) {
+        claim_pilgrim_visit(game.units.get_mut(id).unwrap());
     }
 }

@@ -820,6 +820,42 @@ pub(super) fn apply_move(
     }
 }
 
+pub(super) fn apply_transit(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    attempt: &MovementAttempt,
+    plan: query::movement::PreparedTransit,
+    events: &mut Vec<String>,
+) -> crate::visibility::PassageSight {
+    let mut from = attempt.from;
+    for waypoint in &plan.through {
+        let plot = waypoint.plot;
+        for &unit in &plan.participants {
+            crate::npc::on_unit_enter_at(rules, game, unit, plot);
+            crate::geography::unit_passed_through(rules, game, unit, plot);
+            crate::religion::unit_passed_through(game, unit, plot);
+            emit_game_event(
+                game,
+                GameEvent::UnitMoved {
+                    actor,
+                    unit,
+                    from,
+                    to: plot,
+                },
+            );
+        }
+        from = plot;
+    }
+    let final_step = MovementAttempt::new(attempt.unit, from, attempt.to);
+    apply_move(rules, game, actor, &final_step, plan.final_step, events);
+    crate::visibility::PassageSight {
+        actor,
+        participants: plan.participants,
+        waypoints: plan.through,
+    }
+}
+
 fn apply_legacy(
     rules: &Ruleset,
     game: &mut Game,

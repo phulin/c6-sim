@@ -1,7 +1,7 @@
 //! Movement automation settles each step at the ordinary decision checkpoint.
 use super::{
     actions::{self, MovementAttempt, PreparedAction},
-    events::publish_decisions,
+    events::publish_decisions_with_passage,
 };
 use crate::{
     engine::Command,
@@ -10,11 +10,13 @@ use crate::{
     query::movement::{self, Affordability, StepPlan},
     rules::{Domain, Ruleset},
     systems::SystemCommand,
-    unit_orders::{exploration_stop_reason, has_route_domain, plan_exploration_step, plan_move_to},
+    unit_orders::{
+        exploration_stop_reason, has_route_domain, plan_exploration_route, plan_move_to_route,
+    },
 };
 use std::collections::BTreeSet;
 
-const MAX_STEPS_PER_ACTIVATION: usize = 64;
+const MAX_SEGMENTS_PER_ACTIVATION: usize = 64;
 
 fn blocked(rules: &Ruleset, game: &Game) -> bool {
     game.phase == Phase::Finished
@@ -66,7 +68,7 @@ pub(super) fn advance_activation(rules: &Ruleset, game: &mut Game, events: &mut 
 
 pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut Vec<String>) {
     let actor = game.active_player;
-    for step_index in 0..MAX_STEPS_PER_ACTIVATION {
+    for step_index in 0..MAX_SEGMENTS_PER_ACTIVATION {
         let Some(unit) = game.units.get(id).filter(|u| u.owner == actor) else {
             return;
         };
@@ -99,18 +101,23 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
             stop(game, id, "movement facts are unavailable", events);
             return;
         };
-        let goal = match order {
+        let route = match order {
             StandingOrder::MoveTo { destination } => {
-                plan_move_to(rules, &observation, id, destination)
-                    .and_then(|route| route.first().copied())
+                plan_move_to_route(rules, &observation, id, destination)
             }
-            StandingOrder::AutomateExploration => plan_exploration_step(rules, &observation, id),
+            StandingOrder::AutomateExploration => plan_exploration_route(rules, &observation, id),
             _ => unreachable!(),
         };
-        let Some(to) = goal else {
+        let Some(route) = route else {
             stop(game, id, "no reachable frontier was found", events);
             return;
         };
+        if !route.first_ready() {
+            // The route can clear the stack when the formation refreshes.
+            return;
+        }
+        let segment = route.first_segment();
+        let to = *segment.last().expect("route has a step");
         if land_explorer
             && observation.visible.contains(&to)
             && game.systems.npc.villages.contains(&to)
@@ -123,28 +130,59 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
             );
             return;
         }
-        if movement::observed_affordability(rules, &observation, id, to)
-            == Affordability::Unaffordable
-        {
-            // The route is still usable when the formation's budget refreshes.
-            return;
-        }
-        // The destination is fixed by the observation. Any undisclosed
-        // obstruction now settles as an attempted step.
-        let Ok(mut plan) = movement::prepare_step(rules, game, id, to) else {
-            stop(game, id, "the plotted step is obstructed", events);
-            return;
-        };
-        let planned_entry = matches!(plan, StepPlan::Move { .. });
-        let hidden_village =
-            planned_entry && land_explorer && game.systems.npc.villages.contains(&to);
-        if hidden_village || planned_entry && exploring && has_hostile_occupant(game, actor, to) {
-            // Stop before a hidden village reward or hostile entry effect.
-            plan = movement::stopped_step(game, id);
-        }
-        let moved = matches!(plan, StepPlan::Move { .. });
         let attempt = MovementAttempt::new(id, from, to);
-        actions::apply_move(rules, game, actor, &attempt, plan, events);
+        let mut passage = None;
+        let (moved, hidden_village) = if segment.len() == 1 {
+            if movement::observed_affordability(rules, &observation, id, to)
+                == Affordability::Unaffordable
+            {
+                // The route is still usable when the formation's budget refreshes.
+                return;
+            }
+            // The destination is fixed by the observation. Any undisclosed
+            // obstruction now settles as an attempted step.
+            let Ok(mut plan) = movement::prepare_step(rules, game, id, to) else {
+                stop(game, id, "the plotted step is obstructed", events);
+                return;
+            };
+            let planned_entry = matches!(plan, StepPlan::Move { .. });
+            let hidden_village =
+                planned_entry && land_explorer && game.systems.npc.villages.contains(&to);
+            if hidden_village || planned_entry && exploring && has_hostile_occupant(game, actor, to)
+            {
+                plan = movement::stopped_step(game, id);
+            }
+            let moved = matches!(plan, StepPlan::Move { .. });
+            actions::apply_move(rules, game, actor, &attempt, plan, events);
+            (moved, hidden_village)
+        } else {
+            let prepared = movement::prepare_transit(rules, game, id, segment);
+            let hidden_village =
+                prepared.is_ok() && land_explorer && game.systems.npc.villages.contains(&to);
+            match prepared {
+                Ok(plan)
+                    if !hidden_village && !(exploring && has_hostile_occupant(game, actor, to)) =>
+                {
+                    passage = Some(actions::apply_transit(
+                        rules, game, actor, &attempt, plan, events,
+                    ));
+                    (true, false)
+                }
+                blocked => {
+                    let attempted = blocked.err().unwrap_or(to);
+                    let attempt = MovementAttempt::new(id, from, attempted);
+                    actions::apply_move(
+                        rules,
+                        game,
+                        actor,
+                        &attempt,
+                        movement::stopped_step(game, id),
+                        events,
+                    );
+                    (false, hidden_village)
+                }
+            }
+        };
         let arrived = moved
             && game
                 .units
@@ -159,7 +197,7 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
                 game.units.get_mut(id).unwrap().standing_order = order;
             }
         }
-        publish_decisions(rules, game, events);
+        publish_decisions_with_passage(rules, game, events, passage.as_ref());
         if hidden_village {
             events.push(format!(
                 "Unit {} discovered a Tribal Village at plot {}",
@@ -169,22 +207,52 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
         if !arrived || reached_destination {
             return;
         }
-        if let Some(before) = villages_before
-            && game
-                .units
-                .get(id)
-                .is_some_and(|unit| unit.standing_order == order)
-            && let Some(village) = villages_in_sight(rules, game, actor, id)
-                .difference(&before)
-                .next()
+        if game
+            .units
+            .get(id)
+            .is_none_or(|unit| unit.standing_order != order)
+        {
+            return;
+        }
+        if exploring
+            && let Some(passage) = &passage
+            && passage.sights(rules, game, id).any(|sight| {
+                game.units.iter().any(|(target, enemy)| {
+                    crate::query::at_war(game, actor, enemy.owner) && sight.spots(target)
+                })
+            })
         {
             stop(
                 game,
                 id,
-                &format!("a Tribal Village was spotted at plot {}", village.0),
+                "a hostile unit was in sight along the route",
                 events,
             );
             return;
+        }
+        if let Some(before) = villages_before {
+            let mut spotted = villages_in_sight(rules, game, actor, id);
+            if let Some(passage) = &passage {
+                for sight in passage.sights(rules, game, id) {
+                    spotted.extend(
+                        game.systems
+                            .npc
+                            .villages
+                            .iter()
+                            .copied()
+                            .filter(|&village| sight.sees_plot(village)),
+                    );
+                }
+            }
+            if let Some(village) = spotted.difference(&before).next() {
+                stop(
+                    game,
+                    id,
+                    &format!("a Tribal Village was spotted at plot {}", village.0),
+                    events,
+                );
+                return;
+            }
         }
     }
 }

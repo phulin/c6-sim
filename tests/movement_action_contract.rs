@@ -60,7 +60,7 @@ fn fixture() -> (Simulator, UnitId) {
         .insert("early_empire".into());
     let unit = game.units.insert(Unit {
         owner: ACTOR,
-        kind: "trader".into(),
+        kind: "warrior".into(),
         plot: FROM,
         hp: 100,
         movement: MovementPoints::from_whole(2),

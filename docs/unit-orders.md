@@ -91,13 +91,15 @@ planner minimizes estimated movement cost, then step count, with stable
 plot and surface tie breaks. It uses remembered terrain, rivers, cliffs and
 roads, currently disclosed occupants and border information, and known
 infrastructure connections. Ordinary embarkation, naval passage, bridge
-decks, and tunnel exits are available within these knowledge limits. Paths
+decks, and tunnel exits are available within these knowledge limits.
+[Occupied-tile passage](movement.md#passing-through-occupied-tiles) requires a
+legal stopping tile and enough movement to reach it. Paths
 through uncharted plots, air movement, spy travel, active trade routes, and
 special movement orders require their own commands. Search is bounded to
 4,096 expanded route states and 16,384 tunnel tile reads.
 
-Before each step, the route uses the current owner observation again. Actual
-steps run ordinary movement resolution, including escort movement, zone of
+Before moving from each legal stop, the route uses the current owner observation
+again. Movement uses ordinary resolution, including escort movement, zone of
 control, entry and civilian capture effects, research triggers and refreshed
 visibility. Move To never chooses a combat command. A mandatory city, civilian
 or policy decision pauses the route until the policy resolves the gate.
@@ -106,7 +108,7 @@ An unreachable or newly blocked route requests new orders. A hidden
 obstruction takes the normal committed stop, exhausts the movement budgets,
 and reveals the attempted tile. Finding no route in disclosed facts leaves
 current budgets intact. The planner estimates movement price, while turn
-costs, stale facts, zones of control, and the 64-step activation work limit can
+costs, stale facts, zones of control, and the 64-segment activation work limit can
 alter arrival timing. Route steps appear in the normal event trace. The direct
 single-step report remains specific to individual movement commands.
 
@@ -130,7 +132,7 @@ bounded route search as Move To selects the frontier with the least estimated
 movement cost, then fewest steps, then stable plot and surface order. At the
 frontier, any still-uncharted neighbor can be attempted as one ordinary step
 in ascending plot-ID order, subject to known obstacles. Exploration replans
-after each step and stores only standing intent. Normal decision discovery can
+from each legal stop and stores only standing intent. Normal decision discovery can
 offer the command from ownership and domain facts without looking for routes.
 Aircraft, spies, active trade routes, and units with pending civilian disposition
 require their own commands. The search makes no plans for airlifts, raids,

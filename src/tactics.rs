@@ -1560,23 +1560,32 @@ pub fn hostile_entry_allowed(rules: &Ruleset, game: &Game, mover: UnitId, target
     game.units
         .get(mover)
         .zip(game.units.get(target))
-        .is_some_and(|(u, v)| {
-            crate::systems::is_at_war(game, u.owner, v.owner)
-                && (!u.embarked
-                    || game
-                        .board
-                        .get(v.plot)
-                        .is_some_and(|p| !crate::query::is_water(p)))
-                && !crate::cliffs::blocked(rules, game, mover, v.plot)
-                && (hostile_entry_kind(rules, u, &v.kind)
-                    || crate::air::blocking_surface_unit(rules, &u.kind)
-                        && game
-                            .board
-                            .get(v.plot)
-                            .is_some_and(|p| !crate::query::is_water(p))
-                        && crate::air::grounded_at_airfield(rules, game, target, v))
-        })
+        .is_some_and(|(u, v)| hostile_entry_allowed_for(rules, game, u, target, v))
 }
+
+pub(crate) fn hostile_entry_allowed_for(
+    rules: &Ruleset,
+    game: &Game,
+    u: &Unit,
+    target: UnitId,
+    v: &Unit,
+) -> bool {
+    crate::systems::is_at_war(game, u.owner, v.owner)
+        && (!u.embarked
+            || game
+                .board
+                .get(v.plot)
+                .is_some_and(|p| !crate::query::is_water(p)))
+        && !crate::cliffs::blocked_for(rules, game, u, v.plot)
+        && (hostile_entry_kind(rules, u, &v.kind)
+            || crate::air::blocking_surface_unit(rules, &u.kind)
+                && game
+                    .board
+                    .get(v.plot)
+                    .is_some_and(|p| !crate::query::is_water(p))
+                && crate::air::grounded_at_airfield(rules, game, target, v))
+}
+
 pub fn hostile_entry_allowed_observed(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
