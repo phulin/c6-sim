@@ -133,6 +133,38 @@ pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
     id
 }
 
+/// Membership stays with its city when ordinary plots are reassigned nearby.
+pub(crate) fn plot_anchors_city(game: &Game, plot: PlotId, tile: &Plot) -> bool {
+    tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+        || crate::production::wonder_site_reserved(game, plot)
+        || crate::culture::protected_plot(game, plot)
+        || tile.improvement.as_ref().is_some_and(|improvement| {
+            matches!(
+                improvement.kind.as_str(),
+                "golf_course" | "ice_hockey_rink" | "open_air_museum" | "industry" | "corporation"
+            )
+        })
+}
+
+/// Move the validated founding plots out of all earlier city memberships
+/// before registering the new city's territory. The caller reassigns donors'
+/// citizens after placing the City Center.
+pub(crate) fn insert_founded_city(game: &mut Game, city: City) -> (CityId, Vec<CityId>) {
+    let mut donors = Vec::new();
+    for (id, existing) in game.cities.iter_mut() {
+        let previous_size = existing.territory.len();
+        for plot in &city.territory {
+            existing.territory.remove(plot);
+        }
+        if existing.territory.len() != previous_size {
+            donors.push(id);
+        }
+    }
+    (insert_city(game, city), donors)
+}
+
 pub(crate) fn transfer_city(
     rules: &Ruleset,
     game: &mut Game,

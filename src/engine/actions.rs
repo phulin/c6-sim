@@ -1829,7 +1829,12 @@ fn found_city(
         .board
         .neighbors(plot)
         .into_iter()
-        .filter(|p| game.board.get(*p).unwrap().owner.is_none_or(|o| o == actor))
+        .filter(|&p| {
+            let tile = game.board.get(p).unwrap();
+            tile.owner.is_none()
+                || (tile.owner == Some(actor)
+                    && !crate::lifecycle::plot_anchors_city(game, p, tile))
+        })
         .collect();
     territory.insert(plot);
     let extra =
@@ -1870,7 +1875,7 @@ fn found_city(
             "city_center",
         ))
         .collect();
-    let city = crate::lifecycle::insert_city(game, founded);
+    let (city, donors) = crate::lifecycle::insert_founded_city(game, founded);
     let district = game.districts.insert(District {
         city,
         kind: "city_center".into(),
@@ -1888,6 +1893,9 @@ fn found_city(
     remove_unit(rules, game, settler);
     if opening_settler {
         crate::setup::start_era::deploy_founding_units(rules, game, actor, city);
+    }
+    for donor in donors {
+        assign_citizens(rules, game, donor);
     }
     assign_citizens(rules, game, city);
     if game

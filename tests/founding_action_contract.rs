@@ -4,8 +4,10 @@ use c6_sim::{
     Command, MovementPoints, Simulator, action_space,
     content::stock_ruleset,
     founding::Blocker,
-    ids::{PlayerId, PlotId, UnitId},
-    model::{City, Plot, Terrain, Unit},
+    hex::Hex,
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{City, Improvement, Plot, Production, Terrain, Unit},
+    production::{ConstructionStatus, QueueEdit},
     setup::{GameConfig, new_game},
     visibility::{self, Observation},
 };
@@ -343,4 +345,203 @@ fn distance_two_is_blocked_even_on_separate_islands_and_wrap_bridge_counts() {
         Some(Blocker::CitySpacing)
     );
     reject_atomic(&mut sim, unit);
+}
+
+fn add_donor(sim: &mut Simulator, settler: UnitId, center: PlotId) -> (CityId, UnitId) {
+    let founder = sim.game.units.get(settler).unwrap().clone();
+    sim.game.units.get_mut(settler).unwrap().plot = center;
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let city = sim.game.board.get(center).unwrap().city.unwrap();
+    let next = sim.game.units.insert(founder);
+    sim.game.players.get_mut(ACTOR).unwrap().units.push(next);
+    (city, next)
+}
+
+fn claim_for_donor(sim: &mut Simulator, donor: CityId, plot: PlotId) {
+    sim.game.board.get_mut(plot).unwrap().owner = Some(ACTOR);
+    sim.game
+        .cities
+        .get_mut(donor)
+        .unwrap()
+        .territory
+        .insert(plot);
+}
+
+#[test]
+fn founding_moves_owned_center_and_first_ring_plots_out_of_all_donor_cities() {
+    let (mut sim, settler) = fixture();
+    let other_center = sim.game.board.id_at(Hex { q: 0, r: 4 }).unwrap();
+    let (donor, settler) = add_donor(&mut sim, settler, PlotId(4));
+    let (other_donor, settler) = add_donor(&mut sim, settler, other_center);
+    let first_ring = PlotId(1);
+    let second_ring = PlotId(2);
+    for plot in [SITE, first_ring, second_ring] {
+        claim_for_donor(&mut sim, donor, plot);
+    }
+    // Imported state can include a tile in two same-owner territories.
+    claim_for_donor(&mut sim, other_donor, first_ring);
+    for plot in [SITE, first_ring] {
+        sim.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+    }
+    sim.execute(
+        ACTOR,
+        Command::AssignCitizen {
+            city: donor,
+            plot: first_ring,
+            worked: true,
+        },
+    )
+    .unwrap();
+    assert!(
+        sim.game
+            .cities
+            .get(donor)
+            .unwrap()
+            .worked_plots
+            .contains(&first_ring)
+    );
+    assert!(
+        sim.game.systems.city_economy.cities[&donor]
+            .locked_tiles
+            .contains(&first_ring)
+    );
+
+    let before = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &before).unwrap();
+    assert!(observe(&sim).founding[&settler].allowed_at(SITE));
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let founded = sim.game.board.get(SITE).unwrap().city.unwrap();
+    let new_city = sim.game.cities.get(founded).unwrap();
+    assert!(new_city.territory.contains(&SITE));
+    assert!(new_city.worked_plots.contains(&first_ring));
+    assert!(!new_city.territory.contains(&second_ring));
+    assert!(sim.game.board.get(SITE).unwrap().improvement.is_none());
+    assert_eq!(
+        sim.game
+            .board
+            .get(first_ring)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap()
+            .kind,
+        "farm"
+    );
+    for id in [donor, other_donor] {
+        let former = sim.game.cities.get(id).unwrap();
+        assert!(!former.territory.contains(&SITE));
+        assert!(!former.territory.contains(&first_ring));
+        assert!(!former.worked_plots.contains(&first_ring));
+    }
+    assert!(
+        sim.game.systems.city_economy.cities[&donor]
+            .locked_tiles
+            .is_empty()
+    );
+
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, donor, OWNER).unwrap();
+    for plot in [SITE, first_ring] {
+        assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(ACTOR));
+    }
+    assert_eq!(sim.game.board.get(second_ring).unwrap().owner, Some(OWNER));
+    let saved = sim.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(sim.rules, &saved).unwrap();
+}
+
+#[test]
+fn founding_leaves_placed_production_sites_and_city_specific_plots_with_the_donor() {
+    let (mut sim, settler) = fixture();
+    let at = |q, r| sim.game.board.id_at(Hex { q, r }).unwrap();
+    let site = at(5, 5);
+    let donor_center = at(9, 4);
+    let campus = at(6, 5);
+    let pyramids = at(6, 4);
+    let museum = at(4, 5);
+    let park = [at(5, 3), at(6, 3), at(6, 2), at(5, 4)];
+    let neutral = at(4, 6);
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    let (donor, settler) = add_donor(&mut sim, settler, donor_center);
+    for plot in [campus, pyramids, museum].into_iter().chain(park) {
+        claim_for_donor(&mut sim, donor, plot);
+    }
+    sim.game.board.get_mut(pyramids).unwrap().terrain = Terrain::Desert;
+    sim.game.board.get_mut(museum).unwrap().improvement = Some(Improvement {
+        kind: "open_air_museum".into(),
+        pillaged: true,
+    });
+    sim.game.systems.culture.parks.push(c6_sim::culture::Park {
+        city: donor,
+        plots: park,
+    });
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .technologies
+        .extend(["writing".into(), "masonry".into()]);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let district = Production::District {
+        kind: "campus".into(),
+        plot: campus,
+        layout: Default::default(),
+    };
+    let wonder = Production::Wonder {
+        kind: "pyramids".into(),
+        plot: pyramids,
+        layout: Default::default(),
+    };
+    sim.execute(
+        ACTOR,
+        Command::SetProduction {
+            city: donor,
+            production: district.clone(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        ACTOR,
+        Command::EditProductionQueue {
+            city: donor,
+            edit: QueueEdit::Append {
+                item: wonder.clone(),
+            },
+        },
+    )
+    .unwrap();
+
+    sim.game.units.get_mut(settler).unwrap().plot = park[3];
+    assert_eq!(
+        observe(&sim).founding[&settler].blocker,
+        Some(Blocker::InvalidLocation)
+    );
+    reject_atomic(&mut sim, settler);
+    sim.game.units.get_mut(settler).unwrap().plot = site;
+    sim.execute(ACTOR, command(settler)).unwrap();
+    let donor_state = sim.game.cities.get(donor).unwrap();
+    let founded = sim.game.board.get(site).unwrap().city.unwrap();
+    let territory = &sim.game.cities.get(founded).unwrap().territory;
+    for plot in [campus, pyramids, museum].into_iter().chain(park) {
+        assert!(donor_state.territory.contains(&plot));
+        assert!(!territory.contains(&plot));
+    }
+    assert!(territory.contains(&neutral));
+    assert_eq!(donor_state.production.as_ref(), Some(&district));
+    assert_eq!(donor_state.production_bank.queue, [wonder]);
+    let campus_id = sim.game.board.get(campus).unwrap().district.unwrap();
+    assert_eq!(sim.game.districts.get(campus_id).unwrap().city, donor);
+    assert_eq!(
+        sim.game.districts.get(campus_id).unwrap().construction,
+        ConstructionStatus::Placed
+    );
+    assert_eq!(sim.game.world.wonder_sites[&pyramids].city, donor);
+    assert_eq!(
+        sim.game.world.wonder_sites[&pyramids].status,
+        ConstructionStatus::Placed
+    );
+    assert_eq!(sim.game.systems.culture.parks[0].city, donor);
+    let saved = sim.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(sim.rules, &saved).unwrap();
 }

@@ -88,6 +88,7 @@ pub(crate) fn assess(
             || tile.district.is_some()
             || tile.wonder.is_some()
             || crate::production::wonder_site_reserved(game, u.plot)
+            || crate::culture::protected_plot(game, u.plot)
             || tile.owner.is_some_and(|owner| owner != actor)
         {
             Some(Blocker::InvalidLocation)

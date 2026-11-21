@@ -219,18 +219,7 @@ fn validate_tile_swap(
     {
         return Err("tile must border the receiving city's territory and be within three tiles of its City Center".into());
     }
-    if tile.city.is_some()
-        || tile.district.is_some()
-        || tile.wonder.is_some()
-        || crate::production::wonder_site_reserved(game, plot)
-        || crate::culture::protected_plot(game, plot)
-        || tile.improvement.as_ref().is_some_and(|i| {
-            matches!(
-                i.kind.as_str(),
-                "ice_hockey_rink" | "open_air_museum" | "golf_course" | "industry" | "corporation"
-            )
-        })
-    {
+    if crate::lifecycle::plot_anchors_city(game, plot, tile) {
         return Err("cannot swap a protected tile or construction site".into());
     }
     Ok(())
