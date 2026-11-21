@@ -33,6 +33,9 @@ pub struct State {
     pub fez_converted: std::collections::BTreeSet<(PlayerId, CityId)>,
     pub weariness: BTreeMap<PlayerId, i32>,
     pub weariness_by_war: BTreeMap<u64, i32>,
+    /// The most recent located battle to increase each owner's War Weariness.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub weariness_battle_plots: BTreeMap<PlayerId, PlotId>,
     pub battle_turn: BTreeMap<PlayerId, u32>,
     pub envoy_influence: BTreeMap<PlayerId, i32>,
     pub nihang_training: BTreeMap<PlayerId, std::collections::BTreeSet<String>>,

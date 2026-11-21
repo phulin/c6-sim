@@ -175,6 +175,7 @@ fn non_luxury_amenities_with_modifiers(
     total += modifier_amenities
         + crate::geography::city_amenities(game, city_id)
         + crate::diplomacy::city_amenities(rules, game, city_id)
+        + crate::diplomacy::war_weariness_city_amenities(game, city_id)
         + crate::civilization::traits::amenities(rules, game, city_id)
         + crate::religion::amenities(rules, game, city_id)
         + crate::environment::city_amenities(rules, game, city_id)

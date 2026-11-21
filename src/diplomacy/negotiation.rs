@@ -468,21 +468,23 @@ pub(crate) fn record_battle(
     defender_lost: bool,
 ) {
     let territory = game.board.get(plot).and_then(|p| p.owner);
-    record_combat(
+    record_combat_at(
         rules,
         game,
         attacker,
         defender,
         territory != Some(attacker),
         attacker_lost,
+        Some(plot),
     );
-    record_combat(
+    record_combat_at(
         rules,
         game,
         defender,
         attacker,
         territory != Some(defender),
         defender_lost,
+        Some(plot),
     );
 }
 
@@ -493,6 +495,18 @@ pub fn record_combat(
     opponent: PlayerId,
     foreign: bool,
     lost: bool,
+) {
+    record_combat_at(rules, game, actor, opponent, foreign, lost, None);
+}
+
+fn record_combat_at(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    opponent: PlayerId,
+    foreign: bool,
+    lost: bool,
+    plot: Option<PlotId>,
 ) {
     if !crate::systems::is_at_war(game, actor, opponent) {
         return;
@@ -571,7 +585,13 @@ pub fn record_combat(
         .map(|(_, v)| *v)
         .max()
         .unwrap_or(0);
-    *game.systems.diplomacy.weariness.entry(actor).or_default() += new - old;
+    let state = &mut game.systems.diplomacy;
+    *state.weariness.entry(actor).or_default() += new - old;
+    if new > old
+        && let Some(plot) = plot
+    {
+        state.weariness_battle_plots.insert(actor, plot);
+    }
 }
 pub fn war_weariness_amenities(game: &Game, actor: PlayerId) -> i32 {
     -(game
@@ -583,6 +603,17 @@ pub fn war_weariness_amenities(game: &Game, actor: PlayerId) -> i32 {
         .unwrap_or(0)
         / 400)
 }
+
+pub(super) fn reduce_war_weariness(game: &mut Game, actor: PlayerId, amount: i32) {
+    let state = &mut game.systems.diplomacy;
+    if let Some(points) = state.weariness.get_mut(&actor) {
+        *points = points.saturating_sub(amount).max(0);
+        if *points == 0 {
+            state.weariness_battle_plots.remove(&actor);
+        }
+    }
+}
+
 pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
     let refunds: Vec<_> = game
         .systems
@@ -640,37 +671,40 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
             *left -= d;
         }
     }
+    // Only diplomatic wars delay peacetime decay. Barbarians and Free Cities
+    // can be hostile even when there is no diplomatic war.
     let peace: Vec<_> = game
         .players
         .iter()
         .map(|(id, _)| {
             (
                 id,
-                !game
-                    .players
-                    .iter()
-                    .any(|(other, _)| crate::systems::is_at_war(game, id, other)),
+                !game.players.iter().any(|(other, player)| {
+                    player.alive
+                        && game
+                            .diplomacy
+                            .relation(id, other)
+                            .is_some_and(|relation| relation.at_war)
+                }),
             )
         })
         .collect();
     game.systems.diplomacy.weariness_by_war.clear();
     for (p, peace) in peace {
-        if let Some(v) = game.systems.diplomacy.weariness.get_mut(&p) {
-            let decay = if peace {
-                200
-            } else if game
-                .systems
-                .diplomacy
-                .battle_turn
-                .get(&p)
-                .is_none_or(|&turn| turn.saturating_add(1) < game.turn)
-            {
-                50
-            } else {
-                0
-            };
-            *v = v.saturating_sub(decay).max(0);
-        }
+        let decay = if peace {
+            200
+        } else if game
+            .systems
+            .diplomacy
+            .battle_turn
+            .get(&p)
+            .is_none_or(|&turn| turn.saturating_add(1) < game.turn)
+        {
+            50
+        } else {
+            0
+        };
+        reduce_war_weariness(game, p, decay);
     }
     // Batch the latest resolved troop undertaking per directional pair. Select
     // before checking expiry so expired newer rows never revive older history.
@@ -860,6 +894,7 @@ pub fn record_gossip(
         recipients,
     });
 }
+/// The city's share of its current owner's War Weariness penalty.
 pub fn war_weariness_city_amenities(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
@@ -867,13 +902,42 @@ pub fn war_weariness_city_amenities(game: &Game, city: CityId) -> i32 {
     let Some(p) = game.players.get(c.owner) else {
         return 0;
     };
-    let total = -war_weariness_amenities(game, c.owner);
-    let n = p.cities.len() as i32;
-    if n == 0 {
+    let mut remaining = -war_weariness_amenities(game, c.owner);
+    if remaining <= 0 {
         return 0;
     }
-    let rank = p.cities.iter().position(|id| *id == city).unwrap_or(0) as i32;
-    -(total / n + i32::from(rank < total % n))
+    let battle = game.systems.diplomacy.weariness_battle_plots.get(&c.owner);
+    let priority = |id, city: &City| {
+        (
+            city.founder == city.owner,
+            std::cmp::Reverse(city.population),
+            battle
+                .and_then(|&plot| game.board.distance(city.plot, plot))
+                .unwrap_or(u32::MAX),
+            id,
+        )
+    };
+    let cap = |city: &City| {
+        let demand = crate::city_economy::amenity_demand(city.population);
+        if city.founder == city.owner {
+            demand
+        } else {
+            demand.saturating_mul(4)
+        }
+    };
+    let rank = priority(city, c);
+    for &id in &p.cities {
+        if let Some(other) = game.cities.get(id)
+            && other.owner == c.owner
+            && priority(id, other) < rank
+        {
+            remaining -= cap(other);
+            if remaining <= 0 {
+                return 0;
+            }
+        }
+    }
+    -remaining.min(cap(c))
 }
 pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
     let exists = |id| game.players.contains(id);
@@ -942,6 +1006,14 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
     for v in s.weariness.values() {
         if *v < 0 {
             return Err("negative war weariness".into());
+        }
+    }
+    for (&actor, &plot) in &s.weariness_battle_plots {
+        if !exists(actor)
+            || game.board.get(plot).is_none()
+            || s.weariness.get(&actor).is_none_or(|&points| points == 0)
+        {
+            return Err("invalid war weariness battle location".into());
         }
     }
     Ok(())

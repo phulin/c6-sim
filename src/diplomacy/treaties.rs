@@ -529,9 +529,7 @@ pub(super) fn accept_offer(rules: &Ruleset, game: &mut Game, agreement: u32, pla
         }
         if terms.peace {
             record_gossip(game, from, GossipKind::Peace { target: to }, 0);
-            if let Some(v) = game.systems.diplomacy.weariness.get_mut(&from) {
-                *v = v.saturating_sub(2000).max(0);
-            }
+            reduce_war_weariness(game, from, 2000);
         }
         apply_extended_terms(
             rules,
@@ -1632,9 +1630,7 @@ pub fn peace_after_liberation(game: &mut Game, liberator: PlayerId, recipient: P
     game.systems.diplomacy.aligned_wars.remove(&key);
     if was_war {
         for p in [liberator, recipient] {
-            if let Some(v) = game.systems.diplomacy.weariness.get_mut(&p) {
-                *v = v.saturating_sub(2000).max(0);
-            }
+            reduce_war_weariness(game, p, 2000);
         }
         record_gossip(game, liberator, GossipKind::Peace { target: recipient }, 0);
     }
