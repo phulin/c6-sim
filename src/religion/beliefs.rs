@@ -481,8 +481,8 @@ pub fn allows_building_faith_purchase(
     if !game.cities.contains(city) {
         return false;
     }
-    if worship_base(rules, building_key).is_some() {
-        return worship_building_allowed(rules, game, city, building_key);
+    if let Some(belief) = worship_base(rules, building_key) {
+        return city_has_worship_belief(game, city, belief);
     }
     follower_belief_active(rules, game, city, "jesuit_education")
         && [
@@ -505,23 +505,30 @@ pub fn allows_building_faith_purchase(
         })
 }
 fn worship_base(rules: &Ruleset, key: &str) -> Option<Belief> {
-    beliefs().into_iter().find(|b| {
-        b.category == Category::Worship
-            && crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                key,
-                b.key,
-            )
+    let mut worship = definitions().filter(|belief| belief.category == Category::Worship);
+    // A key without a replacement declaration can match only itself.
+    if !rules.unique_content.contains_key(key) {
+        return worship
+            .find(|belief| belief.key == key)
+            .filter(|_| rules.buildings.contains_key(key));
+    }
+    worship.find(|belief| {
+        crate::civilization::is_kind(
+            rules,
+            crate::civilization::ContentKind::Building,
+            key,
+            belief.key,
+        )
     })
 }
+fn city_has_worship_belief(game: &Game, city: CityId, belief: Belief) -> bool {
+    game.cities
+        .get(city)
+        .and_then(majority)
+        .is_some_and(|religion| has(game, religion, belief.key))
+}
 pub fn worship_building_allowed(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
-    worship_base(rules, key).is_none_or(|belief| {
-        game.cities
-            .get(city)
-            .and_then(majority)
-            .is_some_and(|r| has(game, r, belief.key))
-    })
+    worship_base(rules, key).is_none_or(|belief| city_has_worship_belief(game, city, belief))
 }
 
 /// Current Gathering Storm roster has consumers for every catalog entry.
