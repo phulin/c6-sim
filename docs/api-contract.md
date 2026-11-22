@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 39, matching installed definitions
-and mechanics revision 151. Older contracts reject explicitly. These JSON
+and mechanics revision 152. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -369,6 +369,10 @@ produce one natural eruption per round across its entire footprint.
 
 Revision 151 sets [Era Score targets](environment.md) using the World Era and
 [Game Speed](game-speed.md). Targets stay fixed through the current World Era.
+
+Revision 152 scales [border growth and tile purchase costs](city-economy.md)
+by Game Speed. The Culture bank and the two acquisition counters keep their
+existing units.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
