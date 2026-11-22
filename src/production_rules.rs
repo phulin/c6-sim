@@ -212,6 +212,36 @@ pub struct ProductionRate {
     pub amount: i32,
     pub contributions: Vec<ProductionContribution>,
 }
+impl ProductionRate {
+    fn from_total(base: i32, total: i64, contributions: Vec<ProductionContribution>) -> Self {
+        Self {
+            base,
+            percent: total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            amount: production_amount(base, total),
+            contributions,
+        }
+    }
+}
+
+struct ProductionTotal<'a> {
+    percent: i64,
+    contributions: Option<&'a mut Vec<ProductionContribution>>,
+}
+impl ProductionTotal<'_> {
+    fn add(&mut self, percent: i32, describe: impl FnOnce() -> (Key, ProductionRuleSource)) {
+        self.percent += i64::from(percent);
+        // Only the breakdown needs owned rule and source names.
+        if let Some(contributions) = &mut self.contributions {
+            let (rule, source) = describe();
+            contributions.push(ProductionContribution {
+                rule,
+                source,
+                percent,
+            });
+        }
+    }
+}
+
 impl ProductionContext<'_> {
     fn fact(&self, kind: ProductionFactKind) -> i32 {
         self.facts
@@ -299,23 +329,34 @@ fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &Unit
 /// All eligible percentages stack additively. Multiply once, truncate toward zero
 /// once, and clamp only the final output to i32 (the simulator's existing math).
 pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
-    evaluate_with_facts(context, base, |kind| context.fact(kind))
+    let mut contributions = Vec::new();
+    let total = total_percent(context, |kind| context.fact(kind), Some(&mut contributions));
+    ProductionRate::from_total(base, total, contributions)
 }
 
-fn evaluate_with_facts(
+fn production_amount(base: i32, total: i64) -> i32 {
+    (i128::from(base) * (100 + i128::from(total)) / 100)
+        .clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
+}
+
+fn total_percent(
     context: &ProductionContext<'_>,
-    base: i32,
     fact: impl Fn(ProductionFactKind) -> i32,
-) -> ProductionRate {
-    let mut contributions = Vec::new();
+    contributions: Option<&mut Vec<ProductionContribution>>,
+) -> i64 {
+    let mut total = ProductionTotal {
+        percent: 0,
+        contributions,
+    };
     if let Some(key) = context.player.active_government()
         && let Some(def) = context.rules.governments.get(key)
         && def.abilities.unit_production_percent != 0
     {
-        contributions.push(ProductionContribution {
-            rule: format!("government:{key}:units"),
-            source: ProductionRuleSource::Government(key.into()),
-            percent: def.abilities.unit_production_percent,
+        total.add(def.abilities.unit_production_percent, || {
+            (
+                format!("government:{key}:units"),
+                ProductionRuleSource::Government(key.into()),
+            )
         });
     }
     for key in context.eligible_policies {
@@ -333,10 +374,11 @@ fn evaluate_with_facts(
                     _ => continue,
                 };
                 if percent != 0 {
-                    contributions.push(ProductionContribution {
-                        rule: format!("policy:{key}:{index}"),
-                        source: ProductionRuleSource::Policy(key.clone()),
-                        percent,
+                    total.add(percent, || {
+                        (
+                            format!("policy:{key}:{index}"),
+                            ProductionRuleSource::Policy(key.clone()),
+                        )
                     });
                 }
             }
@@ -375,10 +417,8 @@ fn evaluate_with_facts(
                 _ => continue,
             };
             if percent != 0 {
-                contributions.push(ProductionContribution {
-                    rule: format!("wonder:{key}:{index}"),
-                    source: activated.source.clone(),
-                    percent,
+                total.add(percent, || {
+                    (format!("wonder:{key}:{index}"), activated.source.clone())
                 });
             }
         }
@@ -393,11 +433,7 @@ fn evaluate_with_facts(
             &fact,
         );
         if percent != 0 {
-            contributions.push(ProductionContribution {
-                rule: rule.id.clone(),
-                source: rule.source.clone(),
-                percent,
-            });
+            total.add(percent, || (rule.id.clone(), rule.source.clone()));
         }
     }
     // General city percentages were applied by city_yields already. Only the
@@ -408,21 +444,13 @@ fn evaluate_with_facts(
             && modifier.condition.matches(&context.modifier_context)
             && let Effect::ProductionPercent(percent) = modifier.effect
         {
-            contributions.push(ProductionContribution {
-                rule: format!("modifier:{index}"),
-                source: ProductionRuleSource::Modifier(index),
-                percent,
+            total.add(percent, || {
+                (
+                    format!("modifier:{index}"),
+                    ProductionRuleSource::Modifier(index),
+                )
             });
         }
     }
-    let total: i64 = contributions.iter().map(|c| i64::from(c.percent)).sum();
-    let percent = total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    let amount = (i128::from(base) * (100 + i128::from(total)) / 100)
-        .clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32;
-    ProductionRate {
-        base,
-        percent,
-        amount,
-        contributions,
-    }
+    total.percent
 }

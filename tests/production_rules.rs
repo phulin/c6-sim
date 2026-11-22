@@ -4,17 +4,20 @@ use c6_sim::{
     ids::{CityId, PlotId},
     model::{
         City, District, DistrictLayout, Era, Game, OriginalVegetation, Player, Production, Terrain,
-        WonderLayout,
+        UnitFormation, UnitOrder, WonderLayout,
     },
     modifier::{
-        Context, ItemProductionModifier, ItemProductionSelector, Operation, Value,
-        WonderProductionModifier,
+        Condition, Context, Effect, ItemProductionModifier, ItemProductionSelector, Modifier,
+        Operation, Target, Value, WonderProductionModifier,
     },
     ordinary_content::{self, PolicyEffect, ProductionSelector, WonderEffect},
     production_rules::{
         self, ActivatedSource, ProductionContext, ProductionFact, ProductionFactKind as Fact,
         ProductionRuleSource as Source, ProductionScope, UnitProductionModifier,
         UnitProductionRule, UnitSelector,
+        adapter::{
+            unit_order_production_breakdown, unit_order_production_rate, unit_production_rate,
+        },
     },
     query,
     rules::{PolicyDef, PolicySlot, Ruleset, UnitClass, UnitDef},
@@ -144,6 +147,103 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
     assert_eq!(rate.contributions[0].percent, 25);
     assert_eq!(rate.contributions[1].rule, "civilization");
     assert_eq!(rate.contributions[1].percent, 25);
+}
+
+#[test]
+fn numeric_unit_rates_match_ordered_breakdowns_with_signed_and_wide_totals() {
+    let (mut rules, mut game, city) = fixture(Ruleset::stock());
+    let player = game.players.get_mut(game.active_player).unwrap();
+    player
+        .civics
+        .extend(["code_of_laws".into(), "craftsmanship".into()]);
+    player.policies.insert("agoge".into());
+    player.modifiers = [0, -15]
+        .into_iter()
+        .map(|percent| Modifier {
+            target: Target::City,
+            condition: Condition::UnitClass("anti_cavalry".into()),
+            effect: Effect::ProductionPercent(percent),
+        })
+        .collect();
+    let government = player.government.clone();
+    let set_government_percent = |rules: &mut Ruleset, percent| {
+        rules
+            .governments
+            .get_mut(&government)
+            .unwrap()
+            .abilities
+            .unit_production_percent = percent;
+    };
+    set_government_percent(&mut rules, -125);
+    game.world.wonders.insert("statue_of_zeus".into(), city);
+    let city_state = game.cities.get_mut(city).unwrap();
+    city_state.districts.push(game.districts.insert(District {
+        city,
+        kind: "encampment".into(),
+        plot: city_state.plot,
+        ..Default::default()
+    }));
+    let source = Source::District("encampment".into());
+    let mut rule = declaration("custom_formation", source.clone(), -75);
+    rule.scope = ProductionScope::City;
+    rule.requires = Some(Fact::TrainingFormation);
+    rules.unit_production_rules.push(rule);
+    rules
+        .unit_production_rules
+        .push(declaration("custom_zero", source.clone(), 0));
+
+    let order = UnitOrder::new("spearman", UnitFormation::CorpsOrFleet);
+    city_state.production = Some(Production::Unit(order.clone()));
+    assert_eq!(
+        unit_production_rate(&rules, &game, city, "spearman", 103),
+        61
+    );
+    let check = |rules: &Ruleset, base, percent, amount| {
+        let rate = unit_order_production_breakdown(rules, &game, city, &order, base).unwrap();
+        assert_eq!(
+            (rate.base, rate.percent, rate.amount),
+            (base, percent, amount)
+        );
+        assert_eq!(
+            unit_order_production_rate(rules, &game, city, &order, base),
+            amount
+        );
+        assert_eq!(query::production_yield(rules, &game, city, base), amount);
+        rate.contributions
+    };
+    let contributions = check(&rules, 103, -115, -15);
+    assert_eq!(
+        contributions
+            .iter()
+            .map(|c| (c.rule.as_str(), c.source.clone(), c.percent))
+            .collect::<Vec<_>>(),
+        [
+            (
+                format!("government:{government}:units").as_str(),
+                Source::Government(government.clone()),
+                -125
+            ),
+            ("policy:agoge:0", Source::Policy("agoge".into()), 50),
+            (
+                "wonder:statue_of_zeus:0",
+                Source::Wonder("statue_of_zeus".into()),
+                50
+            ),
+            ("custom_formation", source, -75),
+            ("modifier:0", Source::Modifier(0), 0),
+            ("modifier:1", Source::Modifier(1), -15),
+        ],
+    );
+    check(&rules, -103, -115, 15);
+    check(&rules, 0, -115, 0);
+
+    for (percent, amount) in [(i32::MAX, 42_949_674), (i32::MIN, -42_949_671)] {
+        set_government_percent(&mut rules, percent);
+        let formation_rule_index = rules.unit_production_rules.len() - 2;
+        rules.unit_production_rules[formation_rule_index].percent = percent;
+        check(&rules, 1, percent, amount);
+        check(&rules, i32::MAX, percent, percent);
+    }
 }
 
 #[test]

@@ -7,7 +7,7 @@ use crate::{
     diplomacy::{CityStateCategory, GovernorKind, allied_common_war},
     environment::Dedication,
     ids::CityId,
-    model::Game,
+    model::{Game, UnitFormation, UnitOrder},
 };
 use std::cell::OnceCell;
 
@@ -18,7 +18,8 @@ pub fn unit_production_rate(
     key: &str,
     base: i32,
 ) -> i32 {
-    unit_production_breakdown(rules, game, city, key, base).map_or(0, |rate| rate.amount)
+    unit_production_total(rules, game, city, key, UnitFormation::Single, None)
+        .map_or(0, |total| production_amount(base, total))
 }
 
 /// A deterministic explanation of the exact calculator used by the live query
@@ -30,27 +31,47 @@ pub fn unit_production_breakdown(
     key: &str,
     base: i32,
 ) -> Option<ProductionRate> {
-    unit_order_production_breakdown(rules, game, city, &crate::model::UnitOrder::from(key), base)
+    unit_order_production_breakdown(rules, game, city, &UnitOrder::from(key), base)
 }
 
 pub fn unit_order_production_rate(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    order: &crate::model::UnitOrder,
+    order: &UnitOrder,
     base: i32,
 ) -> i32 {
-    unit_order_production_breakdown(rules, game, city, order, base).map_or(0, |rate| rate.amount)
+    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+        .map_or(0, |total| production_amount(base, total))
 }
 
 pub fn unit_order_production_breakdown(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    order: &crate::model::UnitOrder,
+    order: &UnitOrder,
     base: i32,
 ) -> Option<ProductionRate> {
-    let key = order.as_str();
+    let mut contributions = Vec::new();
+    let total = unit_production_total(
+        rules,
+        game,
+        city,
+        order.as_str(),
+        order.formation,
+        Some(&mut contributions),
+    )?;
+    Some(ProductionRate::from_total(base, total, contributions))
+}
+
+fn unit_production_total(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+    formation: UnitFormation,
+    contributions: Option<&mut Vec<ProductionContribution>>,
+) -> Option<i64> {
     use ProductionFactKind as Fact;
     use ProductionRuleSource as Source;
     let c = game.cities.get(city)?;
@@ -168,7 +189,7 @@ pub fn unit_order_production_breakdown(
     let facts = [
         ProductionFact {
             kind: Fact::TrainingFormation,
-            value: i32::from(order.formation != crate::model::UnitFormation::Single),
+            value: i32::from(formation != UnitFormation::Single),
         },
         ProductionFact {
             kind: Fact::TimedProductionGrantActive,
@@ -260,7 +281,7 @@ pub fn unit_order_production_breakdown(
     };
     // Rank envoys only if an eligible effect asks for one of these thresholds.
     let militaristic_suzerains = OnceCell::new();
-    Some(evaluate_with_facts(&context, base, |kind| {
+    let fact = |kind| {
         let threshold = match kind {
             Fact::MilitaristicSuzerains => 1,
             Fact::MultipleMilitaristicSuzerains => 2,
@@ -274,5 +295,6 @@ pub fn unit_order_production_breakdown(
             )
         });
         i32::from(*count >= threshold)
-    }))
+    };
+    Some(total_percent(&context, fact, contributions))
 }
