@@ -1493,9 +1493,10 @@ fn district_adjacency_with_modifiers(
     };
     if family == "holy_site" {
         let pantheon = player.pantheon.as_deref();
+        let mut neighbor_ids = [PlotId(0); 6];
         adjacency.faith += game
             .board
-            .neighbors(plot)
+            .neighbors_into(plot, &mut neighbor_ids)
             .iter()
             .filter(|id| {
                 game.board.get(**id).is_some_and(|p| match pantheon {

@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
     Command, Simulator,
@@ -8,7 +8,7 @@ use c6_sim::{
     model::{City, District, Feature, Game, Improvement, Plot, Production, Terrain},
     production::{self, ConstructionStatus},
     query,
-    rules::{DistrictAdjacencySource, DistrictDef, Ruleset},
+    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, DistrictDef, Ruleset},
     setup::{GameConfig, new_game},
     yields::Yields,
 };
@@ -122,6 +122,41 @@ fn campus_and_holy_site_count_their_own_features_and_separate_pairs() {
     brazil.leader = "pedro_ii".into();
     game.board.get_mut(adjacent[4]).unwrap().feature = Some(Feature::Rainforest);
     assert_eq!((campus(&game), holy(&game)), (200, 300));
+}
+
+#[test]
+fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
+    let (mut rules, mut game, city, _, _) = fixture();
+    game.board.wrap_x = true;
+    let plot = PlotId(0);
+    claim(&mut game, city, plot);
+    for id in [PlotId(1), PlotId(9)] {
+        game.board.get_mut(id).unwrap().feature = Some(Feature::Woods);
+    }
+    game.board.get_mut(PlotId(10)).unwrap().feature = Some(Feature::Rainforest);
+    let holy_site = rules.districts.get_mut("holy_site").unwrap();
+    holy_site.adjacency_rules = vec![
+        DistrictAdjacencyRule {
+            source: DistrictAdjacencySource::Feature(Feature::Woods),
+            per: NonZeroU8::new(2).unwrap(),
+            percent: -200,
+        },
+        DistrictAdjacencyRule {
+            source: DistrictAdjacencySource::Feature(Feature::Rainforest),
+            per: NonZeroU8::new(2).unwrap(),
+            percent: 100,
+        },
+    ];
+    game.players.get_mut(OWNER).unwrap().pantheon = Some("sacred_path".into());
+
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "holy_site").faith,
+        -100
+    );
+    assert_eq!(
+        query::starting_district_adjacency(&rules, &game, plot, "holy_site").faith,
+        -100
+    );
 }
 
 #[test]

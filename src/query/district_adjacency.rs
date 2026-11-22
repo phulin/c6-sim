@@ -37,26 +37,26 @@ pub(super) fn ordinary_adjacency(
     definition: &DistrictDef,
 ) -> OrdinaryAdjacency {
     use DistrictAdjacencySource::*;
-    let neighbors: Vec<_> = game
-        .board
-        .neighbors(plot)
-        .into_iter()
-        .filter_map(|id| {
-            let tile = game.board.get(id)?;
-            Some(Neighbor {
-                plot: tile,
-                district: tile
-                    .district
-                    .and_then(|id| game.districts.get(id))
-                    .filter(|d| district_operational(d)),
-                natural_wonder: geography::natural_wonder_at(game, id).map(|(_, kind)| kind),
-            })
-        })
-        .collect();
+    let mut neighbor_ids = [PlotId(0); 6];
+    let adjacent = game.board.neighbors_into(plot, &mut neighbor_ids);
+    let mut resolved = [const { None }; 6];
+    for (neighbor, &id) in resolved.iter_mut().zip(adjacent) {
+        let Some(tile) = game.board.get(id) else {
+            continue;
+        };
+        *neighbor = Some(Neighbor {
+            plot: tile,
+            district: tile
+                .district
+                .and_then(|id| game.districts.get(id))
+                .filter(|d| district_operational(d)),
+            natural_wonder: geography::natural_wonder_at(game, id).map(|(_, kind)| kind),
+        });
+    }
+    let neighbors = || resolved[..adjacent.len()].iter().flatten();
     let mut out = OrdinaryAdjacency {
-        districts: neighbors.iter().filter(|n| n.district.is_some()).count() as i32,
-        rainforests: neighbors
-            .iter()
+        districts: neighbors().filter(|n| n.district.is_some()).count() as i32,
+        rainforests: neighbors()
             .filter(|n| n.has_feature(crate::model::Feature::Rainforest))
             .count() as i32,
         ..OrdinaryAdjacency::default()
@@ -67,8 +67,7 @@ pub(super) fn ordinary_adjacency(
             River => i32::from(game.board.has_river(plot)),
             District => out.districts,
             Feature(crate::model::Feature::Rainforest) => out.rainforests,
-            source => neighbors
-                .iter()
+            source => neighbors()
                 .filter(|n| match source {
                     Mountain => n
                         .natural_wonder
@@ -121,8 +120,7 @@ pub(super) fn ordinary_adjacency(
         }
     }
     // A source such as the Government Plaza contributes in addition to its usual district count.
-    out.contribution = neighbors
-        .iter()
+    out.contribution = neighbors()
         .filter_map(|n| rules.districts.get(&n.district?.kind))
         .map(|d| d.adjacency_contribution_percent)
         .fold(0, i32::saturating_add);
