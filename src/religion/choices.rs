@@ -621,11 +621,16 @@ impl<'a> Choices<'a> {
                 );
             }
         } else {
-            contacts.extend(self.game.units.iter().filter_map(|(id, unit)| {
-                (plots.contains(&unit.plot)
-                    && visibility::unit_visible(self.rules, self.game, self.actor, id))
-                .then(|| (id, Contact::from_unit(unit, self.actor)))
-            }));
+            contacts.extend(
+                self.game
+                    .units
+                    .iter()
+                    .filter(|&(id, unit)| {
+                        plots.contains(&unit.plot)
+                            && visibility::unit_visible(self.rules, self.game, self.actor, id)
+                    })
+                    .map(|(id, unit)| (id, Contact::from_unit(unit, self.actor))),
+            );
         }
         contacts.sort_unstable_by_key(|(id, _)| *id);
         contacts
