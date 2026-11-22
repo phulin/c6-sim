@@ -111,7 +111,6 @@ impl LoyaltyBreakdown {
 
 struct LoyaltyFacts {
     work_counts: BTreeMap<CityId, i32>,
-    latest_conquerors: OnceCell<BTreeMap<CityId, PlayerId>>,
     grievance_totals: OnceCell<BTreeMap<(PlayerId, PlayerId), i64>>,
 }
 
@@ -119,27 +118,20 @@ impl LoyaltyFacts {
     fn new(game: &Game) -> Self {
         Self {
             work_counts: crate::civilization::court_love::work_counts(game),
-            latest_conquerors: OnceCell::new(),
             grievance_totals: OnceCell::new(),
         }
     }
 
-    fn founder_grievances(&self, game: &Game, id: CityId, city: &City) -> i32 {
-        if city.founder == city.owner {
+    fn founder_grievances(&self, game: &Game, city: &City) -> i32 {
+        if city.founder == city.owner
+            || game
+                .players
+                .get(city.founder)
+                .is_none_or(|founder| !founder.alive)
+        {
             return 0;
         }
         let diplomacy = &game.systems.diplomacy;
-        let conquerors = self.latest_conquerors.get_or_init(|| {
-            // Capture records are appended in resolution order, including within a turn.
-            diplomacy
-                .conquests
-                .iter()
-                .map(|c| (c.city, c.conqueror))
-                .collect()
-        });
-        if conquerors.get(&id) != Some(&city.owner) {
-            return 0;
-        }
         let totals = self.grievance_totals.get_or_init(|| {
             let mut totals = BTreeMap::new();
             for g in &diplomacy.grievances {
@@ -148,13 +140,11 @@ impl LoyaltyFacts {
             totals
         });
         let total = |victim, offender| totals.get(&(victim, offender)).copied().unwrap_or_default();
-        let net = super::negotiation::grievance_balance(
-            total(city.founder, city.owner),
-            total(city.owner, city.founder),
-        );
-        // The founder penalty scales with positive bilateral Grievances and caps at
-        // ten. Keep the simulator's estimated slope until it has direct gameplay evidence.
-        -(net.min(430) * LOYALTY_SCALE / 43)
+        let net = total(city.founder, city.owner) - total(city.owner, city.founder);
+        // Each net Grievance costs 6/256 of a point, capped at ten points.
+        -(net
+            .saturating_mul(6)
+            .clamp(0, 10 * i64::from(LOYALTY_SCALE)) as i32)
     }
 }
 
@@ -223,7 +213,7 @@ fn loyalty_breakdown_with_facts(
         .map(|(_, n)| *n)
         .sum::<i64>();
     let population = population_loyalty_units(own, foreign);
-    let grievances = shared.founder_grievances(game, city, c);
+    let grievances = shared.founder_grievances(game, c);
     // Preserve the whole-point founder display; the offset makes the total exact.
     let whole_grievances = (grievances - LOYALTY_SCALE / 2) / LOYALTY_SCALE;
     let governor = p.governors.iter().find(|g| g.city == Some(city));

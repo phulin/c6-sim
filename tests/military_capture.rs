@@ -254,15 +254,14 @@ fn founder_grievances_use_only_the_positive_directional_net_and_cap() {
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     capture(&mut sim, owner, city);
 
-    for (net, expected) in [
+    for (net, expected_units) in [
         (-49, 0),
-        (21, 0),
-        (22, -1),
-        (64, -1),
-        (65, -2),
-        (408, -9),
-        (409, -10),
-        (900, -10),
+        (0, 0),
+        (1, -6),
+        (150, -900),
+        (426, -2556),
+        (427, -2560),
+        (900, -2560),
     ] {
         sim.game.systems.diplomacy.grievances = [(founder, owner, net + 50), (owner, founder, 50)]
             .into_iter()
@@ -275,17 +274,16 @@ fn founder_grievances_use_only_the_positive_directional_net_and_cap() {
             })
             .collect();
         let breakdown = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city);
-        assert_eq!(breakdown.founder_grievances, expected, "net {net}");
         assert_eq!(
             breakdown.founder_grievances_units(),
-            -(net.clamp(0, 430) * City::LOYALTY_SCALE / 43),
+            expected_units,
             "net {net}"
         );
     }
 }
 
 #[test]
-fn founder_grievances_use_the_city_founder_and_latest_military_conqueror() {
+fn founder_grievances_follow_the_current_owner_even_without_a_capture() {
     let (mut sim, home, city, _, _) = fixture();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let intermediary = add_major(&mut sim);
@@ -295,32 +293,33 @@ fn founder_grievances_use_the_city_founder_and_latest_military_conqueror() {
     diplomacy::add_grievances(&mut sim.game, founder, owner, 43, "war grievance");
     diplomacy::add_grievances(&mut sim.game, intermediary, owner, 430, "war grievance");
     engine::transfer_city(&sim.rules, &mut sim.game, city, intermediary).unwrap();
+    assert!(sim.game.systems.diplomacy.conquests.is_empty());
+    assert!(!sim.game.cities.get(city).unwrap().occupied);
     assert_eq!(
-        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
-        0
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units(),
+        -2560
     );
 
     sim.game.diplomacy.relation_mut(owner, intermediary).at_war = true;
     let attacker = capture(&mut sim, owner, city);
     keep(&mut sim, owner, city);
     assert_eq!(
-        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
-        -1
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units(),
+        -258
     );
 
     sim.game.units.get_mut(attacker).unwrap().plot = home_plot;
     capture(&mut sim, intermediary, city);
     keep(&mut sim, intermediary, city);
     assert_eq!(
-        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
-        -10
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units(),
+        -2560
     );
-    // These two captures share a turn. Returning to the earlier captor peacefully does
-    // not match the last capture record.
+    // The earlier captor's own balance applies after the peaceful transfer.
     engine::transfer_city(&sim.rules, &mut sim.game, city, owner).unwrap();
     assert_eq!(
-        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
-        0
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units(),
+        -258
     );
 }
 
@@ -436,7 +435,7 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
 }
 
 #[test]
-fn founder_grievances_decay_after_defeat_even_with_historical_war() {
+fn defeated_founder_stops_penalizing_loyalty_before_grievances_decay() {
     let (mut sim, _, city, _, _) = fixture();
     let (owner, founder) = (PlayerId(0), PlayerId(1));
     let last_city = sim
@@ -465,13 +464,13 @@ fn founder_grievances_decay_after_defeat_even_with_historical_war() {
         "remaining wartime grievance",
     );
     assert_eq!(
-        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
-        -1
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units(),
+        0
     );
     diplomacy::on_round(&sim.rules, &mut sim.game);
     assert_eq!(diplomacy::grievances(&sim.game, founder, owner), 21);
     assert_eq!(
-        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units(),
         0
     );
     assert!(sim.game.diplomacy.relation(founder, owner).unwrap().at_war);
