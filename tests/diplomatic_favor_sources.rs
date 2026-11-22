@@ -164,10 +164,10 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     });
     sim.game.cities.get_mut(city).unwrap().districts.push(plaza);
     sim.game.board.get_mut(plot).unwrap().district = Some(plaza);
+    next_activation(&mut sim, OWNER);
+    next_activation(&mut sim, OWNER);
     sim.game.players.get_mut(OWNER).unwrap().government = "monarchy".into();
     assert_eq!(round_favor(&sim, OWNER), 2);
-    next_activation(&mut sim, OWNER);
-    next_activation(&mut sim, OWNER);
 
     sim.game.systems.congress.scored.push(ScoredCompetition {
         kind: ScoredKind::NobelPeace,
