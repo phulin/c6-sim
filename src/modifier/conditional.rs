@@ -104,6 +104,31 @@ pub enum Operation {
     AddPercent(Value),
 }
 
+/// Selects wonder rules before resolving their recipient conditions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WonderChannel {
+    All,
+    FlatYields,
+    YieldPercent,
+    Amenities,
+    GrowthPercent,
+    Loyalty,
+}
+
+impl WonderChannel {
+    fn selects(self, operation: Operation) -> bool {
+        let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
+        match self {
+            Self::All => true,
+            Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
+            Self::YieldPercent => matches!(operation, Operation::AddPercent(_)) && value.is_yield(),
+            Self::Amenities => matches!(value, Value::Amenities(_)),
+            Self::GrowthPercent => matches!(operation, Operation::AddPercent(Value::Growth(_))),
+            Self::Loyalty => matches!(value, Value::Loyalty(_)),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
@@ -467,10 +492,7 @@ impl<'a> RecipientFacts<'a> {
         range_bonus: u32,
         rule: &Rule,
     ) -> bool {
-        let selects_recipient = rule.recipient == self.kind
-            || (rule.recipient == RecipientKind::PlotInCityContext
-                && self.kind == RecipientKind::Plot);
-        selects_recipient
+        self.selects_recipient(rule)
             && rule.conditions.iter().all(|condition| {
                 self.matches(
                     game,
@@ -483,6 +505,12 @@ impl<'a> RecipientFacts<'a> {
             })
     }
 
+    fn selects_recipient(&self, rule: &Rule) -> bool {
+        rule.recipient == self.kind
+            || (rule.recipient == RecipientKind::PlotInCityContext
+                && self.kind == RecipientKind::Plot)
+    }
+
     fn assess(
         &self,
         game: &'a Game,
@@ -492,6 +520,24 @@ impl<'a> RecipientFacts<'a> {
         rule: &Rule,
     ) -> Option<Adjustments> {
         self.assess_with_range_bonus(game, source_city, source_owner, source_plot, 0, rule)
+    }
+
+    fn assess_wonder(
+        &self,
+        game: &'a Game,
+        source_city: CityId,
+        source_owner: PlayerId,
+        source_plot: impl Fn() -> Option<PlotId>,
+        rule: &Rule,
+        channel: WonderChannel,
+    ) -> Option<Adjustments> {
+        if channel != WonderChannel::All
+            && (!self.selects_recipient(rule)
+                || !rule.operations.iter().any(|&op| channel.selects(op)))
+        {
+            return None;
+        }
+        self.assess(game, Some(source_city), source_owner, source_plot, rule)
     }
 
     fn assess_with_range_bonus(
@@ -522,6 +568,15 @@ pub fn wonder_modifiers<'a>(
     game: &'a Game,
     recipient: Recipient,
 ) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
+    wonder_modifiers_in_channel(rules, game, recipient, WonderChannel::All)
+}
+
+fn wonder_modifiers_in_channel<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    recipient: Recipient,
+    channel: WonderChannel,
+) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
     let facts = RecipientFacts::resolve(rules, game, recipient);
     game.world
         .wonders
@@ -539,7 +594,8 @@ pub fn wonder_modifiers<'a>(
             let legacy = facts
                 .as_ref()
                 .filter(|facts| {
-                    facts.kind == RecipientKind::City
+                    matches!(channel, WonderChannel::All | WonderChannel::FlatYields)
+                        && facts.kind == RecipientKind::City
                         && facts.city_id == city
                         && definition.yields != Yields::ZERO
                 })
@@ -562,9 +618,9 @@ pub fn wonder_modifiers<'a>(
                     .iter()
                     .enumerate()
                     .filter_map(move |(index, rule)| {
-                        let adjustments = facts.as_ref()?.assess(
+                        let adjustments = facts.as_ref()?.assess_wonder(
                             game,
-                            Some(city),
+                            city,
                             owner,
                             || {
                                 *source_plot.get_or_init(|| {
@@ -572,6 +628,7 @@ pub fn wonder_modifiers<'a>(
                                 })
                             },
                             rule,
+                            channel,
                         )?;
                         Some(WonderModifier {
                             wonder: key,
@@ -903,8 +960,19 @@ pub(crate) fn plot_building_effects<'a>(
     })
 }
 
-pub(crate) fn city_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> Adjustments {
-    Adjustments::accumulate(wonder_modifiers(rules, game, Recipient::City(city)))
+/// Accumulates whole rules that contribute to the selected channel, including bundled operations.
+pub(crate) fn city_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    channel: WonderChannel,
+) -> Adjustments {
+    Adjustments::accumulate(wonder_modifiers_in_channel(
+        rules,
+        game,
+        Recipient::City(city),
+        channel,
+    ))
 }
 
 pub(crate) fn plot_modifiers(
@@ -989,6 +1057,93 @@ mod tests {
         game.board.get_mut(site).unwrap().owner = Some(PlayerId(1));
         assert_eq!(wonder_modifiers(&rules, &game, city).count(), 0);
         assert_eq!(wonder_modifiers(&rules, &game, plot).count(), 0);
+    }
+
+    #[test]
+    fn wonder_channels_skip_unrelated_conditions_and_keep_mixed_rules_in_order() {
+        let mut rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.board = Board::new(1, 1, false, Plot::default());
+        let owner = PlayerId(0);
+        let site = PlotId(0);
+        let city = game.cities.insert(City {
+            owner,
+            plot: site,
+            territory: [site].into(),
+            ..City::default()
+        });
+        let key = "fixture_wonder";
+        game.world.wonders.insert(key.into(), city);
+        game.board.get_mut(site).unwrap().wonder = Some(key.into());
+        let science = Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![RecipientCondition::WithinRadius(0)],
+            operations: vec![Operation::AddPercent(Value::Science(20))],
+        };
+        rules.wonders.insert(
+            key.into(),
+            WonderDef {
+                yields: Yields {
+                    gold: i32::MAX,
+                    ..Yields::ZERO
+                },
+                modifier_rules: vec![
+                    science,
+                    Rule {
+                        recipient: RecipientKind::City,
+                        conditions: vec![RecipientCondition::SameCity],
+                        operations: vec![
+                            Operation::Add(Value::Gold(10)),
+                            Operation::AddPercent(Value::Growth(15)),
+                            Operation::Add(Value::Amenities(2)),
+                            Operation::AddPercent(Value::Loyalty(25)),
+                        ],
+                    },
+                    Rule {
+                        recipient: RecipientKind::City,
+                        conditions: vec![RecipientCondition::SameCity],
+                        operations: vec![
+                            Operation::Add(Value::Gold(-8)),
+                            Operation::AddPercent(Value::Growth(-3)),
+                        ],
+                    },
+                ],
+                ..WonderDef::default()
+            },
+        );
+        let recipient = Recipient::City(city);
+        let facts = RecipientFacts::resolve(&rules, &game, recipient).unwrap();
+        let science = &rules.wonders[key].modifier_rules[0];
+        for channel in [WonderChannel::FlatYields, WonderChannel::GrowthPercent] {
+            assert_eq!(
+                facts.assess_wonder(
+                    &game,
+                    city,
+                    owner,
+                    || panic!("an unrelated rule resolved the wonder site"),
+                    science,
+                    channel,
+                ),
+                None
+            );
+        }
+
+        let all: Vec<_> = wonder_modifiers(&rules, &game, recipient)
+            .map(|modifier| modifier.rule_index)
+            .collect();
+        assert_eq!(all, [None, Some(0), Some(1), Some(2)]);
+        let amounts = |channel| city_modifiers(&rules, &game, city, channel);
+        assert_eq!(
+            amounts(WonderChannel::FlatYields).add.yields.gold,
+            i32::MAX - 8
+        );
+        assert_eq!(
+            amounts(WonderChannel::YieldPercent).percent.yields.science,
+            20
+        );
+        assert_eq!(amounts(WonderChannel::GrowthPercent).percent.growth, 12);
+        assert_eq!(amounts(WonderChannel::Amenities).add.amenities, 2);
+        assert_eq!(amounts(WonderChannel::Loyalty).percent.loyalty, 25);
     }
 
     #[test]

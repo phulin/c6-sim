@@ -10,7 +10,9 @@ use std::{cell::OnceCell, collections::BTreeMap};
 
 use crate::city_economy::{HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
-use crate::modifier::{Adjustments, Context, Effect, Modifier, Target, city_modifiers};
+use crate::modifier::{
+    Adjustments, Context, Effect, Modifier, Target, WonderChannel, city_modifiers,
+};
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 
 pub(crate) use recurring_research::RecurringResearchIncome;
@@ -153,7 +155,7 @@ fn non_luxury_amenities(
         game,
         city_id,
         city,
-        city_modifiers(rules, game, city_id),
+        city_modifiers(rules, game, city_id, WonderChannel::Amenities),
         modifier_amenities,
     )
 }
@@ -485,7 +487,7 @@ fn city_yields_inner(
             }
         }
     }
-    let wonder_modifiers = city_modifiers(rules, game, id);
+    let wonder_modifiers = city_modifiers(rules, game, id, WonderChannel::All);
     y += wonder_modifiers.add.yields;
     for (_, route) in game.trade_routes.iter() {
         if route.origin == id {

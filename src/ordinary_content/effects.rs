@@ -1,7 +1,8 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
 use crate::modifier::{
-    CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,
+    CityPolicyEffect, RecipientLocation, WonderChannel, city_modifiers, city_policy_effects,
+    plot_modifiers,
 };
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
@@ -180,7 +181,10 @@ pub fn specialty_district_count(rules: &Ruleset, game: &Game, city: CityId) -> u
         .count() as u32
 }
 pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
-    city_yields_without_modifiers(rules, game, city) + city_modifiers(rules, game, city).add.yields
+    city_yields_without_modifiers(rules, game, city)
+        + city_modifiers(rules, game, city, WonderChannel::FlatYields)
+            .add
+            .yields
 }
 pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
@@ -306,7 +310,9 @@ pub fn regional_wonder(
 /// City yield percentages from ordinary policies and wonders.
 pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     city_yield_percent_without_wonder_modifiers(rules, game, city)
-        + city_modifiers(rules, game, city).percent.yields
+        + city_modifiers(rules, game, city, WonderChannel::YieldPercent)
+            .percent
+            .yields
 }
 pub(crate) fn city_yield_percent_without_wonder_modifiers(
     rules: &Ruleset,
@@ -430,7 +436,7 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     crate::query::housing::subset_whole(rules, game, city, housing_sources)
 }
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let wonder = city_modifiers(rules, game, city);
+    let wonder = city_modifiers(rules, game, city, WonderChannel::Amenities);
     crate::query::apply_percent(
         amenities_without_modifiers(rules, game, city).saturating_add(wonder.add.amenities),
         wonder.percent.amenities,
@@ -798,7 +804,9 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 }
             })
             .sum::<i32>()
-        + city_modifiers(rules, game, city).percent.growth
+        + city_modifiers(rules, game, city, WonderChannel::GrowthPercent)
+            .percent
+            .growth
 }
 pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
@@ -825,7 +833,7 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             })
             .sum::<i32>()
         + city_infrastructure_loyalty(rules, game, city, ungoverned_loyalty(rules, game, c.owner));
-    let wonder = city_modifiers(rules, game, city);
+    let wonder = city_modifiers(rules, game, city, WonderChannel::Loyalty);
     crate::query::apply_percent(
         ordinary.saturating_add(wonder.add.loyalty),
         wonder.percent.loyalty,
