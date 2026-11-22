@@ -1,10 +1,11 @@
 use super::{Activation, RandomPolicy};
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability},
-    engine::{Command, Currency, Error},
+    engine::{Command, Currency, Error, workers},
     ids::{CityId, UnitId},
     player_view::{ConstructionCategory, ConstructionMethod, PlayerView},
     rng::Rng,
+    systems::SystemCommand,
     unit_orders::policy as unit_orders,
 };
 use std::ops::ControlFlow;
@@ -14,13 +15,17 @@ enum OptionalKind {
     UnitOrders,
     Purchase,
     Attack,
+    Worker,
+    CityEconomy,
     Compatibility,
 }
 
 struct OwnedUnit {
     id: UnitId,
+    alive: bool,
     movable: bool,
     can_attack: bool,
+    can_work: bool,
 }
 
 const PURCHASE_CATEGORIES: [ConstructionCategory; 3] = [
@@ -54,26 +59,36 @@ impl RandomPolicy {
     ) -> Result<Option<Command>, Error> {
         let mut units: Vec<_> = view
             .owned_units()
-            .filter(|(_, unit)| unit.hp > 0)
             .map(|(id, unit)| OwnedUnit {
                 id,
-                movable: !unit.movement.is_empty(),
-                can_attack: unit.attacks_remaining > 0 && view.has_ordinary_attack_modes(unit),
+                alive: unit.hp > 0,
+                movable: unit.hp > 0 && !unit.movement.is_empty(),
+                can_attack: unit.hp > 0
+                    && unit.attacks_remaining > 0
+                    && view.has_ordinary_attack_modes(unit),
+                can_work: view.may_offer_worker_options(id, unit),
             })
             .collect();
         units.sort_unstable_by_key(|unit| unit.id);
-        let mut kinds = Vec::with_capacity(5);
+        let has_city = view.owned_cities().next().is_some();
+        let mut kinds = Vec::with_capacity(7);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
-        if !units.is_empty() {
+        if units.iter().any(|unit| unit.alive) {
             kinds.push(OptionalKind::UnitOrders);
         }
-        if view.owned_cities().next().is_some() {
+        if has_city {
             kinds.push(OptionalKind::Purchase);
         }
         if units.iter().any(|unit| unit.can_attack) {
             kinds.push(OptionalKind::Attack);
+        }
+        if units.iter().any(|unit| unit.can_work) {
+            kinds.push(OptionalKind::Worker);
+        }
+        if has_city {
+            kinds.push(OptionalKind::CityEconomy);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -89,14 +104,14 @@ impl RandomPolicy {
                             .map(move |to| Command::MoveUnit { unit, to })
                     },
                 ),
-                OptionalKind::UnitOrders => self
-                    .choose_owned_order(units.iter().map(|unit| unit.id), |unit| {
-                        view.unit_order_options(unit)
-                    }),
+                OptionalKind::UnitOrders => self.choose_owned_order(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.alive.then_some(unit.id)),
+                    |unit| view.unit_order_options(unit),
+                ),
                 OptionalKind::Purchase => {
-                    let mut cities: Vec<_> = view.owned_cities().map(|(id, _)| id).collect();
-                    cities.sort_unstable();
-                    let groups = cities.into_iter().flat_map(|city| {
+                    let groups = owned_city_ids(view).into_iter().flat_map(|city| {
                         PURCHASE_CATEGORIES.into_iter().flat_map(move |category| {
                             [Currency::Gold, Currency::Faith]
                                 .into_iter()
@@ -111,6 +126,16 @@ impl RandomPolicy {
                         .filter_map(|unit| unit.can_attack.then_some(unit.id)),
                     |unit| attack_orders(view, unit),
                 ),
+                OptionalKind::Worker => self.choose_owned_order(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.can_work.then_some(unit.id)),
+                    |unit| view.worker_options(unit),
+                ),
+                OptionalKind::CityEconomy => self
+                    .choose_owned_order(owned_city_ids(view).into_iter(), |city| {
+                        view.city_economy_options(city)
+                    }),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -150,7 +175,8 @@ impl RandomPolicy {
                 ActionFamily::Navigation(_)
                 | ActionFamily::MoveTo(_)
                 | ActionFamily::FoundCity(_)
-                | ActionFamily::Attack(_) => false,
+                | ActionFamily::Attack(_)
+                | ActionFamily::CityEconomy(_) => false,
                 ActionFamily::Base(commands) => commands
                     .iter()
                     .any(|command| compatibility_allows(&self.activation, command)),
@@ -163,6 +189,12 @@ impl RandomPolicy {
             |family, rng| compatibility_member(rng, &self.activation, family),
         )
     }
+}
+
+fn owned_city_ids(view: &PlayerView<'_>) -> Vec<CityId> {
+    let mut cities: Vec<_> = view.owned_cities().map(|(id, _)| id).collect();
+    cities.sort_unstable();
+    cities
 }
 
 fn purchase_orders(
@@ -237,7 +269,18 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                 | Command::Purchase { .. }
                 | Command::Attack { .. }
         )
+        && !is_city_economy(command)
+        && workers::builder(command).is_none()
         && unit_orders::unit(command).is_none()
+}
+
+fn is_city_economy(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SetCitizenFocus { .. }
+            | Command::AssignCitizen { .. }
+            | Command::System(SystemCommand::CityEconomy(_))
+    )
 }
 
 fn choose_commands(
@@ -259,8 +302,9 @@ mod tests {
     use super::*;
     use crate::policy::StockPolicy;
     use crate::{
+        city_economy::Command as CityCommand,
         engine::Simulator,
-        model::CitizenFocus,
+        model::{CitizenFocus, Plot, Terrain, Unit},
         rules::Ruleset,
         setup::{GameConfig, new_game},
     };
@@ -372,17 +416,16 @@ mod tests {
         assert!(view.owned_units().count() > 128);
         let mut policy = RandomPolicy::new(seed_for_kind(3, 4));
         policy.activation.begin(view.turn(), view.player());
-        let focus = |focus| Command::SetCitizenFocus {
-            city: CityId(0),
-            focus,
+        let government = |government: &str| Command::SetGovernment {
+            government: government.into(),
         };
-        let spent = focus(CitizenFocus::Balanced);
+        let spent = government("chiefdom");
         policy.activation.record(&spent);
         let (_, unit) = view.owned_units().next().unwrap();
-        let chosen = focus(CitizenFocus::Production);
+        let chosen = government("classical_republic");
         let mut actions = ActionSpace::default();
         actions.push(
-            ActionFamily::Base(vec![focus(CitizenFocus::Food)]),
+            ActionFamily::Base(vec![government("monarchy")]),
             Availability::Unconfirmed {
                 reason: "unconfirmed".into(),
             },
@@ -398,6 +441,11 @@ mod tests {
                     unit: view.owned_units().next().unwrap().0,
                     destination: unit.plot,
                 },
+                Command::RepairTile { builder: UnitId(0) },
+                Command::SetCitizenFocus {
+                    city: CityId(0),
+                    focus: CitizenFocus::Food,
+                },
                 chosen.clone(),
             ]),
             Availability::Known,
@@ -412,19 +460,37 @@ mod tests {
     #[test]
     fn stock_optional_compatibility_ignores_families_with_no_residual_members() {
         let mut actions = ActionSpace::default();
-        for focus in [CitizenFocus::Balanced, CitizenFocus::Production] {
-            actions.push(
-                ActionFamily::Base(vec![Command::SetCitizenFocus {
-                    city: CityId(0),
-                    focus,
-                }]),
-                Availability::Known,
-                vec![],
-            );
-        }
+        actions.push(
+            ActionFamily::Base(vec![Command::EndTurn]),
+            Availability::Known,
+            vec![],
+        );
+        actions.push(
+            ActionFamily::Base(vec![Command::SetGovernment {
+                government: "chiefdom".into(),
+            }]),
+            Availability::Known,
+            vec![],
+        );
         let mut with_borrowed = actions.clone();
         with_borrowed.push(
-            ActionFamily::Base(vec![Command::SkipUnit { unit: UnitId(0) }]),
+            ActionFamily::Base(vec![
+                Command::SkipUnit { unit: UnitId(0) },
+                Command::RemoveImprovement { builder: UnitId(0) },
+                Command::SetCitizenFocus {
+                    city: CityId(0),
+                    focus: CitizenFocus::Production,
+                },
+            ]),
+            Availability::Known,
+            vec![],
+        );
+        with_borrowed.push(
+            ActionFamily::CityEconomy(vec![CityCommand::LockTile {
+                city: CityId(0),
+                plot: crate::ids::PlotId(1),
+                locked: true,
+            }]),
             Availability::Known,
             vec![],
         );
@@ -467,7 +533,7 @@ mod tests {
                 .iter()
                 .all(|command| actions.contains(command))
         );
-        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 5)));
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 6)));
         let command = stock
             .choose_view(&view, || panic!("purchase requested compatibility"))
             .unwrap()
@@ -475,6 +541,173 @@ mod tests {
         assert!(matches!(command, Command::Purchase { .. }), "{command:?}");
         assert!(view.allows(&command).unwrap());
         assert!(actions.contains(&command));
+    }
+
+    fn optional_worker_city_sim() -> (Simulator, UnitId, CityId) {
+        let mut sim = optional_sim(0, true);
+        let actor = sim.game.active_player;
+        let city = sim.game.players.get(actor).unwrap().cities[0];
+        let city_data = sim.game.cities.get(city).unwrap();
+        let plot = city_data
+            .territory
+            .iter()
+            .copied()
+            .find(|&plot| plot != city_data.plot)
+            .unwrap();
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            owner: Some(actor),
+            terrain: Terrain::Grassland,
+            resource: Some("rice".into()),
+            ..Plot::default()
+        };
+        let worker = sim.game.units.insert(Unit {
+            owner: actor,
+            plot,
+            kind: "builder".into(),
+            hp: 100,
+            movement: crate::MovementPoints::ONE,
+            charges: 2,
+            ..Unit::default()
+        });
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.units.push(worker);
+        player.technologies.insert("pottery".into());
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        (sim, worker, city)
+    }
+
+    #[test]
+    fn stock_optional_worker_descriptor_observes_capabilities_and_charges() {
+        let (mut sim, worker, _) = optional_worker_city_sim();
+        let plot = sim.game.units.get(worker).unwrap().plot;
+        sim.game.board.get_mut(plot).unwrap().improvement = Some(crate::model::Improvement {
+            kind: "farm".into(),
+            pillaged: true,
+        });
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let actor = sim.game.active_player;
+        let warrior = sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+            .unwrap();
+        let view = sim.player_view().unwrap();
+        assert!(!view.may_offer_worker_options(warrior, view.owned_unit(warrior).unwrap()));
+        assert!(view.may_offer_worker_options(worker, view.owned_unit(worker).unwrap()));
+
+        let unit = sim.game.units.get_mut(worker).unwrap();
+        unit.charges = 0;
+        unit.kind = "warrior".into();
+        unit.inherited_worker.remove_improvements = true;
+        let view = sim.player_view().unwrap();
+        assert!(view.may_offer_worker_options(worker, view.owned_unit(worker).unwrap()));
+        assert_eq!(
+            view.worker_options(worker),
+            [Command::RemoveImprovement { builder: worker }]
+        );
+
+        let unit = sim.game.units.get_mut(worker).unwrap();
+        unit.inherited_worker.survives_last_charge = true;
+        let view = sim.player_view().unwrap();
+        assert!(!view.may_offer_worker_options(worker, view.owned_unit(worker).unwrap()));
+        assert!(view.worker_options(worker).is_empty());
+
+        let unit = sim.game.units.get_mut(worker).unwrap();
+        unit.kind = "builder".into();
+        unit.charges = 2;
+        unit.movement = crate::MovementPoints::ZERO;
+        let view = sim.player_view().unwrap();
+        assert!(!view.may_offer_worker_options(worker, view.owned_unit(worker).unwrap()));
+        assert!(view.worker_options(worker).is_empty());
+    }
+
+    #[test]
+    fn stock_optional_worker_and_city_orders_skip_export_and_replay() {
+        let (sim, worker, city) = optional_worker_city_sim();
+        let view = sim.player_view().unwrap();
+        let actions = view.action_space().unwrap();
+        let worker_options = view.worker_options(worker);
+        assert!(
+            worker_options
+                .iter()
+                .any(|command| matches!(command, Command::ImproveTile { .. }))
+        );
+        assert!(worker_options.contains(&Command::HarvestResource {
+            builder: worker,
+            city
+        }));
+        let city_options = view.city_economy_options(city);
+        assert!(
+            city_options
+                .iter()
+                .any(|command| matches!(command, Command::SetCitizenFocus { .. }))
+        );
+        assert!(
+            city_options
+                .iter()
+                .any(|command| matches!(command, Command::AssignCitizen { .. }))
+        );
+        assert!(
+            city_options
+                .iter()
+                .any(|command| matches!(command, Command::System(SystemCommand::CityEconomy(_))))
+        );
+
+        let mut residual = actions.clone();
+        residual
+            .families
+            .retain_mut(|family| match &mut family.choices {
+                ActionFamily::Base(commands) => {
+                    commands.retain(|command| {
+                        workers::builder(command).is_none() && !is_city_economy(command)
+                    });
+                    !commands.is_empty()
+                }
+                ActionFamily::CityEconomy(_) => false,
+                _ => true,
+            });
+        for command in actions.representative_commands() {
+            if workers::builder(&command).is_some() {
+                assert!(worker_options.contains(&command), "{command:?}");
+            }
+            if is_city_economy(&command) {
+                assert!(city_options.contains(&command), "{command:?}");
+            }
+        }
+        for command in worker_options.iter().chain(&city_options) {
+            assert!(actions.contains(command), "{command:?}");
+        }
+        for seed in 0..16 {
+            let mut original = RandomPolicy::new(seed);
+            let mut filtered = RandomPolicy::new(seed);
+            assert_eq!(
+                original.choose_compatibility(&actions),
+                filtered.choose_compatibility(&residual)
+            );
+            assert_eq!(original.rng, filtered.rng);
+        }
+
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let replay = restored.player_view().unwrap();
+        for (kind, options) in [(4, worker_options), (5, city_options)] {
+            let make_policy = || StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 7)));
+            let draw = |policy: &mut StockPolicy, view: &PlayerView<'_>| {
+                policy
+                    .choose_view(view, || panic!("migrated kind requested compatibility"))
+                    .unwrap()
+                    .unwrap()
+            };
+            let command = draw(&mut make_policy(), &view);
+            assert!(options.contains(&command), "{command:?}");
+            assert!(view.allows(&command).unwrap());
+            assert_eq!(command, draw(&mut make_policy(), &replay));
+        }
     }
 
     #[test]

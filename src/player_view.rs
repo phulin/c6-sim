@@ -129,6 +129,25 @@ impl<'g> PlayerView<'g> {
         })
     }
 
+    /// Necessary unit-local conditions for an ordinary worker order.
+    pub(crate) fn may_offer_worker_options(&self, id: UnitId, unit: &Unit) -> bool {
+        if unit.movement.is_empty() {
+            return false;
+        }
+        let capabilities = workers::capabilities(self.rules, unit);
+        let removal = capabilities.remove_improvements
+            && (!capabilities.survives_last_charge || unit.charges > 0);
+        let charged_work = unit.charges > 0
+            && (capabilities.repair
+                || !capabilities.clear_features.is_empty()
+                || self
+                    .rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_some_and(|def| def.can_improve || def.can_harvest_resources));
+        (removal || charged_work) && !crate::trade::is_active_trader(self.game, id)
+    }
+
     pub fn owned_city(&self, city: CityId) -> Option<&City> {
         self.game.cities.get(city).filter(|c| c.owner == self.actor)
     }
