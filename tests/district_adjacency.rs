@@ -3,9 +3,12 @@ use std::{num::NonZeroU8, sync::Arc};
 use c6_sim::{
     Command, Simulator,
     geography::{self, NaturalWonder},
+    government::GovernmentPhase,
     hex::{Board, Hex},
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Feature, Game, Improvement, Plot, Production, Terrain},
+    modifier::{DistrictAdjacencyModifier, DistrictAdjacencyRecipient, Operation, Value},
+    ordinary_content::{self, PolicyEffect},
     production::{self, ConstructionStatus},
     query,
     rules::{DistrictAdjacencyRule, DistrictAdjacencySource, DistrictDef, Ruleset},
@@ -403,5 +406,200 @@ fn installed_rules_round_trip_and_produce_the_same_science_in_queries_and_settle
             .research
             .invested("pottery"),
         expected
+    );
+}
+
+#[test]
+fn stock_adjacency_cards_target_the_documented_district_families() {
+    let rules = Ruleset::stock();
+    for (key, expected) in [
+        ("aesthetics", &["theater_square"][..]),
+        ("collectivism", &["industrial_zone"][..]),
+        ("craftsmen", &["industrial_zone"][..]),
+        ("economic_union", &["commercial_hub", "harbor"][..]),
+        ("five_year_plan", &["campus", "industrial_zone"][..]),
+        ("natural_philosophy", &["campus"][..]),
+        ("naval_infrastructure", &["harbor"][..]),
+        ("scripture", &["holy_site"][..]),
+        ("sports_media", &["theater_square"][..]),
+        ("town_charters", &["commercial_hub"][..]),
+    ] {
+        let families: Vec<_> = rules.policies[key]
+            .effects
+            .iter()
+            .filter_map(|effect| match effect {
+                PolicyEffect::DistrictAdjacencyModifier(DistrictAdjacencyModifier {
+                    recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(family),
+                    operation,
+                }) => {
+                    assert_eq!(
+                        *operation,
+                        Operation::AddPercent(Value::DistrictAdjacency(100))
+                    );
+                    Some(family.as_str())
+                }
+                PolicyEffect::Adjacency(..) => panic!("{key} uses the legacy effect"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(families, expected, "{key}");
+    }
+}
+
+#[test]
+fn adjacency_policy_rules_validate_the_district_and_percentage_operation() {
+    let (mut rules, game, _, _, _) = fixture();
+    let stock = &rules.policies["scripture"].effects[0];
+    let decoded: PolicyEffect =
+        serde_json::from_value(serde_json::to_value(stock).unwrap()).unwrap();
+    assert_eq!(&decoded, stock);
+
+    for (family, operation) in [
+        (
+            "missing",
+            Operation::AddPercent(Value::DistrictAdjacency(100)),
+        ),
+        ("holy_site", Operation::Add(Value::DistrictAdjacency(100))),
+        ("holy_site", Operation::AddPercent(Value::Faith(100))),
+    ] {
+        rules.policies.get_mut("scripture").unwrap().effects[0] =
+            PolicyEffect::DistrictAdjacencyModifier(DistrictAdjacencyModifier {
+                recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(family.into()),
+                operation,
+            });
+        assert_eq!(
+            c6_sim::validation::validate_game(&rules, &game),
+            Err("invalid policy effect: scripture".into())
+        );
+    }
+}
+
+#[test]
+fn scripture_scales_replacement_adjacency_and_leaves_direct_faith_alone() {
+    let (mut rules, mut game, city, plot, adjacent) = fixture();
+    let lavra = add_district(&mut game, city, plot, "lavra");
+    game.districts
+        .get_mut(lavra)
+        .unwrap()
+        .buildings
+        .install("shrine".into());
+    let def = rules.districts.get_mut("lavra").unwrap();
+    def.base_yields.faith = 137;
+    def.adjacency.faith = 101;
+    game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
+    for &id in &adjacent[1..3] {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Desert;
+    }
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.pantheon = Some("desert_folklore".into());
+    player.civics.insert("theology".into());
+    let baseline = query::city_yields(&rules, &game, city);
+    assert!(baseline.faith > 301);
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .policies
+        .insert("scripture".into());
+
+    let legacy: PolicyEffect = serde_json::from_str(r#"{"Adjacency":["holy_site",100]}"#).unwrap();
+    let mut legacy_rules = rules.clone();
+    legacy_rules.policies.get_mut("scripture").unwrap().effects = vec![legacy];
+    let expected = Yields {
+        faith: 602,
+        ..Yields::ZERO
+    };
+    for rulebook in [&rules, &legacy_rules] {
+        assert_eq!(
+            query::district_adjacency(rulebook, &game, plot, "lavra"),
+            expected
+        );
+        assert_eq!(
+            query::city_yields(rulebook, &game, city) - baseline,
+            Yields {
+                faith: 301,
+                ..Yields::ZERO
+            }
+        );
+    }
+
+    // Both formats contribute before rounding the combined multiplier.
+    let effects = &mut rules.policies.get_mut("scripture").unwrap().effects;
+    let PolicyEffect::DistrictAdjacencyModifier(modifier) = &mut effects[0] else {
+        panic!("Scripture must install a typed adjacency modifier");
+    };
+    modifier.operation = Operation::AddPercent(Value::DistrictAdjacency(50));
+    effects.push(PolicyEffect::Adjacency("holy_site".into(), 50));
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "lavra"),
+        expected
+    );
+    assert_eq!(
+        ordinary_content::district_adjacency_percent(&rules, &game, OWNER, "campus"),
+        0
+    );
+
+    let starting = Yields {
+        faith: 301,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        query::starting_district_adjacency(&rules, &game, plot, "lavra"),
+        starting
+    );
+    game.players.get_mut(OWNER).unwrap().government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "lavra"),
+        starting
+    );
+}
+
+#[test]
+fn adjacency_conversion_uses_the_multiplied_yield_of_a_harbor_replacement() {
+    let (mut rules, mut game, city, plot, adjacent) = fixture();
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    add_district(&mut game, city, plot, "cothon");
+    for &id in &adjacent[..2] {
+        let tile = game.board.get_mut(id).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.resource = Some("fish".into());
+    }
+    // Install a conversion on an ordinary card so this test needs no optional game mode.
+    rules
+        .policies
+        .get_mut("naval_infrastructure")
+        .unwrap()
+        .effects
+        .push(PolicyEffect::CommercialAdjacencyScience);
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .policies
+        .insert("naval_infrastructure".into());
+    let starting = Yields {
+        gold: 200,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "cothon"),
+        starting
+    );
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .civics
+        .insert("naval_tradition".into());
+    assert_eq!(
+        query::starting_district_adjacency(&rules, &game, plot, "cothon"),
+        starting
+    );
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "cothon"),
+        Yields {
+            gold: 400,
+            science: 400,
+            ..Yields::ZERO
+        },
     );
 }

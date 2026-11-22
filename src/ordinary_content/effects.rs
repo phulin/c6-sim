@@ -512,17 +512,9 @@ pub fn district_adjacency_percent(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    kind: &str,
+    family: &str,
 ) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::Adjacency(k, n) = e {
-                (kind == k).then_some(n)
-            } else {
-                None
-            }
-        })
-        .sum()
+    crate::modifier::policy_district_adjacency_percent(rules, game, actor, family)
 }
 pub fn unit_maintenance_reduction(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     use crate::modifier::{Operation, Value};

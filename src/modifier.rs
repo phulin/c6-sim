@@ -8,6 +8,7 @@ mod builder_charges;
 mod building_yield;
 mod combat;
 mod conditional;
+mod district_adjacency;
 mod espionage;
 mod great_person_points;
 mod movement;
@@ -39,6 +40,8 @@ pub(crate) use conditional::{
     stock_wonder_plot_appeal, wonder_great_person_points, wonder_modifiers_in_channel,
     wonder_plot_amenities,
 };
+pub(crate) use district_adjacency::policy_district_adjacency_percent;
+pub use district_adjacency::{DistrictAdjacencyModifier, DistrictAdjacencyRecipient};
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
 pub(crate) use great_person_points::apply_great_person_point_policies;

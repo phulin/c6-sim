@@ -128,7 +128,9 @@ pub enum PolicyEffect {
     UnitProduction(crate::production_rules::UnitProductionModifier),
     WonderProduction(crate::modifier::WonderProductionModifier),
     ItemProduction(crate::modifier::ItemProductionModifier),
+    /// Legacy serialized percentage points for the supplied district family.
     Adjacency(Key, i32),
+    DistrictAdjacencyModifier(crate::modifier::DistrictAdjacencyModifier),
     /// Legacy serialized building yield multiplier gated by population and adjacency.
     BuildingYieldPercent(Key, Yields),
     /// A conditional percentage adjustment scoped to buildings in a district family.
