@@ -304,14 +304,16 @@ fn city_facts<'a>(
     let mut prices = Vec::new();
     // The observation catalog groups all formations of each unit kind.
     let mut last_unit_gate = None::<(&str, Result<(), String>)>;
+    let mut unit_terms = None;
     let wall_upgrade = OnceCell::new();
     for item in items {
-        let key = match item {
+        match item {
             Production::Unit(k) => {
                 let kind = k.as_str();
                 let gate = match last_unit_gate {
                     Some((previous, ref gate)) if previous == kind => gate,
                     _ => {
+                        unit_terms = None;
                         &last_unit_gate
                             .insert((kind, unit_gate(rules, game, city, kind, continuing)))
                             .1
@@ -320,35 +322,47 @@ fn city_facts<'a>(
                 let recruitment = gate
                     .clone()
                     .and_then(|()| crate::formation_production::gate(rules, game, city, k));
-                let quote = recruitment.is_ok();
+                if recruitment.is_ok() {
+                    let [gold, faith] = unit_terms.get_or_insert_with(|| {
+                        city_quotes.as_ref().map_or([None, None], |quotes| {
+                            let unit = rules.units.get(kind);
+                            [
+                                quotes.unit_terms(kind, unit, false),
+                                quotes.unit_terms(kind, unit, true),
+                            ]
+                        })
+                    });
+                    prices.push((
+                        PurchaseItem::Unit(k.clone()),
+                        PurchasePrices {
+                            gold: gold.as_ref().map(|terms| terms.cost(k, quotes.speed)),
+                            faith: faith.as_ref().map(|terms| terms.cost(k, quotes.speed)),
+                        },
+                    ));
+                }
                 unit_recruitment.push((k.clone(), recruitment));
-                quote.then(|| PurchaseItem::Unit(k.clone()))
             }
             Production::Building(k) => {
                 building_restrictions.push((
                     k.clone(),
                     building_gate(rules, game, city, k, &wall_upgrade),
                 ));
-                Some(PurchaseItem::Building(k.clone()))
+                prices.push((
+                    PurchaseItem::Building(k.clone()),
+                    PurchasePrices {
+                        gold: city_quotes
+                            .as_ref()
+                            .and_then(|quotes| quotes.cost(item, false)),
+                        faith: city_quotes
+                            .as_ref()
+                            .and_then(|quotes| quotes.cost(item, true)),
+                    },
+                ));
             }
             Production::Project(k) => {
                 project_restrictions.push((k.clone(), project_gate(rules, game, city, k)));
-                None
             }
-            _ => None,
-        };
-        if let Some(key) = key {
-            prices.push((
-                key,
-                PurchasePrices {
-                    gold: city_quotes
-                        .as_ref()
-                        .and_then(|quotes| quotes.cost(item, false)),
-                    faith: city_quotes
-                        .as_ref()
-                        .and_then(|quotes| quotes.cost(item, true)),
-                },
-            ));
+            _ => {}
         }
     }
     // The observation catalog is already in key order within each map.

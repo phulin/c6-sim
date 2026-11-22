@@ -451,6 +451,103 @@ fn training_percentage_admission_and_extreme_combat_gain() {
     assert!(tactics::experience_gain(&s.rules, &s.game, unit, Experience::CityDefense) > 2);
 }
 #[test]
+fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
+    use c6_sim::{
+        action_space::Availability, ordinary_content::PolicyEffect,
+        query::construction::PurchaseItem, setup::GameSpeed,
+    };
+
+    let (mut s, city, _) = fixture();
+    let actor = s.game.active_player;
+    configuration_fixture::select(&mut s, actor, &[]);
+    let player = s.game.players.get(actor).unwrap();
+    let government = player.government.clone();
+    let policy = player.policies.first().unwrap().clone();
+    let rules = Arc::make_mut(&mut s.rules);
+    let warrior = rules.units.get_mut("warrior").unwrap();
+    warrior.gold_cost = 101;
+    warrior.cost = 43;
+    let government = &mut rules.governments.get_mut(&government).unwrap().abilities;
+    government.gold_purchase_discount = 15;
+    government.faith_purchase_discount = 17;
+    rules
+        .policies
+        .get_mut(&policy)
+        .unwrap()
+        .effects
+        .push(PolicyEffect::UnitProductionCostPercent(13));
+    s.game.systems.environment.speed_percent = GameSpeed::Quick.percent();
+
+    let center = s.game.cities.get(city).unwrap().plot;
+    let plot = s.game.board.neighbors(center)[1];
+    let chapel = s.game.districts.insert(District {
+        city,
+        plot,
+        kind: "government_plaza".into(),
+        buildings: ["grand_masters_chapel".into()].into(),
+        ..Default::default()
+    });
+    s.game.cities.get_mut(city).unwrap().districts.push(chapel);
+    s.game.board.get_mut(plot).unwrap().district = Some(chapel);
+
+    for pillaged in [true, false] {
+        s.game
+            .districts
+            .get_mut(chapel)
+            .unwrap()
+            .buildings
+            .set_pillaged("grand_masters_chapel", pillaged);
+        let frame = s.decision_frame().unwrap();
+        let facts = &frame.observation().construction.as_ref().unwrap().cities[&city];
+        for (formation, gold, faith) in [
+            (UnitFormation::Single, 64, 52),
+            (UnitFormation::CorpsOrFleet, 129, 106),
+            (UnitFormation::ArmyOrArmada, 194, 160),
+        ] {
+            let unit = UnitOrder::new("warrior", formation);
+            let prices = &facts.prices[&PurchaseItem::Unit(unit.clone())];
+            let item = Production::Unit(unit);
+            assert_eq!(prices.gold, Some(gold));
+            assert_eq!(prices.faith, (!pillaged).then_some(faith));
+            for (currency, price) in [
+                (Currency::Gold, prices.gold),
+                (Currency::Faith, prices.faith),
+            ] {
+                assert_eq!(
+                    query::purchase_cost(
+                        &s.rules,
+                        &s.game,
+                        actor,
+                        city,
+                        &item,
+                        currency == Currency::Faith
+                    ),
+                    price,
+                );
+                let command = Command::Purchase {
+                    city,
+                    item: item.clone(),
+                    currency,
+                };
+                assert_eq!(
+                    frame.action_space().availability(&command),
+                    price.map(|_| &Availability::Known),
+                );
+            }
+        }
+    }
+
+    let before = s.game.players.get(actor).unwrap().faith;
+    let faith_purchase = Command::Purchase {
+        city,
+        item: order("warrior", UnitFormation::ArmyOrArmada),
+        currency: Currency::Faith,
+    };
+    s.execute(actor, faith_purchase).unwrap();
+    assert_eq!(s.game.players.get(actor).unwrap().faith, before - 160);
+}
+
+#[test]
 fn investments_resource_receipts_resume_and_completion_preserve_formation() {
     let (mut s, city, _) = fixture();
     let a = s.game.active_player;

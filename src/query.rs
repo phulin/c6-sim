@@ -2105,11 +2105,15 @@ pub fn purchase_percent(
         return 100;
     };
     let quotes = PurchaseQuotes::new(rules, game, c.owner);
-    let unit = match item {
-        Production::Unit(kind) => rules.units.get(kind.as_str()),
-        _ => None,
-    };
-    CityPurchaseQuotes::new(&quotes, city, c).percent(item, unit, faith)
+    let city_quotes = CityPurchaseQuotes::new(&quotes, city, c);
+    match item {
+        Production::Unit(order) => {
+            let kind = order.as_str();
+            city_quotes.unit_percent(kind, rules.units.get(kind), faith)
+        }
+        Production::Building(kind) => city_quotes.non_unit_percent(Some(kind), faith),
+        _ => city_quotes.non_unit_percent(None, faith),
+    }
 }
 
 pub fn faith_purchase_allowed(
@@ -2247,6 +2251,30 @@ impl<'a> PurchaseQuotes<'a> {
     }
 }
 
+enum UnitPurchaseTerms {
+    Fixed(i32),
+    Formation { base: i32, percent: i32 },
+}
+
+impl UnitPurchaseTerms {
+    fn cost(&self, order: &UnitOrder, speed: u32) -> i32 {
+        match *self {
+            Self::Fixed(cost) => cost,
+            Self::Formation { base, percent } => {
+                let base = crate::formation_production::purchase_cost(base, order);
+                ordinary_purchase_cost(base, percent, speed)
+            }
+        }
+    }
+}
+
+fn ordinary_purchase_cost(base: i32, percent: i32, speed: u32) -> i32 {
+    // Ordinary definitions use Standard-speed prices. Scale after the purchase
+    // modifier and formation calculations have rounded.
+    let cost = (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX));
+    (cost * i64::from(speed) / 100).clamp(0, i64::from(i32::MAX)) as i32
+}
+
 struct CityPurchaseQuotes<'q, 'a> {
     owner: &'q PurchaseQuotes<'a>,
     id: CityId,
@@ -2267,25 +2295,28 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
     }
 
     fn city_percent(&self) -> i32 {
+        if self.owner.player.is_none() {
+            return 100;
+        }
         *self.city_percent.get_or_init(|| {
             crate::civilization::complete::city_purchase_percent(self.owner.game, self.id)
         })
     }
 
-    fn percent(&self, item: &Production, unit: Option<&UnitDef>, faith: bool) -> i32 {
+    fn non_unit_percent(&self, building: Option<&str>, faith: bool) -> i32 {
         let owner = self.owner;
-        let base = if faith && let Production::Building(key) = item {
-            owner.abilities().worship_purchase_percent(key)
+        let worship = if faith {
+            building.and_then(|kind| owner.abilities().worship_purchase_percent(kind))
         } else {
             None
         };
-        let base = base.unwrap_or_else(|| {
-            if owner.player.is_some() {
-                self.city_percent()
-            } else {
-                100
-            }
-        });
+        let base = worship.unwrap_or_else(|| self.city_percent());
+        (base - owner.government_discount(faith)).max(0)
+    }
+
+    fn unit_percent(&self, kind: &str, unit: Option<&UnitDef>, faith: bool) -> i32 {
+        let owner = self.owner;
+        let base = self.city_percent();
         let discount = if unit.is_some_and(|unit| {
             unit.domain == Domain::Land
                 && !matches!(unit.class, UnitClass::Civilian | UnitClass::Religious)
@@ -2296,14 +2327,13 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         } else {
             0
         };
-        let builder_percent = if matches!(item, Production::Unit(key) if key.kind == "builder") {
+        let builder_percent = if kind == "builder" {
             owner.policies().builder_percent()
         } else {
             0
         };
         let percent = (base - discount + builder_percent - owner.government_discount(faith)).max(0);
-        let policy_cost = if matches!(item, Production::Unit(key) if crate::ordinary_content::land_unit_cost_applies(key.as_str(), unit))
-        {
+        let policy_cost = if crate::ordinary_content::land_unit_cost_applies(kind, unit) {
             owner.policies().land_unit_percent()
         } else {
             0
@@ -2311,40 +2341,60 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         apply_percent(percent, policy_cost)
     }
 
+    fn unit_terms(
+        &self,
+        kind: &str,
+        unit: Option<&UnitDef>,
+        faith: bool,
+    ) -> Option<UnitPurchaseTerms> {
+        let owner = self.owner;
+        let (rules, game, actor) = (owner.rules, owner.game, owner.actor);
+        if faith {
+            match kind {
+                "naturalist" => {
+                    return Some(UnitPurchaseTerms::Fixed(crate::culture::naturalist_cost(
+                        rules, game, actor,
+                    )));
+                }
+                "rock_band" => {
+                    return Some(UnitPurchaseTerms::Fixed(crate::rock_bands::purchase_cost(
+                        rules, game, actor,
+                    )));
+                }
+                _ => {}
+            }
+        }
+        let unit = unit?;
+        if faith && (unit.class == UnitClass::Religious || kind == "warrior_monk") {
+            return crate::religion::purchase_cost(rules, game, self.id, kind)
+                .map(UnitPurchaseTerms::Fixed);
+        }
+        let mut base =
+            crate::environment::purchase_cost(game, actor, unit, faith).or_else(|| {
+                (faith && owner.allows_faith_unit(kind, Some(unit)))
+                    .then(|| unit.cost.saturating_mul(2))
+            })?;
+        if !matches!(
+            unit.class,
+            UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+        ) {
+            base = apply_percent(base, owner.military_percent(faith));
+        }
+        Some(UnitPurchaseTerms::Formation {
+            base,
+            percent: self.unit_percent(kind, Some(unit), faith),
+        })
+    }
+
     fn cost(&self, item: &Production, faith: bool) -> Option<i32> {
         let owner = self.owner;
         let (rules, game, actor) = (owner.rules, owner.game, owner.actor);
-        let (base, unit) = match item {
-            Production::Unit(kind) => {
-                if faith {
-                    match kind.as_str() {
-                        "naturalist" => {
-                            return Some(crate::culture::naturalist_cost(rules, game, actor));
-                        }
-                        "rock_band" => {
-                            return Some(crate::rock_bands::purchase_cost(rules, game, actor));
-                        }
-                        _ => {}
-                    }
-                }
-                let unit = rules.units.get(kind.as_str())?;
-                if faith && (unit.class == UnitClass::Religious || kind.kind == "warrior_monk") {
-                    return crate::religion::purchase_cost(rules, game, self.id, kind.as_str());
-                }
-                let mut cost = crate::environment::purchase_cost(game, actor, unit, faith)
-                    .or_else(|| {
-                        (faith && owner.allows_faith_unit(kind.as_str(), Some(unit)))
-                            .then(|| unit.cost.saturating_mul(2))
-                    })?;
-                if !matches!(
-                    unit.class,
-                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-                ) {
-                    cost = apply_percent(cost, owner.military_percent(faith));
-                }
-                (
-                    crate::formation_production::purchase_cost(cost, kind),
-                    Some(unit),
+        match item {
+            Production::Unit(order) => {
+                let kind = order.as_str();
+                Some(
+                    self.unit_terms(kind, rules.units.get(kind), faith)?
+                        .cost(order, owner.speed),
                 )
             }
             Production::Building(kind) => {
@@ -2367,7 +2417,11 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                 } else {
                     return None;
                 };
-                (cost, None)
+                Some(ordinary_purchase_cost(
+                    cost,
+                    self.non_unit_percent(Some(kind), faith),
+                    owner.speed,
+                ))
             }
             Production::District { .. } => {
                 use crate::engine::Currency;
@@ -2376,18 +2430,10 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                 } else {
                     Currency::Gold
                 };
-                return construction::truth_district_purchase_cost(
-                    rules, game, self.id, item, currency,
-                );
+                construction::truth_district_purchase_cost(rules, game, self.id, item, currency)
             }
-            _ => return None,
-        };
-        // Ordinary unit/building definitions are Standard-speed currency prices.
-        // Preserve their existing modifier/formation rounding before scaling; the
-        // specialized purchase formulas above retain their own speed rules.
-        let cost = (i64::from(base) * i64::from(self.percent(item, unit, faith)) / 100)
-            .clamp(0, i64::from(i32::MAX));
-        Some((cost * i64::from(owner.speed) / 100).clamp(0, i64::from(i32::MAX)) as i32)
+            _ => None,
+        }
     }
 }
 
