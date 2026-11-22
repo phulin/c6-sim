@@ -1170,6 +1170,16 @@ mod tests {
             .unwrap()
             .civics
             .insert("foreign_trade".into());
+        let loadout = sim
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|order| matches!(order, Command::SetPolicies { .. }))
+            .unwrap();
+        sim.execute(actor, loadout).unwrap();
         let (alternate, _) = crate::lifecycle::insert_founded_city(
             &mut sim.game,
             City {
