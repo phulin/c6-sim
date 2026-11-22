@@ -33,21 +33,24 @@ pub(crate) fn observed_primitive_choices(
         });
     }
     for (id, unit) in &view.units {
-        if unit.owned.is_none() {
-            continue;
+        let Some(own) = &unit.owned else { continue };
+        if !own.movement.is_empty() {
+            choices.extend([
+                Command::SkipUnit { unit: *id },
+                Command::FortifyUnit { unit: *id },
+                Command::FortifyUntilHealed { unit: *id },
+                Command::RestAndRepair { unit: *id },
+                Command::SleepUnit { unit: *id },
+                Command::AlertUnit { unit: *id },
+            ]);
         }
-        choices.extend([
-            Command::SkipUnit { unit: *id },
-            Command::FortifyUnit { unit: *id },
-            Command::FortifyUntilHealed { unit: *id },
-            Command::RestAndRepair { unit: *id },
-            Command::SleepUnit { unit: *id },
-            Command::AlertUnit { unit: *id },
-            Command::WakeUnit { unit: *id },
-            Command::DisbandUnit { unit: *id },
-            Command::AutomateExploration { unit: *id },
-            Command::PromoteUnit { unit: *id },
-        ]);
+        if !own.needs_orders() {
+            choices.push(Command::WakeUnit { unit: *id });
+        }
+        if own.hp == 100 {
+            choices.push(Command::DisbandUnit { unit: *id });
+        }
+        choices.push(Command::AutomateExploration { unit: *id });
     }
     for (id, city) in &view.cities {
         let Some(own) = &city.owned else { continue };

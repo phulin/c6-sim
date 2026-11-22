@@ -74,6 +74,7 @@ pub(super) enum PreparedAction<'r, C> {
         attempt: MovementAttempt,
         plan: query::movement::StepPlan,
     },
+    UnitOrder(crate::unit_orders::Plan),
     AirPillage {
         plan: crate::air::AirPillagePlan,
     },
@@ -313,16 +314,19 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 plan,
             });
         }
-        Command::MoveTo { unit, destination } => {
-            own_unit(game, actor, *unit)?;
-            crate::unit_orders::validate_move_to(rules, game, *unit, *destination)
-        }
-        Command::AutomateExploration { unit } => {
-            let unit = own_unit(game, actor, *unit)?;
-            require(
-                crate::unit_orders::has_route_domain(rules, unit),
-                "unit requires a domain-specific movement order",
-            )
+        Command::SkipUnit { unit }
+        | Command::SleepUnit { unit }
+        | Command::AlertUnit { unit }
+        | Command::WakeUnit { unit }
+        | Command::DisbandUnit { unit }
+        | Command::FortifyUnit { unit }
+        | Command::FortifyUntilHealed { unit }
+        | Command::RestAndRepair { unit }
+        | Command::MoveTo { unit, .. }
+        | Command::AutomateExploration { unit } => {
+            let owned = own_unit(game, actor, *unit)?;
+            return crate::unit_orders::Plan::prepare(rules, game, *unit, owned, cmd)
+                .map(PreparedAction::UnitOrder);
         }
         Command::Attack {
             attacker,
@@ -377,20 +381,6 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 plot: assessment.plot,
                 name: name.clone(),
             });
-        }
-        Command::SleepUnit { unit }
-        | Command::AlertUnit { unit }
-        | Command::WakeUnit { unit }
-        | Command::DisbandUnit { unit }
-        | Command::FortifyUnit { unit }
-        | Command::FortifyUntilHealed { unit }
-        | Command::RestAndRepair { unit } => {
-            own_unit(game, actor, *unit)?;
-            crate::unit_orders::validate(rules, game, *unit, cmd)
-        }
-        Command::SkipUnit { unit } => {
-            let u = own_unit(game, actor, *unit)?;
-            require(!u.movement.is_empty(), "unit has no movement")
         }
         Command::PromoteUnit { .. } => {
             Err("use Tactics::Promote with an explicit promotion".into())
@@ -1164,6 +1154,21 @@ pub(super) fn apply(
             apply_move(rules, game, actor, &attempt, plan, &mut events);
             movement = Some(attempt);
         }
+        PreparedAction::UnitOrder(plan) => {
+            if let Some(owner) = plan.apply(rules, game) {
+                events.push(format!(
+                    "Player {} eliminated after disbanding last unit",
+                    owner.0
+                ));
+                if game
+                    .players
+                    .iter()
+                    .any(|(_, player)| player.alive && player.kind == PlayerKind::Major)
+                {
+                    super::turn::advance_after_activation(rules, game, owner, &mut events);
+                }
+            }
+        }
         PreparedAction::AirPillage { plan } => {
             events.extend(crate::air::apply_pillage(rules, game, plan));
         }
@@ -1512,52 +1517,17 @@ fn apply_legacy(
 ) {
     match cmd {
         Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
-        Command::MoveTo { unit, destination } => {
-            crate::unit_orders::set_route(
-                game,
-                unit,
-                crate::model::StandingOrder::MoveTo { destination },
-            );
-        }
-        Command::AutomateExploration { unit } => {
-            crate::unit_orders::set_route(
-                game,
-                unit,
-                crate::model::StandingOrder::AutomateExploration,
-            );
-        }
-        Command::SkipUnit { unit } => {
-            game.units.get_mut(unit).unwrap().standing_order = crate::model::StandingOrder::None;
-            game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
-        }
-        Command::SleepUnit { unit }
-        | Command::AlertUnit { unit }
-        | Command::WakeUnit { unit }
-        | Command::DisbandUnit { unit }
-        | Command::FortifyUnit { unit }
-        | Command::FortifyUntilHealed { unit }
-        | Command::RestAndRepair { unit } => {
-            crate::unit_orders::apply(rules, game, unit, &cmd);
-            if matches!(cmd, Command::DisbandUnit { .. }) {
-                let player = game.players.get_mut(actor).unwrap();
-                if player.kind == PlayerKind::Major
-                    && player.cities.is_empty()
-                    && player.units.is_empty()
-                {
-                    player.alive = false;
-                    events.push(format!(
-                        "Player {} eliminated after disbanding last unit",
-                        actor.0
-                    ));
-                    if game
-                        .players
-                        .iter()
-                        .any(|(_, player)| player.alive && player.kind == PlayerKind::Major)
-                    {
-                        super::turn::advance_after_activation(rules, game, actor, events);
-                    }
-                }
-            }
+        Command::SkipUnit { .. }
+        | Command::SleepUnit { .. }
+        | Command::AlertUnit { .. }
+        | Command::WakeUnit { .. }
+        | Command::DisbandUnit { .. }
+        | Command::FortifyUnit { .. }
+        | Command::FortifyUntilHealed { .. }
+        | Command::RestAndRepair { .. }
+        | Command::MoveTo { .. }
+        | Command::AutomateExploration { .. } => {
+            unreachable!("unit orders carry a prepared action")
         }
         Command::PromoteUnit { .. } => unreachable!("implicit unit promotions are rejected"),
         Command::System(SystemCommand::Tactics(crate::tactics::Command::Promote { .. })) => {

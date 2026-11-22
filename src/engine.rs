@@ -112,12 +112,12 @@ impl Simulator {
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         self.validate_actor(actor)?;
         let opening_turn = self.game.turn;
-        let routed_unit = match &command {
-            Command::MoveTo { unit, .. } | Command::AutomateExploration { unit } => Some(*unit),
-            _ => None,
-        };
         let action =
             actions::prepare(&self.rules, &self.game, actor, command).map_err(Error::Invalid)?;
+        let routed_unit = match &action {
+            actions::PreparedAction::UnitOrder(plan) => plan.routed_unit(),
+            _ => None,
+        };
         let resume_routes = routes::resolves_gate(&self.rules, &self.game, actor, &action);
         let actions::AppliedAction {
             mut events,

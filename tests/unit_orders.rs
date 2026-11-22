@@ -161,6 +161,62 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
 }
 
 #[test]
+fn primitive_order_choices_track_budget_without_erasing_fortification() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let unit = add(&mut sim, OWNER, "warrior", plot);
+    let skip = Command::SkipUnit { unit };
+    let fortify = Command::FortifyUnit { unit };
+    let heal = Command::FortifyUntilHealed { unit };
+    let rest = Command::RestAndRepair { unit };
+    let sleep = Command::SleepUnit { unit };
+    let alert = Command::AlertUnit { unit };
+    let wake = Command::WakeUnit { unit };
+    let disband = Command::DisbandUnit { unit };
+    let explore = Command::AutomateExploration { unit };
+    let candidates = [
+        &skip, &fortify, &heal, &rest, &sleep, &alert, &wake, &disband, &explore,
+    ];
+    let check = |sim: &Simulator, expected: &[&Command]| {
+        let decision = sim.decision();
+        let choices: Vec<_> = decision
+            .legal_commands
+            .iter()
+            .filter(|command| candidates.contains(command))
+            .collect();
+        assert_eq!(choices, expected);
+        for command in candidates {
+            assert_eq!(
+                sim.validate(OWNER, command).is_ok(),
+                expected.contains(&command),
+                "{command:?}"
+            );
+        }
+    };
+    check(&sim, &[&skip, &fortify, &sleep, &alert, &disband, &explore]);
+    sim.execute(OWNER, fortify.clone()).unwrap();
+    check(&sim, &[&wake, &disband, &explore]);
+    activate(&mut sim);
+
+    let fortified = sim.game.units.get(unit).unwrap().clone();
+    assert!(fortified.fortified);
+    assert_eq!(fortified.fortified_turns, 1);
+    let round = sim.game.turn;
+    let report = sim.execute(OWNER, skip.clone()).unwrap();
+    let skipped = sim.game.units.get(unit).unwrap();
+    assert!(skipped.needs_orders());
+    assert_eq!(skipped.movement, MovementPoints::ZERO);
+    assert_eq!(skipped.movement_start, fortified.movement_start);
+    assert_eq!(skipped.attacks_remaining, fortified.attacks_remaining);
+    assert_eq!(skipped.activity, fortified.activity);
+    assert_eq!(skipped.fortified, fortified.fortified);
+    assert_eq!(skipped.fortified_turns, fortified.fortified_turns);
+    assert_eq!(report.round, round);
+    assert_eq!(report.next_player, Some(OWNER));
+    check(&sim, &[&disband, &explore]);
+}
+
+#[test]
 fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
     let mut sim = fixture();
     let plot = center(&sim);

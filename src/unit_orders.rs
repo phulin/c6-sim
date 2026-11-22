@@ -1,8 +1,8 @@
 //! Ordinary persistent attention orders for the approximate simulator.
 use crate::{
     engine::Command,
-    ids::{PlotId, UnitId},
-    model::{Game, StandingOrder, Unit},
+    ids::{PlayerId, PlotId, UnitId},
+    model::{Game, PlayerKind, StandingOrder, Unit},
     rules::{Domain, Ruleset, UnitClass},
     visibility,
 };
@@ -20,31 +20,110 @@ pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
             .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
 }
 
-pub(crate) fn validate_move_to(
+/// A checked unit order, prepared against the current game.
+pub(crate) struct Plan {
+    unit: UnitId,
+    effect: OrderEffect,
+}
+
+enum OrderEffect {
+    Exhaust { order: StandingOrder, fortify: bool },
+    Wake,
+    Disband,
+    Route(StandingOrder),
+}
+
+impl Plan {
+    /// The engine has already checked ownership, active trade routes, and civilian decisions.
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        id: UnitId,
+        unit: &Unit,
+        command: &Command,
+    ) -> Result<Self, String> {
+        let effect = match command {
+            Command::MoveTo { destination, .. } => prepare_route(
+                rules,
+                game,
+                unit,
+                StandingOrder::MoveTo {
+                    destination: *destination,
+                },
+            )?,
+            Command::AutomateExploration { .. } => {
+                prepare_route(rules, game, unit, StandingOrder::AutomateExploration)?
+            }
+            Command::SkipUnit { .. } => {
+                require_movement(unit)?;
+                OrderEffect::Exhaust {
+                    order: StandingOrder::None,
+                    fortify: false,
+                }
+            }
+            _ => prepare_attention(rules, game, id, unit, command)?,
+        };
+        Ok(Self { unit: id, effect })
+    }
+
+    pub(crate) fn routed_unit(&self) -> Option<UnitId> {
+        matches!(self.effect, OrderEffect::Route(_)).then_some(self.unit)
+    }
+
+    /// Returns the owner if disbanding eliminated their civilization.
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Option<PlayerId> {
+        match self.effect {
+            OrderEffect::Exhaust { order, fortify } => {
+                let unit = game.units.get_mut(self.unit).unwrap();
+                unit.standing_order = order;
+                unit.fortified |= fortify;
+                unit.movement = crate::MovementPoints::ZERO;
+            }
+            OrderEffect::Wake => game.units.get_mut(self.unit).unwrap().resume_attention(),
+            OrderEffect::Disband => {
+                let owner = game.units.get(self.unit).unwrap().owner;
+                crate::lifecycle::remove_unit_with_cargo(rules, game, self.unit);
+                let player = game.players.get_mut(owner).unwrap();
+                if player.kind == PlayerKind::Major
+                    && player.cities.is_empty()
+                    && player.units.is_empty()
+                {
+                    player.alive = false;
+                    return Some(owner);
+                }
+            }
+            OrderEffect::Route(order) => set_route(game, self.unit, order),
+        }
+        None
+    }
+}
+
+fn prepare_route(
     rules: &Ruleset,
     game: &Game,
-    id: UnitId,
-    destination: PlotId,
-) -> Result<(), String> {
-    let unit = game.units.get(id).ok_or("missing unit")?;
+    unit: &Unit,
+    order: StandingOrder,
+) -> Result<OrderEffect, String> {
     if !has_route_domain(rules, unit) {
         return Err("unit requires a domain-specific movement order".into());
     }
-    if destination == unit.plot {
-        return Err("unit is already at the Move To destination".into());
+    if let StandingOrder::MoveTo { destination } = order {
+        if destination == unit.plot {
+            return Err("unit is already at the Move To destination".into());
+        }
+        if game.board.get(destination).is_none()
+            || !game
+                .players
+                .get(unit.owner)
+                .is_some_and(|player| player.known_plots.contains_key(&destination))
+        {
+            return Err("Move To destination must be a known plot".into());
+        }
     }
-    if game.board.get(destination).is_none()
-        || !game
-            .players
-            .get(unit.owner)
-            .is_some_and(|player| player.known_plots.contains_key(&destination))
-    {
-        return Err("Move To destination must be a known plot".into());
-    }
-    Ok(())
+    Ok(OrderEffect::Route(order))
 }
 
-pub(crate) fn set_route(game: &mut Game, id: UnitId, order: StandingOrder) {
+fn set_route(game: &mut Game, id: UnitId, order: StandingOrder) {
     let companions: Vec<_> = crate::tactics::movement_participants(game, id)
         .skip(1)
         .collect();
@@ -58,13 +137,20 @@ pub(crate) fn set_route(game: &mut Game, id: UnitId, order: StandingOrder) {
     game.units.get_mut(id).unwrap().standing_order = order;
 }
 
-pub(crate) fn validate(
+fn require_movement(unit: &Unit) -> Result<(), String> {
+    if unit.movement.is_empty() {
+        return Err("unit has no movement".into());
+    }
+    Ok(())
+}
+
+fn prepare_attention(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
+    unit: &Unit,
     command: &Command,
-) -> Result<(), String> {
-    let unit = game.units.get(id).ok_or("missing unit")?;
+) -> Result<OrderEffect, String> {
     let definition = rules
         .units
         .get(&unit.kind)
@@ -73,11 +159,8 @@ pub(crate) fn validate(
         return if unit.needs_orders() {
             Err("unit has no standing order".into())
         } else {
-            Ok(())
+            Ok(OrderEffect::Wake)
         };
-    }
-    if crate::trade::is_active_trader(game, id) || crate::tactics::unit_pending(game, id) {
-        return Err("unit has a pending mission or decision".into());
     }
     if game
         .systems
@@ -97,7 +180,8 @@ pub(crate) fn validate(
     {
         return Err("deployed aircraft require an explicit air order".into());
     }
-    match command {
+    let can_fortify = definition.can_fortify && !unit.embarked;
+    let (order, fortify) = match command {
         Command::DisbandUnit { .. } => {
             if game.systems.religion.promotion_choices.contains_key(&id)
                 || game
@@ -115,71 +199,46 @@ pub(crate) fn validate(
             if crate::diplomacy::is_levied_unit(game, id) {
                 return Err("cannot disband levied units".into());
             }
+            return Ok(OrderEffect::Disband);
         }
-        Command::FortifyUnit { .. } | Command::FortifyUntilHealed { .. }
-            if !definition.can_fortify || unit.embarked =>
-        {
-            return Err("unit cannot fortify here".into());
-        }
-        Command::FortifyUntilHealed { .. }
-            if definition.domain != Domain::Land || definition.class == UnitClass::Religious =>
-        {
-            return Err("Fortify Until Healed requires a fortifying land unit".into());
-        }
-        Command::RestAndRepair { .. }
-            if definition.domain != Domain::Sea
-                && !(definition.domain == Domain::Land
-                    && definition.class == UnitClass::Religious) =>
-        {
-            return Err("Rest and Repair requires a naval or religious unit".into());
-        }
-        Command::FortifyUntilHealed { .. } | Command::RestAndRepair { .. } if unit.hp >= 100 => {
-            return Err("unit is already at full health".into());
-        }
-        Command::AlertUnit { .. }
+        Command::SleepUnit { .. } => (StandingOrder::Sleep, false),
+        Command::AlertUnit { .. } => {
             if !definition.can_alert
                 || (definition.domain == Domain::Air
-                    && visibility::based_aircraft_alert_sight(rules, game, id).is_none()) =>
-        {
-            return Err("unit cannot alert".into());
+                    && visibility::based_aircraft_alert_sight(rules, game, id).is_none())
+            {
+                return Err("unit cannot alert".into());
+            }
+            (StandingOrder::Alert, can_fortify)
         }
-        _ => {}
-    }
-    if !matches!(command, Command::DisbandUnit { .. }) && unit.movement.is_empty() {
-        return Err("unit has no movement".into());
-    }
-    Ok(())
-}
-
-pub(crate) fn apply(rules: &Ruleset, game: &mut Game, id: UnitId, command: &Command) {
-    if matches!(command, Command::DisbandUnit { .. }) {
-        crate::lifecycle::remove_unit_with_cargo(rules, game, id);
-        return;
-    }
-    let unit = game.units.get_mut(id).unwrap();
-    unit.standing_order = match command {
-        Command::SleepUnit { .. } => StandingOrder::Sleep,
-        Command::AlertUnit { .. } => StandingOrder::Alert,
-        Command::FortifyUnit { .. } => StandingOrder::Fortify,
-        Command::FortifyUntilHealed { .. } | Command::RestAndRepair { .. } => {
-            StandingOrder::HealUntilFull
+        Command::FortifyUnit { .. } | Command::FortifyUntilHealed { .. } => {
+            if !can_fortify {
+                return Err("unit cannot fortify here".into());
+            }
+            if matches!(command, Command::FortifyUnit { .. }) {
+                (StandingOrder::Fortify, true)
+            } else {
+                if definition.domain != Domain::Land || definition.class == UnitClass::Religious {
+                    return Err("Fortify Until Healed requires a fortifying land unit".into());
+                }
+                (StandingOrder::HealUntilFull, true)
+            }
         }
-        Command::WakeUnit { .. } => StandingOrder::None,
-        _ => unreachable!(),
+        Command::RestAndRepair { .. } => {
+            if definition.domain != Domain::Sea
+                && !(definition.domain == Domain::Land && definition.class == UnitClass::Religious)
+            {
+                return Err("Rest and Repair requires a naval or religious unit".into());
+            }
+            (StandingOrder::HealUntilFull, false)
+        }
+        _ => unreachable!("only attention orders reach their preparation"),
     };
-    if !matches!(command, Command::WakeUnit { .. }) {
-        if matches!(
-            command,
-            Command::FortifyUnit { .. }
-                | Command::FortifyUntilHealed { .. }
-                | Command::AlertUnit { .. }
-        ) && rules.units[&unit.kind].can_fortify
-            && !unit.embarked
-        {
-            unit.fortified = true;
-        }
-        unit.movement = crate::MovementPoints::ZERO;
+    if order == StandingOrder::HealUntilFull && unit.hp >= 100 {
+        return Err("unit is already at full health".into());
     }
+    require_movement(unit)?;
+    Ok(OrderEffect::Exhaust { order, fortify })
 }
 
 fn spots_hostile(game: &Game, unit: &Unit, spots: impl Fn(UnitId, PlotId) -> bool) -> bool {
