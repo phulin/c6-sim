@@ -1629,7 +1629,7 @@ fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
 fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
     use c6_sim::diplomacy;
 
-    for (home_population, sign) in [(1, 1), (4, 0)] {
+    for (home_population, sign) in [(1, 1), (6, 0)] {
         let (rules, mut game, spy, home, target, _) = fixture();
         let actor = PlayerId(0);
         let host = PlayerId(1);
@@ -1637,7 +1637,13 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
         let city = game.cities.get_mut(target).unwrap();
         city.population = 3;
         city.amenities_bonus = 2;
-        city.loyalty = 15;
+        city.set_loyalty(15);
+        // At six foreign citizens the pressure is even. Offset the city's starvation
+        // so this fixture reaches an exact zero per-turn change after Foment Unrest.
+        game.systems.culture.people_effects.cities.insert(
+            target,
+            [(c6_sim::culture::CityBonusKind::Loyalty, 4)].into(),
+        );
         establish(&rules, &mut game, spy, target);
         act(
             &rules,
@@ -1657,12 +1663,14 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
         let city = game.cities.get(target).unwrap();
         assert_eq!((city.owner, city.loyalty), (host, 0));
 
-        let delta = diplomacy::loyalty_change(&rules, &game, target);
+        let forecast = diplomacy::loyalty_breakdown(&rules, &game, target);
+        assert_eq!(forecast.starvation, -4);
+        let delta = forecast.total_units();
         assert_eq!(delta.signum(), sign);
         game.turn += 1;
         diplomacy::settle_city_loyalty(&rules, &mut game, target);
         let city = game.cities.get(target).unwrap();
-        assert_eq!((city.owner, city.loyalty), (host, delta));
+        assert_eq!((city.owner, city.loyalty_units()), (host, delta));
         assert!(!game.systems.diplomacy.defections.contains_key(&target));
         assert!(
             !game
