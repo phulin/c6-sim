@@ -122,7 +122,7 @@ static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least("square_rigging", Kills("musketman"), 1),
         at_least("ballistics", Historical(H::FortBuilt), 2),
         at_least("economics", Buildings("bank"), 2),
-        at_least("industrialization", Buildings("workshop"), 3),
+        at_least("industrialization", Buildings("workshop"), 2),
         at_least("military_science", Kills("knight"), 1),
         at_least("rifling", Historical(H::NiterMineBuilt), 1),
         at_least("sanitation", Districts("neighborhood"), 2),

@@ -489,6 +489,133 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
 }
 
 #[test]
+fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completion() {
+    use c6_sim::{Command, Simulator, production, query};
+
+    let rules = stock_ruleset();
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules.into(), game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let first = sim.game.players.get(actor).unwrap().cities[0];
+    let center = sim.game.cities.get(first).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|plot| {
+            let tile = sim.game.board.get(*plot).unwrap();
+            tile.owner.is_none()
+                && matches!(tile.terrain, Terrain::Grassland | Terrain::Plains)
+                && sim.game.board.distance(center, *plot).unwrap() == 4
+                && !sim.game.units.iter().any(|(_, unit)| unit.plot == *plot)
+        })
+        .unwrap();
+    let settler = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "settler".into(),
+        plot,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Unit::default()
+    });
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.units.push(settler);
+    player.technologies.insert("apprenticeship".into());
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Second city".into(),
+        },
+    )
+    .unwrap();
+    let second = sim.game.players.get(actor).unwrap().cities[1];
+    let workshop = Production::Building("workshop".into());
+    for city in [first, second] {
+        let city_data = sim.game.cities.get(city).unwrap();
+        let plot = city_data
+            .territory
+            .iter()
+            .copied()
+            .find(|plot| {
+                query::can_place_district(&sim.rules, &sim.game, city, *plot, "industrial_zone")
+                    .is_ok()
+            })
+            .unwrap();
+        let zone = district(&mut sim.game, city, "industrial_zone", &[], plot);
+        sim.game.board.get_mut(plot).unwrap().district = Some(zone);
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: workshop.clone(),
+            },
+        )
+        .unwrap();
+    }
+
+    let rival = PlayerId(1);
+    for owner in [actor, rival] {
+        let player = sim.game.players.get_mut(owner).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    let eureka_event = "Research boost: industrialization";
+    for (city, expected_boosts) in [(first, 0), (second, 1)] {
+        let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &workshop).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+        let report = sim.execute(actor, Command::EndTurn).unwrap();
+        assert!(
+            report
+                .events
+                .contains(&format!("City {} completed workshop", city.0))
+        );
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!(
+            player.boosted_techs.contains("industrialization"),
+            expected_boosts == 1,
+        );
+        assert_eq!(
+            report
+                .events
+                .iter()
+                .filter(|event| event.as_str() == eureka_event)
+                .count(),
+            expected_boosts,
+        );
+        let report = sim.execute(rival, Command::EndTurn).unwrap();
+        assert!(!report.events.iter().any(|event| event == eureka_event));
+        if city == first {
+            sim.execute(
+                actor,
+                Command::SetProduction {
+                    city: first,
+                    production: Production::Building("monument".into()),
+                },
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
 fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
     use c6_sim::{
         Command, Simulator,
