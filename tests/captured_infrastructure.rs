@@ -1399,7 +1399,7 @@ fn ready_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         } else {
             &mut game.players.get_mut(actor).unwrap().civic_research
         };
-        track.selected = Some(key);
+        track.selected = Some(key.into());
     }
     for city in game.players.get(actor).unwrap().cities.clone() {
         c6_sim::production::select(rules, game, city, Production::Unit("warrior".into())).unwrap();

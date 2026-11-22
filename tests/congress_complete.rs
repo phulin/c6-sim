@@ -499,7 +499,7 @@ fn staged_scored_lifecycle_preserves_deadlines_and_mechanical_prizes() {
         .get_mut(PlayerId(1))
         .unwrap()
         .civic_research
-        .selected = Some(chosen.clone());
+        .selected = Some(chosen.clone().into());
     let deadline = game.systems.congress.scored[0].deadline;
     game.turn = deadline - 1;
     c::on_round(&rules, &mut game);

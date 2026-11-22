@@ -2,6 +2,10 @@
 pub mod layout;
 pub mod membership;
 pub mod planning;
+mod track;
+
+use track::TrackDomain;
+pub use track::{ResearchInvestments, ResearchKey};
 
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -114,11 +118,11 @@ impl ResearchKind {
 /// Selection directs future income. Previously invested work stays with its item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchTrack {
-    pub selected: Option<Key>,
+    pub selected: Option<ResearchKey>,
     /// An external tree destination whose unfinished prerequisites determine selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub destination: Option<Key>,
-    pub investments: BTreeMap<Key, i32>,
+    pub destination: Option<ResearchKey>,
+    pub investments: ResearchInvestments,
     pub overflow: i32,
     /// Completions after the first discovery of this track's repeatable item.
     pub additional_completions: u32,
@@ -130,7 +134,31 @@ impl ResearchTrack {
     }
 
     fn unpaid_at_price(&self, key: &str, price: i32) -> i32 {
-        price.saturating_sub(self.invested(key)).max(0)
+        unpaid(price, self.invested(key))
+    }
+
+    fn key(&self, key: &str) -> ResearchKey {
+        self.investments.resolve(key)
+    }
+
+    fn bind(&mut self, domain: &TrackDomain) {
+        for key in [&mut self.selected, &mut self.destination]
+            .into_iter()
+            .flatten()
+        {
+            key.bind(domain);
+        }
+        self.investments.bind(domain);
+    }
+
+    fn unbind(&mut self) {
+        for key in [&mut self.selected, &mut self.destination]
+            .into_iter()
+            .flatten()
+        {
+            key.unbind();
+        }
+        self.investments.unbind();
     }
 
     pub(crate) fn is_new_destination(&self, destination: &str) -> bool {
@@ -143,6 +171,10 @@ impl ResearchTrack {
             self.selected = None;
         }
     }
+}
+
+fn unpaid(price: i32, invested: i32) -> i32 {
+    price.saturating_sub(invested).max(0)
 }
 
 /// Full world-era and game-speed price before considering investment or banked overflow.
@@ -202,7 +234,7 @@ pub(crate) fn catch_up_minor_research(
     }) {
         let investments = &mut kind.track_mut(player).investments;
         let previous = if progress > 0 {
-            investments.insert(key.into(), progress)
+            investments.insert_key(key, progress)
         } else {
             investments.remove(key)
         }
@@ -263,7 +295,10 @@ pub(crate) struct SelectionPlan {
 }
 
 enum SelectionChange {
-    Select { key: Key, destination: Option<Key> },
+    Select {
+        key: ResearchKey,
+        destination: Option<ResearchKey>,
+    },
     CancelDestination,
 }
 
@@ -275,15 +310,16 @@ impl SelectionPlan {
         kind: ResearchKind,
         key: &str,
     ) -> Option<Self> {
-        (kind.track(player).selected.as_deref() != Some(key)
-            && kind.available(rules, game, player, key))
-        .then(|| Self {
-            kind,
-            change: SelectionChange::Select {
-                key: key.into(),
-                destination: None,
+        let track = kind.track(player);
+        (track.selected.as_deref() != Some(key) && kind.available(rules, game, player, key)).then(
+            || Self {
+                kind,
+                change: SelectionChange::Select {
+                    key: track.key(key),
+                    destination: None,
+                },
             },
-        })
+        )
     }
 
     pub(crate) fn destination(
@@ -297,12 +333,13 @@ impl SelectionPlan {
         if !kind.track(player).is_new_destination(destination) {
             return None;
         }
-        let key = next_destination(rules, game, player, kind, destination, compiled)?;
+        let destination = kind.track(player).key(destination);
+        let key = next_destination(rules, game, player, kind, &destination, compiled)?;
         Some(Self {
             kind,
             change: SelectionChange::Select {
-                key: key.into(),
-                destination: Some(destination.into()),
+                key,
+                destination: Some(destination),
             },
         })
     }
@@ -344,17 +381,18 @@ impl SelectionPlan {
     }
 }
 
-fn next_destination<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
+fn next_destination(
+    rules: &Ruleset,
+    game: &Game,
     player: &Player,
     kind: ResearchKind,
-    destination: &'a str,
-    compiled: Option<&'a Compiled>,
-) -> Option<&'a str> {
+    destination: &ResearchKey,
+    compiled: Option<&Compiled>,
+) -> Option<ResearchKey> {
     match compiled {
-        Some(graph) => graph.next_item(player, kind, destination),
-        None => planning::next_item(rules, game, player, kind, destination),
+        Some(graph) => graph.destination_step(player, kind, destination),
+        None => planning::next_item(rules, game, player, kind, destination)
+            .map(|key| kind.track(player).key(key)),
     }
 }
 
@@ -368,10 +406,10 @@ pub(crate) fn advance_destination(
     compiled: Option<&Compiled>,
 ) {
     let player = game.players.get(actor).unwrap();
-    let Some(destination) = kind.track(player).destination.as_deref() else {
+    let Some(destination) = kind.track(player).destination.as_ref() else {
         return;
     };
-    let next = next_destination(rules, game, player, kind, destination, compiled).map(Key::from);
+    let next = next_destination(rules, game, player, kind, destination, compiled);
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
     track.selected = next;
     if track.selected.is_none() {
@@ -429,17 +467,17 @@ fn spend_income(
     game: &mut Game,
     actor: PlayerId,
     kind: ResearchKind,
-    key: &str,
+    key: &ResearchKey,
     available: i64,
     compiled: Option<&Compiled>,
 ) -> Result<(), String> {
     let price = full_cost(rules, game, kind, key).expect("known research");
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
-    let remaining = track.unpaid_at_price(key, price);
+    let remaining = unpaid(price, track.investments.invested_item(key));
     let spent = available.min(i64::from(remaining)) as i32;
     track.overflow = (available - i64::from(spent)).min(i64::from(i32::MAX)) as i32;
     if spent > 0 {
-        *track.investments.entry(key.into()).or_default() += spent;
+        track.investments.increase_item(key, spent);
         if kind.is_civic() {
             crate::culture::record_culture(game, actor, spent);
         }
@@ -584,11 +622,7 @@ fn grant_boost_at_price(
     crate::diplomacy::on_quest_research_boosted(rules, game, actor, key, civic);
     let player = game.players.get_mut(actor).unwrap();
     if credit > 0 && !babylon {
-        *kind
-            .track_mut(player)
-            .investments
-            .entry(key.into())
-            .or_default() += credit;
+        kind.track_mut(player).investments.increase(key, credit);
         if civic {
             crate::culture::record_culture(game, actor, credit);
         }
@@ -637,7 +671,7 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
                 return Err(format!("invalid research destination: {destination}"));
             }
         }
-        for (key, amount) in &track.investments {
+        for (key, amount) in track.investments.iter() {
             if *amount <= 0
                 || !kind.definitions(rules).contains_key(key)
                 || !kind.can_invest(player, key)

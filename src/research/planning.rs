@@ -8,7 +8,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::membership::{CivicId, Domain, Domains, ResearchMembership, TechnologyId};
-use super::{ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
+use super::track::{InvestmentLookup, TrackDomain};
+use super::{
+    ResearchKey, ResearchKind, full_cost, layout, price_from_base, remaining_at_price, unpaid,
+};
 use crate::{
     ids::Id,
     model::{Era, Game, Key, Player},
@@ -237,7 +240,6 @@ pub(crate) struct Compiled {
 }
 
 struct IndexedTrack<I> {
-    kind: ResearchKind,
     domain: Arc<Domain<I>>,
     undefined_keys: Vec<Key>,
     nodes: Vec<Option<IndexedNode<I>>>,
@@ -281,11 +283,15 @@ impl Compiled {
     }
 
     pub(crate) fn bind_membership(&self, game: &mut Game) {
+        let technology_domain = TrackDomain::Technology(Arc::clone(&self.technologies.domain));
+        let civic_domain = TrackDomain::Civic(Arc::clone(&self.civics.domain));
         for (_, player) in game.players.iter_mut() {
             player.technologies.bind(&self.technologies.domain);
             player.civics.bind(&self.civics.domain);
             player.boosted_techs.bind(&self.technologies.domain);
             player.boosted_civics.bind(&self.civics.domain);
+            player.research.bind(&technology_domain);
+            player.civic_research.bind(&civic_domain);
         }
     }
 
@@ -295,24 +301,29 @@ impl Compiled {
             player.civics.unbind();
             player.boosted_techs.unbind();
             player.boosted_civics.unbind();
+            player.research.unbind();
+            player.civic_research.unbind();
         }
     }
 
-    pub(super) fn next_item(
+    pub(super) fn destination_step(
         &self,
         player: &Player,
         kind: ResearchKind,
-        destination: &str,
-    ) -> Option<&str> {
+        destination: &ResearchKey,
+    ) -> Option<ResearchKey> {
         match kind {
-            ResearchKind::Technology => self.technologies.next_item(
-                &player.technologies,
-                &player.boosted_techs,
-                destination,
-            ),
+            ResearchKind::Technology => {
+                let track = &self.technologies;
+                let id = destination.technology_id(&track.domain)?;
+                let next = track.next_item(&player.technologies, &player.boosted_techs, id)?;
+                Some(ResearchKey::technology(&track.domain, next))
+            }
             ResearchKind::Civic => {
-                self.civics
-                    .next_item(&player.civics, &player.boosted_civics, destination)
+                let track = &self.civics;
+                let id = destination.civic_id(&track.domain)?;
+                let next = track.next_item(&player.civics, &player.boosted_civics, id)?;
+                Some(ResearchKey::civic(&track.domain, next))
             }
         }
     }
@@ -321,13 +332,24 @@ impl Compiled {
         View {
             technologies: self.technologies.observe(
                 game,
-                player,
                 &player.technologies,
                 &player.boosted_techs,
+                &player.research,
+                player
+                    .research
+                    .investments
+                    .lookup_technology(&self.technologies.domain),
             ),
-            civics: self
-                .civics
-                .observe(game, player, &player.civics, &player.boosted_civics),
+            civics: self.civics.observe(
+                game,
+                &player.civics,
+                &player.boosted_civics,
+                &player.civic_research,
+                player
+                    .civic_research
+                    .investments
+                    .lookup_civic(&self.civics.domain),
+            ),
         }
     }
 }
@@ -371,7 +393,6 @@ impl<I: Id> IndexedTrack<I> {
             })
             .collect();
         Self {
-            kind,
             domain,
             undefined_keys,
             nodes,
@@ -391,10 +412,9 @@ impl<I: Id> IndexedTrack<I> {
         &self,
         completed: &ResearchMembership<I>,
         boosted: &ResearchMembership<I>,
-        destination: &str,
-    ) -> Option<&str> {
-        let destination = self.domain.id(destination)?;
-        let node = self.nodes[destination.index()].as_ref()?;
+        destination: I,
+    ) -> Option<I> {
+        let node = self.nodes.get(destination.index())?.as_ref()?;
         let completed = completed.lookup(&self.domain);
         let boosted = boosted.lookup(&self.domain);
         let is_completed = |id| completed.contains(id, || self.key(id));
@@ -402,7 +422,7 @@ impl<I: Id> IndexedTrack<I> {
             return None;
         }
         if node.prerequisites.is_empty() {
-            return Some(self.key(destination));
+            return Some(destination);
         }
         if node.future && !boosted.contains(destination, || self.key(destination)) {
             // An unboosted Future Era destination is disclosed only when
@@ -411,7 +431,7 @@ impl<I: Id> IndexedTrack<I> {
                 .prerequisites
                 .iter()
                 .all(|&id| is_completed(id))
-                .then(|| self.key(destination));
+                .then_some(destination);
         }
 
         let mut visits = vec![Visit::Unseen; self.nodes.len() + self.undefined_keys.len()];
@@ -457,15 +477,16 @@ impl<I: Id> IndexedTrack<I> {
                 }
             }
         }
-        (remaining == 0).then(|| self.key(first))
+        (remaining == 0).then_some(first)
     }
 
     fn observe(
         &self,
         game: &Game,
-        player: &Player,
         completed: &ResearchMembership<I>,
         boosted: &ResearchMembership<I>,
+        track: &super::ResearchTrack,
+        investments: InvestmentLookup<'_, I>,
     ) -> Graph {
         let completed = completed.lookup(&self.domain);
         let boosted = boosted.lookup(&self.domain);
@@ -502,7 +523,6 @@ impl<I: Id> IndexedTrack<I> {
             }
         }
 
-        let track = self.kind.track(player);
         let nodes = prerequisites_left
             .into_iter()
             .enumerate()
@@ -521,7 +541,10 @@ impl<I: Id> IndexedTrack<I> {
                 (
                     key.clone(),
                     Node {
-                        remaining_cost: track.unpaid_at_price(key, price),
+                        remaining_cost: unpaid(
+                            price,
+                            investments.invested(I::from_index(index), || key),
+                        ),
                         prerequisites,
                     },
                 )
@@ -624,6 +647,7 @@ fn observe_track(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::research::{SelectionPlan, credit_income_with_planning};
     use crate::setup::{GameConfig, new_game};
 
     fn stock_game(rules: &Ruleset) -> Game {
@@ -639,6 +663,48 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn indexed_and_named_tracks_settle_the_same_destinations() {
+        let rules = Ruleset::stock();
+        let mut named = stock_game(&rules);
+        let actor = named.active_player;
+        let player = named.players.get_mut(actor).unwrap();
+        player.research.investments.insert("pottery".into(), 17);
+        player.research.overflow = 13;
+        player
+            .civic_research
+            .investments
+            .insert("code_of_laws".into(), 19);
+        player.civic_research.overflow = 11;
+        let mut bound = named.clone();
+        let compiled = Compiled::new(&rules, &bound);
+        compiled.bind_membership(&mut bound);
+
+        for (kind, destination) in [
+            (ResearchKind::Technology, "writing"),
+            (ResearchKind::Civic, "craftsmanship"),
+        ] {
+            assert_eq!(
+                compiled.observe(&bound, bound.players.get(actor).unwrap()),
+                observe(&rules, &named, named.players.get(actor).unwrap()),
+            );
+            for (game, graph) in [(&mut named, None), (&mut bound, Some(&compiled))] {
+                let player = game.players.get(actor).unwrap();
+                SelectionPlan::destination(&rules, game, player, kind, destination, graph)
+                    .unwrap()
+                    .apply(&rules, game, actor, graph)
+                    .unwrap();
+                for income in [23, 20_000, 100] {
+                    credit_income_with_planning(&rules, game, actor, kind, income, graph).unwrap();
+                }
+            }
+            assert!(
+                serde_json::to_vec(&named).unwrap() == serde_json::to_vec(&bound).unwrap(),
+                "settlement changed the game after choosing {destination}"
+            );
+        }
     }
 
     #[test]
@@ -685,7 +751,12 @@ mod tests {
             .into_iter()
             .zip(expected)
             {
-                assert_eq!(compiled.next_item(player, kind, key), expected);
+                assert_eq!(
+                    compiled
+                        .destination_step(player, kind, &kind.track(player).key(key))
+                        .as_deref(),
+                    expected
+                );
                 assert_eq!(next_item(&rules, &game, &named, kind, key), expected);
                 assert_eq!(
                     projection
@@ -758,7 +829,9 @@ mod tests {
             observe(&rules, &game, player)
         );
         assert_eq!(
-            compiled.next_item(player, ResearchKind::Technology, "pottery"),
+            compiled
+                .destination_step(player, ResearchKind::Technology, &"pottery".into())
+                .as_deref(),
             None
         );
     }
