@@ -187,8 +187,11 @@ fn early_canal_commands_pause_snapshot_complete_and_naval_traversal() {
         .investment(&item)
         .unwrap()
         .clone();
-    sim.execute(actor, command(city, &Production::Unit("scout".into())))
-        .unwrap();
+    sim.execute(
+        actor,
+        command(city, &Production::Building("monument".into())),
+    )
+    .unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert!(menu(&sim, city, &item));
@@ -429,7 +432,13 @@ fn paused_site_rechecks_early_unlock_and_preserves_investment_on_rejection() {
     let (rules, mut game, actor, city, _, item) = arena();
     production::select(&rules, &mut game, city, item.clone()).unwrap();
     production::add(&rules, &mut game, city, 100).unwrap();
-    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    production::select(
+        &rules,
+        &mut game,
+        city,
+        Production::Building("monument".into()),
+    )
+    .unwrap();
     game.players
         .get_mut(actor)
         .unwrap()
