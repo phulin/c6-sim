@@ -133,8 +133,22 @@ pub fn world_carbon_footprint(game: &Game) -> i64 {
         .map(|(actor, _)| i128::from(cumulative_carbon_footprint(game, actor)))
         .sum();
     // Eliminated majors retain their roster slots and cumulative contributions.
-    (total * i128::from(world_deforestation_percent(game)) / 100)
+    (total * i128::from(100 + deforestation::modifier(game)) / 100)
         .clamp(i128::from(i64::MIN), i128::from(i32::MAX)) as i64
+}
+
+pub(super) fn has_consumed_carbon_fuel(game: &Game) -> bool {
+    game.systems
+        .environment
+        .carbon
+        .players
+        .values()
+        .any(|player| {
+            player
+                .fuel
+                .values()
+                .any(|consumption| consumption.raw_q8 > 0)
+        })
 }
 
 pub(super) fn temperature_change(game: &Game) -> f32 {

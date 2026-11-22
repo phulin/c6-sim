@@ -229,7 +229,7 @@ pub fn apply(r: &Ruleset, g: &mut Game, actor: PlayerId, cmd: Command) -> Vec<St
         }
         Command::PlantWoods { unit } => {
             let plot = g.units.get(unit).unwrap().plot;
-            g.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+            crate::vegetation::set_feature(g, plot, Some(Feature::Woods));
             charge(r, g, unit);
         }
     }

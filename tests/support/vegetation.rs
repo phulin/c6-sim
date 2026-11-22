@@ -59,5 +59,4 @@ pub fn neutral_climate(game: &mut Game) {
         }
     }
     assert_eq!(assigned, loss);
-    assert_eq!(c6_sim::environment::deforestation_percent(game), 100);
 }

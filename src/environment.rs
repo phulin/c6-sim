@@ -20,6 +20,7 @@ mod disasters;
 pub use disasters::*;
 mod ages;
 mod carbon;
+mod deforestation;
 mod forest_fires;
 mod meteors;
 mod power;
@@ -34,6 +35,7 @@ pub use carbon::{
 pub(crate) use carbon::{
     CarbonUsage, is_carbon_fuel, record_carbon_payment, record_carbon_use, sample_carbon_round,
 };
+pub(crate) use deforestation::record_feature_notifications;
 pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
@@ -235,6 +237,8 @@ pub struct State {
     /// Last global turn that evaluated a stock climate phase.
     #[serde(skip_serializing_if = "Option::is_none")]
     last_climate_update: Option<u32>,
+    #[serde(skip_serializing_if = "deforestation::Deforestation::is_empty")]
+    deforestation: deforestation::Deforestation,
     /// Future thaw dates for temporary Ice. Permanent Ice has no entry.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
@@ -336,6 +340,10 @@ pub(crate) enum InitialHazardDensity {
 }
 
 pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHazardDensity) {
+    game.systems
+        .environment
+        .deforestation
+        .save_initial_features(&game.board.plots);
     const LOWLAND_RANK_SALT: u64 = 0x0eca_5dbd_33f7_ae19;
     const LOWLAND_ELEVATION_SALT: u64 = 0xbf12_e7b4_38cd_3b5f;
     const EXTRA_VOLCANO_SALT: u64 = 0x66eb_9b21_858a_93c7;
@@ -1485,22 +1493,25 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 }
 
 fn update_climate(rules: &Ruleset, game: &mut Game) -> bool {
-    let phase = climate_phase_for_emissions(game);
     let current = game.systems.environment.climate_phase;
     if carbon::authored_world_carbon(game).is_some() {
+        let phase = climate_phase_for_emissions(game);
         if phase > current {
             apply_climate_phase(rules, game, phase);
         }
         return false;
     }
-    if game.turn <= scheduler::disaster_opening_turn(game)
-        || game.systems.environment.last_climate_update == Some(game.turn)
-    {
+    let opening = scheduler::disaster_opening_turn(game);
+    if game.turn < opening || game.systems.environment.last_climate_update == Some(game.turn) {
         return false;
     }
     game.systems.environment.last_climate_update = Some(game.turn);
+    deforestation::update(game);
     let next = current + 1;
-    if phase < next || !scheduler::draw_sea_level_change(game, next) {
+    if game.turn <= opening
+        || climate_phase_for_emissions(game) < next
+        || !scheduler::draw_sea_level_change(game, next)
+    {
         return false;
     }
     apply_climate_phase(rules, game, next);
@@ -1638,6 +1649,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     }
     validate_dispatches(game)?;
     carbon::validate_carbon(game)?;
+    state.deforestation.validate(game)?;
     if state.speed_percent > 1000
         || state.co2_per_point < 0
         || state.weather.iter().any(|w| {

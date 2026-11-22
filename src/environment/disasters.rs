@@ -651,6 +651,14 @@ pub fn submerge_phase(level: u8) -> u8 {
     }
 }
 pub fn deforestation_percent(game: &Game) -> i32 {
+    if carbon::authored_world_carbon(game).is_some() {
+        authored_deforestation_percent(game)
+    } else {
+        100 + deforestation::modifier(game)
+    }
+}
+
+fn authored_deforestation_percent(game: &Game) -> i32 {
     use crate::model::OriginalVegetation;
     let (initial, removed) =
         game.board
@@ -683,9 +691,6 @@ pub fn climate_phase_for_emissions(game: &Game) -> u8 {
     points.saturating_sub(1).clamp(0, 7) as u8
 }
 
-pub(super) fn world_deforestation_percent(_game: &Game) -> i32 {
-    100
-}
 /// Barriers reclaim flooded land immediately; permanently submerged tiles remain sea.
 pub fn reconcile_barriers(game: &mut Game) {
     let protected: Vec<_> = game

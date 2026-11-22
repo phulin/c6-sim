@@ -588,31 +588,41 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
     );
 }
 #[test]
-fn history_is_the_only_climate_count_authority_and_snapshot_mismatch_rejects() {
+fn builder_chop_and_plant_report_removals_and_snapshot_mismatch_rejects() {
     let (mut sim, actor, _, builder, plot) = fixture();
     // This synthetic map declares all existing vegetation second-growth and one original.
     sim.game.board.cliff_edges.clear();
-    for (_, player) in sim.game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut sim.game.board.plots {
         tile.original_vegetation = OriginalVegetation::Absent;
     }
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.feature = Some(Feature::Woods);
     tile.original_vegetation = OriginalVegetation::Intact(VegetationKind::Woods);
-    assert_eq!(c6_sim::environment::deforestation_percent(&sim.game), 80);
+    let observer = sim.game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        met: [actor].into(),
+        ..Default::default()
+    });
     ready(&mut sim, builder);
     sim.execute(actor, Command::RemoveFeature { builder })
         .unwrap();
-    assert_eq!(c6_sim::environment::deforestation_percent(&sim.game), 150);
     ready(&mut sim, builder);
     sim.execute(actor, plant(builder)).unwrap();
-    assert_eq!(c6_sim::environment::deforestation_percent(&sim.game), 150);
     ready(&mut sim, builder);
     sim.execute(actor, Command::RemoveFeature { builder })
         .unwrap();
-    assert_eq!(c6_sim::environment::deforestation_percent(&sim.game), 150);
+    assert_eq!(c6_sim::environment::deforestation_percent(&sim.game), 100);
     let snapshot = sim.snapshot_json().unwrap();
     let mut invalid: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(
+        invalid["game"]["systems"]["environment"]["deforestation"]["observed"]
+            [observer.0.to_string()][actor.0.to_string()],
+        serde_json::json!({"removals":5,"woods_placements":0})
+    );
     invalid["game"]["board"]["plots"][plot.0 as usize]["original_vegetation"] =
         serde_json::json!({"Intact":"Woods"});
     assert!(Simulator::from_snapshot_json(sim.rules.clone(), &invalid.to_string()).is_err());
