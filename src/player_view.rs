@@ -2,8 +2,8 @@
 use crate::{
     MovementPoints,
     action_space::{
-        ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, from_observation,
-        from_observation_with_indexes,
+        ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions,
+        from_observation, from_observation_with_indexes,
     },
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
@@ -12,8 +12,10 @@ use crate::{
     },
     fortifications::FortifiedSiteId,
     geography::Sight,
+    government::{self, ConfigurationKind, ConfigurationQuote},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
+    ordinary_content,
     policy::DecisionInputMode,
     query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
@@ -304,6 +306,21 @@ impl<'g> PlayerView<'g> {
             })) => Ok(self.can_promote(*unit, promotion)),
             Command::PromoteUnit { .. } => Ok(false),
             Command::UpgradeUnit { unit } => Ok(self.upgrade_option(*unit).is_some()),
+            Command::SetGovernment { government } => {
+                Ok(self.government_option(government).is_some())
+            }
+            Command::SetPolicies { policies } => Ok(self.can_configure_government()
+                && ordinary_content::policy_loadout_allowed(
+                    self.rules, self.game, self.actor, policies,
+                )
+                .is_ok()
+                && government::configuration_quote(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    ConfigurationKind::Policies,
+                )
+                .is_ok_and(|quote| quote.affordable)),
             Command::EndTurn => Ok(self.can_end_turn()),
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
@@ -340,6 +357,45 @@ impl<'g> PlayerView<'g> {
                 && trade::allows_order(self.rules, self.game, self.actor, order)),
             _ => Ok(self.action_space()?.contains(command)),
         }
+    }
+
+    /// Selectable government changes and their Gold quotes, in government key order.
+    pub fn government_options(&self) -> Vec<(String, ConfigurationQuote)> {
+        if !self.can_configure_government() {
+            return Vec::new();
+        }
+        government::government_options(self.rules, self.game, self.actor, self.player)
+    }
+
+    /// The Gold quote for a selectable change to this government.
+    pub fn government_option(&self, government: &str) -> Option<ConfigurationQuote> {
+        if !self.can_configure_government() {
+            return None;
+        }
+        government::government_configuration_quote(self.rules, self.game, self.actor, government)
+            .ok()
+            .filter(|quote| quote.affordable)
+    }
+
+    /// Selectable complete replacements for the current policy loadout.
+    pub fn policy_loadout_options(&self) -> Result<Option<PolicyLoadoutOptions>, Error> {
+        if !self.can_configure_government() {
+            return Ok(None);
+        }
+        ordinary_content::policy_loadout_options(self.rules, self.game, self.actor, self.player)
+            .map_err(Error::Invalid)
+    }
+
+    fn can_configure_government(&self) -> bool {
+        self.is_alive()
+            && self.kind() == PlayerKind::Major
+            && !self.player.in_anarchy()
+            && !self
+                .game
+                .systems
+                .pending_captures
+                .values()
+                .any(|capture| capture.captor == self.actor)
     }
 
     /// Selectable citizen focus, tile and specialist orders for one owned city.

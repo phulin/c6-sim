@@ -1025,6 +1025,11 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     assert!(s.game.players.get(A).unwrap().free_configuration);
     assert!(s.game.players.get(PlayerId(1)).unwrap().free_configuration);
     set(&mut s, &["m1", "e1", "e2"]);
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    let replacement = assert_configuration_choices(&s).unwrap();
+    assert_eq!(replacement.slots, [1, 1, 0, 1]);
+    assert_eq!(replacement.maximum_cards, 3);
+    assert!(!replacement.quote.repair_required);
     let expiry = s
         .game
         .systems
@@ -1046,6 +1051,11 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
         &s.rules, &s.game, A
     ));
     assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    let repair = assert_configuration_choices(&s).unwrap();
+    assert_eq!(repair.slots, [1, 1, 0, 0]);
+    assert_eq!(repair.current.len(), 3);
+    assert_eq!(repair.maximum_cards, 2);
+    assert!(repair.quote.repair_required);
     set(&mut s, &["m1", "e1"]);
     assert!(ordinary_content::policy_effects_enabled(
         &s.rules, &s.game, A
@@ -1216,4 +1226,146 @@ fn policy_diagnostics_keep_owned_custom_reasons_and_anarchy_precedence() {
         Err("policy slotting unavailable during anarchy".into())
     );
     assert_eq!(before, serde_json::to_vec(&s.game).unwrap());
+}
+
+fn assert_configuration_choices(s: &Simulator) -> Option<PolicyLoadoutOptions> {
+    let view = s.player_view().unwrap();
+    let exported = action_space::from_observation(&s.rules, &view.export().unwrap());
+    let advertised = exported
+        .representative_commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::SetGovernment { government } => {
+                let quote =
+                    government::government_configuration_quote(&s.rules, &s.game, A, &government)
+                        .unwrap();
+                Some((government, quote))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(view.government_options(), advertised);
+    for government in s
+        .rules
+        .governments
+        .keys()
+        .map(String::as_str)
+        .chain(["missing"])
+    {
+        let command = Command::SetGovernment {
+            government: government.into(),
+        };
+        let selectable = exported.contains(&command);
+        assert_eq!(view.allows(&command).unwrap(), selectable, "{command:?}");
+        assert_eq!(s.validate(A, &command).is_ok(), selectable, "{command:?}");
+        assert_eq!(
+            view.government_option(government).as_ref(),
+            advertised
+                .iter()
+                .find_map(|(key, quote)| (key == government).then_some(quote)),
+            "{command:?}"
+        );
+    }
+
+    let options = view.policy_loadout_options().unwrap();
+    let advertised = exported.families.iter().find_map(|family| {
+        let ActionFamily::PolicyLoadout(options) = &family.choices else {
+            return None;
+        };
+        let policies = options.first_change()?;
+        exported
+            .contains(&Command::SetPolicies { policies })
+            .then_some(options)
+    });
+    assert_eq!(options.as_ref(), advertised);
+    for cards in [
+        &[][..],
+        &["m1"],
+        &["m1", "m1"],
+        &["e1", "e2"],
+        &["e1", "m1"],
+        &["e2", "m2"],
+        &["m1", "e1", "e2"],
+        &["missing", "e1"],
+    ] {
+        let policies: Vec<_> = cards.iter().map(|&card| card.into()).collect();
+        let command = Command::SetPolicies {
+            policies: policies.clone(),
+        };
+        let selectable = exported.contains(&command);
+        assert_eq!(view.allows(&command).unwrap(), selectable, "{command:?}");
+        assert_eq!(s.validate(A, &command).is_ok(), selectable, "{command:?}");
+        assert_eq!(
+            options
+                .as_ref()
+                .is_some_and(|options| options.contains(&policies)),
+            selectable,
+            "{command:?}"
+        );
+    }
+    options
+}
+
+#[test]
+fn borrowed_configuration_choices_match_export_across_free_paid_and_anarchy() {
+    let mut s = fixture(rules());
+    assert!(grant(&mut s, "code_of_laws", true));
+    let repair = assert_configuration_choices(&s).unwrap();
+    assert_eq!(repair.quote.gold_cost, 0);
+    assert!(repair.quote.free_opportunity && repair.quote.repair_required);
+
+    set(&mut s, &["m1", "e1"]);
+    s.game.players.get_mut(A).unwrap().gold = 0;
+    assert!(assert_configuration_choices(&s).is_none());
+
+    s.game.turn += 4;
+    let paid = quote(&s, Kind::Policies);
+    assert!(paid.gold_cost < 10_500);
+    s.game.players.get_mut(A).unwrap().gold = paid.gold_cost - 1;
+    assert!(assert_configuration_choices(&s).is_none());
+    s.game.players.get_mut(A).unwrap().gold = paid.gold_cost;
+    let replacement = assert_configuration_choices(&s).unwrap();
+    assert_eq!(replacement.quote, quote(&s, Kind::Policies));
+    assert!(!replacement.quote.free_opportunity && !replacement.quote.repair_required);
+
+    let player = s.game.players.get_mut(A).unwrap();
+    player.policies.remove("e1");
+    player.policies.insert("m2".into());
+    player.gold = 0;
+    let repair = assert_configuration_choices(&s).unwrap();
+    assert_eq!(repair.current.len(), repair.maximum_cards);
+    assert!(repair.quote.repair_required && !repair.quote.free_opportunity);
+    assert_eq!(repair.quote.gold_cost, 0);
+    set(&mut s, &["m1", "e1"]);
+
+    assert!(grant(&mut s, "political_philosophy", true));
+    set(&mut s, &["m2", "e1"]);
+    s.game.players.get_mut(A).unwrap().gold = 0;
+    assert!(assert_configuration_choices(&s).is_none());
+    let view = s.player_view().unwrap();
+    assert_eq!(
+        view.government_options()
+            .iter()
+            .map(|(government, quote)| (government.as_str(), quote.gold_cost))
+            .collect::<Vec<_>>(),
+        [
+            ("autocracy", 0),
+            ("classical_republic", 0),
+            ("oligarchy", 0)
+        ]
+    );
+
+    s.game.players.get_mut(A).unwrap().gold = 50_000;
+    for government in ["gov_a", "chiefdom"] {
+        s.execute(
+            A,
+            Command::SetGovernment {
+                government: government.into(),
+            },
+        )
+        .unwrap();
+    }
+    assert!(s.game.players.get(A).unwrap().in_anarchy());
+    assert!(assert_configuration_choices(&s).is_none());
+    assert!(s.player_view().unwrap().government_options().is_empty());
 }

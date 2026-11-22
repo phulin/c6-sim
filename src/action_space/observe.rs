@@ -65,16 +65,8 @@ pub(crate) fn from_observation_with_indexes(
                     })
                     .collect(),
             };
-            if options.first_change().is_some() {
-                out.push(
-                    ActionFamily::PolicyLoadout(options),
-                    Availability::Known,
-                    o.pending_obligations
-                        .iter()
-                        .filter(|need| **need == crate::engine::Obligation::PolicyLoadout)
-                        .cloned()
-                        .collect(),
-                );
+            if let Some(options) = options.selectable() {
+                out.families.push(options.family(&o.pending_obligations));
             }
         }
     } else if o.player.kind == crate::model::PlayerKind::Major {

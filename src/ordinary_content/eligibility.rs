@@ -1,5 +1,6 @@
 //! One policy eligibility and slot formula for validation and redacted projections.
 use super::*;
+use crate::action_space::{PolicyLoadoutOptions, PolicyOption};
 use crate::culture::{self, Class};
 
 pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
@@ -395,15 +396,11 @@ pub fn policy_loadout(
             .filter(|c| c.unavailable_reason.is_none())
             .map(|c| c.slot),
     );
-    let repair_required = p.kind == PlayerKind::Major
-        && !p.in_anarchy()
-        && (p.policies.len() != maximum_cards
-            || p.policies.iter().any(|k| {
-                cards
-                    .iter()
-                    .all(|c| &c.key != k || c.unavailable_reason.is_some())
-            })
-            || !installed_policies_fit(rules, p, slots));
+    let repair_required = policy_repair_required(rules, p, slots, maximum_cards, |key| {
+        cards
+            .iter()
+            .any(|card| &card.key == key && card.unavailable_reason.is_none())
+    });
     Ok(PolicyLoadoutView {
         slots,
         current: p.policies.iter().cloned().collect(),
@@ -431,6 +428,61 @@ pub fn policy_loadout(
         free_government_destinations: crate::government::unlocked_government_destinations(rules, p),
     })
 }
+pub(crate) fn policy_loadout_options(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+) -> Result<Option<PolicyLoadoutOptions>, String> {
+    let slots = policy_slots(rules, game, actor)?;
+    let mut assessment = PolicyAssessment::new(rules, game, actor, player);
+    let cards: Vec<_> = rules
+        .policies
+        .iter()
+        .filter(|(key, card)| assessment.assess(key, Some(card)).is_ok())
+        .map(|(key, card)| PolicyOption {
+            key: key.clone(),
+            slot: card.slot,
+        })
+        .collect();
+    let maximum_cards = maximum_policy_cards(slots, cards.iter().map(|card| card.slot));
+    let repair_required = policy_repair_required(rules, player, slots, maximum_cards, |key| {
+        cards.iter().any(|card| &card.key == key)
+    });
+    Ok(crate::government::quote_with_repair(
+        rules,
+        game,
+        actor,
+        crate::government::ConfigurationKind::Policies,
+        repair_required,
+    )
+    .ok()
+    .and_then(|quote| {
+        PolicyLoadoutOptions {
+            slots,
+            cards,
+            current: player.policies.iter().cloned().collect(),
+            maximum_cards,
+            quote,
+        }
+        .selectable()
+    }))
+}
+
+fn policy_repair_required(
+    rules: &Ruleset,
+    player: &Player,
+    slots: [u32; 4],
+    maximum_cards: usize,
+    eligible: impl Fn(&Key) -> bool,
+) -> bool {
+    player.kind == PlayerKind::Major
+        && !player.in_anarchy()
+        && (player.policies.len() != maximum_cards
+            || !player.policies.iter().all(eligible)
+            || !installed_policies_fit(rules, player, slots))
+}
+
 /// Four-bin maximum matching: typed capacity first, wildcard capacity from the remainder.
 pub fn maximum_policy_cards(slots: [u32; 4], cards: impl IntoIterator<Item = PolicySlot>) -> usize {
     let mut counts = [0usize; 4];

@@ -1,7 +1,8 @@
-use super::{Knowledge, NameConstraint, pick};
+use super::{ActionFamily, Availability, Family, Knowledge, NameConstraint, pick};
 use crate::{
     congress::VotePrice,
     diplomacy::{AllianceKind, CasusBelli, GOLD_PER_TURN_DURATION, Terms, WorkTransfer},
+    engine::Obligation,
     ids::*,
     rng::Rng,
     rules::PolicySlot,
@@ -25,6 +26,22 @@ pub struct PolicyLoadoutOptions {
     pub quote: crate::government::ConfigurationQuote,
 }
 impl PolicyLoadoutOptions {
+    pub(crate) fn selectable(self) -> Option<Self> {
+        self.first_change().is_some().then_some(self)
+    }
+
+    pub(crate) fn family(self, obligations: &[Obligation]) -> Family {
+        Family {
+            choices: ActionFamily::PolicyLoadout(self),
+            availability: Availability::Known,
+            resolves: obligations
+                .iter()
+                .filter(|need| **need == Obligation::PolicyLoadout)
+                .cloned()
+                .collect(),
+        }
+    }
+
     pub fn contains(&self, policies: &[String]) -> bool {
         let unique: BTreeSet<_> = policies.iter().cloned().collect();
         if !self.quote.affordable

@@ -1,8 +1,8 @@
 //! Borrowed mandatory choices for ordinary major-player activations.
 use super::RandomPolicy;
 use crate::{
-    action_space::Availability,
-    engine::{Command, Obligation},
+    action_space::{ActionFamily, ActionSpace, Availability},
+    engine::{Command, Obligation, ObligationPriority},
     ids::CityId,
     player_view::{ConstructionCategory, ConstructionMethod, PlayerView},
     production::QueueEdit,
@@ -15,10 +15,17 @@ impl RandomPolicy {
         use Obligation::{Civic, Production, Research};
 
         let obligations = view.obligations();
-        if !view.is_alive()
-            || !obligations
-                .iter()
-                .all(|need| matches!(need, Production(_) | Research | Civic))
+        if !view.is_alive() {
+            return None;
+        }
+        if obligations.iter().map(Obligation::priority).max()
+            == Some(ObligationPriority::PolicyLoadout)
+        {
+            return self.choose_policy_loadout(view);
+        }
+        if !obligations
+            .iter()
+            .all(|need| matches!(need, Production(_) | Research | Civic))
         {
             return None;
         }
@@ -44,6 +51,26 @@ impl RandomPolicy {
             }
         }
         None
+    }
+
+    fn choose_policy_loadout(&mut self, view: &PlayerView<'_>) -> Option<Command> {
+        let options = view.policy_loadout_options().ok()?;
+        let governments = view
+            .government_options()
+            .into_iter()
+            .map(|(government, _)| Command::SetGovernment { government });
+        let obligations = view.obligations();
+        let mut actions = ActionSpace::default();
+        actions.extend_finite(governments, obligations);
+        if let Some(options) = options {
+            actions.families.push(options.family(obligations));
+        }
+        ActionSpace::sample_families(
+            &mut self.rng,
+            actions.families.iter(),
+            obligations,
+            ActionFamily::sample,
+        )
     }
 
     fn choose_track(&mut self, view: &PlayerView<'_>, need: &Obligation) -> Option<Command> {
@@ -97,6 +124,7 @@ fn draw<T>(rng: &mut Rng, candidates: &mut Vec<T>) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Policy;
     use super::*;
     use crate::{
         engine::{Error, Simulator},
@@ -310,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_required_preserves_the_policy_loadout_barrier() {
+    fn borrowed_required_samples_policy_loadout_and_government_in_frame_order() {
         let (mut sim, city) = first_city();
         let actor = sim.game.active_player;
         sim.game
@@ -319,22 +347,102 @@ mod tests {
             .unwrap()
             .civics
             .insert("code_of_laws".into());
+        sim.game
+            .systems
+            .environment
+            .eras
+            .entry(actor)
+            .or_default()
+            .pending_dedication = true;
+
+        for government_changes in [false, true] {
+            if government_changes {
+                let player = sim.game.players.get_mut(actor).unwrap();
+                player.civics.insert("political_philosophy".into());
+                player.free_configuration = true;
+            }
+            let view = sim.player_view().unwrap();
+            let frame = sim.decision_frame().unwrap();
+            assert!(view.obligations().contains(&Obligation::Production(city)));
+            assert!(view.obligations().contains(&Obligation::Dedication));
+            assert!(view.obligations().contains(&Obligation::Research));
+            assert!(view.obligations().contains(&Obligation::PolicyLoadout));
+            let mut saw_government = false;
+            let mut saw_loadout = false;
+            for seed in 0..24 {
+                let mut borrowed = RandomPolicy::with_budget(seed, 0);
+                let mut exported = RandomPolicy::with_budget(seed, 0);
+                for _ in 0..2 {
+                    let order = borrowed
+                        .choose_stock_view(&view, no_export)
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(exported.choose_frame(&frame), Some(order.clone()));
+                    assert_eq!(borrowed.rng, exported.rng);
+                    assert_eq!(borrowed.activation.used, exported.activation.used);
+                    assert!(view.allows(&order).unwrap());
+                    saw_government |= matches!(order, Command::SetGovernment { .. });
+                    saw_loadout |= matches!(order, Command::SetPolicies { .. });
+                }
+            }
+            assert_eq!(saw_government, government_changes);
+            assert!(saw_loadout);
+        }
+    }
+
+    #[test]
+    fn captured_city_keeps_compatibility_priority_over_policy_loadout() {
+        let (mut sim, city) = first_city();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civics.insert("code_of_laws".into());
+        player.civics.insert("political_philosophy".into());
+        player.free_configuration = true;
+        sim.game.systems.pending_captures.insert(
+            city,
+            crate::systems::PendingCapture {
+                captor: actor,
+                previous_owner: PlayerId(1),
+            },
+        );
         let view = sim.player_view().unwrap();
-        let legacy = sim.decision_frame().unwrap();
-        assert!(view.obligations().contains(&Obligation::Production(city)));
+        let frame = sim.decision_frame().unwrap();
         assert!(view.obligations().contains(&Obligation::PolicyLoadout));
-        let mut policy = RandomPolicy::new(17);
+        assert!(view.government_options().is_empty());
+        assert!(view.policy_loadout_options().unwrap().is_none());
+        let mut borrowed = RandomPolicy::new(17);
+        let mut exported = RandomPolicy::new(17);
         let mut used_compatibility = false;
-        let order = policy
+        let order = borrowed
             .choose_stock_view(&view, || {
                 used_compatibility = true;
-                Ok(legacy.action_space().clone())
+                Ok(frame.action_space().clone())
             })
             .unwrap()
             .unwrap();
         assert!(used_compatibility);
-        assert!(Obligation::PolicyLoadout.resolves(&order));
-        assert!(legacy.action_space().contains(&order));
+        assert!(Obligation::CapturedCity(city).resolves(&order));
+        assert_eq!(exported.choose_frame(&frame), Some(order));
+        assert_eq!(borrowed.rng, exported.rng);
+    }
+
+    #[test]
+    fn unavailable_policy_loadout_preserves_compatibility_error_and_rng() {
+        let (mut sim, _) = first_city();
+        let actor = sim.game.active_player;
+        sim.game.players.get_mut(actor).unwrap().government = "unknown".into();
+        let view = sim.player_view().unwrap();
+        assert!(view.obligations().contains(&Obligation::PolicyLoadout));
+        let mut policy = RandomPolicy::new(17);
+        let initial_rng = policy.rng.clone();
+        let mut used_compatibility = false;
+        let result = policy.choose_stock_view(&view, || {
+            used_compatibility = true;
+            view.action_space()
+        });
+        assert!(used_compatibility);
+        assert!(matches!(result, Err(Error::Invalid(reason)) if reason == "unknown government"));
+        assert_eq!(policy.rng, initial_rng);
     }
 
     #[test]

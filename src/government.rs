@@ -383,11 +383,41 @@ pub fn government_configuration_quote(
         return Err("government unavailable".into());
     }
     let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    adoption_quote(rules, game, p, destination, repair)
+}
+
+pub(crate) fn government_options(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &crate::model::Player,
+) -> Vec<(Key, ConfigurationQuote)> {
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    rules
+        .governments
+        .iter()
+        .filter(|(destination, government)| destination_available(player, destination, government))
+        .filter_map(|(destination, _)| {
+            let quote = adoption_quote(rules, game, player, destination, repair)
+                .ok()
+                .filter(|quote| quote.affordable)?;
+            Some((destination.clone(), quote))
+        })
+        .collect()
+}
+
+fn adoption_quote(
+    rules: &Ruleset,
+    game: &Game,
+    player: &crate::model::Player,
+    destination: &str,
+    repair: bool,
+) -> Result<ConfigurationQuote, String> {
     configuration_price(
         rules,
         game,
-        p,
-        p.free_government_destinations.contains(destination),
+        player,
+        player.free_government_destinations.contains(destination),
         false,
         repair,
     )
