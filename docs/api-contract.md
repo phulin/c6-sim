@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 43, matching installed definitions
-and mechanics revision 179. Older contracts reject explicitly. These JSON
+and mechanics revision 180. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -478,6 +478,10 @@ Recruit Partisans operations across the city when reflected in spy intel.
 
 Revision 179 rejects [unsupported legacy modifier target and effect pairs](query-model.md)
 when constructing a simulator or importing a snapshot.
+
+Revision 180 applies [Trader protection](trade.md) from nearby Mandekalu Cavalry
+and Biremes according to the Trader's current route leg. It also aligns military
+unit and visible Trader eligibility between plunder discovery and execution.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
