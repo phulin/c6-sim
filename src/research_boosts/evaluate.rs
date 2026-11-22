@@ -74,27 +74,31 @@ impl<'a> Evaluation<'a> {
 
     fn cities(&self) -> &[(CityId, &'a City)] {
         self.cities.get_or_init(|| {
-            self.game
+            self.player
                 .cities
                 .iter()
-                .filter(|(_, city)| city.owner == self.actor)
+                .filter_map(|&id| {
+                    self.game
+                        .cities
+                        .get(id)
+                        .filter(|city| city.owner == self.actor)
+                        .map(|city| (id, city))
+                })
                 .collect()
         })
     }
 
     fn districts(&self) -> &[&'a District] {
         self.districts.get_or_init(|| {
-            self.game
-                .districts
+            self.cities()
                 .iter()
-                .map(|(_, district)| district)
-                .filter(|d| {
-                    crate::production::district_operational(d)
-                        && self
-                            .game
-                            .cities
-                            .get(d.city)
-                            .is_some_and(|c| c.owner == self.actor)
+                .flat_map(|&(city_id, city)| {
+                    city.districts.iter().filter_map(move |&id| {
+                        self.game.districts.get(id).filter(|district| {
+                            district.city == city_id
+                                && crate::production::district_operational(district)
+                        })
+                    })
                 })
                 .collect()
         })
@@ -102,10 +106,16 @@ impl<'a> Evaluation<'a> {
 
     fn units(&self) -> &[(UnitId, &'a Unit)] {
         self.units.get_or_init(|| {
-            self.game
+            self.player
                 .units
                 .iter()
-                .filter(|(_, unit)| unit.owner == self.actor)
+                .filter_map(|&id| {
+                    self.game
+                        .units
+                        .get(id)
+                        .filter(|unit| unit.owner == self.actor)
+                        .map(|unit| (id, unit))
+                })
                 .collect()
         })
     }

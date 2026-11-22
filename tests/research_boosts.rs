@@ -2,6 +2,7 @@ use c6_sim::{
     content::stock_ruleset,
     ids::*,
     model::*,
+    production::ConstructionStatus,
     research_boosts::{self as boosts, Boost, Condition, Event, Historical},
     rules::{Ruleset, UnitClass},
     setup::{GameConfig, new_game},
@@ -195,7 +196,7 @@ fn improvement_boosts_require_owned_operating_improvements() {
 }
 
 #[test]
-fn captured_unique_replacements_count_and_pillage_does_not() {
+fn captured_unique_replacements_count_in_completed_operating_districts() {
     let (r, mut g, a, city) = fixture();
     let unique = r
         .unique_content
@@ -206,9 +207,75 @@ fn captured_unique_replacements_count_and_pillage_does_not() {
     district(&mut g, city, "campus", &[&unique], PlotId(0));
     let d = district(&mut g, city, "campus", &["university"], PlotId(1));
     assert!(has(&r, &g, a, "printing", false));
+
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .set_pillaged("university", true);
+    assert!(!has(&r, &g, a, "printing", false));
+    g.districts
+        .get_mut(d)
+        .unwrap()
+        .buildings
+        .set_pillaged("university", false);
+    assert!(has(&r, &g, a, "printing", false));
+
     g.districts.get_mut(d).unwrap().pillaged = true;
     assert!(!has(&r, &g, a, "printing", false));
 }
+
+#[test]
+fn current_assets_follow_ownership_and_district_back_references() {
+    let (rules, mut game, actor, city) = fixture();
+    let rival = PlayerId(1);
+    game.cities.get_mut(city).unwrap().population = 5;
+    let foreign = game.cities.insert(City {
+        owner: rival,
+        population: 10,
+        ..City::default()
+    });
+    game.players.get_mut(rival).unwrap().cities.push(foreign);
+    let aqueduct = district(&mut game, foreign, "aqueduct", &[], PlotId(1));
+    let rock_band = game.units.insert(Unit {
+        owner: rival,
+        kind: "rock_band".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(rival).unwrap().units.push(rock_band);
+
+    // Simulate stale references in the queried player's rosters.
+    let player = game.players.get_mut(actor).unwrap();
+    player.cities.extend([foreign, CityId(u32::MAX)]);
+    player.units.extend([rock_band, UnitId(u32::MAX)]);
+    game.cities.get_mut(city).unwrap().districts.push(aqueduct);
+    assert!(!has(&rules, &game, actor, "early_empire", true));
+    assert!(!has(&rules, &game, actor, "civil_service", true));
+    assert!(!has(&rules, &game, actor, "military_engineering", false));
+    assert!(!has(&rules, &game, actor, "digital_democracy", true));
+
+    game.cities.get_mut(city).unwrap().population = 10;
+    assert!(has(&rules, &game, actor, "early_empire", true));
+    assert!(has(&rules, &game, actor, "civil_service", true));
+
+    let aqueduct = district(&mut game, city, "aqueduct", &[], PlotId(2));
+    game.districts.get_mut(aqueduct).unwrap().construction = ConstructionStatus::Placed;
+    assert!(!has(&rules, &game, actor, "military_engineering", false));
+    game.districts.get_mut(aqueduct).unwrap().construction = ConstructionStatus::Complete;
+    assert!(has(&rules, &game, actor, "military_engineering", false));
+
+    let rock_band = game.units.insert(Unit {
+        owner: actor,
+        kind: "rock_band".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    assert!(!has(&rules, &game, actor, "digital_democracy", true));
+    game.players.get_mut(actor).unwrap().units.push(rock_band);
+    assert!(has(&rules, &game, actor, "digital_democracy", true));
+}
+
 #[test]
 fn contacts_religion_government_and_terrain_are_cross_domain_inputs() {
     let (r, mut g, a, city) = fixture();
@@ -252,12 +319,14 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
             religion_followers: [(religion, followers)].into(),
             ..City::default()
         });
+        g.players.get_mut(rival).unwrap().cities.push(destination);
     }
     let trader = g.units.insert(Unit {
         owner: rival,
         kind: "trader".into(),
         ..Unit::default()
     });
+    g.players.get_mut(rival).unwrap().units.push(trader);
     let route = g.trade_routes.insert(c6_sim::trade::TradeRoute {
         owner: rival,
         origin,
@@ -269,15 +338,24 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
         returning: false,
         elapsed_turns: 0,
     });
-    g.units.insert(Unit {
+    let ironclad = g.units.insert(Unit {
         owner: actor,
         kind: "ironclad".into(),
+        // Trigger evaluation counts a unit until it leaves the arena.
+        hp: 0,
         ..Unit::default()
     });
+    g.players.get_mut(actor).unwrap().units.push(ironclad);
     assert!(boosts::eligible(&r, &g, actor).is_empty());
 
     g.trade_routes.get_mut(route).unwrap().owner = actor;
     g.units.get_mut(trader).unwrap().owner = actor;
+    g.players
+        .get_mut(rival)
+        .unwrap()
+        .units
+        .retain(|id| *id != trader);
+    g.players.get_mut(actor).unwrap().units.push(trader);
     g.cities
         .get_mut(destination)
         .unwrap()
