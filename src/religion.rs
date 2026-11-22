@@ -264,7 +264,7 @@ fn holy_site(rules: &Ruleset, game: &Game, city: CityId) -> bool {
         })
     })
 }
-fn religious_kind(kind: &str) -> bool {
+pub(crate) fn religious_kind(kind: &str) -> bool {
     matches!(kind, "apostle" | "missionary" | "inquisitor" | "guru")
 }
 

@@ -1,0 +1,108 @@
+use crate::{
+    culture,
+    ids::UnitId,
+    model::{Game, Unit},
+    query,
+    rules::{Domain, FormationClass, Ruleset, UnitDef},
+    tactics,
+};
+
+// Native plot membership is independent of the movement occupancy layers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlotLayer {
+    Default,
+    Trader,
+    Spy,
+    Religious,
+}
+
+impl PlotLayer {
+    fn for_kind(kind: &str) -> Self {
+        if crate::trade::is_trader(kind) {
+            Self::Trader
+        } else if kind == "spy" {
+            Self::Spy
+        } else if crate::religion::religious_kind(kind) {
+            Self::Religious
+        } else {
+            Self::Default
+        }
+    }
+}
+
+pub(super) fn overstacked(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
+    tactics::movement_participants(game, id)
+        .filter_map(|member| game.units.get(member).filter(|unit| unit.hp > 0))
+        .any(|unit| member_overstacked(rules, game, unit))
+}
+
+fn member_overstacked(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
+    const LIMIT: usize = 1;
+
+    let layer = PlotLayer::for_kind(&unit.kind);
+    if matches!(layer, PlotLayer::Trader | PlotLayer::Spy) {
+        return false;
+    }
+    let Some(definition) = rules.units.get(&unit.kind) else {
+        return false;
+    };
+
+    // The subject is in the candidate list and must pass the same checks.
+    let units = game.units.iter().filter_map(|(_, candidate)| {
+        if candidate.plot != unit.plot
+            || candidate.hp <= 0
+            || PlotLayer::for_kind(&candidate.kind) != layer
+            || query::at_war(game, unit.owner, candidate.owner)
+        {
+            return None;
+        }
+        let other = rules.units.get(&candidate.kind)?;
+        let counts = if unit.owner == candidate.owner {
+            !other.can_trade
+                && shares_formation_type(definition, other.domain, other.formation_class())
+        } else {
+            !theological_rivals(game, unit, candidate)
+        };
+        counts.then_some(())
+    });
+
+    let people = game.systems.culture.people.iter().filter_map(|person| {
+        // Linked Prophets are already in the unit store.
+        let (plot, _) = person.on_map()?;
+        if layer != PlotLayer::Default
+            || plot != unit.plot
+            || person.charges == 0
+            || query::at_war(game, unit.owner, person.owner)
+        {
+            return None;
+        }
+        let counts = if unit.owner == person.owner {
+            let domain = if culture::person_is_admiral(person) {
+                Domain::Sea
+            } else {
+                Domain::Land
+            };
+            shares_formation_type(definition, domain, FormationClass::Civilian)
+        } else {
+            true
+        };
+        counts.then_some(())
+    });
+
+    units.chain(people).nth(LIMIT).is_some()
+}
+
+fn shares_formation_type(definition: &UnitDef, domain: Domain, class: FormationClass) -> bool {
+    domain != Domain::Air
+        && definition.domain == domain
+        && !definition.can_trade
+        && definition.formation_class() == class
+}
+
+fn theological_rivals(game: &Game, a: &Unit, b: &Unit) -> bool {
+    if a.religious_strength <= 0 || b.religious_strength <= 0 || a.religion == b.religion {
+        return false;
+    }
+    let team = game.players.get(a.owner).and_then(|player| player.team);
+    team.is_none() || team != game.players.get(b.owner).and_then(|player| player.team)
+}

@@ -110,6 +110,16 @@ pub enum UnitClass {
     Religious,
     Support,
 }
+/// Unit definition class used for friendly same-type stacking checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FormationClass {
+    LandCombat,
+    Civilian,
+    Support,
+    Naval,
+    Air,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitAcquisition {
     #[default]
@@ -214,6 +224,9 @@ pub struct UnitDef {
     pub era: Era,
     pub class: UnitClass,
     pub domain: Domain,
+    /// Override the stock class mapping for an authored definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formation_class: Option<FormationClass>,
     pub cost: i32,
     pub gold_cost: i32,
     pub faith_cost: i32,
@@ -253,6 +266,20 @@ pub struct UnitDef {
     pub required_local_building: Option<Key>,
     pub requirements: Requirements,
 }
+
+impl UnitDef {
+    pub fn formation_class(&self) -> FormationClass {
+        self.formation_class
+            .unwrap_or(match (self.domain, self.class) {
+                (Domain::Air, _) => FormationClass::Air,
+                (_, UnitClass::Civilian | UnitClass::Religious) => FormationClass::Civilian,
+                (_, UnitClass::Support) => FormationClass::Support,
+                (Domain::Sea, _) => FormationClass::Naval,
+                (Domain::Land, _) => FormationClass::LandCombat,
+            })
+    }
+}
+
 /// Charged work is separate from ordinary improvement construction.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkerCapabilities {

@@ -261,6 +261,229 @@ fn skip_turn_is_a_legal_observed_order_after_spending_all_movement() {
     );
 }
 
+fn assert_skip_available(sim: &Simulator, unit: UnitId, available: bool) {
+    let command = Command::SkipUnit { unit };
+    let decision = sim.decision();
+    let kind = &sim.game.units.get(unit).unwrap().kind;
+    assert_eq!(
+        decision.legal_commands.contains(&command),
+        available,
+        "{kind}"
+    );
+    assert_eq!(
+        decision.action_space.contains(&command),
+        available,
+        "{kind}"
+    );
+    let validation = sim.validate(OWNER, &command);
+    if available {
+        validation.unwrap();
+    } else {
+        assert!(
+            validation.unwrap_err().to_string().contains("overstacked"),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn skip_turn_matches_same_owner_formation_classes() {
+    for (subject, candidate, available) in [
+        ("warrior", "archer", false),
+        ("warrior_monk", "warrior", false),
+        ("giant_death_robot", "warrior", false),
+        ("warrior", "builder", true),
+        ("builder", "military_engineer", true),
+        ("builder", "rock_band", false),
+        ("siege_tower", "military_engineer", false),
+        ("galley", "aircraft_carrier", false),
+        ("galley", "warrior", true),
+        ("fighter", "bomber", true),
+        ("apostle", "missionary", false),
+    ] {
+        let mut sim = fixture();
+        let plot = center(&sim);
+        let unit = add(&mut sim, OWNER, subject, plot);
+        add(&mut sim, OWNER, candidate, plot);
+        assert_skip_available(&sim, unit, available);
+    }
+
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let warrior = add(&mut sim, OWNER, "warrior", plot);
+    add(&mut sim, OWNER, "archer", plot);
+    let archer = Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("archer")
+        .unwrap();
+    archer.formation_class = Some(c6_sim::rules::FormationClass::Support);
+    assert_skip_available(&sim, warrior, true);
+    let archer = Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("archer")
+        .unwrap();
+    archer.formation_class = Some(c6_sim::rules::FormationClass::LandCombat);
+    archer.can_trade = true;
+    assert_skip_available(&sim, warrior, true);
+}
+
+#[test]
+fn skip_turn_counts_other_owners_regardless_of_domain_or_class_at_peace() {
+    let rival = PlayerId(1);
+    let mut sim = fixture_with_majors(3);
+    let plot = center(&sim);
+    let warrior = add(&mut sim, OWNER, "warrior", plot);
+    let fighter = add(&mut sim, OWNER, "fighter", plot);
+    add(&mut sim, rival, "builder", plot);
+    assert_skip_available(&sim, warrior, false);
+    // Aircraft do not count themselves, so one foreign candidate is insufficient.
+    assert_skip_available(&sim, fighter, true);
+    add(&mut sim, PlayerId(2), "galley", plot);
+    assert_skip_available(&sim, fighter, false);
+    sim.game.diplomacy.relation_mut(OWNER, PlayerId(2)).at_war = true;
+    assert_skip_available(&sim, fighter, true);
+    sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
+    assert_skip_available(&sim, warrior, true);
+}
+
+#[test]
+fn skip_turn_separates_native_layers_even_after_embarking() {
+    let (mut sim, line) = move_to_fixture();
+    let plot = line[0];
+    sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    let warrior = add(&mut sim, OWNER, "warrior", plot);
+    let rival = PlayerId(1);
+    let apostle = add(&mut sim, rival, "apostle", plot);
+    add(&mut sim, rival, "trader", plot);
+    add(&mut sim, rival, "spy", plot);
+    for id in [warrior, apostle] {
+        sim.game.units.get_mut(id).unwrap().embarked = true;
+    }
+    assert_skip_available(&sim, warrior, true);
+
+    // A land unit keeps its definition Domain even while embarked.
+    add(&mut sim, OWNER, "galley", plot);
+    assert_skip_available(&sim, warrior, true);
+    let archer = add(&mut sim, OWNER, "archer", plot);
+    sim.game.units.get_mut(archer).unwrap().embarked = true;
+    assert_skip_available(&sim, warrior, false);
+}
+
+#[test]
+fn skip_turn_ignores_rival_theological_units_and_counts_teammates() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let rival = PlayerId(1);
+    let apostle = add(&mut sim, OWNER, "apostle", plot);
+    let missionary = add(&mut sim, rival, "missionary", plot);
+    let first_religion = sim.game.world.religions.insert(Default::default());
+    let second_religion = sim.game.world.religions.insert(Default::default());
+    for (id, religion) in [(apostle, first_religion), (missionary, second_religion)] {
+        let unit = sim.game.units.get_mut(id).unwrap();
+        unit.religion = Some(religion);
+        unit.religious_strength = 100;
+    }
+    assert_skip_available(&sim, apostle, true);
+
+    for player in [OWNER, rival] {
+        sim.game.players.get_mut(player).unwrap().team = Some(1);
+    }
+    assert_skip_available(&sim, apostle, false);
+    sim.game.players.get_mut(rival).unwrap().team = Some(2);
+    assert_skip_available(&sim, apostle, true);
+    sim.game.units.get_mut(missionary).unwrap().religion = Some(first_religion);
+    assert_skip_available(&sim, apostle, false);
+    let other = sim.game.units.get_mut(missionary).unwrap();
+    other.religion = Some(second_religion);
+    other.religious_strength = 0;
+    assert_skip_available(&sim, apostle, false);
+}
+
+#[test]
+fn skip_turn_uses_the_great_persons_definition_domain_and_counts_linked_prophets_once() {
+    use c6_sim::culture::{self, Class, Person, PersonLocation};
+
+    let (mut sim, line) = move_to_fixture();
+    let plot = line[0];
+    sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    let builder = add(&mut sim, OWNER, "builder", plot);
+    sim.game.units.get_mut(builder).unwrap().embarked = true;
+    let general = culture::roster()
+        .iter()
+        .find(|person| person.class == Class::General)
+        .unwrap();
+    let admiral = culture::roster()
+        .iter()
+        .find(|person| person.class == Class::Admiral)
+        .unwrap();
+    let person = Person {
+        definition: general.id.clone(),
+        owner: OWNER,
+        charges: 1,
+        location: PersonLocation::OnMap {
+            plot,
+            embarked: true,
+            movement: MovementPoints::ONE,
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    };
+    sim.game.systems.culture.people.push(person);
+    assert_skip_available(&sim, builder, false);
+    let person = &mut sim.game.systems.culture.people[0];
+    person.definition.clone_from(&admiral.id);
+    person.location = PersonLocation::OnMap {
+        plot,
+        embarked: false,
+        movement: MovementPoints::ONE,
+    };
+    assert_skip_available(&sim, builder, true);
+
+    let prophet = add(&mut sim, OWNER, "great_prophet", line[1]);
+    let person = &mut sim.game.systems.culture.people[0];
+    person.definition = culture::roster()
+        .iter()
+        .find(|person| person.class == Class::Prophet)
+        .unwrap()
+        .id
+        .clone();
+    person.location = PersonLocation::Unit(prophet);
+    assert_skip_available(&sim, prophet, true);
+}
+
+#[test]
+fn skip_turn_checks_each_reciprocal_escort_members_actual_plot() {
+    let (mut sim, line) = move_to_fixture();
+    let military = add(&mut sim, OWNER, "warrior", line[0]);
+    let civilian = add(&mut sim, OWNER, "builder", line[0]);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        OWNER,
+        Command::System(SystemCommand::Tactics(
+            c6_sim::tactics::Command::LinkEscort { military, civilian },
+        )),
+    )
+    .unwrap();
+    sim.game.units.get_mut(civilian).unwrap().plot = line[1];
+    let settler = add(&mut sim, OWNER, "settler", line[1]);
+    assert_skip_available(&sim, military, false);
+    assert_skip_available(&sim, civilian, false);
+    let command = Command::SkipUnit { unit: military };
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(OWNER, command.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    sim.game.units.get_mut(settler).unwrap().plot = line[2];
+    assert_skip_available(&sim, military, true);
+    assert_skip_available(&sim, civilian, true);
+    sim.execute(OWNER, command).unwrap();
+    assert_eq!(
+        sim.game.units.get(military).unwrap().standing_order,
+        StandingOrder::Hold
+    );
+    assert!(sim.game.units.get(civilian).unwrap().needs_orders());
+}
+
 #[test]
 fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
     use c6_sim::{
