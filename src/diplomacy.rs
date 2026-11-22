@@ -60,6 +60,9 @@ pub struct State {
     /// Retained on accession until the recipient decides whether to keep the city.
     pub free_city_pressure_units: BTreeMap<CityId, BTreeMap<PlayerId, i64>>,
     pub treaties: Vec<Treaty>,
+    /// Negotiated Gold per Turn registrations, indexed by accepted offer.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub gold_installments: BTreeMap<u32, GoldInstallments>,
     pub denouncements: BTreeMap<u64, Denouncement>,
     pub wars: BTreeMap<u64, War>,
     pub aligned_wars: BTreeMap<u64, PlayerId>,
@@ -130,7 +133,8 @@ pub enum Command {
         target: PlayerId,
         give: Terms,
         receive: Terms,
-        /// Actual rounds at the current Game Speed.
+        /// Actual rounds for other negotiated terms at the current Game Speed.
+        /// Gold per Turn always has its own duration.
         duration: u32,
     },
     Respond {
@@ -1538,6 +1542,24 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                 }
         {
             return Err("invalid treaty agreement identity".into());
+        }
+    }
+    for (&agreement, gold) in &game.systems.diplomacy.gold_installments {
+        let valid = game
+            .systems
+            .diplomacy
+            .offers
+            .get(agreement as usize)
+            .is_some_and(|offer| {
+                (offer.give.gold_per_turn > 0 || offer.receive.gold_per_turn > 0)
+                    && agreement_directions.contains(&(agreement, offer.proposer, offer.target))
+                    && game.systems.diplomacy.treaties.iter().any(|treaty| {
+                        treaty.agreement == agreement
+                            && treaty.until == gold.enacted.saturating_add(offer.duration)
+                    })
+            });
+        if !valid || gold.enacted > game.turn || !gold.registered && gold.until() > game.turn {
+            return Err("invalid Gold per Turn registration".into());
         }
     }
     validate_negotiation_state(game)?;

@@ -80,7 +80,7 @@ fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
         .collect()
 }
 #[test]
-fn offers_require_acceptance_have_directional_access_and_ten_installments() {
+fn offers_require_acceptance_and_gold_outlasts_shorter_directional_access() {
     let (rules, mut game) = fixture();
     game.turn = 1;
     let a = PlayerId(0);
@@ -131,8 +131,15 @@ fn offers_require_acceptance_have_directional_access_and_ten_installments() {
     assert_eq!(sim.game.players.get(a).unwrap().gold, 8000);
     assert_eq!(sim.game.players.get(b).unwrap().gold, 12000);
     assert!(!d::has_open_borders(&sim.rules, &sim.game, a, b));
+    for _ in 0..20 {
+        owner_activation::next_activation(&mut sim, a);
+    }
+    assert_eq!(sim.game.players.get(a).unwrap().gold, 6000);
+    assert_eq!(sim.game.players.get(b).unwrap().gold, 14000);
+    assert!(sim.game.systems.diplomacy.treaties.is_empty());
+    assert!(sim.game.systems.diplomacy.gold_installments.is_empty());
     owner_activation::next_activation(&mut sim, a);
-    assert_eq!(sim.game.players.get(a).unwrap().gold, 8000);
+    assert_eq!(sim.game.players.get(a).unwrap().gold, 6000);
 }
 #[test]
 fn acceptance_rechecks_resource_and_cash_affordability() {
@@ -758,6 +765,7 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
         c6_sim::query::player_recurring_science(&rules, &game, a),
         c6_sim::query::city_yields(&rules, &game, capital).science * 115 / 100
     );
+
     game.diplomacy.relation_mut(a, PlayerId(1)).at_war = true;
     assert_eq!(d::city_yields(&rules, &game, capital).science, 700);
     assert_eq!(
@@ -765,7 +773,6 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
         0
     );
     assert_eq!(
-
         c6_sim::query::player_recurring_science(&rules, &game, a),
         c6_sim::query::city_yields(&rules, &game, capital).science
     );
@@ -1442,6 +1449,7 @@ fn war_weariness_fills_foreign_and_population_caps_then_uses_stable_city_ids() {
     game.systems.diplomacy.weariness.insert(a, 100 * 400);
     assert_eq!(penalties(&game), [-4, -3, -3, -1]);
     assert_eq!(d::war_weariness_amenities(&game, a), -100);
+
 }
 
 fn history_count(game: &Game, actor: PlayerId, event: c6_sim::research_boosts::Historical) -> u32 {
@@ -1449,7 +1457,6 @@ fn history_count(game: &Game, actor: PlayerId, event: c6_sim::research_boosts::H
         .research_boosts
         .players
         .get(&actor)
-
         .and_then(|h| h.counters.get(&event))
         .copied()
         .unwrap_or(0)

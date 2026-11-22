@@ -456,13 +456,19 @@ fn negotiated_gold_and_installments_share_the_owned_budget() {
         receive: Terms::default(),
         duration: 20,
     };
-    assert!(options.contains(&offer(100_000, 700)));
-    assert!(!options.contains(&offer(100_000, 701)));
-    assert!(options.contains(&offer(0, 5_700)));
+    assert!(options.contains(&offer(100_000, 800)));
+    assert!(!options.contains(&offer(100_000, 801)));
+    assert!(options.contains(&offer(0, 4_133)));
+    assert!(!options.contains(&offer(0, 4_134)));
     let mut rng = Rng::new(611);
     for _ in 0..500 {
         let c = options.sample(&mut rng).unwrap();
         assert!(options.contains(&c));
+        if let D::Propose { give, duration, .. } = c
+            && give.gold_per_turn > 0
+        {
+            assert_eq!(duration, 30);
+        }
     }
 }
 #[test]

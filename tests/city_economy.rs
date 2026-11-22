@@ -478,7 +478,7 @@ fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
         budget.net_income,
         projected(&free_campus, &game).net_income - 100
     );
-    let duration = 10;
+    let duration = diplomacy::GOLD_PER_TURN_DURATION;
     let give = diplomacy::Terms {
         gold_per_turn: budget.treasury / duration as i32 + budget.net_income as i32,
         ..Default::default()

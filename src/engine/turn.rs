@@ -374,7 +374,7 @@ fn settle_owner_income(
         !bankruptcy.is_empty() || old_penalty != crate::bankruptcy::amenity_penalty(game, actor);
     events.extend(bankruptcy);
     if game.players.get(actor).unwrap().kind != PlayerKind::Barbarian {
-        crate::diplomacy::finish_installments(game, events);
+        crate::diplomacy::finish_installments(game, actor, events);
     }
     if !game.players.get(actor).unwrap().alive {
         return CitySettlements {

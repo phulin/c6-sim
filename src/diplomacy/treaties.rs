@@ -54,6 +54,7 @@ pub struct Terms {
     pub embassy: bool,
     /// Gold is in hundredths, as in the rest of the simulator.
     pub gold: i32,
+    /// Negotiated installments run for 30 turns at every Game Speed.
     pub gold_per_turn: i32,
     /// One-time strategic stock transfers.
     pub resources: BTreeMap<String, i32>,
@@ -64,6 +65,20 @@ pub struct Terms {
     pub peace: bool,
 }
 impl Terms {
+    pub(crate) fn has_continuing_non_gold_terms(&self) -> bool {
+        !self.luxuries.is_empty()
+            || self.open_borders
+            || self.friendship
+            || self.alliance.is_some()
+            || self.peace
+    }
+
+    pub(crate) fn has_gold_per_turn_without_other_timed_terms(&self, other: &Self) -> bool {
+        (self.gold_per_turn > 0 || other.gold_per_turn > 0)
+            && !self.has_continuing_non_gold_terms()
+            && !other.has_continuing_non_gold_terms()
+    }
+
     pub(crate) fn immediate_gold_cost(&self) -> i64 {
         i64::from(self.gold) + self.mission_fee()
     }
@@ -105,6 +120,8 @@ pub(super) fn negotiated_deal_duration(speed_percent: u32) -> Quantity {
         max: scale(30),
     }
 }
+
+pub const GOLD_PER_TURN_DURATION: u32 = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkTransfer {
@@ -148,7 +165,22 @@ pub struct Treaty {
     pub from: PlayerId,
     pub to: PlayerId,
     pub terms: Terms,
+    /// End of the negotiated non-Gold terms or the authored basket's duration.
     pub until: u32,
+}
+
+/// Accepted Gold per Turn clauses share the same enactment and expiration turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoldInstallments {
+    pub enacted: u32,
+    /// The installment can still count in tax before post-tax deal upkeep.
+    pub registered: bool,
+}
+
+impl GoldInstallments {
+    pub fn until(self) -> u32 {
+        self.enacted.saturating_add(GOLD_PER_TURN_DURATION)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Denouncement {
@@ -223,10 +255,14 @@ pub(super) fn validate_proposal(
     receive: &Terms,
     duration: u32,
 ) -> Result<(), String> {
-    if !negotiated_deal_duration(crate::environment::speed_percent(game)).contains(duration) {
+    let durations = negotiated_deal_duration(crate::environment::speed_percent(game));
+    if !(durations.contains(duration)
+        || duration == GOLD_PER_TURN_DURATION
+            && give.has_gold_per_turn_without_other_timed_terms(receive))
+    {
         return Err("invalid diplomatic offer duration".into());
     }
-    assess_offer(rules, game, actor, target, (give, receive), duration, true).map(|_| ())
+    assess_offer(rules, game, actor, target, (give, receive), true).map(|_| ())
 }
 fn assess_offer(
     rules: &Ruleset,
@@ -234,7 +270,6 @@ fn assess_offer(
     actor: PlayerId,
     target: PlayerId,
     baskets: (&Terms, &Terms),
-    duration: u32,
     proposal: bool,
 ) -> Result<[i64; 2], String> {
     let (give, receive) = baskets;
@@ -267,7 +302,7 @@ fn assess_offer(
         .zip(gold_costs)
     {
         if !proposal || from == actor {
-            validate_installments(rules, game, from, t.gold_per_turn, duration, gold_cost)?;
+            validate_installments(rules, game, from, t.gold_per_turn, gold_cost)?;
         }
         if proposal && to != actor {
             continue;
@@ -512,7 +547,6 @@ pub(super) fn prepare_acceptance(
         offer.proposer,
         offer.target,
         (&offer.give, &offer.receive),
-        offer.duration,
         false,
     )?
     .map(|cost| i32::try_from(cost).expect("affordable immediate Gold cost"));
@@ -569,6 +603,15 @@ pub(super) fn accept_offer(
     let concludes_peace = offer.give.peace;
     if concludes_peace {
         settle_occupations(game, &offer);
+    }
+    if offer.give.gold_per_turn > 0 || offer.receive.gold_per_turn > 0 {
+        game.systems.diplomacy.gold_installments.insert(
+            agreement,
+            GoldInstallments {
+                enacted: game.turn,
+                registered: true,
+            },
+        );
     }
     let mut declared_wars = BTreeSet::new();
     for ((from, to, terms), gold_cost) in [
@@ -1044,10 +1087,14 @@ pub(crate) fn enact_nuclear_wars(
 
 fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     // Dropping commitments ends resource leases; stored grants never move.
-    game.systems
-        .diplomacy
-        .treaties
-        .retain(|t| Diplomacy::key(t.from, t.to) != Diplomacy::key(a, b));
+    let state = &mut game.systems.diplomacy;
+    state.treaties.retain(|t| {
+        if Diplomacy::key(t.from, t.to) != Diplomacy::key(a, b) {
+            return true;
+        }
+        state.gold_installments.remove(&t.agreement);
+        false
+    });
     game.systems.diplomacy.missions.remove(&directed_key(a, b));
     game.systems.diplomacy.missions.remove(&directed_key(b, a));
     if let Some(alliance) = game
@@ -1077,17 +1124,28 @@ pub(super) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
         .denouncements
         .retain(|_, d| d.is_active(game.turn));
     let treaties = std::mem::take(&mut game.systems.diplomacy.treaties);
-    // Deal upkeep runs after tax. Keep the expiring registrations until
-    // the first player to reach that stage this turn.
-    let due_gold_agreements: BTreeSet<_> = treaties
+    // Registered installments can outlast the other terms and still count
+    // at the start of their expiration turn, before deal upkeep.
+    let registered_gold_agreements: BTreeSet<_> = treaties
         .iter()
-        .filter(|t| t.until == game.turn && t.terms.gold_per_turn > 0)
+        .filter(|t| {
+            t.terms.gold_per_turn > 0
+                && registered_gold_until(&game.systems.diplomacy, t)
+                    .is_some_and(|until| until >= game.turn)
+        })
         .map(|t| t.agreement)
         .collect();
     for treaty in treaties {
         let living_parties = game.players.get(treaty.from).is_some_and(|p| p.alive)
             && game.players.get(treaty.to).is_some_and(|p| p.alive);
-        if living_parties && treaty.until <= game.turn {
+        let expires_this_round = treaty.until == game.turn
+            || treaty.until < game.turn
+                && !game
+                    .systems
+                    .diplomacy
+                    .gold_installments
+                    .contains_key(&treaty.agreement);
+        if living_parties && expires_this_round {
             if treaty.terms.open_borders || treaty.terms.alliance.is_some() {
                 expired_access.insert((treaty.from, treaty.to));
             }
@@ -1096,11 +1154,14 @@ pub(super) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
             }
         }
         if living_parties
-            && (treaty.until > game.turn
-                || treaty.until == game.turn && due_gold_agreements.contains(&treaty.agreement))
+            && (treaty.until > game.turn || registered_gold_agreements.contains(&treaty.agreement))
         {
             game.systems.diplomacy.treaties.push(treaty);
         } else {
+            game.systems
+                .diplomacy
+                .gold_installments
+                .remove(&treaty.agreement);
             events.push("Diplomatic agreement expired".into());
         }
     }
@@ -1123,9 +1184,32 @@ pub(super) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
     events
 }
 
-pub(crate) fn finish_installments(game: &mut Game, events: &mut Vec<String>) {
-    game.systems.diplomacy.treaties.retain(|t| {
-        if t.until > game.turn {
+pub(crate) fn finish_installments(game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
+    let state = &mut game.systems.diplomacy;
+    let mut expired = BTreeSet::new();
+    state.gold_installments.retain(|&agreement, gold| {
+        if gold.registered && gold.until() > game.turn {
+            return true;
+        }
+        let offer = &state.offers[agreement as usize];
+        let live_non_gold = gold.enacted.saturating_add(offer.duration) > game.turn
+            && (offer.give.has_continuing_non_gold_terms()
+                || offer.receive.has_continuing_non_gold_terms());
+        // Global upkeep removes a wholly expired deal. If other terms
+        // remain, the first participant's upkeep removes its installments.
+        if !live_non_gold {
+            expired.insert(agreement);
+            return false;
+        }
+        if offer.proposer == actor || offer.target == actor {
+            gold.registered = false;
+        }
+        true
+    });
+    state.treaties.retain(|t| {
+        if !expired.contains(&t.agreement)
+            && (t.until > game.turn || state.gold_installments.contains_key(&t.agreement))
+        {
             return true;
         }
         events.push("Diplomatic agreement expired".into());
@@ -1454,6 +1538,10 @@ pub fn reconcile_luxury_leases(rules: &Ruleset, game: &mut Game) -> Vec<String> 
         .diplomacy
         .treaties
         .retain(|t| !interrupted.contains(&t.agreement));
+    game.systems
+        .diplomacy
+        .gold_installments
+        .retain(|agreement, _| !interrupted.contains(agreement));
     for (&key, r) in &mut game.diplomacy.relations {
         if !affected.contains(&key) {
             continue;
@@ -1786,30 +1874,35 @@ pub fn record_city_liberation(game: &mut Game, liberator: PlayerId, city: CityId
         }
     }
 }
+fn registered_gold_until(state: &State, treaty: &Treaty) -> Option<u32> {
+    match state.gold_installments.get(&treaty.agreement) {
+        Some(gold) if gold.registered => Some(gold.until()),
+        Some(_) => None,
+        None => Some(treaty.until),
+    }
+}
+
 fn installment_commitments(
     game: &Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = InstallmentCommitment> + '_ {
-    game.systems
-        .diplomacy
-        .treaties
-        .iter()
-        .filter(move |t| {
-            t.terms.gold_per_turn > 0
-                && t.until >= game.turn
-                && (t.from == actor || t.to == actor)
-                && [t.from, t.to]
-                    .into_iter()
-                    .all(|party| game.players.get(party).is_some_and(|p| p.alive))
-        })
-        .map(move |t| InstallmentCommitment {
+    game.systems.diplomacy.treaties.iter().filter_map(move |t| {
+        let until = registered_gold_until(&game.systems.diplomacy, t)?;
+        (t.terms.gold_per_turn > 0
+            && until >= game.turn
+            && (t.from == actor || t.to == actor)
+            && [t.from, t.to]
+                .into_iter()
+                .all(|party| game.players.get(party).is_some_and(|p| p.alive)))
+        .then_some(InstallmentCommitment {
             gold_per_turn: if t.from == actor {
                 t.terms.gold_per_turn
             } else {
                 -t.terms.gold_per_turn
             },
-            until: t.until,
+            until,
         })
+    })
 }
 
 /// Each participant includes the full installment in their own income or maintenance.
@@ -1856,13 +1949,12 @@ fn validate_installments(
     game: &Game,
     actor: PlayerId,
     gold_per_turn: i32,
-    duration: u32,
     gold_cost: i64,
 ) -> Result<(), String> {
     if gold_per_turn == 0
         || project_terms_budget(rules, game, actor)
             .unwrap()
-            .covers_installments(gold_per_turn, duration, gold_cost)
+            .covers_installments(gold_per_turn, GOLD_PER_TURN_DURATION, gold_cost)
     {
         Ok(())
     } else {

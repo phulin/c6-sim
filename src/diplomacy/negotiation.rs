@@ -904,6 +904,8 @@ pub struct Observation {
     pub conquests: Vec<Conquest>,
     pub offers: BTreeMap<u32, Offer>,
     pub treaties: Vec<Treaty>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub gold_installments: BTreeMap<u32, GoldInstallments>,
     pub alliances: BTreeMap<u64, Alliance>,
     /// Derived progress for the same participant-owned alliance records.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -958,6 +960,16 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .iter()
             .filter(|t| t.from == actor || t.to == actor)
             .cloned()
+            .collect(),
+        gold_installments: s
+            .treaties
+            .iter()
+            .filter(|t| t.from == actor || t.to == actor)
+            .filter_map(|t| {
+                s.gold_installments
+                    .get(&t.agreement)
+                    .map(|&gold| (t.agreement, gold))
+            })
             .collect(),
         alliances,
         alliance_progress,

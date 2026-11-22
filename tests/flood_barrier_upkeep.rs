@@ -250,7 +250,10 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
     };
     let above_limit = offer(treasury, installment + 1);
     let at_limit = offer(treasury, installment);
-    let with_cash_left = offer(treasury - 10, installment + 1);
+    let with_cash_left = offer(
+        treasury - diplomacy::GOLD_PER_TURN_DURATION as i32,
+        installment + 1,
+    );
     let view = observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
     let actions = from_observation(&sim.rules, &view);
     assert!(!actions.contains(&above_limit));
@@ -289,15 +292,17 @@ fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
     }
     assert!(higher_sea.game.systems.diplomacy.treaties.is_empty());
     let consent_round = sim.game.turn;
+    assert_eq!(
+        sim.game.systems.diplomacy.gold_installments[&0].until(),
+        consent_round + 30
+    );
     let partner_gold = gold(&sim, partner);
     sim.execute(partner, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, owner);
-    if owner == PARTNER {
-        assert_eq!(sim.game.turn, consent_round);
-        assert_eq!(gold(&sim, owner), installment);
-        assert_eq!(gold(&sim, partner), partner_gold);
-        sim.execute(owner, Command::EndTurn).unwrap();
-    }
+    assert_eq!(gold(&sim, owner), 0);
+    assert_eq!(gold(&sim, partner), partner_gold);
+    sim.execute(owner, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, partner);
     assert_eq!(sim.game.turn, consent_round + 1);
     assert_eq!(gold(&sim, owner), 0);
     assert_eq!(gold(&sim, partner), partner_gold + installment);

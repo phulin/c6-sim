@@ -1,7 +1,7 @@
 use super::{Knowledge, NameConstraint, pick};
 use crate::{
     congress::VotePrice,
-    diplomacy::{AllianceKind, CasusBelli, Terms, WorkTransfer},
+    diplomacy::{AllianceKind, CasusBelli, GOLD_PER_TURN_DURATION, Terms, WorkTransfer},
     ids::*,
     rng::Rng,
     rules::PolicySlot,
@@ -498,6 +498,8 @@ pub struct DealOptions {
     pub target: PlayerId,
     pub give: TermsOptions,
     pub receive: TermsOptions,
+    /// Duration range for the deal's non-Gold terms. Gold per Turn runs for
+    /// `GOLD_PER_TURN_DURATION` independently.
     pub duration: Quantity,
     /// Public wartime relationship requires mutual peace in any submitted deal.
     pub peace_required: bool,
@@ -514,9 +516,13 @@ impl DealOptions {
             return false;
         };
         *target == self.target
-            && self.duration.contains(*duration)
-            && self.give.contains_at_duration(give, *duration)
-            && self.receive.contains_at_duration(receive, *duration)
+            && (self.duration.contains(*duration)
+                || *duration == GOLD_PER_TURN_DURATION
+                    && give.has_gold_per_turn_without_other_timed_terms(receive))
+            && self.give.contains_at_duration(give, GOLD_PER_TURN_DURATION)
+            && self
+                .receive
+                .contains_at_duration(receive, GOLD_PER_TURN_DURATION)
             && (give != &Terms::default() || receive != &Terms::default())
             && give.peace == self.peace_required
             && give.peace == receive.peace
@@ -530,9 +536,9 @@ impl DealOptions {
     }
     pub fn sample(&self, rng: &mut Rng) -> Option<crate::diplomacy::Command> {
         for _ in 0..16 {
-            let duration = self.duration.sample(rng)?;
-            let mut give = self.give.sample(rng, duration);
-            let mut receive = self.receive.sample(rng, duration);
+            let mut duration = self.duration.sample(rng)?;
+            let mut give = self.give.sample(rng, GOLD_PER_TURN_DURATION);
+            let mut receive = self.receive.sample(rng, GOLD_PER_TURN_DURATION);
             give.peace = self.peace_required;
             receive.peace = self.peace_required;
             if !self.peace_required {
@@ -573,6 +579,9 @@ impl DealOptions {
                         receive.joint_war_casus.insert(option.target, c);
                     }
                 }
+            }
+            if give.has_gold_per_turn_without_other_timed_terms(&receive) {
+                duration = GOLD_PER_TURN_DURATION;
             }
             let c = crate::diplomacy::Command::Propose {
                 target: self.target,

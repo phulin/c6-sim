@@ -1416,7 +1416,7 @@ fn pending_city_disposition_cannot_be_bypassed_with_a_gift() {
 #[test]
 fn installment_affordability_includes_existing_obligations_and_expiry() {
     let (r, mut g) = fixture();
-    g.players.get_mut(PlayerId(0)).unwrap().gold = 1000;
+    g.players.get_mut(PlayerId(0)).unwrap().gold = 3000;
     deal(
         &r,
         &mut g,
@@ -1437,7 +1437,7 @@ fn installment_affordability_includes_existing_obligations_and_expiry() {
         duration: 10,
     };
     assert!(d::validate(&r, &g, PlayerId(0), &duplicate).is_err());
-    g.turn = 9; // only the original contract's final installment remains.
+    g.turn = 29; // only the original contract's final installment remains.
     let smaller = Command::Propose {
         target: PlayerId(2),
         give: Terms {
@@ -1476,12 +1476,15 @@ fn accepted_war_obligations_use_complete_war_lifecycle_and_preserve_peace_locks(
         Terms {
             luxuries: [("silk".into(), 1)].into(),
             open_borders: true,
+            gold_per_turn: 100,
             ..Terms::default()
         },
         Terms::default(),
         10,
     );
+    assert!(g.systems.diplomacy.gold_installments[&0].registered);
     d::enact_war_obligation(&mut g, PlayerId(0), PlayerId(1)).unwrap();
+    assert!(g.systems.diplomacy.gold_installments.is_empty());
     assert!(!d::has_open_borders(&r, &g, PlayerId(0), PlayerId(1)));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().resources["silk"], 1);
     assert!(
@@ -1941,18 +1944,33 @@ fn negotiated_ranges_and_representative_commands_use_saved_speed() {
             assert_eq!(deal.contains(&proposal), valid);
             assert_eq!(d::validate(&r, &g, actor, &proposal).is_ok(), valid);
         }
+        for open_borders in [false, true] {
+            let proposal = Command::Propose {
+                target: peer,
+                give: Terms {
+                    gold_per_turn: 100,
+                    open_borders,
+                    ..Terms::default()
+                },
+                receive: Terms::default(),
+                duration: d::GOLD_PER_TURN_DURATION,
+            };
+            let valid = !open_borders || max >= d::GOLD_PER_TURN_DURATION;
+            assert_eq!(deal.contains(&proposal), valid);
+            assert_eq!(d::validate(&r, &g, actor, &proposal).is_ok(), valid);
+        }
     }
 }
 
 #[test]
-fn epic_deal_round_trips_and_expires_after_the_first_tax() {
+fn epic_deal_gold_expires_after_30_turns_and_preserves_longer_open_borders() {
     use c6_sim::action_space::ActionFamily;
 
     let (r, mut g) = fixture_at_speed(GameSpeed::Epic);
     g.turn = 1;
     let sender = PlayerId(0);
     let receiver = PlayerId(1);
-    g.players.get_mut(sender).unwrap().gold = 4_500;
+    g.players.get_mut(sender).unwrap().gold = 3_000;
     let initial_receiver_gold = g.players.get(receiver).unwrap().gold;
     let proposal = |gold_per_turn| Command::Propose {
         target: receiver,
@@ -1980,7 +1998,7 @@ fn epic_deal_round_trips_and_expires_after_the_first_tax() {
     assert_eq!(sim.game.systems.diplomacy.offers[0].expires, 11);
     round_trip(&mut sim);
     advance_diplomacy(&mut sim, 4);
-    assert_eq!(sim.game.players.get(sender).unwrap().gold, 4_500);
+    assert_eq!(sim.game.players.get(sender).unwrap().gold, 3_000);
     act(
         &sim.rules,
         &mut sim.game,
@@ -2002,8 +2020,25 @@ fn epic_deal_round_trips_and_expires_after_the_first_tax() {
             .iter()
             .all(|treaty| treaty.until == 49)
     );
+    let observed = d::observe_with_rules(&sim.rules, &sim.game, sender);
+    assert_eq!(observed.gold_installments[&0].until(), 34);
+    assert!(observed.gold_installments[&0].registered);
+    assert!(
+        d::observe_with_rules(&sim.rules, &sim.game, PlayerId(2))
+            .gold_installments
+            .is_empty()
+    );
+    let mut invalid = sim.game.clone();
+    invalid
+        .systems
+        .diplomacy
+        .gold_installments
+        .get_mut(&0)
+        .unwrap()
+        .enacted -= 1;
+    assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
 
-    while sim.game.turn < 48 {
+    while sim.game.turn < 33 {
         super::owner_activation::next_activation(&mut sim, sender);
     }
     assert_eq!(sim.game.players.get(sender).unwrap().gold, 100);
@@ -2011,19 +2046,32 @@ fn epic_deal_round_trips_and_expires_after_the_first_tax() {
     round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, sender);
     assert_eq!(sim.game.players.get(sender).unwrap().gold, 0);
-    assert!(!d::has_open_borders(
-        &sim.rules, &sim.game, sender, receiver
-    ));
+    assert!(d::has_open_borders(&sim.rules, &sim.game, sender, receiver));
+    assert!(!sim.game.systems.diplomacy.gold_installments[&0].registered);
+    round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, sender);
     assert_eq!(
         sim.game.players.get(receiver).unwrap().gold,
-        initial_receiver_gold + 4_500
+        initial_receiver_gold + 3_000
     );
+    while sim.game.turn < 49 {
+        super::owner_activation::next_activation(&mut sim, sender);
+    }
+    assert!(!d::has_open_borders(
+        &sim.rules, &sim.game, sender, receiver
+    ));
+    assert!(sim.game.systems.diplomacy.gold_installments.is_empty());
 }
 
 #[test]
-fn unrelated_player_can_expire_gold_before_the_participants_tax() {
-    let (rules, mut game) = fixture();
+fn unrelated_player_expires_due_gold_only_in_wholly_expired_deals() {
+    for open_borders in [false, true] {
+        check_unrelated_player_expiration(open_borders);
+    }
+}
+
+fn check_unrelated_player_expiration(open_borders: bool) {
+    let (rules, mut game) = fixture_at_speed(GameSpeed::Epic);
     game.turn = 1;
     let first = PlayerId(0);
     let payer = PlayerId(1);
@@ -2036,10 +2084,11 @@ fn unrelated_player_can_expire_gold_before_the_participants_tax() {
             target: recipient,
             give: Terms {
                 gold_per_turn: 100,
+                open_borders,
                 ..Terms::default()
             },
             receive: Terms::default(),
-            duration: 10,
+            duration: 45,
         },
     );
     act(
@@ -2052,15 +2101,33 @@ fn unrelated_player_can_expire_gold_before_the_participants_tax() {
         },
     );
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    while sim.game.turn < 11 {
+    while sim.game.turn < 31 {
         super::owner_activation::next_activation(&mut sim, first);
     }
-    assert!(sim.game.systems.diplomacy.treaties.is_empty());
-    assert_eq!(sim.game.players.get(payer).unwrap().gold, 99_000);
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 101_000);
+    assert_eq!(
+        sim.game.systems.diplomacy.treaties.is_empty(),
+        !open_borders
+    );
+    assert_eq!(
+        sim.game
+            .systems
+            .diplomacy
+            .gold_installments
+            .contains_key(&0),
+        open_borders
+    );
+    assert_eq!(sim.game.players.get(payer).unwrap().gold, 97_000);
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 103_000);
+    round_trip(&mut sim);
     super::owner_activation::next_activation(&mut sim, first);
-    assert_eq!(sim.game.players.get(payer).unwrap().gold, 99_000);
-    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 101_000);
+    assert_eq!(
+        sim.game.players.get(payer).unwrap().gold,
+        if open_borders { 96_900 } else { 97_000 }
+    );
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 103_000);
+    if open_borders {
+        assert!(!sim.game.systems.diplomacy.gold_installments[&0].registered);
+    }
 }
 
 #[test]

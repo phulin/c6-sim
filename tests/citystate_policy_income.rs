@@ -722,9 +722,9 @@ fn installment_budget_matches_checked_offers_and_rechecks_income_on_consent() {
     let mut without = fork(&s);
     select(&mut without, &[]);
     assert_eq!(budget(&s) - budget(&without), 500);
-    // Immediate Gold and the delegation use all reserves. Only one outgoing
-    // installment and ten incoming ones fall inside the proposed duration.
-    let limit = budget(&s) as i32 + 70;
+    // Immediate Gold and the delegation use all reserves. The new term spans
+    // one existing outgoing installment and thirty incoming ones.
+    let limit = budget(&s) as i32 + 90;
     let basket = |gold_per_turn| Terms {
         gold: 500,
         gold_per_turn,
