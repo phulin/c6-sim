@@ -159,6 +159,9 @@ fn scored_tiers_use_installed_trait_and_score_rewards_after_sampling() {
         c6_sim::systems::on_player_turn(&rules, &mut game, actor);
         assert_eq!(peace_score(&game, actor.0), 0);
     }
+    c::on_round(&rules, &mut game);
+    assert_eq!(peace_score(&game, 0), 0);
+    assert_eq!(peace_score(&game, 1), 0);
     game.turn += 1;
     c::on_round(&rules, &mut game);
     assert_eq!(peace_score(&game, 0), 200_000);

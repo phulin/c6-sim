@@ -453,8 +453,27 @@ fn nobel_peace_scores_net_sampled_balance_with_a_round_lag_and_respects_the_dead
         let scores = &s.game.systems.congress.scored[0].scores;
         [scores[&OWNER], scores[&PARTNER]]
     };
-    congress::add_favor(&mut sim.game, OWNER, 30);
-    congress::add_favor(&mut sim.game, OWNER, -20);
+    sim.game.systems.congress.session = Some(congress::Session {
+        opened: round,
+        participants: vec![OWNER],
+        agenda: vec![congress::Agenda {
+            resolution: Resolution::MercenaryCompanies,
+            ballots: Default::default(),
+        }],
+    });
+    congress::add_favor(&mut sim.game, OWNER, 40);
+    sim.execute(
+        OWNER,
+        Command::System(c6_sim::systems::SystemCommand::Congress(
+            congress::Command::Vote {
+                agenda: 0,
+                side: Side::A,
+                target: Target::Currency("gold".into()),
+                votes: 3,
+            },
+        )),
+    )
+    .unwrap();
     congress::add_favor(&mut sim.game, RIVAL, 90);
     assert_eq!(scores(&sim), [0, 0]);
     next_activation(&mut sim, OWNER);
