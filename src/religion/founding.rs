@@ -1,0 +1,221 @@
+use super::*;
+use crate::{engine::GameEvent, environment::HistoricMoment};
+
+pub(crate) struct PantheonPlan {
+    actor: PlayerId,
+    belief: String,
+    cost: i32,
+    reward: Option<PantheonReward>,
+}
+
+struct PantheonReward {
+    kind: &'static str,
+    city: CityId,
+    plot: PlotId,
+}
+
+impl PantheonPlan {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        belief: &str,
+    ) -> Result<Self, String> {
+        let player = living_major(game, actor)?;
+        let reward_kind = match belief {
+            "religious_settlements" => Some("settler"),
+            "fertility_rites" => Some("builder"),
+            _ => None,
+        };
+        let reward = if let Some(kind) = reward_kind {
+            let city = player.capital.ok_or("pantheon reward requires a capital")?;
+            let plot = crate::query::deployment_plot(rules, game, city, kind)
+                .ok_or("no legal capital deployment for pantheon reward")?;
+            Some(PantheonReward { kind, city, plot })
+        } else {
+            None
+        };
+        let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
+        if player.pantheon.is_some()
+            || player.faith < cost
+            || !available(rules, game, belief, Category::Pantheon)
+        {
+            return Err(format!(
+                "pantheon requires {} Faith and an unclaimed supported pantheon",
+                cost / 100
+            ));
+        }
+        Ok(Self {
+            actor,
+            belief: belief.into(),
+            cost,
+            reward,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            belief,
+            cost,
+            reward,
+        } = self;
+        if let Some(PantheonReward { kind, city, plot }) = reward {
+            crate::engine::create_unit_in_city(rules, game, actor, kind, plot, city);
+        }
+        let player = game.players.get_mut(actor).unwrap();
+        player.faith -= cost;
+        player.pantheon = Some(belief);
+        crate::engine::emit_game_event(game, GameEvent::PantheonFounded { actor });
+        crate::environment::historic_moment(game, actor, HistoricMoment::PantheonFounded);
+        vec!["religion command completed".into()]
+    }
+}
+
+struct FoundingSelection<'a> {
+    prophet: UnitId,
+    prophet_plot: PlotId,
+    city: CityId,
+    name: &'a str,
+    beliefs: [&'a str; 3],
+}
+
+fn assess_founding<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    command: &'a Command,
+) -> Result<FoundingSelection<'a>, String> {
+    let Command::Found {
+        prophet,
+        city,
+        name,
+        additional_belief,
+        follower,
+    } = command
+    else {
+        unreachable!("religion founding requires its founding command");
+    };
+    let player = living_major(game, actor)?;
+    let prophet_plot = unit(game, actor, *prophet, Some("great_prophet"))?.plot;
+    let city_state = game
+        .cities
+        .get(*city)
+        .filter(|city| city.owner == actor)
+        .ok_or("owned city required")?;
+    let on_site = wonder_founding_site(rules, game, *city, prophet_plot)
+        || city_state.districts.iter().any(|id| {
+            game.districts.get(*id).is_some_and(|district| {
+                district_is(rules, &district.kind, "holy_site")
+                    && crate::production::district_operational(district)
+                    && district.plot == prophet_plot
+            })
+        });
+    let requirements = "founding requires prophet at Holy Site, pantheon, religion slot, follower and an additional unclaimed founder/worship/enhancer belief";
+    let pantheon = player.pantheon.as_deref().ok_or(requirements)?;
+    if !crate::civilization::complete::can_found_religion(rules, game, actor)
+        || player.religion.is_some()
+        || !on_site
+        || game.world.religions.len() >= religion_limit(game)
+        || name.trim().is_empty()
+        || name.len() > 80
+        || game.world.religions.iter().any(|(_, r)| r.name == *name)
+        || definition(additional_belief).is_none_or(|b| {
+            !matches!(
+                b.category,
+                Category::Founder | Category::Worship | Category::Enhancer
+            ) || !available(rules, game, additional_belief, b.category)
+        })
+        || !available(rules, game, follower, Category::Follower)
+    {
+        return Err(requirements.into());
+    }
+    Ok(FoundingSelection {
+        prophet: *prophet,
+        prophet_plot,
+        city: *city,
+        name,
+        beliefs: [pantheon, additional_belief, follower],
+    })
+}
+
+pub(super) fn validate_founding(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    command: &Command,
+) -> Result<(), String> {
+    assess_founding(rules, game, actor, command).map(|_| ())
+}
+
+pub(crate) struct FoundReligionPlan {
+    actor: PlayerId,
+    prophet: UnitId,
+    prophet_plot: PlotId,
+    city: CityId,
+    name: String,
+    beliefs: BTreeSet<String>,
+    conversions: Vec<CityId>,
+}
+
+impl FoundReligionPlan {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        command: &Command,
+    ) -> Result<Self, String> {
+        let selection = assess_founding(rules, game, actor, command)?;
+        let conversions = game
+            .cities
+            .iter()
+            .filter(|(id, city)| {
+                city.owner == actor && (*id == selection.city || holy_site(rules, game, *id))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        Ok(Self {
+            actor,
+            prophet: selection.prophet,
+            prophet_plot: selection.prophet_plot,
+            city: selection.city,
+            name: selection.name.into(),
+            beliefs: selection.beliefs.into_iter().map(str::to_owned).collect(),
+            conversions,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            prophet,
+            prophet_plot,
+            city,
+            name,
+            beliefs,
+            conversions,
+        } = self;
+        let religion = game.world.religions.insert(Religion {
+            founder: actor,
+            name,
+            beliefs,
+            holy_city: Some(city),
+        });
+        game.players.get_mut(actor).unwrap().religion = Some(religion);
+        for city in conversions {
+            force_majority(game, city, religion);
+        }
+        remove_unit(rules, game, prophet);
+        crate::culture::on_person_expenditure(rules, game, actor, prophet_plot);
+        crate::engine::emit_game_event(
+            game,
+            GameEvent::ReligionFounded {
+                actor,
+                religion,
+                city,
+            },
+        );
+        crate::environment::historic_moment(game, actor, HistoricMoment::ReligionFounded);
+        vec!["religion command completed".into()]
+    }
+}

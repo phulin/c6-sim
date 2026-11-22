@@ -119,8 +119,13 @@ fn pantheon_deployment_is_checked_before_the_scaled_debit() {
     player.faith = 3_701;
     let city = player.capital.unwrap();
     let center = sim.game.cities.get(city).unwrap().plot;
-    let center_terrain = sim.game.board.get(center).unwrap().terrain;
-    for plot in std::iter::once(center).chain(sim.game.board.neighbors(center)) {
+    let neighbors = sim.game.board.neighbors(center);
+    let deployment = neighbors
+        .iter()
+        .copied()
+        .find(|&plot| !sim.game.units.iter().any(|(_, unit)| unit.plot == plot))
+        .unwrap();
+    for plot in std::iter::once(center).chain(neighbors) {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
     }
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -141,7 +146,7 @@ fn pantheon_deployment_is_checked_before_the_scaled_debit() {
     );
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
-    sim.game.board.get_mut(center).unwrap().terrain = center_terrain;
+    sim.game.board.get_mut(deployment).unwrap().terrain = Terrain::Grassland;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     assert!(
         sim.decision_frame()
@@ -153,5 +158,8 @@ fn pantheon_deployment_is_checked_before_the_scaled_debit() {
     sim.execute(actor, command).unwrap();
     assert_eq!(sim.game.players.get(actor).unwrap().faith, 1);
     assert_eq!(sim.game.units.len(), units_before + 1);
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.owner == actor && unit.kind == "settler" && unit.plot == deployment
+    }));
     assert_eq!(religion::border_growth_percent(&sim.game, actor), 15);
 }

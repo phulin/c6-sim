@@ -1,6 +1,7 @@
 //! Religion founding, beliefs, and conversion. See `docs/culture.md#religion`.
 mod beliefs;
 mod effects;
+mod founding;
 mod promotions;
 mod purchase;
 mod view;
@@ -10,6 +11,7 @@ use beliefs::definition;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub(crate) use beliefs::{housing_sources, represented_religions};
 pub use effects::*;
+pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
 pub(crate) use promotions::{CondemnPlan, prepare_condemn};
 pub use promotions::{apostle_promotions, promotion_choices};
 use purchase::PurchaseKind;
@@ -488,7 +490,14 @@ pub fn validate(
     {
         return prepare_condemn(rules, game, actor, military, religious).map(|_| ());
     }
-    let p = living_major(game, actor)?;
+    match cmd {
+        Command::SelectPantheon { belief } => {
+            return PantheonPlan::prepare(rules, game, actor, belief).map(|_| ());
+        }
+        Command::Found { .. } => return founding::validate_founding(rules, game, actor, cmd),
+        _ => {}
+    }
+    living_major(game, actor)?;
     match cmd {
         Command::Promote { apostle, promotion } => {
             promotions::validate_promotion(game, actor, *apostle, promotion)?
@@ -497,69 +506,8 @@ pub fn validate(
             promotions::validate_conversion(rules, game, actor, *apostle)?
         }
         Command::Condemn { .. } => unreachable!("condemnation has a prepared action"),
-        Command::SelectPantheon { belief } => {
-            if matches!(belief.as_str(), "religious_settlements" | "fertility_rites") {
-                let kind = if belief == "religious_settlements" {
-                    "settler"
-                } else {
-                    "builder"
-                };
-                let city = p.capital.ok_or("pantheon reward requires a capital")?;
-                if crate::query::deployment_plot(rules, game, city, kind).is_none() {
-                    return Err("no legal capital deployment for pantheon reward".into());
-                }
-            }
-            let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
-            if p.pantheon.is_some()
-                || p.faith < cost
-                || !available(rules, game, belief, Category::Pantheon)
-            {
-                return Err(format!(
-                    "pantheon requires {} Faith and an unclaimed supported pantheon",
-                    cost / 100
-                ));
-            }
-        }
-        Command::Found {
-            prophet,
-            city,
-            name,
-            additional_belief,
-            follower,
-        } => {
-            let u = unit(game, actor, *prophet, Some("great_prophet"))?;
-            let c = game
-                .cities
-                .get(*city)
-                .filter(|c| c.owner == actor)
-                .ok_or("owned city required")?;
-            let on_site = wonder_founding_site(rules, game, *city, u.plot)
-                || c.districts.iter().any(|id| {
-                    game.districts.get(*id).is_some_and(|d| {
-                        district_is(rules, &d.kind, "holy_site")
-                            && crate::production::district_operational(d)
-                            && d.plot == u.plot
-                    })
-                });
-            let cap = religion_limit(game);
-            if !crate::civilization::complete::can_found_religion(rules, game, actor)
-                || p.pantheon.is_none()
-                || p.religion.is_some()
-                || !on_site
-                || game.world.religions.len() >= cap
-                || name.trim().is_empty()
-                || name.len() > 80
-                || game.world.religions.iter().any(|(_, r)| r.name == *name)
-                || definition(additional_belief).is_none_or(|b| {
-                    !matches!(
-                        b.category,
-                        Category::Founder | Category::Worship | Category::Enhancer
-                    ) || !available(rules, game, additional_belief, b.category)
-                })
-                || !available(rules, game, follower, Category::Follower)
-            {
-                return Err("founding requires prophet at Holy Site, pantheon, religion slot, follower and an additional unclaimed founder/worship/enhancer belief".into());
-            }
+        Command::SelectPantheon { .. } | Command::Found { .. } => {
+            unreachable!("founding has its own admission checks")
         }
         Command::Evangelize { apostle, belief } => {
             let u = unit(game, actor, *apostle, Some("apostle"))?;
@@ -1066,6 +1014,21 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![format!("rejected religion command: {error}")],
         };
     }
+    match &cmd {
+        Command::SelectPantheon { belief } => {
+            return match PantheonPlan::prepare(rules, game, actor, belief) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![format!("rejected religion command: {error}")],
+            };
+        }
+        Command::Found { .. } => {
+            return match FoundReligionPlan::prepare(rules, game, actor, &cmd) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![format!("rejected religion command: {error}")],
+            };
+        }
+        _ => {}
+    }
     if let Err(error) = validate(rules, game, actor, &cmd) {
         return vec![format!("rejected religion command: {error}")];
     }
@@ -1077,73 +1040,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             promotions::convert_barbarians(rules, game, actor, apostle)
         }
         Command::Condemn { .. } => unreachable!("condemnation has a prepared action"),
-        Command::SelectPantheon { belief } => {
-            let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
-            if matches!(belief.as_str(), "religious_settlements" | "fertility_rites") {
-                let kind = if belief == "religious_settlements" {
-                    "settler"
-                } else {
-                    "builder"
-                };
-                let city = game.players.get(actor).unwrap().capital.unwrap();
-                let plot = crate::query::deployment_plot(rules, game, city, kind).unwrap();
-                crate::engine::create_unit_in_city(rules, game, actor, kind, plot, city);
-            }
-            let p = game.players.get_mut(actor).unwrap();
-            p.faith -= cost;
-            p.pantheon = Some(belief);
-            crate::engine::emit_game_event(
-                game,
-                crate::engine::GameEvent::PantheonFounded { actor },
-            );
-            crate::environment::historic_moment(
-                game,
-                actor,
-                crate::environment::HistoricMoment::PantheonFounded,
-            );
-        }
-        Command::Found {
-            prophet,
-            city,
-            name,
-            additional_belief,
-            follower,
-        } => {
-            let pantheon = game.players.get(actor).unwrap().pantheon.clone().unwrap();
-            let id = game.world.religions.insert(Religion {
-                founder: actor,
-                name,
-                beliefs: [pantheon, additional_belief, follower].into(),
-                holy_city: Some(city),
-            });
-            game.players.get_mut(actor).unwrap().religion = Some(id);
-            let cities: Vec<_> = game
-                .cities
-                .iter()
-                .filter(|(cid, c)| {
-                    c.owner == actor && (*cid == city || holy_site(rules, game, *cid))
-                })
-                .map(|(id, _)| id)
-                .collect();
-            for cid in cities {
-                force_majority(game, cid, id);
-            }
-            let plot = game.units.get(prophet).unwrap().plot;
-            remove_unit(rules, game, prophet);
-            crate::culture::on_person_expenditure(rules, game, actor, plot);
-            crate::engine::emit_game_event(
-                game,
-                crate::engine::GameEvent::ReligionFounded {
-                    actor,
-                    religion: id,
-                    city,
-                },
-            );
-            crate::environment::historic_moment(
-                game,
-                actor,
-                crate::environment::HistoricMoment::ReligionFounded,
-            );
+        Command::SelectPantheon { .. } | Command::Found { .. } => {
+            unreachable!("founding has a prepared action")
         }
         Command::Evangelize { apostle, belief } => {
             let id = game.units.get(apostle).unwrap().religion.unwrap();

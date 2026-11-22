@@ -88,6 +88,8 @@ pub(super) enum PreparedAction<'r, C> {
         attempt: MovementAttempt,
         plan: crate::tactics::ParadropPlan,
     },
+    SelectPantheon(religion::PantheonPlan),
+    FoundReligion(religion::FoundReligionPlan),
     ReligiousPurchase(crate::religion::PurchasePlan),
     ReligiousSpread(religion::SpreadPlan),
     GuruHeal(religion::HealPlan),
@@ -700,6 +702,16 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             require(p.alive, "player eliminated")?;
             return rock_bands::prepare(rules, game, actor, cmd).map(PreparedAction::RockBand);
         }
+        Command::System(SystemCommand::Religion(religion::Command::SelectPantheon { belief })) => {
+            require(p.alive, "player eliminated")?;
+            return religion::PantheonPlan::prepare(rules, game, actor, belief)
+                .map(PreparedAction::SelectPantheon);
+        }
+        Command::System(SystemCommand::Religion(cmd @ religion::Command::Found { .. })) => {
+            require(p.alive, "player eliminated")?;
+            return religion::FoundReligionPlan::prepare(rules, game, actor, cmd)
+                .map(PreparedAction::FoundReligion);
+        }
         Command::System(crate::systems::SystemCommand::Religion(
             crate::religion::Command::Purchase { city, kind },
         )) => {
@@ -982,6 +994,8 @@ pub(super) fn apply(
             events.extend(crate::tactics::apply_paradrop(rules, game, plan));
             movement = Some(attempt);
         }
+        PreparedAction::SelectPantheon(plan) => events.extend(plan.apply(rules, game)),
+        PreparedAction::FoundReligion(plan) => events.extend(plan.apply(rules, game)),
         PreparedAction::ReligiousPurchase(plan) => {
             events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
         }

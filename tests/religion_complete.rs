@@ -1127,6 +1127,101 @@ fn observed_founding_exposes_full_additional_categories_and_name_constraints() {
 }
 
 #[test]
+fn founding_converts_selected_cities_in_order_and_expends_the_prophet() {
+    use c6_sim::{
+        Command as EngineCommand, Simulator,
+        engine::GameEvent,
+        systems::{self, SystemCommand},
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, operating_site, foreign_site) = fixture();
+    let actor = PlayerId(0);
+    let holy_city = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: PlotId(12),
+        population: 4,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().cities.push(holy_city);
+    let prophet_plot = PlotId(14);
+    game.world.wonders.insert("stonehenge".into(), holy_city);
+    game.board.get_mut(prophet_plot).unwrap().wonder = Some("stonehenge".into());
+    let prophet = add_unit(&mut game, actor, prophet_plot, "great_prophet", None, 0);
+    game.players.get_mut(actor).unwrap().pantheon = Some("god_of_the_sea".into());
+
+    let command = SystemCommand::Religion(Command::Found {
+        prophet,
+        city: holy_city,
+        name: "Chosen Faith".into(),
+        additional_belief: "mosque".into(),
+        follower: "choral_music".into(),
+    });
+    let mut standalone = game.clone();
+    assert!(systems::validate(&rules, &standalone, actor, &command).is_ok());
+    assert_eq!(
+        systems::apply(&rules, &mut standalone, actor, command.clone()),
+        ["religion command completed"]
+    );
+    let faith = standalone.players.get(actor).unwrap().religion.unwrap();
+    let mut events = standalone.flow.pending_events.iter();
+    for city in [operating_site, holy_city] {
+        assert!(matches!(events.next(), Some(GameEvent::ReligionConverted {
+            actor: None, source: religion::ConversionSource::Passive, city: actual_city,
+            city_owner, religion: actual_faith,
+        }) if *actual_city == city && *city_owner == actor && *actual_faith == faith));
+    }
+    assert!(matches!(events.next(), Some(GameEvent::ReligionFounded {
+        actor: owner, religion, city,
+    }) if *owner == actor && *religion == faith && *city == holy_city));
+    assert!(events.next().is_none());
+
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let command = EngineCommand::System(command);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    let report = sim.execute(actor, command).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "religion command completed")
+    );
+    for (city, expected) in [
+        (operating_site, Some(faith)),
+        (holy_city, Some(faith)),
+        (foreign_site, None),
+    ] {
+        assert_eq!(
+            religion::majority(sim.game.cities.get(city).unwrap()),
+            expected
+        );
+    }
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.religion, Some(faith));
+    assert!(!player.units.contains(&prophet));
+    assert!(!sim.game.units.contains(prophet));
+    let founded = sim.game.world.religions.get(faith).unwrap();
+    assert_eq!(founded.holy_city, Some(holy_city));
+    assert_eq!(founded.name, "Chosen Faith");
+    assert_eq!(
+        founded.beliefs,
+        ["god_of_the_sea", "mosque", "choral_music"]
+            .map(str::to_owned)
+            .into()
+    );
+    assert!(sim.game.systems.environment.historic_moments[&actor].contains("religion-founded"));
+}
+
+#[test]
 fn unseen_remembered_deployment_owner_is_conditional() {
     use c6_sim::action_space::{ActionFamily, Availability};
     let (r, mut g, a, _) = fixture();
