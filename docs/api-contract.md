@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 43, matching installed definitions
-and mechanics revision 174. Older contracts reject explicitly. These JSON
+and mechanics revision 175. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -459,6 +459,10 @@ naval connections and coastal approaches.
 Revision 174 applies [unit modifiers to theological combat](query-model.md)
 from current city ownership, operating buildings, completed wonders, and
 the owner's founded religion through the shared unit modifier query.
+
+Revision 175 applies [Level 3 Cultural Alliance sharing](diplomacy-treaties.md)
+to recurring Civic income and Tourism pressure from the ally's current city
+output. Both shares use the current alliance and city owners.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
