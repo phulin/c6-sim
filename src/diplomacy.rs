@@ -453,6 +453,15 @@ pub fn validate(
     if let Command::RespondDefection { city, accept } = cmd {
         return prepare_defection_response(rules, game, actor, *city, *accept).map(|_| ());
     }
+    match cmd {
+        Command::RequestPromise { target, kind } => {
+            return PromiseRequest::prepare(game, actor, *target, *kind).map(|_| ());
+        }
+        Command::RespondPromise { promise, accept } => {
+            return PromiseResponse::prepare(game, actor, *promise, *accept).map(|_| ());
+        }
+        _ => {}
+    }
     let p = diplomatic_actor(game, actor)?;
     if let Command::IssueQuest { target, quest } = cmd {
         return validate_quest_offer(rules, game, actor, target, quest);
@@ -479,12 +488,6 @@ pub fn validate(
                 return Err("an offer is already pending for this pair".into());
             }
             validate_mission(game, actor, *target, *embassy)
-        }
-        Command::RequestPromise { target, kind } => {
-            validate_promise_request(game, actor, *target, *kind)
-        }
-        Command::RespondPromise { promise, accept } => {
-            validate_promise_response(game, actor, *promise, *accept)
         }
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
         Command::Propose {
@@ -541,9 +544,11 @@ pub fn validate(
                 Ok(())
             }
         }
-        Command::IssueQuest { .. } | Command::Respond { .. } | Command::RespondDefection { .. } => {
-            unreachable!()
-        }
+        Command::IssueQuest { .. }
+        | Command::Respond { .. }
+        | Command::RespondDefection { .. }
+        | Command::RequestPromise { .. }
+        | Command::RespondPromise { .. } => unreachable!(),
     }
 }
 
@@ -771,8 +776,18 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             game.systems.diplomacy.offers[offer as usize].outcome = Some(OfferOutcome::Withdrawn);
         }
         Command::SendMission { target, embassy } => send_mission(game, actor, target, embassy),
-        Command::RequestPromise { target, kind } => request_promise(game, actor, target, kind),
-        Command::RespondPromise { promise, accept } => respond_promise(game, promise, accept),
+        Command::RequestPromise { target, kind } => {
+            return match PromiseRequest::prepare(game, actor, target, kind) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("promise request rejected: {e}")],
+            };
+        }
+        Command::RespondPromise { promise, accept } => {
+            return match PromiseResponse::prepare(game, actor, promise, accept) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("promise response rejected: {e}")],
+            };
+        }
         Command::LevyArmy { city_state } => {
             return match prepare_levy(_rules, game, actor, city_state) {
                 Ok(plan) => plan.apply(_rules, game),
@@ -1622,6 +1637,12 @@ pub fn apply_checked(
         }
         Command::RespondDefection { city, accept } => {
             prepare_defection_response(rules, game, actor, city, accept)?.apply(rules, game)
+        }
+        Command::RequestPromise { target, kind } => {
+            PromiseRequest::prepare(game, actor, target, kind)?.apply(rules, game)
+        }
+        Command::RespondPromise { promise, accept } => {
+            PromiseResponse::prepare(game, actor, promise, accept)?.apply(rules, game)
         }
         Command::LevyArmy { city_state } => {
             prepare_levy_command(rules, game, actor, city_state)?.apply(rules, game)

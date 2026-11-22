@@ -487,6 +487,146 @@ fn promises_refund_refusal_and_track_breaches() {
     assert_eq!(g.players.get(PlayerId(0)).unwrap().diplomatic_favor, 100);
     assert_eq!(d::grievances(&g, PlayerId(0), PlayerId(1)), 25);
 }
+
+fn promise_engine_fixture() -> (Ruleset, Game) {
+    let (r, mut g) = fixture();
+    g.turn = 1;
+    for actor in [PlayerId(0), PlayerId(1)] {
+        let player = g.players.get_mut(actor).unwrap();
+        player.civics.insert("code_of_laws".into());
+        player
+            .policies
+            .extend(["discipline", "urban_planning"].map(String::from));
+    }
+    (r, g)
+}
+
+#[test]
+fn promise_request_checks_expiry_before_spending_favor() {
+    use c6_sim::{
+        action_space::ActionFamily,
+        engine::{Command as EngineCommand, Error},
+        systems::SystemCommand,
+    };
+
+    let (r, mut g) = promise_engine_fixture();
+    g.turn = u32::MAX - 29;
+    g.world.turn_limit = u32::MAX;
+    let requester = PlayerId(0);
+    let responder = PlayerId(1);
+    let kind = PromiseKind::StopSettling;
+    d::record_diplomatic_incident(&mut g, responder, requester, kind);
+    let request = Command::RequestPromise {
+        target: responder,
+        kind,
+    };
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let reason = "promise expiry exceeds the supported turn range";
+    assert_eq!(
+        d::apply_checked(&sim.rules, &mut sim.game, requester, request.clone()).unwrap_err(),
+        reason
+    );
+    assert_eq!(
+        d::apply(&sim.rules, &mut sim.game, requester, request.clone()),
+        [format!("promise request rejected: {reason}")]
+    );
+    let families = d::action_options(
+        &sim.rules,
+        &diplomatic_view(&sim.rules, &sim.game, requester),
+    );
+    assert!(!families.into_iter().any(|family| {
+        matches!(family.choices, ActionFamily::Diplomacy(commands) if commands.contains(&request))
+    }));
+    let engine_request = EngineCommand::System(SystemCommand::Diplomacy(request));
+    assert_eq!(
+        sim.execute(requester, engine_request).unwrap_err(),
+        Error::Invalid(reason.into())
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+}
+
+#[test]
+fn promise_responses_check_actor_and_refunds_saturate() {
+    use c6_sim::{engine::Command as EngineCommand, systems::SystemCommand};
+
+    let (r, mut g) = promise_engine_fixture();
+    let requester = PlayerId(0);
+    let responder = PlayerId(1);
+    let kind = PromiseKind::StopSettling;
+    d::record_diplomatic_incident(&mut g, responder, requester, kind);
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    let report = sim
+        .execute(
+            requester,
+            EngineCommand::System(SystemCommand::Diplomacy(Command::RequestPromise {
+                target: responder,
+                kind,
+            })),
+        )
+        .unwrap();
+    assert_eq!(report.events[0], "Diplomatic action completed");
+    let pending = &sim.game.systems.diplomacy.promises[0];
+    assert_eq!(
+        (pending.by, pending.to, pending.source_occurrence),
+        (responder, requester, 1)
+    );
+    assert_eq!(pending.expires, 31);
+    let refusal = Command::RespondPromise {
+        promise: 0,
+        accept: false,
+    };
+    let snapshot = sim.snapshot_json().unwrap();
+    assert_eq!(
+        d::apply(&sim.rules, &mut sim.game, requester, refusal.clone()),
+        ["promise response rejected: no pending promise request"]
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+
+    sim.game
+        .players
+        .get_mut(requester)
+        .unwrap()
+        .diplomatic_favor = i32::MAX - 1;
+    sim.game.active_player = responder;
+    sim.execute(
+        responder,
+        EngineCommand::System(SystemCommand::Diplomacy(refusal)),
+    )
+    .unwrap();
+    let refused = &sim.game.systems.diplomacy.promises[0];
+    assert_eq!(refused.accepted, Some(false));
+    assert_eq!(refused.expires, 31);
+    assert_eq!(d::grievances(&sim.game, requester, responder), 25);
+    assert_eq!(
+        sim.game.players.get(requester).unwrap().diplomatic_favor,
+        i32::MAX
+    );
+
+    d::record_diplomatic_incident(&mut sim.game, responder, requester, kind);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        requester.0,
+        Command::RequestPromise {
+            target: responder,
+            kind,
+        },
+    );
+    sim.game
+        .players
+        .get_mut(requester)
+        .unwrap()
+        .diplomatic_favor = i32::MAX - 1;
+    sim.game.turn = 31;
+    d::on_round(&sim.rules, &mut sim.game);
+    assert!(sim.game.systems.diplomacy.promises[1].refunded);
+    assert_eq!(
+        sim.game.players.get(requester).unwrap().diplomatic_favor,
+        i32::MAX
+    );
+}
+
 #[test]
 fn military_defense_pact_is_precommitted_treaty_response() {
     let (r, mut g) = fixture();

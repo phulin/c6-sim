@@ -128,6 +128,8 @@ pub(super) enum PreparedAction<'r, C> {
     FormFormation(crate::tactics::FormationPlan),
     Engineer(crate::tactics::EngineerPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
+    PromiseRequest(crate::diplomacy::PromiseRequest),
+    PromiseResponse(crate::diplomacy::PromiseResponse),
     DefectionResponse(crate::diplomacy::DefectionResponse),
     LevyArmy(crate::diplomacy::LevyPlan),
     CongressBallot(crate::congress::BallotPlan),
@@ -689,6 +691,22 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::diplomacy::prepare_offer_response(rules, game, actor, *offer, *accept)
                 .map(PreparedAction::DiplomaticOfferResponse);
         }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::RequestPromise {
+            target,
+            kind,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::PromiseRequest::prepare(game, actor, *target, *kind)
+                .map(PreparedAction::PromiseRequest);
+        }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::RespondPromise {
+            promise,
+            accept,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::PromiseResponse::prepare(game, actor, *promise, *accept)
+                .map(PreparedAction::PromiseResponse);
+        }
         Command::System(SystemCommand::Diplomacy(
             crate::diplomacy::Command::RespondDefection { city, accept },
         )) => {
@@ -1150,6 +1168,12 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::PromiseRequest(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::PromiseResponse(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DefectionResponse(plan) => {

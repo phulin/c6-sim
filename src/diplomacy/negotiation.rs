@@ -261,15 +261,18 @@ pub(super) fn send_mission(game: &mut Game, actor: PlayerId, target: PlayerId, e
         outcome: None,
     });
 }
-/// Borrowed permission kernel: victim-redacted incident lists preserve pair-local ordinals.
+const PROMISE_FAVOR: i32 = 30;
+const PROMISE_TURNS: u32 = 30;
+
+/// Victim-redacted incident lists preserve pair-local ordinals.
 pub(super) fn assess_promise_request<'a>(
     turn: u32,
     actor: PlayerId,
     target: PlayerId,
     kind: PromiseKind,
     incidents: &[DiplomaticIncident],
-    promises: impl Iterator<Item = &'a Promise> + Clone,
-) -> Result<u32, &'static str> {
+    promises: impl Iterator<Item = &'a Promise>,
+) -> Result<(u32, u32), &'static str> {
     let occurrence = incidents
         .iter()
         .filter(|i| i.offender == target && i.victim == actor && i.kind == kind)
@@ -278,113 +281,150 @@ pub(super) fn assess_promise_request<'a>(
     if occurrence == 0 {
         return Err("promise requires an observed prior incident");
     }
-    let matching = promises
-        .clone()
-        .filter(|p| p.by == target && p.to == actor && p.kind == kind);
-    let resolved = matching.clone().filter(|p| p.accepted.is_some()).last();
-    if matching
-        .clone()
-        .any(|p| p.expires > turn && p.accepted.is_none())
-        || resolved.is_some_and(|p| p.expires > turn && p.accepted == Some(true))
-    {
+    let mut latest_resolved = None;
+    let mut already_requested = false;
+    for promise in promises.filter(|p| p.by == target && p.to == actor && p.kind == kind) {
+        if promise.accepted.is_some() {
+            latest_resolved = Some(promise);
+        } else if promise.expires > turn {
+            return Err("promise request already pending or accepted");
+        }
+        already_requested |= promise.source_occurrence >= occurrence;
+    }
+    if latest_resolved.is_some_and(|p| p.expires > turn && p.accepted == Some(true)) {
         return Err("promise request already pending or accepted");
     }
-    if promises.clone().any(|p| {
-        p.by == target && p.to == actor && p.kind == kind && p.source_occurrence >= occurrence
-    }) {
+    if already_requested {
         return Err("this incident already prompted a promise request");
     }
-    Ok(occurrence)
+    let expires = turn
+        .checked_add(PROMISE_TURNS)
+        .ok_or("promise expiry exceeds the supported turn range")?;
+    Ok((occurrence, expires))
 }
-pub(super) fn validate_promise_request(
-    game: &Game,
-    actor: PlayerId,
-    target: PlayerId,
-    kind: PromiseKind,
-) -> Result<(), String> {
-    if !contact(game, actor, target)
-        || crate::systems::is_at_war(game, actor, target)
-        || game
-            .players
-            .get(actor)
-            .is_none_or(|p| p.diplomatic_favor < 30)
-    {
-        return Err("promise request unavailable (30 favor required)".into());
+
+pub(crate) struct PromiseRequest(Promise);
+
+impl PromiseRequest {
+    pub(crate) fn prepare(
+        game: &Game,
+        actor: PlayerId,
+        target: PlayerId,
+        kind: PromiseKind,
+    ) -> Result<Self, String> {
+        let requester = diplomatic_actor(game, actor)?;
+        require_diplomatic_actor_kind(requester, false)?;
+        if !contact(game, actor, target)
+            || is_at_war(game, actor, target)
+            || requester.diplomatic_favor < PROMISE_FAVOR
+        {
+            return Err("promise request unavailable (30 favor required)".into());
+        }
+        let diplomacy = &game.systems.diplomacy;
+        let (source_occurrence, expires) = assess_promise_request(
+            game.turn,
+            actor,
+            target,
+            kind,
+            &diplomacy.incidents,
+            diplomacy.promises.iter(),
+        )?;
+        Ok(Self(Promise {
+            by: target,
+            to: actor,
+            kind,
+            requested: game.turn,
+            source_occurrence,
+            expires,
+            accepted: None,
+            accepted_turn: None,
+            broken: None,
+            offenses: 0,
+            refunded: false,
+        }))
     }
-    assess_promise_request(
-        game.turn,
-        actor,
-        target,
-        kind,
-        &game.systems.diplomacy.incidents,
-        game.systems.diplomacy.promises.iter(),
-    )
-    .map(|_| ())
-    .map_err(str::to_owned)
-}
-pub(super) fn request_promise(
-    game: &mut Game,
-    actor: PlayerId,
-    target: PlayerId,
-    kind: PromiseKind,
-) {
-    let source_occurrence = assess_promise_request(
-        game.turn,
-        actor,
-        target,
-        kind,
-        &game.systems.diplomacy.incidents,
-        game.systems.diplomacy.promises.iter(),
-    )
-    .unwrap();
-    game.players.get_mut(actor).unwrap().diplomatic_favor -= 30;
-    game.systems.diplomacy.promises.push(Promise {
-        by: target,
-        to: actor,
-        kind,
-        requested: game.turn,
-        source_occurrence,
-        expires: game.turn + 30,
-        accepted: None,
-        accepted_turn: None,
-        broken: None,
-        offenses: 0,
-        refunded: false,
-    });
-}
-pub(super) fn validate_promise_response(
-    game: &Game,
-    actor: PlayerId,
-    index: u32,
-    _accept: bool,
-) -> Result<(), String> {
-    if game
-        .systems
-        .diplomacy
-        .promises
-        .get(index as usize)
-        .is_some_and(|p| p.by == actor && p.accepted.is_none() && p.expires > game.turn)
-    {
-        Ok(())
-    } else {
-        Err("no pending promise request".into())
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        game.players.get_mut(self.0.to).unwrap().diplomatic_favor -= PROMISE_FAVOR;
+        game.systems.diplomacy.promises.push(self.0);
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        events
     }
 }
-pub(super) fn respond_promise(game: &mut Game, index: u32, accept: bool) {
-    let p = &mut game.systems.diplomacy.promises[index as usize];
-    p.accepted = Some(accept);
-    if accept {
-        p.accepted_turn = Some(game.turn);
-        p.expires = game.turn.saturating_add(30);
+
+pub(crate) struct PromiseResponse {
+    index: usize,
+    requester: PlayerId,
+    responder: PlayerId,
+    outcome: PromiseResponseOutcome,
+}
+
+enum PromiseResponseOutcome {
+    Accepted { turn: u32, expires: u32 },
+    Refused,
+}
+
+impl PromiseResponse {
+    pub(crate) fn prepare(
+        game: &Game,
+        actor: PlayerId,
+        index: u32,
+        accept: bool,
+    ) -> Result<Self, String> {
+        require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+        let index = index as usize;
+        let promise = game
+            .systems
+            .diplomacy
+            .promises
+            .get(index)
+            .filter(|p| p.by == actor && p.accepted.is_none() && p.expires > game.turn)
+            .filter(|p| p.to != actor && game.players.get(p.to).is_some())
+            .ok_or("no pending promise request")?;
+        let outcome = if accept {
+            PromiseResponseOutcome::Accepted {
+                turn: game.turn,
+                expires: game.turn.saturating_add(PROMISE_TURNS),
+            }
+        } else {
+            PromiseResponseOutcome::Refused
+        };
+        Ok(Self {
+            index,
+            requester: promise.to,
+            responder: promise.by,
+            outcome,
+        })
     }
-    let (victim, offender) = (p.to, p.by);
-    if accept {
-        crate::congress::add_favor(game, offender, 30);
-    } else {
-        game.players.get_mut(victim).unwrap().diplomatic_favor += 30;
-        add_grievances(game, victim, offender, 25, "promise refused");
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let promise = &mut game.systems.diplomacy.promises[self.index];
+        match self.outcome {
+            PromiseResponseOutcome::Accepted { turn, expires } => {
+                promise.accepted = Some(true);
+                promise.accepted_turn = Some(turn);
+                promise.expires = expires;
+                crate::congress::add_favor(game, self.responder, PROMISE_FAVOR);
+            }
+            PromiseResponseOutcome::Refused => {
+                promise.accepted = Some(false);
+                refund_promise_favor(game, self.requester);
+                add_grievances(game, self.requester, self.responder, 25, "promise refused");
+            }
+        }
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        events
     }
 }
+
+fn refund_promise_favor(game: &mut Game, requester: PlayerId) {
+    if let Some(player) = game.players.get_mut(requester) {
+        player.diplomatic_favor = player.diplomatic_favor.saturating_add(PROMISE_FAVOR);
+    }
+}
+
 /// Gameplay systems call this after an actual transgression, never as a policy choice.
 pub fn record_promise_offense(
     game: &mut Game,
@@ -689,9 +729,7 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
         })
         .collect();
     for player in refunds {
-        if let Some(p) = game.players.get_mut(player) {
-            p.diplomatic_favor += 30;
-        }
+        refund_promise_favor(game, player);
     }
     for offer in &mut game.systems.diplomacy.offers {
         if !offer.resolved && offer.expires <= game.turn {
