@@ -489,7 +489,7 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
     p.research.selected = Some("irrigation".into());
     p.research.investments.insert(
         "irrigation".into(),
-        sim.rules.technologies["irrigation"].cost * 60 / 100,
+        sim.rules.technologies["irrigation"].cost - 1850,
     );
     let report = sim
         .execute(
@@ -505,6 +505,7 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
     assert!(p.boosted_techs.contains("irrigation"));
     assert!(p.technologies.contains("irrigation"));
     assert!(p.research.selected.is_none());
+    assert_eq!(p.research.overflow, 0);
     assert!(
         report
             .events

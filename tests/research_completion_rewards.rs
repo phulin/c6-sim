@@ -103,10 +103,15 @@ fn cultural_income_and_inspiration_award_the_same_completion_rewards_as_direct_g
 
     research::select(&rules, &mut game, ACTOR, kind, "mysticism".into()).unwrap();
     let mysticism_cost = research::full_cost(&rules, &game, kind, "mysticism").unwrap();
-    research::credit_income(&rules, &mut game, ACTOR, kind, mysticism_cost - 1).unwrap();
+    research::credit_income(&rules, &mut game, ACTOR, kind, mysticism_cost - 1850).unwrap();
+    let culture_before_boost = game.systems.culture.lifetime_culture[&ACTOR];
     assert_eq!(game.players.get(ACTOR).unwrap().unassigned_envoys, 0);
     assert!(research::grant_boost(&rules, &mut game, ACTOR, "mysticism", kind).unwrap());
     assert_eq!(game.players.get(ACTOR).unwrap().unassigned_envoys, 1);
+    assert_eq!(
+        game.systems.culture.lifetime_culture[&ACTOR],
+        culture_before_boost + 1850
+    );
 
     assert!(grant_research(&rules, &mut game, ACTOR, "colonialism", true).unwrap());
     assert!(grant_research(&rules, &mut game, ACTOR, "near_future_governance", true).unwrap());

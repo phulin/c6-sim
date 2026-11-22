@@ -294,8 +294,10 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         city,
         name: "Public Rules".into(),
     }));
-    let cost =
-        research::full_cost(&s.rules, &s.game, ResearchKind::Civic, "digital_democracy").unwrap();
+    assert_eq!(
+        research::full_cost(&s.rules, &s.game, ResearchKind::Civic, "digital_democracy"),
+        Some(360_000)
+    );
     let price = rock_bands::purchase_cost(&s.rules, &s.game, A);
     let deployment = c6_sim::query::deployment_plot(&s.rules, &s.game, city, "rock_band").unwrap();
     let mut expected_rng = s.game.rng.clone();
@@ -325,10 +327,7 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         );
         assert_eq!(run.game.rng, expected_rng);
         assert!(p.boosted_civics.contains("digital_democracy"));
-        assert_eq!(
-            p.civic_research.invested("digital_democracy"),
-            cost * 40 / 100
-        );
+        assert_eq!(p.civic_research.invested("digital_democracy"), 143_400);
         assert_ne!(
             p.civic_research.selected.as_deref(),
             Some("digital_democracy")

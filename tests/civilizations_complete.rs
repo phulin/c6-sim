@@ -518,10 +518,7 @@ fn civilization_starting_research_is_available_before_any_city_is_founded() {
     let phoenician = game.players.get(PlayerId(1)).unwrap();
     assert!(phoenician.boosted_techs.contains("writing"));
     assert!(!phoenician.technologies.contains("writing"));
-    assert_eq!(
-        phoenician.research.invested("writing"),
-        rules.technologies["writing"].cost * 40 / 100,
-    );
+    assert_eq!(phoenician.research.invested("writing"), 1900);
     let roman = game.players.get(PlayerId(2)).unwrap();
     assert!(!roman.technologies.contains("sailing"));
     assert!(!roman.boosted_techs.contains("writing"));

@@ -453,7 +453,7 @@ pub(crate) fn share_completion_boost(
 
 #[derive(Clone, Copy)]
 enum BoostSource {
-    Explicit,
+    Explicit(Option<i32>),
     Team(Option<i32>),
 }
 
@@ -468,6 +468,7 @@ pub fn grant_boost(
 ) -> Result<bool, String> {
     let price = full_cost(rules, game, kind, key).ok_or("unknown research")?;
     game.players.get(actor).ok_or("unknown player")?;
+    let row_percent = crate::research_boosts::catalog::stock_boost_percent(kind, key);
     Ok(grant_boost_at_price(
         rules,
         game,
@@ -475,7 +476,7 @@ pub fn grant_boost(
         key,
         kind,
         price,
-        BoostSource::Explicit,
+        BoostSource::Explicit(row_percent),
     ))
 }
 
@@ -490,7 +491,7 @@ fn grant_boost_at_price(
 ) -> bool {
     let player = game.players.get(actor).unwrap();
     let eligible = match source {
-        BoostSource::Explicit => kind.can_receive_boost(player, key),
+        BoostSource::Explicit(_) => kind.can_receive_boost(player, key),
         BoostSource::Team(_) => !kind.completed(player, key) && !kind.boosted(player, key),
     };
     if !eligible {
@@ -514,13 +515,14 @@ fn grant_boost_at_price(
         ResearchKind::Civic => player.boosted_civics.insert(key.into()),
     };
     let credit = match source {
-        BoostSource::Explicit => {
-            let base =
-                crate::research_boosts::catalog::stock_boost_percent(kind, key).unwrap_or(40);
-            let percent = (base + bonus).clamp(0, 100);
+        BoostSource::Explicit(Some(percent)) | BoostSource::Team(Some(percent)) => {
+            stock_boost_credit(price, percent, bonus)
+        }
+        // Explicit scenario and custom grants can target items without a stock row.
+        BoostSource::Explicit(None) => {
+            let percent = (40 + bonus).clamp(0, 100);
             (i64::from(price) * i64::from(percent) / 100) as i32
         }
-        BoostSource::Team(Some(percent)) => team_boost_credit(price, percent, bonus),
         // The trigger is recorded even when the research has no Boost row.
         BoostSource::Team(None) => return true,
     }
@@ -545,7 +547,7 @@ fn grant_boost_at_price(
     true
 }
 
-fn team_boost_credit(price: i32, percent: i32, bonus: i32) -> i32 {
+fn stock_boost_credit(price: i32, percent: i32, bonus: i32) -> i32 {
     let whole_price = i64::from(price / 100);
     if whole_price == 0 {
         return 0;

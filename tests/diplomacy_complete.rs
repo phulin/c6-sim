@@ -369,10 +369,7 @@ fn alliances_gain_levels_keep_experience_and_apply_typed_benefits() {
     d::on_round(&r, &mut g);
     let ally = g.players.get(PlayerId(1)).unwrap();
     assert!(ally.boosted_techs.contains("writing"));
-    assert_eq!(
-        ally.research.invested("writing"),
-        r.technologies["writing"].cost * 40 / 100
-    );
+    assert_eq!(ally.research.invested("writing"), 1900);
 
     let a = g.systems.diplomacy.alliances.get_mut(&key).unwrap();
     a.experience = 24000;

@@ -4,6 +4,7 @@ use c6_sim::{
     Simulator,
     civilization::CivilizationSelection,
     engine::{Command, Error, GameEvent, Obligation, grant_research},
+    environment::{Age, Dedication},
     ids::PlayerId,
     model::Era,
     policy::DecisionFrame,
@@ -162,7 +163,7 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
     assert_eq!(plan.remaining_ordinary_cost, cost - 123);
     assert_eq!(
         plan.steps[3].remaining_cost,
-        sim.rules.technologies["wheel"].cost * 60 / 100
+        sim.rules.technologies["wheel"].cost - 3100
     );
     let choose_destination = destination(Technology, "machinery");
     assert!(frame.action_space().contains(&choose_destination));
@@ -605,7 +606,7 @@ fn unselected_boost_keeps_its_credit_when_the_world_era_changes() {
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(player.research.selected.as_deref(), Some("mining"));
     assert_eq!(player.research.invested("mining"), 0);
-    assert_eq!(player.research.invested("writing"), base * 40 / 100);
+    assert_eq!(player.research.invested("writing"), 1900);
     assert!(player.boosted_techs.contains("writing"));
     assert!(!player.technologies.contains("writing"));
     assert_eq!(
@@ -614,7 +615,7 @@ fn unselected_boost_keeps_its_credit_when_the_world_era_changes() {
     );
     assert_eq!(
         research::remaining_cost(&sim.rules, &sim.game, actor, Technology, "writing"),
-        Some(base * 80 / 100 - base * 40 / 100),
+        Some(base * 80 / 100 - 1900),
     );
     assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
 }
@@ -725,22 +726,62 @@ fn civic_overflow_remains_a_decision_and_counts_only_when_spent() {
 }
 
 #[test]
-fn near_future_governance_uses_ninety_percent_of_the_current_price() {
+fn stock_inspiration_applies_the_dedication_modifier_before_final_rounding() {
     let mut sim = simulator();
     let actor = sim.game.active_player;
-    let key = "near_future_governance";
-    let base = sim.rules.civics[key].cost;
-    sim.game.world.era = Era::Future;
-    let price = base * 80 / 100;
+    let key = "military_tradition";
+    let era = sim.game.systems.environment.eras.entry(actor).or_default();
+    era.age = Age::Golden;
+    era.dedications.insert(Dedication::PenBrushVoice);
 
+    assert_eq!(
+        research::full_cost(&sim.rules, &sim.game, Civic, key),
+        Some(5000)
+    );
     assert!(research::grant_boost(&sim.rules, &mut sim.game, actor, key, Civic).unwrap());
     let player = sim.game.players.get(actor).unwrap();
-    assert!(!player.civics.contains(key));
-    assert_eq!(player.civic_research.invested(key), price * 90 / 100);
-    assert_eq!(
-        research::remaining_cost(&sim.rules, &sim.game, actor, Civic, key),
-        Some(price - price * 90 / 100),
-    );
+    assert_eq!(player.civic_research.invested(key), 2400);
+}
+
+#[test]
+fn late_stock_boosts_use_the_live_price_and_their_stock_rows() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    sim.game.world.era = Era::Future;
+
+    for (kind, key, price, credit) in [
+        (Technology, "offworld_mission", 250_000, 99_600),
+        (Civic, "near_future_governance", 248_000, 222_800),
+    ] {
+        assert_eq!(
+            research::full_cost(&sim.rules, &sim.game, kind, key),
+            Some(price)
+        );
+        assert!(research::grant_boost(&sim.rules, &mut sim.game, actor, key, kind).unwrap());
+        let player = sim.game.players.get(actor).unwrap();
+        assert!(!kind.completed(player, key));
+        assert_eq!(kind.track(player).invested(key), credit);
+        assert_eq!(
+            research::remaining_cost(&sim.rules, &sim.game, actor, kind, key),
+            Some(price - credit),
+        );
+    }
+}
+
+#[test]
+fn explicit_grant_for_custom_item_without_a_row_keeps_fractional_credit() {
+    let mut sim = simulator();
+    let actor = sim.game.active_player;
+    let key = "custom_research";
+    let rules = Arc::make_mut(&mut sim.rules);
+    let mut definition = rules.technologies["pottery"].clone();
+    definition.cost = 5049;
+    rules.technologies.insert(key.into(), definition);
+
+    assert!(research::grant_boost(&sim.rules, &mut sim.game, actor, key, Technology).unwrap());
+    let player = sim.game.players.get(actor).unwrap();
+    assert!(Technology.boosted(player, key));
+    assert_eq!(player.research.invested(key), 2019);
 }
 
 #[test]

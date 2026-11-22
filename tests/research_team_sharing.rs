@@ -102,11 +102,11 @@ fn grant_shares_with_living_teammates_regardless_of_contact_or_prerequisites() {
     assert!(grant_research(&sim.rules, &mut sim.game, ACTOR, key, false).unwrap());
     assert!(!grant_research(&sim.rules, &mut sim.game, ACTOR, key, false).unwrap());
 
-    for (id, credit) in [(teammate, 1900), (boosted, 2000)] {
+    for id in [teammate, boosted] {
         let player = sim.game.players.get(id).unwrap();
         assert!(Technology.boosted(player, key));
         assert!(!Technology.completed(player, key));
-        assert_eq!(player.research.invested(key), credit);
+        assert_eq!(player.research.invested(key), 1900);
         assert_eq!(player.research.selected, None);
     }
     for id in [ACTOR, defeated, known, ally, city_state] {
