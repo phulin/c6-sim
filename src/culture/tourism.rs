@@ -684,18 +684,21 @@ pub(super) fn tourism_pressure(
             }
         }
     }
-    let mut religious_percent = 100;
     if p.religion.is_some() && p.religion != majority_religion(game, target) {
-        religious_percent -= 50;
+        sources.religious /= 2;
     }
-    if q.civics.contains("the_enlightenment")
+    // Custom rulesets may still define the key formerly recognized by Tourism.
+    let has_enlightenment = q.civics.contains("enlightenment")
+        || (q.civics.contains("the_enlightenment")
+            && rules.civics.contains_key("the_enlightenment"));
+    if has_enlightenment
         && !game
             .world
             .wonders
             .get("cristo_redentor")
             .is_some_and(|&c| owned(game, actor, c))
     {
-        religious_percent -= 50;
+        sources.religious /= 2;
     }
     let mut percent = 100 + government_tourism_percent(&p.government, &q.government);
     // Permission is directional: the destination must open its borders to the source.
@@ -704,8 +707,7 @@ pub(super) fn tourism_pressure(
     }
     percent += trade_tourism_percent(rules, game, actor, target);
     let percent = i64::from(percent.max(0));
-    let religious = sources.religious * i64::from(religious_percent.max(0)) / 100;
-    ((sources.secular + religious) * percent / 100).max(0) + adjacency * percent / 100
+    ((sources.secular + sources.religious) * percent / 100).max(0) + adjacency * percent / 100
 }
 pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
     let n = game

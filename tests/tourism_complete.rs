@@ -4,10 +4,12 @@ use c6_sim::{
     city_economy,
     content::stock_ruleset,
     culture::{self, ArtKind, Slot, Work, WorkKind},
+    engine::{grant_research, transfer_city},
     hex::{Board, Hex},
     ids::*,
     model::*,
     query,
+    research::{self, ResearchKind::Civic},
     rock_bands::{self, Command, Promotion},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -313,54 +315,119 @@ fn artifacts_must_fill_museum_and_distinct_origins_theme() {
     assert!(!culture::themed(&g, c, "archaeological_museum"));
 }
 #[test]
-fn relics_storage_reliquaries_and_negative_religious_modifiers() {
+fn researched_enlightenment_halves_religious_tourism_until_cristo_redentor() {
     let (r, mut g, c, foreign) = fixture();
+    let [actor, target, third] = [PlayerId(0), PlayerId(1), PlayerId(2)];
     // Early Empire enforces borders. Keep the destination closed so this test
     // isolates religious penalties without an additional Open Borders modifier.
     g.players
-        .get_mut(PlayerId(1))
+        .get_mut(target)
         .unwrap()
         .civics
         .insert("early_empire".into());
-    assert!(!c6_sim::diplomacy::has_open_borders(
-        &r,
-        &g,
-        PlayerId(1),
-        PlayerId(0)
-    ));
+    assert!(!c6_sim::diplomacy::has_open_borders(&r, &g, target, actor));
     let rel = g.world.religions.insert(Religion {
-        founder: PlayerId(0),
+        founder: actor,
         holy_city: Some(c),
-        name: "Test".into(),
+        name: "Reliquaries".into(),
         beliefs: ["reliquaries".into()].into(),
     });
-    g.players.get_mut(PlayerId(0)).unwrap().religion = Some(rel);
+    let other = g.world.religions.insert(Religion {
+        founder: target,
+        holy_city: Some(foreign),
+        name: "Other".into(),
+        beliefs: Default::default(),
+    });
+    g.players.get_mut(actor).unwrap().religion = Some(rel);
+    g.players.get_mut(target).unwrap().religion = Some(other);
     g.cities
         .get_mut(c)
         .unwrap()
         .religion_followers
         .insert(rel, 5);
-    assert!(culture::create_relic(&mut g, PlayerId(0), Some(c)));
-    assert!(!culture::create_relic(&mut g, PlayerId(0), Some(c)));
+    let set_target_religion = |g: &mut Game, religion| {
+        g.cities.get_mut(foreign).unwrap().religion_followers = [(religion, 5)].into();
+    };
+    set_target_religion(&mut g, other);
+
+    assert!(culture::create_relic(&mut g, actor, Some(c)));
+    assert!(!culture::create_relic(&mut g, actor, Some(c)));
     assert_eq!(culture::city_yields(&r, &g, c).faith, 1200);
-    assert_eq!(
-        culture::tourism_sources(&r, &g, PlayerId(0)).religious,
-        3200
-    );
+    district(&mut g, c, "theater_square", PlotId(102), &["art_museum"]);
+    g.systems.culture.works.push(work(
+        c,
+        "art_museum",
+        0,
+        WorkKind::Art(ArtKind::Religious),
+        "artist",
+        actor,
+    ));
+    let sources = culture::tourism_sources(&r, &g, actor);
+    assert_eq!((sources.secular, sources.religious), (200, 3200));
+    set_target_religion(&mut g, rel);
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 3400);
+    set_target_religion(&mut g, other);
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 1800);
+
+    let enlightenment = "enlightenment";
+    let prerequisites = r.civics[enlightenment].prerequisites.clone();
     g.players
-        .get_mut(PlayerId(1))
+        .get_mut(target)
         .unwrap()
         .civics
-        .insert("the_enlightenment".into());
-    assert_eq!(culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)), 0);
-    g.cities
-        .get_mut(foreign)
+        .extend(prerequisites);
+    let cost = research::full_cost(&r, &g, Civic, enlightenment).unwrap();
+    research::select(&r, &mut g, target, Civic, enlightenment.into()).unwrap();
+    research::credit_income(&r, &mut g, target, Civic, cost).unwrap();
+    assert!(Civic.completed(g.players.get(target).unwrap(), enlightenment));
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 1000);
+
+    set_target_religion(&mut g, rel);
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 1800);
+
+    let plot = PlotId(120);
+    let cristo_city = g.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot,
+        population: 1,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    g.players.get_mut(actor).unwrap().cities.push(cristo_city);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.city = Some(cristo_city);
+    let cristo = "cristo_redentor";
+    g.world.wonders.insert(cristo.into(), cristo_city);
+    let secular_with_cristo = culture::tourism_sources(&r, &g, actor).secular;
+    assert_eq!(
+        culture::tourism_to(&r, &g, actor, target),
+        secular_with_cristo + 3200
+    );
+    set_target_religion(&mut g, other);
+    assert_eq!(
+        culture::tourism_to(&r, &g, actor, target),
+        secular_with_cristo + 1600
+    );
+
+    transfer_city(&r, &mut g, cristo_city, third).unwrap();
+    assert_eq!(g.world.wonders[cristo], cristo_city);
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 1000);
+
+    let mut custom_rules = r.clone();
+    let legacy_key = "the_enlightenment";
+    custom_rules
+        .civics
+        .insert(legacy_key.into(), r.civics[enlightenment].clone());
+    assert!(grant_research(&custom_rules, &mut g, target, legacy_key, true).unwrap());
+    assert_eq!(culture::tourism_to(&custom_rules, &g, actor, target), 1000);
+    g.players
+        .get_mut(target)
         .unwrap()
-        .religion_followers
-        .insert(rel, 5);
-    assert_eq!(culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)), 1600);
-    g.world.wonders.insert("cristo_redentor".into(), c);
-    assert!(culture::tourism_to(&r, &g, PlayerId(0), PlayerId(1)) >= 3200);
+        .civics
+        .remove(enlightenment);
+    assert_eq!(culture::tourism_to(&custom_rules, &g, actor, target), 1000);
 }
 #[test]
 fn park_is_vertical_and_amenities_follow_city() {

@@ -311,7 +311,7 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
         .get_mut(C)
         .unwrap()
         .civics
-        .insert("the_enlightenment".into());
+        .insert("enlightenment".into());
     sim.game.players.get_mut(C).unwrap().government = "democracy".into();
 
     let plot = neutral_plot(&sim.game);
