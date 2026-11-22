@@ -2,11 +2,12 @@
 mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
+    air::{Aircraft, Base},
     content::stock_ruleset,
     engine,
     environment::Age,
     ids::{PlayerId, PlotId, UnitId},
-    model::{City, Era, Feature, Terrain, Unit},
+    model::{City, Era, Feature, Improvement, Terrain, Unit},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{PolicyEffect, WonderEffect, unit_movement_bonus},
     query, readiness,
@@ -302,6 +303,20 @@ fn supply_convoy_covers_its_own_and_adjacent_hexes_without_stacking() {
     let convoy = add(&mut s, "supply_convoy");
     let warrior = add(&mut s, "warrior");
     let builder = add_at(&mut s, A, "builder", PlotId(1));
+    let airstrip = PlotId(1);
+    s.game.board.get_mut(airstrip).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let fighter = add_at(&mut s, A, "fighter", airstrip);
+    s.game.systems.air.aircraft.insert(
+        fighter,
+        Aircraft {
+            base: Base::Airstrip(airstrip),
+            patrol: None,
+        },
+    );
+    let fighter_allowance = readiness::movement_allowance(&s.rules, &s.game, fighter);
     let second_convoy = add_at(&mut s, A, "supply_convoy", PlotId(2));
     let foreign = add_at(&mut s, B, "warrior", PlotId(3));
     add_at(&mut s, A, "medic", PlotId(4));
@@ -315,6 +330,7 @@ fn supply_convoy_covers_its_own_and_adjacent_hexes_without_stacking() {
     assert_eq!(budget(&s, second_convoy), Mp::from_whole(5));
     assert_eq!(budget(&s, warrior), Mp::from_whole(3));
     assert_eq!(budget(&s, builder), Mp::from_whole(3));
+    assert_eq!(budget(&s, fighter), fighter_allowance);
     assert_eq!(budget(&s, distant), Mp::from_whole(2));
     assert_eq!(
         query::unit_stats(&s.rules, &s.game, warrior)
@@ -322,6 +338,99 @@ fn supply_convoy_covers_its_own_and_adjacent_hexes_without_stacking() {
             .movement,
         Mp::from_whole(2)
     );
+}
+
+#[test]
+fn supply_convoy_movement_uses_the_largest_installed_or_legacy_bonus() {
+    for (legacy, expected) in [(2, 3), (4, 4)] {
+        let mut s = fixture();
+        let rules = Arc::make_mut(&mut s.rules);
+        let convoy = rules.units.get_mut("supply_convoy").unwrap();
+        assert_eq!(convoy.adjacent_start_movement_bonus, 0);
+        convoy.adjacent_start_movement_bonus = legacy;
+        let modifier = convoy.support_modifier.as_mut().unwrap();
+        modifier.conditions.reverse();
+        assert_eq!(
+            modifier.operations,
+            [
+                Operation::Add(Value::Healing(20)),
+                Operation::Add(Value::StartMovement(1)),
+            ]
+        );
+        modifier.operations[1] = Operation::Add(Value::StartMovement(3));
+        let medic = rules.units.get_mut("medic").unwrap();
+        medic.adjacent_start_movement_bonus = 2;
+        *medic = serde_json::from_value(serde_json::to_value(&*medic).unwrap()).unwrap();
+        add(&mut s, "supply_convoy");
+        add_at(&mut s, A, "medic", PlotId(2));
+        let under_both = add_at(&mut s, A, "warrior", PlotId(1));
+        let under_legacy = add_at(&mut s, A, "warrior", PlotId(3));
+        let mut s = Simulator::new(s.rules, s.game).unwrap();
+
+        activate(&mut s);
+        assert_eq!(budget(&s, under_both), Mp::from_whole(2 + expected));
+        assert_eq!(budget(&s, under_legacy), Mp::from_whole(4));
+    }
+}
+
+#[test]
+fn supply_convoy_movement_rejects_unsupported_operations_and_conditions() {
+    let mut s = fixture();
+    let rules = Arc::make_mut(&mut s.rules);
+    let valid = rules.units["supply_convoy"]
+        .support_modifier
+        .clone()
+        .unwrap();
+    let mut invalid = Vec::new();
+    for conditions in [
+        vec![RecipientCondition::WithinRadius(1)],
+        vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::WithinRadius(2),
+        ],
+        vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::WithinRadius(1),
+            RecipientCondition::OtherUnit,
+        ],
+        vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::WithinRadius(1),
+            RecipientCondition::UnitDomain(Domain::Land),
+        ],
+    ] {
+        invalid.push(Rule {
+            conditions,
+            ..valid.clone()
+        });
+    }
+    for operations in [
+        vec![Operation::AddPercent(Value::StartMovement(1))],
+        vec![Operation::Add(Value::StartMovement(0))],
+        vec![
+            Operation::Add(Value::StartMovement(1)),
+            Operation::Add(Value::StartMovement(2)),
+        ],
+    ] {
+        invalid.push(Rule {
+            operations,
+            ..valid.clone()
+        });
+    }
+    for rule in invalid {
+        rules
+            .units
+            .get_mut("supply_convoy")
+            .unwrap()
+            .support_modifier = Some(rule);
+        let error = Simulator::new(Arc::new(rules.clone()), s.game.clone())
+            .err()
+            .expect("unsupported start Movement support rule must be rejected");
+        assert!(
+            error.to_string().contains("unit support modifier"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

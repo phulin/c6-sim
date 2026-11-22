@@ -178,16 +178,21 @@ pub(super) fn install(rules: &mut Ruleset) {
                         amount: 1,
                     },
                 ),
-                adjacent_start_movement_bonus: u8::from(id == "supply_convoy"),
                 support_modifier: match id {
-                    "medic" | "supply_convoy" => Some(Rule {
-                        recipient: RecipientKind::Unit,
-                        conditions: vec![
-                            RecipientCondition::SameOwner,
-                            RecipientCondition::WithinRadius(1),
-                        ],
-                        operations: vec![Operation::Add(Value::Healing(20))],
-                    }),
+                    "medic" | "supply_convoy" => {
+                        let mut operations = vec![Operation::Add(Value::Healing(20))];
+                        if id == "supply_convoy" {
+                            operations.push(Operation::Add(Value::StartMovement(1)));
+                        }
+                        Some(Rule {
+                            recipient: RecipientKind::Unit,
+                            conditions: vec![
+                                RecipientCondition::SameOwner,
+                                RecipientCondition::WithinRadius(1),
+                            ],
+                            operations,
+                        })
+                    }
                     "observation_balloon" | "drone" => {
                         let mut operations =
                             vec![Operation::Add(Value::SiegeRange(STOCK_SIEGE_SUPPORT_RANGE))];

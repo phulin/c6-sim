@@ -1025,13 +1025,26 @@ fn validate_unit_support_modifier(key: &str, rule: &Rule) -> Result<(), String> 
                             | Value::Healing(_)
                             | Value::SiegeRange(_)
                             | Value::SiegeStrength(_)
+                            | Value::StartMovement(_)
                     )
                 )
             }),
         format!(
-            "unit support modifier requires additive unit strength, healing or siege range: {key}"
+            "unit support modifier requires additive unit strength, healing, siege range or start Movement: {key}"
         ),
     )?;
+    if rule
+        .operations
+        .iter()
+        .any(|operation| matches!(operation, Operation::Add(Value::StartMovement(_))))
+    {
+        require(
+            rule.unit_start_movement_bonus().is_some(),
+            format!(
+                "unit support modifier with start Movement requires only SameOwner and WithinRadius(1) conditions and one positive start Movement operation: {key}"
+            ),
+        )?;
+    }
     let grants_strength = rule.operations.iter().any(|operation| {
         matches!(
             operation,

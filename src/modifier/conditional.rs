@@ -104,6 +104,8 @@ pub enum Value {
     SiegeStrength(i32),
     /// Whole Movement points.
     Movement(i32),
+    /// Whole Movement points granted to nearby same-owner surface units at activation.
+    StartMovement(u8),
     /// Whole housing units.
     Housing(i32),
     Appeal(i32),
@@ -261,6 +263,27 @@ impl Rule {
         };
         Some((radius, *amount))
     }
+
+    pub(crate) fn unit_start_movement_bonus(&self) -> Option<u8> {
+        use RecipientCondition::{SameOwner, WithinRadius};
+        if self.recipient != RecipientKind::Unit
+            || !matches!(
+                self.conditions.as_slice(),
+                [SameOwner, WithinRadius(1)] | [WithinRadius(1), SameOwner]
+            )
+        {
+            return None;
+        }
+        let mut amounts = self
+            .operations
+            .iter()
+            .filter_map(|operation| match operation {
+                Operation::Add(Value::StartMovement(amount)) => Some(*amount),
+                _ => None,
+            });
+        let amount = amounts.next()?;
+        (amount > 0 && amounts.next().is_none()).then_some(amount)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -297,6 +320,7 @@ impl Values {
             | Value::SiegeRange(_)
             | Value::SiegeStrength(_)
             | Value::Movement(_)
+            | Value::StartMovement(_)
             | Value::GreatPersonPoints { .. }
             | Value::TradeCapacity(_) => return,
         };

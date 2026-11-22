@@ -2,7 +2,7 @@
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::Game,
-    modifier::{Operation, RecipientCondition, RecipientKind, RecipientLocation, Value},
+    modifier::{Operation, RecipientCondition, RecipientKind, RecipientLocation, Rule, Value},
     rules::Ruleset,
 };
 use std::collections::BTreeMap;
@@ -145,10 +145,15 @@ pub(crate) fn start_movement_bonuses(
         if unit.owner != owner || unit.hp <= 0 {
             continue;
         }
-        let bonus = rules
-            .units
-            .get(&unit.kind)
-            .map_or(0, |definition| definition.adjacent_start_movement_bonus);
+        let Some(definition) = rules.units.get(&unit.kind) else {
+            continue;
+        };
+        let installed = definition
+            .support_modifier
+            .as_ref()
+            .and_then(Rule::unit_start_movement_bonus)
+            .unwrap_or(0);
+        let bonus = installed.max(definition.adjacent_start_movement_bonus);
         if bonus == 0 || game.board.get(unit.plot).is_none() {
             continue;
         }
