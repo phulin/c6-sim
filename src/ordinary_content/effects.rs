@@ -1152,6 +1152,11 @@ pub fn alliance_points_per_turn(rules: &Ruleset, game: &Game, actor: PlayerId) -
 pub fn grievances_do_not_decay(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoGrievanceDecay)
 }
+
+pub(crate) const BIOSPHERE_KEY: &str = "biosphere";
+pub(crate) const BIOSPHERE_APPEAL_PER_NEIGHBOR: i32 = 1;
+
+/// Evaluate the installed rules' Wonder modifiers for a plot's Appeal.
 pub fn appeal_bonus(rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
     let Some(p) = game.board.get(plot) else {
         return 0;
@@ -1162,23 +1167,21 @@ pub fn appeal_bonus(rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
         .iter()
         .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
         .map(|(id, _)| id);
+    let mut marsh_sources = None;
     wonder_effects(rules, game, actor)
         .map(|(_, source, e)| match *e {
-            WonderEffect::Appeal(n) => n,
-            WonderEffect::CityAppeal(n) if city == Some(source) => n,
-            WonderEffect::MarshAdjacentAppeal(n)
-                if game.board.neighbors(plot).iter().any(|n| {
-                    game.board.get(*n).is_some_and(|p| {
-                        matches!(p.feature, Some(Feature::Marsh | Feature::Rainforest))
-                    })
-                }) =>
-            {
-                n
+            WonderEffect::Appeal(n) => i64::from(n),
+            WonderEffect::CityAppeal(n) if city == Some(source) => i64::from(n),
+            WonderEffect::MarshAdjacentAppeal(n) => {
+                let sources = marsh_sources.get_or_insert_with(|| {
+                    crate::geography::marsh_adjacent_appeal_sources(game, plot, p)
+                });
+                i64::from(n) * i64::from(*sources)
             }
             _ => 0,
         })
-        .sum::<i32>()
-        .clamp(i16::MIN as i32, i16::MAX as i32) as i16
+        .sum::<i64>()
+        .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 pub fn tourism_percent(
     rules: &Ruleset,

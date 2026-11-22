@@ -4,6 +4,7 @@ use crate::{
     hex::{Board, Hex, HexGeometry},
     ids::*,
     model::*,
+    ordinary_content::{BIOSPHERE_APPEAL_PER_NEIGHBOR, BIOSPHERE_KEY},
     query,
     rules::{Domain, Ruleset},
     yields::Yields,
@@ -797,24 +798,50 @@ fn sight_between_hexes<'a>(
         Sight::Blocked
     }
 }
-/// Pure appeal calculation. The legacy Plot.appeal is an explicit external/local modifier.
+fn fixed_base_appeal(game: &Game, plot: PlotId, tile: &Plot) -> Option<i32> {
+    if natural_wonder_at(game, plot).is_some() {
+        Some(5)
+    } else if tile.terrain == Terrain::Mountain {
+        Some(4)
+    } else {
+        None
+    }
+}
+
+fn marsh_appeal_feature(feature: Option<Feature>) -> bool {
+    matches!(feature, Some(Feature::Marsh | Feature::Rainforest))
+}
+
+pub(crate) fn marsh_adjacent_appeal_sources(game: &Game, plot: PlotId, tile: &Plot) -> i32 {
+    if fixed_base_appeal(game, plot, tile).is_some() {
+        return 0;
+    }
+    let mut neighbor_ids = [PlotId(0); 6];
+    game.board
+        .neighbors_into(plot, &mut neighbor_ids)
+        .iter()
+        .filter(|&&n| {
+            marsh_appeal_feature(game.board.get(n).unwrap().feature)
+                && natural_wonder_at(game, n).is_none()
+        })
+        .count() as i32
+}
+
+/// Alias for the stock Appeal calculation used by the other plot queries.
 pub fn appeal(_rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
     appeal_value(game, plot)
 }
+
+/// Pure Appeal calculation. `Plot.appeal` is an explicit external/local modifier.
 pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
     let Some(p) = game.board.get(plot) else {
         return 0;
     };
-    let fixed = if natural_wonder_at(game, plot).is_some() {
-        Some(5)
-    } else if p.terrain == Terrain::Mountain {
-        Some(4)
-    } else {
-        None
-    };
+    let fixed = fixed_base_appeal(game, plot, p);
     let mut neighbor_ids = [PlotId(0); 6];
     let neighbors = game.board.neighbors_into(plot, &mut neighbor_ids);
     let mut score = i32::from(p.appeal) + fixed.unwrap_or(0);
+    let mut marsh_appeal_sources = 0;
     if fixed.is_none() {
         score += i32::from(p.river);
         if neighbors
@@ -845,7 +872,11 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
             }
             score += match t.feature {
                 Some(Feature::Woods | Feature::Oasis) => 1,
-                Some(Feature::Rainforest | Feature::Marsh | Feature::Floodplains) => -1,
+                feature if marsh_appeal_feature(feature) => {
+                    marsh_appeal_sources += 1;
+                    -1
+                }
+                Some(Feature::Floodplains) => -1,
                 Some(feature) if feature.is_fire_affected() => -1,
                 _ => 0,
             };
@@ -886,6 +917,18 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
         }
     }
     if let Some(owner) = p.owner.and_then(|o| game.players.get(o)) {
+        // Biosphère benefits the owner's receiving tiles, including at borders.
+        // The stock bonus offsets each ordinary Marsh or Rainforest penalty.
+        if marsh_appeal_sources > 0
+            && game
+                .world
+                .wonders
+                .get(BIOSPHERE_KEY)
+                .and_then(|c| game.cities.get(*c))
+                .is_some_and(|c| Some(c.owner) == p.owner)
+        {
+            score += marsh_appeal_sources * BIOSPHERE_APPEAL_PER_NEIGHBOR;
+        }
         if fixed.is_none() && owner.civilization == "brazil" {
             score += 2 * neighbors
                 .iter()

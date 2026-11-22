@@ -182,7 +182,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             grants: vec![GoldPercent(50)],
         },
         WonderRule {
-            key: "biosphere",
+            key: BIOSPHERE_KEY,
             name: "Biosphère",
             cost: 174000,
             technology: Some("synthetic_materials"),
@@ -193,7 +193,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             effects: vec![
                 PowerYieldPercent(200),
                 RenewablePowerTourism,
-                MarshAdjacentAppeal(1),
+                MarshAdjacentAppeal(BIOSPHERE_APPEAL_PER_NEIGHBOR),
             ],
             modifier_rules: Vec::new(),
             grants: vec![],

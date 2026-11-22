@@ -703,7 +703,92 @@ fn pamukkale_extra_adjacency_and_permanent_amenities_survive_tile_transfer() {
     assert_eq!(city_amenities(&g, c), 2);
 }
 #[test]
+fn biosphere_offsets_each_adjacent_penalty_for_its_owners_tiles() {
+    use c6_sim::ordinary_content::appeal_bonus;
+
+    let (rules, mut game, player) = fixture();
+    let other = game.players.iter().find(|(id, _)| *id != player).unwrap().0;
+    let plot = at(&game, 5, 5);
+    let city = game.cities.insert(City {
+        owner: player,
+        plot: at(&game, 5, 7),
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let host = game.cities.insert(City {
+        owner: player,
+        plot: at(&game, 1, 1),
+        ..Default::default()
+    });
+    game.board.get_mut(plot).unwrap().owner = Some(player);
+    for (neighbor, feature, owner) in [
+        (at(&game, 6, 5), Feature::Rainforest, Some(other)),
+        (at(&game, 4, 5), Feature::Marsh, None),
+        (at(&game, 5, 4), Feature::Floodplains, Some(player)),
+        (at(&game, 5, 6), Feature::BurntRainforest, Some(player)),
+    ] {
+        let tile = game.board.get_mut(neighbor).unwrap();
+        tile.feature = Some(feature);
+        tile.owner = owner;
+    }
+
+    assert_eq!(appeal_value(&game, plot), -4);
+    game.world.wonders.insert("biosphere".into(), host);
+    assert_eq!(appeal_value(&game, plot), -2);
+    assert_eq!(appeal(&rules, &game, plot), -2);
+    assert_eq!(appeal_bonus(&rules, &game, plot), 2);
+
+    game.world.wonders.insert("eiffel_tower".into(), host);
+    game.world.wonders.insert("golden_gate_bridge".into(), city);
+    assert_eq!(appeal_value(&game, plot), 4);
+    assert_eq!(appeal_bonus(&rules, &game, plot), 8);
+    game.world.wonders.remove("eiffel_tower");
+    game.world.wonders.remove("golden_gate_bridge");
+
+    for owner in [None, Some(other)] {
+        game.board.get_mut(plot).unwrap().owner = owner;
+        assert_eq!(appeal_value(&game, plot), -4);
+        assert_eq!(appeal_bonus(&rules, &game, plot), 0);
+    }
+    game.cities.get_mut(host).unwrap().owner = other;
+    assert_eq!(appeal_value(&game, plot), -2);
+    game.world.wonders.remove("biosphere");
+    assert_eq!(appeal_value(&game, plot), -4);
+}
+
+#[test]
+fn rules_aware_wonder_appeal_evaluates_custom_adjacency_values() {
+    use c6_sim::ordinary_content::{WonderEffect, appeal_bonus};
+
+    let (mut rules, mut game, player) = fixture();
+    let plot = at(&game, 5, 5);
+    game.board.get_mut(plot).unwrap().owner = Some(player);
+    for (q, feature) in [(4, Feature::Marsh), (6, Feature::Rainforest)] {
+        let neighbor = at(&game, q, 5);
+        game.board.get_mut(neighbor).unwrap().feature = Some(feature);
+    }
+
+    let host = game.cities.insert(City {
+        owner: player,
+        ..Default::default()
+    });
+    let mut custom = rules.wonders["biosphere"].clone();
+    custom.effects = vec![WonderEffect::MarshAdjacentAppeal(3)];
+    rules.wonders.insert("custom_wonder".into(), custom);
+    game.world.wonders.insert("custom_wonder".into(), host);
+    assert_eq!(appeal_bonus(&rules, &game, plot), 6);
+    assert_eq!(appeal(&rules, &game, plot), -2);
+    assert_eq!(appeal_value(&game, plot), -2);
+
+    rules.wonders.get_mut("custom_wonder").unwrap().effects =
+        vec![WonderEffect::MarshAdjacentAppeal(i32::MAX)];
+    assert_eq!(appeal_bonus(&rules, &game, plot), i16::MAX);
+}
+
+#[test]
 fn mountain_and_wonder_base_appeal_ignore_neighbors_but_accept_empire_bonus() {
+    use c6_sim::ordinary_content::appeal_bonus;
+
     let (r, mut g, p) = fixture();
     let id = put(&mut g, NaturalWonder::Uluru);
     let tile = *g.systems.geography.wonders[&id].tiles.first().unwrap();
@@ -714,7 +799,11 @@ fn mountain_and_wonder_base_appeal_ignore_neighbors_but_accept_empire_bonus() {
         ..Default::default()
     });
     g.world.wonders.insert("eiffel_tower".into(), c);
+    g.world.wonders.insert("biosphere".into(), c);
+    let neighbor = g.board.neighbors(tile)[0];
+    g.board.get_mut(neighbor).unwrap().feature = Some(Feature::Rainforest);
     assert_eq!(appeal(&r, &g, tile), 7);
+    assert_eq!(appeal_bonus(&r, &g, tile), 2);
     let a = at(&g, 7, 4);
     g.board.get_mut(a).unwrap().terrain = Terrain::Mountain;
     g.board.get_mut(a).unwrap().owner = Some(p);
@@ -722,6 +811,7 @@ fn mountain_and_wonder_base_appeal_ignore_neighbors_but_accept_empire_bonus() {
         g.board.get_mut(n).unwrap().feature = Some(Feature::Marsh);
     }
     assert_eq!(appeal(&r, &g, a), 6);
+    assert_eq!(appeal_bonus(&r, &g, a), 2);
 }
 #[test]
 fn full_game_snapshot_preserves_geography_ids_knowledge_and_streams() {
