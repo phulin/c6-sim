@@ -587,7 +587,7 @@ pub(crate) fn refresh_visibility_with_passage(
         .map(|(id, sight)| (id, sight.into_ordered()))
         .collect();
     let mut passage_players = BTreeSet::new();
-    let mut cliff_sight = vec![false; plot_count];
+    let mut cliff_sight = CliffSight::new(&game.board);
     for (&id, sight) in &base_sight {
         let mut visible = sight.clone();
         let emergency_partners = crate::congress::emergency_vision_partners(game, id);
@@ -664,20 +664,10 @@ pub(crate) fn refresh_visibility_with_passage(
             && observed != &observer.visible
             && completes_circumnavigation(game, id, observed.iter().copied());
         if let Some(player) = game.players.get_mut(id) {
-            record_visible_cliffs(
-                &game.board,
-                &visible,
-                &mut cliff_sight,
-                &mut player.known_cliff_edges,
-            );
+            cliff_sight.record(&game.board, &visible, &mut player.known_cliff_edges);
             if passage_for_player.is_some() {
                 for sight in &waypoint_sight {
-                    record_visible_cliffs(
-                        &game.board,
-                        sight,
-                        &mut cliff_sight,
-                        &mut player.known_cliff_edges,
-                    );
+                    cliff_sight.record(&game.board, sight, &mut player.known_cliff_edges);
                 }
             }
             player.discovered.extend(observed.iter().copied());
@@ -740,32 +730,54 @@ pub(crate) fn refresh_visibility_with_passage(
     );
 }
 
-fn record_visible_cliffs(
-    board: &crate::hex::Board,
-    visible: &BTreeSet<PlotId>,
-    cliff_sight: &mut [bool],
-    known: &mut BTreeMap<(PlotId, PlotId), bool>,
-) {
-    let geometry = board.geometry();
-    for &plot in visible {
-        if let Some(mark) = cliff_sight.get_mut(plot.0 as usize) {
-            *mark = true;
+/// Physical cliff sources and temporary sight marks for one refresh.
+struct CliffSight {
+    marks: Vec<u8>,
+}
+
+impl CliffSight {
+    const CLIFF_START: u8 = 1;
+    const VISIBLE: u8 = 2;
+
+    fn new(board: &crate::hex::Board) -> Self {
+        let mut marks = vec![0; board.plots.len()];
+        for &(start, _) in &board.cliff_edges {
+            if let Some(mark) = marks.get_mut(start.index()) {
+                *mark = Self::CLIFF_START;
+            }
         }
+        Self { marks }
     }
-    let mut neighbors = [PlotId(0); 6];
-    for &a in visible {
-        let Some(mark) = cliff_sight.get_mut(a.0 as usize) else {
-            continue;
-        };
-        // Clear each mark in PlotId order so an edge is recorded only from its lower endpoint.
-        *mark = false;
-        for &b in geometry.neighbors_into(a, &mut neighbors) {
-            if cliff_sight
-                .get(b.0 as usize)
-                .copied()
-                .unwrap_or_else(|| visible.contains(&b))
-            {
-                known.insert((a, b), board.has_cliff(a, b));
+
+    fn record(
+        &mut self,
+        board: &crate::hex::Board,
+        visible: &BTreeSet<PlotId>,
+        known: &mut BTreeMap<(PlotId, PlotId), bool>,
+    ) {
+        let geometry = board.geometry();
+        for &plot in visible {
+            if let Some(mark) = self.marks.get_mut(plot.index()) {
+                *mark |= Self::VISIBLE;
+            }
+        }
+        let mut neighbors = [PlotId(0); 6];
+        for &a in visible {
+            let Some(mark) = self.marks.get_mut(a.index()) else {
+                continue;
+            };
+            // Clear sight in PlotId order to visit each edge from its lower endpoint.
+            *mark &= !Self::VISIBLE;
+            let cliff_start = *mark & Self::CLIFF_START != 0;
+            for &b in geometry.neighbors_into(a, &mut neighbors) {
+                if self
+                    .marks
+                    .get(b.index())
+                    .map_or_else(|| visible.contains(&b), |mark| mark & Self::VISIBLE != 0)
+                {
+                    // Plots without outgoing cliff edges need no search of the board's set.
+                    known.insert((a, b), cliff_start && board.cliff_edges.contains(&(a, b)));
+                }
             }
         }
     }
@@ -1361,17 +1373,9 @@ mod tests {
         board.get_mut(east).unwrap().terrain = Terrain::Coast;
         assert!(board.set_cliff(west, east, true));
 
-        let mut cliff_sight = [false; 3];
-        let mut record = |board: &_, visible: &[PlotId], known: &mut _| {
-            record_visible_cliffs(
-                board,
-                &visible.iter().copied().collect(),
-                &mut cliff_sight,
-                known,
-            );
-        };
+        let mut cliff_sight = CliffSight::new(&board);
         let mut known = BTreeMap::new();
-        record(&board, &[west, center, east], &mut known);
+        cliff_sight.record(&board, &BTreeSet::from([west, center, east]), &mut known);
         assert_eq!(
             known,
             BTreeMap::from([
@@ -1382,13 +1386,14 @@ mod tests {
         );
 
         let mut other_known = BTreeMap::new();
-        record(&board, &[west], &mut other_known);
+        cliff_sight.record(&board, &BTreeSet::from([west]), &mut other_known);
         assert!(other_known.is_empty());
 
         assert!(board.set_cliff(west, east, false));
-        record(&board, &[east], &mut known);
+        let mut cliff_sight = CliffSight::new(&board);
+        cliff_sight.record(&board, &BTreeSet::from([east]), &mut known);
         assert_eq!(known.get(&(west, east)), Some(&true));
-        record(&board, &[west, east], &mut known);
+        cliff_sight.record(&board, &BTreeSet::from([west, east]), &mut known);
         assert_eq!(known.get(&(west, east)), Some(&false));
     }
 }

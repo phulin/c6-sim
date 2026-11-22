@@ -425,6 +425,39 @@ uses runs after the focused test build finished. An earlier updated batch
 overlapped that build and measured 258.822–331.796 µs on the sparse board and
 4,309.065–4,383.161 µs on the dense board, with the same ordered checksums.
 
+## Cliff edge visibility
+
+A CPU-clock sample of stock Gathering Storm self-play through round 50 placed
+visibility refresh on 714 of 6,369 recorded stacks. In the dense query probe,
+cliff edge lookups were prominent within the refresh. The visibility scratch
+array now also marks the lower endpoints of physical cliffs. Refresh looks up
+physical edges only at those endpoints and continues to record both cliff and
+cliff-free edges whenever both endpoints are visible together.
+
+On 2026-11-22, release builds at `9272c4b` and with the update ran the existing
+`query_bench 200` three times each, interleaved on vCPU 9 of the AMD EPYC 7642
+guest with rustc 1.98.1. The two probe boards had 9 and 32 physical cliffs.
+Legal-command and known-tile counts matched, and the RNG assertions passed.
+
+| Board | Total units | Baseline refresh µs, median (range) | Updated refresh µs, median (range) |
+| --- | --- | --- | --- |
+| 24×16 | 10 | 60.8 (59.9–61.7) | 55.6 (54.4–57.0) |
+| 24×16 | 74 | 497.4 (487.5–506.5) | 467.1 (461.6–481.7) |
+| 24×16 | 266 | 955.5 (950.9–993.6) | 927.9 (924.0–956.9) |
+| 48×32 | 10 | 72.6 (72.5–89.2) | 63.3 (62.5–65.2) |
+| 48×32 | 74 | 673.3 (672.2–680.5) | 628.1 (615.4–663.3) |
+| 48×32 | 266 | 2,481.0 (2,449.8–2,512.4) | 2,285.9 (2,279.1–2,307.5) |
+
+Median refresh time fell by 3–13%. The 24×16 fixture with 266 units had
+overlapping timing ranges. Seed 1 stock self-play on 24×16 through round 50
+completed 5,986 actions and produced byte-identical final snapshots and matching
+gameplay summaries in both builds. Two interleaved runs per build on vCPU 10,
+including the final save to memory, took 12.90 and 12.89 seconds at baseline
+and 12.72 and 12.85 seconds with the update. The end-to-end gain was small
+across these two repetitions. Both builds also produced matching summaries and
+byte-identical final snapshots after resuming the same 48×32 Renaissance start
+checkpoint for 900 actions. The snapshots include all RNG streams.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,
