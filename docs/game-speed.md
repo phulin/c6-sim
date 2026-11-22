@@ -20,6 +20,8 @@ Technology and civic prices combine the speed and world-era percentages, round d
 
 The setting also drives Trade Route minimums, spy clocks, World Congress timing, world era pacing and drought duration, government anarchy, Great Person thresholds, tourism conversion, and supported lump-sum rewards such as harvesting, pillaging, Tribal Villages and Barbarian Outposts. These systems keep their individual rounding and timing rules.
 
+The saved percentage also scales three one-time religion rewards. On Standard, Initiation Rites grants 50 Faith per cleared Barbarian Outpost, God of War grants Faith equal to half the defeated unit’s base melee strength on an eligible kill, and Fez grants 20 Science per point of city population to the suzerain on their first qualifying conversion of that city. Initiation Rites fully heals the clearing unit at every speed. The simulator approximates reward rounding by applying the percentage to the full payout and rounding down to hundredths. [Firaxis October 2020 update](https://store.steampowered.com/news/posts/?appids=289070&enddate=1604937618&feed=steam_community_announcements#:~:text=Game%20Speed%20Scaling) · [Conversion rules](shared-conversion-rules.md)
+
 Government Influence uses the saved speed percentage to scale the threshold for passive Envoy awards in hundredths. The current government sets the base gain and the number of Envoys per award. See [government Influence](governors-citystates.md).
 
 Research Alliance Eureka intervals scale with the saved speed percentage, rounding down to whole rounds with a minimum of one. Every preset uses the same Alliance Point thresholds and per-round gains. See [alliance progression](diplomacy-treaties.md).

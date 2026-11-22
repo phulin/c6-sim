@@ -1873,10 +1873,14 @@ pub fn on_citystate_event(
             // during anarchy. A later reconversion cannot manufacture a reward.
             let first = game.systems.diplomacy.fez_converted.insert((*actor, *city));
             if first && has_suzerain_ability(game, *actor, SuzerainAbility::Fez) {
-                let amount = game.cities.get(*city).map_or(0, |c| {
-                    c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
-                });
-                crate::research::credit_yields(rules, game, *actor, amount, 0);
+                let reward = Yields {
+                    science: game.cities.get(*city).map_or(0, |c| {
+                        c.population.min(i32::MAX as u32 / 2000) as i32 * 2000
+                    }),
+                    ..Yields::ZERO
+                }
+                .scale_percent(crate::environment::speed_percent(game) as i32);
+                crate::research::credit_yields(rules, game, *actor, reward.science, 0);
             }
         }
         _ => {}

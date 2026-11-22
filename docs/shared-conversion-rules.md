@@ -6,7 +6,7 @@ The player owning an action, the religion carried by a unit, the religion's foun
 
 | Consequence | Recipient and history |
 |---|---|
-| Fez | Actual qualifying converter; 20 Science per city population, once per actor/city across faiths. |
+| Fez | Actual qualifying converter. Once per actor and city across faiths. The Standard reward of 20 Science per point of city population scales with [Game Speed](game-speed.md). |
 | Religious Unity | Religion founder, on first adoption by a city-state; existing religion/city history. |
 | Convert Religion quest | Quest player whose founded faith becomes the city-state's majority, including passive adoption or another player's action. |
 | Exodus normal/dark dedication | Religion founder, on first city conversion to that founded faith; existing religion/city history. Existing Georgia dedication rules also apply. |

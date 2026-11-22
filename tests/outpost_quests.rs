@@ -10,7 +10,7 @@ use c6_sim::{
     model::{Era, Player, PlayerKind, Terrain, Unit},
     npc,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
     tactics::{Command as Tactical, PillageTarget},
     visibility,
@@ -423,6 +423,35 @@ fn successful_snapshot_continuation_awards_and_renews_next_era() {
     assert!(s.execute(CS, order(A, new)).is_err());
     s.game.world.era = Era::Classical;
     issue(&mut s, A, new);
+}
+
+#[test]
+fn initiation_rites_scales_faith_and_fully_heals_the_clearing_unit() {
+    for (speed, coastal, faith_reward) in [
+        (GameSpeed::Online, false, 2500),
+        (GameSpeed::Marathon, true, 15000),
+    ] {
+        let mut s = fixture();
+        s.game.systems.environment.speed_percent = speed.percent();
+        s.game.players.get_mut(A).unwrap().pantheon = Some("initiation_rites".into());
+        let plot = target(&s, 4);
+        npc::place_camp(&mut s.game, plot).unwrap();
+        let command = prepare_clear(&mut s, A, plot, coastal);
+        let id = match &command {
+            Command::MoveUnit { unit, .. }
+            | Command::System(SystemCommand::Tactics(Tactical::CoastalRaid { unit, .. })) => *unit,
+            _ => unreachable!(),
+        };
+        s.game.units.get_mut(id).unwrap().hp = 50;
+        let [a_faith, b_faith] = [A, B].map(|p| s.game.players.get(p).unwrap().faith);
+
+        s.execute(A, command).unwrap();
+
+        assert!(!s.game.world.camps.contains_key(&plot));
+        assert_eq!(s.game.players.get(A).unwrap().faith, a_faith + faith_reward);
+        assert_eq!(s.game.players.get(B).unwrap().faith, b_faith);
+        assert_eq!(s.game.units.get(id).unwrap().hp, 100);
+    }
 }
 
 #[test]

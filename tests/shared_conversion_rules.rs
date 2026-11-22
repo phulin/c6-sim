@@ -10,7 +10,7 @@ use c6_sim::{
     model::*,
     religion::{self, Command as ReligionCommand},
     rules::Ruleset,
-    setup::{self, GameConfig},
+    setup::{self, GameConfig, GameSpeed},
     systems::SystemCommand,
 };
 use std::sync::Arc;
@@ -40,7 +40,10 @@ fn scenario() -> (Ruleset, Game, [CityId; 3]) {
         .continent_names
         .insert(ContinentId(0), "Synthetic continent".into());
     g.systems.geography.knowledge.clear();
-    for (_, p) in g.players.iter_mut() {
+    for (id, p) in g.players.iter_mut() {
+        // Preexisting contacts isolate the conversion-related Era Score.
+        p.met
+            .extend([A, B, C].into_iter().filter(|&other| other != id));
         p.units.clear();
         p.cities.clear();
         p.civilization = "rome".into();
@@ -197,6 +200,7 @@ fn end(s: &mut Simulator) {
 #[test]
 fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
     let (r, mut g, c) = scenario();
+    g.systems.environment.speed_percent = GameSpeed::Quick.percent();
     let f = religions(&mut g);
     let cs = fez(&r, &mut g, A);
     // The fixture establishes Fez's suzerain by seeding envoys.
@@ -240,7 +244,7 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
         religion::majority(s.game.cities.get(c[2]).unwrap()),
         Some(f[1])
     );
-    assert_eq!(s.game.players.get(A).unwrap().research.overflow, 12000);
+    assert_eq!(s.game.players.get(A).unwrap().research.overflow, 8040);
     assert_eq!(s.game.players.get(B).unwrap().research.overflow, 0);
     assert_eq!(s.game.players.get(B).unwrap().envoys[&cs], 2); // Unity plus quest
     assert!(
@@ -263,8 +267,11 @@ fn foreign_faith_spread_separates_converter_beliefs_quest_and_dedication() {
 }
 #[test]
 fn first_actor_history_survives_no_suzerainty_anarchy_and_multiple_actors() {
-    for anarchy in [false, true] {
+    for (anarchy, speed_percent, science_reward) in
+        [(false, GameSpeed::Epic.percent(), 18000), (true, 0, 12000)]
+    {
         let (r, mut g, c) = scenario();
+        g.systems.environment.speed_percent = speed_percent;
         let f = religions(&mut g);
         let cs = fez(&r, &mut g, A);
         if anarchy {
@@ -330,7 +337,10 @@ fn first_actor_history_survives_no_suzerainty_anarchy_and_multiple_actors() {
                 city: c[2],
             },
         );
-        assert_eq!(s.game.players.get(B).unwrap().research.overflow, 12000);
+        assert_eq!(
+            s.game.players.get(B).unwrap().research.overflow,
+            science_reward
+        );
         assert_eq!(s.game.players.get(B).unwrap().era_score, 2); // no repeated first-faith Exodus
     }
 }
@@ -743,6 +753,58 @@ fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
     assert!(s.game.systems.diplomacy.conversions.is_empty());
     assert!(s.game.systems.congress.opportunities.is_empty());
     assert_eq!(s.game.rng, rng);
+}
+
+#[test]
+fn god_of_war_scales_faith_on_unit_defeat() {
+    for (speed_percent, faith_reward) in [
+        (0, 750),
+        (GameSpeed::Quick.percent(), 502),
+        (GameSpeed::Epic.percent(), 1125),
+    ] {
+        let (r, mut g, c) = scenario();
+        g.systems.environment.speed_percent = speed_percent;
+        g.players.get_mut(A).unwrap().pantheon = Some("god_of_war".into());
+        g.diplomacy.relation_mut(A, C).at_war = true;
+        let [holy_site, attacker_plot, defender_plot, ..] =
+            g.board.neighbors(g.cities.get(c[0]).unwrap().plot)[..]
+        else {
+            panic!("The city needs three neighbors");
+        };
+        let district = g.districts.insert(District {
+            city: c[0],
+            kind: "holy_site".into(),
+            plot: holy_site,
+            ..Default::default()
+        });
+        g.cities.get_mut(c[0]).unwrap().districts.push(district);
+        g.cities.get_mut(c[0]).unwrap().territory.insert(holy_site);
+        let tile = g.board.get_mut(holy_site).unwrap();
+        tile.district = Some(district);
+        tile.owner = Some(A);
+        let attacker = unit(&mut g, A, "archer", attacker_plot);
+        let defender = unit(&mut g, C, "archer", defender_plot);
+        g.units.get_mut(defender).unwrap().hp = 1;
+        let [a_faith, c_faith] = [A, C].map(|p| g.players.get(p).unwrap().faith);
+        let mut s = Simulator {
+            rules: Arc::new(r),
+            game: g,
+        };
+
+        s.execute(
+            A,
+            Command::Attack {
+                mode: c6_sim::engine::AttackMode::Ranged,
+                attacker,
+                target: c6_sim::engine::AttackTarget::Unit(defender),
+            },
+        )
+        .unwrap();
+
+        assert!(!s.game.units.contains(defender));
+        assert_eq!(s.game.players.get(A).unwrap().faith, a_faith + faith_reward);
+        assert_eq!(s.game.players.get(C).unwrap().faith, c_faith);
+    }
 }
 
 #[test]
