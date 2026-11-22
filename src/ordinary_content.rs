@@ -125,6 +125,7 @@ pub enum PolicyEffect {
     Adjacency(Key, i32),
     BuildingYieldPercent(Key, Yields),
     BuildingYields(Vec<Key>, Yields),
+    /// Legacy serialized additive yields for an operating improvement.
     ImprovementYields(Key, Yields),
     TradeYields {
         scope: TradeScope,
@@ -219,6 +220,8 @@ pub enum PolicyEffect {
     CombatModifier(crate::modifier::CombatModifier),
     /// A continuous Movement adjustment for the owner's units.
     UnitMovementModifier(crate::modifier::Rule),
+    /// Conditional additive plot yields for an operating improvement.
+    PlotModifier(crate::modifier::Rule),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {

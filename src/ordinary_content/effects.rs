@@ -2,7 +2,7 @@
 use super::*;
 use crate::modifier::{
     CityPolicyEffect, RecipientLocation, WonderChannel, city_modifiers, city_policy_effects,
-    plot_modifiers,
+    plot_modifiers, plot_policy_modifiers,
 };
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
@@ -658,16 +658,10 @@ pub(crate) fn plot_yields_from_base(
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
     };
-    let mut out = Yields::ZERO;
-    if let Some(i) = p.improvement.as_ref().filter(|i| !i.pillaged) {
-        for e in active_policy_effects(rules, game, c.owner) {
-            if let PolicyEffect::ImprovementYields(k, y) = e
-                && i.kind == *k
-            {
-                out += *y
-            }
-        }
-    }
+    let mut out = plot_policy_modifiers(rules, game, city, plot)
+        .fold(Yields::ZERO, |total, modifier| {
+            total + modifier.adjustments.add.yields
+        });
     for (_, source, e) in wonder_effects(rules, game, c.owner) {
         match *e {
             WonderEffect::PlotYields {

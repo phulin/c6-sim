@@ -3,11 +3,16 @@
 mod configuration_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, culture, diplomacy,
+    environment::Age,
+    government::GovernmentPhase,
     ids::*,
     model::*,
-    ordinary_content, query,
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, plot_policy_modifiers},
+    ordinary_content::{self, PolicyEffect},
+    query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    validation::validate_game,
     yields::Yields,
 };
 use std::sync::Arc;
@@ -150,6 +155,191 @@ fn add_unit(s: &mut Simulator, owner: PlayerId, plot: PlotId, key: &str) -> Unit
     s.game.players.get_mut(owner).unwrap().units.push(id);
     id
 }
+
+fn slot_collectivism(s: &mut Simulator) {
+    let actor = s.game.active_player;
+    Arc::make_mut(&mut s.rules)
+        .governments
+        .get_mut("neutral")
+        .unwrap()
+        .wildcard_slots = 1;
+    neutral(s);
+    s.game.world.era = Era::Modern;
+    s.game
+        .systems
+        .environment
+        .eras
+        .entry(actor)
+        .or_default()
+        .age = Age::Dark;
+    configuration_fixture::select(s, actor, &["collectivism"]);
+}
+
+#[test]
+fn collectivism_plot_modifier_follows_operating_farms_and_the_city_owner() {
+    let (mut s, city, plots) = fixture(Ruleset::stock());
+    assert!(matches!(
+        s.rules.policies["collectivism"].effects[0],
+        PolicyEffect::PlotModifier(_)
+    ));
+    let (farm, mine) = (plots[0], plots[1]);
+    for (plot, kind) in [(farm, "farm"), (mine, "mine")] {
+        s.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: kind.into(),
+            pillaged: false,
+        });
+    }
+    let worked = |s: &Simulator, plot| query::worked_plot_yields(&s.rules, &s.game, city, plot);
+    let base = worked(&s, farm);
+    let mine_base = worked(&s, mine);
+
+    slot_collectivism(&mut s);
+    let bonus = Yields {
+        food: 100,
+        ..Yields::ZERO
+    };
+    let grants: Vec<_> = plot_policy_modifiers(&s.rules, &s.game, city, farm).collect();
+    let [grant] = grants.as_slice() else {
+        panic!("expected one plot adjustment, got {grants:?}");
+    };
+    assert_eq!(grant.policy, "collectivism");
+    assert_eq!(grant.owner, s.game.active_player);
+    assert_eq!(grant.effect_index, 0);
+    assert_eq!(grant.adjustments.add.yields, bonus);
+    assert_eq!(worked(&s, farm), base + bonus);
+    assert_eq!(worked(&s, mine), mine_base);
+
+    let preview = |s: &Simulator| ordinary_content::plot_yields(&s.rules, &s.game, city, farm);
+    let farm_state = s
+        .game
+        .board
+        .get_mut(farm)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap();
+    farm_state.pillaged = true;
+    assert_eq!(preview(&s), Yields::ZERO);
+    let plot = s.game.board.get_mut(farm).unwrap();
+    plot.improvement.as_mut().unwrap().pillaged = false;
+    plot.owner = None;
+    assert_eq!(worked(&s, farm), Yields::ZERO);
+    assert_eq!(preview(&s), bonus);
+
+    let owner = s.game.active_player;
+    s.game.players.get_mut(owner).unwrap().government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 0,
+    };
+    assert_eq!(preview(&s), Yields::ZERO);
+    s.game.players.get_mut(owner).unwrap().government_phase = GovernmentPhase::Stable;
+    s.game.systems.environment.eras.get_mut(&owner).unwrap().age = Age::Normal;
+    assert_eq!(preview(&s), Yields::ZERO);
+}
+
+#[test]
+fn serialized_legacy_and_typed_plot_modifiers_keep_effect_order() {
+    let legacy = |food| {
+        serde_json::from_value::<PolicyEffect>(serde_json::json!({
+            "ImprovementYields": ["farm", Yields { food, ..Yields::ZERO }]
+        }))
+        .unwrap()
+    };
+    let mut rules = Ruleset::stock();
+    rules.policies.get_mut("collectivism").unwrap().effects = vec![
+        legacy(i32::MAX - 40),
+        PolicyEffect::PlotModifier(Rule {
+            recipient: RecipientKind::Plot,
+            conditions: vec![RecipientCondition::OperatingImprovement("farm".into())],
+            operations: vec![Operation::Add(Value::Food(100))],
+        }),
+        legacy(-i32::MAX),
+    ];
+    let (mut s, city, plots) = fixture(rules);
+    let plot = plots[0];
+    s.game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    let worked = |s: &Simulator| query::worked_plot_yields(&s.rules, &s.game, city, plot);
+    let base = worked(&s);
+    slot_collectivism(&mut s);
+
+    assert_eq!(worked(&s), base);
+    let indices = |s: &Simulator| {
+        plot_policy_modifiers(&s.rules, &s.game, city, plot)
+            .map(|modifier| modifier.effect_index)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(indices(&s), [0, 1, 2]);
+    s.game.cities.get_mut(city).unwrap().territory.remove(&plot);
+    assert_eq!(indices(&s), [0, 2]);
+    assert_eq!(
+        ordinary_content::plot_yields(&s.rules, &s.game, city, plot).food,
+        -40
+    );
+}
+
+#[test]
+fn plot_policy_modifiers_reject_unsupported_recipients_conditions_and_operations() {
+    let (mut s, _, _) = fixture(Ruleset::stock());
+    let rule = Rule {
+        recipient: RecipientKind::PlotInCityContext,
+        conditions: vec![RecipientCondition::OperatingImprovement("farm".into())],
+        operations: vec![Operation::Add(Value::Food(100))],
+    };
+    let bad_conditions = [
+        RecipientCondition::SameCity,
+        RecipientCondition::WithinRadius(2),
+        RecipientCondition::NoImprovement,
+        RecipientCondition::OtherUnit,
+    ]
+    .into_iter()
+    .map(|condition| {
+        let mut invalid = rule.clone();
+        invalid.conditions.push(condition);
+        invalid
+    });
+    let bad_operations = [
+        vec![Operation::AddPercent(Value::Food(100))],
+        vec![Operation::Add(Value::Housing(1))],
+        vec![],
+    ]
+    .into_iter()
+    .map(|operations| Rule {
+        operations,
+        ..rule.clone()
+    });
+    let bad_scope = [
+        Rule {
+            recipient: RecipientKind::City,
+            ..rule.clone()
+        },
+        Rule {
+            conditions: vec![],
+            ..rule.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::OperatingImprovement("unknown".into())],
+            ..rule.clone()
+        },
+    ];
+    for invalid in bad_scope
+        .into_iter()
+        .chain(bad_conditions)
+        .chain(bad_operations)
+    {
+        Arc::make_mut(&mut s.rules)
+            .policies
+            .get_mut("collectivism")
+            .unwrap()
+            .effects = vec![PolicyEffect::PlotModifier(invalid)];
+        assert_eq!(
+            validate_game(&s.rules, &s.game),
+            Err("invalid policy effect: collectivism".into())
+        );
+    }
+}
+
 #[test]
 fn adoption_current_slots_and_removed_placeholders() {
     for (key, slots) in [

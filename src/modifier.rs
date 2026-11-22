@@ -13,7 +13,7 @@ pub use combat::{
 pub use conditional::{
     Adjustments, BuildingModifier, Operation, PolicyModifier, Recipient, RecipientCondition,
     RecipientKind, Rule, Value, Values, WonderModifier, city_building_modifiers,
-    city_policy_modifiers, wonder_modifiers,
+    city_policy_modifiers, plot_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
     CityPolicyEffect, CityPolicyLoyaltyFacts, PlotBuildingEffect, RecipientLocation, WonderChannel,

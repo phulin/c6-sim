@@ -60,6 +60,9 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::ItemProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::CityYieldModifier(rule) => city_modifier_valid(rules, rule, true),
         PolicyEffect::CityModifier(rule) => city_modifier_valid(rules, rule, false),
+        PolicyEffect::PlotModifier(rule) => {
+            crate::validation::validate_plot_policy_rule(rules, rule).is_ok()
+        }
         PolicyEffect::CombatModifier(modifier) => modifier.is_valid(),
         PolicyEffect::UnitMovementModifier(rule) => rule.is_unit_movement_rule(rules),
         PolicyEffect::CityYields(condition, _)

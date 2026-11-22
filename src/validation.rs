@@ -836,7 +836,32 @@ pub(crate) fn validate_city_policy_rule(
         .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
 }
 
-fn validate_additive_building_yield_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+pub(crate) fn validate_plot_policy_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    require(
+        matches!(
+            rule.recipient,
+            RecipientKind::Plot | RecipientKind::PlotInCityContext
+        ) && !rule.conditions.iter().any(|condition| {
+            matches!(
+                condition,
+                RecipientCondition::SameCity | RecipientCondition::WithinRadius(_)
+            )
+        }),
+        "policy modifier requires a plot recipient and conditions without a source city or plot",
+    )?;
+    require(
+        rule.conditions
+            .iter()
+            .filter(|condition| matches!(condition, RecipientCondition::OperatingImprovement(_)))
+            .count()
+            == 1
+            && !rule.conditions.contains(&RecipientCondition::NoImprovement),
+        "policy plot modifier requires exactly one operating improvement condition",
+    )?;
+    validate_additive_city_or_plot_yield_rule(rules, rule)
+}
+
+fn validate_additive_city_or_plot_yield_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
     require(
         matches!(
             rule.recipient,
@@ -865,7 +890,7 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
             "regional building modifier requires a city, SameOwner and WithinRadius conditions, and one additive Amenities operation",
         );
     }
-    validate_additive_building_yield_rule(rules, rule)
+    validate_additive_city_or_plot_yield_rule(rules, rule)
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {

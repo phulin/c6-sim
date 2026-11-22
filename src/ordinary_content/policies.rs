@@ -45,6 +45,14 @@ fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> Policy
     })
 }
 
+fn improvement_modifier(kind: &str, value: Value) -> PolicyEffect {
+    PlotModifier(Rule {
+        recipient: RecipientKind::PlotInCityContext,
+        conditions: vec![RecipientCondition::OperatingImprovement(kind.into())],
+        operations: vec![Add(value)],
+    })
+}
+
 fn combat_modifier(conditions: Vec<CombatRecipientCondition>, strength: i32) -> PolicyEffect {
     CombatModifier(crate::modifier::CombatModifier {
         conditions,
@@ -300,7 +308,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                ImprovementYields("farm".into(), y(0, 100, 0, 0, 0, 0)),
+                improvement_modifier("farm", Value::Production(100)),
                 city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
                 IndustrialAdjacencyFood,
                 GreatPeoplePercent(-50),
@@ -3287,7 +3295,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             }
             "collectivism" => {
                 card.effects = vec![
-                    ImprovementYields("farm".into(), y(100, 0, 0, 0, 0, 0)),
+                    improvement_modifier("farm", Value::Food(100)),
                     city_modifier(CityCondition::All, vec![Add(Value::Housing(2))]),
                     Adjacency("industrial_zone".into(), 100),
                     GreatPeoplePercent(-50),

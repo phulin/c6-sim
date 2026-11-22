@@ -285,7 +285,7 @@ pub struct WonderModifier<'a> {
     pub adjustments: Adjustments,
 }
 
-/// An applicable rule declared by a policy active for the city's current owner.
+/// An applicable city or plot adjustment from a policy active for the city's current owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PolicyModifier<'a> {
     pub policy: &'a str,
@@ -376,6 +376,13 @@ struct RecipientFacts<'a> {
     policy_loyalty: CityPolicyLoyaltyFacts,
 }
 
+fn operating_improvement(plot: &Plot) -> Option<&str> {
+    plot.improvement
+        .as_ref()
+        .filter(|improvement| !improvement.pillaged)
+        .map(|improvement| improvement.kind.as_str())
+}
+
 impl<'a> RecipientFacts<'a> {
     fn resolve(rules: &'a Ruleset, game: &'a Game, recipient: Recipient) -> Option<Self> {
         let (city_id, explicit_plot) = match recipient {
@@ -462,11 +469,9 @@ impl<'a> RecipientFacts<'a> {
                 self.plot.is_some_and(|plot| plot.feature == Some(*feature))
             }
             RecipientCondition::Lake => crate::ordinary_content::is_lake(game, self.location.plot),
-            RecipientCondition::OperatingImprovement(kind) => self.plot.is_some_and(|plot| {
-                plot.improvement
-                    .as_ref()
-                    .is_some_and(|improvement| !improvement.pillaged && improvement.kind == *kind)
-            }),
+            RecipientCondition::OperatingImprovement(kind) => {
+                self.plot.and_then(operating_improvement) == Some(kind.as_str())
+            }
             RecipientCondition::NoImprovement => {
                 self.plot.is_some_and(|plot| plot.improvement.is_none())
             }
@@ -726,6 +731,65 @@ pub(crate) fn wonder_great_person_points<'a>(
     })
 }
 
+fn active_indexed_policy_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+) -> impl Iterator<Item = (&'a str, usize, &'a PolicyEffect)> + 'a {
+    active_policy_definitions(rules, game, owner).flat_map(|(policy, definition)| {
+        definition
+            .effects
+            .iter()
+            .enumerate()
+            .map(move |(index, effect)| (policy, index, effect))
+    })
+}
+
+/// Resolve additive plot adjustments in active policy key and effect order.
+pub fn plot_policy_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    plot: PlotId,
+) -> impl Iterator<Item = PolicyModifier<'a>> + 'a {
+    let recipient = game
+        .board
+        .get(plot)
+        .and_then(operating_improvement)
+        .and_then(|improvement| {
+            let facts = RecipientFacts::resolve(rules, game, Recipient::Plot { city, plot })?;
+            Some((facts, improvement))
+        });
+    recipient.into_iter().flat_map(move |(facts, improvement)| {
+        let owner = facts.location.owner;
+        active_indexed_policy_effects(rules, game, owner).filter_map(
+            move |(policy, effect_index, effect)| {
+                let adjustments = match effect {
+                    PolicyEffect::PlotModifier(rule) => {
+                        facts.assess(game, None, owner, || None, rule)?
+                    }
+                    PolicyEffect::ImprovementYields(kind, yields) if kind == improvement => {
+                        Adjustments {
+                            add: Values {
+                                yields: *yields,
+                                ..Values::default()
+                            },
+                            ..Adjustments::default()
+                        }
+                    }
+                    _ => return None,
+                };
+                Some(PolicyModifier {
+                    policy,
+                    owner,
+                    effect_index,
+                    adjustments,
+                })
+            },
+        )
+    })
+}
+
 /// Resolve recurring city adjustments in active policy key and effect order.
 pub fn city_policy_modifiers<'a>(
     rules: &'a Ruleset,
@@ -789,15 +853,8 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
         .flat_map(move |mut facts| {
             facts.policy_loyalty = loyalty_facts;
             let owner = facts.location.owner;
-            active_policy_definitions(rules, game, owner)
-                .flat_map(|(key, policy)| {
-                    policy
-                        .effects
-                        .iter()
-                        .enumerate()
-                        .map(move |(index, effect)| (key, index, effect))
-                })
-                .filter_map(move |(policy, effect_index, effect)| {
+            active_indexed_policy_effects(rules, game, owner).filter_map(
+                move |(policy, effect_index, effect)| {
                     let adjustments = match effect {
                         PolicyEffect::CityModifier(rule)
                         | PolicyEffect::CityYieldModifier(rule) => {
@@ -826,7 +883,8 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
                         effect_index,
                         adjustments,
                     }))
-                })
+                },
+            )
         })
 }
 
