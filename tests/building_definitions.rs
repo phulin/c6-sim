@@ -57,7 +57,7 @@ fn fixture() -> (Ruleset, Game, CityId, DistrictId) {
 }
 
 #[test]
-fn stock_replacements_inherit_except_explicit_palgum_override_and_serialize_all_effects() {
+fn stock_replacements_inherit_with_explicit_overrides_and_serialize_all_effects() {
     let rules = Ruleset::stock();
     assert_eq!(rules.buildings["monument"].effects, vec![Loyalty(1)]);
     for (key, unique) in &rules.unique_content {
@@ -79,12 +79,15 @@ fn stock_replacements_inherit_except_explicit_palgum_override_and_serialize_all_
             );
         }
         for rule in &rules.buildings[base].modifier_rules {
-            let expected = usize::from(
-                !(key == "palgum"
-                    && rule
-                        .conditions
-                        .contains(&RecipientCondition::ResourceClass(ResourceClass::Bonus))),
-            );
+            let palgum_override = key == "palgum"
+                && rule
+                    .conditions
+                    .contains(&RecipientCondition::ResourceClass(ResourceClass::Bonus));
+            let electronics_factory_override = key == "electronics_factory"
+                && rule
+                    .conditions
+                    .contains(&RecipientCondition::SourceCityPowered);
+            let expected = usize::from(!palgum_override && !electronics_factory_override);
             assert_eq!(
                 rules.buildings[key]
                     .modifier_rules
@@ -108,6 +111,7 @@ fn stock_replacements_inherit_except_explicit_palgum_override_and_serialize_all_
     let restored: Ruleset = serde_json::from_str(&json).unwrap();
     for (key, def) in &rules.buildings {
         assert_eq!(def.effects, restored.buildings[key].effects);
+        assert_eq!(def.power_load, restored.buildings[key].power_load);
         assert_eq!(def.modifier_rules, restored.buildings[key].modifier_rules);
     }
     let mut old = serde_json::to_value(&rules.buildings["monument"]).unwrap();
