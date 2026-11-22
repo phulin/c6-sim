@@ -54,18 +54,31 @@ pub fn eligible_border_tile(game: &Game, city: CityId, plot: PlotId, radius: u32
     let Some(c) = game.cities.get(city) else {
         return false;
     };
-    game.board.get(plot).is_some_and(|p| {
-        p.owner.is_none() && p.city.is_none() && p.district.is_none() && p.wonder.is_none()
-    }) && game
-        .board
-        .distance(c.plot, plot)
-        .is_some_and(|d| d > 0 && d <= radius)
+    unclaimed_border_lot(game, c.plot, plot, radius).is_some()
         && game.board.neighbors(plot).iter().any(|n| {
             c.territory.contains(n) && game.board.get(*n).is_some_and(|p| p.owner == Some(c.owner))
         })
 }
-/// Deliberate purchase approximation: 50 gold plus 15 per ring beyond first,
-/// 5 per previous purchase, scaled by completed research progress; rounded to 5 gold.
+
+fn unclaimed_border_lot(
+    game: &Game,
+    center: PlotId,
+    plot: PlotId,
+    radius: u32,
+) -> Option<(&Plot, u32)> {
+    let tile = game.board.get(plot)?;
+    if tile.owner.is_some()
+        || tile.city.is_some()
+        || tile.district.is_some()
+        || tile.wonder.is_some()
+    {
+        return None;
+    }
+    let distance = game.board.distance(center, plot)?;
+    (1..=radius).contains(&distance).then_some((tile, distance))
+}
+
+/// Approximate tile purchase quote at the saved Game Speed, in hundredths of Gold.
 pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Option<i32> {
     let c = game.cities.get(city)?;
     if !eligible_border_tile(game, city, plot, 3) {
@@ -75,20 +88,27 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
     if p.kind == PlayerKind::CityState {
         return None;
     }
-    Some(tile_cost_for_facts(
+    Some(tile_cost_at_speed(
         tile_purchase_research_percent(rules, p, game.world.start_era),
         game.board.distance(c.plot, plot)?,
         city_state(game, city).map_or(0, |s| s.purchased_tiles),
         crate::ordinary_content::plot_purchase_discount(rules, game, c.owner),
+        crate::environment::speed_percent(game),
     ))
 }
 
+/// Standard-speed quote, including the five-Gold rounding before the discount.
 pub fn tile_cost_for_facts(progress: i32, distance: u32, bought: u32, discount: i32) -> i32 {
-    let distance = i64::from(distance);
-    let bought = i64::from(bought);
-    let progress = i64::from(progress);
+    tile_cost_at_speed(progress, distance, bought, discount, 100)
+}
+
+fn tile_cost_at_speed(progress: i32, distance: u32, bought: u32, discount: i32, speed: u32) -> i32 {
+    let distance = i128::from(distance);
+    let bought = i128::from(bought);
+    let progress = i128::from(progress);
     let gold = ((50 + 15 * (distance - 1) + 5 * bought) * (100 + progress) / 100 / 5) * 5;
-    (gold * i64::from((100 - discount).max(0))).min(i32::MAX as i64) as i32
+    let discounted_hundredths = gold * (100 - i128::from(discount)).max(0);
+    (discounted_hundredths * i128::from(speed) / 100).min(i128::from(i32::MAX)) as i32
 }
 /// Current Purchase button permission for one actor-known local city lot.
 /// A blocked lot discloses no owner, development, identity or obstruction detail.
@@ -801,30 +821,48 @@ pub(crate) fn credit_food(
     assign_citizens(rules, game, city);
     events
 }
+/// Approximate Standard-speed Culture required for the next cultural claim.
 pub fn border_culture_threshold(culture_tiles: u32) -> i32 {
-    // The public formula is nonintegral; floor to hundredths, with a bounded conversion.
-    ((10.0 + (6.0 * f64::from(culture_tiles)).powf(1.3)) * 100.0)
-        .floor()
-        .min(f64::from(i32::MAX)) as i32
+    standard_border_culture_threshold(culture_tiles).min(i64::from(i32::MAX)) as i32
 }
+
+fn standard_border_culture_threshold(culture_tiles: u32) -> i64 {
+    ((10.0 + (6.0 * f64::from(culture_tiles)).powf(1.3)) * 100.0).floor() as i64
+}
+
+/// Culture required for the next cultural claim, in hundredths, at the saved Game Speed.
+pub fn border_culture_threshold_for_game(game: &Game, culture_tiles: u32) -> i32 {
+    let standard = i128::from(standard_border_culture_threshold(culture_tiles));
+    (standard * i128::from(crate::environment::speed_percent(game)) / 100).min(i128::from(i32::MAX))
+        as i32
+}
+
 /// Shared deterministic approximation of the next culture-border tile.
 pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
     let c = game.cities.get(city)?;
-    game.board
-        .ids()
-        .filter(|p| eligible_border_tile(game, city, *p, 5))
-        .min_by_key(|p| {
-            let t = game.board.get(*p).unwrap();
-            (
-                game.board.distance(c.plot, *p).unwrap(),
-                std::cmp::Reverse(i32::from(t.resource.is_some())),
+    let frontier: BTreeSet<_> = c
+        .territory
+        .iter()
+        .copied()
+        .filter(|p| game.board.get(*p).is_some_and(|t| t.owner == Some(c.owner)))
+        .flat_map(|p| game.board.neighbors(p))
+        .collect();
+    frontier
+        .into_iter()
+        .filter_map(|plot| {
+            let (tile, distance) = unclaimed_border_lot(game, c.plot, plot, 5)?;
+            Some((
+                distance,
+                std::cmp::Reverse(tile.resource.is_some()),
                 std::cmp::Reverse(focus_score(
                     CitizenFocus::Balanced,
-                    crate::query::tile_yields(rules, game, *p),
+                    crate::query::tile_yields(rules, game, plot),
                 )),
-                *p,
-            )
+                plot,
+            ))
         })
+        .min()
+        .map(|(_, _, _, plot)| plot)
 }
 /// Free expansion shares ordinary culture-border placement and ownership hooks.
 /// It consumes no culture or purchase investment and does not advance their costs.
@@ -866,7 +904,7 @@ pub fn advance_borders(
     let mut events = vec![];
     loop {
         let s = city_state(game, city).unwrap();
-        let needed = border_culture_threshold(s.culture_tiles);
+        let needed = border_culture_threshold_for_game(game, s.culture_tiles);
         if s.border_culture < needed {
             break;
         }

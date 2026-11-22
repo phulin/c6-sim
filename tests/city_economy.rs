@@ -2,20 +2,26 @@ use c6_sim::{
     city_economy::{self as economy, Command, HappinessLevel},
     diplomacy::loyalty_breakdown,
     engine::{Command as EngineCommand, Simulator},
+    hex::Board,
     ids::*,
     model::*,
     modifier::{Condition, Effect, Modifier, Target},
     query,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     yields::Yields,
 };
 use std::{collections::BTreeSet, sync::Arc};
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
+    fixture_at_speed(GameSpeed::Standard)
+}
+
+fn fixture_at_speed(speed: GameSpeed) -> (Ruleset, Game, PlayerId, CityId) {
     let rules = Ruleset::stock();
     let game = new_game(
         &rules,
         GameConfig {
+            game_speed: speed,
             width: 20,
             height: 14,
             major_players: 2,
@@ -58,6 +64,168 @@ fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress()
     let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     assert_eq!(restored.systems.city_economy.cities[&city].culture_tiles, 1);
     economy::validate_state(&rules, &restored).unwrap();
+}
+
+#[test]
+fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
+    let choose_research = |sim: &mut Simulator, player| {
+        sim.execute(
+            player,
+            EngineCommand::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+        sim.execute(
+            player,
+            EngineCommand::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        )
+        .unwrap();
+    };
+    for (speed, first, next) in [
+        (GameSpeed::Online, 500, 1013),
+        (GameSpeed::Quick, 670, 1358),
+        (GameSpeed::Standard, 1000, 2027),
+        (GameSpeed::Epic, 1500, 3040),
+        (GameSpeed::Marathon, 3000, 6081),
+    ] {
+        let (rules, game, actor, city) = fixture_at_speed(speed);
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        choose_research(&mut sim, actor);
+        sim.execute(
+            actor,
+            EngineCommand::SetProduction {
+                city,
+                production: Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            economy::border_culture_threshold_for_game(&sim.game, 0),
+            first
+        );
+        assert_eq!(
+            economy::border_culture_threshold_for_game(&sim.game, 1),
+            next
+        );
+        let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
+        assert!(culture > 0);
+        let state = sim
+            .game
+            .systems
+            .city_economy
+            .cities
+            .entry(city)
+            .or_default();
+        state.culture_tiles = 1;
+        state.border_culture = next - culture - 1;
+        let territory = sim.game.cities.get(city).unwrap().territory.clone();
+        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        let state = &sim.game.systems.city_economy.cities[&city];
+        assert_eq!(state.border_culture, next - 1);
+        assert_eq!(state.culture_tiles, 1);
+        assert_eq!(sim.game.cities.get(city).unwrap().territory, territory);
+
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(
+            sim.game.systems.city_economy.cities[&city].border_culture,
+            next - 1
+        );
+        let other = sim.game.active_player;
+        choose_research(&mut sim, other);
+        sim.execute(other, EngineCommand::EndTurn).unwrap();
+        let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
+        let expected = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        let state = &sim.game.systems.city_economy.cities[&city];
+        assert_eq!(state.border_culture, culture - 1);
+        assert_eq!(state.culture_tiles, 2);
+        let new_territory = &sim.game.cities.get(city).unwrap().territory;
+        assert_eq!(
+            new_territory
+                .difference(&territory)
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![expected]
+        );
+        assert_eq!(sim.game.board.get(expected).unwrap().owner, Some(actor));
+    }
+}
+
+#[test]
+fn frontier_prefers_nearby_resources_yields_and_plot_id_across_wrap() {
+    let (rules, mut game, actor, city) = fixture();
+    let center = PlotId(0);
+    let east = PlotId(1);
+    let west = PlotId(13);
+    let southwest = PlotId(27);
+    game.systems.geography = Default::default();
+    game.board = Board::new(
+        14,
+        10,
+        true,
+        Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        },
+    );
+    let c = game.cities.get_mut(city).unwrap();
+    c.plot = center;
+    c.territory = BTreeSet::from([center]);
+    game.board.get_mut(center).unwrap().owner = Some(actor);
+    let pick = |game: &Game| economy::next_border_tile(&rules, game, city);
+    assert_eq!(pick(&game), Some(east));
+    game.board.get_mut(west).unwrap().hills = true;
+    assert_eq!(pick(&game), Some(west));
+    game.board.get_mut(southwest).unwrap().resource = Some("rice".into());
+    assert_eq!(pick(&game), Some(southwest));
+
+    let farther_resource = PlotId(12);
+    game.cities.get_mut(city).unwrap().territory.insert(west);
+    game.board.get_mut(west).unwrap().owner = Some(actor);
+    game.board.get_mut(farther_resource).unwrap().resource = Some("rice".into());
+    assert!(economy::eligible_border_tile(
+        &game,
+        city,
+        farther_resource,
+        5
+    ));
+    assert_eq!(pick(&game), Some(southwest));
+
+    let other = game.players.ids().find(|id| *id != actor).unwrap();
+    for tile in &mut game.board.plots {
+        tile.owner = Some(other);
+    }
+    for plot in [center, west, PlotId(12), PlotId(11), PlotId(10)] {
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        game.board.get_mut(plot).unwrap().owner = Some(actor);
+    }
+    let ring_five = PlotId(9);
+    let ring_six = PlotId(8);
+    let disconnected = PlotId(3);
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(PlotId(2));
+    for plot in [ring_five, ring_six, disconnected] {
+        game.board.get_mut(plot).unwrap().owner = None;
+    }
+    assert_eq!(game.board.distance(center, ring_five), Some(5));
+    assert!(economy::eligible_border_tile(&game, city, ring_five, 5));
+    assert!(!economy::eligible_border_tile(&game, city, disconnected, 5));
+    assert_eq!(pick(&game), Some(ring_five));
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .insert(ring_five);
+    game.board.get_mut(ring_five).unwrap().owner = Some(actor);
+    assert!(economy::eligible_border_tile(&game, city, ring_six, 6));
+    assert_eq!(pick(&game), None);
 }
 #[test]
 fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {

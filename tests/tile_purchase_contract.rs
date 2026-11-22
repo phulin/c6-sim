@@ -4,17 +4,18 @@ use c6_sim::{
     city_economy::{self as economy, Command as Purchase},
     ids::*,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
     visibility::observe_with_rules,
 };
 use std::sync::Arc;
 
-fn fixture() -> (Simulator, PlayerId, CityId, PlotId) {
+fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId, PlotId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
         GameConfig {
+            game_speed: speed,
             width: 20,
             height: 14,
             major_players: 2,
@@ -56,7 +57,7 @@ fn command(city: CityId, plot: PlotId) -> Command {
 
 #[test]
 fn stale_unseen_claim_blocks_purchase_without_refreshing_knowledge_or_revealing_owner() {
-    let (mut sim, actor, city, plot) = fixture();
+    let (mut sim, actor, city, plot) = fixture(GameSpeed::Marathon);
     sim.game
         .players
         .get_mut(actor)
@@ -83,64 +84,73 @@ fn stale_unseen_claim_blocks_purchase_without_refreshing_knowledge_or_revealing_
 
 #[test]
 fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng() {
-    let (mut sim, actor, city, plot) = fixture();
-    let cost = economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot).unwrap();
-    sim.game.players.get_mut(actor).unwrap().gold = cost - 1;
-    let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert_eq!(
-        obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
-        None
-    );
-    assert!(!from_observation(&sim.rules, &obs).contains(&command(city, plot)));
-    sim.game.players.get_mut(actor).unwrap().gold = cost;
-    let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    let space = from_observation(&sim.rules, &obs);
-    assert_eq!(
-        obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
-        Some(cost)
-    );
-    assert_eq!(
-        space.availability(&command(city, plot)),
-        Some(&Availability::Known)
-    );
-    let rng = serde_json::to_string(&sim.game.rng).unwrap();
-    let culture = sim
-        .game
-        .systems
-        .city_economy
-        .cities
-        .get(&city)
-        .map_or(0, |s| s.culture_tiles);
-    economy::validate(
-        &sim.rules,
-        &sim.game,
-        actor,
-        &Purchase::BuyTile { city, plot },
-    )
-    .unwrap();
-    economy::apply(
-        &sim.rules,
-        &mut sim.game,
-        actor,
-        Purchase::BuyTile { city, plot },
-    );
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
-    assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
-    assert!(sim.game.cities.get(city).unwrap().territory.contains(&plot));
-    assert_eq!(
-        sim.game.systems.city_economy.cities[&city].purchased_tiles,
-        1
-    );
-    assert_eq!(
-        sim.game.systems.city_economy.cities[&city].culture_tiles,
-        culture
-    );
-    assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
+    for (speed, percent) in [
+        (GameSpeed::Online, 50),
+        (GameSpeed::Quick, 67),
+        (GameSpeed::Standard, 100),
+        (GameSpeed::Epic, 150),
+        (GameSpeed::Marathon, 300),
+    ] {
+        let (mut sim, actor, city, plot) = fixture(speed);
+        let state = sim
+            .game
+            .systems
+            .city_economy
+            .cities
+            .entry(city)
+            .or_default();
+        state.purchased_tiles = 3;
+        state.culture_tiles = 2;
+        state.border_culture = 321;
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let distance = sim.game.board.distance(center, plot).unwrap() as i32;
+        let cost = (50 + 15 * (distance - 1) + 15) * percent;
+        assert_eq!(
+            economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
+            Some(cost)
+        );
+
+        sim.game.players.get_mut(actor).unwrap().gold = cost - 1;
+        let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        assert_eq!(
+            obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
+            None
+        );
+        assert!(!from_observation(&sim.rules, &obs).contains(&command(city, plot)));
+        assert!(sim.execute(actor, command(city, plot)).is_err());
+
+        sim.game.players.get_mut(actor).unwrap().gold = cost;
+        let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        assert_eq!(
+            obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
+            Some(cost)
+        );
+        assert_eq!(obs.city_economy.cities[&city].border_culture, 321);
+        assert_eq!(
+            from_observation(&sim.rules, &obs).availability(&command(city, plot)),
+            Some(&Availability::Known)
+        );
+        let other = sim.game.players.ids().find(|id| *id != actor).unwrap();
+        let foreign = observe_with_rules(&sim.rules, &sim.game, other).unwrap();
+        assert!(!foreign.city_economy.cities.contains_key(&city));
+        assert!(!foreign.domains.tile_purchases.unwrap().contains_key(&city));
+
+        let rng = serde_json::to_string(&sim.game.rng).unwrap();
+        sim.execute(actor, command(city, plot)).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+        assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
+        assert!(sim.game.cities.get(city).unwrap().territory.contains(&plot));
+        let state = &sim.game.systems.city_economy.cities[&city];
+        assert_eq!(state.purchased_tiles, 4);
+        assert_eq!(state.culture_tiles, 2);
+        assert_eq!(state.border_culture, 321);
+        assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
+    }
 }
 
 #[test]
 fn permissions_are_bounded_to_known_local_lots_and_missing_facts_never_guess() {
-    let (mut sim, actor, city, plot) = fixture();
+    let (mut sim, actor, city, plot) = fixture(GameSpeed::Standard);
     sim.game
         .players
         .get_mut(actor)

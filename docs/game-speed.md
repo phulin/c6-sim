@@ -28,6 +28,8 @@ Food required for the next city population scales by the saved speed percentage.
 
 Ordinary city Gold and Faith purchases of units and buildings scale the existing currency quote by the saved speed percentage, rounding down to hundredths after discounts, World Congress effects, policy modifiers and formation pricing. District purchases unlocked by established Governor Reyna or Moksha scale the currency quote after the Governor and city purchase rates. District placement and history retain their unscaled cost basis. Observation and checked execution use the same terms. Imported district purchase facts without a speed field use Standard pricing.
 
-Religious units, Rock Bands, and Naturalists account for speed in their respective Faith purchase formulas. For Naturalists, Game Speed scales the base price and the increase per previous purchase before applying the government discount and land-unit cost modifier. Tile purchases use their existing Gold pricing.
+Religious units, Rock Bands, and Naturalists account for speed in their respective Faith purchase formulas. For Naturalists, Game Speed scales the base price and the increase per previous purchase before applying the government discount and land-unit cost modifier.
 
-Border growth, per-turn yields, unit movement, and calendar progression are outside this speed model.
+The next cultural border claim and Gold tile purchase use the same saved cost percentage as an approximation. Game Speed scales the Standard Culture threshold after its initial rounding to hundredths and scales the Standard Gold quote after its price rounding and discount. Both results round down to hundredths. Culture income and the Culture bank keep their original amounts. See [city economy](city-economy.md).
+
+Per-turn yields, unit movement, and calendar progression are outside this speed model.
