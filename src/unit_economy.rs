@@ -94,12 +94,16 @@ pub(crate) fn can_recruit_definition(
     unlocked() && !hard_obsolete() && resource_requirement_met() && owned_identity()
 }
 
-/// Owner-resolved successors for training at the specified rank.
-pub(crate) fn training_successors(
+/// Strategically fundable successors for fresh training at the same rank.
+/// City recruitment gates are checked separately by the acquisition caller.
+pub(crate) fn fundable_training_successors(
     content: &ContentAccess<'_>,
     order: &UnitOrder,
+    retained: i32,
+    speed_percent: u32,
+    has_academy: bool,
 ) -> Vec<UnitOrder> {
-    let rules = content.rules;
+    let (rules, player) = (content.rules, content.player);
     let has_training_progression =
         |class| !matches!(class, UnitClass::Civilian | UnitClass::Religious);
     let Some(source) = rules
@@ -129,7 +133,17 @@ pub(crate) fn training_successors(
             && has_training_progression(current.class)
             && (current.class == UnitClass::Support) == (source.class == UnitClass::Support)
         {
-            candidates.push(UnitOrder::new(next, order.formation));
+            let successor = UnitOrder::new(next, order.formation);
+            let payment = crate::formation_production::city_resource_cost_at_speed(
+                current,
+                &successor,
+                retained,
+                speed_percent,
+                has_academy,
+            );
+            if can_pay_available(player, payment.as_ref()) {
+                candidates.push(successor);
+            }
         }
     }
     candidates

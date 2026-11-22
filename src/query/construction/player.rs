@@ -592,7 +592,13 @@ impl CityConstruction<'_, '_, '_> {
         let successors = if let Production::Unit(order) = item
             && checks_unit_supersession(self.city, item, method)
         {
-            unit_economy::training_successors(content, order)
+            unit_economy::fundable_training_successors(
+                content,
+                order,
+                unit_economy::adapter::acquisition_retained_percent(game, self.id),
+                speed_percent,
+                self.quotes.has_military_academy(),
+            )
         } else {
             Vec::new()
         };
@@ -695,7 +701,7 @@ impl CityConstruction<'_, '_, '_> {
             map: spatial_map.as_ref().unwrap_or(&self.map),
             expedition_destination: expedition_destination(game),
             speed_percent,
-            training_successors: Some(&successors),
+            fundable_successors: Some(&successors),
             district_discovery: None,
         };
         let mut assessment = eligibility(&context, item, method, None)?;
@@ -1152,7 +1158,7 @@ impl CityConstruction<'_, '_, '_> {
                                 map: &map,
                                 expedition_destination: ExpeditionDestination::STANDARD,
                                 speed_percent: self.view.quotes.speed,
-                                training_successors: None,
+                                fundable_successors: None,
                                 district_discovery: None,
                             };
                             for plan in canal_plans(&context, plot).0 {

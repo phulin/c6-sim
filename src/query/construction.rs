@@ -1508,7 +1508,7 @@ pub(crate) fn confirm_spatial_acquisition(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
-        training_successors: None,
+        fundable_successors: None,
         district_discovery: None,
     };
     let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
@@ -1534,7 +1534,7 @@ struct ConstructionContext<'a> {
     expedition_destination: ExpeditionDestination,
     speed_percent: u32,
     /// Admission only projects facts for the requested order and these candidates.
-    training_successors: Option<&'a [UnitOrder]>,
+    fundable_successors: Option<&'a [UnitOrder]>,
     district_discovery: Option<&'a CityDistrictDiscovery<'a>>,
 }
 
@@ -2367,16 +2367,17 @@ pub(crate) struct AcquisitionAssessment {
 
 pub(crate) const INSUFFICIENT_STRATEGIC_STOCK: &str = "insufficient strategic stock";
 
-/// Additional recruitment gates for a successor of the same domain.
+/// Additional recruitment gates for a successor of the same domain and rank.
 /// Its predecessors already share the same coast and harbor requirement.
 fn can_recruit_successor(
-    context: &ConstructionContext<'_>,
+    content: &ContentAccess<'_>,
+    city: &City,
+    city_facts: &CityConstructionFacts,
+    facts: &ConstructionFacts,
     order: &UnitOrder,
     method: AcquisitionMethod,
 ) -> bool {
-    let content = context.content;
     let (rules, player) = (content.rules, content.player);
-    let (city, city_facts, facts) = (context.city, context.city_facts, context.facts);
     let def = &rules.units[order.as_str()];
     if matches!(
         order.as_str(),
@@ -2396,24 +2397,6 @@ fn can_recruit_successor(
     {
         return false;
     }
-    let item = Production::Unit(order.clone());
-    let can_resume =
-        !matches!(method, AcquisitionMethod::Purchase { .. }) && !unit_needs_booking(city, &item);
-    if !can_resume
-        && !unit_economy::can_pay_available(
-            player,
-            crate::formation_production::city_resource_cost_at_speed(
-                def,
-                order,
-                city_facts.resource_retained_percent.unwrap_or(100),
-                context.speed_percent,
-                city_facts.has_military_academy,
-            )
-            .as_ref(),
-        )
-    {
-        return false;
-    }
     match method {
         AcquisitionMethod::Purchase { .. } if def.class == UnitClass::Support => false,
         AcquisitionMethod::Purchase { faith } => city_facts
@@ -2424,7 +2407,7 @@ fn can_recruit_successor(
     }
 }
 
-pub(crate) fn unit_needs_booking(city: &City, item: &Production) -> bool {
+fn unit_needs_booking(city: &City, item: &Production) -> bool {
     city.production_bank.invested(item) <= 0 && !city.production_bank.has_historical_payment(item)
 }
 
@@ -2587,9 +2570,17 @@ fn eligibility(
             let new_commitment = new_unit_commitment(c, item, method);
             let retained = cf.resource_retained_percent.unwrap_or(100);
             if checks_unit_supersession(c, item, method) {
-                let derive = || unit_economy::training_successors(content, k);
+                let derive = || {
+                    unit_economy::fundable_training_successors(
+                        content,
+                        k,
+                        retained,
+                        context.speed_percent,
+                        cf.has_military_academy,
+                    )
+                };
                 let derived;
-                let successors = if let Some(projected) = context.training_successors {
+                let successors = if let Some(projected) = context.fundable_successors {
                     projected
                 } else if let Some(unit) = observed_unit {
                     unit.successors.get_or_init(derive)
@@ -2597,10 +2588,9 @@ fn eligibility(
                     derived = derive();
                     &derived
                 };
-                if successors
-                    .iter()
-                    .any(|successor| can_recruit_successor(context, successor, method))
-                {
+                if successors.iter().any(|successor| {
+                    can_recruit_successor(content, c, cf, facts, successor, method)
+                }) {
                     return Err("unit superseded by a strategically affordable successor".into());
                 }
                 if new_commitment && !matches!(method, AcquisitionMethod::Queue) {
@@ -3296,12 +3286,15 @@ fn truth_acquisition_assessment(
     let successors = if let Production::Unit(order) = item
         && checks_unit_supersession(c, item, method)
     {
-        let formation = if matches!(method, AcquisitionMethod::UpdatingUnit) {
-            crate::model::UnitFormation::Single
-        } else {
-            order.formation
-        };
-        unit_economy::training_successors(&content, &UnitOrder::new(order.kind.clone(), formation))
+        let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
+        let has_academy = crate::formation_production::has_military_academy(rules, game, city);
+        unit_economy::fundable_training_successors(
+            &content,
+            order,
+            retained,
+            speed_percent,
+            has_academy,
+        )
     } else {
         Vec::new()
     };
@@ -3356,7 +3349,7 @@ fn truth_acquisition_assessment(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent,
-        training_successors: Some(&successors),
+        fundable_successors: Some(&successors),
         district_discovery: None,
     };
     let assessment = eligibility(&context, item, method, None)?;
@@ -3410,7 +3403,7 @@ pub fn canal_wonder_plans(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
-        training_successors: None,
+        fundable_successors: None,
         district_discovery: None,
     };
     canal_plans(&context, plot).0
@@ -3441,7 +3434,7 @@ pub(crate) fn truth_wonder_placement(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
-        training_successors: None,
+        fundable_successors: None,
         district_discovery: None,
     };
     let mut uncertain = None;
@@ -3726,7 +3719,7 @@ pub(crate) fn observed_production_options_with_catalog(
             map: &map,
             expedition_destination,
             speed_percent: o.game_speed_percent.unwrap_or(100),
-            training_successors: None,
+            fundable_successors: None,
             district_discovery: Some(&city_districts),
         };
         let mut items = Vec::new();
@@ -3841,11 +3834,16 @@ pub(crate) fn observed_production_options_with_catalog(
             queue_edits.push(edit_queue(QueueEdit::Retry));
         }
         let starting = c.production.is_none() && queue.is_empty();
+        let retained = cf.resource_retained_percent.unwrap_or(100);
         for (item, definition) in non_spatial_items
             .iter()
             .map(|(item, definition)| (item, definition))
             .chain(items.iter().map(|item| (item, &CatalogDefinition::Other)))
         {
+            // Funding depends on the rank and resource discount. Share the
+            // undiscounted result across cities, and share other results only
+            // across methods for this city and order.
+            let local_successors = OnceCell::new();
             let eligible_candidate = match (item, definition) {
                 (
                     Production::Unit(order),
@@ -3861,7 +3859,11 @@ pub(crate) fn observed_production_options_with_catalog(
                     Some(EligibleCandidate::Unit(ObservedUnit {
                         def: definition,
                         recruitment,
-                        successors: shared_successors,
+                        successors: if retained == 100 && !cf.has_military_academy {
+                            shared_successors
+                        } else {
+                            &local_successors
+                        },
                     }))
                 }
                 (_, CatalogDefinition::Building(building)) => {
