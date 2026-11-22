@@ -39,7 +39,7 @@ pub use conditional::{
 pub(crate) use conditional::{
     CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties, PlotBuildingEffect, RecipientFacts,
     RecipientLocation, RegionalBuildingAmenities, TradeRouteContext, WonderChannel,
-    building_training_experience_percent, city_building_modifiers_without_power,
+    building_training_experience_sources, city_building_modifiers_without_power,
     city_item_production_percent, city_modifiers, city_policy_defense_strength,
     city_policy_effects, city_policy_effects_with_loyalty_facts,
     city_policy_ranged_strike_strength, installed_wonder_plot_appeal, plot_building_effects,

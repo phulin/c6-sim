@@ -310,7 +310,7 @@ fn captured_settler_preserves_kind_and_clears_camp_on_entry() {
     assert_eq!(g.rng, before);
 }
 #[test]
-fn formation_unlock_bonus_and_escort_cleanup() {
+fn formation_unlock_preserves_actor_escort_and_unlinks_consumed_escort() {
     let (r, mut g) = fixture();
     let a = unit(&mut g, 0, "warrior", 0);
     let to = g.board.neighbors(PlotId(0))[0];
@@ -341,26 +341,96 @@ fn formation_unlock_bonus_and_escort_cleanup() {
         g.units.get(a).unwrap().movement,
         c6_sim::MovementPoints::ZERO
     );
-    for id in [a, c, d] {
-        assert_eq!(tactics::escort(&g, id), None);
-    }
+    assert_eq!(tactics::escort(&g, a), Some(c));
+    assert_eq!(tactics::escort(&g, c), Some(a));
+    assert_eq!(tactics::escort(&g, d), None);
+    assert!(!g.units.get(c).unwrap().movement.is_empty());
     assert_eq!(
         tactics::combat_bonus(&r, &g, a, None, true, tactics::AttackMethod::Melee),
         10
     );
-    act(
-        &r,
-        &mut g,
-        Command::LinkEscort {
-            military: a,
-            civilian: c,
-        },
-    );
-    assert_eq!(tactics::escort(&g, c), Some(a));
     g.units.remove(a);
     tactics::cleanup(&mut g);
     assert_eq!(tactics::escort(&g, c), None);
     assert!(!g.systems.tactics.units.contains_key(&a));
+}
+#[test]
+fn formation_grants_promotions_once_in_definition_order() {
+    let (r, mut g) = fixture_with_speed(GameSpeed::Quick);
+    let actor = PlayerId(0);
+    let survivor = unit(&mut g, actor.0, "warrior", 0);
+    let adjacent = g.board.neighbors(PlotId(0))[0];
+    let consumed = unit(&mut g, actor.0, "warrior", adjacent.0);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("nationalism".into());
+    let source = g.units.get_mut(consumed).unwrap();
+    source.experience = 200;
+    source
+        .promotions
+        .extend(["tortoise", "amphibious", "commando", "volley", "unknown"].map(String::from));
+    g.systems.tactics.promotion_levels.insert(consumed, 3);
+    tactics::grant_free_promotion(&r, &mut g, consumed, 2).unwrap();
+
+    act(
+        &r,
+        &mut g,
+        Command::FormFormation {
+            unit: survivor,
+            other: consumed,
+        },
+    );
+
+    let merged = g.units.get_mut(survivor).unwrap();
+    assert_eq!(
+        merged.promotions,
+        ["tortoise", "amphibious"].map(String::from).into()
+    );
+    assert_eq!(merged.experience, 100);
+    assert_eq!(tactics::promotion_level(&g, survivor), 3);
+    assert_eq!(tactics::free_promotion_count(&g, survivor), 0);
+    tactics::validate_state(&r, &g).unwrap();
+    g.systems.tactics.promotion_levels.insert(survivor, 8);
+    assert!(tactics::validate_state(&r, &g).is_err());
+    g.systems.tactics.promotion_levels.insert(survivor, 3);
+
+    let promote = Command::Promote {
+        unit: survivor,
+        promotion: "commando".into(),
+    };
+    let merged = g.units.get_mut(survivor).unwrap();
+    merged.movement = c6_sim::MovementPoints::ONE;
+    merged.experience -= 1;
+    assert!(tactics::validate(&r, &g, actor, &promote).is_err());
+    g.units.get_mut(survivor).unwrap().experience += 1;
+    act(&r, &mut g, promote);
+    assert_eq!(tactics::promotion_level(&g, survivor), 4);
+    tactics::validate_state(&r, &g).unwrap();
+}
+#[test]
+fn formation_keeps_the_larger_build_or_park_charge_count() {
+    for (kind, actor_charges, target_charges) in [("legion", 0, 1), ("mountie", 2, 1)] {
+        let (r, mut g) = fixture();
+        let a = unit(&mut g, 0, kind, 0);
+        let to = g.board.neighbors(PlotId(0))[0];
+        let b = unit(&mut g, 0, kind, to.0);
+        g.units.get_mut(a).unwrap().charges = actor_charges;
+        g.units.get_mut(b).unwrap().charges = target_charges;
+        g.players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .civics
+            .insert("nationalism".into());
+
+        act(&r, &mut g, Command::FormFormation { unit: a, other: b });
+
+        assert_eq!(
+            g.units.get(a).unwrap().charges,
+            actor_charges.max(target_charges)
+        );
+    }
 }
 #[test]
 fn class_promotions_are_explicit_and_conditional() {
@@ -641,26 +711,35 @@ fn snapshot_validation_rejects_invalid_escorts_and_formations() {
 }
 #[test]
 fn army_merges_three_and_uses_seventeen_strength() {
-    let (r, mut g) = fixture();
-    let a = unit(&mut g, 0, "warrior", 0);
-    let to = g.board.neighbors(PlotId(0))[0];
-    let b = unit(&mut g, 0, "warrior", to.0);
-    let next = g.board.neighbors(PlotId(0))[1].0;
-    let c = unit(&mut g, 0, "warrior", next);
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .civics
-        .extend(["nationalism".into(), "mobilization".into()]);
-    act(&r, &mut g, Command::FormFormation { unit: a, other: b });
-    g.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
-    act(&r, &mut g, Command::FormFormation { unit: a, other: c });
-    assert_eq!(tactics::formation(&g, a), 3);
-    assert_eq!(
-        tactics::combat_bonus(&r, &g, a, None, true, tactics::AttackMethod::Melee),
-        17
-    );
-    assert_eq!(g.units.len(), 1);
+    for single_acts in [false, true] {
+        let (r, mut g) = fixture();
+        let a = unit(&mut g, 0, "warrior", 0);
+        let to = g.board.neighbors(PlotId(0))[0];
+        let b = unit(&mut g, 0, "warrior", to.0);
+        let next = g.board.neighbors(PlotId(0))[1];
+        let c = unit(&mut g, 0, "warrior", next.0);
+        g.players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .civics
+            .extend(["nationalism".into(), "mobilization".into()]);
+        act(&r, &mut g, Command::FormFormation { unit: a, other: b });
+        let (unit, other, plot) = if single_acts {
+            (c, a, next)
+        } else {
+            (a, c, PlotId(0))
+        };
+        g.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ONE;
+        g.units.get_mut(other).unwrap().movement = c6_sim::MovementPoints::ZERO;
+        act(&r, &mut g, Command::FormFormation { unit, other });
+        assert_eq!(tactics::formation(&g, unit), 3);
+        assert_eq!(g.units.get(unit).unwrap().plot, plot);
+        assert_eq!(
+            tactics::combat_bonus(&r, &g, unit, None, true, tactics::AttackMethod::Melee),
+            17
+        );
+        assert_eq!(g.units.len(), 1);
+    }
 }
 #[test]
 fn barbarian_camp_occupant_does_not_clear_own_camp() {

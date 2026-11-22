@@ -953,6 +953,7 @@ enum PreparedAbility {
 }
 
 struct EffectActivation {
+    definition: &'static PersonDef,
     target: Target,
     plot: PlotId,
     city: Option<CityId>,
@@ -1038,6 +1039,7 @@ impl PersonActivation {
                     .map(|site| site.city)
                     .or_else(|| target_city(game, target));
                 let activation = EffectActivation {
+                    definition,
                     target: target.clone(),
                     plot,
                     city,
@@ -1261,6 +1263,7 @@ fn boost(
 impl EffectActivation {
     fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let Self {
+            definition,
             target,
             plot,
             city,
@@ -1418,13 +1421,33 @@ impl EffectActivation {
                     };
                     crate::tactics::grant_free_promotion(rules, game, id, 1)
                         .expect("validated GP promotion");
-                    *game
-                        .systems
-                        .culture
-                        .people_effects
-                        .unit_experience_percent
-                        .entry(id)
-                        .or_default() += experience_percent;
+                    use PermanentUnitAbility::*;
+                    let ability = match definition.id.as_str() {
+                        "himerios" => Some(HimeriosExperience),
+                        "timur" => Some(TimurExperience),
+                        "laskarina_bouboulina" => Some(LaskarinaBouboulinaExperience),
+                        "john_monash" => Some(JohnMonashExperience),
+                        "sergey_gorshkov" => Some(SergeyGorshkovExperience),
+                        "clancy_fernando" => Some(ClancyFernandoExperience),
+                        "vijaya_wimalaratne" => Some(VijayaWimalaratneExperience),
+                        _ => None,
+                    };
+                    if let Some(ability) = ability {
+                        game.units
+                            .get_mut(id)
+                            .unwrap()
+                            .permanent_abilities
+                            .entry(ability)
+                            .or_insert(experience_percent);
+                    } else if experience_percent != 0 {
+                        *game
+                            .systems
+                            .culture
+                            .people_effects
+                            .unit_experience_percent
+                            .entry(id)
+                            .or_default() += experience_percent;
+                    }
                 }
                 PersonEffect::Formation(n) => {
                     let Target::Unit(id) = target else {
@@ -1864,7 +1887,10 @@ pub fn unit_retirement_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (i32
     (
         strength,
         state.unit_movement.get(&id).copied().unwrap_or(0),
-        state.unit_experience_percent.get(&id).copied().unwrap_or(0),
+        u.permanent_ability_total(
+            PermanentAbilityEffect::RetirementExperience,
+            i64::from(state.unit_experience_percent.get(&id).copied().unwrap_or(0)),
+        ),
     )
 }
 /// Formations retain the stronger movement grant and one complete XP source.

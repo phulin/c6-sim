@@ -639,6 +639,69 @@ impl StandingOrder {
         matches!(self, Self::MoveTo { .. } | Self::AutomateExploration)
     }
 }
+/// Identity of a permanent ability granted to an individual unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PermanentUnitAbility {
+    BarracksExperience,
+    BasilikoiPaidesExperience,
+    StableExperience,
+    ArmoryExperience,
+    MilitaryAcademyExperience,
+    LighthouseExperience,
+    ShipyardExperience,
+    SeaportExperience,
+    HangarExperience,
+    AirportExperience,
+    OrduExperience,
+    OrduMovement,
+    RoyalNavyDockyardMovement,
+    ToquiFoundedCityExperience,
+    ToquiConqueredCityExperience,
+    HimeriosExperience,
+    TimurExperience,
+    LaskarinaBouboulinaExperience,
+    JohnMonashExperience,
+    SergeyGorshkovExperience,
+    ClancyFernandoExperience,
+    VijayaWimalaratneExperience,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PermanentAbilityEffect {
+    TrainingExperience,
+    TrainingMovement,
+    RetirementExperience,
+}
+
+impl PermanentUnitAbility {
+    fn effect(self) -> PermanentAbilityEffect {
+        use PermanentAbilityEffect::*;
+        match self {
+            Self::BarracksExperience
+            | Self::BasilikoiPaidesExperience
+            | Self::StableExperience
+            | Self::ArmoryExperience
+            | Self::MilitaryAcademyExperience
+            | Self::LighthouseExperience
+            | Self::ShipyardExperience
+            | Self::SeaportExperience
+            | Self::HangarExperience
+            | Self::AirportExperience
+            | Self::OrduExperience
+            | Self::ToquiFoundedCityExperience
+            | Self::ToquiConqueredCityExperience => TrainingExperience,
+            Self::OrduMovement | Self::RoyalNavyDockyardMovement => TrainingMovement,
+            Self::HimeriosExperience
+            | Self::TimurExperience
+            | Self::LaskarinaBouboulinaExperience
+            | Self::JohnMonashExperience
+            | Self::SergeyGorshkovExperience
+            | Self::ClancyFernandoExperience
+            | Self::VijayaWimalaratneExperience => RetirementExperience,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Unit {
     /// Original player eligible for founding grants from this starting Settler.
@@ -656,11 +719,14 @@ pub struct Unit {
     pub movement_start: Option<crate::MovementPoints>,
     pub attacks_remaining: u32,
     pub experience: u32,
+    /// Experience instruction without a named ability and legacy snapshot bonuses.
     #[serde(default)]
-    pub training_experience_percent: i32,
-    /// Permanent construction-time instruction, retained through ownership and upgrades.
+    pub training_experience_percent: i64,
+    /// Construction-time instruction without a named ability and legacy snapshot bonuses.
     #[serde(default)]
     pub training_movement_bonus: i32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub permanent_abilities: BTreeMap<PermanentUnitAbility, i32>,
     pub promotions: BTreeSet<Key>,
     pub charges: u32,
     /// Action history since the last activation began. Budget grants do not clear it.
@@ -679,6 +745,31 @@ pub struct Unit {
     pub embarked: bool,
 }
 impl Unit {
+    pub(crate) fn permanent_ability_total(&self, effect: PermanentAbilityEffect, base: i64) -> i32 {
+        let total = self
+            .permanent_abilities
+            .iter()
+            .filter(|(ability, _)| ability.effect() == effect)
+            .map(|(_, &value)| i64::from(value))
+            .sum::<i64>();
+        base.saturating_add(total)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    }
+
+    pub fn training_experience_bonus(&self) -> i32 {
+        self.permanent_ability_total(
+            PermanentAbilityEffect::TrainingExperience,
+            self.training_experience_percent,
+        )
+    }
+
+    pub fn training_movement_bonus(&self) -> i32 {
+        self.permanent_ability_total(
+            PermanentAbilityEffect::TrainingMovement,
+            i64::from(self.training_movement_bonus),
+        )
+    }
+
     /// Whether this unit requests policy attention; actual legal actions remain independent.
     pub fn needs_orders(&self) -> bool {
         self.standing_order == StandingOrder::None

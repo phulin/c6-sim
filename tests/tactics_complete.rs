@@ -1058,7 +1058,7 @@ fn tactical_observation_families_preserve_unknown_targets_and_gate_owned_choices
 }
 
 #[test]
-fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
+fn formation_combines_raw_experience_and_level_and_retains_actor_state() {
     let (mut r, mut g) = fixture();
     let survivor = unit(&mut g, 0, "warrior", PlotId(0));
     let consumed = unit(&mut g, 0, "warrior", PlotId(1));
@@ -1071,22 +1071,42 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
     {
         let a = g.units.get_mut(survivor).unwrap();
         a.hp = 20;
-        a.experience = 45;
+        a.experience = 120;
         a.training_experience_percent = 50;
+        a.training_movement_bonus = 1;
+        a.attacks_remaining = 2;
+        a.movement_start = Some(c6_sim::MovementPoints::from_whole(3));
+        a.standing_order = StandingOrder::Alert;
+        a.recovery_eligible = Some(true);
+        a.fortified = true;
+        a.fortified_turns = 2;
         a.promotions.insert("battlecry".into());
+        a.permanent_abilities
+            .insert(PermanentUnitAbility::HimeriosExperience, 25);
+        a.permanent_abilities
+            .insert(PermanentUnitAbility::StableExperience, 25);
     }
     {
         let b = g.units.get_mut(consumed).unwrap();
-        b.hp = 80;
+        b.hp = 81;
         b.experience = 30;
-        b.training_experience_percent = 25;
-        b.promotions.insert("tortoise".into());
+        b.training_experience_percent = 75;
+        b.training_movement_bonus = 2;
+        b.attacks_remaining = 0;
+        b.activity = UnitActivity::Attacked;
+        b.promotions
+            .extend(["tortoise".into(), "amphibious".into()]);
+        b.permanent_abilities.extend([
+            (PermanentUnitAbility::HimeriosExperience, 25),
+            (PermanentUnitAbility::TimurExperience, 25),
+            (PermanentUnitAbility::OrduExperience, 25),
+        ]);
     }
     g.systems
         .culture
         .people_effects
         .unit_experience_percent
-        .insert(consumed, 50);
+        .insert(consumed, 75);
     g.systems
         .culture
         .people_effects
@@ -1124,7 +1144,7 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
     assert_eq!(report.round, round);
     assert!(!s.game.units.contains(consumed));
     assert_eq!(s.game.players.get(actor).unwrap().units, [survivor]);
-    assert_eq!(tactics::free_promotion_count(&s.game, survivor), 2);
+    assert_eq!(tactics::free_promotion_count(&s.game, survivor), 1);
     assert_eq!(tactics::free_promotion_count(&s.game, consumed), 0);
     let merged = s.game.units.get(survivor).unwrap();
     assert_eq!(
@@ -1133,21 +1153,35 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
             merged.experience,
             merged.training_experience_percent
         ),
-        (50, 45, 25)
+        (51, 90, 50)
     );
-    assert_eq!(merged.promotions.len(), 2);
-    assert_eq!(tactics::promotion_level(&s.game, survivor), 1);
+    assert_eq!(merged.training_movement_bonus, 1);
+    assert_eq!(merged.training_experience_bonus(), 100);
+    assert_eq!(merged.activity, UnitActivity::Idle);
+    assert_eq!(merged.attacks_remaining, 2);
+    assert_eq!(merged.movement, c6_sim::MovementPoints::ZERO);
     assert_eq!(
-        s.game
-            .systems
-            .culture
-            .people_effects
-            .unit_experience_percent[&survivor],
+        merged.movement_start,
+        Some(c6_sim::MovementPoints::from_whole(3))
+    );
+    assert_eq!(merged.standing_order, StandingOrder::Alert);
+    assert_eq!(merged.recovery_eligible, Some(true));
+    assert!(merged.fortified);
+    assert_eq!(merged.fortified_turns, 2);
+    assert_eq!(
+        merged.promotions,
+        ["amphibious", "battlecry", "tortoise"]
+            .map(String::from)
+            .into()
+    );
+    assert_eq!(tactics::promotion_level(&s.game, survivor), 2);
+    assert_eq!(
+        c6_sim::culture::unit_retirement_bonuses(&s.rules, &s.game, survivor).2,
         50
     );
     assert_eq!(
         s.game.systems.culture.people_effects.unit_movement[&survivor],
-        2
+        1
     );
     assert!(
         !s.game
@@ -1162,7 +1196,9 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
         7
     );
     assert!(!s.game.systems.civilization.units.contains_key(&consumed));
-    s.game.units.get_mut(survivor).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    let merged = s.game.units.get_mut(survivor).unwrap();
+    merged.movement = c6_sim::MovementPoints::from_whole(2);
+    merged.experience -= 1;
     execute(
         &mut s,
         Command::Promote {
@@ -1170,14 +1206,59 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
             promotion: "commando".into(),
         },
     );
-    assert_eq!(tactics::promotion_level(&s.game, survivor), 2);
-    assert_eq!(tactics::free_promotion_count(&s.game, survivor), 1);
-    assert_eq!(s.game.units.get(survivor).unwrap().promotions.len(), 3);
+    assert_eq!(tactics::promotion_level(&s.game, survivor), 3);
+    assert_eq!(tactics::free_promotion_count(&s.game, survivor), 0);
+    assert_eq!(s.game.units.get(survivor).unwrap().promotions.len(), 4);
     assert_eq!(
         serde_json::to_string(&rng).unwrap(),
         serde_json::to_string(&s.game.rng).unwrap()
     );
     tactics::validate_state(&s.rules, &s.game).unwrap();
+}
+
+#[test]
+fn formation_inherits_timurs_experience_ability_without_his_promotion_credit() {
+    use c6_sim::culture::{self, Person, PersonLocation, Target};
+
+    let (r, mut g) = fixture();
+    let actor = PlayerId(0);
+    let survivor = unit(&mut g, actor.0, "warrior", PlotId(0));
+    let plot = g.board.neighbors(PlotId(0))[0];
+    let consumed = unit(&mut g, actor.0, "warrior", plot);
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("nationalism".into());
+    g.systems.culture.people.push(Person {
+        definition: "timur".into(),
+        owner: actor,
+        charges: 1,
+        location: PersonLocation::OnMap {
+            embarked: false,
+            plot,
+            movement: c6_sim::MovementPoints::ONE,
+        },
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    let activate = culture::Command::Activate {
+        person: 0,
+        target: Target::Unit(consumed),
+    };
+    culture::validate(&r, &g, actor, &activate).unwrap();
+    culture::apply(&r, &mut g, actor, activate);
+    assert_eq!(tactics::free_promotion_count(&g, consumed), 1);
+    assert_eq!(culture::unit_retirement_bonuses(&r, &g, consumed).2, 25);
+
+    let form = Command::FormFormation {
+        unit: survivor,
+        other: consumed,
+    };
+    tactics::validate(&r, &g, actor, &form).unwrap();
+    tactics::apply(&r, &mut g, actor, form);
+    assert_eq!(tactics::free_promotion_count(&g, survivor), 0);
+    assert_eq!(culture::unit_retirement_bonuses(&r, &g, survivor).2, 25);
 }
 
 #[test]

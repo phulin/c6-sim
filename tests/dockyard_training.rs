@@ -204,7 +204,7 @@ fn ships_train_from_production_and_purchase_including_carriers_not_land() {
             let id = train(&mut sim, city, kind, purchased);
             let bonus = i32::from(kind != "warrior");
             assert_eq!(
-                sim.game.units.get(id).unwrap().training_movement_bonus,
+                sim.game.units.get(id).unwrap().training_movement_bonus(),
                 bonus
             );
             assert_eq!(
@@ -230,7 +230,11 @@ fn operation_conversion_and_custom_definition_control_future_training() {
             0
         );
         assert_eq!(
-            sim.game.units.get(trained).unwrap().training_movement_bonus,
+            sim.game
+                .units
+                .get(trained)
+                .unwrap()
+                .training_movement_bonus(),
             1
         );
     }
@@ -268,7 +272,11 @@ fn operation_conversion_and_custom_definition_control_future_training() {
         0
     );
     assert_eq!(
-        sim.game.units.get(trained).unwrap().training_movement_bonus,
+        sim.game
+            .units
+            .get(trained)
+            .unwrap()
+            .training_movement_bonus(),
         1
     );
 }
@@ -429,7 +437,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
             .units
             .get(survivor)
             .unwrap()
-            .training_movement_bonus,
+            .training_movement_bonus(),
         1
     );
     sim.game
@@ -447,7 +455,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
             .units
             .get(survivor)
             .unwrap()
-            .training_movement_bonus,
+            .training_movement_bonus(),
         1
     );
     let snapshot = sim.snapshot_json().unwrap();
@@ -518,7 +526,7 @@ fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
         .iter()
         .find(|(_, u)| u.kind == "galley")
         .unwrap();
-    assert_eq!(unit.training_movement_bonus, 0);
+    assert_eq!(unit.training_movement_bonus(), 0);
     assert_eq!(sim.game.systems.tactics.strongest_melee, history);
     let before = sim.snapshot_json().unwrap();
     assert_eq!(
@@ -541,8 +549,8 @@ fn victoria_district_completion_grant_has_movement_but_no_city_experience() {
         .iter()
         .find(|(_, u)| u.kind == "galley")
         .expect("Dockyard completion grants Victoria a naval unit");
-    assert_eq!(unit.training_movement_bonus, 1);
-    assert_eq!(unit.training_experience_percent, 0);
+    assert_eq!(unit.training_movement_bonus(), 1);
+    assert_eq!(unit.training_experience_bonus(), 0);
     assert_eq!(
         sim.game.systems.tactics.strongest_melee[&PlayerId(0)],
         sim.rules.units["galley"].melee,

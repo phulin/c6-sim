@@ -185,7 +185,7 @@ fn formation_gates_costs_and_atomic_purchase() {
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
     assert_eq!(c6_sim::tactics::maintenance_percent(&s.game, id), 150);
     assert_eq!(
-        s.game.units.get(id).unwrap().training_experience_percent,
+        s.game.units.get(id).unwrap().training_experience_bonus(),
         75
     );
     for kind in ["builder", "battering_ram", "fighter", "giant_death_robot"] {
@@ -328,7 +328,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
             .units
             .get(planes[0])
             .unwrap()
-            .training_experience_percent,
+            .training_experience_bonus(),
         75
     );
     assert_eq!(
@@ -336,7 +336,7 @@ fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
             .units
             .get(planes[1])
             .unwrap()
-            .training_experience_percent,
+            .training_experience_bonus(),
         25
     );
 }
@@ -382,7 +382,7 @@ fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
     .unwrap();
     let unit = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
     assert_eq!(
-        s.game.units.get(unit).unwrap().training_experience_percent,
+        s.game.units.get(unit).unwrap().training_experience_bonus(),
         63
     );
     s.game
@@ -398,7 +398,7 @@ fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
     let snapshot = s.snapshot_json().unwrap();
     let s = Simulator::from_snapshot_json(Arc::clone(&s.rules), &snapshot).unwrap();
     assert_eq!(
-        s.game.units.get(unit).unwrap().training_experience_percent,
+        s.game.units.get(unit).unwrap().training_experience_bonus(),
         63
     );
 }
@@ -448,7 +448,7 @@ fn training_percentage_admission_and_extreme_combat_gain() {
     .unwrap();
     let unit = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
     assert_eq!(
-        s.game.units.get(unit).unwrap().training_experience_percent,
+        s.game.units.get(unit).unwrap().training_experience_bonus(),
         i32::MAX
     );
     assert!(tactics::experience_gain(&s.rules, &s.game, unit, Experience::CityDefense) > 2);
@@ -860,7 +860,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         s.rules.units["warrior"].melee + 10
     );
     assert_eq!(
-        s.game.units.get(id).unwrap().training_experience_percent,
+        s.game.units.get(id).unwrap().training_experience_bonus(),
         75
     );
     assert!(s.game.cities.get(city).unwrap().production.is_none());
@@ -878,7 +878,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
     )
     .unwrap();
     let id = s.game.units.ids().find(|id| !old.contains(id)).unwrap();
-    let experience = s.game.units.get(id).unwrap().training_experience_percent;
+    let experience = s.game.units.get(id).unwrap().training_experience_bonus();
     s.game
         .players
         .get_mut(a)
@@ -900,7 +900,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         s.rules.units[upgraded_kind].melee + 10
     );
     assert_eq!(
-        s.game.units.get(id).unwrap().training_experience_percent,
+        s.game.units.get(id).unwrap().training_experience_bonus(),
         experience
     );
 }

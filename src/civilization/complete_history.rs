@@ -853,8 +853,16 @@ pub fn unit_created(
                 .any(|gov| gov.city == city && gov.established_turn <= g.turn)
         })
     {
-        g.units.get_mut(id).unwrap().training_experience_percent +=
-            if c.founder == c.owner { 10 } else { 30 };
+        let (ability, amount) = if c.founder == c.owner {
+            (PermanentUnitAbility::ToquiFoundedCityExperience, 10)
+        } else {
+            (PermanentUnitAbility::ToquiConqueredCityExperience, 30)
+        };
+        g.units
+            .get_mut(id)
+            .unwrap()
+            .permanent_abilities
+            .insert(ability, amount);
     }
 }
 

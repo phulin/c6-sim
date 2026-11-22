@@ -10,7 +10,10 @@ use crate::{
     environment::ActorPowerLookup,
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, District, Era, Feature, Game, Key, PlayerKind, Plot, Production, Terrain},
+    model::{
+        City, District, Era, Feature, Game, Key, PermanentUnitAbility, PlayerKind, Plot,
+        Production, Terrain,
+    },
     ordinary_content::{
         BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS, PolicyEffect, TourismSource,
         WonderEffect, active_policy_definitions, city_condition, operating_building_definitions,
@@ -2619,22 +2622,27 @@ impl TrainingRecipient<'_> {
     }
 }
 
+pub(crate) struct BuildingTrainingExperience {
+    pub ability: Option<(PermanentUnitAbility, i32)>,
+    pub total: i64,
+}
+
 /// Collect instruction once per family, using the strongest operating family member's total.
-pub(crate) fn building_training_experience_percent(
+pub(crate) fn building_training_experience_sources(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     kind: &str,
-) -> i32 {
+) -> Vec<BuildingTrainingExperience> {
     let Some(definition) = rules.units.get(kind) else {
-        return 0;
+        return Vec::new();
     };
     let recipient = TrainingRecipient {
         city,
         kind,
         definition,
     };
-    let mut families = BTreeMap::<_, i64>::new();
+    let mut families = BTreeMap::<_, BuildingTrainingExperience>::new();
     for (_, _, building, definition) in operating_building_definitions(rules, game, city) {
         let mut amounts = definition
             .modifier_rules
@@ -2654,17 +2662,50 @@ pub(crate) fn building_training_experience_percent(
         if let Some(first) = amounts.next()
             && let Ok(family) = infrastructure::root(rules, ContentKind::Building, building)
         {
-            let total = first + amounts.sum::<i64>();
+            let ability = named_training_experience(building);
+            let (total, grants_ability) = amounts.fold(
+                (
+                    first,
+                    ability.is_some_and(|(_, expected)| first == i64::from(expected)),
+                ),
+                |(total, grants_ability), amount| {
+                    (
+                        total + amount,
+                        grants_ability
+                            || ability.is_some_and(|(_, expected)| amount == i64::from(expected)),
+                    )
+                },
+            );
+            let ability = ability.filter(|_| grants_ability);
             families
                 .entry(family)
-                .and_modify(|amount| *amount = (*amount).max(total))
-                .or_insert(total);
+                .and_modify(|source| {
+                    if total > source.total {
+                        *source = BuildingTrainingExperience { ability, total };
+                    }
+                })
+                .or_insert(BuildingTrainingExperience { ability, total });
         }
     }
-    families
-        .into_values()
-        .sum::<i64>()
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    families.into_values().collect()
+}
+
+fn named_training_experience(building: &str) -> Option<(PermanentUnitAbility, i32)> {
+    use PermanentUnitAbility::*;
+    Some(match building {
+        "barracks" => (BarracksExperience, 25),
+        "basilikoi_paides" => (BasilikoiPaidesExperience, 25),
+        "stable" => (StableExperience, 25),
+        "ordu" => (OrduExperience, 25),
+        "armory" => (ArmoryExperience, 25),
+        "military_academy" => (MilitaryAcademyExperience, 25),
+        "lighthouse" => (LighthouseExperience, 25),
+        "shipyard" => (ShipyardExperience, 25),
+        "seaport" => (SeaportExperience, 25),
+        "hangar" => (HangarExperience, 25),
+        "airport" => (AirportExperience, 50),
+        _ => return None,
+    })
 }
 
 /// Resolve matching flat local yield rules in city district, building key and rule order.

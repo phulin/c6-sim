@@ -8,6 +8,7 @@ pub struct PromotionDef {
     pub scales_cliffs: bool,
     pub prerequisites: &'static [&'static str],
 }
+/// Definitions in stock index order within each promotion class.
 pub const PROMOTIONS: &[PromotionDef] = &[
     PromotionDef {
         key: "battlecry",
@@ -304,22 +305,16 @@ pub const PROMOTIONS: &[PromotionDef] = &[
         prerequisites: &["spyglass", "ambush"],
     },
     PromotionDef {
-        key: "helmsman",
-        scales_cliffs: false,
-        class: UnitClass::NavalMelee,
-        prerequisites: &[],
-    },
-    PromotionDef {
         key: "embolon",
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "rutter",
+        key: "helmsman",
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
-        prerequisites: &["helmsman"],
+        prerequisites: &[],
     },
     PromotionDef {
         key: "reinforced_hull",
@@ -328,13 +323,19 @@ pub const PROMOTIONS: &[PromotionDef] = &[
         prerequisites: &["embolon"],
     },
     PromotionDef {
-        key: "convoy",
+        key: "rutter",
+        scales_cliffs: false,
+        class: UnitClass::NavalMelee,
+        prerequisites: &["helmsman"],
+    },
+    PromotionDef {
+        key: "auxiliary_ships",
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
         prerequisites: &["rutter", "reinforced_hull"],
     },
     PromotionDef {
-        key: "auxiliary_ships",
+        key: "convoy",
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
         prerequisites: &["rutter", "reinforced_hull"],
@@ -436,28 +437,28 @@ pub const PROMOTIONS: &[PromotionDef] = &[
         prerequisites: &[],
     },
     PromotionDef {
-        key: "scout_planes",
-        scales_cliffs: false,
-        class: UnitClass::NavalCarrier,
-        prerequisites: &[],
-    },
-    PromotionDef {
         key: "hangar_deck",
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
         prerequisites: &["flight_deck", "advanced_engines"],
     },
     PromotionDef {
-        key: "advanced_engines",
-        scales_cliffs: false,
-        class: UnitClass::NavalCarrier,
-        prerequisites: &["scout_planes", "hangar_deck"],
-    },
-    PromotionDef {
         key: "folding_wings",
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
         prerequisites: &["hangar_deck", "deck_crews"],
+    },
+    PromotionDef {
+        key: "scout_planes",
+        scales_cliffs: false,
+        class: UnitClass::NavalCarrier,
+        prerequisites: &[],
+    },
+    PromotionDef {
+        key: "advanced_engines",
+        scales_cliffs: false,
+        class: UnitClass::NavalCarrier,
+        prerequisites: &["scout_planes", "hangar_deck"],
     },
     PromotionDef {
         key: "deck_crews",
@@ -572,35 +573,55 @@ pub const NIHANG_PROMOTIONS: &[(&str, &[&str])] = &[
     ("sanjo", &["trehsool_mukh", "jangi_mojeh"]),
     ("jangi_kara", &["jangi_mojeh", "sanjo"]),
 ];
-pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
-    let special = match u.kind.as_str() {
+fn definitions(
+    rules: &Ruleset,
+    kind: &str,
+) -> impl Iterator<Item = (&'static str, &'static [&'static str])> + use<> {
+    let special = match kind {
         "warrior_monk" => Some(MONK_PROMOTIONS),
         "nihang" => Some(NIHANG_PROMOTIONS),
         _ => None,
     };
-    if let Some(entries) = special {
-        return entries
+    let class = rules.units.get(kind).map(|d| d.class);
+    special.unwrap_or_default().iter().copied().chain(
+        PROMOTIONS
             .iter()
-            .filter(|(k, req)| {
-                !u.promotions.contains(*k)
-                    && (req.is_empty() || req.iter().any(|k| u.promotions.contains(*k)))
-            })
-            .map(|(k, _)| *k)
-            .collect();
-    }
-    let Some(d) = rules.units.get(&u.kind) else {
-        return vec![];
-    };
-    PROMOTIONS
-        .iter()
-        .filter(|p| {
-            p.class == d.class
-                && !u.promotions.contains(p.key)
-                && (p.prerequisites.is_empty()
-                    || p.prerequisites.iter().any(|k| u.promotions.contains(*k)))
-        })
-        .map(|p| p.key)
+            .filter(move |p| special.is_none() && class == Some(p.class))
+            .map(|p| (p.key, p.prerequisites)),
+    )
+}
+
+fn can_gain(unit: &Unit, key: &str, prerequisites: &[&str]) -> bool {
+    !unit.promotions.contains(key)
+        && (prerequisites.is_empty() || prerequisites.iter().any(|k| unit.promotions.contains(*k)))
+}
+
+pub(super) fn formation_level_limit(rules: &Ruleset, unit: &Unit) -> usize {
+    // Include already-owned promotions outside the current tree, such as from earlier unit types.
+    unit.promotions.len()
+        + definitions(rules, &unit.kind)
+            .filter(|(key, _)| !unit.promotions.contains(*key))
+            .count()
+}
+
+pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
+    definitions(rules, &u.kind)
+        .filter(|(key, prerequisites)| can_gain(u, key, prerequisites))
+        .map(|(key, _)| key)
         .collect()
+}
+
+pub(super) fn inherit_formation_promotions(
+    rules: &Ruleset,
+    unit: &mut Unit,
+    source: &BTreeSet<Key>,
+) {
+    // Visit each definition once. Earlier grants can satisfy a later prerequisite.
+    for (key, prerequisites) in definitions(rules, &unit.kind) {
+        if source.contains(key) && can_gain(unit, key, prerequisites) {
+            unit.promotions.insert(key.into());
+        }
+    }
 }
 
 pub(crate) struct Plan {

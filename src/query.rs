@@ -1308,7 +1308,7 @@ fn unescorted_stats(
             _ => {}
         }
     }
-    movement += unit.training_movement_bonus
+    movement += unit.training_movement_bonus()
         + aura_movement
         + crate::diplomacy::levied_movement_bonus(game, id)
         + retired_movement

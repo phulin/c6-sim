@@ -211,16 +211,41 @@ pub(crate) fn award_recon_discovery_experience(
 
 /// Experience instruction from operating buildings is recorded on the trained unit.
 pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
-    crate::modifier::building_training_experience_percent(rules, game, city, kind)
+    let total = crate::modifier::building_training_experience_sources(rules, game, city, kind)
+        .into_iter()
+        .map(|source| source.total)
+        .sum::<i64>();
+    total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// The transferable experience modifier is one complete source, not independent
-/// maxima of its construction, civilization and retired-person components.
+pub(crate) fn record_training_experience(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    id: UnitId,
+) {
+    let kind = game.units.get(id).unwrap().kind.as_str();
+    let sources = crate::modifier::building_training_experience_sources(rules, game, city, kind);
+    let unit = game.units.get_mut(id).unwrap();
+    let mut total = 0;
+    let mut named_total = 0;
+    for source in sources {
+        total += source.total;
+        if let Some((ability, amount)) = source.ability {
+            unit.permanent_abilities.insert(ability, amount);
+            named_total += i64::from(amount);
+        }
+    }
+    let residual = total.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) - named_total;
+    unit.training_experience_percent = unit.training_experience_percent.saturating_add(residual);
+}
+
+/// Experience modifiers retained by an individual unit.
 pub fn inherited_experience_percent(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let training = game
         .units
         .get(id)
-        .map_or(0, |u| i64::from(u.training_experience_percent));
+        .map_or(0, |u| i64::from(u.training_experience_bonus()));
     let civilization = i64::from(crate::civilization::complete::experience_percent(
         rules, game, id,
     ));
@@ -231,8 +256,17 @@ pub fn inherited_experience_percent(rules: &Ruleset, game: &Game, id: UnitId) ->
 /// Instruction is acquired at creation, never inferred from the current owner.
 /// Keshig's definition opts in despite its ranged promotion class.
 pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
+    training_movement_instruction(rules, game, city, kind).0
+}
+
+pub(crate) fn training_movement_instruction(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+) -> (i32, Option<(PermanentUnitAbility, i32)>) {
     let Some(unit) = rules.units.get(kind) else {
-        return 0;
+        return (0, None);
     };
     let cavalry = unit.domain == Domain::Land
         && (unit.cavalry_training
@@ -240,7 +274,9 @@ pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind:
                 unit.class,
                 UnitClass::LightCavalry | UnitClass::HeavyCavalry
             ));
-    game.cities
+    let mut named = None;
+    let total = game
+        .cities
         .get(city)
         .into_iter()
         .flat_map(|c| &c.districts)
@@ -248,17 +284,27 @@ pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind:
         .filter(|d| d.city == city && crate::production::district_operational(d))
         .map(|d| {
             let naval = if unit.domain == Domain::Sea {
-                rules
+                let bonus = rules
                     .districts
                     .get(&d.kind)
-                    .map_or(0, |def| def.naval_training_movement)
+                    .map_or(0, |def| def.naval_training_movement);
+                if d.kind == "royal_navy_dockyard" && bonus > 0 {
+                    named = Some((PermanentUnitAbility::RoyalNavyDockyardMovement, bonus));
+                }
+                bonus
             } else {
                 0
             };
             let mounted = if cavalry {
                 d.operating_buildings()
-                    .filter_map(|key| rules.buildings.get(key))
-                    .map(|def| def.cavalry_training_movement)
+                    .filter_map(|key| rules.buildings.get(key).map(|def| (key, def)))
+                    .map(|(key, def)| {
+                        let bonus = def.cavalry_training_movement;
+                        if key == "ordu" && bonus > 0 {
+                            named = Some((PermanentUnitAbility::OrduMovement, bonus));
+                        }
+                        bonus
+                    })
                     .max()
                     .unwrap_or(0)
             } else {
@@ -267,5 +313,6 @@ pub fn training_movement_bonus(rules: &Ruleset, game: &Game, city: CityId, kind:
             naval.max(mounted)
         })
         .max()
-        .unwrap_or(0)
+        .unwrap_or(0);
+    (total, named)
 }

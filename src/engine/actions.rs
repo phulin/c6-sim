@@ -1751,6 +1751,15 @@ pub(super) fn spawn_unit_with_origin(
     source: UnitAcquisitionSource,
 ) -> UnitId {
     let d = &rules.units[key];
+    let (training_movement, movement_ability) = home
+        .filter(|_| {
+            source.is_trained()
+                || (source == UnitAcquisitionSource::DistrictGrant
+                    && d.domain == crate::rules::Domain::Sea)
+        })
+        .map_or((0, None), |city| {
+            crate::tactics::training_movement_instruction(rules, game, city, key)
+        });
     let unit = Unit {
         owner: actor,
         kind: key.into(),
@@ -1758,15 +1767,9 @@ pub(super) fn spawn_unit_with_origin(
         hp: 100,
         movement: crate::MovementPoints::from_whole(d.movement),
         attacks_remaining: 1,
-        training_movement_bonus: home
-            .filter(|_| {
-                source.is_trained()
-                    || (source == UnitAcquisitionSource::DistrictGrant
-                        && d.domain == crate::rules::Domain::Sea)
-            })
-            .map_or(0, |city| {
-                crate::tactics::training_movement_bonus(rules, game, city, key)
-            }),
+        training_movement_bonus: training_movement
+            - movement_ability.map_or(0, |(_, amount)| amount),
+        permanent_abilities: movement_ability.into_iter().collect(),
         charges: d
             .charges
             .saturating_add(civilization::unit_charge_bonus(
@@ -1824,10 +1827,7 @@ pub(super) fn spawn_unit_with_origin(
     if let Some(city) = home
         && source.is_trained()
     {
-        let training = crate::tactics::training_experience_percent(rules, game, city, key);
-        let unit = game.units.get_mut(id).unwrap();
-        unit.training_experience_percent =
-            unit.training_experience_percent.saturating_add(training);
+        crate::tactics::record_training_experience(rules, game, city, id);
         let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
             + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
         if credits > 0

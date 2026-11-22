@@ -947,7 +947,10 @@ pub use experience::{
     Experience, experience_gain, inherited_experience_percent, shared_experience_gain,
     training_experience_percent, training_movement_bonus,
 };
-pub(crate) use experience::{ReconDiscovery, award_experience, award_recon_discovery_experience};
+pub(crate) use experience::{
+    ReconDiscovery, award_experience, award_recon_discovery_experience, record_training_experience,
+    training_movement_instruction,
+};
 pub(crate) mod pillage;
 pub(crate) use pillage::{Plan as InfrastructurePlan, prepare as prepare_infrastructure_action};
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
@@ -1185,9 +1188,15 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         .promotion_levels
         .iter()
         .any(|(id, level)| {
-            game.units
-                .get(*id)
-                .is_none_or(|u| *level as usize > u.promotions.len())
+            game.units.get(*id).is_none_or(|u| {
+                // A formation can inherit a level even if an ordered promotion grant fails.
+                let max_level = if formation(game, *id) > 1 {
+                    promotions::formation_level_limit(rules, u)
+                } else {
+                    u.promotions.len()
+                };
+                *level as usize > max_level
+            })
         })
     {
         return Err("invalid consumed promotion level".into());
@@ -1634,40 +1643,26 @@ impl FormationPlan {
             domain,
         } = self;
         let level = promotion_level(game, survivor).max(promotion_level(game, consumed));
-        let keep_source_experience = inherited_experience_percent(rules, game, consumed)
-            > inherited_experience_percent(rules, game, survivor);
+        let threshold =
+            experience_required_at_speed(level as usize, crate::environment::speed_percent(game));
         let source = game.units.get(consumed).unwrap();
-        // Leave the source unit intact for inheritance and escort removal.
         let promotions = source.promotions.clone();
-        let (hp, experience, training_movement) =
-            (source.hp, source.experience, source.training_movement_bonus);
+        let abilities = source.permanent_abilities.clone();
+        let (hp, experience, charges) = (source.hp, source.experience, source.charges);
         let dest = game.units.get_mut(survivor).unwrap();
-        dest.promotions.extend(promotions);
-        dest.experience = dest.experience.max(experience);
-        dest.training_movement_bonus = dest.training_movement_bonus.max(training_movement);
-        dest.hp = (dest.hp + hp + 1) / 2;
-        dest.mark_activity();
-        dest.movement = crate::MovementPoints::ZERO;
-        let credits =
-            free_promotion_count(game, survivor).max(free_promotion_count(game, consumed));
-        if credits > 0 {
-            game.systems
-                .tactics
-                .free_promotions
-                .insert(survivor, credits);
+        promotions::inherit_formation_promotions(rules, dest, &promotions);
+        for (ability, amount) in abilities {
+            dest.permanent_abilities.entry(ability).or_insert(amount);
         }
+        dest.experience = dest.experience.max(experience).min(threshold);
+        dest.hp = (dest.hp + hp + 1) / 2;
+        dest.charges = dest.charges.max(charges);
+        dest.movement = crate::MovementPoints::ZERO;
         game.systems
             .tactics
             .promotion_levels
             .insert(survivor, level);
-        detach_unit(rules, game, survivor);
-        crate::civilization::complete::merge_unit_effects(
-            game,
-            survivor,
-            consumed,
-            keep_source_experience,
-        );
-        crate::culture::merge_unit_effects(game, survivor, consumed, keep_source_experience);
+        crate::civilization::complete::merge_unit_effects(game, survivor, consumed, false);
         crate::geography::merge_unit_effects(game, survivor, consumed);
         remove_unit(rules, game, consumed);
         grant_formation(rules, game, survivor, rank).expect("validated unit formation");
@@ -1783,7 +1778,7 @@ pub fn formation_anti_air_bonus(game: &Game, id: UnitId) -> i32 {
     7 * i32::from(formation(game, id) > 1)
 }
 
-/// Selected promotion levels differ from unioned abilities after a formation merge.
+/// Stored promotion levels can differ from the number of granted abilities after a formation merge.
 /// Missing state falls back only for legacy snapshots and synthetic fixtures.
 pub fn promotion_level(game: &Game, id: UnitId) -> u32 {
     game.systems

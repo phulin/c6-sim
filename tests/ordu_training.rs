@@ -248,7 +248,7 @@ fn production_and_purchase_record_permanent_instruction_on_cavalry_only() {
             let id = train(&mut sim, city, kind, purchased);
             let u = sim.game.units.get(id).unwrap();
             assert_eq!(
-                (u.training_movement_bonus, u.training_experience_percent),
+                (u.training_movement_bonus(), u.training_experience_bonus()),
                 (bonus, xp),
                 "{kind} purchase={purchased}"
             );
@@ -311,7 +311,7 @@ fn operational_building_required_and_existing_instruction_is_durable() {
     );
     assert_eq!(movement(&sim, id), allowance);
     engine::transfer_unit(&sim.rules, &mut sim.game, id, PlayerId(1)).unwrap();
-    assert_eq!(sim.game.units.get(id).unwrap().training_movement_bonus, 1);
+    assert_eq!(sim.game.units.get(id).unwrap().training_movement_bonus(), 1);
     assert_eq!(movement(&sim, id), allowance);
 }
 #[test]
@@ -338,7 +338,7 @@ fn upgrades_merges_and_snapshots_retain_movement_without_stacking() {
     )
     .unwrap();
     assert_eq!(
-        sim.game.units.get(first).unwrap().training_movement_bonus,
+        sim.game.units.get(first).unwrap().training_movement_bonus(),
         1
     );
     sim.game
@@ -365,7 +365,7 @@ fn upgrades_merges_and_snapshots_retain_movement_without_stacking() {
     sim.execute(PlayerId(0), Command::UpgradeUnit { unit: first })
         .unwrap();
     assert_eq!(
-        sim.game.units.get(first).unwrap().training_movement_bonus,
+        sim.game.units.get(first).unwrap().training_movement_bonus(),
         1
     );
     let json = sim.snapshot_json().unwrap();
@@ -377,7 +377,7 @@ fn upgrades_merges_and_snapshots_retain_movement_without_stacking() {
             .units
             .get(first)
             .unwrap()
-            .training_experience_percent,
+            .training_experience_bonus(),
         25
     );
 }
@@ -416,7 +416,7 @@ fn free_grants_do_not_receive_city_instruction() {
         .find(|(_, u)| u.kind == "horseman")
         .unwrap();
     assert_eq!(
-        (u.training_movement_bonus, u.training_experience_percent),
+        (u.training_movement_bonus(), u.training_experience_bonus()),
         (0, 0)
     );
     assert_eq!(before, serde_json::to_string(&sim.game.rng).unwrap());
@@ -471,7 +471,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         .set_pillaged("ordu", true);
     let first = train(&mut sim, city, "horseman", false);
     assert_eq!(
-        sim.game.units.get(first).unwrap().training_movement_bonus,
+        sim.game.units.get(first).unwrap().training_movement_bonus(),
         0
     );
     sim.game
@@ -481,7 +481,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
         .buildings
         .set_pillaged("ordu", false);
     assert_eq!(
-        sim.game.units.get(first).unwrap().training_movement_bonus,
+        sim.game.units.get(first).unwrap().training_movement_bonus(),
         0
     );
     let second = train(&mut sim, city, "horseman", true);
@@ -504,7 +504,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
     )
     .unwrap();
     assert_eq!(
-        sim.game.units.get(first).unwrap().training_movement_bonus,
+        sim.game.units.get(first).unwrap().training_movement_bonus(),
         1
     );
     assert_eq!(
@@ -512,7 +512,7 @@ fn instruction_is_not_retroactive_and_formation_inherits_consumed_gift() {
             .units
             .get(first)
             .unwrap()
-            .training_experience_percent,
+            .training_experience_bonus(),
         25
     );
 }
