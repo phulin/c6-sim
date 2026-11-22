@@ -205,13 +205,16 @@ pub fn quote(
     } else {
         100
     };
-    let price = i64::from(def.cost) * progress / 100;
+    // Whole-Production bases truncate both research scaling and the discount
+    // before Game Speed is applied. Keep hundredths for fractional custom bases.
+    let precision = if def.cost % 100 == 0 { 100 } else { 1 };
+    let price = (i64::from(def.cost) / precision) * progress / 100;
     let price = if eligible {
         price * (100 - def.discount.percent()) / 100
     } else {
         price
     };
-    Some(price.clamp(0, i64::from(i32::MAX)) as i32)
+    Some((price * precision).clamp(0, i64::from(i32::MAX)) as i32)
 }
 pub fn cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str, purchase: bool) -> Option<i32> {
     quote(

@@ -27,6 +27,13 @@ fn fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
         civilization: "rome".into(),
         leader: "trajan".into(),
     };
+    fixture_for(rules, identity)
+}
+
+fn fixture_for(
+    rules: Ruleset,
+    identity: CivilizationSelection,
+) -> (Ruleset, Game, PlayerId, [CityId; 2]) {
     let game = new_game_with_roster(
         &rules,
         GameConfig {
@@ -136,6 +143,82 @@ fn seed(rules: &Ruleset, game: &mut Game, actor: PlayerId, cities: [CityId; 2], 
 }
 fn quote(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
     pricing::cost(rules, game, city, kind, false).unwrap()
+}
+
+#[test]
+fn district_research_scaling_and_discount_truncate_before_game_speed() {
+    let (mut rules, mut game, actor, cities) = fixture_for(
+        Ruleset::stock(),
+        CivilizationSelection {
+            civilization: "mali".into(),
+            leader: "mansa_musa".into(),
+        },
+    );
+    game.players.get_mut(actor).unwrap().technologies.extend(
+        [
+            "astrology",
+            "pottery",
+            "writing",
+            "currency",
+            "mining",
+            "masonry",
+            "animal_husbandry",
+        ]
+        .map(String::from),
+    );
+    let city = cities[0];
+    let holy_site = item(&rules, &game, city, "holy_site");
+    let suguba = item(&rules, &game, city, "suguba");
+    let cases = [(100, 9_700, 4_800, 2_800), (300, 29_100, 14_400, 8_400)];
+    for (speed, holy_price, full_price, _) in cases {
+        game.systems.environment.speed_percent = speed;
+        assert_eq!(
+            query::production_cost_in_city(&rules, &game, city, &holy_site),
+            Some(holy_price)
+        );
+        assert_eq!(
+            query::production_cost_in_city(&rules, &game, city, &suguba),
+            Some(full_price)
+        );
+    }
+    game.systems.environment.speed_percent = 100;
+    complete(&rules, &mut game, cities[0], "holy_site");
+    complete(&rules, &mut game, cities[1], "holy_site");
+    complete(&rules, &mut game, cities[1], "campus");
+    pricing::refresh(&rules, &mut game, actor);
+    let context = pricing::context(&rules, &game, actor).unwrap();
+    let suguba = item(&rules, &game, city, "suguba");
+    let other_suguba = item(&rules, &game, cities[1], "suguba");
+    for (speed, _, _, discounted_price) in cases {
+        game.systems.environment.speed_percent = speed;
+        assert_eq!(
+            query::production_cost_in_city(&rules, &game, city, &suguba),
+            Some(discounted_price)
+        );
+    }
+    production::select(&rules, &mut game, city, suguba.clone()).unwrap();
+    let Production::District { plot, .. } = suguba else {
+        unreachable!();
+    };
+    let district = game.board.get(plot).unwrap().district.unwrap();
+    assert_eq!(
+        game.districts.get(district).unwrap().construction_cost,
+        2_800
+    );
+    assert_eq!(
+        query::production_cost_in_city(&rules, &game, city, &suguba),
+        Some(8_400)
+    );
+    assert_eq!(
+        query::production_cost_in_city(&rules, &game, cities[1], &other_suguba),
+        Some(14_400)
+    );
+
+    rules.districts.get_mut("suguba").unwrap().cost = 2_701;
+    assert_eq!(
+        pricing::quote(&rules, &context, StartEra::Ancient, "suguba", false),
+        Some(2_932)
+    );
 }
 
 #[test]
@@ -726,7 +809,7 @@ fn preserve_thanh_government_receipts_and_captured_unique_families_use_installed
     for key in ["government_plaza", "diplomatic_quarter"] {
         assert_eq!(
             pricing::quote(&rules, &context, StartEra::Ancient, key, false),
-            Some(stock.districts[key].cost * 75 / 100)
+            Some(2_200)
         );
     }
     assert!(!stock.districts["thanh"].discount_count);
