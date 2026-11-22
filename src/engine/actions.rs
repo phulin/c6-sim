@@ -100,6 +100,9 @@ pub(super) enum PreparedAction<'r, C> {
     TheologicalCombat(religion::TheologicalCombatPlan),
     Condemn(religion::CondemnPlan),
     RecruitGreatPerson(crate::culture::RecruitmentPlan),
+    PassGreatPerson(crate::culture::PersonPass),
+    MoveGreatPerson(crate::culture::PersonMove),
+    TransferGreatPerson(crate::culture::PersonTransfer),
     ActivateGreatPerson(crate::culture::PersonActivation),
     RelocateGreatWork(crate::culture::WorkRelocation),
     Excavate(crate::culture::Excavation),
@@ -956,6 +959,27 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::culture::prepare_recruitment(rules, game, actor, *class, payment)
                 .map(PreparedAction::RecruitGreatPerson);
         }
+        Command::System(SystemCommand::Culture(crate::culture::Command::Pass { class })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::culture::PersonPass::prepare(game, actor, *class)
+                .map(PreparedAction::PassGreatPerson);
+        }
+        Command::System(SystemCommand::Culture(crate::culture::Command::MovePerson {
+            person,
+            to,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::culture::PersonMove::prepare(rules, game, actor, *person, *to)
+                .map(PreparedAction::MoveGreatPerson);
+        }
+        Command::System(SystemCommand::Culture(crate::culture::Command::TransferPerson {
+            person,
+            city,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::culture::PersonTransfer::prepare(rules, game, actor, *person, *city)
+                .map(PreparedAction::TransferGreatPerson);
+        }
         Command::System(SystemCommand::Culture(crate::culture::Command::Activate {
             person,
             target,
@@ -1229,6 +1253,15 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::RecruitGreatPerson(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::PassGreatPerson(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::MoveGreatPerson(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::TransferGreatPerson(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::ActivateGreatPerson(plan) => {

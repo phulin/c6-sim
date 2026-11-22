@@ -578,34 +578,29 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             {
                 continue;
             }
-            let transition =
-                d.class != Class::Admiral && embarked != (crate::query::is_water(t) && !deck_edge);
-            if let Some(from) = o.known_tiles.get(&current)
-                && !(transition && !movement.is_empty()
-                    || movement.can_step(
-                        super::people::person_surface_cost(
-                            from,
-                            t,
-                            o.known_river_edges.contains(&edge),
-                            d.class == Class::Admiral,
-                            embarked,
-                            deck_edge,
-                            o.embark_facilities.contains(&current)
-                                || o.embark_facilities.contains(&to),
-                            crate::civilization::traits::has(
-                                rules,
-                                &o.player,
-                                crate::civilization::traits::Trait::Knarr,
-                            ),
-                        ),
-                        people
-                            .person_movement_start
-                            .get(id)
-                            .copied()
-                            .unwrap_or(super::people::PERSON_BASE_MOVEMENT),
-                    ))
-            {
-                continue;
+            if let Some(from) = o.known_tiles.get(&current) {
+                let step = PersonStepSurface {
+                    admiral: d.class == Class::Admiral,
+                    embarked,
+                    deck_edge,
+                };
+                let cost = step.cost(
+                    from,
+                    t,
+                    o.known_river_edges.contains(&edge),
+                    o.embark_facilities.contains(&current) || o.embark_facilities.contains(&to),
+                    crate::civilization::traits::has(
+                        rules,
+                        &o.player,
+                        crate::civilization::traits::Trait::Knarr,
+                    ),
+                );
+                if step
+                    .remaining_movement(t, movement, people.person_movement_start.get(id), cost)
+                    .is_none()
+                {
+                    continue;
+                }
             }
             if d.class == Class::Admiral && !crate::canals::observed_naval_edge(o, current, to) {
                 continue;

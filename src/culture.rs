@@ -609,7 +609,7 @@ pub fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    let p = living_major(game, actor)?;
+    living_major(game, actor)?;
     let valid = match cmd {
         Command::BuildIndustry { unit, plot } => {
             can_build_industry(rules, game, actor, *unit, *plot)
@@ -619,30 +619,18 @@ pub fn validate(
         }
         Command::PlaceProduct { city, to } => can_place_product(game, actor, *city, to),
         Command::TransferPerson { person, city } => {
-            game.systems
-                .culture
-                .people
-                .get(*person as usize)
-                .is_some_and(|p| p.owner == actor)
-                && transfer_person_destination(rules, game, *person, *city).is_some()
+            return PersonTransfer::prepare(rules, game, actor, *person, *city).map(|_| ());
         }
-        Command::MovePerson { person, to } => people::can_move(rules, game, actor, *person, *to),
+        Command::MovePerson { person, to } => {
+            return PersonMove::prepare(rules, game, actor, *person, *to).map(|_| ());
+        }
         Command::PurchaseNaturalist { city } => {
             return NaturalistPurchase::prepare(rules, game, actor, *city).map(|_| ());
         }
         Command::Recruit { class, payment } => {
             return prepare_recruitment(rules, game, actor, *class, payment).map(|_| ());
         }
-        Command::Pass { class } => candidate(game, *class).is_some_and(|d| {
-            p.great_people_points.get(class.key()).copied().unwrap_or(0)
-                >= recruitment_cost(game, actor, d)
-                && !game
-                    .systems
-                    .culture
-                    .passed
-                    .get(&actor)
-                    .is_some_and(|s| s.contains(&d.id))
-        }),
+        Command::Pass { class } => return PersonPass::prepare(game, actor, *class).map(|_| ()),
         Command::Activate { person, target } => {
             return PersonActivation::prepare(rules, game, actor, *person, target).map(|_| ());
         }
@@ -675,18 +663,16 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::PlaceProduct { city, to } => place_product(game, actor, city, to),
         Command::TransferPerson { person, city } => {
-            let plot = transfer_person_destination(rules, game, person, city).unwrap();
-            if let PersonLocation::Unit(unit) =
-                game.systems.culture.people[person as usize].location
-            {
-                crate::tactics::detach_unit(rules, game, unit);
-            }
-            move_person_to(game, person, plot, crate::MovementPoints::ZERO);
+            return match PersonTransfer::prepare(rules, game, actor, person, city) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
         Command::MovePerson { person, to } => {
-            if !people::resolve_person_move(rules, game, person, to) {
-                return vec!["great person movement blocked".into()];
-            }
+            return match PersonMove::prepare(rules, game, actor, person, to) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
         Command::PurchaseNaturalist { city } => {
             return match NaturalistPurchase::prepare(rules, game, actor, city) {
@@ -699,43 +685,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .apply(rules, game);
         }
         Command::Pass { class } => {
-            let d = candidate(game, class).unwrap();
-            let sacrifice = recruitment_cost(game, actor, d) / 5;
-            *game
-                .players
-                .get_mut(actor)
-                .unwrap()
-                .great_people_points
-                .entry(class.key().into())
-                .or_default() -= sacrifice;
-            *game
-                .systems
-                .culture
-                .people_effects
-                .pass_discounts
-                .entry(d.id.clone())
-                .or_default() += sacrifice;
-            game.systems
-                .culture
-                .passed
-                .entry(actor)
-                .or_default()
-                .insert(d.id.clone());
-            if game
-                .players
-                .iter()
-                .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-                .all(|(id, _)| {
-                    game.systems
-                        .culture
-                        .passed
-                        .get(&id)
-                        .is_some_and(|s| s.contains(&d.id))
-                })
-            {
-                game.systems.culture.skipped.insert(d.id.clone());
-                people::advance_race(game, class);
-            }
+            return match PersonPass::prepare(game, actor, class) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
         Command::Activate { person, target } => {
             return match PersonActivation::prepare(rules, game, actor, person, &target) {

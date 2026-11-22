@@ -527,6 +527,63 @@ fn concealed_naval_occupant_stops_an_admiral_after_commitment() {
 }
 
 #[test]
+fn invalid_direct_great_person_decisions_leave_state_unchanged() {
+    use c6_sim::systems::{self, SystemCommand};
+
+    let (rules, mut game, origin) = fixture();
+    let actor = PlayerId(0);
+    let other = PlayerId(1);
+    let source = game.cities.get(origin).unwrap().plot;
+    let target = game.board.neighbors(source)[0];
+    let destination = add_stacking_city(&mut game, actor, PlotId(91));
+    let scientist = person(&mut game, "euclid", source);
+    stacking_unit(&mut game, actor, "builder", target);
+    let movement = Command::MovePerson {
+        person: scientist,
+        to: target,
+    };
+    let transfer = Command::TransferPerson {
+        person: scientist,
+        city: destination,
+    };
+    let pass = Command::Pass {
+        class: Class::Scientist,
+    };
+    culture::validate(&rules, &game, actor, &transfer).unwrap();
+
+    let assert_rejected = |game: &mut Game, actor: PlayerId, cmd: Command| {
+        let before = serde_json::to_string(game).unwrap();
+        let error = culture::validate(&rules, game, actor, &cmd).unwrap_err();
+        assert_eq!(
+            culture::apply(&rules, game, actor, cmd.clone()),
+            [error.as_str()]
+        );
+        assert_eq!(serde_json::to_string(game).unwrap(), before);
+        assert_eq!(
+            systems::apply(&rules, game, actor, SystemCommand::Culture(cmd)),
+            [error]
+        );
+        assert_eq!(serde_json::to_string(game).unwrap(), before);
+    };
+    assert_rejected(&mut game, actor, movement);
+    assert_rejected(&mut game, other, transfer);
+    assert_rejected(&mut game, actor, pass.clone());
+
+    let candidate = culture::candidate(&game, Class::Scientist).unwrap();
+    let cost = culture::recruitment_cost(&game, actor, candidate);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert("scientist".into(), cost);
+    assert_eq!(
+        culture::apply(&rules, &mut game, actor, pass.clone()),
+        ["culture action completed"]
+    );
+    assert_rejected(&mut game, actor, pass);
+}
+
+#[test]
 fn only_charged_people_on_the_map_contribute_sight_to_their_owners() {
     let (rules, mut game, _) = fixture();
     let actor = PlayerId(0);
