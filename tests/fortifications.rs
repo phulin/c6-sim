@@ -5,6 +5,7 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget, Command, Simulator},
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
+    model::Game,
     production,
     systems::SystemCommand,
     tactics,
@@ -16,6 +17,23 @@ fn view(sim: &Simulator, id: S) -> f::FortifiedSite {
 
 fn siege_city(sim: &Simulator) -> CityId {
     sim.game.board.get(PlotId(150)).unwrap().city.unwrap()
+}
+
+fn stock_nuclear_device(game: &mut Game) {
+    use c6_sim::{air, environment, setup::GameSpeed};
+    let actor = PlayerId(0);
+    assert_eq!(
+        environment::speed_percent(game),
+        GameSpeed::Standard.percent()
+    );
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("uranium".into(), 10);
+    air::on_project_completed(game, actor, "manhattan_project");
+    air::validate_project(game, actor, "build_nuclear_device").unwrap();
+    air::on_project_completed(game, actor, "build_nuclear_device");
 }
 
 #[test]
@@ -487,7 +505,7 @@ fn air_targets_district_without_bypassing_protected_military() {
 }
 #[test]
 fn successful_nuclear_footprint_stamps_district_outside_city_footprint() {
-    use c6_sim::air::{self, Command as A, Device, Launcher};
+    use c6_sim::air::{Command as A, Device, Launcher};
     let (mut s, home, c, d, _) = fixture();
     walls(&mut s.game, c, 1);
     let center_plot = s.game.cities.get(c).unwrap().plot;
@@ -510,8 +528,7 @@ fn successful_nuclear_footprint_stamps_district_outside_city_footprint() {
         kind: "missile_silo".into(),
         pillaged: false,
     });
-    air::on_project_completed(&mut s.game, PlayerId(0), "manhattan_project");
-    air::on_project_completed(&mut s.game, PlayerId(0), "build_nuclear_device");
+    stock_nuclear_device(&mut s.game);
     s.execute(
         PlayerId(0),
         Command::System(SystemCommand::Air(A::Launch {
@@ -851,7 +868,7 @@ fn simultaneous_lethal_city_stays_melee_target_and_owner_settlement_recovers_inn
 }
 #[test]
 fn intercepted_air_strike_and_bomber_device_do_not_stamp_or_damage_sites() {
-    use c6_sim::air::{self, Aircraft, Base, Command as A, Device, Launcher, Target};
+    use c6_sim::air::{Aircraft, Base, Command as A, Device, Launcher, Target};
     for nuclear in [false, true] {
         let (mut s, home, c, d, _) = fixture();
         walls(&mut s.game, c, 1);
@@ -868,8 +885,7 @@ fn intercepted_air_strike_and_bomber_device_do_not_stamp_or_damage_sites() {
         );
         unit(&mut s, 1, "mobile_sam", plot);
         let command = if nuclear {
-            air::on_project_completed(&mut s.game, PlayerId(0), "manhattan_project");
-            air::on_project_completed(&mut s.game, PlayerId(0), "build_nuclear_device");
+            stock_nuclear_device(&mut s.game);
             A::Launch {
                 launcher: Launcher::Bomber(a),
                 device: Device::Nuclear,
