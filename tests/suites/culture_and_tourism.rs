@@ -5,6 +5,8 @@
 
 #[path = "../archaeologist_home.rs"]
 mod archaeologist_home;
+#[path = "../archaeology_history.rs"]
+mod archaeology_history;
 #[path = "../biosphere_tourism.rs"]
 mod biosphere_tourism;
 #[path = "../cultural_dominance.rs"]

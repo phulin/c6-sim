@@ -157,10 +157,18 @@ pub(super) fn validate_archaeologists(game: &Game) -> Vec<String> {
 
 /// Civic revelation is actor-local; physical visibility remains a separate query gate.
 pub fn site_kind_revealed(player: &Player, kind: SiteKind) -> bool {
-    player.civics.contains(match kind {
-        SiteKind::Antiquity => "natural_history",
-        SiteKind::Shipwreck => "cultural_heritage",
-    })
+    player.civics.contains(kind.reveal_civic())
+}
+
+impl SiteKind {
+    pub(super) const ALL: [Self; 2] = [Self::Antiquity, Self::Shipwreck];
+
+    pub(super) fn reveal_civic(self) -> &'static str {
+        match self {
+            Self::Antiquity => "natural_history",
+            Self::Shipwreck => "cultural_heritage",
+        }
+    }
 }
 
 pub fn site_revealed(game: &Game, actor: PlayerId, plot: PlotId) -> bool {

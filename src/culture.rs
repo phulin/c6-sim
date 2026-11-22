@@ -12,6 +12,9 @@ mod people;
 pub use corporations::*;
 pub use options::*;
 mod roster;
+mod site_history;
+pub use site_history::{SiteHistory, SiteHistorySource};
+pub(crate) use site_history::{on_archaeology_event, record_tribal_village};
 mod tourism;
 pub use people::*;
 pub use tourism::*;
@@ -129,6 +132,11 @@ pub struct State {
     pub people: Vec<Person>,
     pub works: Vec<Work>,
     pub sites: BTreeMap<PlotId, Site>,
+    /// One candidate per plot, retained until its kind first becomes available.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub site_history: BTreeMap<PlotId, SiteHistory>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub generated_site_kinds: BTreeSet<SiteKind>,
     /// Depleted by extraction or neutral destruction; never respawned.
     pub exhausted_sites: BTreeSet<PlotId>,
     pub parks: Vec<Park>,
@@ -200,7 +208,7 @@ pub struct Work {
     pub origin: PlayerId,
     pub location: WorkLocation,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SiteKind {
     Antiquity,
     Shipwreck,

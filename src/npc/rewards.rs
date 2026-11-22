@@ -437,6 +437,7 @@ fn settle_village(
     plot: PlotId,
 ) -> Reward {
     game.systems.npc.villages.remove(&plot);
+    crate::culture::record_tribal_village(game, plot, actor);
     let reward = draw_reward(rules, game, actor, visitor, plot);
     if let Some(id) = visitor {
         crate::tactics::award_recon_discovery_experience(

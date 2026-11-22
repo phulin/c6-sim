@@ -178,6 +178,7 @@ pub(super) fn dispatch_event(
     crate::congress::on_event(rules, game, &event);
     trace.extend(crate::ordinary_content::on_event(rules, game, &event));
     crate::culture::on_great_people_event(rules, game, &event);
+    crate::culture::on_archaeology_event(rules, game, &event);
     crate::geography::on_event(rules, game, &event);
     crate::environment::on_event(rules, game, &event);
     trace.extend(crate::diplomacy::on_game_event(rules, game, &event));

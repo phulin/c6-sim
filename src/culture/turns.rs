@@ -41,52 +41,8 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     }
     vec![]
 }
-/// Deterministic approximation: kind-specific sites appear at civic unlock/round boundaries.
 pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    let land = game
-        .players
-        .iter()
-        .any(|(_, p)| p.civics.contains("natural_history"));
-    let water = game
-        .players
-        .iter()
-        .any(|(_, p)| p.civics.contains("cultural_heritage"));
-    if !land && !water {
-        return vec![];
-    }
-    let origins: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.kind == PlayerKind::Major)
-        .map(|(id, _)| id)
-        .collect();
-    for (i, p) in game.board.plots.iter().enumerate() {
-        let id = PlotId(i as u32);
-        let Some(kind) = site_kind_for_plot(p) else {
-            continue;
-        };
-        if (if kind == SiteKind::Shipwreck {
-            water
-        } else {
-            land
-        }) && i % 37 == 11
-            && !game.systems.culture.exhausted_sites.contains(&id)
-            && p.city.is_none()
-            && p.district.is_none()
-            && p.improvement.is_none()
-            && crate::geography::passable(game, id)
-        {
-            game.systems
-                .culture
-                .sites
-                .entry(id)
-                .or_insert_with(|| Site {
-                    kind,
-                    era: Era::Ancient,
-                    civilizations: origins.clone(),
-                });
-        }
-    }
+    site_history::materialize_at_round(game);
     vec![]
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
@@ -250,6 +206,9 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
 }
 pub fn validate_state(game: &Game) -> Vec<String> {
     let mut errors = validate_archaeologists(game);
+    if !site_history::valid_history(game) {
+        errors.push("invalid archaeology history plot, participants or generation state".into());
+    }
     for (plot, site) in &game.systems.culture.sites {
         if game.board.get(*plot).and_then(site_kind_for_plot) != Some(site.kind)
             || !crate::geography::passable(game, *plot)

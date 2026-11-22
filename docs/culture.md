@@ -8,7 +8,7 @@ Each Great Person class has its own points and candidate race. Districts, buildi
 
 Great Works occupy compatible slots in buildings, wonders or the Palace. Creation, moves and swaps check capacity and compatibility. Works retain their identity through transfer or capture. Theming increases Culture and Tourism for a matching collection, such as art of one category by different artists or artifacts of one era from distinct civilizations.
 
-Archaeologists excavate revealed Antiquity Sites and Shipwrecks for their home museums while compatible slots remain. Foreign excavation follows current border access and can lead to an explicit diplomatic promise. The simulator generates sites from its event history and geography. [Gathering Storm Great Works](https://www.civilopedia.net/en-US/gathering-storm/concepts/tourism_2/)
+Archaeologists excavate revealed Antiquity Sites and Shipwrecks for their home museums while compatible slots remain. Foreign excavation follows current border access and can lead to an explicit diplomatic promise. Natural History reveals Antiquity Sites, and Cultural Heritage reveals Shipwrecks. Site generation favors eligible plots where military units were defeated or Tribal Villages were collected, with deterministic geographic placement when the history is sparse. [Gathering Storm Great Works](https://www.civilopedia.net/en-US/gathering-storm/concepts/tourism_2/)
 
 ## Tourism
 
