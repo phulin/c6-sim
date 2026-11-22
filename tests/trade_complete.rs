@@ -319,6 +319,10 @@ fn posts_extend_range_and_expiry_waits_for_home() {
     let path = trade::find_path(&r, &g, PlayerId(0), a, b).unwrap();
     assert_eq!(path.len(), 25);
     let id = start(&r, &mut g, u, b);
+    assert_eq!(
+        trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold,
+        0
+    );
     for _ in 0..47 {
         trade::on_player_turn(&r, &mut g, PlayerId(0));
     }
@@ -1029,7 +1033,7 @@ fn suzerain(g: &mut Game, key: &str) -> PlayerId {
     id
 }
 #[test]
-fn citystate_route_bonuses_use_actual_traversal_and_foreign_posts() {
+fn hunza_trade_bonus_uses_actual_traversal() {
     let (r, mut g, _, b, u) = fixture(11);
     let id = start(&r, &mut g, u, b);
     let base = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold;
@@ -1055,13 +1059,79 @@ fn citystate_route_bonuses_use_actual_traversal_and_foreign_posts() {
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold - base,
         300
     );
-    let _ = suzerain(&mut g, "bandar_brunei");
-    g.cities.get_mut(b).unwrap().owner = PlayerId(1);
-    trade::establish_post(&r, &mut g, b, PlayerId(0));
-    let with = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold;
-    g.systems.trade.trading_posts.remove(&b);
-    let without = trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold;
-    assert_eq!(with - without, 200);
+}
+
+#[test]
+fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
+    let (rules, mut game, origin, domestic, trader) = fixture(11);
+    let (owner, other) = (PlayerId(0), PlayerId(1));
+    let domestic_relay = city(&mut game, owner, PlotId(2));
+    let foreign_relay = city(&mut game, other, PlotId(4));
+    let destination_plot = PlotId(8);
+    let destination = city(&mut game, other, destination_plot);
+    let remembered = game.board.get(destination_plot).unwrap().clone();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .known_plots
+        .insert(destination_plot, remembered);
+    let preview_gold = |game: &Game| {
+        trade::preview(&rules, game, owner, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    let base_gold = preview_gold(&game);
+    trade::establish_post(&rules, &mut game, origin, owner);
+    trade::establish_post(&rules, &mut game, domestic_relay, owner);
+    trade::establish_post(&rules, &mut game, foreign_relay, other);
+    assert_eq!(preview_gold(&game), base_gold);
+    let mut baseline = game.clone();
+
+    trade::establish_post(&rules, &mut game, foreign_relay, owner);
+    assert_eq!(preview_gold(&game), base_gold + 100);
+    trade::establish_post(&rules, &mut game, destination, owner);
+    assert_eq!(preview_gold(&game), base_gold + 200);
+
+    let settle_gold = |mut game: Game| {
+        let preview = preview_gold(&game);
+        let route = start(&rules, &mut game, trader, destination);
+        let view = trade::visible_routes(&rules, &game, owner)
+            .into_iter()
+            .find(|view| view.id == route)
+            .unwrap();
+        assert_eq!(view.owned.unwrap().yields.gold, preview);
+        let player = game.players.get_mut(owner).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        let opening_gold = player.gold;
+        let mut sim = Simulator {
+            rules: Arc::new(rules.clone()),
+            game,
+        };
+        for city in [origin, domestic_relay, domestic] {
+            sim.execute(
+                owner,
+                EngineCommand::SetProduction {
+                    city,
+                    production: Production::Unit("warrior".into()),
+                },
+            )
+            .unwrap();
+        }
+        sim.execute(owner, EngineCommand::EndTurn).unwrap();
+        sim.game.players.get(owner).unwrap().gold - opening_gold
+    };
+    let baseline_gold = settle_gold(baseline.clone());
+    assert_eq!(settle_gold(game.clone()) - baseline_gold, 200);
+
+    suzerain(&mut game, "bandar_brunei");
+    suzerain(&mut baseline, "bandar_brunei");
+    assert_eq!(preview_gold(&game), base_gold + 400);
+    game.systems.trade.trading_posts.remove(&destination);
+    assert_eq!(preview_gold(&game), base_gold + 200);
+    trade::establish_post(&rules, &mut game, destination, owner);
+    assert_eq!(settle_gold(game) - settle_gold(baseline), 400);
 }
 #[test]
 fn rome_earns_extra_gold_from_posts_in_its_own_cities() {
@@ -1079,12 +1149,12 @@ fn rome_earns_extra_gold_from_posts_in_its_own_cities() {
     for post in [origin, domestic, foreign, destination] {
         assert!(trade::establish_post(&rules, &mut game, post, owner));
     }
-    assert_eq!(preview_gold(&game) - base_gold, 300);
+    assert_eq!(preview_gold(&game) - base_gold, 100);
 
     let player = game.players.get_mut(owner).unwrap();
     player.civilization = "rome".into();
     player.leader = "trajan".into();
-    let roman_gold = base_gold + 500;
+    let roman_gold = base_gold + 300;
     assert_eq!(preview_gold(&game), roman_gold);
 
     let before = c6_sim::query::city_yields(&rules, &game, origin).gold;
@@ -1099,7 +1169,7 @@ fn rome_earns_extra_gold_from_posts_in_its_own_cities() {
 
     c6_sim::engine::transfer_city(&rules, &mut game, domestic, other).unwrap();
     assert!(trade::has_post(&game, domestic, owner));
-    assert_eq!(active_gold(&game), roman_gold - 100);
+    assert_eq!(active_gold(&game), roman_gold);
 }
 #[test]
 fn city_economy_collects_current_route_income_once() {

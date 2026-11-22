@@ -177,7 +177,6 @@ pub(super) fn route_yields_for_viewer(
         .filter_map(|plot| game.board.get(*plot)?.city)
         .filter(|&city| has_post(game, city, route.owner))
         .collect();
-    out.gold += 100 * posts.len() as i32;
     let roads_to_rome =
         crate::civilization::traits::has(rules, p, crate::civilization::traits::Trait::RoadsRome);
     let bandar_brunei = crate::diplomacy::has_suzerain_ability(
@@ -185,20 +184,18 @@ pub(super) fn route_yields_for_viewer(
         route.owner,
         crate::diplomacy::SuzerainAbility::BandarBrunei,
     );
-    if roads_to_rome || bandar_brunei {
-        out.gold += 100
-            * posts
-                .iter()
-                .filter_map(|&city| game.cities.get(city))
-                .filter(|city| {
-                    if city.owner == route.owner {
-                        roads_to_rome
-                    } else {
-                        bandar_brunei
-                    }
-                })
-                .count() as i32;
-    }
+    out.gold += 100
+        * posts
+            .into_iter()
+            .filter_map(|city| game.cities.get(city))
+            .map(|city| {
+                if city.owner == route.owner {
+                    i32::from(roads_to_rome)
+                } else {
+                    1 + i32::from(bandar_brunei)
+                }
+            })
+            .sum::<i32>();
     if crate::diplomacy::has_suzerain_ability(
         game,
         route.owner,
