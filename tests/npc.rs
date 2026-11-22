@@ -208,6 +208,78 @@ fn movement_claims_village_once_and_decision_frame_respects_fog() {
 }
 
 #[test]
+fn survey_increases_the_guaranteed_recon_village_award() {
+    for (policy, kind, initial_xp, expected_xp, seed) in [
+        ("discipline", "scout", 0, 5, 0),
+        ("survey", "scout", 0, 10, 0),
+        ("survey", "warrior", 0, 0, 0),
+        ("survey", "scout", 12, 15, 0),
+        // The drawn 20 XP leaves only 5 XP of room for the guaranteed award.
+        ("survey", "scout", 20, 45, 1),
+    ] {
+        let mut sim = blank();
+        let actor = PlayerId(0);
+        let p = sim.game.players.get_mut(actor).unwrap();
+        p.civics.insert("code_of_laws".into());
+        p.free_configuration = true;
+        sim.execute(
+            actor,
+            Command::SetPolicies {
+                policies: [policy, "urban_planning"].map(str::to_owned).to_vec(),
+            },
+        )
+        .unwrap();
+
+        let origin = PlotId(100);
+        let visitor = unit(&mut sim.game, actor, kind, origin);
+        let u = sim.game.units.get_mut(visitor).unwrap();
+        u.experience = initial_xp;
+        if initial_xp >= 15 {
+            u.promotions.insert("ranger".into());
+        }
+        let reward = if seed == 1 {
+            npc::Reward::Experience {
+                unit: visitor,
+                amount: 20,
+            }
+        } else {
+            npc::Reward::Envoy
+        };
+        let plot = sim.game.board.neighbors(origin)[0];
+        npc::place_village(&mut sim.game, plot).unwrap();
+        refresh_visibility(&sim.rules, &mut sim.game);
+        sim.game.rng.gameplay = Rng::new(seed);
+        let mut expected_rng = sim.game.rng.clone();
+        expected_rng.gameplay.next_u64();
+        expected_rng.gameplay.next_u64();
+
+        let report = sim
+            .execute(
+                actor,
+                Command::MoveUnit {
+                    unit: visitor,
+                    to: plot,
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            sim.game.units.get(visitor).unwrap().experience,
+            expected_xp,
+            "{policy}, {kind}, starting XP {initial_xp}"
+        );
+        assert!(
+            report
+                .events
+                .contains(&format!("Tribal village reward: {reward:?}")),
+            "{:?}",
+            report.events
+        );
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
 fn coastal_collection_is_an_observed_command_with_no_repeat_or_movement() {
     let mut sim = blank();
     let actor = PlayerId(0);

@@ -159,6 +159,56 @@ fn experience_gain_inner(
     let gain = if capped { gain.min(8) } else { gain };
     gain.min(room)
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum ReconDiscovery {
+    NaturalWonder,
+    TribalVillage,
+}
+
+/// Award guaranteed exploration XP using the policies that apply to the discovery.
+pub(crate) fn award_recon_discovery_experience(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    discovery: ReconDiscovery,
+) {
+    use crate::ordinary_content::{PolicyEffect, active_policy_effects};
+
+    let Some(unit) = game.units.get(id) else {
+        return;
+    };
+    if !rules
+        .units
+        .get(&unit.kind)
+        .is_some_and(|def| def.class == UnitClass::Recon)
+    {
+        return;
+    }
+    let base = match discovery {
+        ReconDiscovery::NaturalWonder => 10,
+        ReconDiscovery::TribalVillage => 5,
+    };
+    let percent = active_policy_effects(rules, game, unit.owner)
+        .filter_map(|effect| match (discovery, effect) {
+            (
+                ReconDiscovery::NaturalWonder,
+                PolicyEffect::NaturalWonderDiscoveryExperiencePercent(percent),
+            )
+            | (
+                ReconDiscovery::TribalVillage,
+                PolicyEffect::Experience {
+                    class: Some(UnitClass::Recon),
+                    percent,
+                },
+            ) => Some(i64::from(*percent)),
+            _ => None,
+        })
+        .sum::<i64>();
+    let amount = base * (100 + percent).max(0) / 100;
+    award_experience(game, id, amount.min(i64::from(u32::MAX)) as u32);
+}
+
 /// Experience instruction from operating buildings is recorded on the trained unit.
 pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {
     crate::modifier::building_training_experience_percent(rules, game, city, kind)

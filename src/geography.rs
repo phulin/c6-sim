@@ -1450,15 +1450,12 @@ pub(crate) fn refresh_discoveries_with_passage(
                 })
                 .map(|(id, _)| id);
             if let Some(unit) = explorer {
-                let policy_percent: i32 =
-                    crate::ordinary_content::active_policy_effects(rules, game, actor)
-                        .filter_map(|effect| match effect {
-                            crate::ordinary_content::PolicyEffect::NaturalWonderDiscoveryExperiencePercent(percent) => Some(*percent),
-                            _ => None,
-                        })
-                        .sum();
-                let xp = ((100 + policy_percent) / 10).max(0) as u32;
-                crate::tactics::award_experience(game, unit, xp);
+                crate::tactics::award_recon_discovery_experience(
+                    rules,
+                    game,
+                    unit,
+                    crate::tactics::ReconDiscovery::NaturalWonder,
+                );
             }
         }
     }

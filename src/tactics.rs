@@ -884,11 +884,11 @@ mod cities;
 pub(crate) use cities::empire_melee_baseline;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 mod experience;
-pub(crate) use experience::award_experience;
 pub use experience::{
     Experience, experience_gain, inherited_experience_percent, shared_experience_gain,
     training_experience_percent, training_movement_bonus,
 };
+pub(crate) use experience::{ReconDiscovery, award_experience, award_recon_discovery_experience};
 pub(crate) mod pillage;
 pub(crate) use pillage::{Plan as InfrastructurePlan, prepare as prepare_infrastructure_action};
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};

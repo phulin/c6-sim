@@ -1,4 +1,5 @@
 use c6_sim::{
+    Command, Simulator,
     geography::*,
     hex::{Board, Hex},
     ids::*,
@@ -9,6 +10,7 @@ use c6_sim::{
     tactics,
 };
 use std::collections::BTreeSet;
+use std::sync::Arc;
 fn fixture() -> (Ruleset, Game, PlayerId) {
     let r = Ruleset::stock();
     let mut g = new_game(&r, GameConfig::default()).unwrap();
@@ -195,6 +197,44 @@ fn natural_wonder_discovery_xp_stops_at_a_pending_promotion() {
     assert!(commands.iter().any(
         |command| matches!(command, tactics::Command::Promote { unit, .. } if *unit == scout)
     ));
+}
+
+#[test]
+fn survey_doubles_recon_xp_for_discovering_a_natural_wonder() {
+    let (rules, game, actor) = fixture();
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("code_of_laws".into());
+    player.free_configuration = true;
+    sim.execute(
+        actor,
+        Command::SetPolicies {
+            policies: vec!["survey".into(), "urban_planning".into()],
+        },
+    )
+    .unwrap();
+
+    let wonder = put(&mut sim.game, NaturalWonder::ChocolateHills);
+    let scout = unit(&mut sim.game, actor, "scout", (0, 3));
+    let u = sim.game.units.get_mut(scout).unwrap();
+    u.experience = 15;
+    u.promotions.insert("ranger".into());
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(sim.game.units.get(scout).unwrap().experience, 15);
+
+    let to = at(&sim.game, 1, 3);
+    sim.execute(actor, Command::MoveUnit { unit: scout, to })
+        .unwrap();
+
+    assert_eq!(sim.game.units.get(scout).unwrap().experience, 35);
+    assert!(
+        sim.game.systems.geography.knowledge[&actor]
+            .wonders
+            .contains(&wonder)
+    );
 }
 
 #[test]

@@ -438,14 +438,13 @@ fn settle_village(
 ) -> Reward {
     game.systems.npc.villages.remove(&plot);
     let reward = draw_reward(rules, game, actor, visitor, plot);
-    if let Some(id) = visitor
-        && let Some(unit) = game.units.get(id)
-        && rules
-            .units
-            .get(&unit.kind)
-            .is_some_and(|d| d.class == UnitClass::Recon)
-    {
-        crate::tactics::award_experience(game, id, 5);
+    if let Some(id) = visitor {
+        crate::tactics::award_recon_discovery_experience(
+            rules,
+            game,
+            id,
+            crate::tactics::ReconDiscovery::TribalVillage,
+        );
     }
     crate::environment::historic_moment(
         game,
