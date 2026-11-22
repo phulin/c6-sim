@@ -1,0 +1,188 @@
+use c6_sim::{
+    Command, Simulator,
+    environment::{self, Age},
+    ids::PlayerId,
+    model::{Era, Game, Production},
+    rules::Ruleset,
+    setup::{GameConfig, GameDifficulty, GameSpeed, StartEra, new_game},
+};
+use std::sync::Arc;
+
+fn config() -> GameConfig {
+    GameConfig {
+        major_players: 1,
+        city_states: 0,
+        barbarians: false,
+        tribal_villages: false,
+        ..GameConfig::default()
+    }
+}
+
+fn thresholds(game: &Game, player: PlayerId) -> (i32, i32) {
+    let progress = &game.systems.environment.eras[&player];
+    (progress.dark_threshold, progress.golden_threshold)
+}
+
+#[test]
+fn opening_thresholds_apply_game_speed_and_start_era() {
+    let rules = Ruleset::stock();
+    for (game_speed, ancient, classical) in [
+        (GameSpeed::Online, (9, 19), (12, 26)),
+        (GameSpeed::Quick, (10, 22), (13, 27)),
+        (GameSpeed::Standard, (11, 25), (14, 28)),
+        (GameSpeed::Epic, (12, 26), (15, 29)),
+        (GameSpeed::Marathon, (14, 28), (17, 31)),
+    ] {
+        for (start_era, expected) in [
+            (StartEra::Ancient, ancient),
+            (StartEra::Classical, classical),
+        ] {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    game_speed,
+                    start_era,
+                    difficulty: Some(GameDifficulty::Deity),
+                    ..config()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                thresholds(&game, game.active_player),
+                expected,
+                "{game_speed:?}, {start_era:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn city_count_and_exact_scores_take_effect_when_the_round_wraps() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            game_speed: GameSpeed::Online,
+            major_players: 2,
+            ..config()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(rules, game).unwrap();
+    let (first, second) = (PlayerId(0), PlayerId(1));
+    sim.game.turn = 29;
+    sim.game.systems.environment.world_era_transition_turn = Some(30);
+
+    let settler = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == first && unit.kind == "settler")
+        .unwrap()
+        .0;
+    sim.execute(
+        first,
+        Command::FoundCity {
+            settler,
+            name: "First City".into(),
+        },
+    )
+    .unwrap();
+    let city = sim.game.players.get(first).unwrap().cities[0];
+    sim.execute(
+        first,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+
+    for (actor, score) in [(first, 19), (second, 8)] {
+        assert_eq!(sim.game.turn, 29);
+        assert_eq!(sim.game.world.era, Era::Ancient);
+        let current = sim.game.players.get(actor).unwrap().era_score;
+        environment::award_era_score(&mut sim.game, actor, score - current, "test score");
+        assert_eq!(thresholds(&sim.game, actor), (9, 19));
+        sim.execute(
+            actor,
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+        sim.execute(
+            actor,
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        )
+        .unwrap();
+        sim.execute(actor, Command::EndTurn).unwrap();
+    }
+
+    assert_eq!(sim.game.turn, 30);
+    assert_eq!(sim.game.world.era, Era::Classical);
+    let first_era = environment::observation(&sim.rules, &sim.game, first)
+        .era
+        .unwrap();
+    assert_eq!((first_era.age, first_era.start_score), (Age::Golden, 19));
+    assert_eq!(
+        (first_era.dark_threshold, first_era.golden_threshold),
+        (18, 32)
+    );
+    let second_era = &sim.game.systems.environment.eras[&second];
+    assert_eq!((second_era.age, second_era.start_score), (Age::Dark, 8));
+    assert_eq!(thresholds(&sim.game, second), (7, 21));
+}
+
+#[test]
+fn new_thresholds_count_cumulative_ages_and_rebase_earned_score() {
+    let rules = Ruleset::stock();
+    let mut game = new_game(&rules, config()).unwrap();
+    let player = game.active_player;
+    for (round, points, age, total, golden_ages, dark_ages, normal, golden) in [
+        (60, 32, Age::Golden, 32, 1, 0, 19, 33),
+        (120, 33, Age::Golden, 65, 2, 0, 24, 38),
+        (180, 23, Age::Dark, 88, 2, 1, 19, 33),
+        (240, 33, Age::Heroic, 121, 3, 1, 24, 38),
+        (300, 24, Age::Normal, 145, 3, 1, 24, 38),
+    ] {
+        environment::award_era_score(&mut game, player, points, "test score");
+        game.turn = round;
+        environment::on_round(&rules, &mut game);
+        let progress = &game.systems.environment.eras[&player];
+        assert_eq!((progress.age, progress.start_score), (age, total));
+        assert_eq!(
+            (progress.golden_ages, progress.dark_ages),
+            (golden_ages, dark_ages)
+        );
+        assert_eq!(thresholds(&game, player), (normal, golden));
+    }
+}
+
+#[test]
+fn loaded_thresholds_apply_through_the_end_of_the_saved_era() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            game_speed: GameSpeed::Online,
+            ..config()
+        },
+    )
+    .unwrap();
+    let player = game.active_player;
+    let progress = game.systems.environment.eras.get_mut(&player).unwrap();
+    (progress.dark_threshold, progress.golden_threshold) = (12, 24);
+    environment::award_era_score(&mut game, player, 23, "test score");
+    let sim = Simulator::new(rules.clone(), game).unwrap();
+    let mut restored = Simulator::from_snapshot_json(rules, &sim.snapshot_json().unwrap()).unwrap();
+
+    assert_eq!(thresholds(&restored.game, player), (12, 24));
+    restored.game.turn = 30;
+    environment::on_round(&restored.rules, &mut restored.game);
+    let progress = &restored.game.systems.environment.eras[&player];
+    assert_eq!((progress.age, progress.start_score), (Age::Normal, 23));
+    assert_eq!(thresholds(&restored.game, player), (12, 26));
+}

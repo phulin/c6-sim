@@ -1057,8 +1057,8 @@ fn era_thresholds_remember_golden_dark_history_at_scaled_world_era_deadlines() {
     let e = &g.systems.environment.eras[&p];
     assert_eq!(e.age, Age::Golden);
     assert_eq!(e.golden_ages, 1);
-    assert_eq!(e.dark_threshold, 18);
-    assert_eq!(e.golden_threshold, 30);
+    assert_eq!(e.dark_threshold, 22);
+    assert_eq!(e.golden_threshold, 36);
     assert_eq!(loyalty_pressure_multiplier(&g, p), 150);
     assert!(!dark_policy_available(&g, p));
     g.turn = 240;

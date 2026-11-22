@@ -2,13 +2,13 @@
 
 Select a speed for new games with `--game-speed online|quick|standard|epic|marathon` or the library's `GameConfig.game_speed` field. The presets use these cost and duration percentages. [Official game setup manual](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Civilization Wiki speed overview](https://civilization.fandom.com/wiki/Speed_(Civ6))
 
-| Game Speed | Percentage of Standard | Turn limit By Game Speed |
-| --- | ---: | ---: |
-| Online | 50% | 250 |
-| Quick | 67% | 330 |
-| Standard (default) | 100% | 500 |
-| Epic | 150% | 750 |
-| Marathon | 300% | 1500 |
+| Game Speed | Percentage of Standard | Turn limit By Game Speed | Ancient Golden Age adjustment | Other Era Score threshold adjustments |
+| --- | ---: | ---: | ---: | ---: |
+| Online | 50% | 250 | −6 | −2 |
+| Quick | 67% | 330 | −3 | −1 |
+| Standard (default) | 100% | 500 | 0 | 0 |
+| Epic | 150% | 750 | +1 | +1 |
+| Marathon | 300% | 1500 | +3 | +3 |
 
 The snapshot stores the resolved percentage in `game.systems.environment.speed_percent`. Standard keeps the historic zero encoding, which resolves to 100%. Valid hand-authored percentages still work. Loading uses the saved value and rejects an explicit `--game-speed` option.
 
@@ -19,6 +19,8 @@ Snapshots store the resolved limit in `game.world.turn_limit` as a positive numb
 Technology and civic prices combine the speed and world-era percentages, round down once, and have a minimum of one. This applies to seeded Future-era layouts and repeatable research. Eurekas and Inspirations calculate their credit from that price, and previously invested work and ordinary income keep their original amounts. See [research investment](research-progress.md) for completion, overflow, and scripted grants.
 
 The setting also drives Trade Route minimums, spy clocks, World Congress timing, world era pacing and drought duration, government anarchy, Great Person thresholds, tourism conversion, and supported lump-sum rewards such as harvesting, pillaging, Tribal Villages and Barbarian Outposts. These systems keep their individual rounding and timing rules.
+
+The Era Score columns show the simulator's approximation of light Game Speed scaling. Thresholds move by one point per full 25 percentage points below Standard or per full 50 above it, bounded to −2 through +3. In the Ancient Era, the Golden Age target takes three times that reduction on faster speeds, giving 19 on Online and 25 on Standard as reported in public matches. Historic Moments and Dedications award their usual points. [Firaxis June 2019 patch notes](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019) · [Online and Standard gameplay report](https://forums.civfanatics.com/threads/victoria-delay-rndy-or-prior-rndy.650982/page-2) · [Era Score thresholds](environment.md)
 
 Game Speed scales the Production cost of units, ordinary buildings, districts, wonders, and fixed-cost projects. Continuous processes, Flood Barriers, and repairs use their own rules. Banked Production, project rewards, and strategic payments keep their original amounts. See [city Production](production.md).
 

@@ -61,6 +61,25 @@ pub struct PlayerEra {
     #[serde(default)]
     pub dark_ages: u32,
 }
+
+fn era_score_thresholds(era: Era, speed: u32, cities: usize, history: &PlayerEra) -> (i32, i32) {
+    // A bounded point adjustment approximates the light Game Speed scaling.
+    let speed_difference = i64::from(speed) - 100;
+    let percent_per_point = if speed_difference < 0 { 25 } else { 50 };
+    let speed_shift = (speed_difference / percent_per_point).clamp(-2, 3);
+    let (normal_base, golden_base, city_shift) = if era == Era::Ancient {
+        // The opening Golden Age target drops further on faster speeds.
+        (11, 25 + 2 * speed_shift.min(0), 0)
+    } else {
+        (14, 28, i32::try_from(cities).unwrap_or(i32::MAX))
+    };
+    let history_shift = 5 * (i64::from(history.golden_ages) - i64::from(history.dark_ages));
+    let shift = i64::from(city_shift) + speed_shift + history_shift;
+    let normal = (normal_base + shift).clamp(0, i64::from(i32::MAX - 1)) as i32;
+    let golden = (golden_base + shift).clamp(i64::from(normal) + 1, i64::from(i32::MAX)) as i32;
+    (normal, golden)
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct HazardMetadata {
     pub lowland: Option<u8>,
@@ -332,17 +351,16 @@ pub fn init_game(game: &mut Game) {
     .min_by_key(|(size, _)| size.abs_diff(area))
     .unwrap()
     .1;
+    let speed = speed_percent(game);
     for (id, p) in game.players.iter() {
         if p.kind == PlayerKind::Major {
-            game.systems.environment.eras.insert(
-                id,
-                PlayerEra {
-                    start_score: p.era_score,
-                    dark_threshold: 12,
-                    golden_threshold: 24,
-                    ..Default::default()
-                },
-            );
+            let mut progress = PlayerEra {
+                start_score: p.era_score,
+                ..Default::default()
+            };
+            (progress.dark_threshold, progress.golden_threshold) =
+                era_score_thresholds(game.world.era, speed, p.cities.len(), &progress);
+            game.systems.environment.eras.insert(id, progress);
         }
     }
 }
@@ -1234,15 +1252,17 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     }
     if let Some(era) = update_world_era_countdown(game) {
         let majors: Vec<_> = living_majors(game).map(|(id, _)| id).collect();
+        let speed = speed_percent(game);
         game.world.era = era;
         crate::diplomacy::on_quest_world_era_changed(game);
         game.systems.environment.world_era_started = game.turn;
         game.systems.environment.world_era_transition_turn = None;
         for id in majors {
-            let score = game.players.get(id).unwrap().era_score;
-            let cities = game.players.get(id).unwrap().cities.len() as i32;
+            let player = game.players.get(id).unwrap();
+            let score = player.era_score;
+            let cities = player.cities.len();
             let e = game.systems.environment.eras.entry(id).or_default();
-            let earned = score - e.start_score;
+            let earned = score.saturating_sub(e.start_score);
             let golden = earned >= e.golden_threshold;
             e.age = if golden {
                 if e.age == Age::Dark {
@@ -1256,15 +1276,13 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 Age::Normal
             };
             if matches!(e.age, Age::Golden | Age::Heroic) {
-                e.golden_ages += 1;
+                e.golden_ages = e.golden_ages.saturating_add(1);
             }
             if e.age == Age::Dark {
-                e.dark_ages += 1;
+                e.dark_ages = e.dark_ages.saturating_add(1);
             }
             e.start_score = score;
-            let shift = 5 * (e.golden_ages as i32 - e.dark_ages as i32);
-            e.dark_threshold = (12 + cities + shift).max(0);
-            e.golden_threshold = (24 + cities + shift).max(e.dark_threshold + 1);
+            (e.dark_threshold, e.golden_threshold) = era_score_thresholds(era, speed, cities, e);
             e.pending_dedication = true;
             e.remaining_dedications = if e.age == Age::Heroic { 3 } else { 1 };
             e.dedication = None;
