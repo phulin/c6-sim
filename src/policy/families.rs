@@ -1160,7 +1160,7 @@ mod tests {
         for id in sim.game.board.neighbors(center) {
             let plot = sim.game.board.get_mut(id).unwrap();
             plot.terrain = Terrain::Grassland;
-            plot.feature = None;
+            crate::vegetation::remove(plot);
         }
         sim.game.board.cliff_edges.clear();
 
