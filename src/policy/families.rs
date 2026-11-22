@@ -1164,6 +1164,13 @@ mod tests {
         }
         sim.game.board.cliff_edges.clear();
 
+        for kind in crate::research::ResearchKind::ALL {
+            let player = sim.game.players.get(actor).unwrap();
+            if kind.track(player).destination.is_some() {
+                sim.execute(actor, Command::CancelResearchDestination { kind })
+                    .unwrap();
+            }
+        }
         sim.game
             .players
             .get_mut(actor)
