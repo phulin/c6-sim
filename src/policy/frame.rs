@@ -189,6 +189,8 @@ mod tests {
         let mut saw_major = false;
         let mut saw_npc = false;
         let mut saw_obligation = false;
+        let (mut borrowed, mut optional_compatibility, mut obligation_compatibility, mut npc) =
+            (0, 0, 0, 0);
         for step in 0..BUDGET {
             let full = session.decision_frame().unwrap();
             let (observation, actions) = session.self_play_inputs().unwrap();
@@ -298,9 +300,23 @@ mod tests {
                     Some((legacy.choose_frame(&full), legacy.rng.state))
                 }
             };
+            let mut used_compatibility = false;
             let actual = selective_policy
-                .choose_view(&view, || Ok((observation, actions)))
+                .choose_view(&view, || {
+                    used_compatibility = true;
+                    Ok((observation, actions))
+                })
                 .unwrap();
+            match (
+                view.kind(),
+                used_compatibility,
+                view.obligations().is_empty(),
+            ) {
+                (PlayerKind::Major, false, _) => borrowed += 1,
+                (PlayerKind::Major, true, true) => optional_compatibility += 1,
+                (PlayerKind::Major, true, false) => obligation_compatibility += 1,
+                _ => npc += 1,
+            }
             if let Some((expected, expected_rng)) = expected {
                 let actual_rng = match selective_policy {
                     StockPolicy::Random(policy) => policy.rng.state,
@@ -321,6 +337,10 @@ mod tests {
         }
         drop(session);
         assert!(saw_major && saw_npc && saw_obligation);
+        assert!(borrowed > 0 && optional_compatibility > 0);
+        eprintln!(
+            "{BUDGET} decisions: {borrowed} borrowed, {optional_compatibility} optional compatibility, +             {obligation_compatibility} mandatory compatibility, {npc} NPC"
+        );
         let summary = run_self_play_with_action_budget(&mut selective, BUDGET).unwrap();
         assert_eq!(summary.actions, BUDGET);
         assert_eq!(oracle.game.rng, selective.game.rng);
