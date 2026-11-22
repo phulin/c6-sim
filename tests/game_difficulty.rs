@@ -323,6 +323,9 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     ] {
         sim.execute(SECOND, command).unwrap();
     }
+    let city_state = sim.game.active_player;
+    sim.execute(city_state, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, FIRST);
     let player = sim.game.players.get(FIRST).unwrap();
     assert_eq!(player.gold - gold, baseline.gold * 120 / 100);
     assert_eq!(player.faith - faith, baseline.faith * 108 / 100);
