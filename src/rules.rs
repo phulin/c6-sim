@@ -806,9 +806,10 @@ pub struct ProjectDef {
 pub struct BeliefDef {
     pub name: String,
     pub modifiers: Vec<Modifier>,
-    /// Flat yields from owned plots for a catalog Pantheon, or local flat yields and
-    /// Housing from operating building families for a catalog Follower Belief.
-    /// Older empty stock Pantheon definitions use their stock plot rules.
+    /// Catalog Pantheons may grant owned-plot yields, local Housing and Amenities,
+    /// or local Great Person points. Catalog Follower Beliefs may grant flat yields
+    /// and Housing from operating buildings or Amenities from placed specialty districts.
+    /// Older definitions with no typed rules may use stock effects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifier_rules: Vec<Rule>,
 }

@@ -11,7 +11,9 @@ use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 pub(crate) use apostle_decisions::ApostleDecisionPlan;
 use beliefs::definition;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
-pub(crate) use beliefs::{housing_sources, religious_community_trade_gold, represented_religions};
+pub(crate) use beliefs::{
+    great_person_points, housing_sources, religious_community_trade_gold, represented_religions,
+};
 pub use effects::*;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
 pub(crate) use promotions::{

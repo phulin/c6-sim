@@ -1636,6 +1636,283 @@ fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
 }
 
 #[test]
+fn river_goddess_shares_a_live_riverside_district_across_housing_and_amenities() {
+    use c6_sim::{
+        engine::transfer_city,
+        modifier::{Operation::Add, Value},
+        production::ConstructionStatus,
+        query::{self, housing::HousingSource},
+    };
+    let (mut rules, mut game, city, other) = fixture();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "russia".into();
+    game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("river_goddess".into());
+    let site = game.cities.get(city).unwrap().districts[0];
+    let plot = game.board.neighbors(PlotId(10))[0];
+    let district = game.districts.get_mut(site).unwrap();
+    district.kind = "lavra".into();
+    district.plot = plot;
+    game.board.get_mut(plot).unwrap().river = false;
+    game.board.get_mut(PlotId(10)).unwrap().river = true;
+
+    let assert_effects = |rules: &_, game: &_, city, housing, amenities| {
+        assert_eq!(religion::housing(rules, game, city), housing);
+        assert_eq!(religion::amenities(rules, game, city), amenities);
+        let entries = query::housing::breakdown(rules, game, city).contributions;
+        let pantheon = entries
+            .iter()
+            .find(|entry| entry.source == HousingSource::Pantheon("river_goddess"));
+        assert_eq!(
+            pantheon.map(|entry| entry.hundredths),
+            (housing != 0).then_some(i64::from(housing) * 100)
+        );
+    };
+    assert_effects(&rules, &game, city, 0, 0);
+    game.board.get_mut(plot).unwrap().river = true;
+    assert_effects(&rules, &game, city, 2, 2);
+    assert_effects(&rules, &game, other, 0, 0);
+    game.districts.get_mut(site).unwrap().pillaged = true;
+    assert_effects(&rules, &game, city, 0, 0);
+    game.districts.get_mut(site).unwrap().pillaged = false;
+    game.districts.get_mut(site).unwrap().construction = ConstructionStatus::Placed;
+    assert_effects(&rules, &game, city, 0, 0);
+    game.districts.get_mut(site).unwrap().construction = ConstructionStatus::Complete;
+
+    let mut older = rules.clone();
+    let definition = older.beliefs.get_mut("river_goddess").unwrap();
+    let mut encoded = serde_json::to_value(&*definition).unwrap();
+    encoded.as_object_mut().unwrap().remove("modifier_rules");
+    *definition = serde_json::from_value(encoded).unwrap();
+    assert_effects(&older, &game, city, 2, 2);
+    rules
+        .beliefs
+        .get_mut("river_goddess")
+        .unwrap()
+        .modifier_rules[0]
+        .operations = vec![Add(Value::Housing(4)), Add(Value::Amenities(3))];
+    assert_effects(&rules, &game, city, 4, 3);
+
+    let mut without_pantheon = game.clone();
+    without_pantheon
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .pantheon = None;
+    assert_eq!(
+        query::amenities(&rules, &game, city) - query::amenities(&rules, &without_pantheon, city),
+        3
+    );
+    transfer_city(&rules, &mut game, city, PlayerId(1)).unwrap();
+    assert_effects(&rules, &game, city, 0, 0);
+}
+
+#[test]
+fn zen_meditation_applies_once_to_following_cities_with_two_placed_specialties() {
+    use c6_sim::{
+        modifier::{Operation::Add, Value},
+        production::ConstructionStatus,
+    };
+    let (mut rules, mut game, city, other) = fixture();
+    let faith = found(&rules, &mut game, city);
+    game.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("zen_meditation".into());
+    game.cities.get_mut(city).unwrap().religion_followers = [(faith, 4)].into();
+    let extra = game.districts.insert(District {
+        city,
+        kind: "aqueduct".into(),
+        plot: PlotId(12),
+        construction: ConstructionStatus::Placed,
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(extra);
+    assert_eq!(religion::amenities(&rules, &game, city), 0);
+    game.districts.get_mut(extra).unwrap().kind = "campus".into();
+    assert_eq!(religion::amenities(&rules, &game, other), 0);
+    assert_eq!(religion::amenities(&rules, &game, city), 1);
+    let district = game.districts.get_mut(extra).unwrap();
+    district.construction = ConstructionStatus::Complete;
+    district.pillaged = true;
+    assert_eq!(religion::amenities(&rules, &game, city), 1);
+
+    let mut older = rules.clone();
+    older
+        .beliefs
+        .get_mut("zen_meditation")
+        .unwrap()
+        .modifier_rules
+        .clear();
+    rules
+        .beliefs
+        .get_mut("zen_meditation")
+        .unwrap()
+        .modifier_rules[0]
+        .operations = vec![Add(Value::Amenities(3))];
+    assert_eq!(religion::amenities(&older, &game, city), 1);
+    assert_eq!(religion::amenities(&rules, &game, city), 3);
+    let duplicate = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        beliefs: ["zen_meditation".into()].into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().religion_followers = [(faith, 2), (duplicate, 2)].into();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    assert_eq!(religion::amenities(&rules, &game, city), 0);
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "india".into();
+    assert_eq!(religion::amenities(&rules, &game, city), 3);
+
+    game.cities.get_mut(city).unwrap().religion_followers.clear();
+    game.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("zen_meditation".into());
+    assert_eq!(religion::amenities(&rules, &game, city), 0);
+}
+
+#[test]
+fn divine_spark_adds_local_points_before_the_city_multiplier() {
+    use c6_sim::{
+        culture::{self, Class},
+        modifier::{Operation::Add, Value},
+    };
+    let (mut rules, mut game, city, other) = fixture();
+    let owner = PlayerId(0);
+    game.players.get_mut(owner).unwrap().pantheon = Some("divine_spark".into());
+    let points =
+        |rules: &_, game: &_, class| religion::great_person_bonus(rules, game, city, class);
+    assert_eq!(points(&rules, &game, "great_prophet"), 100);
+    assert_eq!(
+        religion::great_person_bonus(&rules, &game, other, "prophet"),
+        0
+    );
+    assert_eq!(points(&rules, &game, "scientist"), 0);
+    for (district, building, plot, class) in [
+        ("campus", "library", 12, "scientist"),
+        ("theater_square", "amphitheater", 13, "great_writer"),
+    ] {
+        let id = game.districts.insert(District {
+            city,
+            kind: district.into(),
+            plot: PlotId(plot),
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(id);
+        assert_eq!(points(&rules, &game, class), 0);
+        game.districts
+            .get_mut(id)
+            .unwrap()
+            .buildings
+            .install(building.into());
+        assert_eq!(points(&rules, &game, class), 100);
+        game.districts
+            .get_mut(id)
+            .unwrap()
+            .buildings
+            .set_pillaged(building, true);
+        assert_eq!(points(&rules, &game, class), 0);
+        game.districts
+            .get_mut(id)
+            .unwrap()
+            .buildings
+            .set_pillaged(building, false);
+    }
+    let theater = *game.cities.get(city).unwrap().districts.last().unwrap();
+    game.districts.get_mut(theater).unwrap().pillaged = true;
+    assert_eq!(points(&rules, &game, "writer"), 0);
+    let mut older = rules.clone();
+    older
+        .beliefs
+        .get_mut("divine_spark")
+        .unwrap()
+        .modifier_rules
+        .clear();
+    rules
+        .beliefs
+        .get_mut("divine_spark")
+        .unwrap()
+        .modifier_rules[1]
+        .operations = vec![Add(Value::GreatPersonPoints {
+        class: Class::Scientist,
+        amount: 135,
+    })];
+    assert_eq!(points(&older, &game, "scientist"), 100);
+    assert_eq!(points(&rules, &game, "scientist"), 135);
+
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "pingala".into(),
+            city: Some(city),
+            promotions: ["grants".into()].into(),
+            ..Default::default()
+        });
+    game.cities.get_mut(city).unwrap().governor = Some("pingala".into());
+    let mut without_pantheon = game.clone();
+    without_pantheon.players.get_mut(owner).unwrap().pantheon = None;
+    let city_points =
+        |game| culture::city_great_people_points(&rules, game, city)[&Class::Scientist];
+    assert_eq!(city_points(&game) - city_points(&without_pantheon), 270);
+
+    rules.beliefs.get_mut("divine_spark").unwrap().modifier_rules[1].operations =
+        vec![Add(Value::GreatPersonPoints {
+            class: Class::Scientist,
+            amount: i32::MAX,
+        })];
+    assert_eq!(
+        culture::city_great_people_points(&rules, &game, city)[&Class::Scientist],
+        i32::MAX / 100,
+    );
+}
+
+#[test]
+fn city_belief_modifiers_reject_unsupported_conditions_and_operations() {
+    use c6_sim::{
+        modifier::{
+            Operation::{Add, AddPercent},
+            RecipientCondition, Value,
+        },
+        validation::validate_game,
+    };
+    let rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    validate_game(&rules, &game).unwrap();
+    for (key, condition, operation) in [
+        (
+            "river_goddess",
+            RecipientCondition::CityOperatingDistrictOnRiver("missing_district".into()),
+            Add(Value::Housing(2)),
+        ),
+        (
+            "river_goddess",
+            RecipientCondition::Freshwater,
+            Add(Value::Housing(2)),
+        ),
+        (
+            "river_goddess",
+            RecipientCondition::CityOperatingDistrictOnRiver("holy_site".into()),
+            AddPercent(Value::Amenities(25)),
+        ),
+        (
+            "zen_meditation",
+            RecipientCondition::CityPlacedSpecialtyDistricts(0),
+            Add(Value::Amenities(1)),
+        ),
+        (
+            "zen_meditation",
+            RecipientCondition::CityPlacedSpecialtyDistricts(2),
+            Add(Value::Housing(2)),
+        ),
+    ] {
+        let mut invalid = rules.clone();
+        let rule = &mut invalid.beliefs.get_mut(key).unwrap().modifier_rules[0];
+        rule.conditions = vec![condition];
+        rule.operations = vec![operation];
+        assert!(validate_game(&invalid, &game).unwrap_err().contains(key));
+    }
+}
+
+#[test]
 fn follower_modifier_validation_rejects_unsupported_declarations() {
     use c6_sim::{
         modifier::{Operation, RecipientKind, Value},

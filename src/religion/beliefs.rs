@@ -3,6 +3,7 @@ use crate::civilization::{
     ContentKind, infrastructure,
     traits::{Trait, has as has_trait},
 };
+use crate::culture::Class;
 use crate::modifier::{
     Adjustments, Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule,
     Value,
@@ -216,6 +217,64 @@ fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
     RULES.get(key)
 }
 
+fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
+    use Operation::Add;
+    use RecipientCondition::{City, CityOperatingDistrictOnRiver, CityPlacedSpecialtyDistricts};
+    use Value::{Amenities, GreatPersonPoints, Housing};
+
+    fn rule(condition: RecipientCondition, operations: Vec<Operation>) -> Rule {
+        Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![condition],
+            operations,
+        }
+    }
+
+    static RIVER_GODDESS: LazyLock<[Rule; 1]> = LazyLock::new(|| {
+        [rule(
+            CityOperatingDistrictOnRiver("holy_site".into()),
+            vec![Add(Housing(2)), Add(Amenities(2))],
+        )]
+    });
+    static ZEN_MEDITATION: LazyLock<[Rule; 1]> = LazyLock::new(|| {
+        [rule(
+            CityPlacedSpecialtyDistricts(2),
+            vec![Add(Amenities(1))],
+        )]
+    });
+    static DIVINE_SPARK: LazyLock<[Rule; 3]> = LazyLock::new(|| {
+        let points = |condition, class| {
+            rule(
+                City(condition),
+                vec![Add(GreatPersonPoints { class, amount: 100 })],
+            )
+        };
+        [
+            points(CityCondition::District("holy_site".into()), Class::Prophet),
+            points(CityCondition::Building("library".into()), Class::Scientist),
+            points(
+                CityCondition::Building("amphitheater".into()),
+                Class::Writer,
+            ),
+        ]
+    });
+    match key {
+        "river_goddess" => RIVER_GODDESS.as_slice(),
+        "zen_meditation" => ZEN_MEDITATION.as_slice(),
+        "divine_spark" => DIVINE_SPARK.as_slice(),
+        _ => &[],
+    }
+}
+
+fn city_belief_rules<'a>(key: &str, definition: &'a BeliefDef) -> &'a [Rule] {
+    // Older stock definitions lack a declaration for the direct city effect.
+    if definition.modifier_rules.is_empty() {
+        stock_city_belief_rules(key)
+    } else {
+        &definition.modifier_rules
+    }
+}
+
 pub fn install_rules(rules: &mut Ruleset) {
     // Remove legacy placeholder effects for choices this implementation rejects.
     for belief in unsupported_beliefs() {
@@ -248,16 +307,25 @@ pub fn install_rules(rules: &mut Ruleset) {
                 .collect()
         } else {
             stock_pantheon_plot_rule(b.key)
+                .into_iter()
+                .chain(stock_city_belief_rules(b.key))
                 .filter(|rule| {
                     rule.conditions.iter().all(|condition| match condition {
                         RecipientCondition::OperatingImprovement(kind) => {
                             rules.improvements.contains_key(kind)
                         }
+                        RecipientCondition::CityOperatingDistrictOnRiver(kind) => {
+                            rules.districts.contains_key(kind)
+                        }
+                        RecipientCondition::City(condition) => {
+                            crate::ordinary_content::city_condition_references_valid(
+                                rules, condition,
+                            )
+                        }
                         _ => true,
                     })
                 })
                 .cloned()
-                .into_iter()
                 .collect()
         };
         rules.beliefs.insert(
@@ -356,15 +424,18 @@ fn pantheon(game: &Game, owner: PlayerId, key: &str) -> bool {
         .get(owner)
         .is_some_and(|p| p.pantheon.as_deref() == Some(key))
 }
+fn active_pantheon<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    owner: PlayerId,
+) -> Option<(&'a str, &'a BeliefDef)> {
+    let key = game.players.get(owner)?.pantheon.as_deref()?;
+    let (key, definition) = rules.beliefs.get_key_value(key)?;
+    Some((key, definition))
+}
+
 pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Yields {
-    let Some(key) = game
-        .players
-        .get(owner)
-        .and_then(|player| player.pantheon.as_deref())
-    else {
-        return Yields::ZERO;
-    };
-    let Some(belief) = rules.beliefs.get(key) else {
+    let Some((key, belief)) = active_pantheon(rules, game, owner) else {
         return Yields::ZERO;
     };
     let modifiers = if belief.modifier_rules.is_empty() {
@@ -378,6 +449,60 @@ pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: P
     };
     crate::modifier::pantheon_plot_yields(rules, game, owner, plot, modifiers)
 }
+
+fn matching_city_belief_rules<'a: 'f, 'f>(
+    rules: &'f Ruleset,
+    game: &'f Game,
+    city: CityId,
+    candidates: impl Iterator<Item = (&'static str, &'a Rule)> + 'f,
+) -> impl Iterator<Item = (&'static str, &'a Rule)> + 'f {
+    let facts = std::cell::LazyCell::new(move || {
+        RecipientFacts::resolve(rules, game, Recipient::City(city))
+    });
+    candidates.filter(move |(_, rule)| {
+        facts
+            .as_ref()
+            .is_some_and(|facts| facts.matches_local_city_rule(game, rule))
+    })
+}
+
+fn selected_city_rules<'a>(
+    key: &str,
+    belief: &'a BeliefDef,
+    selects: fn(Operation) -> bool,
+) -> impl Iterator<Item = &'a Rule> + use<'a> {
+    city_belief_rules(key, belief).iter().filter(move |rule| {
+        rule.recipient == RecipientKind::City && rule.operations.iter().copied().any(selects)
+    })
+}
+
+fn pantheon_city_rules<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    selects: fn(Operation) -> bool,
+) -> impl Iterator<Item = (&'static str, &'a Rule)> + use<'a> {
+    active_pantheon(rules, game, owner)
+        .into_iter()
+        .flat_map(move |(key, belief)| {
+            let catalog = std::cell::LazyCell::new(move || {
+                definition(key).filter(|belief| belief.category == Category::Pantheon)
+            });
+            selected_city_rules(key, belief, selects)
+                .filter_map(move |rule| Some((catalog.as_ref()?.key, rule)))
+        })
+}
+
+fn follower_catalog_key(key: &str) -> Option<&'static str> {
+    static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| {
+        definitions()
+            .filter(|belief| belief.category == Category::Follower)
+            .map(|belief| belief.key)
+            .collect()
+    });
+    KEYS.iter().copied().find(|candidate| *candidate == key)
+}
+
 pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let mut y = Yields::ZERO;
     let Some(c) = game.cities.get(city) else {
@@ -456,18 +581,17 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
     let game = evaluation.game;
     let city = evaluation.city_id;
     let c = evaluation.city;
-    if pantheon(game, c.owner, "river_goddess")
-        && c.districts.iter().any(|id| {
-            game.districts.get(*id).is_some_and(|d| {
-                crate::production::district_operational(d)
-                    && district_is(rules, &d.kind, "holy_site")
-                    && game.board.get(d.plot).is_some_and(|p| p.river)
-            })
-        })
-    {
+    for (key, rule) in matching_city_belief_rules(
+        rules,
+        game,
+        city,
+        pantheon_city_rules(rules, game, c.owner, |operation| {
+            matches!(operation, Operation::Add(Value::Housing(_)))
+        }),
+    ) {
         evaluation.add(
-            HousingSource::Pantheon("river_goddess"),
-            HousingEffect::Flat(2),
+            HousingSource::Pantheon(key),
+            HousingEffect::Flat(Adjustments::from_operations(&rule.operations).add.housing),
         );
     }
     let benefits = FollowerBenefits::new(rules, game, c);
@@ -487,50 +611,40 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let river = pantheon(game, c.owner, "river_goddess")
-        && c.districts.iter().any(|id| {
-            game.districts.get(*id).is_some_and(|d| {
-                crate::production::district_operational(d)
-                    && district_is(rules, &d.kind, "holy_site")
-                    && game.board.get(d.plot).is_some_and(|p| p.river)
-            })
-        });
-    i32::from(river) * 2
-        + if FollowerBenefits::new(rules, game, c).includes("zen_meditation")
-            && c.districts
-                .iter()
-                .filter(|id| {
-                    game.districts.get(**id).is_some_and(|d| {
-                        rules
-                            .districts
-                            .get(&d.kind)
-                            .is_some_and(|def| def.specialty)
-                    })
-                })
-                .count()
-                >= 2
-        {
-            1
-        } else {
-            0
-        }
+    let follower = FollowerBenefits::new(rules, game, c);
+    let selects = |operation| matches!(operation, Operation::Add(Value::Amenities(_)));
+    matching_city_belief_rules(
+        rules,
+        game,
+        city,
+        pantheon_city_rules(rules, game, c.owner, selects).chain(follower.modifier_rules(selects)),
+    )
+    .map(|(_, rule)| Adjustments::from_operations(&rule.operations).add.amenities)
+    .fold(0, i32::saturating_add)
 }
+
+pub(crate) fn great_person_points<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = (Class, i32)> + 'a {
+    let candidates = game.cities.get(city).into_iter().flat_map(|city| {
+        pantheon_city_rules(rules, game, city.owner, |operation| {
+            operation.great_person_points().is_some()
+        })
+    });
+    matching_city_belief_rules(rules, game, city, candidates).flat_map(|(_, rule)| {
+        rule.operations
+            .iter()
+            .filter_map(|operation| operation.great_person_points())
+    })
+}
+
 pub fn great_person_bonus(rules: &Ruleset, game: &Game, city: CityId, class: &str) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    if pantheon(game, c.owner, "divine_spark")
-        && match class {
-            "great_prophet" | "prophet" => holy_site(rules, game, city),
-            "great_scientist" | "scientist" => building(rules, game, city, "library"),
-            "great_writer" | "writer" => building(rules, game, city, "amphitheater"),
-            _ => false,
-        }
-    {
-        100
-    } else {
-        0
-    }
+    let class = class.strip_prefix("great_").unwrap_or(class);
+    great_person_points(rules, game, city)
+        .filter_map(|(kind, amount)| (kind.key() == class).then_some(amount))
+        .fold(0, i32::saturating_add)
 }
 pub fn border_growth_percent(game: &Game, owner: PlayerId) -> i32 {
     if pantheon(game, owner, "religious_settlements") {
@@ -635,10 +749,11 @@ struct FollowerBenefits<'a> {
 
 impl<'a> FollowerBenefits<'a> {
     fn new(rules: &'a Ruleset, game: &'a Game, city: &'a City) -> Self {
-        let dharma = game
-            .players
-            .get(city.owner)
-            .is_some_and(|p| has_trait(rules, p, Trait::Dharma));
+        let dharma = !city.religion_followers.is_empty()
+            && game
+                .players
+                .get(city.owner)
+                .is_some_and(|p| has_trait(rules, p, Trait::Dharma));
         Self {
             rules,
             game,
@@ -668,44 +783,38 @@ impl<'a> FollowerBenefits<'a> {
             && definition(key).is_some_and(|belief| belief.category == Category::Follower)
     }
 
-    fn building_modifiers(
+    fn modifier_rules(
         &self,
-        city: CityId,
-        selects: impl Fn(Operation) -> bool,
-    ) -> impl Iterator<Item = (&'a str, &'a str, Adjustments)> {
-        let facts = std::cell::LazyCell::new(move || {
-            RecipientFacts::resolve(self.rules, self.game, Recipient::City(city))
-        });
+        selects: fn(Operation) -> bool,
+    ) -> impl Iterator<Item = (&'static str, &'a Rule)> {
         let mut seen = std::collections::BTreeSet::new();
         self.active_religions()
             .flat_map(|religion| &religion.beliefs)
+            .filter_map(|key| follower_catalog_key(key))
             .filter(move |&key| !self.dharma || seen.insert(key))
-            .filter_map(|key| {
-                let (key, installed) = self.rules.beliefs.get_key_value(key)?;
-                (!installed.modifier_rules.is_empty()
-                    && definition(key).is_some_and(|belief| belief.category == Category::Follower))
-                .then_some((key.as_str(), installed))
+            .filter_map(|key| Some((key, self.rules.beliefs.get(key)?)))
+            .flat_map(move |(key, installed)| {
+                selected_city_rules(key, installed, selects).map(move |rule| (key, rule))
             })
-            .flat_map(|(key, definition)| {
-                definition
-                    .modifier_rules
-                    .iter()
-                    .map(move |rule| (key, rule))
-            })
-            .filter_map(move |(belief, rule)| {
-                let building = rule.follower_building()?;
-                if !rule.operations.iter().copied().any(&selects) {
-                    return None;
-                }
-                let adjustments = facts.as_ref()?.assess(
-                    self.game,
-                    Some(city),
-                    self.city.owner,
-                    || Some(self.city.plot),
-                    rule,
-                )?;
-                Some((belief, building, adjustments))
-            })
+    }
+
+    fn building_modifiers(
+        &self,
+        city: CityId,
+        selects: fn(Operation) -> bool,
+    ) -> impl Iterator<Item = (&'a str, &'a str, Adjustments)> {
+        matching_city_belief_rules(
+            self.rules,
+            self.game,
+            city,
+            self.modifier_rules(selects)
+                .filter(|(_, rule)| rule.follower_building().is_some()),
+        )
+        .filter_map(|(belief, rule)| {
+            let building = rule.follower_building()?;
+            let adjustments = Adjustments::from_operations(&rule.operations);
+            Some((belief, building, adjustments))
+        })
     }
 }
 

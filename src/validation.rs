@@ -789,6 +789,10 @@ fn validate_city_or_plot_condition(
         | RecipientCondition::AnyOf(_) => {
             Err("modifier condition requires a Pantheon plot rule".into())
         }
+        RecipientCondition::CityOperatingDistrictOnRiver(_)
+        | RecipientCondition::CityPlacedSpecialtyDistricts(_) => {
+            Err("modifier condition requires a supported city belief rule".into())
+        }
         RecipientCondition::SourceCityPowered => {
             Err("source city Power condition requires a supported building modifier".into())
         }
@@ -976,6 +980,19 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 }
 
 fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if let (RecipientKind::City, [RecipientCondition::CityPlacedSpecialtyDistricts(minimum)]) =
+        (rule.recipient, rule.conditions.as_slice())
+    {
+        return require(
+            *minimum > 0
+                && !rule.operations.is_empty()
+                && rule
+                    .operations
+                    .iter()
+                    .all(|operation| matches!(operation, Operation::Add(Value::Amenities(_)))),
+            "follower belief specialty district modifier requires a positive threshold and additive Amenities",
+        );
+    }
     require(
         rule.follower_building()
             .is_some_and(|building| rules.buildings.contains_key(building)),
@@ -1025,6 +1042,34 @@ fn validate_pantheon_plot_condition(
 }
 
 fn validate_pantheon_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if rule.recipient == RecipientKind::City {
+        use crate::ordinary_content::CityCondition::{Building, District};
+        use RecipientCondition::{City, CityOperatingDistrictOnRiver};
+
+        return match rule.conditions.as_slice() {
+            [CityOperatingDistrictOnRiver(kind)] => require(
+                rules.districts.contains_key(kind)
+                    && !rule.operations.is_empty()
+                    && rule.operations.iter().all(|operation| {
+                        matches!(
+                            operation,
+                            Operation::Add(Value::Housing(_) | Value::Amenities(_))
+                        )
+                    }),
+                "riverside district Pantheon modifier requires a known district and additive Housing or Amenities",
+            ),
+            [City(condition @ (District(_) | Building(_)))] => require(
+                crate::ordinary_content::city_condition_references_valid(rules, condition)
+                    && !rule.operations.is_empty()
+                    && rule
+                        .operations
+                        .iter()
+                        .all(|operation| operation.great_person_points().is_some()),
+                "district or building Pantheon modifier requires a known key and additive Great Person Points",
+            ),
+            _ => Err("unsupported city Pantheon condition".into()),
+        };
+    }
     require(
         rule.recipient == RecipientKind::OwnedPlot
             && !rule.operations.is_empty()

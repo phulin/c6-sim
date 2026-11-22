@@ -158,6 +158,10 @@ pub enum RecipientCondition {
     VolcanicSoil,
     /// Each alternative is a conjunction. The rule applies once if any alternative matches.
     AnyOf(Vec<Vec<RecipientCondition>>),
+    /// An operating district of this family in the recipient city abuts a river.
+    CityOperatingDistrictOnRiver(Key),
+    /// Counts placed specialty districts, including unfinished or pillaged districts.
+    CityPlacedSpecialtyDistricts(u32),
     /// Current Appeal of the district or Pantheon plot.
     AppealAtLeast(i16),
     /// The recipient city's current Loyalty, including the city assigned to a plot.
@@ -379,7 +383,7 @@ impl Operation {
         }
     }
 
-    pub(super) fn great_person_points(self) -> Option<(Class, i32)> {
+    pub(crate) fn great_person_points(self) -> Option<(Class, i32)> {
         match self {
             Self::Add(Value::GreatPersonPoints { class, amount }) => Some((class, amount)),
             _ => None,
@@ -1070,7 +1074,7 @@ pub struct Adjustments {
 }
 
 impl Adjustments {
-    fn from_operations(operations: &[Operation]) -> Self {
+    pub(crate) fn from_operations(operations: &[Operation]) -> Self {
         let mut result = Self::default();
         for &operation in operations {
             match operation {
@@ -1451,6 +1455,44 @@ impl<'a> RecipientFacts<'a> {
                     .is_some_and(|(city, home)| city != home)
             }
             RecipientCondition::City(condition) => self.matches_city(game, condition),
+            RecipientCondition::CityOperatingDistrictOnRiver(kind) => {
+                self.kind == RecipientKind::City
+                    && self.rules.is_some_and(|rules| {
+                        self.city
+                            .districts
+                            .iter()
+                            .filter_map(|id| game.districts.get(*id))
+                            .any(|district| {
+                                crate::production::district_operational(district)
+                                    && crate::civilization::is_kind(
+                                        rules,
+                                        ContentKind::District,
+                                        &district.kind,
+                                        kind,
+                                    )
+                                    && game.board.get(district.plot).is_some_and(|plot| plot.river)
+                            })
+                    })
+            }
+            RecipientCondition::CityPlacedSpecialtyDistricts(minimum) => {
+                self.kind == RecipientKind::City
+                    && self.rules.is_some_and(|rules| {
+                        let minimum = *minimum as usize;
+                        self.city
+                            .districts
+                            .iter()
+                            .filter_map(|id| game.districts.get(*id))
+                            .filter(|district| {
+                                rules
+                                    .districts
+                                    .get(&district.kind)
+                                    .is_some_and(|def| def.specialty)
+                            })
+                            .take(minimum)
+                            .count()
+                            == minimum
+                    })
+            }
             RecipientCondition::CityTerritoryTerrain {
                 terrain,
                 radius,
@@ -1520,6 +1562,18 @@ impl<'a> RecipientFacts<'a> {
         rule: &Rule,
     ) -> Option<Adjustments> {
         self.assess_with_range_bonus(game, source_city, source_owner, source_plot, 0, rule)
+    }
+
+    pub(crate) fn matches_local_city_rule(&self, game: &'a Game, rule: &Rule) -> bool {
+        rule.recipient == RecipientKind::City
+            && self.rule_applies(
+                game,
+                Some(self.city_id),
+                self.city.owner,
+                || Some(self.city.plot),
+                0,
+                rule,
+            )
     }
 
     fn wonder_rule_applies(

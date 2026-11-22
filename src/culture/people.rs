@@ -3521,8 +3521,7 @@ pub fn city_great_people_points(
     }
     for class in Class::ALL {
         *points.entry(class).or_default() +=
-            crate::religion::great_person_bonus(rules, game, city, class.key())
-                + crate::diplomacy::citystate_great_people_bonus(game, city, class.key())
+            crate::diplomacy::citystate_great_people_bonus(game, city, class.key())
                 + crate::civilization::complete::gp_city_points(rules, game, city, class);
     }
     if game.systems.culture.corporations.enabled {
@@ -3537,6 +3536,10 @@ pub fn city_great_people_points(
             })
             .count();
         *points.entry(Class::Merchant).or_default() += industries as i32 * 100;
+    }
+    for (class, amount) in crate::religion::great_person_points(rules, game, city) {
+        let total = points.entry(class).or_default();
+        *total = total.saturating_add(amount);
     }
     let percent = 100 + crate::diplomacy::great_people_percent(game, city);
     for n in points.values_mut() {

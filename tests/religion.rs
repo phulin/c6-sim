@@ -1201,7 +1201,7 @@ fn pantheon_plot_validation_rejects_unsupported_declarations() {
     assert!(
         validate_game(&rules, &game)
             .unwrap_err()
-            .contains("owned plot and additive yields")
+            .contains("unsupported city Pantheon condition")
     );
 }
 #[test]
