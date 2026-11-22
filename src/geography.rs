@@ -1422,41 +1422,56 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
 /// Public qualitative volcano differences mapped to explicit simulator quantities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VolcanoProfile {
+    /// Volcanic natural wonders stay active between eruptions.
     pub active: bool,
     pub fertility_food: i32,
     pub fertility_production: i32,
     pub population_loss: u32,
     pub eruption_weight: u32,
     pub district_damage: bool,
+    pub minimum_severity: u32,
+    pub maximum_severity: u32,
 }
 pub fn volcano_profile(game: &Game, plot: PlotId) -> Option<VolcanoProfile> {
-    natural_wonder_at(game, plot).and_then(|(_, kind)| match kind {
-        NaturalWonder::MountVesuvius => Some(VolcanoProfile {
-            active: true,
-            fertility_food: 200,
-            fertility_production: 200,
-            population_loss: 3,
-            eruption_weight: 3,
-            district_damage: false,
-        }),
-        NaturalWonder::Eyjafjallajokull => Some(VolcanoProfile {
-            active: true,
-            fertility_food: 100,
-            fertility_production: 100,
-            population_loss: 1,
-            eruption_weight: 1,
-            district_damage: true,
-        }),
-        NaturalWonder::MountKilimanjaro => Some(VolcanoProfile {
-            active: true,
-            fertility_food: 100,
-            fertility_production: 0,
-            population_loss: 1,
-            eruption_weight: 1,
-            district_damage: false,
-        }),
-        _ => None,
-    })
+    natural_wonder_at(game, plot).and_then(|(_, kind)| VolcanoProfile::for_wonder(kind))
+}
+
+impl VolcanoProfile {
+    pub(crate) fn for_wonder(kind: NaturalWonder) -> Option<Self> {
+        match kind {
+            NaturalWonder::MountVesuvius => Some(VolcanoProfile {
+                active: true,
+                fertility_food: 200,
+                fertility_production: 200,
+                population_loss: 3,
+                eruption_weight: 3,
+                district_damage: false,
+                minimum_severity: 3,
+                maximum_severity: 3,
+            }),
+            NaturalWonder::Eyjafjallajokull => Some(VolcanoProfile {
+                active: true,
+                fertility_food: 100,
+                fertility_production: 100,
+                population_loss: 1,
+                eruption_weight: 1,
+                district_damage: true,
+                minimum_severity: 2,
+                maximum_severity: 3,
+            }),
+            NaturalWonder::MountKilimanjaro => Some(VolcanoProfile {
+                active: true,
+                fertility_food: 100,
+                fertility_production: 0,
+                population_loss: 1,
+                eruption_weight: 1,
+                district_damage: false,
+                minimum_severity: 1,
+                maximum_severity: 2,
+            }),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {

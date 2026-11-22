@@ -731,7 +731,9 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             .unwrap()
             .buildings
             .install("nuclear_power_plant".into());
-        if kind != DisasterKind::Drought {
+        if kind == DisasterKind::Volcano {
+            assert!(!disaster_eligible(&g, kind, plot));
+        } else if kind != DisasterKind::Drought {
             assert!(disaster_eligible(&g, kind, plot), "{kind:?}");
         }
         let before = g.rng.clone();

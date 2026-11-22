@@ -11,8 +11,11 @@ pub use disasters::*;
 mod ages;
 mod power;
 mod reactors;
+mod volcanoes;
 pub use ages::*;
 pub use power::*;
+pub use volcanoes::{VolcanoActivity, volcano_activity};
+use volcanoes::{advance_volcanoes, volcanic_footprint};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Age {
@@ -163,6 +166,9 @@ pub struct State {
     /// 100 is Standard. This independent timing/threshold scale is public.
     pub speed_percent: u32,
     pub hazards: BTreeMap<PlotId, HazardMetadata>,
+    /// Exclusive end turn of an ordinary volcano's active period.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub volcano_active_until: BTreeMap<PlotId, u32>,
     pub emissions: BTreeMap<PlayerId, i32>,
     pub eras: BTreeMap<PlayerId, PlayerEra>,
     pub events: Vec<Event>,
@@ -216,7 +222,7 @@ pub(crate) fn prepare_volcano_mountains(game: &mut Game, reserved: &BTreeSet<Plo
         }
         let plot = game.board.get(id).unwrap();
         let bare = !protected.contains(&id) && bare_volcano_plot(plot);
-        if geography::volcano_profile(game, id).is_some_and(|profile| profile.active)
+        if geography::volcano_profile(game, id).is_some()
             || bare && plot.terrain == Terrain::Mountain
         {
             existing.insert(continent);
@@ -269,8 +275,8 @@ pub fn init_game(game: &mut Game) {
         let hash = hazard_hash(seed, id);
         let mountain =
             p.terrain == Terrain::Mountain && !protected.contains(&id) && bare_volcano_plot(p);
-        let volcano = geography::volcano_profile(game, id).is_some_and(|profile| profile.active)
-            || mountain && hash.is_multiple_of(11);
+        let volcano =
+            geography::volcano_profile(game, id).is_some() || mountain && hash.is_multiple_of(11);
         if let Some(continent) = geography::continent(game, id) {
             if volcano {
                 volcanic_continents.insert(continent);
@@ -311,6 +317,7 @@ pub fn init_game(game: &mut Game) {
         }
     }
     game.systems.environment.hazards = hazards;
+    game.systems.environment.volcano_active_until.clear();
     // Custom dimensions use nearest stock map area; explicit setup may override.
     let area = game.board.width * game.board.height;
     game.systems.environment.co2_per_point = [
@@ -795,6 +802,11 @@ pub fn resolve_disaster(
         river_flood(game, epicenter, severity)
     } else if let Some(storm) = kind.storm_profile(severity) {
         (storm.footprint(game, epicenter), (false, false))
+    } else if kind == DisasterKind::Volcano {
+        (
+            volcanic_footprint(game, epicenter, severity),
+            (false, false),
+        )
     } else {
         (disaster_footprint(game, kind, epicenter), (false, false))
     };
@@ -1269,12 +1281,12 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         });
     }
     // One chance draw per round, then one candidate and one severity draw
-    // when a new natural disaster can start.
+    // when a new weather event can start.
     let intensity = game.systems.environment.disaster_intensity;
     let phase = game.systems.environment.climate_phase;
     let chance = intensity.base_chance() + u32::from(phase) * 2;
     if game.rng.gameplay.below(100).unwrap() < chance {
-        let candidates = disaster_candidates(game);
+        let candidates = weather_candidates(game);
         if let Some(index) = game.rng.gameplay.below(candidates.len() as u32) {
             let (kind, id) = candidates[index as usize];
             let severity = intensity.roll_severity(&mut game.rng.gameplay);
@@ -1291,6 +1303,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             }
         }
     }
+    advance_volcanoes(rules, game);
     vec![]
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
@@ -1300,6 +1313,13 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     let state = &game.systems.environment;
+    if state
+        .volcano_active_until
+        .iter()
+        .any(|(&id, &until)| until == 0 || !volcanoes::ordinary_volcano(game, id))
+    {
+        return Err("invalid volcano activity metadata".into());
+    }
     validate_dispatches(game)?;
     if state.speed_percent > 1000
         || state.co2_per_point < 0

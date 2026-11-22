@@ -808,6 +808,8 @@ pub struct EnvironmentObservation {
     pub own_power_dispatch: Option<PowerDispatch>,
     pub pending_unit_rewards: Vec<String>,
     pub known_hazards: BTreeMap<PlotId, HazardMetadata>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub known_volcano_activity: BTreeMap<PlotId, VolcanoActivity>,
     pub era: Option<PlayerEra>,
     pub available_dedications: Vec<Dedication>,
     /// Rounds until the announced World Era transition, if scheduled.
@@ -816,6 +818,22 @@ pub struct EnvironmentObservation {
 }
 pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> EnvironmentObservation {
     let p = game.players.get(actor);
+    let known_hazards = p
+        .into_iter()
+        .flat_map(|player| player.visible.iter())
+        .filter_map(|&plot| {
+            let mut visible = game.systems.environment.hazards.get(&plot)?.clone();
+            visible.desertifiable_fertility = Yields::ZERO;
+            if visible.river_floods > 0 {
+                visible.fertility.faith = plot_yield_adjustment(game, plot).faith;
+                visible.river_floods = 0;
+            }
+            Some((plot, visible))
+        })
+        .collect();
+    let known_volcano_activity = p
+        .map(|p| super::volcanoes::visible_activity(game, &p.visible, &known_hazards))
+        .unwrap_or_default();
     EnvironmentObservation {
         climate_phase: game.systems.environment.climate_phase,
         world_co2: game.world.co2,
@@ -835,22 +853,8 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Environment
             .unwrap_or_default(),
         power: power_breakdowns(rules, game, actor),
         own_power_dispatch: game.systems.environment.power_dispatch.get(&actor).cloned(),
-        known_hazards: game
-            .systems
-            .environment
-            .hazards
-            .iter()
-            .filter(|(id, _)| p.is_some_and(|p| p.visible.contains(id)))
-            .map(|(&plot, hazard)| {
-                let mut visible = hazard.clone();
-                visible.desertifiable_fertility = Yields::ZERO;
-                if visible.river_floods > 0 {
-                    visible.fertility.faith = plot_yield_adjustment(game, plot).faith;
-                    visible.river_floods = 0;
-                }
-                (plot, visible)
-            })
-            .collect(),
+        known_hazards,
+        known_volcano_activity,
         era: game.systems.environment.eras.get(&actor).cloned(),
         available_dedications: available_dedications(game.world.era),
         world_era_rounds_remaining: game

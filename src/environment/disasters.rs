@@ -332,12 +332,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         }
         DisasterKind::Storm => query::is_water(p),
         DisasterKind::Hurricane => p.terrain == Terrain::Ocean,
-        DisasterKind::Volcano => game
-            .systems
-            .environment
-            .hazards
-            .get(&id)
-            .is_some_and(|h| h.volcano),
+        DisasterKind::Volcano => super::volcanoes::natural_eruption_eligible(game, id),
         DisasterKind::ForestFire => {
             matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
                 && game
@@ -355,6 +350,14 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
     }
 }
 pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
+    candidates(game, true)
+}
+
+pub(super) fn weather_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
+    candidates(game, false)
+}
+
+fn candidates(game: &Game, include_volcanoes: bool) -> Vec<(DisasterKind, PlotId)> {
     let mut result = Vec::new();
     for id in game.board.ids() {
         for kind in [
@@ -367,15 +370,10 @@ pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
             DisasterKind::Sandstorm,
             DisasterKind::Tornado,
         ] {
-            if disaster_eligible(game, kind, id) {
-                let weight = if kind == DisasterKind::Volcano {
-                    crate::geography::volcano_profile(game, id).map_or(1, |v| v.eruption_weight)
-                } else {
-                    1
-                };
-                for _ in 0..weight {
-                    result.push((kind, id));
-                }
+            if (include_volcanoes || kind != DisasterKind::Volcano)
+                && disaster_eligible(game, kind, id)
+            {
+                result.push((kind, id));
             }
         }
     }
@@ -386,6 +384,9 @@ pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
 pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
     if kind == DisasterKind::Flood {
         return river_flood(game, epicenter, 2).0;
+    }
+    if kind == DisasterKind::Volcano {
+        return volcanic_footprint(game, epicenter, 2);
     }
     if kind == DisasterKind::Drought && !game.board.get(epicenter).is_some_and(drought_terrain) {
         return Vec::new();
