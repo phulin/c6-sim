@@ -415,6 +415,9 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         query::player_recurring_culture(&anarchy.rules, &anarchy.game, A),
         0
     );
+    // The opening activation at game setup already credited Kupe's own yields.
+    let prior_culture = investment(&s, true);
+    let prior_science = investment(&s, false);
     let historical = s
         .game
         .systems
@@ -424,16 +427,16 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         .copied()
         .unwrap_or(0);
     next_activation(&mut s, A);
-    assert_eq!(investment(&s, true), 678);
-    assert_eq!(investment(&s, false), 452);
+    assert_eq!(investment(&s, true) - prior_culture, 678);
+    assert_eq!(investment(&s, false) - prior_science, 452);
     assert_eq!(
         s.game.systems.culture.lifetime_culture[&A] - historical,
         678
     );
     assert_eq!(s.game.players.get(A).unwrap().faith, 216);
     next_activation(&mut anarchy, A);
-    assert_eq!(investment(&anarchy, true), 0);
-    assert_eq!(investment(&anarchy, false), 0);
+    assert_eq!(investment(&anarchy, true), prior_culture);
+    assert_eq!(investment(&anarchy, false), prior_science);
 }
 #[test]
 fn installed_definitions_and_eligibility_are_the_only_authority() {
