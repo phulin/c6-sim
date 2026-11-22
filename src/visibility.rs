@@ -515,8 +515,8 @@ pub(crate) fn refresh_visibility_with_passage(
             visible,
         );
     }
-    for (&id, visible) in &mut base_sight {
-        for plot in crate::culture::people_sight_sources(game, id) {
+    for (owner, plot) in crate::culture::all_people_sight_sources(game) {
+        if let Some(visible) = base_sight.get_mut(&owner) {
             reveal_radius(
                 ground_sight,
                 &game.board,
@@ -814,6 +814,9 @@ impl SightPlots {
 
     fn record(&mut self, plot: PlotId) {
         if let Some(mark) = self.marks.get_mut(plot.index()) {
+            if *mark {
+                return;
+            }
             *mark = true;
         }
         self.plots.push(plot);
@@ -1375,6 +1378,22 @@ impl<'a> UnitSight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sight_plots_stage_each_dense_plot_once_and_keep_out_of_bounds_plots() {
+        let (first, second, out_of_bounds) = (PlotId(0), PlotId(1), PlotId(5));
+        let mut sight = SightPlots::new(2);
+        for plot in [second, second, out_of_bounds, first, second] {
+            sight.record(plot);
+        }
+
+        assert_eq!(sight.plots, [second, out_of_bounds, first]);
+        assert!(sight.contains(out_of_bounds));
+        assert_eq!(
+            sight.into_ordered(),
+            BTreeSet::from([first, second, out_of_bounds])
+        );
+    }
 
     #[test]
     fn cliff_sight_records_every_visible_edge_on_small_boards() {

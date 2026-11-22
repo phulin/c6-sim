@@ -2195,13 +2195,21 @@ pub fn resource_revealed(game: &Game, actor: PlayerId, key: &str) -> bool {
         .is_some_and(|s| s.contains(key))
 }
 
-pub fn people_sight_sources(game: &Game, actor: PlayerId) -> Vec<PlotId> {
+pub(crate) fn all_people_sight_sources(
+    game: &Game,
+) -> impl Iterator<Item = (PlayerId, PlotId)> + '_ {
     game.systems
         .culture
         .people
         .iter()
-        .filter(|p| p.owner == actor && p.charges > 0)
-        .filter_map(|p| p.on_map().map(|(plot, _)| plot))
+        .filter(|p| p.charges > 0)
+        .filter_map(|p| p.on_map().map(|(plot, _)| (p.owner, plot)))
+}
+
+pub fn people_sight_sources(game: &Game, actor: PlayerId) -> Vec<PlotId> {
+    all_people_sight_sources(game)
+        .filter(|&(owner, _)| owner == actor)
+        .map(|(_, plot)| plot)
         .collect()
 }
 /// Regional effect range and value remain attached to the source district on capture.

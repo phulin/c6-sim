@@ -527,6 +527,38 @@ fn concealed_naval_occupant_stops_an_admiral_after_commitment() {
 }
 
 #[test]
+fn only_charged_people_on_the_map_contribute_sight_to_their_owners() {
+    let (rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    let other = PlayerId(1);
+    let own_plot = PlotId(0);
+    let other_plot = PlotId(143);
+    let uncharged_plot = PlotId(11);
+    let retired_plot = PlotId(132);
+    person(&mut game, "homer", own_plot);
+    let other_person = person(&mut game, "homer", other_plot);
+    game.systems.culture.people[other_person as usize].owner = other;
+    let uncharged = person(&mut game, "homer", uncharged_plot);
+    game.systems.culture.people[uncharged as usize].charges = 0;
+    let retired = person(&mut game, "homer", retired_plot);
+    game.systems.culture.people[retired as usize].location = culture::PersonLocation::Retired;
+    person(&mut game, "homer", own_plot);
+
+    assert_eq!(culture::people_sight_sources(&game, actor), [own_plot; 2]);
+    assert_eq!(culture::people_sight_sources(&game, other), [other_plot]);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    let own_sight = &game.players.get(actor).unwrap().visible;
+    assert!(own_sight.contains(&own_plot));
+    for hidden in [other_plot, uncharged_plot, retired_plot] {
+        assert!(!own_sight.contains(&hidden), "{hidden:?}");
+    }
+    let other_sight = &game.players.get(other).unwrap().visible;
+    assert!(other_sight.contains(&other_plot));
+    assert!(!other_sight.contains(&own_plot));
+}
+
+#[test]
 fn foreign_people_are_visible_only_in_sight_and_retreat_on_hostile_entry() {
     use c6_sim::engine::{Command as EngineCommand, Simulator};
     let (rules, mut game, capital) = fixture();
