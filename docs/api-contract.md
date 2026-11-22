@@ -43,8 +43,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 42, matching installed definitions
-and mechanics revision 169. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 43, matching installed definitions
+and mechanics revision 170. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -439,6 +439,10 @@ by Game Speed, including the Loot reward shared with eligible Enkidu allies.
 
 Revision 169 scales [Pantheon founding](religion.md) by Game Speed using the
 same Faith cost for action availability, validation, and payment.
+
+Schema 43 and revision 170 add [Sea Ice](environment.md), including the climate
+state's scheduled thaw phases for remaining tiles. The [Tilted Axis map
+profile](geography.md) uses that terrain feature in its polar sea.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
