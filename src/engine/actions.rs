@@ -782,6 +782,18 @@ pub(super) fn apply_move(
     plan: query::movement::StepPlan,
     events: &mut Vec<String>,
 ) {
+    apply_move_with_passage(rules, game, actor, attempt, plan, &[], events);
+}
+
+fn apply_move_with_passage(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    attempt: &MovementAttempt,
+    plan: query::movement::StepPlan,
+    passage: &[query::movement::TransitWaypoint],
+    events: &mut Vec<String>,
+) {
     let MovementAttempt { unit, from, to } = *attempt;
     match plan {
         query::movement::StepPlan::Move { member, companions } => {
@@ -789,6 +801,19 @@ pub(super) fn apply_move(
             for step in steps() {
                 crate::tactics::place_moving_unit(game, step.id, to, step.remaining, step.embarked);
                 game.units.get_mut(step.id).unwrap().movement_start = step.allowance;
+            }
+            // Passage is already committed. A grant must see the vacated
+            // origin and occupied destination when it checks deployment.
+            for waypoint in passage {
+                for (index, step) in steps().enumerate() {
+                    events.extend(crate::environment::collect_meteor_site_on_entry(
+                        rules,
+                        game,
+                        step.id,
+                        waypoint.plot,
+                        waypoint.embarked & (1 << index) != 0,
+                    ));
+                }
             }
             for step in steps() {
                 events.extend(crate::tactics::on_unit_enter(rules, game, step.id));
@@ -847,7 +872,15 @@ pub(super) fn apply_transit(
         from = plot;
     }
     let final_step = MovementAttempt::new(attempt.unit, from, attempt.to);
-    apply_move(rules, game, actor, &final_step, plan.final_step, events);
+    apply_move_with_passage(
+        rules,
+        game,
+        actor,
+        &final_step,
+        plan.final_step,
+        &plan.through,
+        events,
+    );
     crate::visibility::PassageSight {
         actor,
         participants: plan.participants,
@@ -1959,6 +1992,14 @@ fn found_city(
     let extra =
         civilization::founding_extra_tiles(rules, player).saturating_add(profile.extra_tiles);
     let territory = founding_territory(game, actor, plot, extra);
+    let claimed_meteors: Vec<_> = territory
+        .iter()
+        .copied()
+        .filter(|&plot| {
+            crate::environment::has_meteor_site(game, plot)
+                && game.board.get(plot).unwrap().owner.is_none()
+        })
+        .collect();
     let founded = City {
         owner: actor,
         founder: actor,
@@ -2004,6 +2045,11 @@ fn found_city(
     remove_unit(rules, game, settler);
     if opening_settler {
         crate::setup::start_era::deploy_founding_units(rules, game, actor, city);
+    }
+    for plot in claimed_meteors {
+        events.extend(crate::environment::collect_meteor_site(
+            rules, game, actor, plot,
+        ));
     }
     for donor in donors {
         assign_citizens(rules, game, donor);

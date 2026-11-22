@@ -68,6 +68,7 @@ pub(super) fn open_land(game: &Game, plot: PlotId) -> bool {
             && crate::geography::natural_wonder_at(game, plot).is_none()
             && !game.world.camps.contains_key(&plot)
             && !game.systems.npc.villages.contains(&plot)
+            && !crate::environment::has_meteor_site(game, plot)
     })
 }
 

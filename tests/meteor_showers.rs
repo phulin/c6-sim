@@ -1,0 +1,444 @@
+use std::sync::Arc;
+
+use c6_sim::{
+    Command, MovementPoints, RouteTier, Simulator, city_economy,
+    environment::{self, DisasterKind, Event},
+    ids::{CityId, PlayerId, PlotId, UnitId},
+    model::{Game, Improvement, Plot, Terrain, Unit},
+    npc,
+    rng::Rng,
+    rules::Ruleset,
+    setup::{DisasterIntensity, GameConfig, new_game},
+    systems::SystemCommand,
+    unit_economy, visibility,
+};
+
+const ACTOR: PlayerId = PlayerId(0);
+const RIVAL: PlayerId = PlayerId(1);
+const KIND: DisasterKind = DisasterKind::MeteorShower;
+const WIDTH: u32 = 24;
+const HOME: PlotId = at(8, 8);
+const APPROACH: PlotId = at(9, 8);
+const SITE: PlotId = at(10, 8);
+const BEYOND: PlotId = at(11, 8);
+
+const fn at(column: u32, row: u32) -> PlotId {
+    PlotId(row * WIDTH + column)
+}
+
+fn fixture() -> Simulator {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: WIDTH,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            natural_wonder_pool: Some(vec![]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    game.board.plots.fill(Plot::default());
+    game.board.river_edges.clear();
+    game.board.cliff_edges.clear();
+    game.systems.environment.hazards.clear();
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
+    for (_, unit) in game.units.iter_mut() {
+        let column = if unit.owner == ACTOR { 8 } else { 18 };
+        unit.plot = at(column - u32::from(unit.kind != "settler"), 8);
+    }
+    let mut sim = Simulator { rules, game };
+    refresh(&mut sim);
+    sim
+}
+
+fn refresh(sim: &mut Simulator) {
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+}
+
+fn add(sim: &mut Simulator, kind: &str, plot: PlotId) -> UnitId {
+    let movement = MovementPoints::from_whole(sim.rules.units[kind].movement);
+    let id = sim.game.units.insert(Unit {
+        owner: ACTOR,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement,
+        movement_start: Some(movement),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(ACTOR).unwrap().units.push(id);
+    id
+}
+
+fn found(sim: &mut Simulator, name: &str, settler: UnitId) -> CityId {
+    sim.execute(
+        ACTOR,
+        Command::FoundCity {
+            settler,
+            name: name.into(),
+        },
+    )
+    .unwrap();
+    *sim.game.players.get(ACTOR).unwrap().cities.last().unwrap()
+}
+
+fn found_home(sim: &mut Simulator) -> CityId {
+    let settler = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.owner == ACTOR && u.kind == "settler")
+        .unwrap()
+        .0;
+    found(sim, "Home", settler)
+}
+
+fn strike(sim: &mut Simulator, plot: PlotId) {
+    environment::resolve_disaster(&sim.rules, &mut sim.game, KIND, plot, 3);
+}
+
+fn move_unit(sim: &mut Simulator, unit: UnitId, to: PlotId) {
+    sim.execute(ACTOR, Command::MoveUnit { unit, to }).unwrap();
+}
+
+fn cavalry(game: &Game, kind: &str) -> Vec<(UnitId, PlotId)> {
+    game.units
+        .iter()
+        .filter(|(_, u)| u.owner == ACTOR && u.kind == kind)
+        .map(|(id, u)| (id, u.plot))
+        .collect()
+}
+
+#[test]
+fn ordinary_dispatch_uses_the_existing_lottery_and_site_eligibility() {
+    let mut sim = fixture();
+    for tile in &mut sim.game.board.plots {
+        tile.terrain = Terrain::Mountain;
+    }
+    sim.game.board.get_mut(SITE).unwrap().terrain = Terrain::Tundra;
+    let candidates = environment::disaster_candidates(&sim.game);
+    let index = candidates.iter().position(|pair| *pair == (KIND, SITE));
+    let seed = (0..)
+        .find(|&seed| {
+            let mut rng = Rng::new(seed);
+            (2..16).contains(&rng.below(100).unwrap())
+                && rng.below(candidates.len() as u32).map(|i| i as usize) == index
+        })
+        .unwrap();
+    sim.game.rng.gameplay = Rng::new(seed);
+    sim.game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
+    let mut enabled = sim.game.clone();
+    enabled.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
+    environment::on_round(&sim.rules, &mut sim.game);
+    assert!(!environment::has_meteor_site(&sim.game, SITE));
+    environment::on_round(&sim.rules, &mut enabled);
+    assert!(environment::has_meteor_site(&enabled, SITE));
+    assert_eq!(enabled.rng.map, sim.game.rng.map);
+    assert_eq!(enabled.rng.policy, sim.game.rng.policy);
+    assert!(enabled.systems.environment.weather.is_empty());
+    assert!(
+        matches!(enabled.systems.environment.events.as_slice(), [Event::Disaster {
+            kind: KIND, epicenter: SITE, affected, ..
+        }] if affected == &[SITE])
+    );
+    assert!(environment::disaster_footprint(&enabled, KIND, SITE).is_empty());
+    assert!(!environment::disaster_eligible(&enabled, KIND, APPROACH));
+
+    let tile = sim.game.board.get_mut(SITE).unwrap();
+    tile.owner = Some(ACTOR);
+    assert!(!environment::disaster_eligible(&sim.game, KIND, SITE));
+    strike(&mut sim, SITE);
+    assert!(sim.game.systems.environment.events.is_empty());
+    let tile = sim.game.board.get_mut(SITE).unwrap();
+    tile.owner = None;
+    tile.terrain = Terrain::Coast;
+    assert!(!environment::disaster_eligible(&sim.game, KIND, SITE));
+}
+
+#[test]
+fn impact_preserves_units_and_terrain_and_keeps_neutral_sites_separate() {
+    let mut sim = fixture();
+    let unit = add(&mut sim, "scout", SITE);
+    sim.game.units.get_mut(unit).unwrap().hp = 54;
+    let tile = sim.game.board.get_mut(SITE).unwrap();
+    tile.resource = Some("iron".into());
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    tile.road = RouteTier::Ancient;
+    let rng = sim.game.rng.clone();
+    assert_eq!(
+        environment::disaster_footprint(&sim.game, KIND, SITE),
+        [SITE]
+    );
+    strike(&mut sim, SITE);
+    let tile = sim.game.board.get(SITE).unwrap();
+    assert!(tile.improvement.is_none());
+    assert_eq!(tile.terrain, Terrain::Grassland);
+    assert_eq!(tile.resource.as_deref(), Some("iron"));
+    assert_eq!(tile.road, RouteTier::Ancient);
+    assert_eq!(sim.game.units.get(unit).unwrap().hp, 54);
+    assert_eq!(sim.game.units.get(unit).unwrap().experience, 0);
+    assert_eq!(sim.game.rng, rng);
+    assert!(environment::has_meteor_site(&sim.game, SITE));
+
+    strike(&mut sim, BEYOND);
+    assert!(npc::place_village(&mut sim.game, BEYOND).is_err());
+    let village = at(12, 8);
+    npc::place_village(&mut sim.game, village).unwrap();
+    strike(&mut sim, village);
+    assert!(!environment::has_meteor_site(&sim.game, village));
+    assert!(sim.game.systems.npc.villages.contains(&village));
+}
+
+#[test]
+fn fog_and_snapshot_preserve_live_sites_until_submergence() {
+    let mut sim = fixture();
+    add(&mut sim, "scout", APPROACH);
+    refresh(&mut sim);
+    assert!(sim.game.players.get(ACTOR).unwrap().visible.contains(&SITE));
+    assert!(!sim.game.players.get(RIVAL).unwrap().visible.contains(&SITE));
+
+    let absent = sim
+        .game
+        .systems
+        .environment
+        .hazards
+        .entry(SITE)
+        .or_default();
+    absent.lowland = Some(1);
+    let older = sim.snapshot_json().unwrap();
+    assert!(!older.contains("meteor_site"));
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &older).unwrap();
+    assert!(!environment::has_meteor_site(&restored.game, SITE));
+
+    strike(&mut sim, SITE);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(environment::has_meteor_site(&restored.game, SITE));
+    let observe = |game: &Game, actor| environment::observation(&sim.rules, game, actor);
+    assert!(observe(&restored.game, ACTOR).known_hazards[&SITE].meteor_site);
+    assert!(
+        !observe(&restored.game, RIVAL)
+            .known_hazards
+            .contains_key(&SITE)
+    );
+    for (_, unit) in restored
+        .game
+        .units
+        .iter_mut()
+        .filter(|(_, u)| u.owner == ACTOR)
+    {
+        unit.plot = PlotId(unit.plot.0 - 6);
+    }
+    refresh(&mut restored);
+    let player = restored.game.players.get(ACTOR).unwrap();
+    assert!(player.known_plots.contains_key(&SITE));
+    assert!(
+        !observe(&restored.game, ACTOR)
+            .known_hazards
+            .contains_key(&SITE)
+    );
+
+    let mut invalid = restored.game.clone();
+    invalid.board.get_mut(SITE).unwrap().terrain = Terrain::Coast;
+    assert!(environment::validate_state(&sim.rules, &invalid).is_err());
+    restored.game.world.co2 = 20_000_000;
+    restored.game.rng.gameplay = Rng::new(0);
+    environment::on_round(&sim.rules, &mut restored.game);
+    assert_eq!(
+        restored.game.board.get(SITE).unwrap().terrain,
+        Terrain::Coast
+    );
+    assert!(!environment::has_meteor_site(&restored.game, SITE));
+    assert!(environment::validate_state(&sim.rules, &restored.game).is_ok());
+}
+
+#[test]
+fn collection_before_the_wheel_waits_for_a_city_and_only_grants_once() {
+    let mut sim = fixture();
+    let scout = add(&mut sim, "scout", APPROACH);
+    refresh(&mut sim);
+    strike(&mut sim, SITE);
+    move_unit(&mut sim, scout, SITE);
+    assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
+    assert!(environment::has_meteor_site(&sim.game, SITE));
+    found_home(&mut sim);
+    assert!(environment::has_meteor_site(&sim.game, SITE));
+    move_unit(&mut sim, scout, APPROACH);
+    move_unit(&mut sim, scout, SITE);
+    let grants = cavalry(&sim.game, "heavy_chariot");
+    assert_eq!(grants.len(), 1);
+    assert_eq!(grants[0].1, HOME);
+    assert!(!environment::has_meteor_site(&sim.game, SITE));
+    assert!(sim.game.systems.civilization.units[&grants[0].0].resource_exempt);
+    assert_eq!(sim.game.units.get(scout).unwrap().experience, 0);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let second = add(&mut restored, "builder", APPROACH);
+    move_unit(&mut restored, second, SITE);
+    assert_eq!(cavalry(&restored.game, "heavy_chariot"), grants);
+}
+
+#[test]
+fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
+    let mut sim = fixture();
+    found_home(&mut sim);
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.civilization = "sumeria".into();
+    player.leader = "gilgamesh".into();
+    assert!(!player.technologies.contains("wheel"));
+    let builder = add(&mut sim, "builder", APPROACH);
+    refresh(&mut sim);
+    strike(&mut sim, SITE);
+    move_unit(&mut sim, builder, SITE);
+    assert_eq!(cavalry(&sim.game, "war_cart").len(), 1);
+    assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
+
+    let player = sim.game.players.get_mut(ACTOR).unwrap();
+    player.technologies.insert("stirrups".into());
+    player.technologies.insert("combustion".into());
+    assert_eq!(player.resources.get("oil").copied().unwrap_or_default(), 0);
+    strike(&mut sim, BEYOND);
+    move_unit(&mut sim, builder, BEYOND);
+    let tanks = cavalry(&sim.game, "tank");
+    assert_eq!(tanks.len(), 1);
+    let granted = tanks[0].0;
+    assert_ne!(tanks[0].1, HOME);
+    assert_eq!(sim.game.board.distance(HOME, tanks[0].1), Some(1));
+    assert!(sim.game.systems.civilization.units[&granted].resource_exempt);
+    let ordinary = add(&mut sim, "tank", at(7, 7));
+    unit_economy::settle_resources(&sim.rules, &mut sim.game, ACTOR);
+    let oil = &sim.game.systems.unit_economy.upkeep[&ACTOR]["oil"];
+    assert_eq!(oil.demand, 1);
+    assert_eq!(oil.paid, 0);
+    assert_eq!(
+        oil.consumers.iter().copied().collect::<Vec<_>>(),
+        [ordinary]
+    );
+    assert_eq!(
+        unit_economy::shortage_strength(&sim.rules, &sim.game, granted),
+        0
+    );
+    assert!(unit_economy::shortage_strength(&sim.rules, &sim.game, ordinary) < 0);
+}
+
+#[test]
+fn claim_by_purchase_survives_blocked_nearest_city_and_can_be_redeemed_by_entry() {
+    let mut sim = fixture();
+    let city = found_home(&mut sim);
+    let second = add(&mut sim, "settler", at(12, 8));
+    let second_city = found(&mut sim, "East", second);
+    assert!(city < second_city);
+    let mut blocked = vec![HOME];
+    blocked.extend(sim.game.board.neighbors(HOME));
+    for plot in blocked {
+        if !sim.game.units.iter().any(|(_, u)| u.plot == plot) {
+            add(&mut sim, "warrior", plot);
+        }
+    }
+    let builder = add(&mut sim, "builder", APPROACH);
+    refresh(&mut sim);
+    strike(&mut sim, SITE);
+    let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, SITE).unwrap();
+    sim.game.players.get_mut(ACTOR).unwrap().gold = price;
+    sim.execute(
+        ACTOR,
+        Command::System(SystemCommand::CityEconomy(city_economy::Command::BuyTile {
+            city,
+            plot: SITE,
+        })),
+    )
+    .unwrap();
+    assert_eq!(sim.game.board.get(SITE).unwrap().owner, Some(ACTOR));
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, 0);
+    assert!(environment::has_meteor_site(&sim.game, SITE));
+    assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
+
+    let garrison = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, u)| u.plot == APPROACH && u.kind == "warrior")
+        .unwrap()
+        .0;
+    // Keep the occupying military unit out of the destination that the builder will enter.
+    move_unit(&mut sim, garrison, at(9, 9));
+    move_unit(&mut sim, builder, SITE);
+    assert!(!environment::has_meteor_site(&sim.game, SITE));
+    assert_eq!(cavalry(&sim.game, "heavy_chariot")[0].1, APPROACH);
+}
+
+#[test]
+fn culture_growth_free_expansion_and_founding_claim_sites() {
+    let mut sim = fixture();
+    strike(&mut sim, APPROACH);
+    let home = found_home(&mut sim);
+    assert!(!environment::has_meteor_site(&sim.game, APPROACH));
+    assert_eq!(cavalry(&sim.game, "heavy_chariot").len(), 1);
+
+    for free in [false, true] {
+        let plot = city_economy::next_border_tile(&sim.rules, &sim.game, home).unwrap();
+        strike(&mut sim, plot);
+        assert!(environment::has_meteor_site(&sim.game, plot));
+        if free {
+            city_economy::grant_border_tiles(&sim.rules, &mut sim.game, home, 1);
+        } else {
+            let threshold = city_economy::border_culture_threshold_for_game(&sim.game, 0);
+            city_economy::advance_borders(&sim.rules, &mut sim.game, home, threshold);
+        }
+        assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(ACTOR));
+        assert!(!environment::has_meteor_site(&sim.game, plot));
+    }
+    assert_eq!(cavalry(&sim.game, "heavy_chariot").len(), 3);
+}
+
+#[test]
+fn routed_passage_respects_the_committed_destination_occupancy() {
+    for vacates_slot in [false, true] {
+        let mut sim = fixture();
+        found_home(&mut sim);
+        let (origin, destination) = if vacates_slot {
+            (APPROACH, BEYOND)
+        } else {
+            (BEYOND, APPROACH)
+        };
+        let mover = add(&mut sim, "warrior", origin);
+        add(&mut sim, "warrior", SITE);
+        let mut blocked = vec![HOME];
+        blocked.extend(sim.game.board.neighbors(HOME));
+        for plot in blocked {
+            if plot != APPROACH && !sim.game.units.iter().any(|(_, u)| u.plot == plot) {
+                add(&mut sim, "warrior", plot);
+            }
+        }
+        refresh(&mut sim);
+        strike(&mut sim, SITE);
+        sim.execute(
+            ACTOR,
+            Command::MoveTo {
+                unit: mover,
+                destination,
+            },
+        )
+        .unwrap();
+        assert_eq!(sim.game.units.get(mover).unwrap().plot, destination);
+        if vacates_slot {
+            assert_eq!(cavalry(&sim.game, "heavy_chariot")[0].1, APPROACH);
+            assert!(!environment::has_meteor_site(&sim.game, SITE));
+        } else {
+            assert!(cavalry(&sim.game, "heavy_chariot").is_empty());
+            assert!(environment::has_meteor_site(&sim.game, SITE));
+        }
+    }
+}

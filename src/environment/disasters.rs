@@ -342,6 +342,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         DisasterKind::Tornado => matches!(p.terrain, Terrain::Grassland | Terrain::Plains),
         DisasterKind::NuclearAccident => reactors::reactor_at(game, id)
             .is_some_and(|(_, d)| d.building_operational(reactors::NUCLEAR_PLANT)),
+        DisasterKind::MeteorShower => meteors::impact_eligible(game, id, p),
     }
 }
 pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
@@ -364,6 +365,7 @@ fn candidates(game: &Game, include_volcanoes: bool) -> Vec<(DisasterKind, PlotId
             DisasterKind::Blizzard,
             DisasterKind::Sandstorm,
             DisasterKind::Tornado,
+            DisasterKind::MeteorShower,
         ] {
             if (include_volcanoes || kind != DisasterKind::Volcano)
                 && disaster_eligible(game, kind, id)
@@ -389,8 +391,8 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
     if let Some(storm) = kind.storm_profile(2) {
         return storm.footprint(game, epicenter);
     }
-    if kind == DisasterKind::ForestFire {
-        return forest_fires::can_ignite(game, epicenter)
+    if matches!(kind, DisasterKind::ForestFire | DisasterKind::MeteorShower) {
+        return disaster_eligible(game, kind, epicenter)
             .then_some(epicenter)
             .into_iter()
             .collect();

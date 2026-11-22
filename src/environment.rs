@@ -10,10 +10,13 @@ mod disasters;
 pub use disasters::*;
 mod ages;
 mod forest_fires;
+mod meteors;
 mod power;
 mod reactors;
 mod volcanoes;
 pub use ages::*;
+pub use meteors::has_meteor_site;
+pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
 pub use volcanoes::{VolcanoActivity, volcano_activity};
 use volcanoes::{advance_volcanoes, volcanic_footprint};
@@ -104,6 +107,8 @@ pub struct HazardMetadata {
     pub fire_regrowth_until: u32,
     #[serde(default)]
     pub fallout_until: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub meteor_site: bool,
     pub flooded: bool,
     pub submerged: bool,
 }
@@ -115,6 +120,10 @@ impl HazardMetadata {
 
 fn is_zero(value: &u32) -> bool {
     *value == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn yields_are_zero(value: &Yields) -> bool {
@@ -142,6 +151,7 @@ pub enum DisasterKind {
     Tornado,
     Hurricane,
     NuclearAccident,
+    MeteorShower,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
@@ -841,6 +851,10 @@ pub fn resolve_disaster(
         forest_fires::resolve(rules, game, epicenter, severity);
         return;
     }
+    if kind == DisasterKind::MeteorShower {
+        meteors::resolve(game, epicenter, severity);
+        return;
+    }
     let (affected, flood_protection) = if kind == DisasterKind::Flood {
         river_flood(game, epicenter, severity)
     } else if let Some(storm) = kind.storm_profile(severity) {
@@ -1173,6 +1187,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             h.drought_until = 0;
             h.fire_until = 0;
             h.fire_regrowth_until = 0;
+            h.meteor_site = false;
             p.terrain = Terrain::Coast;
             crate::vegetation::remove(p);
             p.resource = None;
@@ -1356,6 +1371,9 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         if !forest_fires::valid_deadlines(game.turn, tile, h) {
             return Err("forest fire deadline does not match tile state".into());
         }
+        if h.meteor_site && (h.submerged || !query::is_passable_land(tile)) {
+            return Err("Meteor Site must be on unsubmerged passable land".into());
+        }
     }
     let state = &game.systems.environment;
     if state
@@ -1383,6 +1401,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                 || w.remaining > 2
                 || w.direction >= 6
                 || !(1..=3).contains(&w.severity)
+                || w.kind == DisasterKind::MeteorShower
         })
     {
         return Err("invalid environment simulation parameters".into());

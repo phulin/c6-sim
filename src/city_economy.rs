@@ -375,12 +375,13 @@ pub fn validate(
 }
 /// Engine must validate first. Validation is immutable and consumes no RNG.
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command) -> Vec<String> {
+    let mut events = vec!["City economy decision applied".into()];
     let city = match command {
         Command::BuyTile { city, plot } => {
             let purchase =
                 prepare_purchase(rules, game, actor, city, plot).expect("validated tile purchase");
             game.players.get_mut(actor).unwrap().gold -= purchase.cost;
-            claim(game, purchase.city, purchase.plot);
+            events.extend(claim(rules, game, purchase.city, purchase.plot));
             let s = game.systems.city_economy.cities.entry(city).or_default();
             s.purchased_tiles = s.purchased_tiles.saturating_add(1);
             city
@@ -423,14 +424,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command
         }
     };
     assign_citizens(rules, game, city);
-    vec!["City economy decision applied".into()]
+    events
 }
-fn claim(game: &mut Game, city: CityId, plot: PlotId) {
+fn claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> Option<String> {
     let c = game.cities.get_mut(city).unwrap();
     c.territory.insert(plot);
     let owner = c.owner;
     crate::lifecycle::set_plot_owner(game, plot, Some(owner));
     crate::npc::remove_camp(game, plot);
+    crate::environment::collect_meteor_site(rules, game, owner, plot)
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];
@@ -871,7 +873,7 @@ pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count:
         let Some(plot) = next_border_tile(rules, game, city) else {
             break;
         };
-        claim(game, city, plot);
+        claim(rules, game, city, plot);
     }
     assign_citizens(rules, game, city);
 }
@@ -912,11 +914,12 @@ pub fn advance_borders(
         let Some(plot) = next else {
             break;
         };
-        claim(game, city, plot);
+        let meteor_reward = claim(rules, game, city, plot);
         let s = game.systems.city_economy.cities.get_mut(&city).unwrap();
         s.border_culture -= needed;
         s.culture_tiles = s.culture_tiles.saturating_add(1);
         events.push(format!("City {} expanded to plot {}", city.0, plot.0));
+        events.extend(meteor_reward);
     }
     assign_citizens(rules, game, city);
     events

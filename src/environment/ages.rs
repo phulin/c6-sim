@@ -807,6 +807,7 @@ pub struct EnvironmentObservation {
     #[serde(default)]
     pub own_power_dispatch: Option<PowerDispatch>,
     pub pending_unit_rewards: Vec<String>,
+    /// Live hazards and unclaimed Meteor Sites on currently visible plots.
     pub known_hazards: BTreeMap<PlotId, HazardMetadata>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub known_volcano_activity: BTreeMap<PlotId, VolcanoActivity>,

@@ -769,6 +769,9 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
         if let Some(reward) = crate::npc::collect_village(rules, game, id, plot) {
             events.push(format!("Tribal village reward: {reward:?}"));
         }
+        events.extend(crate::environment::collect_meteor_site(
+            rules, game, actor, plot,
+        ));
     }
     if !is_military || embarked {
         return events;
