@@ -12,6 +12,7 @@ pub(super) fn promotion_choices(
 ) -> impl Iterator<Item = Promotion> + '_ {
     PROMOTIONS.into_iter().filter(move |p| {
         spy.promotion_pending
+            && spy.promotions.len() < 3
             && spy.promotions.len() < usize::from(spy.level)
             && !spy.promotions.contains(p)
             && (unrestricted || spy.promotion_offers.is_empty() || spy.promotion_offers.contains(p))

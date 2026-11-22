@@ -4,6 +4,7 @@ use super::*;
 enum Facts<'a> {
     Truth(&'a Game),
     Observed(&'a crate::visibility::Observation),
+    Borrowed(&'a Game, &'a Player),
 }
 
 pub(super) struct Assessment<'a> {
@@ -58,10 +59,33 @@ impl<'a> Assessment<'a> {
         }
     }
 
+    pub(super) fn borrowed(
+        game: &'a Game,
+        actor: PlayerId,
+        player: &'a Player,
+        id: UnitId,
+        spy: Option<&'a Spy>,
+    ) -> Self {
+        Self {
+            actor,
+            id,
+            spy,
+            facts: Facts::Borrowed(game, player),
+            control_changed: spy
+                .and_then(|s| location(&s.status))
+                .is_some_and(|(city, owner)| {
+                    travel::Map::new(game, actor)
+                        .and_then(|map| map.observed_host(city))
+                        .is_some_and(|known| known != owner)
+                }),
+        }
+    }
+
     fn host_allowed(&self, owner: PlayerId) -> bool {
         match self.facts {
             Facts::Truth(g) => allowed_host(g, self.actor, owner),
             Facts::Observed(o) => !o.espionage.barred_hosts.contains(&owner),
+            Facts::Borrowed(g, p) => !p.met.contains(&owner) || allowed_host(g, self.actor, owner),
         }
     }
 
@@ -88,6 +112,24 @@ impl<'a> Assessment<'a> {
                 crate::diplomacy::suzerain(g, owner) == Some(self.actor),
                 g.turn,
             ),
+            Facts::Borrowed(g, p) => {
+                // Contact kind, the actor's friendships and suzerainty, and
+                // Congress restrictions are disclosed in the full observation.
+                let met = p.met.contains(&owner);
+                (
+                    met.then(|| g.players.get(owner))
+                        .flatten()
+                        .map_or(PlayerKind::Major, |host| host.kind),
+                    !crate::congress::mission_allowed(g, mission),
+                    met && g
+                        .diplomacy
+                        .relation(self.actor, owner)
+                        .is_some_and(|r| r.friendship),
+                    met && g.systems.diplomacy.city_states.contains_key(&owner)
+                        && crate::diplomacy::suzerain(g, owner) == Some(self.actor),
+                    g.turn,
+                )
+            }
             Facts::Observed(o) => (
                 o.known_players
                     .get(&owner)
@@ -122,7 +164,7 @@ impl<'a> Assessment<'a> {
                 if host == city && active == mission && due > turn && (mission != Mission::Counterspy || guarded == district))
         };
         let assigned = match self.facts {
-            Facts::Truth(g) => g
+            Facts::Truth(g) | Facts::Borrowed(g, _) => g
                 .systems
                 .espionage
                 .spies
@@ -138,6 +180,12 @@ impl<'a> Assessment<'a> {
                 |d: &District| d.city == city && crate::production::district_operational(d);
             let invalid = district.is_some_and(|id| match self.facts {
                 Facts::Truth(g) => g.districts.get(id).is_none_or(|d| !functioning(d)),
+                Facts::Borrowed(g, _) => g.districts.get(id).is_none_or(|d| {
+                    !functioning(d)
+                        || !g.cities.get(city).is_some_and(|host| {
+                            host.owner == self.actor && host.districts.contains(&id)
+                        })
+                }),
                 Facts::Observed(o) => o
                     .owned_districts
                     .iter()

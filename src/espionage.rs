@@ -13,6 +13,7 @@ use mechanics::*;
 mod travel;
 mod turns;
 use crate::{ids::*, model::*, rules::*};
+pub(crate) use options::Borrowed as Choices;
 pub use options::action_options;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -309,6 +310,19 @@ pub enum Command {
         spy: UnitId,
     },
 }
+impl Command {
+    pub(crate) fn spy(&self) -> UnitId {
+        match *self {
+            Self::Travel { spy, .. }
+            | Self::Start { spy, .. }
+            | Self::Recall { spy }
+            | Self::Escape { spy, .. }
+            | Self::Promote { spy, .. }
+            | Self::Release { spy } => spy,
+        }
+    }
+}
+
 pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
         "spy".into(),
@@ -410,6 +424,23 @@ fn host_allows_mission(
     }
 }
 
+fn holds_prisoner(actor: PlayerId, spy: &Spy) -> bool {
+    matches!(spy.status, MissionState::Captured { captor } if captor == actor)
+}
+
+fn can_recall(spy: &Spy) -> bool {
+    !matches!(
+        spy.status,
+        MissionState::Captured { .. } | MissionState::EscapeChoice { .. }
+    )
+}
+
+fn knows_escape_route(spy: &Spy, route: EscapeRoute) -> bool {
+    route
+        .district()
+        .is_none_or(|kind| spy.intel.iter().any(|d| d.kind == kind))
+}
+
 fn location(s: &MissionState) -> Option<(CityId, PlayerId)> {
     match *s {
         MissionState::Ready { city, owner }
@@ -447,21 +478,14 @@ pub(crate) fn prepare(
             .espionage
             .spies
             .get(spy)
-            .is_some_and(|s| matches!(s.status,MissionState::Captured{captor} if captor==actor))
+            .is_some_and(|s| holds_prisoner(actor, s))
         {
             Ok(Plan::Decision(cmd.clone()))
         } else {
             Err("not your prisoner".into())
         };
     }
-    let id = match *cmd {
-        Command::Travel { spy, .. }
-        | Command::Start { spy, .. }
-        | Command::Recall { spy }
-        | Command::Escape { spy, .. }
-        | Command::Promote { spy, .. }
-        | Command::Release { spy } => spy,
-    };
+    let id = cmd.spy();
     if !own_spy(game, actor, id) {
         return Err("owned spy required".into());
     }
@@ -495,12 +519,7 @@ pub(crate) fn prepare(
             });
         }
         Command::Recall { .. } => {
-            if s.is_none_or(|s| {
-                matches!(
-                    s.status,
-                    MissionState::Captured { .. } | MissionState::EscapeChoice { .. }
-                )
-            }) {
+            if !s.is_some_and(can_recall) {
                 return Err("spy cannot recall".into());
             }
         }
@@ -509,16 +528,13 @@ pub(crate) fn prepare(
             let MissionState::EscapeChoice { .. } = s.status else {
                 return Err("no pending escape".into());
             };
-            if route
-                .district()
-                .is_some_and(|kind| !s.intel.iter().any(|d| d.kind == kind))
-            {
+            if !knows_escape_route(s, *route) {
                 return Err("escape route requires a reconnoitered transport district".into());
             }
         }
         Command::Promote { promotion, .. } => {
             if s.is_none_or(|s| {
-                !matches!(s.status, MissionState::Home | MissionState::Ready { .. })
+                !travel::idle(Some(s))
                     || !promotion_choices(s, all_promotions(rules, game, actor))
                         .any(|p| p == *promotion)
             }) {
@@ -755,7 +771,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
         .filter(|&host| !allowed_host(game, actor, host))
         .collect();
     Observation {
-        travel_quotes: travel::observe(game, actor, &barred_hosts),
+        travel_quotes: travel::observe(game, actor),
         mission_turns: game
             .systems
             .espionage
@@ -816,7 +832,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .espionage
             .spies
             .iter()
-            .filter(|(_, s)| matches!(s.status,MissionState::Captured{captor} if captor==actor))
+            .filter(|(_, s)| holds_prisoner(actor, s))
             .map(|(&id, s)| (id, s.owner))
             .collect(),
         capacity: capacity(game, actor),

@@ -1045,3 +1045,236 @@ fn old_travel_snapshots_finish_at_their_original_due_turn() {
         matches!(game.systems.espionage.spies[&spy].status, MissionState::Ready { city, .. } if city == away)
     );
 }
+
+fn engine_order(order: Command) -> c6_sim::Command {
+    c6_sim::Command::System(c6_sim::systems::SystemCommand::Espionage(order))
+}
+
+fn assert_borrowed_spy_parity(sim: &c6_sim::Simulator, spy: UnitId, denied: &[Command]) {
+    use c6_sim::action_space::ActionFamily;
+    let view = sim.player_view().unwrap();
+    let exported = view.action_space().unwrap();
+    let expected: Vec<_> = exported
+        .families
+        .iter()
+        .filter_map(|family| match &family.choices {
+            ActionFamily::Espionage(orders) => Some((family, orders)),
+            _ => None,
+        })
+        .flat_map(|(family, orders)| {
+            orders.iter().filter_map(|order| {
+                let matches_spy = match *order {
+                    Command::Travel { spy: id, .. }
+                    | Command::Start { spy: id, .. }
+                    | Command::Recall { spy: id }
+                    | Command::Escape { spy: id, .. }
+                    | Command::Promote { spy: id, .. }
+                    | Command::Release { spy: id } => id == spy,
+                };
+                let command = engine_order(order.clone());
+                (matches_spy && exported.contains(&command)).then_some((
+                    command,
+                    &family.availability,
+                    &family.resolves,
+                ))
+            })
+        })
+        .collect();
+    let borrowed = view.espionage_options(spy);
+    let actual: Vec<_> = borrowed
+        .iter()
+        .flat_map(|family| {
+            let ActionFamily::Espionage(orders) = &family.choices else {
+                panic!("expected an espionage family");
+            };
+            orders.iter().map(|order| {
+                let command = engine_order(order.clone());
+                assert!(view.allows(&command).unwrap(), "{command:?}");
+                (command, &family.availability, &family.resolves)
+            })
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    for order in denied {
+        let command = engine_order(order.clone());
+        assert!(!exported.contains(&command), "{command:?}");
+        assert!(!view.allows(&command).unwrap(), "{command:?}");
+    }
+}
+
+#[test]
+fn borrowed_relocations_and_missions_follow_current_and_remembered_control() {
+    use c6_sim::Simulator;
+    use std::sync::Arc;
+
+    let (rules, game, spy, _, away, district) = travel_fixture();
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let actor = PlayerId(0);
+    let target = sim.game.cities.get(away).unwrap().plot;
+    let travel = Command::Travel { spy, city: away };
+    let start = Command::Start {
+        spy,
+        mission: Mission::SiphonFunds,
+        district: Some(district),
+    };
+    let facts = sim
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .remove(&target)
+        .unwrap();
+    let unknown = sim.player_view().unwrap();
+    assert_eq!(unknown.espionage_spies().collect::<Vec<_>>(), [spy]);
+    assert!(unknown.spy_travel_quote(spy, away).is_none());
+    assert_borrowed_spy_parity(&sim, spy, &[travel.clone(), start.clone()]);
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(target);
+    let current = sim.player_view().unwrap();
+    assert!(current.allows(&engine_order(travel.clone())).unwrap());
+    assert_eq!(
+        current.spy_travel_quote(spy, away),
+        Some(current.export().unwrap().espionage.travel_quotes[&spy][&away])
+    );
+    assert_borrowed_spy_parity(&sim, spy, std::slice::from_ref(&start));
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.visible.remove(&target);
+    player.known_plots.insert(target, facts);
+    let remembered = sim.player_view().unwrap();
+    assert!(remembered.allows(&engine_order(travel.clone())).unwrap());
+    assert_eq!(
+        remembered.spy_travel_quote(spy, away),
+        Some(remembered.export().unwrap().espionage.travel_quotes[&spy][&away])
+    );
+    assert_borrowed_spy_parity(&sim, spy, std::slice::from_ref(&start));
+
+    establish(&sim.rules, &mut sim.game, spy, away);
+    // A transfer to a third party outside sight is unknown to the spy.
+    sim.game.cities.get_mut(away).unwrap().owner = PlayerId(2);
+    sim.game.board.get_mut(target).unwrap().owner = Some(PlayerId(2));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .allows(&engine_order(start.clone()))
+            .unwrap()
+    );
+    assert!(espionage::validate(&sim.rules, &sim.game, actor, &start).is_err());
+    assert_borrowed_spy_parity(&sim, spy, &[]);
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(target);
+    assert_borrowed_spy_parity(&sim, spy, &[travel, start]);
+}
+
+#[test]
+fn borrowed_escape_and_release_respect_actor_scope_and_preemption() {
+    use c6_sim::{Simulator, engine::Obligation, systems::PendingCapture};
+    use std::sync::Arc;
+
+    let (rules, mut game, spy, home, away, _) = fixture();
+    let actor = PlayerId(0);
+    establish(&rules, &mut game, spy, away);
+    let mut prisoner = game.systems.espionage.spies[&spy].clone();
+    prisoner.owner = PlayerId(1);
+    prisoner.status = MissionState::Captured { captor: actor };
+    let prisoner_id = game.units.insert(Unit {
+        owner: PlayerId(1),
+        kind: "spy".into(),
+        ..Unit::default()
+    });
+    game.players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .units
+        .push(prisoner_id);
+    game.systems.espionage.spies.insert(prisoner_id, prisoner);
+    let s = game.systems.espionage.spies.get_mut(&spy).unwrap();
+    s.status = MissionState::EscapeChoice {
+        city: away,
+        captor: PlayerId(1),
+    };
+    s.intel.push(espionage::DistrictIntel {
+        district: DistrictId(100),
+        kind: "harbor".into(),
+    });
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let foot = Command::Escape {
+        spy,
+        route: EscapeRoute::Foot,
+    };
+    let air = Command::Escape {
+        spy,
+        route: EscapeRoute::Air,
+    };
+    let release = Command::Release { spy: prisoner_id };
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.espionage_spies().collect::<Vec<_>>(),
+        [spy, prisoner_id]
+    );
+    assert!(view.obligations().contains(&Obligation::SpyEscape(spy)));
+    assert!(view.end_turn_option().is_none());
+    assert_eq!(
+        view.spy_escape_options(spy),
+        [
+            foot.clone(),
+            Command::Escape {
+                spy,
+                route: EscapeRoute::Vehicle
+            },
+            Command::Escape {
+                spy,
+                route: EscapeRoute::Boat
+            }
+        ]
+    );
+    assert!(view.spy_escape_options(prisoner_id).is_empty());
+    assert!(view.allows(&engine_order(release.clone())).unwrap());
+    assert_borrowed_spy_parity(&sim, spy, &[air, Command::Release { spy }]);
+    assert_borrowed_spy_parity(&sim, prisoner_id, &[Command::Recall { spy: prisoner_id }]);
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("code_of_laws".into());
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
+    assert_borrowed_spy_parity(&sim, spy, std::slice::from_ref(&foot));
+    assert_borrowed_spy_parity(&sim, prisoner_id, std::slice::from_ref(&release));
+
+    sim.game.systems.pending_captures.insert(
+        home,
+        PendingCapture {
+            captor: actor,
+            previous_owner: PlayerId(1),
+        },
+    );
+    let view = sim.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::CapturedCity(home)));
+    assert!(view.spy_escape_options(spy).is_empty());
+    assert_borrowed_spy_parity(&sim, spy, &[foot]);
+    assert_borrowed_spy_parity(&sim, prisoner_id, &[release]);
+}

@@ -46,7 +46,7 @@ struct Routes {
     sea: BTreeMap<PlotId, u32>,
 }
 
-struct Map<'a> {
+pub(super) struct Map<'a> {
     game: &'a Game,
     actor: PlayerId,
     player: &'a Player,
@@ -54,7 +54,7 @@ struct Map<'a> {
 }
 
 impl<'a> Map<'a> {
-    fn new(game: &'a Game, actor: PlayerId) -> Option<Self> {
+    pub(super) fn new(game: &'a Game, actor: PlayerId) -> Option<Self> {
         let player = game.players.get(actor)?;
         Some(Self {
             game,
@@ -110,31 +110,103 @@ impl<'a> Map<'a> {
         cities
     }
 
-    fn city_plot(&self, id: CityId) -> Option<PlotId> {
-        self.game
+    fn current_city(&self, id: CityId) -> Option<KnownCity> {
+        let city = self
+            .game
             .cities
             .get(id)
-            .filter(|c| {
-                self.current_city_known(c)
-                    || self
-                        .player
-                        .known_plots
-                        .get(&c.plot)
-                        .is_some_and(|tile| tile.city == Some(id))
-            })
-            .map(|c| c.plot)
-            .or_else(|| {
-                self.player.known_plots.iter().find_map(|(&plot, tile)| {
-                    (tile.city == Some(id) && !self.player.visible.contains(&plot)).then_some(plot)
+            .filter(|c| self.current_city_known(c))?;
+        Some(KnownCity {
+            plot: city.plot,
+            owner: Some(city.owner),
+        })
+    }
+
+    fn remembered_city(&self, id: CityId, include_visible: bool) -> Option<KnownCity> {
+        let at = |plot, tile: &Plot| {
+            (tile.city == Some(id) && (include_visible || !self.player.visible.contains(&plot)))
+                .then_some(KnownCity {
+                    plot,
+                    owner: tile.owner,
                 })
+        };
+        let sighting = self
+            .game
+            .systems
+            .entity_knowledge
+            .for_player(self.actor)
+            .and_then(|knowledge| knowledge.cities.last_seen(id));
+        // A saved map may predate entity sightings. Plot memory remains the
+        // source for a previously seen city and its last observed owner.
+        sighting
+            .and_then(|city| at(city.plot, self.player.known_plots.get(&city.plot)?))
+            .or_else(|| {
+                self.player
+                    .known_plots
+                    .iter()
+                    .rev()
+                    .find_map(|(&plot, tile)| at(plot, tile))
             })
+    }
+
+    fn known_city(&self, id: CityId) -> Option<KnownCity> {
+        self.current_city(id)
+            .or_else(|| self.remembered_city(id, false))
+    }
+
+    pub(super) fn observed_host(&self, id: CityId) -> Option<PlayerId> {
+        self.current_city(id)
+            .or_else(|| self.remembered_city(id, true))
+            .and_then(|city| city.owner)
+    }
+
+    fn destination_disclosed(&self, city: KnownCity) -> bool {
+        city.owner.is_none_or(|owner| {
+            owner == self.actor
+                || (self.player.met.contains(&owner) && allowed_host(self.game, self.actor, owner))
+        })
+    }
+
+    fn known_destination(&self, city: CityId) -> Option<KnownCity> {
+        self.known_city(city)
+            .filter(|&target| self.destination_disclosed(target))
+    }
+
+    pub(super) fn destination_ids(&self) -> impl Iterator<Item = CityId> + '_ {
+        self.cities()
+            .into_iter()
+            .filter_map(|(city, target)| self.destination_disclosed(target).then_some(city))
+    }
+
+    pub(super) fn can_target(&self, city: CityId) -> bool {
+        self.known_destination(city).is_some()
+    }
+
+    pub(super) fn quote_for(
+        &self,
+        unit: &Unit,
+        spy: Option<&Spy>,
+        city: CityId,
+    ) -> Option<TravelQuote> {
+        let target = self.known_destination(city)?;
+        let (plot, origin) = self.origin(unit, spy);
+        let foreign_establishment = if target.owner == Some(self.actor) {
+            0
+        } else {
+            establishment(self.game, self.actor, spy)
+        };
+        Some(self.quote(
+            &self.routes(plot, origin),
+            &self.endpoint(target.plot, Some(city)),
+            foreign_establishment,
+        ))
     }
 
     fn origin(&self, unit: &Unit, spy: Option<&Spy>) -> (PlotId, Option<CityId>) {
         if let Some(MissionState::Ready { city, .. }) = spy.map(|s| &s.status)
-            && let Some(plot) = self.city_plot(*city)
+            && let Some(known) = self.known_city(*city)
         {
-            return (plot, Some(*city));
+            return (known.plot, Some(*city));
         }
         let training_city = self.game.board.get(unit.plot).and_then(|tile| tile.city);
         for city in training_city.into_iter().chain(self.player.capital) {
@@ -284,7 +356,7 @@ impl<'a> Map<'a> {
     }
 }
 
-fn idle(spy: Option<&Spy>) -> bool {
+pub(super) fn idle(spy: Option<&Spy>) -> bool {
     spy.is_none_or(|s| matches!(s.status, MissionState::Home | MissionState::Ready { .. }))
 }
 
@@ -376,7 +448,6 @@ pub(super) fn prepare(
 pub(super) fn observe(
     game: &Game,
     actor: PlayerId,
-    barred_hosts: &BTreeSet<PlayerId>,
 ) -> BTreeMap<UnitId, BTreeMap<CityId, TravelQuote>> {
     let Some(map) =
         Map::new(game, actor).filter(|m| m.player.alive && m.player.kind == PlayerKind::Major)
@@ -397,12 +468,7 @@ pub(super) fn observe(
     let destinations: Vec<_> = map
         .cities()
         .into_iter()
-        .filter(|(_, c)| {
-            c.owner.is_none_or(|owner| {
-                owner == actor
-                    || (map.player.met.contains(&owner) && !barred_hosts.contains(&owner))
-            })
-        })
+        .filter(|(_, c)| map.destination_disclosed(*c))
         .map(|(id, c)| (id, c.owner != Some(actor), map.endpoint(c.plot, Some(id))))
         .collect();
     let mut origins = BTreeMap::new();

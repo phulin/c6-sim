@@ -1,4 +1,5 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
+mod espionage;
 use crate::{
     MovementPoints,
     action_space::{
@@ -352,6 +353,7 @@ impl<'g> PlayerView<'g> {
             Command::System(crate::systems::SystemCommand::CityEconomy(command)) => Ok(self
                 .city_economy_choices(command.city())
                 .is_some_and(|choices| choices.allows(command))),
+            Command::System(SystemCommand::Espionage(order)) => Ok(self.allows_espionage(order)),
             Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
                 && self.can_offer_unit_orders()
                 && trade::allows_order(self.rules, self.game, self.actor, order)),
