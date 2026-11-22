@@ -1,4 +1,9 @@
 use super::*;
+
+const LEVEL_TWO_EXPERIENCE: u32 = 8000;
+const LEVEL_THREE_EXPERIENCE: u32 = 24000;
+const STANDARD_EUREKA_INTERVAL: u64 = 30;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Alliance {
     pub a: PlayerId,
@@ -9,6 +14,17 @@ pub struct Alliance {
     pub until: u32,
     pub boost_elapsed: u32,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllianceProgress {
+    pub active: bool,
+    pub level: u8,
+    /// Total experience needed to reach the next level, in hundredths.
+    pub next_level_threshold: Option<u32>,
+    /// Rounds between Eurekas for an active Level 2 or 3 Research Alliance.
+    pub eureka_interval: Option<u32>,
+}
+
 impl Alliance {
     pub fn active(&self, game: &Game) -> bool {
         self.until > game.turn
@@ -18,12 +34,27 @@ impl Alliance {
             && !crate::systems::is_at_war(game, self.a, self.b)
     }
     pub fn level(&self) -> u8 {
-        if self.experience >= 24000 {
+        if self.experience >= LEVEL_THREE_EXPERIENCE {
             3
-        } else if self.experience >= 8000 {
+        } else if self.experience >= LEVEL_TWO_EXPERIENCE {
             2
         } else {
             1
+        }
+    }
+    pub fn progress(&self, game: &Game) -> AllianceProgress {
+        let active = self.active(game);
+        let level = self.level();
+        AllianceProgress {
+            active,
+            level,
+            next_level_threshold: match level {
+                1 => Some(LEVEL_TWO_EXPERIENCE),
+                2 => Some(LEVEL_THREE_EXPERIENCE),
+                _ => None,
+            },
+            eureka_interval: (active && level >= 2 && self.kind == AllianceKind::Research)
+                .then(|| research_alliance_eureka_interval(game)),
         }
     }
     pub fn partner(&self, p: PlayerId) -> Option<PlayerId> {
@@ -39,6 +70,13 @@ impl Alliance {
         self.kind == AllianceKind::Military && self.level() >= 2
     }
 }
+
+/// Eligible Research Alliance rounds per Eureka opportunity at the saved Game Speed.
+pub fn research_alliance_eureka_interval(game: &Game) -> u32 {
+    let speed = u64::from(crate::environment::speed_percent(game));
+    (STANDARD_EUREKA_INTERVAL * speed / 100).max(1) as u32
+}
+
 pub fn alliance(game: &Game, a: PlayerId, b: PlayerId) -> Option<&Alliance> {
     game.systems
         .diplomacy
@@ -242,6 +280,7 @@ pub fn alliance_religious_faith(game: &Game, actor: PlayerId) -> i32 {
 }
 pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
     let keys: Vec<_> = game.systems.diplomacy.alliances.keys().copied().collect();
+    let eureka_interval = research_alliance_eureka_interval(game);
     for key in keys {
         let mut a = game.systems.diplomacy.alliances[&key].clone();
         if !a.active(game) {
@@ -273,7 +312,8 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
         xp += (ibrahim_alliance_experience(game, a.a, a.b)
             + ibrahim_alliance_experience(game, a.b, a.a)) as i32;
         a.experience = a.experience.saturating_add(xp as u32);
-        if old < 2 && a.level() >= 2 {
+        let level = a.level();
+        if old < 2 && level >= 2 {
             for p in [a.a, a.b] {
                 crate::research_boosts::record(
                     game,
@@ -284,9 +324,9 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                 );
             }
         }
-        if a.kind == AllianceKind::Research && a.level() >= 2 {
-            a.boost_elapsed += 1;
-            if a.boost_elapsed >= 30 {
+        if a.kind == AllianceKind::Research && level >= 2 {
+            a.boost_elapsed = a.boost_elapsed.saturating_add(1);
+            if a.boost_elapsed >= eureka_interval {
                 a.boost_elapsed = 0;
                 for (from, to) in [(a.a, a.b), (a.b, a.a)] {
                     let donor = game.players.get(from).unwrap();
@@ -315,7 +355,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                 }
             }
         }
-        if a.kind == AllianceKind::Cultural && a.level() >= 2 {
+        if a.kind == AllianceKind::Cultural && level >= 2 {
             for (from, to) in [(a.a, a.b), (a.b, a.a)] {
                 let origins: std::collections::BTreeSet<_> = game
                     .trade_routes

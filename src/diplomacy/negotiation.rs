@@ -825,6 +825,9 @@ pub struct Observation {
     pub offers: BTreeMap<u32, Offer>,
     pub treaties: Vec<Treaty>,
     pub alliances: BTreeMap<u64, Alliance>,
+    /// Derived progress for the same participant-owned alliance records.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alliance_progress: BTreeMap<u64, AllianceProgress>,
     pub promises: BTreeMap<u32, Promise>,
     pub missions: Vec<DiplomaticMission>,
     pub grievances: Vec<Grievance>,
@@ -833,6 +836,16 @@ pub struct Observation {
 }
 pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
     let s = &game.systems.diplomacy;
+    let alliances: BTreeMap<_, _> = s
+        .alliances
+        .iter()
+        .filter(|(_, a)| a.partner(actor).is_some())
+        .map(|(&key, a)| (key, a.clone()))
+        .collect();
+    let alliance_progress = alliances
+        .iter()
+        .map(|(&key, a)| (key, a.progress(game)))
+        .collect();
     Observation {
         eligibility:observe_eligibility(rules,game,actor),
         governors_citystates: observe_governors_citystates(rules, game, actor),
@@ -862,12 +875,8 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .filter(|t| t.from == actor || t.to == actor)
             .cloned()
             .collect(),
-        alliances: s
-            .alliances
-            .iter()
-            .filter(|(_, a)| a.a == actor || a.b == actor)
-            .map(|(&k, a)| (k, a.clone()))
-            .collect(),
+        alliances,
+        alliance_progress,
         promises: s
             .promises
             .iter()

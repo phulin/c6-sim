@@ -22,6 +22,8 @@ The setting also drives Trade Route minimums, spy clocks, World Congress timing,
 
 Government Influence uses the saved speed percentage to scale the threshold for passive Envoy awards in hundredths. The current government sets the base gain and the number of Envoys per award. See [government Influence](governors-citystates.md).
 
+Research Alliance Eureka intervals scale with the saved speed percentage, rounding down to whole rounds with a minimum of one. Every preset uses the same Alliance Point thresholds and per-round gains. See [alliance progression](diplomacy-treaties.md).
+
 The Era Score columns show the simulator's approximation of light Game Speed scaling. Thresholds move by one point per full 25 percentage points below Standard or per full 50 above it, bounded to −2 through +3. In the Ancient Era, the Golden Age target takes three times that reduction on faster speeds, giving 19 on Online and 25 on Standard as reported in public matches. Historic Moments and Dedications award their usual points. [Firaxis June 2019 patch notes](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019) · [Online and Standard gameplay report](https://forums.civfanatics.com/threads/victoria-delay-rndy-or-prior-rndy.650982/page-2) · [Era Score thresholds](environment.md)
 
 Game Speed scales the Production cost of units, ordinary buildings, districts, wonders, and fixed-cost projects. Continuous processes, Flood Barriers, and repairs use their own rules. See [city Production](production.md).
