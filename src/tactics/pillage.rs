@@ -312,7 +312,7 @@ pub(crate) fn prepare(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<Plan, String> {
-    command_player(game, actor, false)?;
+    command_player(game, actor)?;
     prepare_for_player(rules, game, actor, cmd).ok_or_else(|| "tactical prerequisites unmet".into())
 }
 

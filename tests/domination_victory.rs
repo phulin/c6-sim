@@ -117,7 +117,13 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
         })),
     )
     .unwrap();
-    assert_eq!(sim.game.units.get(lost_settler).unwrap().owner, conqueror);
+    assert!(!sim.game.units.contains(lost_settler));
+    assert!(
+        sim.game
+            .units
+            .iter()
+            .any(|(_, unit)| { unit.owner == conqueror && unit.kind == "settler" })
+    );
     let eliminated = sim.game.players.get(unfounded).unwrap();
     assert!(!eliminated.alive);
     assert!(eliminated.capital_identity.is_none());

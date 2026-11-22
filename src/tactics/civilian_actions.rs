@@ -14,7 +14,7 @@ pub(crate) fn prepare_capture(
     unit: UnitId,
     target: UnitId,
 ) -> Result<CapturePlan, String> {
-    command_player(game, actor, false)?;
+    command_player(game, actor)?;
     CapturePlan::prepare_for_player(rules, game, actor, unit, target)
         .ok_or_else(|| "tactical prerequisites unmet".into())
 }
@@ -121,57 +121,5 @@ fn capture_approach(rules: &Ruleset, game: &Game, attacker: &Unit, plot: PlotId)
                 && (!water || land_edge || from == plot && crate::bridges::deck(rules, game, plot))
         }
         Domain::Air => false,
-    }
-}
-
-pub(crate) struct ResolutionPlan {
-    unit: UnitId,
-    return_to: Option<PlayerId>,
-}
-
-pub(crate) fn prepare_resolution(
-    game: &Game,
-    actor: PlayerId,
-    unit: UnitId,
-    liberate: bool,
-) -> Result<ResolutionPlan, String> {
-    command_player(game, actor, true)?;
-    ResolutionPlan::prepare_for_player(game, actor, unit, liberate)
-        .ok_or_else(|| "tactical prerequisites unmet".into())
-}
-
-impl ResolutionPlan {
-    pub(super) fn prepare_for_player(
-        game: &Game,
-        actor: PlayerId,
-        unit: UnitId,
-        liberate: bool,
-    ) -> Option<Self> {
-        let civilian = game.units.get(unit)?;
-        let &original = game.systems.tactics.liberation.get(&unit)?;
-        if civilian.owner != actor
-            || civilian.hp <= 0
-            || liberate && !game.players.get(original).is_some_and(|p| p.alive)
-        {
-            return None;
-        }
-
-        Some(Self {
-            unit,
-            return_to: liberate.then_some(original),
-        })
-    }
-
-    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
-        let mut events = Vec::new();
-        game.systems.tactics.liberation.remove(&self.unit);
-        if let Some(original) = self.return_to {
-            transfer_civilian(rules, game, original, self.unit);
-            game.systems.tactics.liberation.remove(&self.unit);
-            events.push("civilian liberated".into());
-        }
-        cleanup(game);
-        events.push("tactical action completed".into());
-        events
     }
 }

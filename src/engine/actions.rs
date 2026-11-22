@@ -17,11 +17,7 @@ use std::{borrow::Borrow, collections::BTreeSet};
 fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
         .get(id)
-        .filter(|u| {
-            u.owner == actor
-                && !crate::tactics::unit_pending(game, id)
-                && !crate::trade::is_active_trader(game, id)
-        })
+        .filter(|u| u.owner == actor && !crate::trade::is_active_trader(game, id))
         .ok_or("unit is not owned".into())
 }
 fn own_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
@@ -124,7 +120,6 @@ pub(super) enum PreparedAction<'r, C> {
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
     CaptureCivilian(crate::tactics::CivilianCapturePlan),
-    ResolveCivilian(crate::tactics::CivilianResolutionPlan),
     Infrastructure(crate::tactics::InfrastructurePlan),
     FormFormation(crate::tactics::FormationPlan),
     Promote(crate::tactics::PromotionPlan),
@@ -664,13 +659,6 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::tactics::prepare_civilian_capture(rules, game, actor, *unit, *target)
                 .map(PreparedAction::CaptureCivilian);
         }
-        Command::System(SystemCommand::Tactics(crate::tactics::Command::ResolveCivilian {
-            unit,
-            liberate,
-        })) => {
-            return crate::tactics::prepare_civilian_resolution(game, actor, *unit, *liberate)
-                .map(PreparedAction::ResolveCivilian);
-        }
         Command::System(SystemCommand::Tactics(
             cmd
             @ (crate::tactics::Command::Pillage { .. } | crate::tactics::Command::Repair { .. }),
@@ -1040,14 +1028,6 @@ pub(super) fn blocking_obligations<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = Obligation> + Clone + 'a {
-    let civilians = game
-        .systems
-        .tactics
-        .liberation
-        .keys()
-        .filter(move |&&unit| game.units.get(unit).is_some_and(|u| u.owner == actor))
-        .copied()
-        .map(Obligation::Civilian);
     let captures = game
         .systems
         .pending_captures
@@ -1062,7 +1042,7 @@ pub(super) fn blocking_obligations<'a>(
                 && !crate::ordinary_content::policy_loadout_ready(rules, game, actor)
         })
         .then_some(Obligation::PolicyLoadout);
-    civilians.chain(captures).chain(policy)
+    captures.chain(policy)
 }
 
 pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Obligation> {
@@ -1354,9 +1334,6 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::CaptureCivilian(plan) => {
-            events.extend(plan.apply(rules, game));
-        }
-        PreparedAction::ResolveCivilian(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Infrastructure(plan) => {
@@ -1772,6 +1749,46 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
         game.systems.geography.fjord_visits.insert(id, visits);
     }
     crate::tactics::on_unit_created(rules, game, id);
+    id
+}
+
+/// Replace a captured civilian using the recipient's ordinary unit initialization.
+pub(crate) fn replace_captured_civilian(
+    rules: &Ruleset,
+    game: &mut Game,
+    victim: UnitId,
+    recipient: PlayerId,
+) -> UnitId {
+    let previous = game
+        .units
+        .get(victim)
+        .expect("validated capture target")
+        .clone();
+    remove_unit(rules, game, victim);
+    let id = spawn_unit_with_origin(
+        rules,
+        game,
+        recipient,
+        previous.kind.as_str(),
+        previous.plot,
+        None,
+        UnitAcquisitionSource::Grant,
+    );
+    let unit = game.units.get_mut(id).unwrap();
+    unit.hp = previous.hp;
+    unit.embarked = previous.embarked;
+    unit.religion = previous.religion;
+    unit.religious_strength = previous.religious_strength;
+    if previous.charges > 0 && rules.units[previous.kind.as_str()].can_improve {
+        unit.charges = previous.charges;
+    }
+    unit.mark_activity();
+    unit.movement = crate::MovementPoints::ZERO;
+    unit.attacks_remaining = 0;
+    game.systems
+        .tactics
+        .civilian_origins
+        .insert(id, previous.owner);
     id
 }
 

@@ -1,4 +1,4 @@
-use super::{Command, has_pending_decision, is_escorted, military, move_escort, on_unit_enter};
+use super::{Command, is_escorted, military, move_escort, on_unit_enter};
 use crate::{
     MovementPoints, air,
     geography::{self, definition},
@@ -31,7 +31,7 @@ struct Assessment<'a> {
 impl<'a> Assessment<'a> {
     fn game(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Option<Self> {
         let player = game.players.get(actor)?;
-        (player.alive && !has_pending_decision(game, actor)).then_some(Self {
+        player.alive.then_some(Self {
             rules,
             actor,
             geometry: game.board.geometry(),

@@ -108,6 +108,19 @@ fn add_settler(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -
     id
 }
 
+fn captured_settler(sim: &Simulator, owner: PlayerId, previous_id: UnitId) -> UnitId {
+    assert!(!sim.game.units.contains(previous_id));
+    let (id, unit) = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == owner && unit.kind == "settler" && unit.plot == CAPTURE)
+        .unwrap();
+    assert!(unit.opening_settler_for.is_none());
+    assert!(sim.game.players.get(owner).unwrap().units.contains(&id));
+    id
+}
+
 fn found(sim: &mut Simulator, actor: PlayerId, settler: UnitId) {
     sim.execute(
         actor,
@@ -179,12 +192,12 @@ fn hostile_entry_resolves_capture_and_occupied_slot_defeat() {
             assert!(!sim.game.units.contains(target));
             assert_eq!(sim.game.units.get(civilian).unwrap().owner, ACTOR);
         } else {
-            let captured = sim.game.units.get(target).unwrap();
+            let replacement = captured_settler(&sim, ACTOR, target);
+            let captured = sim.game.units.get(replacement).unwrap();
             assert_eq!(captured.owner, ACTOR);
             assert_eq!(captured.plot, CAPTURE);
             assert_eq!(captured.standing_order, StandingOrder::None);
             assert!(captured.movement.is_empty());
-            assert!(sim.game.players.get(ACTOR).unwrap().units.contains(&target));
         }
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
     }
@@ -209,11 +222,11 @@ fn coastal_capture_preserves_the_settlers_founding_rights() {
     .unwrap();
     assert_eq!(sim.game.units.get(ship).unwrap().plot, APPROACH);
     assert!(!sim.game.players.get(RIVAL).unwrap().alive);
-    assert_eq!(sim.game.units.get(target).unwrap().owner, ACTOR);
+    let replacement = captured_settler(&sim, ACTOR, target);
 
     end_turn(&mut sim, ACTOR);
     end_turn(&mut sim, THIRD);
-    found(&mut sim, ACTOR, target);
+    found(&mut sim, ACTOR, replacement);
     let claim = sim
         .game
         .players
@@ -271,29 +284,8 @@ fn an_owned_city_or_an_established_capital_claim_prevents_starting_settler_defea
         refresh_visibility(&sim.rules, &mut sim.game);
         capture(&mut sim, target);
         assert!(sim.game.players.get(RIVAL).unwrap().alive);
-        assert_eq!(sim.game.units.get(target).unwrap().owner, ACTOR);
+        captured_settler(&sim, ACTOR, target);
     }
-}
-
-#[test]
-fn voluntarily_returning_the_last_settler_leaves_the_giver_alive() {
-    let mut sim = fixture(Ruleset::stock());
-    let settler = starting_unit(&sim, ACTOR, "settler");
-    let tactics = &mut sim.game.systems.tactics;
-    tactics.civilian_origins.insert(settler, THIRD);
-    tactics.liberation.insert(settler, THIRD);
-    sim.execute(
-        ACTOR,
-        tactical(TacticalCommand::ResolveCivilian {
-            unit: settler,
-            liberate: true,
-        }),
-    )
-    .unwrap();
-    let giver = sim.game.players.get(ACTOR).unwrap();
-    assert!(giver.alive);
-    assert_eq!(giver.units, [starting_unit(&sim, ACTOR, "warrior")]);
-    assert_eq!(sim.game.units.get(settler).unwrap().owner, THIRD);
 }
 
 #[test]
@@ -354,7 +346,7 @@ fn npc_route_stops_when_capture_eliminates_the_only_major() {
             .unwrap()
         };
         assert_eq!(sim.game.units.get(attacker).unwrap().plot, CAPTURE);
-        assert_eq!(sim.game.units.get(settler).unwrap().owner, barbarian);
+        captured_settler(&sim, barbarian, settler);
         assert_eq!(sim.game.phase, Phase::Finished);
         assert!(sim.game.world.winner.is_none());
         assert_eq!(report.next_player, None);

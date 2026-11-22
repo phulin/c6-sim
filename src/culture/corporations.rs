@@ -107,7 +107,6 @@ pub fn can_build_industry(
         && !crate::environment::flood_at(game, plot)
         && crate::resources::resource_revealed(rules, game, actor, key)
         && crate::engine::workers::unrestricted(game, plot)
-        && !crate::tactics::unit_pending(game, unit)
         && game.units.get(unit).is_some_and(|u| {
             u.owner == actor
                 && u.plot == plot

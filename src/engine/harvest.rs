@@ -203,7 +203,6 @@ impl RemovalPlan {
 /// Only own-unit restrictions and currently visible local protection are projected.
 fn restricted(game: &Game, unit: UnitId, plot: PlotId) -> bool {
     crate::production::wonder_site_reserved(game, plot)
-        || crate::tactics::unit_pending(game, unit)
         || crate::trade::is_active_trader(game, unit)
         || crate::geography::natural_wonder_at(game, plot).is_some()
         || crate::air::fallout_at(game, plot)
@@ -284,7 +283,7 @@ pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Comma
     if view
         .pending_obligations
         .iter()
-        .any(|need| matches!(need, Obligation::Civilian(_) | Obligation::CapturedCity(_)))
+        .any(|need| matches!(need, Obligation::CapturedCity(_)))
     {
         return Vec::new();
     }

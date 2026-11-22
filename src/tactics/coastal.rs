@@ -26,7 +26,7 @@ pub(crate) fn prepare(
     plot: PlotId,
     target: &PillageTarget,
 ) -> Result<Plan, String> {
-    let player = command_player(game, actor, false)?;
+    let player = command_player(game, actor)?;
     prepare_for_player(rules, game, actor, player, unit, plot, target)
         .ok_or_else(|| "tactical prerequisites unmet".into())
 }

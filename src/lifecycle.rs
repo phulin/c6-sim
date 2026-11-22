@@ -48,7 +48,6 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     let tactics = &mut game.systems.tactics;
     tactics.units.remove(&unit);
     tactics.civilian_origins.remove(&unit);
-    tactics.liberation.remove(&unit);
     tactics.free_promotions.remove(&unit);
     tactics.promotion_levels.remove(&unit);
 
@@ -153,7 +152,6 @@ pub(crate) fn transfer_unit(
         state.fortified = false;
         state.fortified_turns = 0;
     }
-    game.systems.tactics.liberation.remove(&unit);
     crate::trade::unit_removed(game, unit);
     crate::research_boosts::mark(game, recipient, crate::research_boosts::Source::Units);
     Ok(())

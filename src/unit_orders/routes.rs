@@ -115,7 +115,6 @@ fn plan_route(
     if unit.hp <= 0
         || matches!(goal, Goal::Destination(destination) if unit.plot == destination)
         || !super::has_route_domain(rules, unit)
-        || tactics.liberation.contains_key(&id)
     {
         return None;
     }

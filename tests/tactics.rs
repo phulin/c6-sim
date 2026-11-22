@@ -303,8 +303,10 @@ fn captured_settler_preserves_kind_and_clears_camp_on_entry() {
             target: settler,
         },
     );
-    assert_eq!(g.units.get(settler).unwrap().owner, PlayerId(0));
-    assert_eq!(g.units.get(settler).unwrap().kind, "settler");
+    assert!(!g.units.contains(settler));
+    assert!(g.units.iter().any(|(_, unit)| {
+        unit.owner == PlayerId(0) && unit.kind == "settler" && unit.plot == to
+    }));
     assert!(!g.players.get(PlayerId(1)).unwrap().units.contains(&settler));
     assert!(!g.world.camps.contains_key(&to));
     assert_eq!(g.rng, before);

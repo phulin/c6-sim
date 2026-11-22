@@ -130,13 +130,6 @@ impl<'a> Network<'a> {
     }
 
     fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<&Unit> {
-        let pending = match self.view {
-            View::Game(game) => tactics::unit_pending(game, id),
-            View::Observation(o) => o.domains.tactics.as_ref()?.liberation.contains_key(&id),
-        };
-        if pending {
-            return None;
-        }
         let unit = self.own_unit(id)?;
         let def = rules.units.get(unit.kind.as_str())?;
         (unit.hp > 0

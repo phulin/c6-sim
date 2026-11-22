@@ -135,7 +135,6 @@ pub enum Command {
 pub enum Obligation {
     CapturedCity(CityId),
     Defection(CityId),
-    Civilian(UnitId),
     SpyEscape(UnitId),
     Congress,
     PolicyLoadout,
@@ -150,7 +149,6 @@ pub enum Obligation {
 pub(crate) enum ObligationPriority {
     BeforeEndTurn,
     PolicyLoadout,
-    Civilian,
     CapturedCity,
 }
 
@@ -158,7 +156,6 @@ impl ObligationPriority {
     pub(crate) fn blocking_message(self) -> Option<&'static str> {
         match self {
             Self::CapturedCity => Some("resolve captured city disposition before other actions"),
-            Self::Civilian => Some("resolve captured civilian disposition before other actions"),
             Self::PolicyLoadout => Some("resolve policy loadout before other actions"),
             Self::BeforeEndTurn => None,
         }
@@ -173,7 +170,6 @@ impl Obligation {
     pub(crate) fn priority(&self) -> ObligationPriority {
         match self {
             Self::CapturedCity(_) => ObligationPriority::CapturedCity,
-            Self::Civilian(_) => ObligationPriority::Civilian,
             Self::PolicyLoadout => ObligationPriority::PolicyLoadout,
             _ => ObligationPriority::BeforeEndTurn,
         }
@@ -219,12 +215,6 @@ impl Obligation {
             (Self::CapturedCity(a), Command::System(S::ResolveCapturedCity { city, .. })) => {
                 a == city
             }
-            (
-                Self::Civilian(a),
-                Command::System(S::Tactics(crate::tactics::Command::ResolveCivilian {
-                    unit, ..
-                })),
-            ) => a == unit,
             (
                 Self::SpyEscape(a),
                 Command::System(S::Espionage(crate::espionage::Command::Escape { spy, .. })),

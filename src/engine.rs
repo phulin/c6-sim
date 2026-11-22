@@ -9,7 +9,7 @@ pub(crate) use harvest::{
 };
 mod knowledge;
 pub(crate) use crate::lifecycle::remove_unit;
-pub(crate) use actions::obligations as observed_obligations;
+pub(crate) use actions::{obligations as observed_obligations, replace_captured_civilian};
 pub(crate) use combat_context::terrain_and_fortification_defense;
 pub(crate) use knowledge::observed_primitive_choices;
 mod events;

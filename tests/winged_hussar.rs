@@ -261,8 +261,14 @@ fn retreat_detaches_defender_and_advance_detaches_attacker_then_captures_civilia
     }
     sim.execute(ACTOR, attack(a, d)).unwrap();
     assert_eq!(sim.game.units.get(own).unwrap().plot, ap);
-    assert_eq!(sim.game.units.get(enemy).unwrap().owner, ACTOR);
-    for id in [a, d, own, enemy] {
+    assert!(!sim.game.units.contains(enemy));
+    let (replacement, _) = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.owner == ACTOR && unit.kind == "builder" && unit.plot == dp)
+        .unwrap();
+    for id in [a, d, own, enemy, replacement] {
         assert_eq!(tactics::escort(&sim.game, id), None);
     }
 }

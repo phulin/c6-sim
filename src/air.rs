@@ -847,7 +847,6 @@ pub fn validate(
             if u.owner == actor
                 && !u.movement.is_empty()
                 && u.charges > 0
-                && !crate::tactics::unit_pending(game, *unit)
                 && !crate::trade::is_active_trader(game, *unit)
                 && crate::engine::workers::capabilities(rules, u).clean_fallout
                 && (game.systems.air.fallout.contains_key(&u.plot)

@@ -68,7 +68,7 @@ pub(crate) fn observe(rules: &Ruleset, game: &Game, view: &Observation) -> Facts
         let Some(unit) = &observed.owned else {
             continue;
         };
-        if crate::tactics::unit_pending(game, *id) || crate::trade::is_active_trader(game, *id) {
+        if crate::trade::is_active_trader(game, *id) {
             continue;
         }
         facts.ready_units.insert(*id);
@@ -540,8 +540,7 @@ pub(super) fn prepare(
             resource: revealed_resource(rules, game, actor, tile),
             target,
             geometry: game.board.geometry(),
-            ready: !crate::tactics::unit_pending(game, id)
-                && !crate::trade::is_active_trader(game, id),
+            ready: !crate::trade::is_active_trader(game, id),
             unrestricted: unrestricted(game, target),
             placement_allowed,
             drought: crate::environment::drought_at(game, target),

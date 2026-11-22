@@ -71,8 +71,7 @@ pub(crate) fn assess(
         Some(Blocker::Policy)
     } else if p.kind != PlayerKind::Major {
         Some(Blocker::PlayerKind)
-    } else if crate::tactics::unit_pending(game, unit) || crate::trade::is_active_trader(game, unit)
-    {
+    } else if crate::trade::is_active_trader(game, unit) {
         Some(Blocker::UnitUnavailable)
     } else if u.movement.is_empty() {
         Some(Blocker::NoMovement)

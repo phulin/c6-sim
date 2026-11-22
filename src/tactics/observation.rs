@@ -57,13 +57,6 @@ fn at_war(o: &crate::visibility::Observation, actor: PlayerId) -> bool {
 fn water(t: &Plot) -> bool {
     matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
 }
-fn target_civilian(rules: &Ruleset, kind: &str) -> bool {
-    !matches!(kind, "trader" | "spy")
-        && rules
-            .units
-            .get(kind)
-            .is_some_and(|d| d.class == UnitClass::Civilian && (d.can_found || d.can_improve))
-}
 fn district_targets(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
@@ -114,30 +107,6 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     };
     if !o.player.alive {
         return Vec::new();
-    }
-    if !s.liberation.is_empty() {
-        return s
-            .liberation
-            .iter()
-            .filter(|(id, _)| owned(o, **id).is_some())
-            .map(|(&unit, owner)| {
-                let mut choices = vec![Command::ResolveCivilian {
-                    unit,
-                    liberate: false,
-                }];
-                if s.living_liberation_owners.contains(owner) {
-                    choices.push(Command::ResolveCivilian {
-                        unit,
-                        liberate: true,
-                    });
-                }
-                family(
-                    choices,
-                    true,
-                    vec![crate::engine::Obligation::Civilian(unit)],
-                )
-            })
-            .collect();
     }
     let mut out = Vec::new();
     let mut known = Vec::new();
@@ -350,7 +319,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     && (!crate::bridges::observed_deck(rules, o, enemy.plot)
                         || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
                             == crate::bridges::deck_unit(rules, &enemy.kind, enemy.embarked))
-                    && target_civilian(rules, &enemy.kind)
+                    && capturable_civilian_kind(rules, &enemy.kind)
                     && distance(o, u.plot, enemy.plot).is_some_and(|d| d <= 1)
                     && !crate::cliffs::observed_blocked(rules, o, *id, u, enemy.plot)
                     && !units.at(enemy.plot).iter().any(|(other, v)| {
@@ -447,7 +416,9 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         .at(*plot)
                         .iter()
                         .filter(|(_, v)| {
-                            v.plot == *plot && at_war(o, v.owner) && target_civilian(rules, &v.kind)
+                            v.plot == *plot
+                                && at_war(o, v.owner)
+                                && capturable_civilian_kind(rules, &v.kind)
                         })
                         .map(|(id, _)| PillageTarget::Civilian(*id)),
                 );

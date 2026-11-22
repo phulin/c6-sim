@@ -323,7 +323,10 @@ fn land_assault_and_civilian_capture_require_actual_cliff_access() {
         assert!(has(&s, &c));
         s.execute(A, c).unwrap();
         if capture {
-            assert_eq!(s.game.units.get(enemy).unwrap().owner, A);
+            assert!(!s.game.units.contains(enemy));
+            assert!(s.game.units.iter().any(|(_, unit)| {
+                unit.owner == A && unit.kind == "builder" && unit.plot == LAND
+            }));
             assert!(!s.game.units.get(u).unwrap().embarked);
         }
     }
@@ -368,7 +371,13 @@ fn naval_melee_city_attacks_and_coastal_raids_ignore_cliffs() {
     });
     assert!(has(&s, &c));
     s.execute(A, c).unwrap();
-    assert_eq!(s.game.units.get(civilian).unwrap().owner, A);
+    assert!(!s.game.units.contains(civilian));
+    assert!(
+        s.game
+            .units
+            .iter()
+            .any(|(_, unit)| { unit.owner == A && unit.kind == "builder" && unit.plot == LAND })
+    );
     assert_eq!(s.game.units.get(ship).unwrap().plot, SEA);
 }
 

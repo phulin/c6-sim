@@ -651,7 +651,7 @@ pub(crate) fn prepare(
     unit: UnitId,
     promotion: &str,
 ) -> Result<Plan, String> {
-    let player = command_player(game, actor, false)?;
+    let player = command_player(game, actor)?;
     prepare_for_player(rules, game, actor, player, unit, promotion)
         .ok_or_else(|| "tactical prerequisites unmet".into())
 }

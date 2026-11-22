@@ -11,10 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TacticsState {
+    /// The owner from whom each surviving captured civilian was taken.
     #[serde(default)]
     pub civilian_origins: BTreeMap<UnitId, PlayerId>,
-    #[serde(default)]
-    pub liberation: BTreeMap<UnitId, PlayerId>,
     #[serde(default)]
     pub free_promotions: BTreeMap<UnitId, u32>,
     #[serde(default)]
@@ -116,10 +115,6 @@ pub enum Command {
         plot: PlotId,
         target: PillageTarget,
     },
-    ResolveCivilian {
-        unit: UnitId,
-        liberate: bool,
-    },
     Engineer {
         unit: UnitId,
         work: EngineerWork,
@@ -170,17 +165,10 @@ pub fn formation(game: &Game, id: UnitId) -> u8 {
         .get(&id)
         .map_or(1, |s| s.formation)
 }
-fn command_player(
-    game: &Game,
-    actor: PlayerId,
-    resolving_liberation: bool,
-) -> Result<&Player, String> {
+fn command_player(game: &Game, actor: PlayerId) -> Result<&Player, String> {
     let p = game.players.get(actor).ok_or("unknown player")?;
     if !p.alive {
         return Err("player eliminated".into());
-    }
-    if !resolving_liberation && has_pending_decision(game, actor) {
-        return Err("resolve civilian liberation first".into());
     }
     Ok(p)
 }
@@ -192,7 +180,7 @@ pub(crate) fn prepare_trade_plunder(
     unit: UnitId,
     route: TradeRouteId,
 ) -> Result<crate::trade::PlunderPlan, String> {
-    command_player(game, actor, false)?;
+    command_player(game, actor)?;
     crate::trade::prepare_plunder(rules, game, actor, unit, route)
         .map_err(|_| "tactical prerequisites unmet".into())
 }
@@ -233,7 +221,7 @@ pub fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    let p = command_player(game, actor, matches!(cmd, Command::ResolveCivilian { .. }))?;
+    let p = command_player(game, actor)?;
     let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
     let ready = |id| own(id).filter(|u| !u.movement.is_empty());
     let valid = match cmd {
@@ -260,9 +248,6 @@ pub fn validate(
         }),
         Command::Engineer { unit, work } => {
             engineers::prepare_for_player(rules, game, actor, p, *unit, work).is_some()
-        }
-        Command::ResolveCivilian { unit, liberate } => {
-            CivilianResolutionPlan::prepare_for_player(game, actor, *unit, *liberate).is_some()
         }
         Command::CoastalRaid { unit, plot, target } => {
             coastal::prepare_for_player(rules, game, actor, p, *unit, *plot, target).is_some()
@@ -332,12 +317,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
-    if let Command::ResolveCivilian { unit, liberate } = cmd {
-        return match prepare_civilian_resolution(game, actor, unit, liberate) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![error],
-        };
-    }
     if let Command::FormFormation { unit, other } = cmd {
         return match prepare_formation(rules, game, actor, unit, other) {
             Ok(plan) => plan.apply(rules, game),
@@ -386,7 +365,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             events.extend(on_unit_enter(rules, game, unit));
         }
         Command::Engineer { .. } => unreachable!("Engineer work uses a prepared action"),
-        Command::CaptureCivilian { .. } | Command::ResolveCivilian { .. } => {
+        Command::CaptureCivilian { .. } => {
             unreachable!("civilian actions carry a prepared plan")
         }
         Command::Pillage { .. } | Command::Repair { .. } => {
@@ -432,7 +411,7 @@ pub(crate) fn prepare_defensive_strike(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<DefensiveStrikePlan, String> {
-    command_player(game, actor, false)?;
+    command_player(game, actor)?;
     DefensiveStrikePlan::prepare(rules, game, actor, cmd)
 }
 
@@ -704,20 +683,6 @@ fn finish_pillage(
     let u = game.units.get_mut(unit).unwrap();
     u.hp = (u.hp + healing).min(100);
 }
-fn transfer_civilian(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
-    let old = game.units.get(id).unwrap().owner;
-    let original = *game
-        .systems
-        .tactics
-        .civilian_origins
-        .entry(id)
-        .or_insert(old);
-    crate::engine::transfer_unit(rules, game, id, actor).expect("validated civilian recipient");
-    if original != old && original != actor && !crate::systems::is_at_war(game, actor, original) {
-        game.systems.tactics.liberation.insert(id, original);
-    }
-}
-
 /// No recipient means the captor's civilian slot is occupied.
 fn resolve_hostile_civilian_loss(
     rules: &Ruleset,
@@ -730,8 +695,9 @@ fn resolve_hostile_civilian_loss(
     let owner = unit.owner;
     let founding_unit = unit.hp > 0 && rules.units[unit.kind.as_str()].can_found;
     if let Some((recipient, captor)) = capture {
-        transfer_civilian(rules, game, recipient, id);
-        crate::npc::record_captive(game, captor, id);
+        let replacement = crate::engine::replace_captured_civilian(rules, game, id, recipient);
+        crate::npc::record_captive(game, captor, replacement);
+        events.push("civilian captured".into());
     } else {
         remove_unit(rules, game, id);
     }
@@ -880,7 +846,6 @@ fn on_unit_enter_with_capture(
             events.push("hostile civilian removed: civilian slot occupied".into());
         } else {
             resolve_hostile_civilian_loss(rules, game, target, Some((actor, id)), &mut events);
-            events.push("civilian captured".into());
         }
     }
     events
@@ -897,10 +862,6 @@ pub fn cleanup(game: &mut Game) {
     game.systems
         .tactics
         .civilian_origins
-        .retain(|id, _| game.units.contains(*id));
-    game.systems
-        .tactics
-        .liberation
         .retain(|id, _| game.units.contains(*id));
     game.systems
         .tactics
@@ -962,8 +923,7 @@ mod coastal;
 pub(crate) use coastal::{Plan as CoastalRaidPlan, prepare as prepare_coastal_raid};
 mod civilian_actions;
 pub(crate) use civilian_actions::{
-    CapturePlan as CivilianCapturePlan, ResolutionPlan as CivilianResolutionPlan,
-    prepare_capture as prepare_civilian_capture, prepare_resolution as prepare_civilian_resolution,
+    CapturePlan as CivilianCapturePlan, prepare_capture as prepare_civilian_capture,
 };
 mod engineers;
 pub(crate) use engineers::{Plan as EngineerPlan, prepare as prepare_engineer_work};
@@ -1038,14 +998,6 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
             out.push(Command::Repair { unit, target });
         }
         out.push(Command::UnlinkEscort { unit });
-        out.push(Command::ResolveCivilian {
-            unit,
-            liberate: false,
-        });
-        out.push(Command::ResolveCivilian {
-            unit,
-            liberate: true,
-        });
         for work in [
             EngineerWork::Fort,
             EngineerWork::Airstrip,
@@ -1215,13 +1167,6 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid civilian origin".into());
         }
     }
-    for (&id, &owner) in &game.systems.tactics.liberation {
-        if game.systems.tactics.civilian_origins.get(&id) != Some(&owner)
-            || !game.units.get(id).is_some_and(|u| u.owner != owner)
-        {
-            return Err("invalid civilian liberation decision".into());
-        }
-    }
     for (&id, state) in &game.systems.tactics.units {
         let unit = game
             .units
@@ -1289,7 +1234,6 @@ pub struct Observation {
     pub promotion_levels: BTreeMap<UnitId, u32>,
     pub free_promotions: BTreeMap<UnitId, u32>,
     pub promotion_choices: BTreeMap<UnitId, Vec<String>>,
-    pub liberation: BTreeMap<UnitId, PlayerId>,
     pub city_attacks: BTreeSet<CityId>,
     #[serde(default)]
     pub city_attacks_remaining: BTreeMap<CityId, u32>,
@@ -1305,8 +1249,6 @@ pub struct Observation {
     pub local_pillage_buildings: BTreeMap<PlotId, BTreeSet<Key>>,
     #[serde(default)]
     pub visible_outposts: BTreeSet<PlotId>,
-    #[serde(default)]
-    pub living_liberation_owners: BTreeSet<PlayerId>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VisibleDistrict {
@@ -1365,14 +1307,6 @@ pub(crate) fn observe_movement(rules: &Ruleset, game: &Game, actor: PlayerId) ->
             .iter()
             .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
             .map(|(id, s)| (*id, s.clone()))
-            .collect(),
-        liberation: game
-            .systems
-            .tactics
-            .liberation
-            .iter()
-            .filter(|(id, _)| game.units.get(**id).is_some_and(|u| u.owner == actor))
-            .map(|(id, p)| (*id, *p))
             .collect(),
         ..Default::default()
     }
@@ -1461,14 +1395,6 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .filter(|plot| player.visible.contains(plot))
             .copied()
             .collect(),
-        living_liberation_owners: game
-            .systems
-            .tactics
-            .liberation
-            .values()
-            .filter(|id| game.players.get(**id).is_some_and(|p| p.alive))
-            .copied()
-            .collect(),
         free_promotions: game
             .systems
             .tactics
@@ -1502,17 +1428,6 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
         ..observe_movement(rules, game, actor)
     }
 }
-pub fn unit_pending(game: &Game, id: UnitId) -> bool {
-    game.systems.tactics.liberation.contains_key(&id)
-}
-pub fn has_pending_decision(game: &Game, actor: PlayerId) -> bool {
-    game.systems
-        .tactics
-        .liberation
-        .keys()
-        .any(|id| game.units.get(*id).is_some_and(|u| u.owner == actor))
-}
-
 /// Standard speed cumulative XP thresholds for successive choices (15, 45, 90, 150, ...).
 pub fn experience_required(already_selected: usize) -> u32 {
     let n = (already_selected as u32).saturating_add(1);
@@ -1556,7 +1471,7 @@ pub(crate) fn prepare_formation(
     survivor: UnitId,
     consumed: UnitId,
 ) -> Result<FormationPlan, String> {
-    let player = command_player(game, actor, false)?;
+    let player = command_player(game, actor)?;
     FormationPlan::prepare(rules, game, actor, player, survivor, consumed)
 }
 
@@ -1733,19 +1648,21 @@ pub fn free_promotion_count(game: &Game, id: UnitId) -> u32 {
         .copied()
         .unwrap_or(0)
 }
-/// Ordinary capture transfers only builder/settler capabilities. Other civilians
-/// have separate plunder, destruction, espionage or Great Person lifecycles.
+/// Ordinary capture applies to Builders, Settlers and equivalent authored civilians.
+/// Other civilians have separate plunder, destruction, espionage or Great Person lifecycles.
 pub fn capturable_civilian(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     game.units.get(id).is_some_and(|u| {
-        u.kind != "spy"
-            && u.kind != "trader"
-            && civilian(rules, u)
-            && rules
-                .units
-                .get(u.kind.as_str())
-                .is_some_and(|d| d.can_found || d.can_improve)
+        capturable_civilian_kind(rules, u.kind.as_str())
             && !crate::trade::is_active_trader(game, id)
     })
+}
+
+fn capturable_civilian_kind(rules: &Ruleset, kind: &str) -> bool {
+    !matches!(kind, "archaeologist" | "spy" | "trader")
+        && rules
+            .units
+            .get(kind)
+            .is_some_and(|d| d.class == UnitClass::Civilian && (d.can_found || d.can_improve))
 }
 pub fn maintenance_percent(game: &Game, id: UnitId) -> i32 {
     match formation(game, id) {

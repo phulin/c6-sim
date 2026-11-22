@@ -714,7 +714,10 @@ fn explicit_civilian_capture_uses_bridge_deck_and_ignores_underpass_guard() {
         )),
     )
     .unwrap();
-    assert_eq!(sim.game.units.get(target).unwrap().owner, actor);
+    assert!(!sim.game.units.contains(target));
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.owner == actor && unit.kind == "builder" && unit.plot == plot && !unit.embarked
+    }));
     assert!(sim.game.units.contains(ship));
     assert_eq!(sim.game.units.get(soldier).unwrap().plot, plot);
     assert!(!sim.game.units.get(soldier).unwrap().embarked);

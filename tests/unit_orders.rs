@@ -1525,7 +1525,7 @@ fn npc_respects_waiting_even_with_fresh_budgets_and_never_disbands_by_fallback()
 }
 
 #[test]
-fn active_trader_pending_civilian_and_pending_apostle_choice_cannot_be_disbanded() {
+fn active_trader_and_unit_with_pending_apostle_choice_cannot_be_disbanded() {
     let mut sim = fixture();
     let plot = center(&sim);
     let id = add(&mut sim, OWNER, "trader", plot);
@@ -1549,14 +1549,6 @@ fn active_trader_pending_civilian_and_pending_apostle_choice_cannot_be_disbanded
     );
     assert_eq!(before, sim.snapshot_json().unwrap());
     sim.game.trade_routes = Default::default();
-    sim.game.systems.tactics.liberation.insert(id, PlayerId(1));
-    let before = sim.snapshot_json().unwrap();
-    assert!(
-        sim.execute(OWNER, Command::DisbandUnit { unit: id })
-            .is_err()
-    );
-    assert_eq!(before, sim.snapshot_json().unwrap());
-    sim.game.systems.tactics.liberation.clear();
     sim.game
         .systems
         .religion
@@ -2348,51 +2340,47 @@ fn move_to_commits_the_same_hidden_stop_and_escort_budgets_as_an_ordinary_step()
 }
 
 #[test]
-fn move_to_pauses_for_a_civilian_disposition_and_continues_after_the_policy_decides() {
-    use c6_sim::{engine::Obligation, systems::SystemCommand, tactics};
-
+fn move_to_continues_after_capturing_a_civilian() {
     let (mut sim, line) = move_to_fixture_with_majors(3);
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
-    let civilian = add(&mut sim, PlayerId(1), "builder", line[1]);
+    let previous_owner = PlayerId(1);
+    let civilian = add(&mut sim, previous_owner, "builder", line[1]);
     sim.game
         .systems
         .tactics
         .civilian_origins
         .insert(civilian, PlayerId(2));
-    sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+    sim.game
+        .diplomacy
+        .relation_mut(OWNER, previous_owner)
+        .at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     let destination = line[3];
-    sim.execute(OWNER, Command::MoveTo { unit, destination })
-        .unwrap();
-    let warrior = sim.game.units.get(unit).unwrap();
-    assert_eq!(warrior.plot, line[1]);
-    assert_eq!(warrior.movement, c6_sim::MovementPoints::ONE);
-    assert_eq!(
-        warrior.standing_order,
-        StandingOrder::MoveTo { destination }
-    );
-    assert!(
-        sim.decision()
-            .mandatory
-            .contains(&Obligation::Civilian(civilian))
-    );
     let snapshot = sim.snapshot_json().unwrap();
-
-    let decision = Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian {
-        unit: civilian,
-        liberate: false,
-    }));
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     for sim in [&mut sim, &mut replay] {
-        sim.execute(OWNER, decision.clone()).unwrap();
+        sim.execute(OWNER, Command::MoveTo { unit, destination })
+            .unwrap();
         let warrior = sim.game.units.get(unit).unwrap();
         assert_eq!(warrior.plot, line[2]);
+        assert!(warrior.movement.is_empty());
         assert_eq!(
             warrior.standing_order,
             StandingOrder::MoveTo { destination }
         );
-        assert_eq!(sim.game.units.get(civilian).unwrap().owner, OWNER);
+        assert!(!sim.game.units.contains(civilian));
+        let (replacement, builder) = sim
+            .game
+            .units
+            .iter()
+            .find(|(_, unit)| unit.owner == OWNER && unit.kind == "builder" && unit.plot == line[1])
+            .unwrap();
+        assert!(builder.movement.is_empty());
+        assert_eq!(
+            sim.game.systems.tactics.civilian_origins[&replacement],
+            previous_owner
+        );
     }
     assert_eq!(
         sim.snapshot_json().unwrap(),
@@ -2783,8 +2771,11 @@ fn automate_exploration_stops_with_no_reachable_frontier_and_rejects_unsupported
 }
 
 #[test]
-fn automate_exploration_resumes_only_after_a_blocking_civilian_decision() {
-    use c6_sim::{engine::Obligation, systems::SystemCommand, tactics};
+fn automate_exploration_resumes_after_a_blocking_city_disposition() {
+    use c6_sim::{
+        engine::Obligation,
+        systems::{CaptureDisposition, PendingCapture, SystemCommand},
+    };
 
     let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
@@ -2793,34 +2784,33 @@ fn automate_exploration_resumes_only_after_a_blocking_civilian_decision() {
     sim.execute(OWNER, Command::AutomateExploration { unit })
         .unwrap();
 
-    let city_plot = center(&sim);
-    let civilian = add(&mut sim, OWNER, "builder", city_plot);
-    sim.game
-        .systems
-        .tactics
-        .civilian_origins
-        .insert(civilian, PlayerId(1));
-    sim.game
-        .systems
-        .tactics
-        .liberation
-        .insert(civilian, PlayerId(1));
+    let city = sim.game.players.get(OWNER).unwrap().cities[0];
+    sim.game.systems.pending_captures.insert(
+        city,
+        PendingCapture {
+            captor: OWNER,
+            previous_owner: PlayerId(1),
+        },
+    );
     sim.game.active_player = PlayerId(1);
     activate(&mut sim);
     assert!(
         sim.decision()
             .mandatory
-            .contains(&Obligation::Civilian(civilian))
+            .contains(&Obligation::CapturedCity(city))
     );
     let explorer = sim.game.units.get(unit).unwrap();
     assert_eq!(explorer.plot, line[0]);
     assert_eq!(explorer.standing_order, StandingOrder::AutomateExploration);
 
-    let decision = Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian {
-        unit: civilian,
-        liberate: false,
-    }));
-    sim.execute(OWNER, decision).unwrap();
+    sim.execute(
+        OWNER,
+        Command::System(SystemCommand::ResolveCapturedCity {
+            city,
+            disposition: CaptureDisposition::Keep,
+        }),
+    )
+    .unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[2]);
 }
 

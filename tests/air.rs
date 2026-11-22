@@ -2850,9 +2850,6 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     g.players.get_mut(actor).unwrap().visible.remove(&PlotId(8));
     rejected(&r, &g, &order);
     g.players.get_mut(actor).unwrap().visible.insert(PlotId(8));
-    g.systems.tactics.liberation.insert(soldier, PlayerId(1));
-    assert!(air::validate(&r, &g, actor, &order).is_err());
-    g.systems.tactics.liberation.remove(&soldier);
     g.units.get_mut(soldier).unwrap().movement = MovementPoints::ZERO;
     rejected(&r, &g, &order);
 }

@@ -3,7 +3,7 @@ use super::plan_upgrade_at_speed;
 use crate::{engine::Command, rules::Ruleset, visibility::Observation};
 
 pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
-    let (Some(tactics), Some(trade)) = (&view.domains.tactics, &view.domains.trade) else {
+    let Some(trade) = &view.domains.trade else {
         return Vec::new();
     };
     if !view.player.policies.is_empty() && view.domains.ordinary_content.is_none() {
@@ -24,9 +24,7 @@ pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
                 .as_ref()
                 .filter(|unit| unit.owner == view.player_id)?;
             let facts = *view.upgrade_facts.get(id)?;
-            if tactics.liberation.contains_key(id)
-                || trade.routes.iter().any(|route| route.trader == *id)
-            {
+            if trade.routes.iter().any(|route| route.trader == *id) {
                 return None;
             }
             let friendly_territory = view.visible.contains(&unit.plot)

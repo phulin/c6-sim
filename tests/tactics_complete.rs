@@ -443,8 +443,11 @@ fn direct_coastal_raid_captures_the_selected_civilian_and_grants_loot() {
             target: PillageTarget::Civilian(target),
         },
     );
-    assert_eq!(events, ["tactical action completed"]);
-    assert_eq!(game.units.get(target).unwrap().owner, actor);
+    assert_eq!(events, ["civilian captured", "tactical action completed"]);
+    assert!(!game.units.contains(target));
+    assert!(game.units.iter().any(|(_, unit)| {
+        unit.owner == actor && unit.kind == "builder" && unit.plot == shore[0]
+    }));
     assert_eq!(game.units.get(other).unwrap().owner, rival);
     assert_eq!(game.units.get(ship).unwrap().plot, sea);
     assert!(game.units.get(ship).unwrap().movement.is_empty());
@@ -625,157 +628,135 @@ fn combat_damage_uses_the_fixed_point_exponent_and_rounds_to_nearest() {
 }
 
 #[test]
-fn civilian_recapture_yields_return_decision_and_cleans_state() {
-    let (r, mut g) = fixture();
-    let actor = PlayerId(0);
-    let mut original = g.players.get(PlayerId(1)).unwrap().clone();
-    original.units.clear();
-    original.name = "Original".into();
-    let original_id = g.players.insert(original);
-    let to = g.board.neighbors(PlotId(0))[0];
-    let attacker = unit(&mut g, 0, "warrior", PlotId(0));
-    let target = unit(&mut g, 1, "builder", to);
-    g.systems
-        .tactics
-        .civilian_origins
-        .insert(target, original_id);
-    let capture = Command::CaptureCivilian {
-        unit: attacker,
-        target,
-    };
-    let mut direct = g.clone();
-    tactics::validate(&r, &direct, actor, &capture).unwrap();
-    let expected = tactics::apply(&r, &mut direct, actor, capture.clone());
-    let mut s = Simulator {
-        rules: Arc::new(r),
-        game: g,
-    };
-    let capture = EngineCommand::System(SystemCommand::Tactics(capture));
-    s.validate(actor, &capture).unwrap();
-    assert!(
-        s.execute(actor, capture)
-            .unwrap()
-            .events
-            .starts_with(&expected)
-    );
-    for game in [&direct, &s.game] {
-        assert_eq!(game.units.get(target).unwrap().owner, actor);
-        let attacker = game.units.get(attacker).unwrap();
-        assert_eq!(attacker.plot, to);
-        assert_eq!(attacker.activity, UnitActivity::Active);
-        assert!(attacker.movement.is_empty());
-        assert_eq!(game.systems.tactics.liberation[&target], original_id);
-        assert!(tactics::has_pending_decision(game, actor));
-    }
-    let rng = s.game.rng.clone();
-    let keep = Command::ResolveCivilian {
-        unit: target,
-        liberate: false,
-    };
-    let return_civilian = Command::ResolveCivilian {
-        unit: target,
-        liberate: true,
-    };
-    let engine_order = |cmd| EngineCommand::System(SystemCommand::Tactics(cmd));
-    let decision = s.decision();
-    for cmd in [&keep, &return_civilian] {
-        let order = engine_order(cmd.clone());
-        assert!(decision.is_required_command(&order));
-        assert_eq!(
-            decision.action_space.availability(&order),
-            Some(&Availability::Known)
+fn builder_capture_and_recapture_create_fresh_units_for_each_captor() {
+    for (initial_charges, recapturing_player) in [(0, PlayerId(1)), (1, PlayerId(2))] {
+        let (rules, mut game) = fixture();
+        let captor = PlayerId(0);
+        let original = PlayerId(1);
+        let third = game.players.get(original).unwrap().clone();
+        assert_eq!(game.players.insert(third), PlayerId(2));
+        let player = game.players.get_mut(captor).unwrap();
+        player.civilization = "china".into();
+        player.leader = "qin_shi_huang".into();
+        game.diplomacy
+            .relation_mut(captor, recapturing_player)
+            .at_war = true;
+
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        let captor_ship = unit(&mut game, captor.0, "galley", from);
+        let victim = unit(&mut game, original.0, "builder", to);
+        for plot in [from, to] {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        let religion = game.world.religions.insert(Religion {
+            founder: original,
+            name: "Test religion".into(),
+            ..Religion::default()
+        });
+        let builder = game.units.get_mut(victim).unwrap();
+        builder.hp = 47;
+        builder.embarked = true;
+        builder.religion = Some(religion);
+        builder.religious_strength = 35;
+        builder.charges = initial_charges;
+        builder.promotion_ready = true;
+        builder.promotions.insert("battlecry".into());
+        builder.training_movement_bonus = 3;
+        builder.standing_order = StandingOrder::MoveTo { destination: from };
+        game.systems.tactics.promotion_levels.insert(victim, 2);
+        game.systems.tactics.free_promotions.insert(victim, 1);
+        refresh_visibility(&rules, &mut game);
+
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let expected_charges = if initial_charges > 0 {
+            initial_charges
+        } else {
+            sim.rules.units["builder"].charges + 1
+        };
+        let assert_replacement = |sim: &Simulator, old: UnitId, owner, previous_owner| {
+            assert!(!sim.game.units.contains(old));
+            assert!(!sim.game.systems.tactics.civilian_origins.contains_key(&old));
+            assert!(!sim.game.systems.tactics.promotion_levels.contains_key(&old));
+            assert!(!sim.game.systems.tactics.free_promotions.contains_key(&old));
+            assert!(
+                !sim.game
+                    .players
+                    .get(previous_owner)
+                    .unwrap()
+                    .units
+                    .contains(&old)
+            );
+            let (id, builder) = sim
+                .game
+                .units
+                .iter()
+                .find(|(_, unit)| unit.owner == owner && unit.kind == "builder" && unit.plot == to)
+                .unwrap();
+            assert!(sim.game.players.get(owner).unwrap().units.contains(&id));
+            assert_eq!(
+                sim.game.systems.tactics.civilian_origins[&id],
+                previous_owner
+            );
+            assert_eq!(builder.hp, 47);
+            assert!(builder.embarked);
+            assert_eq!(builder.religion, Some(religion));
+            assert_eq!(builder.religious_strength, 35);
+            assert_eq!(builder.charges, expected_charges);
+            assert!(builder.movement.is_empty());
+            assert_eq!(builder.attacks_remaining, 0);
+            assert_eq!(builder.activity, UnitActivity::Active);
+            assert_eq!(builder.recovery_eligible, Some(false));
+            assert_eq!(builder.standing_order, StandingOrder::None);
+            assert_eq!(builder.experience, 0);
+            assert_eq!(builder.training_movement_bonus, 0);
+            assert!(!builder.promotion_ready);
+            assert!(builder.promotions.is_empty());
+            assert_eq!(tactics::promotion_level(&sim.game, id), 0);
+            let move_back = EngineCommand::MoveUnit { unit: id, to: from };
+            assert!(sim.validate(owner, &move_back).is_err());
+            sim.validate(
+                owner,
+                &EngineCommand::ChooseResearch {
+                    technology: "pottery".into(),
+                },
+            )
+            .unwrap();
+            id
+        };
+        let capture = EngineCommand::System(SystemCommand::Tactics(Command::CaptureCivilian {
+            unit: captor_ship,
+            target: victim,
+        }));
+        let report = sim.execute(captor, capture).unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "civilian captured")
         );
-        s.validate(actor, &order).unwrap();
-        tactics::validate(&s.rules, &direct, actor, cmd).unwrap();
+        let first = assert_replacement(&sim, victim, captor, original);
+
+        sim.game.units.get_mut(captor_ship).unwrap().plot = PlotId(150);
+        sim.game.board.get_mut(PlotId(150)).unwrap().terrain = Terrain::Coast;
+        let recapturing_ship = unit(&mut sim.game, recapturing_player.0, "galley", from);
+        sim.game.active_player = recapturing_player;
+        refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(
+            recapturing_player,
+            EngineCommand::MoveUnit {
+                unit: recapturing_ship,
+                to,
+            },
+        )
+        .unwrap();
+        assert_replacement(&sim, first, recapturing_player, captor);
     }
-    let expected = tactics::apply(&s.rules, &mut direct, actor, return_civilian.clone());
-    assert_eq!(
-        expected,
-        ["civilian liberated", "tactical action completed"]
-    );
-    assert!(
-        s.execute(actor, engine_order(return_civilian))
-            .unwrap()
-            .events
-            .starts_with(&expected)
-    );
-    assert_eq!(direct.units.get(target).unwrap().owner, original_id);
-    assert!(!tactics::unit_pending(&direct, target));
-    assert_eq!(s.game.units.get(target).unwrap().owner, original_id);
-    assert!(!s.game.systems.tactics.liberation.contains_key(&target));
-    assert!(
-        s.game
-            .players
-            .get(original_id)
-            .unwrap()
-            .units
-            .contains(&target)
-    );
-    assert!(
-        !s.game
-            .players
-            .get(PlayerId(0))
-            .unwrap()
-            .units
-            .contains(&target)
-    );
-    assert_eq!(rng, s.game.rng);
-    assert!(tactics::validate_state(&s.rules, &s.game).is_ok());
 }
 
-#[test]
-fn civilian_resolution_accepts_only_keep_after_the_original_owner_is_defeated() {
-    let (rules, mut game) = fixture();
-    let actor = PlayerId(0);
-    let original = PlayerId(1);
-    let civilian = unit(&mut game, 0, "builder", PlotId(0));
-    game.players.get_mut(original).unwrap().alive = false;
-    game.systems
-        .tactics
-        .civilian_origins
-        .insert(civilian, original);
-    game.systems.tactics.liberation.insert(civilian, original);
-    let return_civilian = Command::ResolveCivilian {
-        unit: civilian,
-        liberate: true,
-    };
-    let error = tactics::validate(&rules, &game, actor, &return_civilian).unwrap_err();
-    let before = serde_json::to_vec(&game).unwrap();
-    assert_eq!(
-        tactics::apply(&rules, &mut game, actor, return_civilian.clone()).as_slice(),
-        std::slice::from_ref(&error)
-    );
-    assert_eq!(serde_json::to_vec(&game).unwrap(), before);
-
-    let mut sim = Simulator {
-        rules: Arc::new(rules),
-        game,
-    };
-    let return_civilian = EngineCommand::System(SystemCommand::Tactics(return_civilian));
-    assert!(!sim.decision().action_space.contains(&return_civilian));
-    assert_eq!(
-        sim.validate(actor, &return_civilian),
-        Err(Error::Invalid(error.clone()))
-    );
-    assert_eq!(
-        sim.execute(actor, return_civilian).unwrap_err(),
-        Error::Invalid(error)
-    );
-    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
-
-    let keep = EngineCommand::System(SystemCommand::Tactics(Command::ResolveCivilian {
-        unit: civilian,
-        liberate: false,
-    }));
-    assert!(sim.decision().action_space.contains(&keep));
-    sim.execute(actor, keep).unwrap();
-    assert_eq!(sim.game.units.get(civilian).unwrap().owner, actor);
-    assert_eq!(
-        sim.game.systems.tactics.civilian_origins[&civilian],
-        original
-    );
-    assert!(!tactics::unit_pending(&sim.game, civilian));
-}
 #[test]
 fn engine_attack_replay_and_queries_preserve_independent_rng() {
     let (r, mut g) = fixture();
@@ -1330,6 +1311,28 @@ fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
         serde_json::to_string(&before).unwrap(),
         serde_json::to_string(&g.rng).unwrap()
     );
+}
+
+#[test]
+fn archaeologist_with_authored_builder_capability_cannot_be_captured() {
+    let (mut rules, mut game) = fixture();
+    rules.units.get_mut("archaeologist").unwrap().can_improve = true;
+    let actor = PlayerId(0);
+    let attacker = unit(&mut game, actor.0, "warrior", PlotId(0));
+    let victim = unit(&mut game, 1, "archaeologist", PlotId(1));
+    refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let capture = EngineCommand::System(SystemCommand::Tactics(Command::CaptureCivilian {
+        unit: attacker,
+        target: victim,
+    }));
+    assert!(!sim.decision().action_space.contains(&capture));
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(actor, capture).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
 #[test]

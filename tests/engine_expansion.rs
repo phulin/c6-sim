@@ -333,8 +333,16 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
             })),
         )
         .unwrap();
-        assert_eq!(s.game.units.get(target).unwrap().owner, actor);
-        assert_eq!(s.game.units.get(target).unwrap().kind, "settler");
+        assert!(!s.game.units.contains(target));
+        let target = s
+            .game
+            .units
+            .iter()
+            .find(|(_, unit)| {
+                unit.owner == actor && unit.kind == "settler" && unit.plot == destination
+            })
+            .unwrap()
+            .0;
         // Captured civilians regain movement on a later activation.
         s.game.units.get_mut(target).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
         let before = s.snapshot_json().unwrap();

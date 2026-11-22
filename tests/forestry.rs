@@ -485,20 +485,12 @@ fn planting_enables_actual_park_and_updates_park_and_seaside_tourism() {
     assert_eq!(plots.map(|p| sim.game.board.get(p).unwrap().appeal), raw);
 }
 #[test]
-fn explicit_profile_rejects_hazards_pending_and_revealed_resource_but_vietnam_unlocks() {
+fn explicit_profile_rejects_hazards_and_revealed_resource_but_vietnam_unlocks() {
     let (mut sim, actor, _, builder, plot) = fixture();
     sim.game.systems.air.fallout.insert(plot, sim.game.turn + 3);
     assert!(!known(&sim, actor, builder));
     assert!(sim.validate(actor, &plant(builder)).is_err());
     sim.game.systems.air.fallout.clear();
-    sim.game
-        .systems
-        .tactics
-        .liberation
-        .insert(builder, PlayerId(1));
-    assert!(!known(&sim, actor, builder));
-    assert!(sim.validate(actor, &plant(builder)).is_err());
-    sim.game.systems.tactics.liberation.clear();
     sim.game.board.get_mut(plot).unwrap().resource = Some("uranium".into());
     sim.game
         .players

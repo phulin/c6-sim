@@ -209,7 +209,6 @@ impl NpcPolicy {
                     Tactical::FormFormation { .. } => 5500,
                     Tactical::LinkEscort { .. } | Tactical::LinkEscortFrom { .. } => 1500,
                     Tactical::UnlinkEscort { .. } => -200,
-                    Tactical::ResolveCivilian { .. } => 9500,
                     Tactical::CoastalRaid { .. } => 8000,
                     Tactical::Engineer { .. } => 6000,
                     Tactical::Jump { .. } | Tactical::Paradrop { .. } => 4000,
@@ -596,9 +595,7 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             | T::Promote { unit, .. }
             | T::CoastalRaid { unit, .. }
             | T::Engineer { unit, .. } => ready(*unit),
-            T::ResolveCivilian { .. }
-            | T::CityRangedAttack { .. }
-            | T::DistrictRangedAttack { .. } => true,
+            T::CityRangedAttack { .. } | T::DistrictRangedAttack { .. } => true,
         },
         _ => true,
     }

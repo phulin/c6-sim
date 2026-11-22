@@ -33,9 +33,7 @@ pub(super) fn resolves_gate(
 ) -> bool {
     matches!(
         action,
-        PreparedAction::Configuration { .. }
-            | PreparedAction::ResolveCapturedCity(_)
-            | PreparedAction::ResolveCivilian(_)
+        PreparedAction::Configuration { .. } | PreparedAction::ResolveCapturedCity(_)
     ) && actions::blocking_obligations(rules, game, actor)
         .next()
         .is_some()
@@ -95,10 +93,7 @@ pub(super) fn advance(
             return;
         }
         let from = unit.plot;
-        if !has_route_domain(rules, unit)
-            || crate::trade::is_active_trader(game, id)
-            || crate::tactics::unit_pending(game, id)
-        {
+        if !has_route_domain(rules, unit) || crate::trade::is_active_trader(game, id) {
             stop(game, id, "the unit cannot move on this order", events);
             return;
         }

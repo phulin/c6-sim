@@ -26,14 +26,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         let Some(u) = &view.owned else {
             continue;
         };
-        if u.owner != o.player_id
-            || u.hp <= 0
-            || !crate::unit_orders::has_route_domain(rules, u)
-            || o.domains
-                .tactics
-                .as_ref()
-                .is_some_and(|t| t.liberation.contains_key(id))
-        {
+        if u.owner != o.player_id || u.hp <= 0 || !crate::unit_orders::has_route_domain(rules, u) {
             continue;
         }
         let Some(def) = rules.units.get(u.kind.as_str()) else {

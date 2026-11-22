@@ -48,7 +48,7 @@ Use `sim.validate(actor, &command)` to check admission without applying a comman
 
 Use `ActionSpace::families` for compound choices such as policy loadouts, diplomatic terms and budgets, Congress ballots, name strings and aid amounts. Family `contains` checks view-level parameter membership, and the checked engine has final authority. `ActionSpace::sample` uses the supplied private RNG and prioritizes families that resolve obligations. The distribution samples families and then parameters. `representative_commands` and legacy `Decision.legal_commands` offer bounded examples of compound choices.
 
-Capture and civilian dispositions block ordinary actions until the relevant pending choices are resolved, with city dispositions first. Other mandatory choices, such as selecting research or answering a Congress ballot, must be resolved before `EndTurn`. Some kinds of repair, such as an invalid policy configuration, also gate other orders. Use the obligations on the current frame.
+Pending city dispositions block ordinary actions until resolved. Other mandatory choices, such as selecting research or answering a Congress ballot, must be resolved before `EndTurn`. Some kinds of repair, such as an invalid policy configuration, also gate other orders. Use the obligations on the current frame.
 
 ### World Rankings
 
