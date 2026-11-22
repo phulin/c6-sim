@@ -57,15 +57,16 @@ impl HexGeometry {
         if hex.r < 0 || hex.r >= self.height as i32 {
             return None;
         }
-        let mut col = hex.q + (hex.r - (hex.r & 1)) / 2;
-        if self.wrap_x {
-            col = col.rem_euclid(self.width as i32);
-        }
-        if col < 0 || col >= self.width as i32 {
-            None
+        let width = self.width as i32;
+        let col = hex.q + (hex.r - (hex.r & 1)) / 2;
+        let col = if (0..width).contains(&col) {
+            col
+        } else if self.wrap_x {
+            col.rem_euclid(width)
         } else {
-            Some(PlotId(hex.r as u32 * self.width + col as u32))
-        }
+            return None;
+        };
+        Some(PlotId(hex.r as u32 * self.width + col as u32))
     }
     pub fn hex(&self, id: PlotId) -> Option<Hex> {
         if u64::from(id.0) >= u64::from(self.width) * u64::from(self.height) {
@@ -348,5 +349,25 @@ mod tests {
             }),
             Some(last)
         );
+    }
+
+    #[test]
+    fn id_at_wraps_outside_columns_across_multiple_board_widths() {
+        let wrapped = HexGeometry::new(5, 4, true).unwrap();
+        let unwrapped = HexGeometry::new(5, 4, false).unwrap();
+        for r in 0..4 {
+            let hex = wrapped.hex(PlotId(5 * r + 2)).unwrap();
+            for shift in [-15, -5, 0, 5, 15] {
+                let shifted = Hex {
+                    q: hex.q + shift,
+                    ..hex
+                };
+                assert_eq!(wrapped.id_at(shifted), Some(PlotId(5 * r + 2)));
+                assert_eq!(
+                    unwrapped.id_at(shifted),
+                    (shift == 0).then_some(PlotId(5 * r + 2))
+                );
+            }
+        }
     }
 }

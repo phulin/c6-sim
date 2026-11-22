@@ -762,6 +762,50 @@ impl CliffSight {
         visible: &BTreeSet<PlotId>,
         known: &mut BTreeMap<(PlotId, PlotId), bool>,
     ) {
+        // A scan reuses the map traversal when several edges share a lower endpoint.
+        // Use lookups when recorded history is large compared with the current sight.
+        if known.is_empty() || known.len() > visible.len().saturating_mul(8) {
+            self.visit_visible_edges(board, visible, |a, neighbors| {
+                for &(b, cliff) in neighbors.iter().flatten() {
+                    known.insert((a, b), cliff);
+                }
+            });
+            return;
+        }
+
+        let mut remembered = known.iter_mut().peekable();
+        let mut newly_seen = Vec::new();
+        self.visit_visible_edges(board, visible, |a, neighbors| {
+            while let Some(&(&(start, b), _)) = remembered.peek() {
+                if start > a {
+                    break;
+                }
+                let (_, value) = remembered.next().unwrap();
+                if start == a
+                    && let Some(candidate) = neighbors
+                        .iter_mut()
+                        .find(|edge| edge.is_some_and(|(neighbor, _)| neighbor == b))
+                    && let Some((_, cliff)) = candidate.take()
+                {
+                    *value = cliff;
+                }
+            }
+            newly_seen.extend(
+                neighbors
+                    .iter()
+                    .flatten()
+                    .map(|&(b, cliff)| ((a, b), cliff)),
+            );
+        });
+        known.extend(newly_seen);
+    }
+
+    fn visit_visible_edges(
+        &mut self,
+        board: &crate::hex::Board,
+        visible: &BTreeSet<PlotId>,
+        mut record: impl FnMut(PlotId, &mut [Option<(PlotId, bool)>]),
+    ) {
         let geometry = board.geometry();
         for &plot in visible {
             if let Some(mark) = self.marks.get_mut(plot.index()) {
@@ -778,9 +822,10 @@ impl CliffSight {
             let Some(hex) = geometry.hex(a) else {
                 continue;
             };
-            // Plots in the two directions toward the previous row always have
-            // lower IDs. Both horizontal directions can reach a higher ID
-            // when the board wraps.
+            let mut neighbors = [None; 4];
+            let mut count = 0;
+            // The previous row only contains lower IDs. Either horizontal
+            // direction can reach a higher ID when the board wraps.
             for direction in [0, 3, 4, 5] {
                 if let Some(b) = geometry.id_at(hex.neighbor(direction))
                     && b > a
@@ -789,10 +834,13 @@ impl CliffSight {
                         .get(b.index())
                         .map_or_else(|| visible.contains(&b), |mark| mark & Self::VISIBLE != 0)
                 {
-                    // Plots without outgoing cliff edges need no search of the board's set.
-                    // Wrapped duplicates on narrow maps record the same edge value.
-                    known.insert((a, b), cliff_start && board.cliff_edges.contains(&(a, b)));
+                    neighbors[count] =
+                        Some((b, cliff_start && board.cliff_edges.contains(&(a, b))));
+                    count += 1;
                 }
+            }
+            if count != 0 {
+                record(a, &mut neighbors[..count]);
             }
         }
     }
@@ -1570,6 +1618,29 @@ mod tests {
                 assert_eq!(known, expected);
             }
         }
+    }
+
+    #[test]
+    fn cliff_sight_merges_missing_and_stale_facts_around_hidden_edges() {
+        let (origin, east, below, across_seam) = (PlotId(0), PlotId(1), PlotId(3), PlotId(5));
+        let mut board = crate::hex::Board::new(3, 2, true, Plot::default());
+        board.get_mut(origin).unwrap().hills = true;
+        board.get_mut(below).unwrap().terrain = Terrain::Coast;
+        assert!(board.set_cliff(origin, below, true));
+
+        let mut known = BTreeMap::from([((origin, east), true), ((origin, below), false)]);
+        let mut cliff_sight = CliffSight::new(&board);
+        cliff_sight.record(
+            &board,
+            &BTreeSet::from([origin, east, across_seam]),
+            &mut known,
+        );
+        assert_eq!(known.get(&(origin, east)), Some(&false));
+        assert_eq!(known.get(&(origin, below)), Some(&false));
+        assert_eq!(known.get(&(origin, across_seam)), Some(&false));
+
+        cliff_sight.record(&board, &BTreeSet::from([origin, below]), &mut known);
+        assert_eq!(known.get(&(origin, below)), Some(&true));
     }
 
     #[test]
