@@ -1,5 +1,7 @@
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 use c6_sim::{
     content::stock_ruleset,
     ids::*,
@@ -252,7 +254,6 @@ fn buildings_pillaged_before_district_and_persist_repair() {
             building: "library".into(),
         },
     ] {
-        sim.game.active_player = PlayerId(0);
         let city = sim.game.cities.get_mut(c).unwrap();
         city.production = None;
         city.production_bank = Default::default();
@@ -266,11 +267,11 @@ fn buildings_pillaged_before_district_and_persist_repair() {
                 ) && decision.is_required_command(command)
             });
             let Some(choice) = choice else { break };
-            sim.execute(PlayerId(0), choice.clone()).unwrap();
+            sim.execute(actor, choice.clone()).unwrap();
         }
         let production = Production::Repair(target.clone());
         sim.execute(
-            PlayerId(0),
+            actor,
             c6_sim::engine::Command::SetProduction {
                 city: c,
                 production,
@@ -279,8 +280,7 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         .unwrap();
         let cost = tactics::repair_cost(&sim.rules, &sim.game, c, &target).unwrap();
         c6_sim::production::add(&sim.rules, &mut sim.game, c, cost).unwrap();
-        sim.execute(PlayerId(0), c6_sim::engine::Command::EndTurn)
-            .unwrap();
+        owner_activation::next_activation(&mut sim, actor);
     }
     let snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
