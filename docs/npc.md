@@ -6,6 +6,18 @@ An outpost is one record keyed by its plot. It supports a guardian, a scout and 
 
 New outposts next to Coast become naval. An inland outpost becomes mounted when a passable Horse deposit is within six hexes at placement, including across a wrapped map edge. Other inland outposts field infantry. Mounted outposts start with Barbarian Horsemen for melee slots and field Barbarian Horse Archers for ranged wave slots. Both specialists have three base movement points and come from outposts. The Horse Archer uses the simulator's ordinary Ranged class combat and movement rules. Higher-ranked melee cavalry become eligible through the outpost's shared major-research threshold, while the mounted ranged slot keeps its specialist.
 
+An ordinary Barbarian Raid uses the same schedule against every target at a given Game Difficulty. A game with no difficulty setting uses the Prince raid schedule. Each roster alternates melee and ranged slots starting with melee until it runs out of ranged slots.
+
+| Game Difficulty | Infantry outpost | Mounted outpost | Naval outpost | Rounds between spawns |
+| --- | --- | --- | --- | --- |
+| Settler and Chieftain | 2 melee | 1 melee | 2 melee | 2 |
+| Warlord through Emperor | 2 melee, 1 ranged | 2 melee, 1 ranged | 2 melee, 1 ranged | 2 |
+| Immortal and Deity | 3 melee, 2 ranged | 3 melee, 2 ranged | 3 melee, 2 ranged | 1 |
+
+The first raider is due at the next round after the report. A blocked slot stays due and is retried at each round until it can spawn. The subsequent delay starts when that slot spawns. A naval ranged slot fields a Galley when no ranged ship is eligible. Starting a raid uses no randomness.
+
+An active raid retains its stored next round and number of pending units on load. The pending count selects the corresponding tail of the difficulty schedule. A raid record carried forward into the current Game state can have more pending units than the current schedule can hold. Its excess slots use the earlier alternating order, with a ranged slot when the pending count is even.
+
 Entering a village with a major civilization's land unit grants a reward and consumes the village. A coastal raider can claim an adjacent visible village with the ordinary `CoastalRaid` command and stays aboard. Villages and outposts are displayed while visible. Foreign players cannot inspect scout reports, raids or spawn schedules. NPC policy receives its own mission destinations and picks from its normal observed action space.
 
 A returning Scout prefers offered moves with the shortest known route to the outpost or a passable adjacent tile. Its approximate search uses observed and remembered terrain, treats observed occupants as obstacles on later steps and looks ahead up to twelve hex steps after the offered move. When the search finds no route, the Scout uses hex distance to the outpost.
@@ -19,6 +31,7 @@ Camp spacing, schedules, wave sizes, available unit substitutions, village densi
 Public mechanics references
 
 - [Civilopedia, Barbarians](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_6/)
+- [Firaxis, Civilization VI Patch Notes, February 7, 2018](https://store.steampowered.com/news/posts/?appids=289070,353370&enddate=1518067100#:~:text=Barbarian%20difficulty)
 - [Civilization VI manual, Barbarian Outposts](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=91)
 - [Civilopedia, Barbarian Horseman](https://www.civilopedia.net/en-US/rise-and-fall/units/unit_barbarian_horseman/)
 - [Civilopedia, Barbarian Horse Archer](https://www.civilopedia.net/en-US/gathering-storm/units/unit_barbarian_horse_archer/)

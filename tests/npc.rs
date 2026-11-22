@@ -7,8 +7,8 @@ use c6_sim::{
     npc::{self, CampKind, CampPhase, RaidTarget, Role},
     policy::{NpcPolicy, Policy},
     rng::{Rng, RngStreams},
-    rules::{Domain, Ruleset},
-    setup::{GameConfig, new_game},
+    rules::{Domain, Ruleset, UnitClass},
+    setup::{DifficultySettings, GameConfig, GameDifficulty, new_game},
     systems::SystemCommand,
     tactics::{Command as Tactical, PillageTarget},
     visibility::{observe_with_rules, refresh_visibility},
@@ -315,8 +315,8 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
         })
     );
 
-    let mut expected = sim.game.rng.gameplay.clone();
-    let size = 3 + expected.below(4).unwrap() as u8;
+    let rng = sim.game.rng.clone();
+    let report_turn = sim.game.turn;
     sim.execute(
         owner,
         Command::MoveUnit {
@@ -325,21 +325,18 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
         },
     )
     .unwrap();
-    assert_eq!(sim.game.rng.gameplay, expected);
+    assert_eq!(sim.game.rng, rng);
     assert!(
-        matches!(sim.game.world.camps[&home].phase, CampPhase::Raiding { target, remaining } if target.city == city && remaining == size)
+        matches!(sim.game.world.camps[&home].phase, CampPhase::Raiding { target, remaining: 3 } if target.city == city)
     );
+    assert_eq!(sim.game.world.camps[&home].next_spawn_turn, report_turn + 1);
+    assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
 
-    if let CampPhase::Raiding { remaining, .. } =
-        &mut sim.game.world.camps.get_mut(&home).unwrap().phase
-    {
-        *remaining = 1;
-    }
     sim.game.turn += 1;
     npc::on_round(&sim.rules, &mut sim.game);
     assert!(matches!(
         sim.game.world.camps[&home].phase,
-        CampPhase::Recovering { .. }
+        CampPhase::Raiding { remaining: 2, .. }
     ));
     let raider = sim
         .game
@@ -356,6 +353,226 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     assert!(npc::remove_camp(&mut sim.game, home));
     assert!(!sim.game.systems.npc.units.contains_key(&raider));
     assert!(sim.game.units.contains(raider));
+}
+
+const RAID_HOME: PlotId = PlotId(100);
+
+fn reported_raid(
+    kind: CampKind,
+    level: GameDifficulty,
+    coastal_neighbors: usize,
+) -> (Simulator, RaidTarget) {
+    let mut sim = blank();
+    let owner = barbarian(&mut sim.game);
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, owner);
+    sim.game.world.difficulty = Some(DifficultySettings {
+        level,
+        human_player: PlayerId(1),
+    });
+    let plot = PlotId(250);
+    let city = found(&mut sim, plot);
+    match kind {
+        CampKind::Land => {}
+        CampKind::Horse => {
+            sim.game.board.get_mut(PlotId(102)).unwrap().resource = Some("horses".into());
+        }
+        CampKind::Naval => {
+            for plot in &sim.game.board.neighbors(RAID_HOME)[..coastal_neighbors] {
+                sim.game.board.get_mut(*plot).unwrap().terrain = Terrain::Coast;
+            }
+        }
+    }
+    npc::place_camp(&mut sim.game, RAID_HOME).unwrap();
+    assert_eq!(sim.game.world.camps[&RAID_HOME].kind, kind);
+    npc::on_round(&sim.rules, &mut sim.game);
+    let (&scout, mission) = sim
+        .game
+        .systems
+        .npc
+        .units
+        .iter_mut()
+        .find(|(_, mission)| matches!(mission.role, Role::Scout { .. }))
+        .unwrap();
+    let target = RaidTarget { city, plot };
+    mission.role = Role::Scout {
+        report: Some(target),
+    };
+    npc::on_unit_enter(&sim.rules, &mut sim.game, scout);
+    (sim, target)
+}
+
+fn raid_kinds(sim: &Simulator, target: RaidTarget) -> Vec<&str> {
+    sim.game
+        .systems
+        .npc
+        .units
+        .iter()
+        .filter(|(_, mission)| {
+            mission.home == RAID_HOME
+                && mission.role
+                    == Role::Raider {
+                        target: Some(target),
+                    }
+        })
+        .map(|(&id, _)| sim.game.units.get(id).unwrap().kind.as_str())
+        .collect()
+}
+
+fn grant_shipbuilding(sim: &mut Simulator) {
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .extend(["sailing", "shipbuilding"].map(str::to_owned));
+}
+
+#[test]
+fn ordinary_raid_rosters_and_spacing_follow_difficulty_and_outpost_kind() {
+    use CampKind::{Horse, Land, Naval};
+    use GameDifficulty::{Chieftain, Deity, Emperor, Immortal, King, Settler, Warlord};
+    use UnitClass::{LightCavalry, Melee, NavalMelee, NavalRanged, Ranged};
+    let cases: [(CampKind, GameDifficulty, u32, &[UnitClass]); 9] = [
+        (Land, Settler, 2, &[Melee, Melee]),
+        (Horse, Chieftain, 2, &[LightCavalry]),
+        (Naval, Settler, 2, &[NavalMelee, NavalMelee]),
+        (Land, Warlord, 2, &[Melee, Ranged, Melee]),
+        (Horse, King, 2, &[LightCavalry, Ranged, LightCavalry]),
+        (Naval, Emperor, 2, &[NavalMelee, NavalMelee, NavalMelee]),
+        (Land, Immortal, 1, &[Melee, Ranged, Melee, Ranged, Melee]),
+        (
+            Horse,
+            Deity,
+            1,
+            &[LightCavalry, Ranged, LightCavalry, Ranged, LightCavalry],
+        ),
+        (
+            Naval,
+            Deity,
+            1,
+            &[NavalMelee, NavalRanged, NavalMelee, NavalRanged, NavalMelee],
+        ),
+    ];
+    for (kind, level, interval, expected) in cases {
+        let (mut sim, target) = reported_raid(kind, level, 6);
+        if (kind, level) == (Naval, Deity) {
+            grant_shipbuilding(&mut sim);
+        }
+        assert_eq!(
+            sim.game.world.camps[&RAID_HOME].phase,
+            CampPhase::Raiding {
+                target,
+                remaining: expected.len() as u8,
+            },
+        );
+        let report_turn = sim.game.turn;
+        assert!(raid_kinds(&sim, target).is_empty());
+        let last_spawn = 1 + interval * (expected.len() as u32 - 1);
+        for offset in 1..=last_spawn {
+            sim.game.turn = report_turn + offset;
+            npc::on_round(&sim.rules, &mut sim.game);
+            let deployed = 1 + ((offset - 1) / interval) as usize;
+            let raiders = raid_kinds(&sim, target);
+            let classes: Vec<_> = raiders
+                .iter()
+                .map(|&key| sim.rules.units[key].class)
+                .collect();
+            assert_eq!(
+                classes,
+                expected[..deployed],
+                "{kind:?} outpost on {level:?} after {offset} rounds",
+            );
+            if (kind, level) == (Naval, Emperor) {
+                assert_eq!(raiders, vec!["galley"; deployed]);
+            }
+        }
+        assert_eq!(
+            sim.game.world.camps[&RAID_HOME].phase,
+            CampPhase::Recovering {
+                until: report_turn + last_spawn + 10,
+            },
+        );
+    }
+}
+
+fn end_round(sim: &mut Simulator) {
+    let turn = sim.game.turn;
+    while sim.game.turn == turn {
+        sim.execute(sim.game.active_player, Command::EndTurn)
+            .unwrap();
+    }
+}
+
+#[test]
+fn saved_raid_keeps_due_round_and_retries_a_blocked_spawn() {
+    let (mut sim, target) = reported_raid(CampKind::Naval, GameDifficulty::Prince, 2);
+    grant_shipbuilding(&mut sim);
+    for (_, player) in sim.game.players.iter_mut() {
+        if player.kind == PlayerKind::Major {
+            player.research.selected = Some("pottery".into());
+            player.civic_research.selected = Some("code_of_laws".into());
+        }
+    }
+    sim.execute(
+        PlayerId(0),
+        Command::SetProduction {
+            city: target.city,
+            production: Production::Unit("builder".into()),
+        },
+    )
+    .unwrap();
+    let report_turn = sim.game.turn;
+    sim.execute(PlayerId(0), Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, report_turn);
+    assert!(raid_kinds(&sim, target).is_empty());
+    end_round(&mut sim);
+    assert_eq!(sim.game.turn, report_turn + 1);
+    assert_eq!(raid_kinds(&sim, target), ["galley"]);
+    end_round(&mut sim);
+    assert_eq!(sim.game.turn, report_turn + 2);
+    assert_eq!(raid_kinds(&sim, target), ["galley"]);
+    assert_eq!(
+        sim.game.world.camps[&RAID_HOME].next_spawn_turn,
+        report_turn + 3,
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let neighbors = sim.game.board.neighbors(RAID_HOME);
+    let expected = ["galley", "quadrireme", "galley"];
+    for (open_coast, raider_count, due_offset) in [
+        (None, 1, 3),
+        (Some(neighbors[2]), 2, 6),
+        (None, 2, 6),
+        (Some(neighbors[3]), 3, 7),
+    ] {
+        for run in [&mut sim, &mut resumed] {
+            if let Some(plot) = open_coast {
+                run.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+            }
+            end_round(run);
+            assert_eq!(raid_kinds(run, target), expected[..raider_count]);
+            let camp = &run.game.world.camps[&RAID_HOME];
+            assert_eq!(camp.next_spawn_turn, report_turn + due_offset);
+            assert_eq!(
+                camp.phase,
+                if raider_count < expected.len() {
+                    CampPhase::Raiding {
+                        target,
+                        remaining: (expected.len() - raider_count) as u8,
+                    }
+                } else {
+                    CampPhase::Recovering {
+                        until: run.game.turn + 10,
+                    }
+                },
+            );
+        }
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            resumed.snapshot_json().unwrap()
+        );
+    }
 }
 
 #[test]
@@ -409,6 +626,7 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
         plot: city_plot,
     };
     let camp = sim.game.world.camps.get_mut(&home).unwrap();
+    // A carried-forward Prince raid can still have four units pending.
     camp.phase = CampPhase::Raiding {
         target,
         remaining: 4,
@@ -460,8 +678,8 @@ fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
             sim.snapshot_json().unwrap(),
             replay.snapshot_json().unwrap()
         );
-        sim.game.turn += 1;
-        replay.game.turn += 1;
+        sim.game.turn += 2;
+        replay.game.turn += 2;
     }
     assert!(matches!(
         sim.game.world.camps[&home].phase,

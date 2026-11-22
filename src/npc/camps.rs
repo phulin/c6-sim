@@ -3,11 +3,58 @@ use crate::{
     hex::Hex,
     model::Terrain,
     rules::{AttackMode, Domain, Ruleset, UnitClass},
+    setup::GameDifficulty,
 };
 
 const PEACEFUL_INTERVAL: u32 = 15;
 const RECOVERY_TURNS: u32 = 10;
 const HORSE_RADIUS: i32 = 6;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RaidSlot {
+    Melee,
+    Ranged,
+}
+
+struct RaidSchedule {
+    slots: &'static [RaidSlot],
+    interval: u32,
+}
+
+impl RaidSchedule {
+    fn for_camp(game: &Game, kind: CampKind) -> Self {
+        use GameDifficulty::*;
+        use RaidSlot::*;
+        let level = game
+            .world
+            .difficulty
+            .map_or(Prince, |settings| settings.level);
+        let (slots, interval): (&[RaidSlot], u32) = match level {
+            Settler | Chieftain if kind == CampKind::Horse => (&[Melee], 2),
+            Settler | Chieftain => (&[Melee, Melee], 2),
+            Warlord | Prince | King | Emperor => (&[Melee, Ranged, Melee], 2),
+            Immortal | Deity => (&[Melee, Ranged, Melee, Ranged, Melee], 1),
+        };
+        Self { slots, interval }
+    }
+
+    fn next_slot(&self, remaining: u8) -> RaidSlot {
+        self.slots
+            .iter()
+            .rev()
+            .nth(usize::from(remaining.saturating_sub(1)))
+            .copied()
+            .unwrap_or_else(|| {
+                // Carried-forward raid records can have more slots pending.
+                // Use the old alternation for the excess before the scheduled tail.
+                if remaining.is_multiple_of(2) {
+                    RaidSlot::Ranged
+                } else {
+                    RaidSlot::Melee
+                }
+            })
+    }
+}
 
 pub(super) fn open_land(game: &Game, plot: PlotId) -> bool {
     game.board.get(plot).is_some_and(|p| {
@@ -244,7 +291,7 @@ pub(crate) fn on_unit_enter_at(rules: &Ruleset, game: &mut Game, id: UnitId, pos
     let report = report.filter(|city| game.cities.get(city.city).is_some_and(|c| c.owner != owner));
     if distance <= 1 {
         if let Some(target) = report {
-            let remaining = 3 + game.rng.gameplay.below(4).unwrap() as u8;
+            let remaining = RaidSchedule::for_camp(game, camp.kind).slots.len() as u8;
             let camp = game.world.camps.get_mut(&home).unwrap();
             camp.phase = CampPhase::Raiding { target, remaining };
             camp.next_spawn_turn = game.turn.saturating_add(1);
@@ -340,6 +387,7 @@ fn advance_camp(
         };
         match camp.phase {
             CampPhase::Raiding { target, remaining } => {
+                let schedule = RaidSchedule::for_camp(game, camp.kind);
                 if game
                     .cities
                     .get(target.city)
@@ -355,19 +403,20 @@ fn advance_camp(
                     Role::Raider {
                         target: Some(target),
                     },
-                    remaining % 2 == 0,
+                    schedule.next_slot(remaining) == RaidSlot::Ranged,
                 )
                 .is_some()
                 {
                     camp.phase = if remaining <= 1 {
+                        camp.next_spawn_turn = game.turn.saturating_add(1);
                         recover
                     } else {
+                        camp.next_spawn_turn = game.turn.saturating_add(schedule.interval);
                         CampPhase::Raiding {
                             target,
                             remaining: remaining - 1,
                         }
                     };
-                    camp.next_spawn_turn = game.turn.saturating_add(1);
                     events.push("A barbarian outpost raised a raider".into());
                 }
             }
