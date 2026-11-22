@@ -751,7 +751,8 @@ pub struct World {
     pub climate: i32,
     pub co2: i32,
     pub winner: Option<Victory>,
-    /// Resolved match limit. Zero represents No Turn Limit in snapshots.
+    /// First absolute round without player decisions due to the match limit.
+    /// Zero represents No Turn Limit in snapshots.
     pub turn_limit: u32,
     #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
     pub victory_conditions: VictoryConditions,

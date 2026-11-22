@@ -22,7 +22,7 @@ fn simulator(rules: Ruleset, majors: u32, city_states: u32) -> Simulator {
             barbarians: false,
             tribal_villages: false,
             // With Score Victory disabled, going into round two would end the game.
-            turn_limit: 2,
+            turn_limit: 1,
             victory_conditions: VictoryConditions::from_enabled([VictoryKind::Science]),
             ..Default::default()
         },

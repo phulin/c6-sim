@@ -25,6 +25,7 @@ pub use start_positions::StartPosition;
 pub enum TurnLimitMode {
     #[default]
     ByGameSpeed,
+    /// Number of rounds to play from the starting era's opening turn.
     Custom(NonZeroU32),
     NoTurnLimit,
 }
@@ -80,7 +81,8 @@ pub struct GameConfig {
     pub tribal_villages: bool,
     #[serde(default)]
     pub monopolies_and_corporations: bool,
-    /// A positive custom limit. Zero selects the Game Speed limit unless `no_turn_limit` is set.
+    /// Number of rounds from the opening turn. Zero selects the Game Speed limit unless
+    /// `no_turn_limit` is set.
     #[serde(default)]
     pub turn_limit: u32,
     /// Selects No Turn Limit. Requires `turn_limit` to be zero.
@@ -486,15 +488,10 @@ pub fn new_game_with_roster(
     game_difficulty::validate_catalog(rules, &config, difficulty)?;
     let opening_turn = config.start_era.opening_turn(config.game_speed);
     let turn_limit = match config.turn_limit_mode()? {
-        TurnLimitMode::ByGameSpeed => config.game_speed.default_turn_limit(),
-        TurnLimitMode::Custom(limit)
-            if !config.start_era.is_ancient() && limit.get() <= opening_turn =>
-        {
-            return Err(format!(
-                "custom turn limit must be after the start era's opening turn ({opening_turn})"
-            ));
-        }
-        TurnLimitMode::Custom(limit) => limit.get(),
+        TurnLimitMode::ByGameSpeed => config.game_speed.default_turn_limit() + 1,
+        TurnLimitMode::Custom(limit) => opening_turn
+            .checked_add(limit.get())
+            .ok_or("custom turn limit exceeds the supported turn number")?,
         TurnLimitMode::NoTurnLimit => {
             config.victory_conditions.disable(VictoryKind::Score);
             0

@@ -12,7 +12,7 @@ use c6_sim::{
 };
 
 #[test]
-fn presets_set_the_saved_scale_and_preserve_the_explicit_turn_limit() {
+fn presets_set_the_saved_scale_and_resolve_the_turn_limit() {
     let rules = Arc::new(Ruleset::stock());
     let config = GameConfig {
         turn_limit: 57,
@@ -41,7 +41,7 @@ fn presets_set_the_saved_scale_and_preserve_the_explicit_turn_limit() {
         };
         assert_eq!(by_speed.turn_limit_mode(), Ok(TurnLimitMode::ByGameSpeed));
         let by_speed = new_game(&rules, by_speed).unwrap();
-        assert_eq!(by_speed.world.turn_limit, limit);
+        assert_eq!(by_speed.world.turn_limit, limit + 1);
         let chosen = GameConfig {
             game_speed: speed,
             ..config.clone()
@@ -51,7 +51,7 @@ fn presets_set_the_saved_scale_and_preserve_the_explicit_turn_limit() {
         assert_eq!(chosen.game_speed, speed);
 
         let game = new_game(&rules, chosen).unwrap();
-        assert_eq!(game.world.turn_limit, 57);
+        assert_eq!(game.world.turn_limit, 58);
         assert_eq!(environment::speed_percent(&game), percent);
         assert_eq!(
             game.systems.environment.speed_percent,

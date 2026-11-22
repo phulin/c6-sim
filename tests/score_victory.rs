@@ -85,7 +85,7 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     let religion = game.world.religions.insert(Religion {
         founder: A,
         holy_city: Some(capital),
-        beliefs: ["work_ethic".into(), "tithe".into()].into(),
+        beliefs: ["work_ethic".into(), "tithe".into(), "mosque".into()].into(),
         ..Religion::default()
     });
     for (city, followers) in [(capital, 4), (foreign_city, 2), (converted_city_state, 2)] {
@@ -96,6 +96,8 @@ fn score_counts_completed_assets_and_historical_recruitment() {
             .insert(religion, followers);
     }
     let player = game.players.get_mut(A).unwrap();
+    player.civilization = "russia".into();
+    player.leader = "peter".into();
     player.religion = Some(religion);
     player
         .technologies
@@ -106,6 +108,9 @@ fn score_counts_completed_assets_and_historical_recruitment() {
     player.research.additional_completions = 2;
     player.civic_research.additional_completions = 1;
     player.era_score = 11;
+    let player = game.players.get_mut(B).unwrap();
+    player.civilization = "rome".into();
+    player.leader = "trajan".into();
     for (kind, plot, buildings, construction) in [
         (
             "city_center",
@@ -161,22 +166,23 @@ fn score_counts_completed_assets_and_historical_recruitment() {
             cities: 2,
             population: 6,
             territory: 5,
-            districts: 2,
+            districts: 1,
             unique_districts: 1,
-            buildings: 3,
+            buildings: 4,
             wonders: 1,
             great_people: 1,
             founded_religion: true,
-            beliefs: 2,
+            beliefs: 3,
             foreign_religious_cities: 1,
             technologies: 4,
             civics: 3,
             era_score: 11,
         }
     );
-    assert_eq!(score.empire_points(), 25);
-    assert_eq!(score.religion_points(), 12);
-    assert_eq!(score.total(), 85);
+    assert_eq!(score.empire_points(), 24);
+    assert_eq!(score.religion_points(), 17);
+    assert_eq!(score.total(), 89);
+    assert_eq!(rankings(&rules, &game).civilizations[&A].score, Some(89));
 
     let plot = PlotId(1);
     let district = game.board.get(plot).unwrap().district.unwrap();
@@ -222,15 +228,22 @@ fn score_counts_completed_assets_and_historical_recruitment() {
         (1, 1, 1, 0)
     );
     assert_eq!(
-        (b.cities, b.territory, b.buildings, b.wonders),
-        (2, 5, 3, 1)
+        (
+            b.cities,
+            b.territory,
+            b.buildings,
+            b.wonders,
+            b.districts,
+            b.unique_districts
+        ),
+        (2, 5, 4, 1, 1, 0)
     );
     assert_eq!(a.foreign_religious_cities, 2);
     assert_eq!(a.great_people, 1);
 }
 
 #[test]
-fn eligible_survivors_use_component_ties_and_other_victories_take_precedence() {
+fn tied_teams_use_lowest_team_number_and_other_victories_take_precedence() {
     let (rules, mut game) = fixture();
     let eliminated = game.players.insert(Player {
         era_score: 100,
@@ -264,6 +277,10 @@ fn eligible_survivors_use_component_ties_and_other_victories_take_precedence() {
         .civics
         .insert("code_of_laws".into());
     let score = victories(&rules, &game);
+    assert_eq!((score[0].player, score[0].kind), (A, VictoryKind::Score));
+
+    game.players.get_mut(A).unwrap().team = Some(2);
+    let score = victories(&rules, &game);
     assert_eq!((score[0].player, score[0].kind), (B, VictoryKind::Score));
 
     game.players.get_mut(A).unwrap().diplomatic_victory_points = 20;
@@ -274,6 +291,45 @@ fn eligible_survivors_use_component_ties_and_other_victories_take_precedence() {
     game.players.get_mut(A).unwrap().alive = false;
     game.players.get_mut(B).unwrap().alive = false;
     assert!(victories(&rules, &game).is_empty());
+}
+
+#[test]
+fn score_victory_sums_only_living_majors_on_each_team() {
+    let rules = Ruleset::stock();
+    let config = GameConfig {
+        major_players: 3,
+        victory_conditions: VictoryConditions::from_enabled([VictoryKind::Score]),
+        ..match_config()
+    };
+    let mut game = new_game(&rules, config).unwrap();
+    let teammate = PlayerId(2);
+    for (actor, team, era_score) in [(A, Some(1), 6), (B, None, 10), (teammate, Some(1), 5)] {
+        let player = game.players.get_mut(actor).unwrap();
+        player.team = team;
+        player.era_score = era_score;
+    }
+    let city_state = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        team: Some(1),
+        alive: true,
+        era_score: 100,
+        ..Player::default()
+    });
+    assert_eq!(score_breakdown(&rules, &game, B).unwrap().total(), 10);
+    assert_eq!(score_breakdown(&rules, &game, city_state), None);
+    game.turn = game.world.turn_limit;
+    let outcomes = victories(&rules, &game);
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].kind, VictoryKind::Score);
+    assert_eq!(outcomes[0].player, A);
+
+    game.players.get_mut(teammate).unwrap().alive = false;
+    let outcomes = victories(&rules, &game);
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(
+        (outcomes[0].player, outcomes[0].kind),
+        (B, VictoryKind::Score)
+    );
 }
 
 fn end_first_activation(sim: &mut Simulator, actor: PlayerId) -> Report {
@@ -299,14 +355,22 @@ fn end_turn_stores_score_winner_at_the_round_limit() {
     let (rules, game) = fixture();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     end_first_activation(&mut sim, A);
-    end_first_activation(&mut sim, B);
+    let report = end_first_activation(&mut sim, B);
+    assert_eq!((report.round, report.next_player), (2, Some(A)));
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    assert!(victories(&sim.rules, &sim.game).is_empty());
+    sim.execute(A, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, B);
+    sim.game.players.get_mut(B).unwrap().era_score = 1;
+    let report = sim.execute(B, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (3, None));
     assert_eq!(sim.game.phase, Phase::Finished);
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(
         (winner.player, winner.kind, winner.turn),
-        (A, VictoryKind::Score, 2)
+        (B, VictoryKind::Score, 3)
     );
-    sim.game.world.winner.as_mut().unwrap().turn = 1;
+    sim.game.world.winner.as_mut().unwrap().turn = 2;
     assert!(matches!(
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()),
         Err(Error::Snapshot(msg)) if msg.contains("Score Victory requires reaching the turn limit")
@@ -587,13 +651,10 @@ fn absent_settings_preserve_all_enabled_config_snapshot_and_observation() {
     assert_eq!(loaded.snapshot_json().unwrap(), json);
 
     let frame = sim.decision_frame().unwrap();
-    assert_eq!(
-        frame.observation().turn_limit,
-        Some(match_config().turn_limit)
-    );
+    assert_eq!(frame.observation().turn_limit, Some(3));
     let mut observation_json = serde_json::to_value(frame.observation()).unwrap();
     assert!(observation_json.get("victory_conditions").is_none());
-    assert_eq!(observation_json["turn_limit"], match_config().turn_limit);
+    assert_eq!(observation_json["turn_limit"], 3);
     observation_json
         .as_object_mut()
         .unwrap()
@@ -625,7 +686,10 @@ fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
     let mut resumed = Simulator::from_snapshot_json(rules.clone(), &json).unwrap();
     assert_eq!(resumed.game.world.victory_conditions, settings);
     let report = end_first_activation(&mut resumed, B);
-    assert_eq!(report.round, 2);
+    assert_eq!((report.round, report.next_player), (2, Some(A)));
+    resumed.execute(A, Command::EndTurn).unwrap();
+    let report = resumed.execute(B, Command::EndTurn).unwrap();
+    assert_eq!(report.round, 3);
     assert_eq!(report.next_player, None);
     assert!(
         report
@@ -645,7 +709,7 @@ fn winnerless_turn_limit_finishes_and_resumes_with_persisted_settings() {
     resumed.game.world.winner = Some(Victory {
         player: A,
         kind: VictoryKind::Diplomacy,
-        turn: 2,
+        turn: 3,
     });
     let invalid = resumed.snapshot_json().unwrap();
     assert!(matches!(
@@ -664,16 +728,18 @@ fn enabled_victory_takes_precedence_at_the_limit_with_score_disabled() {
     let game = new_game(&rules, config).unwrap();
     let mut sim = Simulator::new(rules, game).unwrap();
     end_first_activation(&mut sim, A);
+    end_first_activation(&mut sim, B);
+    sim.execute(A, Command::EndTurn).unwrap();
     sim.game
         .players
         .get_mut(A)
         .unwrap()
         .diplomatic_victory_points = 20;
-    end_first_activation(&mut sim, B);
+    sim.execute(B, Command::EndTurn).unwrap();
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(
         (winner.player, winner.kind, winner.turn),
-        (A, VictoryKind::Diplomacy, 2)
+        (A, VictoryKind::Diplomacy, 3)
     );
 }
 
@@ -748,7 +814,7 @@ fn no_turn_limit_disables_score_and_keeps_other_victories_after_turn_500() {
 fn cli_saves_the_resolved_limit_and_resumes_after_an_action_budget() {
     let binary = std::path::Path::new(env!("CARGO_BIN_EXE_c6-sim"));
     let snapshot = binary.with_file_name(format!("test-turn-limit-{}.json", std::process::id()));
-    for (mode, resolved, score) in [("speed", 250, true), ("500", 500, true), ("none", 0, false)] {
+    for (mode, resolved, score) in [("speed", 251, true), ("500", 501, true), ("none", 0, false)] {
         let output = std::process::Command::new(binary)
             .args([
                 "--turns",
@@ -840,7 +906,7 @@ fn cli_selects_victory_conditions_for_new_games() {
         );
         let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let game = &result["games"][0];
-        assert_eq!(game["turn"], 2);
+        assert_eq!(game["turn"], 3);
         assert_eq!(game["finished"], true);
         assert_eq!(game["winner"]["kind"].as_str(), kind);
     }

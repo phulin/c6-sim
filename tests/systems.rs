@@ -544,7 +544,7 @@ fn diplomatic_victory_requires_twenty_points() {
     assert!(won(&rules, &game, a, VictoryKind::Diplomacy));
 }
 #[test]
-fn score_waits_for_limit_and_breaks_ties_by_player_id() {
+fn score_waits_for_limit_and_breaks_ties_by_team_id() {
     let (rules, mut game) = empty_world();
     let a = PlayerId(0);
     let b = PlayerId(1);
@@ -735,14 +735,14 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
         .unwrap()
         .religion_followers
         .insert(religion, 3);
-    game.turn = 9;
+    game.turn = game.world.turn_limit - 1;
     assert!(systems::victories(&rules, &game).is_empty());
-    game.turn = 10;
+    game.turn += 1;
     let victories = systems::victories(&rules, &game);
     assert_eq!(victories.len(), 1);
     assert_eq!(victories[0].player, actor);
     assert_eq!(victories[0].kind, VictoryKind::Score);
-    game.turn = 9;
+    game.turn -= 1;
     game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
         light_years: EXPEDITION_DESTINATION,
         lagrange_stations: 0,

@@ -34,11 +34,11 @@ cargo run --release -- --seed 42 --map-seed 7 --map-profile pangaea \
 | Epic | 150% | 750 |
 | Marathon | 300% | 1500 |
 
-Choose a preset with `--game-speed`. Game Speed scales many costs, thresholds, rewards and durations, with rounding defined by each mechanic. Standard is the default. `--turns speed` uses the preset's limit. `--turns N` sets a custom final turn number. `--turns none` removes the limit and disables Score Victory. In Rust, use `GameConfig::set_turn_limit_mode` with `setup::TurnLimitMode`. [Civilization VI manual](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Game Speed reference](https://civilization.fandom.com/wiki/Speed_(Civ6))
+Choose a preset with `--game-speed`. Game Speed scales many costs, thresholds, rewards and durations, with rounding defined by each mechanic. Standard is the default. `--turns speed` uses the preset's final playable turn, 500 on Standard. `--turns N` plays N rounds from the opening turn. The saved `turn_limit` is the absolute round when the game stops, so a Standard game using `--turns speed` stops at the start of round 501. `--turns none` removes the limit and disables Score Victory. In Rust, use `GameConfig::set_turn_limit_mode` with `setup::TurnLimitMode`. [Civilization VI manual](https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf) · [Game Speed reference](https://civilization.fandom.com/wiki/Speed_(Civ6))
 
 ### Start Era
 
-`--start-era` accepts Ancient through Information. The default is Ancient. Later starts advance the opening turn, grant prior-era technology and civics, and give opening units and resources appropriate to the era. These setup grants skip normal completion rewards and quest progress. Cities founded from a later start have access to its founding package. The policy still chooses its first government and cards. Game Speed scales the offset from turn one. A custom final turn must be later than the opening turn. [Start Era reference](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6))
+`--start-era` accepts Ancient through Information. The default is Ancient. Later starts advance the opening turn, grant prior-era technology and civics, and give opening units and resources appropriate to the era. These setup grants skip normal completion rewards and quest progress. Cities founded from a later start have access to its founding package. The policy still chooses its first government and cards. Game Speed scales the offset from turn one. [Start Era reference](https://civilization.fandom.com/wiki/Starting_a_new_game_(Civ6))
 
 ### Game Difficulty
 

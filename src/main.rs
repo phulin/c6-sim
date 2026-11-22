@@ -35,7 +35,7 @@ Major players use placeholder random policies; NPCs use simple deliberate strate
 --seed sets the Game Random Seed. --map-seed sets the Map Random Seed for new games.\n\
 --games increments the Game Random Seed and keeps an explicit Map Random Seed fixed.\n\
 --turns sets the turn limit for a new game. By Game Speed (speed) is the default.\n\
-Use a positive number for Custom or none for No Turn Limit, which disables Score Victory.\n\
+Use a positive number of rounds for Custom or none for No Turn Limit, which disables Score Victory.\n\
 --start-era sets the opening era for a new game (default ancient).\n\
 --difficulty enables human-side and opponent bonuses for a new game (default symmetric).\n\
 --difficulty-human selects the zero-based major roster ID (default 0).\n\

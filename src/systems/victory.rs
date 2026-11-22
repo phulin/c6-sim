@@ -1,6 +1,9 @@
 use super::*;
 use crate::space_race::{ExpeditionDestination, SpaceRacePhase};
-use std::collections::BTreeMap;
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub(crate) const DIPLOMATIC_VICTORY_POINT_GOAL: u32 = 20;
 
@@ -70,16 +73,17 @@ impl ScienceVictoryMilestone {
 
 /// All satisfied conditions in deterministic player/condition order, independent of activation.
 pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
-    evaluate_victories(rules, game, None)
+    evaluate_victories(rules, game, None, true)
 }
 
-/// Diplomatic Victory is adjudicated only for the player whose activation is starting.
+/// Diplomatic Victory uses the starting player. The turn limit uses the round boundary.
 pub(crate) fn victories_at_activation(
     rules: &Ruleset,
     game: &Game,
     next: PlayerId,
+    check_turn_limit: bool,
 ) -> Vec<Victory> {
-    evaluate_victories(rules, game, Some(next))
+    evaluate_victories(rules, game, Some(next), check_turn_limit)
 }
 
 pub(crate) fn victory_after_action(game: &Game) -> Option<Victory> {
@@ -113,6 +117,27 @@ fn major_players(game: &Game) -> impl Iterator<Item = (PlayerId, &Player)> {
 
 fn has_rivals(game: &Game) -> bool {
     major_players(game).nth(1).is_some()
+}
+
+fn score_victor(rules: &Ruleset, game: &Game) -> Option<PlayerId> {
+    let explicit_teams: BTreeSet<_> = major_players(game).filter_map(|(_, p)| p.team).collect();
+    let mut unused_teams = (0..=u32::MAX).filter(|id| !explicit_teams.contains(id));
+    let scores = scoring_breakdowns(rules, game, major_players(game).map(|(id, _)| id));
+    let mut teams = BTreeMap::new();
+    for (id, player) in major_players(game) {
+        // An unassigned seat has its own team number, even if it has been eliminated.
+        let team = player
+            .team
+            .unwrap_or_else(|| unused_teams.next().expect("team ID space exhausted"));
+        if let Some(score) = scores.get(&id) {
+            let (_, total) = teams.entry(team).or_insert((id, 0));
+            *total += score.total();
+        }
+    }
+    teams
+        .into_iter()
+        .max_by_key(|(team, (_, total))| (*total, Reverse(*team)))
+        .map(|(_, (representative, _))| representative)
 }
 
 fn competitive_conditions(game: &Game, competing: bool) -> (Option<PlayerId>, Option<ReligionId>) {
@@ -153,6 +178,7 @@ fn evaluate_victories(
     rules: &Ruleset,
     game: &Game,
     diplomatic_candidate: Option<PlayerId>,
+    check_turn_limit: bool,
 ) -> Vec<Victory> {
     let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
     let expedition_destination = crate::space_race::expedition_destination(game);
@@ -193,13 +219,11 @@ fn evaluate_victories(
             });
         }
     }
-    if enabled(VictoryKind::Score)
+    if check_turn_limit
+        && enabled(VictoryKind::Score)
         && result.is_empty()
         && game.world.turn_limit_reached(game.turn)
-        && let Some((id, _)) =
-            scoring_breakdowns(rules, game, major_players(game).map(|(id, _)| id))
-                .into_iter()
-                .max_by_key(|(id, score)| (score.ranking_key(), std::cmp::Reverse(*id)))
+        && let Some(id) = score_victor(rules, game)
     {
         result.push(Victory {
             player: id,

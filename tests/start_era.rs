@@ -104,7 +104,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
             (game.turn, game.world.era, player.era),
             (turn, start.era(), start.era())
         );
-        assert_eq!(game.world.turn_limit, 500);
+        assert_eq!(game.world.turn_limit, 501);
         assert_eq!(game.systems.environment.world_era_started, turn);
         assert!(
             game.systems
@@ -208,7 +208,7 @@ fn opening_boosts_use_scaled_research_credit_without_gameplay_completion_rewards
     };
     let game = fixture(&rules, config.clone(), ("rome", "trajan")).unwrap();
     assert_eq!(game.turn, 38);
-    assert_eq!(game.world.turn_limit, 250);
+    assert_eq!(game.world.turn_limit, 251);
     let player = game.players.get(ACTOR).unwrap();
     for (kind, key) in [
         (ResearchKind::Technology, "iron_working"),
@@ -229,17 +229,27 @@ fn opening_boosts_use_scaled_research_credit_without_gameplay_completion_rewards
 }
 
 #[test]
-fn score_limit_requires_game_time_and_the_world_era_gets_a_full_clock() {
+fn custom_score_limit_counts_from_the_opening_turn() {
     let rules = Arc::new(Ruleset::stock());
     let config = GameConfig {
         start_era: StartEra::Renaissance,
-        turn_limit: 196,
+        turn_limit: 1,
         ..GameConfig::default()
     };
+    let game = fixture(&rules, config.clone(), ("rome", "trajan")).unwrap();
+    assert_eq!((game.turn, game.world.turn_limit), (196, 197));
+    assert!(!game.world.turn_limit_reached(game.turn));
     assert!(
-        fixture(&rules, config.clone(), ("rome", "trajan"))
-            .unwrap_err()
-            .contains("opening turn")
+        fixture(
+            &rules,
+            GameConfig {
+                turn_limit: u32::MAX,
+                ..config.clone()
+            },
+            ("rome", "trajan"),
+        )
+        .unwrap_err()
+        .contains("custom turn limit exceeds the supported turn number")
     );
     let game = fixture(
         &rules,

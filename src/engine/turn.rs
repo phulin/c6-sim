@@ -42,7 +42,7 @@ pub(super) fn advance_after_activation(
         } else {
             next
         };
-        if begin_activation(rules, game, next, events) {
+        if begin_activation(rules, game, next, round, events) {
             if game.phase != Phase::Finished {
                 events.push(format!("Turn {} player {}", game.turn, next.0));
             }
@@ -56,12 +56,14 @@ fn finish_at_activation(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
+    check_turn_limit: bool,
     events: &mut Vec<String>,
 ) -> bool {
-    let victory = crate::systems::victories_at_activation(rules, game, actor)
+    let victory = crate::systems::victories_at_activation(rules, game, actor, check_turn_limit)
         .into_iter()
         .next();
-    if victory.is_none() && !game.world.turn_limit_reached_without_score(game.turn) {
+    let time_defeat = check_turn_limit && game.world.turn_limit_reached_without_score(game.turn);
+    if victory.is_none() && !time_defeat {
         return false;
     }
     game.active_player = actor;
@@ -114,7 +116,7 @@ pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     let mut trace = Vec::new();
     let actor = game.active_player;
     if !finish_if_no_surviving_majors(game, &mut trace)
-        && !begin_activation(rules, game, actor, &mut trace)
+        && !begin_activation(rules, game, actor, true, &mut trace)
     {
         advance_after_activation(rules, game, actor, &mut trace);
     }
@@ -126,9 +128,10 @@ fn begin_activation(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
+    starts_round: bool,
     events: &mut Vec<String>,
 ) -> bool {
-    if finish_at_activation(rules, game, actor, events) {
+    if finish_at_activation(rules, game, actor, starts_round, events) {
         return true;
     }
     crate::government::begin_activation(game, actor);
@@ -145,7 +148,7 @@ fn begin_activation(
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(game, actor);
     if finish_if_no_surviving_majors(game, events)
-        || finish_at_activation(rules, game, actor, events)
+        || finish_at_activation(rules, game, actor, false, events)
     {
         return true;
     }

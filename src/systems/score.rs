@@ -1,23 +1,26 @@
-//! Gathering Storm-inspired turn-limit scoring over authoritative game state.
+//! Gathering Storm turn-limit scoring over authoritative game state.
 
 use crate::{
-    civilization::ContentKind,
+    civilization::{self, ContentKind},
     ids::PlayerId,
-    model::{City, Game, PlayerKind},
+    model::{City, Game, Player, PlayerKind},
     research::ResearchKind,
     rules::Ruleset,
 };
 use std::collections::BTreeMap;
 
 /// Counts used to derive a civilization's score from a full game snapshot.
-/// Territory and beliefs are diagnostic counts with no separate score weight.
+/// Territory and whether a religion was founded are diagnostic counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScoreBreakdown {
     pub cities: u64,
     pub population: u64,
     pub territory: u64,
+    /// Completed districts that require population.
     pub districts: u64,
+    /// Extra counts from replacing a district that requires population.
     pub unique_districts: u64,
+    /// Installed buildings, including the Palace and world wonders.
     pub buildings: u64,
     pub wonders: u64,
     pub great_people: u64,
@@ -38,7 +41,7 @@ impl ScoreBreakdown {
     }
 
     pub fn religion_points(&self) -> u64 {
-        10 * u64::from(self.founded_religion) + 2 * self.foreign_religious_cities
+        5 * self.beliefs + 2 * self.foreign_religious_cities
     }
 
     pub fn total(&self) -> u64 {
@@ -50,25 +53,10 @@ impl ScoreBreakdown {
             + 3 * self.civics
             + self.era_score
     }
-
-    pub(super) fn ranking_key(&self) -> [u64; 9] {
-        [
-            self.total(),
-            self.civics,
-            self.cities,
-            self.districts,
-            self.population,
-            self.great_people,
-            self.religion_points(),
-            self.technologies,
-            self.wonders,
-        ]
-    }
 }
 
 /// A full-state diagnostic query for surviving major players.
 pub fn score_breakdown(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<ScoreBreakdown> {
-    let player = game.players.get(actor)?;
     let mut score = scoring_breakdowns(rules, game, [actor]).remove(&actor)?;
     score.territory = game
         .board
@@ -76,11 +64,6 @@ pub fn score_breakdown(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
         .iter()
         .filter(|plot| plot.owner == Some(actor))
         .count() as u64;
-    if score.founded_religion
-        && let Some(religion) = player.religion.and_then(|id| game.world.religions.get(id))
-    {
-        score.beliefs = religion.beliefs.len() as u64;
-    }
     Some(score)
 }
 
@@ -100,19 +83,18 @@ pub(crate) fn scoring_breakdowns(
         else {
             continue;
         };
-        let religion = player.religion.filter(|&id| {
-            game.world
-                .religions
-                .get(id)
-                .is_some_and(|religion| religion.founder == actor)
+        let religion = player.religion.and_then(|id| {
+            let religion = game.world.religions.get(id)?;
+            (religion.founder == actor).then_some((id, religion))
         });
-        if let Some(religion) = religion {
-            founders.insert(religion, actor);
+        if let Some((id, _)) = religion {
+            founders.insert(id, actor);
         }
         scores.insert(
             actor,
             ScoreBreakdown {
                 founded_religion: religion.is_some(),
+                beliefs: religion.map_or(0, |(_, religion)| religion.beliefs.len() as u64),
                 technologies: player.technologies.len() as u64
                     + u64::from(
                         ResearchKind::Technology
@@ -134,6 +116,7 @@ pub(crate) fn scoring_breakdowns(
             && let Some(score) = scores.get_mut(&city.owner)
         {
             score.wonders += 1;
+            score.buildings += 1;
         }
     }
     for person in &game.systems.culture.people {
@@ -146,7 +129,11 @@ pub(crate) fn scoring_breakdowns(
             score.cities += 1;
             score.population += u64::from(city.population);
             score.buildings += u64::from(crate::capital::has_palace(game, id));
-            score.count_districts(rules, game, city);
+            let owner = game
+                .players
+                .get(city.owner)
+                .expect("scored city owner exists");
+            score.count_districts(rules, game, owner, city);
         }
         if !founders.is_empty()
             && let Some(founder) = crate::religion::majority(city).and_then(|id| founders.get(&id))
@@ -160,19 +147,34 @@ pub(crate) fn scoring_breakdowns(
 }
 
 impl ScoreBreakdown {
-    fn count_districts(&mut self, rules: &Ruleset, game: &Game, city: &City) {
+    fn count_districts(&mut self, rules: &Ruleset, game: &Game, owner: &Player, city: &City) {
         for district in city
             .districts
             .iter()
             .filter_map(|&id| game.districts.get(id))
             .filter(|district| crate::production::district_completed(district))
         {
-            self.districts += 1;
+            self.districts += u64::from(
+                rules
+                    .districts
+                    .get(&district.kind)
+                    .is_some_and(|def| def.specialty),
+            );
             self.unique_districts += u64::from(
                 rules
                     .unique_content
                     .get(&district.kind)
-                    .is_some_and(|content| content.kind == ContentKind::District),
+                    .filter(|content| content.kind == ContentKind::District)
+                    .and_then(|content| content.replaces.as_deref())
+                    .is_some_and(|base| {
+                        rules.districts.get(base).is_some_and(|def| def.specialty)
+                            && civilization::replacement_for(
+                                rules,
+                                owner,
+                                ContentKind::District,
+                                base,
+                            ) == district.kind
+                    }),
             );
             self.buildings += district
                 .buildings

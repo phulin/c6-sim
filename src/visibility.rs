@@ -149,7 +149,7 @@ pub struct Observation {
     /// Game Speed percentage if it differs from Standard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_speed_percent: Option<u32>,
-    /// The resolved turn limit, if present.
+    /// The first absolute round without player decisions due to the match limit, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_limit: Option<u32>,
     pub width: u32,
