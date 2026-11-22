@@ -197,6 +197,138 @@ fn regular_ballot_price_survives_observation_and_snapshot_round_trips() {
         );
     }
 }
+
+#[test]
+fn checked_ballots_use_current_favor_and_settle_in_agenda_order() {
+    let actor = PlayerId(0);
+    let (rules, mut game) = fixture_with_speed(GameSpeed::Quick);
+    game.turn = 1;
+    game.players.get_mut(actor).unwrap().diplomatic_favor = 6;
+    session(&mut game, Resolution::DiplomaticVictory);
+    game.systems
+        .congress
+        .session
+        .as_mut()
+        .unwrap()
+        .agenda
+        .push(Agenda {
+            resolution: Resolution::MercenaryCompanies,
+            ballots: BTreeMap::new(),
+        });
+    for other in [1, 2] {
+        act(&rules, &mut game, other, Command::Abstain { agenda: 0 });
+        act(&rules, &mut game, other, Command::Abstain { agenda: 1 });
+    }
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let ballot = |agenda, side, target, votes| Command::Vote {
+        agenda,
+        side,
+        target,
+        votes,
+    };
+    let submit = |sim: &mut Simulator, cmd| {
+        sim.execute(actor, EngineCommand::System(SystemCommand::Congress(cmd)))
+    };
+    let congress_events = |events: Vec<String>| {
+        events
+            .into_iter()
+            .filter(|event| event.starts_with("Congress "))
+            .collect::<Vec<_>>()
+    };
+    let reject = |sim: &mut Simulator, cmd: Command| {
+        let before = sim.snapshot_json().unwrap();
+        let command = EngineCommand::System(SystemCommand::Congress(cmd.clone()));
+        assert!(sim.validate(actor, &command).is_err());
+        assert!(sim.execute(actor, command).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+        let events = c::apply(&sim.rules, &mut sim.game, actor, cmd);
+        assert_eq!(events.len(), 1);
+        assert!(events[0].starts_with("rejected Congress ballot: "));
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    };
+
+    reject(&mut sim, Command::Abstain { agenda: usize::MAX });
+    reject(&mut sim, ballot(1, Side::B, Target::Player(actor), 2));
+    let gold = Target::Currency("gold".into());
+    reject(&mut sim, ballot(1, Side::B, gold.clone(), 0));
+    let report = submit(&mut sim, ballot(1, Side::B, gold.clone(), 2)).unwrap();
+    assert_eq!(congress_events(report.events), ["Congress ballot recorded"]);
+    let saved = &sim.game.systems.congress.session.as_ref().unwrap().agenda[1].ballots[&actor];
+    assert_eq!(
+        *saved,
+        Some(Ballot {
+            side: Side::B,
+            target: gold.clone(),
+            votes: 2,
+            cost: 6,
+            favor_before: 6,
+        })
+    );
+    assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, 0);
+    reject(&mut sim, Command::Abstain { agenda: 1 });
+    reject(&mut sim, ballot(0, Side::A, Target::Player(actor), 2));
+
+    let report = submit(&mut sim, ballot(0, Side::A, Target::Player(actor), 1)).unwrap();
+    let congress = &sim.game.systems.congress;
+    assert!(congress.session.is_none());
+    assert_eq!(
+        congress
+            .history
+            .iter()
+            .map(|e| (e.resolution, e.side, &e.target))
+            .collect::<Vec<_>>(),
+        [
+            (
+                Resolution::DiplomaticVictory,
+                Side::A,
+                &Target::Player(actor)
+            ),
+            (Resolution::MercenaryCompanies, Side::B, &gold),
+        ]
+    );
+    assert_eq!(
+        congress_events(report.events),
+        [
+            "Congress enacted DiplomaticVictory A Player(PlayerId(0))",
+            "Congress enacted MercenaryCompanies B Currency(\"gold\")",
+        ]
+    );
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.diplomatic_favor, 0);
+    assert_eq!(player.diplomatic_victory_points, 4);
+}
+
+#[test]
+fn new_ballots_require_live_targets_while_saved_ballots_keep_their_target() {
+    let (rules, mut game) = fixture();
+    session(&mut game, Resolution::DiplomaticVictory);
+    let target = PlayerId(2);
+    vote(&rules, &mut game, 0, Side::A, Target::Player(target), 1);
+    game.players.get_mut(target).unwrap().alive = false;
+
+    c::validate_state(&rules, &game).unwrap();
+    let voter = PlayerId(1);
+    assert!(
+        !ballot_options(&rules, &game, voter)[0]
+            .targets
+            .contains(&Target::Player(target))
+    );
+    assert!(
+        c::validate(
+            &rules,
+            &game,
+            voter,
+            &Command::Vote {
+                agenda: 0,
+                side: Side::A,
+                target: Target::Player(target),
+                votes: 1,
+            },
+        )
+        .is_err()
+    );
+}
+
 #[test]
 fn very_fast_custom_game_speed_keeps_paid_ballots_positive() {
     let (_, mut g) = fixture();

@@ -113,6 +113,7 @@ pub(super) enum PreparedAction<'r, C> {
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
+    CongressBallot(crate::congress::BallotPlan),
     Configuration {
         target: ConfigurationTarget,
         gold_cost: i32,
@@ -573,6 +574,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::diplomacy::prepare_offer_response(rules, game, actor, *offer, *accept)
                 .map(PreparedAction::DiplomaticOfferResponse);
         }
+        Command::System(SystemCommand::Congress(
+            cmd
+            @ (crate::congress::Command::Vote { .. } | crate::congress::Command::Abstain { .. }),
+        )) => {
+            return crate::congress::prepare_ballot(rules, game, actor, cmd)
+                .map(PreparedAction::CongressBallot);
+        }
         Command::System(crate::systems::SystemCommand::Religion(
             crate::religion::Command::Purchase { city, kind },
         )) => {
@@ -887,6 +895,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::CongressBallot(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),

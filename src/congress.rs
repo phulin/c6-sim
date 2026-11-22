@@ -17,7 +17,7 @@ mod ordinary_effects;
 pub use ordinary_effects::*;
 mod resolutions;
 pub use resolutions::targets;
-use resolutions::{regular_agenda, stored_target_valid};
+use resolutions::{live_target_valid, regular_agenda, stored_target_valid};
 mod choices;
 pub use choices::*;
 mod effects;
@@ -146,10 +146,13 @@ impl VotePrice {
 pub fn vote_cost(votes: u32) -> i64 {
     VotePrice::default().cost(votes)
 }
+fn is_living_major(player: &Player) -> bool {
+    player.alive && player.kind == PlayerKind::Major
+}
 fn majors(game: &Game) -> Vec<PlayerId> {
     game.players
         .iter()
-        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+        .filter(|(_, p)| is_living_major(p))
         .map(|(id, _)| id)
         .collect()
 }
@@ -199,69 +202,102 @@ pub fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    if !majors(game).contains(&actor) {
-        return Err("living major required".into());
-    }
     if let Command::Emergency(c) = cmd {
+        living_major(game, actor)?;
         return validate_emergency(game, actor, c);
     }
-    let i = match cmd {
-        Command::Emergency(_) => unreachable!(),
+    prepare_ballot(rules, game, actor, cmd).map(|_| ())
+}
+
+fn living_major(game: &Game, actor: PlayerId) -> Result<&Player, String> {
+    game.players
+        .get(actor)
+        .filter(|p| is_living_major(p))
+        .ok_or_else(|| "living major required".into())
+}
+
+pub(crate) struct BallotPlan {
+    actor: PlayerId,
+    agenda: usize,
+    ballot: Option<Ballot>,
+}
+
+pub(crate) fn prepare_ballot(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<BallotPlan, String> {
+    let player = living_major(game, actor)?;
+    let agenda = match cmd {
         Command::Vote { agenda, .. } | Command::Abstain { agenda } => *agenda,
+        Command::Emergency(_) => unreachable!("only ordinary ballots are prepared"),
     };
-    let option = ballot_options(rules, game, actor)
-        .into_iter()
-        .find(|o| o.agenda == i)
+    let resolution = game
+        .systems
+        .congress
+        .session
+        .as_ref()
+        .filter(|s| s.participants.contains(&actor))
+        .and_then(|s| s.agenda.get(agenda))
+        .filter(|a| !a.ballots.contains_key(&actor))
+        .map(|a| a.resolution)
         .ok_or("no unanswered ballot")?;
-    if !option.resolution.supported() {
+    if !resolution.supported() {
         return Err("Congress resolution integration is incomplete".into());
     }
-    if let Command::Vote { target, votes, .. } = cmd
-        && (*votes == 0 || *votes > option.max_votes || !option.targets.contains(target))
+    let ballot = if let Command::Vote {
+        side,
+        target,
+        votes,
+        ..
+    } = cmd
     {
-        return Err("invalid target or unaffordable vote count".into());
-    }
-    Ok(())
+        let favor_before = player.diplomatic_favor.max(0);
+        let cost = VotePrice::for_game(game)
+            .affordable_cost(*votes, favor_before)
+            .filter(|_| live_target_valid(rules, game, resolution, target))
+            .ok_or("invalid target or unaffordable vote count")?;
+        Some(Ballot {
+            side: *side,
+            target: target.clone(),
+            votes: *votes,
+            cost,
+            favor_before,
+        })
+    } else {
+        None
+    };
+    Ok(BallotPlan {
+        actor,
+        agenda,
+        ballot,
+    })
 }
+
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     if let Command::Emergency(c) = cmd {
         return apply_emergency(rules, game, actor, c);
     }
-    let (i, ballot) = match cmd {
-        Command::Emergency(_) => unreachable!(),
-        Command::Abstain { agenda } => (agenda, None),
-        Command::Vote {
-            agenda,
-            side,
-            target,
-            votes,
-        } => {
-            let price = VotePrice::for_game(game);
-            let p = game.players.get_mut(actor).unwrap();
-            let before = p.diplomatic_favor.max(0);
-            let cost = price
-                .affordable_cost(votes, before)
-                .expect("validated Congress vote is affordable");
-            p.diplomatic_favor -= cost;
-            (
-                agenda,
-                Some(Ballot {
-                    side,
-                    target,
-                    votes,
-                    cost,
-                    favor_before: before,
-                }),
-            )
+    match prepare_ballot(rules, game, actor, &cmd) {
+        Ok(plan) => plan.apply(rules, game),
+        Err(error) => vec![format!("rejected Congress ballot: {error}")],
+    }
+}
+
+impl BallotPlan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        if let Some(ballot) = &self.ballot {
+            game.players.get_mut(self.actor).unwrap().diplomatic_favor -= ballot.cost;
         }
-    };
-    game.systems.congress.session.as_mut().unwrap().agenda[i]
-        .ballots
-        .insert(actor, ballot);
-    if session_complete(game) {
-        resolve(rules, game)
-    } else {
-        vec!["Congress ballot recorded".into()]
+        game.systems.congress.session.as_mut().unwrap().agenda[self.agenda]
+            .ballots
+            .insert(self.actor, self.ballot);
+        if session_complete(game) {
+            resolve(rules, game)
+        } else {
+            vec!["Congress ballot recorded".into()]
+        }
     }
 }
 fn session_complete(game: &Game) -> bool {
