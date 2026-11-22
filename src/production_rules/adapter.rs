@@ -9,6 +9,7 @@ use crate::{
     ids::CityId,
     model::Game,
 };
+use std::cell::OnceCell;
 
 pub fn unit_production_rate(
     rules: &Ruleset,
@@ -151,17 +152,6 @@ pub fn unit_order_production_breakdown(
             }
         }
     }
-    let militaristic_suzerains = game
-        .systems
-        .diplomacy
-        .city_states
-        .iter()
-        .filter(|(id, state)| {
-            crate::diplomacy::suzerain(game, **id) == Some(c.owner)
-                && crate::diplomacy::city_state_definition(state.identity.key())
-                    .is_some_and(|d| d.category == CityStateCategory::Militaristic)
-        })
-        .count();
     let mut penalty_enactments = 0;
     let mut boost_enactments = 0;
     for enactment in &game.systems.congress.active {
@@ -249,14 +239,6 @@ pub fn unit_order_production_breakdown(
                 EmpireBonusKind::NavalRaiderProduction,
             ),
         },
-        ProductionFact {
-            kind: Fact::MilitaristicSuzerains,
-            value: i32::from(militaristic_suzerains > 0),
-        },
-        ProductionFact {
-            kind: Fact::MultipleMilitaristicSuzerains,
-            value: i32::from(militaristic_suzerains >= 2),
-        },
     ];
     let modifiers = crate::query::modifiers(rules, game, c.owner, Some(c));
     let mut modifier_context = crate::query::city_context(game, c);
@@ -264,19 +246,33 @@ pub fn unit_order_production_breakdown(
     let eligible_policies = crate::ordinary_content::active_policy_keys(rules, game, c.owner)
         .cloned()
         .collect();
-    Some(evaluate(
-        &ProductionContext {
-            rules,
-            player,
-            eligible_policies: &eligible_policies,
-            city: c,
-            unit_key: key,
-            unit,
-            activated: &activated,
-            facts: &facts,
-            modifiers: &modifiers,
-            modifier_context,
-        },
-        base,
-    ))
+    let context = ProductionContext {
+        rules,
+        player,
+        eligible_policies: &eligible_policies,
+        city: c,
+        unit_key: key,
+        unit,
+        activated: &activated,
+        facts: &facts,
+        modifiers: &modifiers,
+        modifier_context,
+    };
+    // Rank envoys only if an eligible effect asks for one of these thresholds.
+    let militaristic_suzerains = OnceCell::new();
+    Some(evaluate_with_facts(&context, base, |kind| {
+        let threshold = match kind {
+            Fact::MilitaristicSuzerains => 1,
+            Fact::MultipleMilitaristicSuzerains => 2,
+            _ => return context.fact(kind),
+        };
+        let count = militaristic_suzerains.get_or_init(|| {
+            crate::ordinary_content::kilwa_suzerain_count(
+                game,
+                c.owner,
+                CityStateCategory::Militaristic,
+            )
+        });
+        i32::from(*count >= threshold)
+    }))
 }

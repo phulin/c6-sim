@@ -226,19 +226,25 @@ impl ProductionContext<'_> {
         scale: Option<ProductionFactKind>,
         quantity: i32,
         percent: i32,
+        fact: &impl Fn(ProductionFactKind) -> i32,
     ) -> i32 {
         if quantity == 0
             || !selector.matches(self.unit_key, self.unit)
-            || requires.is_some_and(|fact| self.fact(fact) <= 0)
+            || requires.is_some_and(|kind| fact(kind) <= 0)
         {
             return 0;
         }
         percent
             .saturating_mul(quantity)
-            .saturating_mul(scale.map_or(1, |fact| self.fact(fact)))
+            .saturating_mul(scale.map_or(1, fact))
     }
 
-    fn modifier_percent(&self, modifier: &UnitProductionModifier, quantity: i32) -> i32 {
+    fn modifier_percent(
+        &self,
+        modifier: &UnitProductionModifier,
+        quantity: i32,
+        fact: &impl Fn(ProductionFactKind) -> i32,
+    ) -> i32 {
         modifier.percent().map_or(0, |percent| {
             self.declared_percent(
                 &modifier.selector,
@@ -246,6 +252,7 @@ impl ProductionContext<'_> {
                 modifier.scale,
                 quantity,
                 percent,
+                fact,
             )
         })
     }
@@ -292,6 +299,14 @@ fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &Unit
 /// All eligible percentages stack additively. Multiply once, truncate toward zero
 /// once, and clamp only the final output to i32 (the simulator's existing math).
 pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
+    evaluate_with_facts(context, base, |kind| context.fact(kind))
+}
+
+fn evaluate_with_facts(
+    context: &ProductionContext<'_>,
+    base: i32,
+    fact: impl Fn(ProductionFactKind) -> i32,
+) -> ProductionRate {
     let mut contributions = Vec::new();
     if let Some(key) = context.player.active_government()
         && let Some(def) = context.rules.governments.get(key)
@@ -312,7 +327,9 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
                     {
                         *percent
                     }
-                    PolicyEffect::UnitProduction(modifier) => context.modifier_percent(modifier, 1),
+                    PolicyEffect::UnitProduction(modifier) => {
+                        context.modifier_percent(modifier, 1, &fact)
+                    }
                     _ => continue,
                 };
                 if percent != 0 {
@@ -336,7 +353,7 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
             use crate::ordinary_content::WonderEffect;
             let percent = match effect {
                 WonderEffect::UnitProductionModifier(modifier) => {
-                    context.modifier_percent(modifier, activated.quantity)
+                    context.modifier_percent(modifier, activated.quantity, &fact)
                 }
                 WonderEffect::UnitProduction { class, percent }
                     if UnitSelector::classes_match(
@@ -347,13 +364,10 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
                 {
                     percent.saturating_mul(activated.quantity)
                 }
-                WonderEffect::SuzerainYieldPercent(percent)
-                    if UnitSelector::CombatStrength.matches(context.unit_key, context.unit) =>
-                {
+                WonderEffect::SuzerainYieldPercent(percent) if *percent != 0 => {
                     let local = activated.city_plot == context.city.plot
-                        && context.fact(ProductionFactKind::MilitaristicSuzerains) > 0;
-                    let empire =
-                        context.fact(ProductionFactKind::MultipleMilitaristicSuzerains) > 0;
+                        && fact(ProductionFactKind::MilitaristicSuzerains) > 0;
+                    let empire = fact(ProductionFactKind::MultipleMilitaristicSuzerains) > 0;
                     percent
                         .saturating_mul(i32::from(local) + i32::from(empire))
                         .saturating_mul(activated.quantity)
@@ -376,6 +390,7 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
             rule.scale,
             context.quantity(rule),
             rule.percent,
+            &fact,
         );
         if percent != 0 {
             contributions.push(ProductionContribution {

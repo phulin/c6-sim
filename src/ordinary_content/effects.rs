@@ -1257,19 +1257,7 @@ pub fn kilwa_city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Y
 
 /// The Science portion of installed Kilwa effects that applies empire-wide.
 pub fn kilwa_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    let scientific = game
-        .systems
-        .diplomacy
-        .city_states
-        .iter()
-        .filter(|(id, state)| {
-            crate::diplomacy::suzerain(game, **id) == Some(actor)
-                && crate::diplomacy::city_state_definition(state.identity.key())
-                    .is_some_and(|d| d.category == crate::diplomacy::CityStateCategory::Scientific)
-        })
-        .take(2)
-        .count();
-    if scientific < 2 {
+    if kilwa_suzerain_count(game, actor, crate::diplomacy::CityStateCategory::Scientific) < 2 {
         return 0;
     }
     wonder_effects(rules, game, actor)
@@ -1291,17 +1279,7 @@ fn kilwa_production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &P
         }
         _ => return 0,
     };
-    let count = game
-        .systems
-        .diplomacy
-        .city_states
-        .iter()
-        .filter(|(id, s)| {
-            crate::diplomacy::suzerain(game, **id) == Some(c.owner)
-                && crate::diplomacy::city_state_definition(s.identity.key())
-                    .is_some_and(|d| d.category == category)
-        })
-        .count();
+    let count = kilwa_suzerain_count(game, c.owner, category);
     if count == 0 {
         0
     } else {
@@ -1315,6 +1293,26 @@ fn kilwa_production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &P
             .sum()
     }
 }
+
+/// Counts current suzerainties in a category up to Kilwa's second threshold.
+pub(crate) fn kilwa_suzerain_count(
+    game: &Game,
+    actor: PlayerId,
+    category: crate::diplomacy::CityStateCategory,
+) -> usize {
+    game.systems
+        .diplomacy
+        .city_states
+        .iter()
+        .filter(|(id, state)| {
+            crate::diplomacy::city_state_definition(state.identity.key())
+                .is_some_and(|d| d.category == category)
+                && crate::diplomacy::suzerain(game, **id) == Some(actor)
+        })
+        .take(2)
+        .count()
+}
+
 pub(crate) fn award_earlier_era_kill(
     rules: &Ruleset,
     game: &mut Game,

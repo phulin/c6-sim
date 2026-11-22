@@ -632,6 +632,115 @@ fn statue_of_zeus_unit_rate_follows_ownership_and_matches_legacy_rules() {
     );
 }
 
+#[test]
+fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
+    use c6_sim::{
+        diplomacy::{CityState, CityStateCategory, CityStateIdentity},
+        model::{PlayerKind, UnitFormation, UnitOrder},
+    };
+
+    let (rules, mut game, host) = fixture(Ruleset::stock());
+    let owner = game.active_player;
+    let rival = game.players.ids().find(|&id| id != owner).unwrap();
+    let plot = game
+        .board
+        .ids()
+        .find(|&id| game.board.get(id).unwrap().owner.is_none())
+        .unwrap();
+    let other_city = game.cities.insert(City {
+        owner,
+        plot,
+        ..Default::default()
+    });
+    let add_suzerainty = |game: &mut Game, identity, category| {
+        let state = game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            alive: true,
+            ..Default::default()
+        });
+        game.systems.diplomacy.city_states.insert(
+            state,
+            CityState {
+                identity,
+                category,
+                quests: Default::default(),
+            },
+        );
+        game.players.get_mut(owner).unwrap().envoys.insert(state, 3);
+        state
+    };
+    let check_rates = |game: &mut Game, city, unit, building| {
+        for (order, expected) in [
+            (Production::Unit("builder".into()), unit),
+            (
+                Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet)),
+                unit,
+            ),
+            (Production::Building("monument".into()), building),
+        ] {
+            game.cities.get_mut(city).unwrap().production = Some(order.clone());
+            assert_eq!(
+                query::production_yield(&rules, game, city, 103),
+                expected,
+                "{order:?} in {city:?}"
+            );
+        }
+    };
+
+    add_suzerainty(
+        &mut game,
+        CityStateIdentity::Brussels,
+        CityStateCategory::Industrial,
+    );
+    let kabul = add_suzerainty(
+        &mut game,
+        CityStateIdentity::Kabul,
+        CityStateCategory::Militaristic,
+    );
+    check_rates(&mut game, host, 103, 103);
+    let mut custom_rules = rules.clone();
+    let fact = Fact::MilitaristicSuzerains;
+    let mut custom_rule = declaration("custom_suzerainty", Source::Mechanic(fact), 20);
+    custom_rule.requires = Some(fact);
+    custom_rules.unit_production_rules.push(custom_rule);
+    assert_eq!(
+        production_rules::adapter::unit_production_rate(&custom_rules, &game, host, "builder", 103),
+        123
+    );
+    game.cities.get_mut(host).unwrap().production = Some(Production::Unit("builder".into()));
+    let base = query::city_yields(&rules, &game, host).production;
+    game.world.wonders.insert("kilwa_kisiwani".into(), host);
+    assert_eq!(query::city_yields(&rules, &game, host).production, base);
+    check_rates(&mut game, host, 118, 118);
+    check_rates(&mut game, other_city, 103, 103);
+
+    let valletta = add_suzerainty(
+        &mut game,
+        CityStateIdentity::Other("valletta".into()),
+        CityStateCategory::Militaristic,
+    );
+    check_rates(&mut game, host, 133, 118);
+    check_rates(&mut game, other_city, 118, 103);
+    let rate =
+        production_rules::adapter::unit_production_breakdown(&rules, &game, host, "builder", 103)
+            .unwrap();
+    assert_eq!(
+        rate.contributions,
+        [production_rules::ProductionContribution {
+            rule: "wonder:kilwa_kisiwani:0".into(),
+            source: Source::Wonder("kilwa_kisiwani".into()),
+            percent: 30,
+        }]
+    );
+
+    let rival_envoys = &mut game.players.get_mut(rival).unwrap().envoys;
+    rival_envoys.insert(valletta, 3);
+    check_rates(&mut game, host, 118, 118);
+    check_rates(&mut game, other_city, 103, 103);
+    game.players.get_mut(rival).unwrap().envoys.insert(kabul, 4);
+    check_rates(&mut game, host, 103, 118);
+}
+
 fn wonder_order(kind: &str, plot: PlotId) -> Production {
     Production::Wonder {
         kind: kind.into(),
