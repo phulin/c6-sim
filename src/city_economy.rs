@@ -1,6 +1,7 @@
 //! Approximate city economy with explicit citizen policy and deterministic borders.
 //! See `docs/city-economy.md` for city rules and approximations.
 mod assignments;
+mod reconciliation;
 pub(crate) mod specialists;
 
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
@@ -9,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use assignments::{CityJobs, add_citizen_yields};
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
+pub use reconciliation::reconcile;
+pub(crate) use reconciliation::{CitizenChanges, reconcile_changes};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
@@ -1114,17 +1117,4 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Reconcile citizen assignments after actions that change population or tile availability.
-pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    let live: BTreeSet<_> = game.cities.ids().collect();
-    game.systems
-        .city_economy
-        .cities
-        .retain(|id, _| live.contains(id));
-    for id in live {
-        assign_citizens(rules, game, id);
-    }
-    vec![]
 }

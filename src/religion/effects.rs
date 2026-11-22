@@ -311,6 +311,7 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
         return;
     };
     let pop = c.population;
+    let owner = c.owner;
     let religion = c
         .religion_followers
         .iter()
@@ -345,6 +346,9 @@ pub fn on_population_changed(game: &mut Game, city: CityId, old: u32) {
     let secular = game.systems.religion.secular_pressure[&city];
     recompute_with_secular(game.cities.get_mut(city).unwrap(), secular);
     notify_majority_changed(game, city, religion);
+    if pop > old {
+        crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Population);
+    }
 }
 pub fn loyalty_bonus(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {

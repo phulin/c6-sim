@@ -1,4 +1,4 @@
-use super::{Condition, Historical, History, Metric};
+use super::{Condition, Historical, History, Metric, incremental::ImprovementIndex};
 use crate::{
     ids::*,
     model::*,
@@ -7,10 +7,11 @@ use crate::{
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
 };
 
 /// Replacement identity follows actual content regardless of the current owner's civilization.
-fn base<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
+pub(super) fn base<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
     let replacement = |key: &str| {
         rules
             .unique_content
@@ -53,6 +54,12 @@ pub(crate) struct ImprovementSources {
     owned: OnceCell<BTreeMap<PlayerId, Vec<PlotId>>>,
 }
 
+pub(super) enum PlotSources<'a> {
+    Board,
+    FullPass(&'a ImprovementSources),
+    Tracked(&'a OnceLock<ImprovementIndex>),
+}
+
 impl ImprovementSources {
     fn owned_plots(&self, game: &Game, actor: PlayerId) -> &[PlotId] {
         self.owned
@@ -83,7 +90,7 @@ pub(super) struct Evaluation<'a> {
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     districts: OnceCell<Vec<&'a District>>,
     units: OnceCell<Vec<OwnedUnit<'a>>>,
-    improvement_sources: Option<&'a ImprovementSources>,
+    improvement_sources: PlotSources<'a>,
     improvements: OnceCell<Vec<ImprovedPlot<'a>>>,
 }
 
@@ -93,7 +100,7 @@ impl<'a> Evaluation<'a> {
         game: &'a Game,
         actor: PlayerId,
         player: &'a Player,
-        improvement_sources: Option<&'a ImprovementSources>,
+        improvement_sources: PlotSources<'a>,
     ) -> Self {
         Self {
             rules,
@@ -163,19 +170,30 @@ impl<'a> Evaluation<'a> {
 
     fn improvements(&self) -> &[ImprovedPlot<'a>] {
         self.improvements.get_or_init(|| {
-            let Some(sources) = self.improvement_sources else {
-                return self
-                    .game
-                    .board
-                    .plots
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, tile)| {
-                        self.operating_improvement(PlotId(index as u32), tile)
-                    })
-                    .collect();
+            let owned = match self.improvement_sources {
+                PlotSources::Board => {
+                    return self
+                        .game
+                        .board
+                        .plots
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, tile)| {
+                            self.operating_improvement(PlotId(index as u32), tile)
+                        })
+                        .collect();
+                }
+                PlotSources::Tracked(index) => {
+                    return index
+                        .get_or_init(|| ImprovementIndex::new(self.game))
+                        .plots(self.actor)
+                        .filter_map(|plot| {
+                            self.operating_improvement(plot, self.game.board.get(plot)?)
+                        })
+                        .collect();
+                }
+                PlotSources::FullPass(sources) => sources.owned_plots(self.game, self.actor),
             };
-            let owned = sources.owned_plots(self.game, self.actor);
             // A boost quest can award an Envoy and claim a neutral tile for the
             // City-State's capital before its turn in this pass. ResearchCompleted
             // events run after the pass, so these claims are the only new owned sources.

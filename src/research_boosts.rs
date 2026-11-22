@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub players: BTreeMap<PlayerId, History>,
+    #[serde(skip)]
+    pub(crate) tracking: Option<TrackedInputs>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct History {
@@ -94,6 +96,7 @@ pub struct Boost {
 }
 
 pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
+    let tracking = !is_full_pass(game);
     let history = game
         .systems
         .research_boosts
@@ -116,6 +119,13 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
             *count = count.saturating_add(1);
             let count = history.counters.entry(Historical::WonderBuilt).or_default();
             *count = count.saturating_add(1);
+            mark(game, actor, Source::Historical(kind));
+            mark(game, actor, Source::Historical(Historical::WonderBuilt));
+            mark(
+                game,
+                actor,
+                Source::WonderEra(era.min(crate::model::Era::Information)),
+            );
         }
         Event::CombatKill {
             attacker_kind,
@@ -124,6 +134,7 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
             victim_class: _,
             victim_barbarian,
         } => {
+            let newly_eligible = tracking.then(|| Source::Victim(victim_kind.clone()));
             let count = history.victims_by_unit.entry(victim_kind).or_default();
             *count = count.saturating_add(1);
             if let Some((_, n)) = history
@@ -134,6 +145,9 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
                 *n = n.saturating_add(1);
             } else {
                 history.kills_by_class.push((attacker_class, 1));
+            }
+            if let Some(source) = newly_eligible {
+                mark(game, actor, source);
             }
             record(
                 game,
@@ -147,11 +161,19 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
         Event::Occurred(kind) => {
             let count = history.counters.entry(kind).or_default();
             *count = count.saturating_add(1);
+            mark(game, actor, Source::Historical(kind));
+            if kind == Historical::AllianceFormed {
+                mark(game, actor, Source::Alliance);
+            }
+            if let Some(era) = wonder_era(kind) {
+                mark(game, actor, Source::WonderEra(era));
+            }
         }
         Event::UnitKilled {
             attacker_kind,
             victim_barbarian,
         } => {
+            let newly_eligible = tracking.then(|| Source::Killer(attacker_kind.clone()));
             let count = history.kills_by_unit.entry(attacker_kind).or_default();
             *count = count.saturating_add(1);
             if victim_barbarian {
@@ -160,14 +182,35 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
                     .entry(Historical::BarbarianKills)
                     .or_default();
                 *count = count.saturating_add(1);
+                mark(game, actor, Source::Historical(Historical::BarbarianKills));
+            }
+            if let Some(source) = newly_eligible {
+                mark(game, actor, source);
             }
         }
     }
 }
 pub mod catalog;
 mod evaluate;
+mod incremental;
 pub use catalog::{Condition, Definition, Metric};
-use evaluate::ImprovementSources;
+use evaluate::{ImprovementSources, PlotSources};
+pub(crate) use incremental::*;
+
+fn wonder_era(history: Historical) -> Option<crate::model::Era> {
+    use crate::model::Era;
+    Some(match history {
+        Historical::AncientWonderBuilt => Era::Ancient,
+        Historical::ClassicalWonderBuilt => Era::Classical,
+        Historical::MedievalWonderBuilt => Era::Medieval,
+        Historical::RenaissanceWonderBuilt => Era::Renaissance,
+        Historical::IndustrialWonderBuilt => Era::Industrial,
+        Historical::ModernWonderBuilt => Era::Modern,
+        Historical::AtomicWonderBuilt => Era::Atomic,
+        Historical::InformationWonderBuilt => Era::Information,
+        _ => return None,
+    })
+}
 
 fn research_keys(rules: &Ruleset) -> impl Iterator<Item = (bool, &String)> {
     [(false, &rules.technologies), (true, &rules.civics)]
@@ -186,7 +229,13 @@ pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
         .collect()
 }
 pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
-    eligible_with_sources(rules, game, actor, catalog::automatic(rules), None)
+    eligible_with_sources(
+        rules,
+        game,
+        actor,
+        catalog::automatic(rules),
+        PlotSources::Board,
+    )
 }
 
 fn eligible_with_sources(
@@ -194,7 +243,7 @@ fn eligible_with_sources(
     game: &Game,
     actor: PlayerId,
     automatic: impl Iterator<Item = catalog::Automatic>,
-    sources: Option<&ImprovementSources>,
+    sources: PlotSources<'_>,
 ) -> Vec<Boost> {
     let Some(player) = game.players.get(actor) else {
         return vec![];
@@ -240,7 +289,7 @@ impl<'a> TriggerPass<'a> {
             game,
             actor,
             self.automatic.iter().copied(),
-            Some(&self.improvements),
+            PlotSources::FullPass(&self.improvements),
         );
         grant_eligible(self.rules, game, actor, boosts)
     }

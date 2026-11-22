@@ -905,11 +905,7 @@ pub(crate) fn renewable_installations(
                 return None;
             }
             let i = p.improvement.as_ref().filter(|i| !i.pillaged)?;
-            let power = match i.kind.as_str() {
-                "solar_farm" | "wind_farm" | "offshore_wind_farm" => 2,
-                "geothermal_plant" => 4,
-                _ => return None,
-            };
+            let power = improvement_power(&i.kind)?;
             Some((
                 power,
                 game.board.distance(c.plot, *id).is_some_and(|d| d <= 3),
@@ -923,6 +919,14 @@ pub(crate) fn renewable_installations(
         })
     });
     improvements.chain(hydro)
+}
+
+pub(crate) fn improvement_power(kind: &str) -> Option<u32> {
+    match kind {
+        "solar_farm" | "wind_farm" | "offshore_wind_farm" => Some(2),
+        "geothermal_plant" => Some(4),
+        _ => None,
+    }
 }
 
 /// Current renewable generation with wonder bonuses, before demand/delivery clipping.

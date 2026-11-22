@@ -291,6 +291,24 @@ pub(super) struct Automatic {
     pub(super) condition: &'static Condition,
 }
 
+pub(super) fn stock_automatic() -> impl Iterator<Item = Automatic> {
+    ResearchKind::ALL.into_iter().flat_map(|kind| {
+        entries(kind)
+            .iter()
+            .filter_map(move |&(key, ref condition)| {
+                (!matches!(
+                    condition,
+                    Condition::ExternalOnly(_) | Condition::Unavailable(_)
+                ))
+                .then_some(Automatic {
+                    key,
+                    kind,
+                    condition,
+                })
+            })
+    })
+}
+
 /// Visit only installed automatic triggers, in technology then civic key order.
 pub(super) fn automatic(rules: &Ruleset) -> impl Iterator<Item = Automatic> + '_ {
     ResearchKind::ALL.into_iter().flat_map(|kind| {

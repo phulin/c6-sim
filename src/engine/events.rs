@@ -1,10 +1,14 @@
 //! Semantic effects emitted once by authoritative transitions and resolved in a fixed order.
 use crate::{
+    city_economy::CitizenChanges,
     ids::*,
     model::{Era, Game, Phase, PlayerKind, Production},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+use super::Command;
 
 /// Immutable killer facts needed after reciprocal damage removes its entity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -147,12 +151,23 @@ pub struct Flow {
 }
 
 pub fn emit_game_event(game: &mut Game, event: GameEvent) {
+    crate::research_boosts::on_event(game, &event);
     game.flow.pending_events.push_back(event);
 }
 
 pub(super) fn settle_semantic_effects(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
+    settle_semantic_effects_with_changes(rules, game, trace, &mut PublicationChanges::full());
+}
+
+fn settle_semantic_effects_with_changes(
+    rules: &Ruleset,
+    game: &mut Game,
+    trace: &mut Vec<String>,
+    changes: &mut PublicationChanges,
+) {
     game.flow.phase = ResolutionPhase::SemanticEffects;
     while let Some(event) = game.flow.pending_events.pop_front() {
+        changes.event(game, &event);
         if let GameEvent::ResearchCompleted { key, civic, .. } = &event {
             trace.push(if *civic {
                 format!("Completed civic {key}")
@@ -197,75 +212,398 @@ pub(super) fn dispatch_event(
     }
 }
 
-fn reconcile_entities(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
+fn reconcile_entities(
+    rules: &Ruleset,
+    game: &mut Game,
+    trace: &mut Vec<String>,
+    changes: &mut PublicationChanges,
+) {
     game.flow.phase = ResolutionPhase::EntityReconciliation;
     crate::environment::reconcile_barriers(game);
+    let previous_trace = trace.len();
     trace.extend(crate::diplomacy::advance_levies(rules, game));
     trace.extend(crate::air::reconcile(rules, game));
-    trace.extend(crate::city_economy::reconcile(rules, game));
+    if trace.len() != previous_trace {
+        changes.require_full();
+    }
+    if changes.full {
+        changes.citizens.all();
+    }
+    trace.extend(crate::city_economy::reconcile_changes(
+        rules,
+        game,
+        &mut changes.citizens,
+    ));
+    let entities = (
+        game.units.len(),
+        game.trade_routes.len(),
+        game.world.camps.len(),
+    );
     crate::espionage::reconcile(rules, game);
     crate::tactics::cleanup(game);
     crate::npc::reconcile(game);
     crate::npc::reconcile_captive_escorts(rules, game);
+    let follower_counts_change = !game.world.religions.is_empty()
+        && game.cities.iter().any(|(id, city)| {
+            game.systems
+                .religion
+                .population
+                .get(&id)
+                .is_some_and(|&population| population != city.population)
+        });
     crate::religion::reconcile(game);
     crate::civilization::complete::reconcile(game);
     crate::culture::reconcile_people(rules, game);
     crate::culture::reconcile_archaeologists(rules, game);
     crate::trade::reconcile(game);
-    trace.extend(crate::diplomacy::reconcile_luxury_leases(rules, game));
+    let leases = crate::diplomacy::reconcile_luxury_leases(rules, game);
+    if !leases.is_empty()
+        || follower_counts_change
+        || entities
+            != (
+                game.units.len(),
+                game.trade_routes.len(),
+                game.world.camps.len(),
+            )
+    {
+        // These effects can leave changed assignment inputs after the city pass.
+        changes.require_full();
+        changes.followup_full = true;
+    }
+    trace.extend(leases);
 }
 
-fn settle_effects(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
+fn settle_effects(
+    rules: &Ruleset,
+    game: &mut Game,
+    trace: &mut Vec<String>,
+    changes: &mut PublicationChanges,
+) {
     loop {
-        settle_semantic_effects(rules, game, trace);
-        reconcile_entities(rules, game, trace);
+        settle_semantic_effects_with_changes(rules, game, trace, changes);
+        reconcile_entities(rules, game, trace, changes);
         if game.flow.pending_events.is_empty() {
             break;
         }
     }
 }
 
+/// Provenance scoped to one exclusive simulator session.
+#[derive(Default)]
+pub(super) struct PublicationState {
+    managed: bool,
+    tracking: bool,
+    settled: bool,
+    full_count: u64,
+    scoped_count: u64,
+}
+
+#[derive(Default)]
+pub(super) struct PublicationChanges {
+    full: bool,
+    followup_full: bool,
+    sight: BTreeSet<PlayerId>,
+    changed_plot: Option<PlotId>,
+    citizens: CitizenChanges,
+}
+
+impl PublicationChanges {
+    fn full() -> Self {
+        Self {
+            full: true,
+            ..Self::default()
+        }
+    }
+
+    fn require_full(&mut self) {
+        self.full = true;
+    }
+
+    fn city_center(&mut self, game: &Game, plot: PlotId) {
+        if let Some(city) = game.board.get(plot).and_then(|tile| tile.city) {
+            self.citizens.city_outputs(city);
+        }
+    }
+
+    fn event(&mut self, game: &Game, event: &GameEvent) {
+        if self.full {
+            return;
+        }
+        match *event {
+            GameEvent::UnitMoved {
+                actor, from, to, ..
+            } => {
+                self.sight.insert(actor);
+                self.city_center(game, from);
+                self.city_center(game, to);
+            }
+            // Semantic listeners can mutate remote actors and plots.
+            _ => self.require_full(),
+        }
+    }
+}
+
+impl PublicationState {
+    pub(super) fn managed(managed: bool) -> Self {
+        Self {
+            managed,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn counts(&self) -> (u64, u64) {
+        (self.scoped_count, self.full_count)
+    }
+
+    pub(super) fn start(&mut self, game: &mut Game, changes: &PublicationChanges) {
+        if self.managed && !self.tracking {
+            crate::research_boosts::track(game);
+            self.tracking = true;
+        }
+        if changes.full && self.tracking {
+            crate::research_boosts::mark_all(game);
+        }
+    }
+
+    pub(super) fn stop(&mut self, game: &mut Game) {
+        if self.tracking {
+            crate::research_boosts::untrack(game);
+        }
+    }
+
+    pub(super) fn command(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        command: &Command,
+    ) -> PublicationChanges {
+        if !self.settled {
+            return PublicationChanges::full();
+        }
+        use crate::{city_economy::Command as City, systems::SystemCommand};
+        use Command::*;
+        let mut changes = PublicationChanges::default();
+        match command {
+            MoveUnit { unit, to } => return self.movement(game, actor, *unit, &[*to]),
+            MoveTo { .. }
+            | AutomateExploration { .. }
+            | SkipUnit { .. }
+            | SleepUnit { .. }
+            | AlertUnit { .. }
+            | WakeUnit { .. }
+            | FortifyUnit { .. }
+            | FortifyUntilHealed { .. }
+            | RestAndRepair { .. }
+            | ChooseResearch { .. }
+            | ChooseCivic { .. }
+            | ChooseResearchDestination { .. }
+            | CancelResearchDestination { .. } => {}
+            SetProduction { city, production }
+                if !matches!(
+                    game.cities
+                        .get(*city)
+                        .and_then(|city| city.production.as_ref()),
+                    Some(Production::Project(_))
+                ) =>
+            {
+                match production {
+                    Production::Unit(unit)
+                        if rules
+                            .units
+                            .get(unit.as_str())
+                            .is_some_and(|definition| definition.resource_cost.is_none()) =>
+                    {
+                        changes.citizens.city(*city);
+                    }
+                    Production::Building(_) | Production::Repair(_) => {
+                        changes.citizens.city(*city);
+                    }
+                    _ => changes.require_full(),
+                }
+            }
+            AssignCitizen { city, .. }
+            | SetCitizenFocus { city, .. }
+            | System(SystemCommand::CityEconomy(
+                City::LockTile { city, .. }
+                | City::AssignSpecialists { city, .. }
+                | City::ClearSpecialistAssignment { city, .. },
+            )) => changes.citizens.city(*city),
+            RepairTile { builder } | RemoveImprovement { builder }
+                if game.systems.air.aircraft.is_empty() =>
+            {
+                let Some(plot) = game.units.get(*builder).map(|unit| unit.plot) else {
+                    return PublicationChanges::full();
+                };
+                changes.changed_plot = Some(plot);
+                changes.citizens.plot(plot);
+                if let Some(tile) = game.board.get(plot)
+                    && let Some(improvement) = &tile.improvement
+                    && crate::environment::improvement_power(&improvement.kind).is_some()
+                    && let Some(owner) = tile.owner
+                {
+                    changes.citizens.player(owner);
+                }
+            }
+            _ => changes.require_full(),
+        }
+        changes
+    }
+
+    pub(super) fn movement(
+        &self,
+        game: &Game,
+        actor: PlayerId,
+        unit: UnitId,
+        segment: &[PlotId],
+    ) -> PublicationChanges {
+        if !self.settled
+            || crate::tactics::movement_participants(game, unit)
+                .any(|id| game.systems.npc.units.contains_key(&id))
+            || !game.systems.air.aircraft.is_empty()
+            || segment.iter().any(|plot| {
+                game.world.camps.contains_key(plot)
+                    || game.systems.npc.villages.contains(plot)
+                    || crate::environment::has_meteor_site(game, *plot)
+            })
+            || game.units.iter().any(|(_, other)| {
+                segment.contains(&other.plot) && crate::systems::is_at_war(game, actor, other.owner)
+            })
+            || crate::culture::all_people_sight_sources(game).any(|(owner, plot)| {
+                segment.contains(&plot) && crate::systems::is_at_war(game, actor, owner)
+            })
+        {
+            return PublicationChanges::full();
+        }
+        let mut changes = PublicationChanges::default();
+        // A stopped step can temporarily add its attempted destination to visible.
+        changes.sight.insert(actor);
+        changes
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        rules: &Ruleset,
+        game: &mut Game,
+        trace: &mut Vec<String>,
+        passage: Option<&crate::visibility::PassageSight>,
+        changes: PublicationChanges,
+    ) {
+        let (full, followup_full) = publish(
+            rules,
+            game,
+            trace,
+            passage,
+            if self.settled {
+                changes
+            } else {
+                PublicationChanges::full()
+            },
+        );
+        self.settled = self.managed && !followup_full;
+        if full {
+            self.full_count += 1;
+        } else {
+            self.scoped_count += 1;
+        }
+    }
+}
+
+fn boost_quest_can_change_improvement_sources(game: &Game) -> bool {
+    use crate::diplomacy::Quest;
+    game.systems.diplomacy.city_states.values().any(|state| {
+        state
+            .quests
+            .values()
+            .any(|quest| matches!(quest, Quest::BoostCivic(_) | Quest::BoostTechnology(_)))
+    })
+}
+
 /// Reconcile and refresh knowledge before evaluating research triggers. Any
 /// effects from the refresh or triggers settle before publishing the decision.
 pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
-    publish_decisions_with_passage(rules, game, trace, None);
+    publish(rules, game, trace, None, PublicationChanges::full());
 }
 
-pub(super) fn publish_decisions_with_passage(
+fn publish(
     rules: &Ruleset,
     game: &mut Game,
     trace: &mut Vec<String>,
     mut passage: Option<&crate::visibility::PassageSight>,
-) {
-    settle_effects(rules, game, trace);
+    mut changes: PublicationChanges,
+) -> (bool, bool) {
+    if !changes.full
+        && let Some(plot) = changes.changed_plot
+    {
+        crate::research_boosts::plot_changed(game, plot);
+    }
+    settle_effects(rules, game, trace, &mut changes);
     // Each city-state awards its first-meet envoys once. Each successful
     // research trigger consumes one boost for a player and catalog entry.
     loop {
         game.flow.phase = ResolutionPhase::Visibility;
         let first_meets = game.systems.diplomacy.first_meet_envoys.len();
-        crate::visibility::refresh_visibility_with_passage(rules, game, passage.take());
+        if changes.full {
+            crate::visibility::refresh_visibility_with_passage(rules, game, passage.take());
+        } else if !changes.sight.is_empty() || changes.changed_plot.is_some() || passage.is_some() {
+            crate::visibility::refresh_visibility_for_owners(
+                rules,
+                game,
+                passage.take(),
+                &std::mem::take(&mut changes.sight),
+            );
+        }
         crate::unit_orders::reconcile(rules, game, trace);
+        let awarded_envoy = game.systems.diplomacy.first_meet_envoys.len() > first_meets;
+        if awarded_envoy {
+            changes.require_full();
+            changes.followup_full = true;
+        }
         if !game.flow.pending_events.is_empty() {
-            settle_effects(rules, game, trace);
+            settle_effects(rules, game, trace, &mut changes);
             continue;
         }
         // A contact can change suzerainty without queuing another event.
-        if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
+        if awarded_envoy {
             continue;
         }
 
         game.flow.phase = ResolutionPhase::ResearchTriggers;
         let mut changed = false;
-        let pass = crate::research_boosts::TriggerPass::new(rules);
-        let players: Vec<_> = game.players.ids().collect();
-        for owner in players {
-            for boost in pass.apply(game, owner) {
-                changed = true;
-                trace.push(format!("Research boost: {}", boost.key));
+        if changes.full
+            || crate::research_boosts::is_full_pass(game)
+            || crate::research_boosts::next_dirty_actor(game, None).is_some()
+                && boost_quest_can_change_improvement_sources(game)
+        {
+            // The full pass freezes its improvement candidates when it first
+            // reads them. A quest can expand borders while granting a boost.
+            crate::research_boosts::begin_full_pass(game);
+            let pass = crate::research_boosts::TriggerPass::new(rules);
+            let players: Vec<_> = game.players.ids().collect();
+            for owner in players {
+                for boost in pass.apply(game, owner) {
+                    changed = true;
+                    trace.push(format!("Research boost: {}", boost.key));
+                }
+            }
+        } else {
+            let mut previous = None;
+            while let Some(owner) = crate::research_boosts::next_dirty_actor(game, previous) {
+                previous = Some(owner);
+                for boost in crate::research_boosts::apply_dirty(rules, game, owner) {
+                    changed = true;
+                    trace.push(format!("Research boost: {}", boost.key));
+                }
             }
         }
+        if changed {
+            // Quest and research grants can affect sight and city assignments
+            // without a queued semantic event.
+            changes.require_full();
+            changes.followup_full = true;
+        }
         if !game.flow.pending_events.is_empty() {
-            settle_effects(rules, game, trace);
+            settle_effects(rules, game, trace, &mut changes);
         } else if !changed {
             break;
         }
@@ -280,6 +618,7 @@ pub(super) fn publish_decisions_with_passage(
         game.phase = Phase::Finished;
     }
     game.flow.phase = ResolutionPhase::Decisions;
+    (changes.full, changes.followup_full)
 }
 
 /// Major extinction keeps the historical actor and ends play before another activation.
@@ -295,4 +634,84 @@ pub(super) fn finish_if_no_surviving_majors(game: &mut Game, trace: &mut Vec<Str
         trace.push("Game finished without a winner: no surviving major civilizations".into());
     }
     game.phase == Phase::Finished
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+    use crate::{
+        civilization::CivilizationSelection,
+        content::stock_ruleset,
+        research_boosts::{self, Event},
+        rules::UnitClass,
+        setup::{GameConfig, new_game_with_roster},
+    };
+
+    #[test]
+    fn scoped_triggers_reenter_semantic_effects_in_order() {
+        let rules = stock_ruleset();
+        let mut game = new_game_with_roster(
+            &rules,
+            GameConfig {
+                width: 24,
+                height: 16,
+                major_players: 2,
+                city_states: 0,
+                ..Default::default()
+            },
+            &[
+                CivilizationSelection {
+                    civilization: "babylon".into(),
+                    leader: "hammurabi".into(),
+                },
+                CivilizationSelection {
+                    civilization: "rome".into(),
+                    leader: "trajan".into(),
+                },
+            ],
+        )
+        .unwrap();
+        let mut state = PublicationState::managed(true);
+        state.start(&mut game, &PublicationChanges::full());
+        state.publish(
+            &rules,
+            &mut game,
+            &mut Vec::new(),
+            None,
+            PublicationChanges::full(),
+        );
+        assert!(state.settled);
+        let actor = game.active_player;
+        for _ in 0..3 {
+            research_boosts::record(
+                &mut game,
+                actor,
+                Event::CombatKill {
+                    attacker_kind: "slinger".into(),
+                    attacker_class: UnitClass::Ranged,
+                    victim_kind: "warrior".into(),
+                    victim_class: UnitClass::Melee,
+                    victim_barbarian: true,
+                },
+            );
+        }
+        let mut oracle = game.clone();
+        research_boosts::untrack(&mut oracle);
+        let mut expected = Vec::new();
+        publish_decisions(&rules, &mut oracle, &mut expected);
+        let mut trace = Vec::new();
+        state.publish(
+            &rules,
+            &mut game,
+            &mut trace,
+            None,
+            PublicationChanges::default(),
+        );
+        assert_eq!(trace, expected);
+        assert!(trace.iter().any(|line| line == "Researched archery"));
+        assert!(trace.iter().any(|line| line == "Researched bronze_working"));
+        assert_eq!(game.flow.phase, ResolutionPhase::Decisions);
+        assert!(game.flow.pending_events.is_empty());
+        super::super::assert_publication_equivalent(&game, &oracle, "chained research boosts");
+    }
 }

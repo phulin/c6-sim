@@ -177,6 +177,7 @@ impl ParkDesignation {
             plot: self.park.plots[0],
         };
         game.systems.culture.parks.push(self.park);
+        crate::research_boosts::mark(game, self.actor, crate::research_boosts::Source::Parks);
         historic_moment(game, self.actor, moment);
         if self.retain_unit {
             let unit = game.units.get_mut(self.unit).unwrap();

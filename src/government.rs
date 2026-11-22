@@ -80,6 +80,7 @@ pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, destinati
     }
     p.government = destination;
     p.policies.clear();
+    crate::research_boosts::mark(game, actor, crate::research_boosts::Source::Government);
 }
 pub(crate) fn finish_settlement(game: &mut Game, actor: PlayerId) {
     if let GovernmentPhase::Anarchy {

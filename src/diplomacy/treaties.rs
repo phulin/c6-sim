@@ -876,6 +876,11 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
     suspend_war_quests(game, actor, target);
     let actor_met_target = game.players.get_mut(actor).unwrap().met.insert(target);
     let target_met_actor = game.players.get_mut(target).unwrap().met.insert(actor);
+    for (observer, contact_added) in [(actor, actor_met_target), (target, target_met_actor)] {
+        if contact_added {
+            crate::research_boosts::mark(game, observer, crate::research_boosts::Source::Contacts);
+        }
+    }
     if (actor_met_target || target_met_actor)
         && [actor, target].iter().all(|&id| {
             game.players

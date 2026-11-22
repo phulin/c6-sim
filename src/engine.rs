@@ -36,6 +36,136 @@ pub struct Simulator {
     pub rules: Arc<Ruleset>,
     pub game: Game,
 }
+
+/// Runs a sequence of decisions with exclusive access to the authoritative game.
+/// The first successful command establishes the baseline for scoped publication.
+pub struct DecisionSession<'a> {
+    simulator: &'a mut Simulator,
+    publication: events::PublicationState,
+    verify: bool,
+}
+
+impl DecisionSession<'_> {
+    pub fn game(&self) -> &Game {
+        &self.simulator.game
+    }
+
+    pub fn decision_frame(&self) -> Result<crate::policy::DecisionFrame, Error> {
+        self.simulator.decision_frame()
+    }
+
+    pub(crate) fn next_policy_seed(&mut self) -> u64 {
+        self.simulator.game.rng.policy.next_u64()
+    }
+
+    pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
+        if !self.verify {
+            return self
+                .simulator
+                .execute_with_publication(actor, command, &mut self.publication);
+        }
+        let mut oracle = Simulator {
+            rules: Arc::clone(&self.simulator.rules),
+            game: self.simulator.game.clone(),
+        };
+        crate::research_boosts::untrack(&mut oracle.game);
+        let command_description = format!("{command:?}");
+        let expected = oracle.execute(actor, command.clone());
+        let actual = self
+            .simulator
+            .execute_with_publication(actor, command, &mut self.publication);
+        assert_eq!(
+            serde_json::to_value(&actual).expect("command result is serializable"),
+            serde_json::to_value(&expected).expect("command result is serializable"),
+            "publication changed the report for {actor:?} using {command_description}",
+        );
+        assert_eq!(
+            self.simulator.game.rng, oracle.game.rng,
+            "scoped publication changed RNG"
+        );
+        assert_publication_equivalent(&self.simulator.game, &oracle.game, &command_description);
+        actual
+    }
+
+    pub(crate) fn publication_counts(&self) -> (u64, u64) {
+        self.publication.counts()
+    }
+}
+
+impl Drop for DecisionSession<'_> {
+    fn drop(&mut self) {
+        self.publication.stop(&mut self.simulator.game);
+    }
+}
+
+fn assert_publication_equivalent(actual: &Game, expected: &Game, context: &str) {
+    let actual = serde_json::to_vec(actual).expect("game is serializable");
+    let expected = serde_json::to_vec(expected).expect("game is serializable");
+    if actual == expected {
+        return;
+    }
+    let actual: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&actual).expect("serialized game is an object");
+    let expected: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&expected).expect("serialized game is an object");
+    // Report the affected top-level field without including a complete map or game.
+    for field in actual.keys().chain(expected.keys()) {
+        assert!(
+            actual.get(field) == expected.get(field),
+            "scoped publication changed game field {field} during {context}",
+        );
+    }
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+    use crate::{
+        content::stock_ruleset,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn managed_commands_match_full_publication_and_legal_choices() {
+        let rules = Arc::new(stock_ruleset());
+        let game = new_game(
+            &rules,
+            GameConfig {
+                width: 24,
+                height: 16,
+                seed: 42,
+                major_players: 2,
+                city_states: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut sim = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
+        let mut oracle = Simulator::new(rules, game).unwrap();
+        let mut managed = sim.decision_session();
+        managed.verify = true;
+        managed.publication = events::PublicationState::managed(true);
+        let picks: [fn(&Command) -> bool; 4] = [
+            |command: &Command| matches!(command, Command::FoundCity { .. }),
+            |command: &Command| matches!(command, Command::ChooseResearch { .. }),
+            |command: &Command| matches!(command, Command::MoveUnit { .. }),
+            |command: &Command| matches!(command, Command::SetProduction { .. }),
+        ];
+        for pick in picks {
+            let frame = managed.decision_frame().unwrap();
+            let oracle_frame = oracle.decision_frame().unwrap();
+            let legal = frame.action_space().representative_commands();
+            assert_eq!(legal, oracle_frame.action_space().representative_commands());
+            let command = legal.into_iter().find(pick).unwrap();
+            let actor = frame.player();
+            let report = managed.execute(actor, command.clone()).unwrap();
+            let expected = oracle.execute(actor, command).unwrap();
+            assert_eq!(report.events, expected.events);
+        }
+        let (scoped, full) = managed.publication_counts();
+        assert!(scoped > 0 && full > 0);
+    }
+}
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     format: String,
@@ -114,9 +244,31 @@ impl Simulator {
         self.validate_actor(actor)?;
         actions::validate(&self.rules, &self.game, actor, command).map_err(Error::Invalid)
     }
+    /// Keep the game exclusively borrowed while publishing a sequence of decisions.
+    /// Set `C6_VERIFY_PUBLICATION=1` to also run and compare full publication,
+    /// or `C6_FULL_PUBLICATION=1` to use only the full publisher.
+    pub fn decision_session(&mut self) -> DecisionSession<'_> {
+        let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
+        DecisionSession {
+            simulator: self,
+            publication: events::PublicationState::managed(!force_full),
+            verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
+        }
+    }
+
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
+        self.execute_with_publication(actor, command, &mut events::PublicationState::default())
+    }
+
+    fn execute_with_publication(
+        &mut self,
+        actor: PlayerId,
+        command: Command,
+        publication: &mut events::PublicationState,
+    ) -> Result<Report, Error> {
         self.validate_actor(actor)?;
         let opening_turn = self.game.turn;
+        let changes = publication.command(&self.rules, &self.game, actor, &command);
         let action =
             actions::prepare(&self.rules, &self.game, actor, command).map_err(Error::Invalid)?;
         let routed_unit = match &action {
@@ -124,16 +276,17 @@ impl Simulator {
             _ => None,
         };
         let resume_routes = routes::resolves_gate(&self.rules, &self.game, actor, &action);
+        publication.start(&mut self.game, &changes);
         let actions::AppliedAction {
             mut events,
             movement,
         } = actions::apply(&self.rules, &mut self.game, actor, action);
         if let Some(unit) = routed_unit {
-            routes::advance(&self.rules, &mut self.game, unit, &mut events);
+            routes::advance(&self.rules, &mut self.game, unit, &mut events, publication);
         }
-        events::publish_decisions(&self.rules, &mut self.game, &mut events);
+        publication.publish(&self.rules, &mut self.game, &mut events, None, changes);
         if resume_routes || (opening_turn, actor) != (self.game.turn, self.game.active_player) {
-            routes::advance_activation(&self.rules, &mut self.game, &mut events);
+            routes::advance_activation(&self.rules, &mut self.game, &mut events, publication);
         }
         Ok(Report {
             movement: movement.map(|attempt| attempt.finish(&self.game)),

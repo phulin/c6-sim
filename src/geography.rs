@@ -1799,7 +1799,8 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
     };
     if let Some(home) = original_capital_continent(game, actor)
         && continent(game, plot).is_some_and(|id| id != home)
+        && game.systems.geography.foreign_airfields_built.insert(actor)
     {
-        game.systems.geography.foreign_airfields_built.insert(actor);
+        crate::research_boosts::mark(game, actor, crate::research_boosts::Source::ForeignAirfield);
     }
 }

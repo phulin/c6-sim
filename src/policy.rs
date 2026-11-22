@@ -446,8 +446,9 @@ fn run_self_play_inner(
     let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
     let mut activation = None;
     let mut actions = 0u64;
+    let mut session = sim.decision_session();
     while action_budget.is_none_or(|budget| actions < budget) {
-        let frame = match sim.decision_frame() {
+        let frame = match session.decision_frame() {
             Ok(frame) => frame,
             Err(Error::GameOver) => break,
             Err(error) => return Err(error.to_string()),
@@ -457,7 +458,7 @@ fn run_self_play_inner(
         if activation != Some((turn, player)) {
             let kind = frame.observation().player.kind;
             // Only the persisted policy stream advances; gameplay and map streams stay independent.
-            let seed = sim.game.rng.policy.next_u64();
+            let seed = session.next_policy_seed();
             let policy: Box<dyn Policy> = if kind == PlayerKind::Major {
                 Box::new(RandomPolicy::new(seed))
             } else {
@@ -473,21 +474,28 @@ fn run_self_play_inner(
             .ok_or_else(|| {
                 format!("policy has no legal action at turn {turn} player {player:?}")
             })?;
-        sim.execute(player, command).map_err(|e| e.to_string())?;
+        session
+            .execute(player, command)
+            .map_err(|e| e.to_string())?;
         actions += 1;
         if safety_limit.is_some_and(|limit| actions > limit) {
             return Err("self-play action safety limit reached".into());
         }
     }
+    let game = session.game();
+    if std::env::var_os("C6_PUBLICATION_STATS").is_some_and(|value| value == "1") {
+        let (scoped, full) = session.publication_counts();
+        eprintln!("Published {scoped} scoped and {full} full decision passes");
+    }
     Ok(ArenaSummary {
-        seed: sim.game.seed,
-        turn: sim.game.turn,
+        seed: game.seed,
+        turn: game.turn,
         actions,
-        finished: sim.game.phase == Phase::Finished,
-        winner: sim.game.world.winner.clone(),
-        players: sim.game.players.len(),
-        cities: sim.game.cities.len(),
-        units: sim.game.units.len(),
+        finished: game.phase == Phase::Finished,
+        winner: game.world.winner.clone(),
+        players: game.players.len(),
+        cities: game.cities.len(),
+        units: game.units.len(),
     })
 }
 

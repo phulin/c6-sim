@@ -1,7 +1,7 @@
 //! Movement automation settles each step at the ordinary decision checkpoint.
 use super::{
     actions::{self, MovementAttempt, PreparedAction},
-    events::publish_decisions_with_passage,
+    events::PublicationState,
 };
 use crate::{
     engine::Command,
@@ -41,7 +41,12 @@ pub(super) fn resolves_gate(
         .is_some()
 }
 
-pub(super) fn advance_activation(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
+pub(super) fn advance_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    events: &mut Vec<String>,
+    publication: &mut PublicationState,
+) {
     if blocked(rules, game) {
         return;
     }
@@ -59,11 +64,17 @@ pub(super) fn advance_activation(rules: &Ruleset, game: &mut Game, events: &mut 
         .collect();
     units.sort_unstable();
     for unit in units {
-        advance(rules, game, unit, events);
+        advance(rules, game, unit, events, publication);
     }
 }
 
-pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut Vec<String>) {
+pub(super) fn advance(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    events: &mut Vec<String>,
+    publication: &mut PublicationState,
+) {
     let actor = game.active_player;
     for step_index in 0..MAX_SEGMENTS_PER_ACTIVATION {
         let Some(unit) = game.units.get(id).filter(|u| u.owner == actor) else {
@@ -128,6 +139,7 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
             return;
         }
         let attempt = MovementAttempt::new(id, from, to);
+        let changes = publication.movement(game, actor, id, segment);
         let mut passage = None;
         let (moved, hidden_village) = if segment.len() == 1 {
             if movement::observed_affordability(rules, &observation, id, to)
@@ -194,7 +206,7 @@ pub(super) fn advance(rules: &Ruleset, game: &mut Game, id: UnitId, events: &mut
                 game.units.get_mut(id).unwrap().standing_order = order;
             }
         }
-        publish_decisions_with_passage(rules, game, events, passage.as_ref());
+        publication.publish(rules, game, events, passage.as_ref(), changes);
         if hidden_village {
             events.push(format!(
                 "Unit {} discovered a Tribal Village at plot {}",

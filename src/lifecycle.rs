@@ -7,6 +7,7 @@ pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
     unit.recovery_eligible = Some(false);
     let id = game.units.insert(unit);
     game.players.get_mut(owner).unwrap().units.push(id);
+    crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
     id
 }
 
@@ -153,6 +154,7 @@ pub(crate) fn transfer_unit(
     }
     game.systems.tactics.liberation.remove(&unit);
     crate::trade::unit_removed(game, unit);
+    crate::research_boosts::mark(game, recipient, crate::research_boosts::Source::Units);
     Ok(())
 }
 
@@ -533,6 +535,16 @@ fn gain_city(game: &mut Game, owner: PlayerId, city: CityId) {
     } else {
         player.cities.push(city);
     }
+    use crate::research_boosts::{Source, mark};
+    for source in [
+        Source::Population,
+        Source::Buildings,
+        Source::Districts,
+        Source::Parks,
+        Source::ThemedBuilding,
+    ] {
+        mark(game, owner, source);
+    }
 }
 
 fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
@@ -573,6 +585,7 @@ pub(crate) fn set_plot_owner(game: &mut Game, plot: PlotId, owner: Option<Player
         crate::production::wonder_site_removed(game, plot);
     }
     game.board.get_mut(plot).unwrap().owner = owner;
+    crate::research_boosts::plot_changed(game, plot);
     crate::culture::on_plot_owner_changed(game, plot);
     crate::congress::emergency_plot_owner_changed(game, plot, previous);
 }
