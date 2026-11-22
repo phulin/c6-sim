@@ -5,6 +5,7 @@ use c6_sim::{
     air::{self, Command, Target},
     content::stock_ruleset,
     diplomacy::{Alliance, AllianceKind},
+    fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
     rules::Ruleset,
@@ -300,7 +301,7 @@ fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
             assert_eq!(aircraft.activity, UnitActivity::Attacked);
             assert_eq!(
                 game.units.get(target).unwrap().hp,
-                100 - combat_damage(advantage - wounds / 10, bombardment_roll)
+                100 - combat_damage(advantage - wounds / 10 - 17, bombardment_roll)
             );
             assert_eq!(game.rng, expected_rng);
         }
@@ -343,6 +344,120 @@ fn city_strike_applies_attacking_alliance_bonus_and_visibility_margin() {
             combat_damage(advantage, roll) as u32
         );
         assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
+fn air_strike_strength_distinguishes_land_units_from_ships() {
+    let (mut r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    g.board.get_mut(PlotId(2)).unwrap().terrain = Terrain::Coast;
+    r.units.get_mut("frigate").unwrap().melee = 80;
+    r.units.get_mut("tank").unwrap().melee = 80;
+    let ship = unit(&mut g, 1, "frigate", 2);
+    let land = unit(&mut g, 1, "tank", 3);
+    let mut expected_rng = g.rng.clone();
+    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+
+    for (kind, land_modifier) in [
+        ("bomber", -17),
+        ("jet_bomber", -17),
+        ("fighter", 0),
+        ("jet_fighter", 0),
+    ] {
+        let def = r.units.get_mut(kind).unwrap();
+        def.ranged = 80;
+        def.bombard = 80;
+        for (target, modifier) in [(land, land_modifier), (ship, 0)] {
+            let mut game = g.clone();
+            let attacker = unit(&mut game, 0, kind, 0);
+            air::reconcile(&r, &mut game);
+            let mut sim = Simulator {
+                rules: r.clone().into(),
+                game,
+            };
+            sim.execute(PlayerId(0), order(attacker, target)).unwrap();
+            assert_eq!(
+                sim.game.units.get(target).unwrap().hp,
+                100 - combat_damage(modifier, roll),
+                "{kind} striking {}",
+                sim.game.units.get(target).unwrap().kind,
+            );
+            assert_eq!(sim.game.rng, expected_rng);
+        }
+    }
+}
+
+#[test]
+fn fighters_lose_ranged_strength_against_city_centers_and_encampments() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let city = city(&mut g, 1, 3);
+    let plot = PlotId(2);
+    let district = g.districts.insert(District {
+        city,
+        kind: "encampment".into(),
+        plot,
+        fortification: Some(Default::default()),
+        ..Default::default()
+    });
+    g.cities.get_mut(city).unwrap().districts.push(district);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.district = Some(district);
+    tile.owner = Some(PlayerId(1));
+    let mut expected_rng = g.rng.clone();
+    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+
+    for (kind, modifier) in [
+        ("biplane", -17),
+        ("fighter", -17),
+        ("p51_mustang", -17),
+        ("jet_fighter", -17),
+        ("bomber", 0),
+        ("jet_bomber", 0),
+    ] {
+        for (target, site, defense) in [
+            (
+                Target::City(city),
+                FortifiedSiteId::City(city),
+                c6_sim::tactics::city_defense_strength(&r, &g, city),
+            ),
+            (
+                Target::District(district),
+                FortifiedSiteId::District(district),
+                fortifications::district_defense(&r, &g, district),
+            ),
+        ] {
+            let mut rules = r.clone();
+            let def = rules.units.get_mut(kind).unwrap();
+            def.ranged = defense;
+            def.bombard = defense;
+            let mut game = g.clone();
+            let attacker = unit(&mut game, 0, kind, 0);
+            air::reconcile(&rules, &mut game);
+            let mut sim = Simulator {
+                rules: rules.into(),
+                game,
+            };
+            sim.execute(
+                PlayerId(0),
+                c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(
+                    Command::Strike {
+                        unit: attacker,
+                        target,
+                    },
+                )),
+            )
+            .unwrap();
+            assert_eq!(
+                fortifications::site(&sim.rules, &sim.game, site)
+                    .unwrap()
+                    .damage,
+                combat_damage(modifier, roll) as u32,
+                "{kind} striking {target:?}",
+            );
+            assert_eq!(sim.game.rng, expected_rng);
+        }
     }
 }
 

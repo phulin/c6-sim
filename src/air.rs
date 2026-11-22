@@ -602,7 +602,8 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         actor,
         ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
     );
-    let fighter = rules.units[&game.units.get(unit).unwrap().kind].class == UnitClass::AirFighter;
+    let class = rules.units[&game.units.get(unit).unwrap().kind].class;
+    let fighter = class == UnitClass::AirFighter;
     let dogfight = matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].domain == Domain::Air);
     // Admission is complete: spend the initiating order even when intercepted or diverted.
     let u = game.units.get_mut(unit).unwrap();
@@ -659,7 +660,17 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     + crate::diplomacy::alliance_combat_bonus(game, actor, defender_owner)
             }
         };
+        let target_modifier = match (class, target) {
+            (UnitClass::AirFighter, Target::City(_) | Target::District(_)) => -17,
+            (UnitClass::AirBomber, Target::Unit(id))
+                if rules.units[&game.units.get(id).unwrap().kind].domain == Domain::Land =>
+            {
+                -17
+            }
+            _ => 0,
+        };
         let attack = if fighter { stats.ranged } else { stats.bombard }
+            + target_modifier
             + diplomacy
             + crate::tactics::combat_modifier(rules, game, unit, &ctx);
         let defense = match target {
