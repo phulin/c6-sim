@@ -99,6 +99,39 @@ impl HexGeometry {
         }
         &out[..len]
     }
+    /// Visit each neighbor with a greater ID in ascending order, including across the seam.
+    #[inline]
+    pub(crate) fn visit_forward_neighbors(&self, id: PlotId, mut visit: impl FnMut(PlotId)) {
+        let width = self.width;
+        let bottom = width * (self.height - 1);
+        if id.0 >= bottom + width {
+            return;
+        }
+        let column = id.0 % width;
+        if column + 1 < width {
+            visit(PlotId(id.0 + 1));
+            if column == 0 && self.wrap_x && width > 2 {
+                visit(PlotId(id.0 + width - 1));
+            }
+        }
+        if id.0 < bottom {
+            let below = id.0 + width;
+            let row = id.0 / width;
+            // The second neighbor shifts left on even rows and right on odd rows.
+            let diagonal = match (row % 2, column) {
+                (0, 0) if self.wrap_x => below + width - 1,
+                (0, 0) => below,
+                (0, _) => below - 1,
+                (_, _) if column + 1 < width => below + 1,
+                (_, _) if self.wrap_x => below - (width - 1),
+                _ => below,
+            };
+            visit(PlotId(below.min(diagonal)));
+            if below != diagonal {
+                visit(PlotId(below.max(diagonal)));
+            }
+        }
+    }
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
         let a = self.hex(a)?;
         let b = self.hex(b)?;
@@ -223,6 +256,28 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn forward_neighbors_are_sorted_unique_and_match_board_neighbors() {
+        for width in 1..=6 {
+            for height in 1..=5 {
+                for wrap_x in [false, true] {
+                    let board = Board::new(width, height, wrap_x, Default::default());
+                    let geometry = board.geometry();
+                    for at in board.ids() {
+                        let mut expected = board.neighbors(at);
+                        expected.retain(|&neighbor| neighbor > at);
+                        expected.sort_unstable();
+                        let mut actual = Vec::new();
+                        geometry.visit_forward_neighbors(at, |neighbor| actual.push(neighbor));
+                        assert_eq!(
+                            actual, expected,
+                            "{width}×{height}, wrap={wrap_x}, id={at:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn river_edges_and_tiny_wrapping() {
         let mut b = Board::new(2, 2, true, crate::model::Plot::default());
