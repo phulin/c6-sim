@@ -116,6 +116,12 @@ impl<'g> PlayerView<'g> {
             .filter_map(|&id| self.owned_unit(id).map(|unit| (id, unit)))
     }
 
+    pub(crate) fn has_ordinary_attack_modes(&self, unit: &Unit) -> bool {
+        self.rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+            def.domain != crate::rules::Domain::Air && !def.attack_modes.is_empty()
+        })
+    }
+
     pub fn owned_city(&self, city: CityId) -> Option<&City> {
         self.game.cities.get(city).filter(|c| c.owner == self.actor)
     }

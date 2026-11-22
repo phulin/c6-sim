@@ -2,7 +2,7 @@ use super::{Activation, RandomPolicy};
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability},
     engine::{Command, Currency, Error},
-    ids::CityId,
+    ids::{CityId, UnitId},
     player_view::{ConstructionCategory, ConstructionMethod, PlayerView},
     rng::Rng,
     unit_orders::policy as unit_orders,
@@ -13,7 +13,14 @@ enum OptionalKind {
     Navigation,
     UnitOrders,
     Purchase,
+    Attack,
     Compatibility,
+}
+
+struct OwnedUnit {
+    id: UnitId,
+    movable: bool,
+    can_attack: bool,
 }
 
 const PURCHASE_CATEGORIES: [ConstructionCategory; 3] = [
@@ -48,11 +55,15 @@ impl RandomPolicy {
         let mut units: Vec<_> = view
             .owned_units()
             .filter(|(_, unit)| unit.hp > 0)
-            .map(|(id, unit)| (id, !unit.movement.is_empty()))
+            .map(|(id, unit)| OwnedUnit {
+                id,
+                movable: !unit.movement.is_empty(),
+                can_attack: unit.attacks_remaining > 0 && view.has_ordinary_attack_modes(unit),
+            })
             .collect();
-        units.sort_unstable_by_key(|&(id, _)| id);
-        let mut kinds = Vec::with_capacity(4);
-        if units.iter().any(|&(_, movable)| movable) {
+        units.sort_unstable_by_key(|unit| unit.id);
+        let mut kinds = Vec::with_capacity(5);
+        if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
         if !units.is_empty() {
@@ -61,6 +72,9 @@ impl RandomPolicy {
         if view.owned_cities().next().is_some() {
             kinds.push(OptionalKind::Purchase);
         }
+        if units.iter().any(|unit| unit.can_attack) {
+            kinds.push(OptionalKind::Attack);
+        }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
         while let Some(kind) = draw(&mut self.rng, &mut kinds) {
@@ -68,7 +82,7 @@ impl RandomPolicy {
                 OptionalKind::Navigation => self.choose_owned_order(
                     units
                         .iter()
-                        .filter_map(|&(id, movable)| movable.then_some(id)),
+                        .filter_map(|unit| unit.movable.then_some(unit.id)),
                     |unit| {
                         view.move_unit_destinations(unit)
                             .into_iter()
@@ -76,7 +90,7 @@ impl RandomPolicy {
                     },
                 ),
                 OptionalKind::UnitOrders => self
-                    .choose_owned_order(units.iter().map(|&(id, _)| id), |unit| {
+                    .choose_owned_order(units.iter().map(|unit| unit.id), |unit| {
                         view.unit_order_options(unit)
                     }),
                 OptionalKind::Purchase => {
@@ -91,6 +105,12 @@ impl RandomPolicy {
                     });
                     self.choose_owned_order(groups, |group| purchase_orders(view, group))
                 }
+                OptionalKind::Attack => self.choose_owned_order(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.can_attack.then_some(unit.id)),
+                    |unit| attack_orders(view, unit),
+                ),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -126,7 +146,10 @@ impl RandomPolicy {
         let families = actions.families.iter().filter(|family| {
             !matches!(
                 family.choices,
-                ActionFamily::Navigation(_) | ActionFamily::MoveTo(_) | ActionFamily::FoundCity(_)
+                ActionFamily::Navigation(_)
+                    | ActionFamily::MoveTo(_)
+                    | ActionFamily::FoundCity(_)
+                    | ActionFamily::Attack(_)
             )
         });
         ActionSpace::sample_families(
@@ -156,6 +179,26 @@ fn purchase_orders(
         })
 }
 
+fn attack_orders(view: &PlayerView<'_>, attacker: UnitId) -> impl Iterator<Item = Command> + use<> {
+    view.attack_options(attacker)
+        .into_iter()
+        .filter(|family| !matches!(family.availability, Availability::Unconfirmed { .. }))
+        .filter_map(|family| match family.choices {
+            ActionFamily::Attack(attack) => Some(attack),
+            _ => None,
+        })
+        .flat_map(|attack| {
+            attack
+                .targets
+                .into_iter()
+                .map(move |target| Command::Attack {
+                    mode: attack.mode,
+                    attacker,
+                    target,
+                })
+        })
+}
+
 fn compatibility_member(
     rng: &mut Rng,
     activation: &Activation,
@@ -169,6 +212,7 @@ fn compatibility_member(
                     | Command::MoveTo { .. }
                     | Command::FoundCity { .. }
                     | Command::Purchase { .. }
+                    | Command::Attack { .. }
             )
             && unit_orders::unit(command).is_none()
     };
@@ -276,7 +320,7 @@ mod tests {
         let sim = optional_sim(0, false);
         let view = sim.player_view().unwrap();
         for kind in [0, 1] {
-            let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 3)));
+            let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 4)));
             let command = stock
                 .choose_view(&view, || panic!("borrowed kind requested compatibility"))
                 .unwrap()
@@ -298,7 +342,7 @@ mod tests {
     fn stock_optional_retries_when_a_borrowed_kind_has_no_unused_order() {
         let sim = optional_sim(0, false);
         let view = sim.player_view().unwrap();
-        let mut policy = RandomPolicy::new(seed_for_kind(1, 3));
+        let mut policy = RandomPolicy::new(seed_for_kind(1, 4));
         policy.activation.begin(view.turn(), view.player());
         policy.activation.used = view
             .owned_units()
@@ -317,7 +361,7 @@ mod tests {
         let sim = optional_sim(128, false);
         let view = sim.player_view().unwrap();
         assert!(view.owned_units().count() > 128);
-        let mut policy = RandomPolicy::new(seed_for_kind(2, 3));
+        let mut policy = RandomPolicy::new(seed_for_kind(3, 4));
         policy.activation.begin(view.turn(), view.player());
         let focus = |focus| Command::SetCitizenFocus {
             city: CityId(0),
@@ -360,12 +404,65 @@ mod tests {
     fn stock_optional_purchase_skips_compatibility_export() {
         let sim = optional_sim(0, true);
         let view = sim.player_view().unwrap();
-        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 4)));
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 5)));
         let command = stock
             .choose_view(&view, || panic!("purchase requested compatibility"))
             .unwrap()
             .unwrap();
         assert!(matches!(command, Command::Purchase { .. }));
+        assert!(view.allows(&command).unwrap());
+        assert!(view.action_space().unwrap().contains(&command));
+    }
+
+    #[test]
+    fn stock_optional_attack_skips_compatibility_export() {
+        let mut sim = optional_sim(0, false);
+        let actor = sim.game.active_player;
+        let (attacker, origin) = sim
+            .game
+            .units
+            .iter()
+            .find_map(|(id, unit)| {
+                (unit.owner == actor && unit.kind == "warrior").then_some((id, unit.plot))
+            })
+            .unwrap();
+        let (target, enemy) = sim
+            .game
+            .units
+            .iter()
+            .find_map(|(id, unit)| {
+                (unit.owner != actor && unit.kind == "warrior").then_some((id, unit.owner))
+            })
+            .unwrap();
+        let plot = sim
+            .game
+            .board
+            .neighbors(origin)
+            .into_iter()
+            .find(|&plot| sim.game.units.iter().all(|(_, unit)| unit.plot != plot))
+            .unwrap();
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = crate::model::Terrain::Grassland;
+        tile.feature = None;
+        sim.game.board.cliff_edges.clear();
+        sim.game.units.get_mut(target).unwrap().plot = plot;
+        sim.game.diplomacy.relation_mut(actor, enemy).at_war = true;
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+        let view = sim.player_view().unwrap();
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 4)));
+        let command = stock
+            .choose_view(&view, || panic!("attack requested compatibility"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            command,
+            Command::Attack {
+                mode: crate::engine::AttackMode::Melee,
+                attacker,
+                target: crate::engine::AttackTarget::Unit(target),
+            }
+        );
         assert!(view.allows(&command).unwrap());
         assert!(view.action_space().unwrap().contains(&command));
     }
