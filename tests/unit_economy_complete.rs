@@ -433,6 +433,7 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
         .copied()
         .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
         .unwrap();
+    configuration_fixture::select(&mut sim, actor, &["retinues"]);
     let initial_footprint = c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor);
     let footprint = |sim: &Simulator| {
         c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor) - initial_footprint
@@ -469,7 +470,6 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
     };
     sim.execute(actor, purchase).unwrap();
     assert_eq!(footprint(&sim), 19);
-    configuration_fixture::select(&mut sim, actor, &["retinues"]);
     sim.game.units.get_mut(warrior).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
     refresh_visibility(&sim.rules, &mut sim.game);
     let upgrade = Command::UpgradeUnit { unit: warrior };
