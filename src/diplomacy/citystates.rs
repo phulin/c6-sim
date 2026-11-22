@@ -223,16 +223,19 @@ fn levy_units<'a>(
             .then_some((id, d.cost))
         })
 }
-/// Gold hundredths: combined production price at standard speed.
+/// Undiscounted base levy price at Standard speed, in hundredths of Gold.
 pub fn levy_cost(rules: &Ruleset, game: &Game, city_state: PlayerId) -> i32 {
     levy_units(rules, game, city_state)
         .map(|(_, cost)| cost)
         .fold(0, i32::saturating_add)
 }
+/// Levy price at the saved Game Speed with the actor's discounts, in hundredths of Gold.
 pub fn levy_price(rules: &Ruleset, game: &Game, actor: PlayerId, city_state: PlayerId) -> i32 {
-    discounted_levy_price(game, actor, levy_cost(rules, game, city_state))
+    levy_price_from_base(game, actor, levy_cost(rules, game, city_state))
 }
-fn discounted_levy_price(game: &Game, actor: PlayerId, mut paid: i32) -> i32 {
+fn levy_price_from_base(game: &Game, actor: PlayerId, cost: i32) -> i32 {
+    let speed = crate::environment::speed_percent(game);
+    let mut paid = i64::from(cost) * i64::from(speed) / 100;
     if game
         .players
         .get(actor)
@@ -260,7 +263,7 @@ fn discounted_levy_price(game: &Game, actor: PlayerId, mut paid: i32) -> i32 {
     }) {
         paid /= 2;
     }
-    paid
+    paid.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 fn prepare_levy(
     rules: &Ruleset,
@@ -293,15 +296,17 @@ fn prepare_levy(
         units.push(unit);
         cost = cost.saturating_add(production_cost);
     }
-    let paid = discounted_levy_price(game, actor, cost);
+    let paid = levy_price_from_base(game, actor, cost);
     if paid <= 0 || game.players.get(actor).is_none_or(|p| p.gold < paid) {
         return Err("no eligible army or insufficient levy gold");
     }
+    let speed = u64::from(crate::environment::speed_percent(game));
+    let duration = (30 * speed / 100).max(1) as u32;
     Ok(ArmyLevy {
         city_state,
         controller: actor,
         units,
-        expires: game.turn.saturating_add(30),
+        expires: game.turn.saturating_add(duration),
         paid,
         returned: false,
     })
@@ -331,8 +336,9 @@ pub(super) fn execute_levy(
     game: &mut Game,
     actor: PlayerId,
     city_state: PlayerId,
-) -> Result<(), &'static str> {
+) -> Result<u32, &'static str> {
     let levy = prepare_levy(rules, game, actor, city_state)?;
+    let duration = levy.expires - game.turn;
     let near_enemy = game.cities.iter().any(|(_, city)| {
         city.owner == city_state
             && game.cities.iter().any(|(_, enemy)| {
@@ -375,7 +381,7 @@ pub(super) fn execute_levy(
             near_enemy,
         },
     );
-    Ok(())
+    Ok(duration)
 }
 pub fn levy_army(
     rules: &Ruleset,
@@ -384,7 +390,10 @@ pub fn levy_army(
     city_state: PlayerId,
 ) -> Vec<String> {
     vec![match execute_levy(rules, game, actor, city_state) {
-        Ok(()) => format!("City-state {} army levied for thirty rounds", city_state.0),
+        Ok(duration) => format!(
+            "City-state {} army levied for {duration} rounds",
+            city_state.0
+        ),
         Err(e) => format!("levy rejected: {e}"),
     }]
 }
