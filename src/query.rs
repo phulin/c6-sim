@@ -11,7 +11,8 @@ use std::{cell::OnceCell, collections::BTreeMap};
 use crate::city_economy::{HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
 use crate::modifier::{
-    Adjustments, Context, Effect, Modifier, Target, WonderChannel, city_modifiers,
+    Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, Target, WonderChannel,
+    city_modifiers,
 };
 use crate::trade::CityTradeRouteIndex;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
@@ -121,13 +122,15 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let balance = non_luxury_amenities(rules, game, city, c);
+    let powered = PoweredBuildingAmenities::new(rules, game, c.owner);
+    let balance = non_luxury_amenities(rules, game, city, c, &powered);
     balance.with_luxuries(luxury_amenities_for_city(
         rules,
         game,
         c.owner,
         city,
         Some(balance),
+        &powered,
     ))
 }
 
@@ -156,6 +159,7 @@ fn non_luxury_amenities(
     game: &Game,
     city_id: CityId,
     city: &City,
+    powered: &PoweredBuildingAmenities<'_>,
 ) -> AmenityBalance {
     let context = city_context(game, city);
     let modifier_amenities = modifiers(rules, game, city.owner, Some(city))
@@ -174,6 +178,7 @@ fn non_luxury_amenities(
         city,
         city_modifiers(rules, game, city_id, WonderChannel::Amenities),
         modifier_amenities,
+        powered,
     )
 }
 
@@ -184,6 +189,7 @@ fn non_luxury_amenities_with_modifiers(
     city: &City,
     wonder_modifiers: Adjustments,
     modifier_amenities: i32,
+    powered: &PoweredBuildingAmenities<'_>,
 ) -> AmenityBalance {
     let mut total = city.amenities_bonus + 2 * i32::from(crate::capital::has_palace(game, city_id));
     for id in &city.districts {
@@ -214,7 +220,7 @@ fn non_luxury_amenities_with_modifiers(
         + crate::diplomacy::war_weariness_city_amenities(game, city_id)
         + crate::civilization::traits::amenities(rules, game, city_id)
         + crate::religion::amenities(rules, game, city_id)
-        + crate::environment::city_amenities(rules, game, city_id)
+        + powered.for_city(city_id, city.plot)
         + crate::ordinary_content::amenities_without_modifiers(rules, game, city_id)
         + crate::diplomacy::citystate_amenities(game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
@@ -456,16 +462,19 @@ pub(crate) fn owner_city_yield_facts<'a>(
     owner: PlayerId,
     cities: &'a [CityId],
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
-    let owner_allocation = OnceCell::new();
+    let owner_amenities = OwnerYieldAmenities {
+        luxuries: OnceCell::new(),
+        powered: PoweredBuildingAmenities::new(rules, game, owner),
+    };
     let trade_routes = OnceCell::new();
     cities.iter().copied().filter_map(move |id| {
         let city = game.cities.get(id)?;
-        let allocation = (city.owner == owner).then_some(&owner_allocation);
+        let amenities = (city.owner == owner).then_some(&owner_amenities);
         let routes = (cities.len() > 1)
             .then(|| trade_routes.get_or_init(|| CityTradeRouteIndex::new(game, cities)));
         Some((
             id,
-            city_yields_inner(rules, game, id, city, allocation, routes),
+            city_yields_inner(rules, game, id, city, amenities, routes),
         ))
     })
 }
@@ -475,7 +484,7 @@ fn city_yields_inner(
     game: &Game,
     id: CityId,
     c: &City,
-    owner_allocation: Option<&OnceCell<LuxuryAllocation>>,
+    owner_amenities: Option<&OwnerYieldAmenities<'_>>,
     trade_routes: Option<&CityTradeRouteIndex<'_>>,
 ) -> CityYieldFacts {
     let mut y = worked_plot_yields(rules, game, id, c.plot);
@@ -585,7 +594,7 @@ fn city_yields_inner(
     y = apply_yield_percent(y, percent);
     let y = crate::diplomacy::modify_city_yields(rules, game, id, y)
         .scale_percent(100 + crate::civilization::traits::city_yield_percent(rules, game, id));
-    let amenities = city_yield_amenities(rules, game, c.owner, id, owner_allocation, || {
+    let amenities = city_yield_amenities(rules, game, c.owner, id, owner_amenities, |powered| {
         non_luxury_amenities_with_modifiers(
             rules,
             game,
@@ -593,6 +602,7 @@ fn city_yields_inner(
             c,
             wonder_modifiers,
             modifier_amenities,
+            powered,
         )
     });
     let happiness = HappinessLevel::from_amenities(amenities);
@@ -2442,7 +2452,8 @@ pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    luxury_amenities_for_city(rules, game, c.owner, city, None)
+    let powered = PoweredBuildingAmenities::new(rules, game, c.owner);
+    luxury_amenities_for_city(rules, game, c.owner, city, None, &powered)
 }
 
 fn luxury_amenities_for_city(
@@ -2451,11 +2462,12 @@ fn luxury_amenities_for_city(
     owner: PlayerId,
     requested: CityId,
     requested_balance: Option<AmenityBalance>,
+    powered: &PoweredBuildingAmenities<'_>,
 ) -> i32 {
     let allocation = allocate_luxuries(rules, game, owner, |id, city| {
         requested_balance
             .filter(|_| id == requested)
-            .unwrap_or_else(|| non_luxury_amenities(rules, game, id, city))
+            .unwrap_or_else(|| non_luxury_amenities(rules, game, id, city, powered))
     });
     let allocated = allocation
         .cities
@@ -2465,26 +2477,32 @@ fn luxury_amenities_for_city(
     allocation.universal.saturating_add(allocated)
 }
 
+struct OwnerYieldAmenities<'a> {
+    luxuries: OnceCell<LuxuryAllocation>,
+    powered: PoweredBuildingAmenities<'a>,
+}
+
 fn city_yield_amenities(
     rules: &Ruleset,
     game: &Game,
     owner: PlayerId,
     id: CityId,
-    owner_allocation: Option<&OnceCell<LuxuryAllocation>>,
-    balance: impl Fn() -> AmenityBalance,
+    owner_amenities: Option<&OwnerYieldAmenities<'_>>,
+    balance: impl Fn(&PoweredBuildingAmenities<'_>) -> AmenityBalance,
 ) -> i32 {
-    let Some(owner_allocation) = owner_allocation else {
-        let balance = balance();
-        let luxuries = luxury_amenities_for_city(rules, game, owner, id, Some(balance));
+    let Some(amenities) = owner_amenities else {
+        let powered = PoweredBuildingAmenities::new(rules, game, owner);
+        let balance = balance(&powered);
+        let luxuries = luxury_amenities_for_city(rules, game, owner, id, Some(balance), &powered);
         return balance.with_luxuries(luxuries);
     };
-    let allocation = owner_allocation.get_or_init(|| {
+    let allocation = amenities.luxuries.get_or_init(|| {
         let mut allocation = allocate_luxuries(rules, game, owner, |candidate, city| {
             if candidate == id {
                 // The first yield quote has already evaluated this city's modifiers.
-                balance()
+                balance(&amenities.powered)
             } else {
-                non_luxury_amenities(rules, game, candidate, city)
+                non_luxury_amenities(rules, game, candidate, city, &amenities.powered)
             }
         });
         allocation.cities.sort_unstable_by_key(|entry| entry.id);
@@ -2499,7 +2517,7 @@ fn city_yield_amenities(
             .with_luxuries(allocation.universal.saturating_add(city.allocated))
     } else {
         // Universal allocations never need to collect owner-wide balances.
-        balance().with_luxuries(allocation.universal)
+        balance(&amenities.powered).with_luxuries(allocation.universal)
     }
 }
 
@@ -2577,3 +2595,103 @@ pub fn can_research(rules: &Ruleset, game: &Game, owner: PlayerId, key: &str, ci
 }
 
 pub(crate) use construction::truth_can_construct_building;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        environment,
+        hex::Board,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn owner_yield_facts_share_powered_amenities_for_live_city_owners() {
+        let mut rules = Ruleset::stock();
+        rules.resources.get_mut("diamonds").unwrap().amenity_cities = 1;
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.board = Board::new(16, 8, false, Plot::default());
+        let owner = game.active_player;
+        let rival = game.players.ids().find(|&id| id != owner).unwrap();
+        let add_city = |game: &mut Game, owner, plot| {
+            let city = game.cities.insert(City {
+                owner,
+                plot,
+                population: 6,
+                territory: [plot].into(),
+                ..City::default()
+            });
+            *game.board.get_mut(plot).unwrap() = Plot {
+                city: Some(city),
+                owner: Some(owner),
+                ..Plot::default()
+            };
+            city
+        };
+        let add_building = |game: &mut Game, city, plot, kind: &str, building: &str| {
+            let district = game.districts.insert(District {
+                city,
+                plot: PlotId(plot),
+                kind: kind.into(),
+                buildings: [building.into()].into(),
+                ..District::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(district);
+            district
+        };
+        let first = add_city(&mut game, owner, PlotId(0));
+        let second = add_city(&mut game, owner, PlotId(6));
+        let shared_source = add_city(&mut game, owner, PlotId(3));
+        let foreign = add_city(&mut game, rival, PlotId(10));
+        // Captured and omitted cities are evaluated by live ownership.
+        game.players.get_mut(owner).unwrap().cities = vec![first, second, foreign];
+        game.players.get_mut(rival).unwrap().cities = vec![shared_source];
+        for (city, site) in [(shared_source, 19), (foreign, 26)] {
+            add_building(&mut game, city, site, "industrial_zone", "factory");
+            game.cities.get_mut(city).unwrap().production =
+                Some(Production::Project("industrial_zone_logistics".into()));
+        }
+        let stadium = add_building(
+            &mut game,
+            shared_source,
+            4,
+            "entertainment_complex",
+            "stadium",
+        );
+        add_building(&mut game, foreign, 11, "neighborhood", "shopping_mall");
+
+        let input = [foreign, CityId(u32::MAX), second, first, second];
+        for competing_luxuries in [false, true] {
+            if competing_luxuries {
+                game.players
+                    .get_mut(owner)
+                    .unwrap()
+                    .resources
+                    .insert("diamonds".into(), 1);
+            }
+            assert_eq!(environment::city_amenities(&rules, &game, first), 2);
+            assert_eq!(environment::city_amenities(&rules, &game, second), 2);
+            assert_eq!(environment::city_amenities(&rules, &game, foreign), 1);
+            let quote = |id, facts: CityYieldFacts| (id, facts.yields, facts.happiness);
+            let expected: Vec<_> = input
+                .into_iter()
+                .filter_map(|id| city_yield_facts(&rules, &game, id).map(|facts| quote(id, facts)))
+                .collect();
+            let actual: Vec<_> = owner_city_yield_facts(&rules, &game, owner, &input)
+                .map(|(id, facts)| quote(id, facts))
+                .collect();
+            assert_eq!(actual, expected);
+        }
+        game.districts.get_mut(stadium).unwrap().pillaged = true;
+        assert_eq!(environment::city_amenities(&rules, &game, second), 0);
+    }
+}

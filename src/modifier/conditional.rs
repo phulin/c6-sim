@@ -4,6 +4,7 @@ use crate::{
     civilization::{ContentKind, infrastructure},
     culture::Class,
     diplomacy::{CityStateCategory, suzerain},
+    environment::ActorPowerLookup,
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Feature, Game, Key, PlayerKind, Plot, Terrain},
@@ -17,7 +18,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    cell::{LazyCell, OnceCell},
+    cell::{LazyCell, OnceCell, RefCell},
+    cmp::Reverse,
     collections::BTreeMap,
 };
 
@@ -2273,72 +2275,126 @@ fn powered_amenity_building<'a>(
         let &(_, radius, amount) = POWERED_AMENITY_BUILDINGS
             .iter()
             .find(|(building, _, _)| *building == key)?;
-        grants.extend(Rule::powered_building_amenities(radius, amount).powered_building_value());
+        grants.push((radius, amount));
     }
     let family = infrastructure::root(rules, ContentKind::Building, key).ok()?;
     Some(PoweredAmenityBuilding { family, grants })
 }
 
-/// Apply the strongest powered Amenity grant per building family. The recipient's
-/// own city can receive its regional grant as well as its ordinary base Amenities.
+struct PoweredAmenityGrant {
+    source: CityId,
+    plot: PlotId,
+    radius: Option<u32>,
+    amount: i32,
+}
+
+/// Reuse source discovery and live Power across one owner's immutable city queries.
+pub(crate) struct PoweredBuildingAmenities<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+    families: OnceCell<BTreeMap<&'a str, Vec<PoweredAmenityGrant>>>,
+    range_bonus: OnceCell<u32>,
+    power: ActorPowerLookup<'a>,
+    power_by_city: RefCell<BTreeMap<CityId, bool>>,
+}
+
+impl<'a> PoweredBuildingAmenities<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, owner: PlayerId) -> Self {
+        Self {
+            rules,
+            game,
+            owner,
+            families: OnceCell::new(),
+            range_bonus: OnceCell::new(),
+            power: ActorPowerLookup::new(rules, game, owner),
+            power_by_city: RefCell::new(BTreeMap::new()),
+        }
+    }
+
+    fn discover_sources(&self) -> BTreeMap<&'a str, Vec<PoweredAmenityGrant>> {
+        let mut buildings = BTreeMap::new();
+        let mut families = BTreeMap::<_, Vec<_>>::new();
+        for (_, district) in self.game.districts.iter() {
+            if district.buildings.is_empty()
+                || !self
+                    .game
+                    .cities
+                    .get(district.city)
+                    .is_some_and(|city| city.owner == self.owner)
+            {
+                continue;
+            }
+            for key in district.operating_buildings() {
+                let Some(building) = buildings
+                    .entry(key.as_str())
+                    .or_insert_with(|| powered_amenity_building(self.rules, key))
+                else {
+                    continue;
+                };
+                let grants = families.entry(building.family).or_default();
+                for &(radius, amount) in &building.grants {
+                    grants.push(PoweredAmenityGrant {
+                        source: district.city,
+                        plot: district.plot,
+                        radius,
+                        amount,
+                    });
+                }
+            }
+        }
+        for grants in families.values_mut() {
+            grants.sort_unstable_by_key(|grant| Reverse(grant.amount));
+        }
+        families
+    }
+
+    /// Apply the strongest powered grant per family, including any grant from
+    /// the recipient's own city.
+    pub(crate) fn for_city(&self, city: CityId, plot: PlotId) -> i32 {
+        let families = self.families.get_or_init(|| self.discover_sources());
+        let location = RecipientLocation {
+            owner: self.owner,
+            plot,
+        };
+        let mut power_by_city = self.power_by_city.borrow_mut();
+        families
+            .values()
+            .filter_map(|grants| {
+                grants
+                    .iter()
+                    .find(|grant| {
+                        let reaches = match grant.radius {
+                            None => grant.source == city,
+                            Some(radius) => location.within_radius_with_bonus(
+                                &self.game.board,
+                                grant.plot,
+                                radius,
+                                || {
+                                    *self.range_bonus.get_or_init(|| {
+                                        crate::diplomacy::citystate_regional_range(
+                                            self.game, self.owner,
+                                        )
+                                    })
+                                },
+                            ),
+                        };
+                        reaches
+                            && *power_by_city
+                                .entry(grant.source)
+                                .or_insert_with(|| self.power.power(grant.source).is_powered())
+                    })
+                    .map(|grant| grant.amount)
+            })
+            .fold(0, i32::saturating_add)
+    }
+}
+
 pub(crate) fn powered_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(recipient) = game.cities.get(city) else {
         return 0;
     };
-    let location = RecipientLocation {
-        owner: recipient.owner,
-        plot: recipient.plot,
-    };
-    let power = crate::environment::actor_power_lookup(rules, game, location.owner);
-    let range_bonus =
-        LazyCell::new(|| crate::diplomacy::citystate_regional_range(game, location.owner));
-    let mut power_by_city = BTreeMap::new();
-    let mut buildings = BTreeMap::new();
-    let mut families = BTreeMap::<&str, i32>::new();
-    for (_, district) in game.districts.iter() {
-        if district.buildings.is_empty() {
-            continue;
-        }
-        for key in district.operating_buildings() {
-            let Some(building) = buildings
-                .entry(key.as_str())
-                .or_insert_with(|| powered_amenity_building(rules, key))
-            else {
-                continue;
-            };
-            let current = families.get(building.family).copied();
-            let amount = building
-                .grants
-                .iter()
-                .copied()
-                .filter(|&(radius, amount)| {
-                    current.is_none_or(|current| amount > current)
-                        && match radius {
-                            None => district.city == city,
-                            Some(radius) => location.within_radius_with_bonus(
-                                &game.board,
-                                district.plot,
-                                radius,
-                                || *range_bonus,
-                            ),
-                        }
-                })
-                .map(|(_, amount)| amount)
-                .max();
-            if let Some(amount) = amount
-                && game
-                    .cities
-                    .get(district.city)
-                    .is_some_and(|source| location.same_owner(source.owner))
-                && *power_by_city
-                    .entry(district.city)
-                    .or_insert_with(|| power(district.city).is_powered())
-            {
-                families.insert(building.family, amount);
-            }
-        }
-    }
-    families.into_values().fold(0, i32::saturating_add)
+    PoweredBuildingAmenities::new(rules, game, recipient.owner).for_city(city, recipient.plot)
 }
 
 pub(crate) enum PlotBuildingEffect {

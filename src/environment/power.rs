@@ -422,23 +422,45 @@ pub fn effective_power(rules: &Ruleset, game: &Game, city: CityId) -> Power {
 }
 
 /// Reuse the first necessary replay across a single actor's city queries.
+pub(crate) struct ActorPowerLookup<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    allocation: std::cell::OnceCell<BTreeMap<CityId, Power>>,
+}
+
+impl<'a> ActorPowerLookup<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Self {
+        Self {
+            rules,
+            game,
+            actor,
+            allocation: std::cell::OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn power(&self, city: CityId) -> Power {
+        if let Some(power) = self.allocation.get() {
+            return power.get(&city).cloned().unwrap_or_default();
+        }
+        let Some(c) = self.game.cities.get(city).filter(|c| c.owner == self.actor) else {
+            return Power::default();
+        };
+        direct_power(self.rules, self.game, city, c).unwrap_or_else(|| {
+            self.allocation
+                .get_or_init(|| paid_network(self.rules, self.game, self.actor))[&city]
+                .clone()
+        })
+    }
+}
+
 pub(crate) fn actor_power_lookup<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Fn(CityId) -> Power + 'a {
-    let allocation = std::cell::OnceCell::<BTreeMap<CityId, Power>>::new();
-    move |city| {
-        if let Some(power) = allocation.get() {
-            return power.get(&city).cloned().unwrap_or_default();
-        }
-        let Some(c) = game.cities.get(city).filter(|c| c.owner == actor) else {
-            return Power::default();
-        };
-        direct_power(rules, game, city, c).unwrap_or_else(|| {
-            allocation.get_or_init(|| paid_network(rules, game, actor))[&city].clone()
-        })
-    }
+    let lookup = ActorPowerLookup::new(rules, game, actor);
+    move |city| lookup.power(city)
 }
 
 pub(super) fn power_breakdowns(

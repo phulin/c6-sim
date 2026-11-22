@@ -10,6 +10,7 @@ mod movement;
 pub use combat::{
     CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
 };
+pub(crate) use conditional::PoweredBuildingAmenities;
 pub use conditional::{
     Adjustments, BuildingModifier, ItemProductionTarget, LandTraining, Operation, PolicyModifier,
     Recipient, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
