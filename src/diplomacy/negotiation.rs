@@ -1037,45 +1037,133 @@ pub fn war_weariness_city_amenities(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let Some(p) = game.players.get(c.owner) else {
-        return 0;
-    };
-    let mut remaining = -war_weariness_amenities(game, c.owner);
-    if remaining <= 0 {
-        return 0;
+    WarWeariness::new(game, c.owner).map_or(0, |weariness| weariness.for_city(city, c))
+}
+
+/// Shares War Weariness calculations when evaluating competing cities' Amenity balances.
+pub(crate) fn war_weariness_for_cities(
+    game: &Game,
+    owner: PlayerId,
+    city_count: usize,
+) -> impl Fn(CityId, &City) -> i32 + '_ {
+    let weariness = WarWeariness::new(game, owner);
+    let allocation = weariness.as_ref().and_then(|weariness| {
+        // Small groups can evaluate directly without allocating or sorting.
+        const MIN_BATCH_CITIES: usize = 12;
+        (city_count >= MIN_BATCH_CITIES && weariness.player.cities.len() >= MIN_BATCH_CITIES)
+            .then(|| weariness.remaining_by_priority())
+    });
+    move |id, city| {
+        weariness.as_ref().map_or(0, |weariness| {
+            let Some(allocation) = &allocation else {
+                return weariness.for_city(id, city);
+            };
+            let priority = weariness.priority(id, city);
+            let ahead = allocation.partition_point(|&(other, _)| other < priority);
+            let remaining = ahead
+                .checked_sub(1)
+                .map_or(weariness.remaining, |index| allocation[index].1);
+            -remaining.min(war_weariness_cap(city))
+        })
     }
-    let battle = game.systems.diplomacy.weariness_battle_plots.get(&c.owner);
-    let priority = |id, city: &City| {
+}
+
+type WarWearinessPriority = (bool, std::cmp::Reverse<u32>, u32, CityId);
+
+struct WarWeariness<'a> {
+    game: &'a Game,
+    player: &'a Player,
+    owner: PlayerId,
+    battle: Option<PlotId>,
+    remaining: i32,
+}
+
+impl<'a> WarWeariness<'a> {
+    fn new(game: &'a Game, owner: PlayerId) -> Option<Self> {
+        let remaining = -war_weariness_amenities(game, owner);
+        if remaining <= 0 {
+            return None;
+        }
+        Some(Self {
+            game,
+            player: game.players.get(owner)?,
+            owner,
+            battle: game
+                .systems
+                .diplomacy
+                .weariness_battle_plots
+                .get(&owner)
+                .copied(),
+            remaining,
+        })
+    }
+
+    fn priority(&self, id: CityId, city: &City) -> WarWearinessPriority {
         (
             city.founder == city.owner,
             std::cmp::Reverse(city.population),
-            battle
-                .and_then(|&plot| game.board.distance(city.plot, plot))
+            self.battle
+                .and_then(|plot| self.game.board.distance(city.plot, plot))
                 .unwrap_or(u32::MAX),
             id,
         )
-    };
-    let cap = |city: &City| {
-        let demand = crate::city_economy::amenity_demand(city.population);
-        if city.founder == city.owner {
-            demand
-        } else {
-            demand.saturating_mul(4)
-        }
-    };
-    let rank = priority(city, c);
-    for &id in &p.cities {
-        if let Some(other) = game.cities.get(id)
-            && other.owner == c.owner
-            && priority(id, other) < rank
-        {
-            remaining -= cap(other);
-            if remaining <= 0 {
-                return 0;
+    }
+
+    fn cities(&self) -> impl Iterator<Item = (CityId, &City)> + '_ {
+        self.player.cities.iter().filter_map(|&id| {
+            let city = self
+                .game
+                .cities
+                .get(id)
+                .filter(|city| city.owner == self.owner)?;
+            Some((id, city))
+        })
+    }
+
+    fn for_city(&self, id: CityId, city: &City) -> i32 {
+        let mut remaining = self.remaining;
+        let priority = self.priority(id, city);
+        for (id, other) in self.cities() {
+            if self.priority(id, other) < priority {
+                remaining -= war_weariness_cap(other);
+                if remaining <= 0 {
+                    return 0;
+                }
             }
         }
+        -remaining.min(war_weariness_cap(city))
     }
-    -remaining.min(cap(c))
+
+    fn remaining_by_priority(&self) -> Vec<(WarWearinessPriority, i32)> {
+        let mut cities: Vec<_> = self
+            .cities()
+            .map(|(id, city)| (self.priority(id, city), war_weariness_cap(city)))
+            .collect();
+        cities.sort_unstable_by_key(|&(priority, _)| priority);
+        let mut remaining = self.remaining;
+        let mut used = 0;
+        for (_, cap) in &mut cities {
+            remaining = (remaining - *cap).max(0);
+            *cap = remaining;
+            used += 1;
+            if remaining == 0 {
+                break;
+            }
+        }
+        // A city's penalty depends on the caps strictly ahead of its priority.
+        // Keeping the exhausted entry also handles a queried city absent from the roster.
+        cities.truncate(used);
+        cities
+    }
+}
+
+fn war_weariness_cap(city: &City) -> i32 {
+    let demand = crate::city_economy::amenity_demand(city.population);
+    if city.founder == city.owner {
+        demand
+    } else {
+        demand.saturating_mul(4)
+    }
 }
 pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
     let exists = |id| game.players.contains(id);
