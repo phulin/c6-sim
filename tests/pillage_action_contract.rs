@@ -1,8 +1,10 @@
 use c6_sim::{
-    MovementPoints,
+    MovementPoints, RouteTier,
     action_space::{ActionFamily, Availability},
+    air::{self, Aircraft, Base},
+    civilization::{ContentKind, UniqueContent},
     content::stock_ruleset,
-    engine::{Command as EngineCommand, Simulator},
+    engine::{Command as EngineCommand, Error, Simulator},
     ids::*,
     model::*,
     production::ConstructionStatus,
@@ -142,6 +144,180 @@ fn empty_government_plaza_offers_direct_district_pillage() {
     assert!(sim.game.districts.get(district).unwrap().pillaged);
     assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, gold + 5000);
     assert_eq!(sim.game.rng, before);
+}
+
+#[test]
+fn same_tile_route_pillage_and_repair_apply_only_the_selected_damage() {
+    let mut sim = fixture();
+    let raider = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    sim.game.units.get_mut(raider).unwrap().movement = MovementPoints::from_quarters(1);
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.owner = Some(ACTOR);
+    tile.road = RouteTier::Ancient;
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: true,
+    });
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let pillage = Command::Pillage {
+        unit: raider,
+        target: PillageTarget::Route,
+    };
+    assert!(
+        tactics::action_options(&sim.rules, &observe(&sim))
+            .iter()
+            .any(|family| matches!(
+                (&family.availability, &family.choices),
+                (Availability::Conditional { .. }, ActionFamily::Tactics(commands))
+                    if commands.contains(&pillage)
+            ))
+    );
+    let report = sim.execute(ACTOR, tactical(pillage)).unwrap();
+    assert_eq!(report.events[0], "tactical action completed");
+    assert_eq!(
+        sim.game.units.get(raider).unwrap().movement,
+        MovementPoints::ZERO
+    );
+    assert!(sim.game.board.get(ORIGIN).unwrap().route_is_pillaged());
+
+    let builder = add_unit(&mut sim.game, ACTOR, "builder", ORIGIN);
+    let repair = Command::Repair {
+        unit: builder,
+        target: PillageTarget::Route,
+    };
+    let before = serde_json::to_value(&sim.game).unwrap();
+    let denied = "tactical prerequisites unmet";
+    assert_eq!(
+        sim.execute(ACTOR, tactical(repair.clone())).unwrap_err(),
+        Error::Invalid(denied.into())
+    );
+    assert_eq!(
+        tactics::apply(&sim.rules, &mut sim.game, ACTOR, repair.clone()),
+        [denied]
+    );
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+
+    let worker = sim.game.units.get_mut(builder).unwrap();
+    worker.charges = 1;
+    worker.standing_order = StandingOrder::Sleep;
+    let report = sim.execute(ACTOR, tactical(repair)).unwrap();
+    assert_eq!(report.events[0], "tactical action completed");
+    let tile = sim.game.board.get(ORIGIN).unwrap();
+    assert_eq!(tile.operational_route(), RouteTier::Ancient);
+    assert!(tile.improvement.as_ref().unwrap().pillaged);
+    let worker = sim.game.units.get(builder).unwrap();
+    assert_eq!(worker.charges, 1);
+    assert_eq!(worker.movement, MovementPoints::ZERO);
+    assert_eq!(worker.standing_order, StandingOrder::None);
+    assert_eq!(worker.activity, UnitActivity::Idle);
+}
+
+#[test]
+fn direct_replacement_pillage_uses_exact_award_when_the_family_has_none() {
+    use tactics::Plunder;
+
+    for (family_award, expected) in [(None, 2500), (Some(Plunder::Faith(10)), 1000)] {
+        let mut sim = fixture();
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules.improvements.insert(
+            "test_base".into(),
+            c6_sim::rules::ImprovementDef {
+                pillage_reward: family_award,
+                ..Default::default()
+            },
+        );
+        rules.improvements.insert(
+            "test_replacement".into(),
+            c6_sim::rules::ImprovementDef {
+                pillage_reward: Some(Plunder::Faith(25)),
+                ..Default::default()
+            },
+        );
+        rules.unique_content.insert(
+            "test_replacement".into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Improvement,
+                civilization: None,
+                leader: None,
+                replaces: Some("test_base".into()),
+            },
+        );
+        let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+        let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+        tile.owner = Some(ENEMY);
+        tile.improvement = Some(Improvement {
+            kind: "test_replacement".into(),
+            pillaged: false,
+        });
+        refresh_visibility(&sim.rules, &mut sim.game);
+
+        let before = sim.game.players.get(ACTOR).unwrap().faith;
+        sim.execute(
+            ACTOR,
+            tactical(Command::Pillage {
+                unit,
+                target: PillageTarget::Improvement,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            sim.game.players.get(ACTOR).unwrap().faith,
+            before + expected
+        );
+        let improvement = sim
+            .game
+            .board
+            .get(ORIGIN)
+            .unwrap()
+            .improvement
+            .as_ref()
+            .unwrap();
+        assert_eq!(improvement.kind, "test_replacement");
+        assert!(improvement.pillaged);
+    }
+}
+
+#[test]
+fn based_aircraft_cannot_directly_pillage_its_neutral_airstrip() {
+    let mut sim = fixture();
+    let unit = add_unit(&mut sim.game, ACTOR, "fighter", ORIGIN);
+    add_unit(&mut sim.game, ACTOR, "builder", ORIGIN);
+    sim.game.board.get_mut(ORIGIN).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    sim.game.systems.air.aircraft.insert(
+        unit,
+        Aircraft {
+            base: Base::Airstrip(ORIGIN),
+            patrol: None,
+        },
+    );
+    refresh_visibility(&sim.rules, &mut sim.game);
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+
+    let command = Command::Pillage {
+        unit,
+        target: PillageTarget::Improvement,
+    };
+    let observation = observe(&sim);
+    assert!(observation.visible.contains(&ORIGIN));
+    assert!(
+        tactics::action_options(&sim.rules, &observation)
+            .iter()
+            .all(|family| !matches!(
+                &family.choices,
+                ActionFamily::Tactics(commands) if commands.contains(&command)
+            ))
+    );
+    let before = serde_json::to_value(&sim.game).unwrap();
+    assert_eq!(
+        sim.execute(ACTOR, tactical(command)).unwrap_err(),
+        Error::Invalid("tactical prerequisites unmet".into())
+    );
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
 }
 
 #[test]

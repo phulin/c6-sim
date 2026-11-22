@@ -245,30 +245,9 @@ pub fn validate(
         Command::CoastalRaid { unit, plot, target } => {
             coastal::prepare_for_player(rules, game, actor, p, *unit, *plot, target).is_some()
         }
-        Command::Pillage { unit, target } => {
-            ready(*unit).is_some_and(|u| pillage::validate_direct(rules, game, actor, u, target))
+        Command::Pillage { .. } | Command::Repair { .. } => {
+            pillage::prepare_for_player(rules, game, actor, cmd).is_some()
         }
-        Command::Repair { unit, target } => ready(*unit).is_some_and(|u| {
-            let Some(tile) = game.board.get(u.plot) else {
-                return false;
-            };
-            if !crate::engine::workers::capabilities(rules, u).repair
-                || u.charges == 0
-                || (tile.owner != Some(actor)
-                    && !(matches!(target, PillageTarget::Improvement)
-                        && pillage::neutral_engineer_infrastructure(tile)))
-            {
-                return false;
-            }
-            match target {
-                PillageTarget::Improvement => crate::engine::workers::improvement_repair_available(
-                    tile,
-                    crate::environment::drought_at(game, u.plot),
-                ),
-                PillageTarget::Route => tile.route_is_pillaged(),
-                _ => false,
-            }
-        }),
         Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. } => {
             return DefensiveStrikePlan::prepare(rules, game, actor, cmd).map(|_| ());
         }
@@ -393,6 +372,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if matches!(cmd, Command::Pillage { .. } | Command::Repair { .. }) {
+        return match prepare_infrastructure_action(rules, game, actor, &cmd) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
@@ -409,7 +394,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         _ => Vec::new(),
     };
     let mut events = vec![];
-    let repair = matches!(cmd, Command::Repair { .. });
     match cmd {
         Command::Paradrop { .. } => unreachable!("Paradrop uses a prepared action"),
         Command::PlunderTradeRoute { .. } => unreachable!("trade plunder uses a prepared action"),
@@ -433,18 +417,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 events.push("civilian liberated".into());
             }
         }
-        Command::Pillage { unit, target } | Command::Repair { unit, target } => {
-            let plot = game.units.get(unit).unwrap().plot;
-            let tile = game.board.get(plot).unwrap();
-            let shared = if repair {
-                None
-            } else {
-                tile.owner.and_then(|enemy| {
-                    crate::civilization::enkidu::recipient(rules, game, unit, enemy)
-                })
-            };
-            let damage = InfrastructureDamage::on_tile(rules, game, plot, tile, target);
-            apply_pillage(rules, game, actor, unit, damage, repair, shared);
+        Command::Pillage { .. } | Command::Repair { .. } => {
+            unreachable!("infrastructure actions carry a prepared plan")
         }
         Command::CaptureCivilian { unit, target } => {
             let plot = game.units.get(target).unwrap().plot;
@@ -752,42 +726,60 @@ fn set_infrastructure_damage(
     }
 }
 
+fn pillage_movement_cost(game: &Game, unit: UnitId) -> crate::MovementPoints {
+    crate::MovementPoints::from_whole(
+        crate::civilization::complete::pillage_movement_cost(game, unit)
+            .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 }),
+    )
+}
+
+struct PillageEffects {
+    movement_cost: crate::MovementPoints,
+    shared: Option<crate::civilization::enkidu::Recipient>,
+    exact_reward_kind: Option<Key>,
+}
+
 fn apply_pillage(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     unit: UnitId,
     damage: InfrastructureDamage,
-    repair: bool,
     shared: Option<crate::civilization::enkidu::Recipient>,
 ) {
-    set_infrastructure_damage(rules, game, &damage, repair);
-    let pillage_cost = crate::civilization::complete::pillage_movement_cost(game, unit)
-        .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
+    set_infrastructure_damage(rules, game, &damage, false);
+    let effects = PillageEffects {
+        movement_cost: pillage_movement_cost(game, unit),
+        shared,
+        exact_reward_kind: None,
+    };
+    finish_pillage(rules, game, actor, unit, &damage, effects);
+}
+
+fn finish_pillage(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    unit: UnitId,
+    damage: &InfrastructureDamage,
+    effects: PillageEffects,
+) {
     let u = game.units.get_mut(unit).unwrap();
-    if repair {
-        u.resume_attention();
-        u.movement = crate::MovementPoints::ZERO;
-    } else {
-        u.mark_activity();
-        u.movement = u
-            .movement
-            .spend(crate::MovementPoints::from_whole(pillage_cost));
-    }
-    if !repair {
-        let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &damage.kind);
-        let (mut reward, healing) =
-            pillage_reward(rules, game, actor, &damage.kind, damage.district_target())
-                .expect("validated plunder type");
-        reward += bonus;
-        crate::civilization::enkidu::share_plunder(rules, game, shared, reward, healing);
-        let p = game.players.get_mut(actor).unwrap();
-        p.add_generated_gold(reward.gold);
-        p.add_generated_faith(reward.faith);
-        crate::research::credit_yields(rules, game, actor, reward.science, reward.culture);
-        let u = game.units.get_mut(unit).unwrap();
-        u.hp = (u.hp + healing).min(100);
-    }
+    u.mark_activity();
+    u.movement = u.movement.spend(effects.movement_cost);
+    let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &damage.kind);
+    let reward_kind = effects.exact_reward_kind.as_deref().unwrap_or(&damage.kind);
+    let (mut reward, healing) =
+        pillage_reward(rules, game, actor, reward_kind, damage.district_target())
+            .expect("validated plunder type");
+    reward += bonus;
+    crate::civilization::enkidu::share_plunder(rules, game, effects.shared, reward, healing);
+    let p = game.players.get_mut(actor).unwrap();
+    p.add_generated_gold(reward.gold);
+    p.add_generated_faith(reward.faith);
+    crate::research::credit_yields(rules, game, actor, reward.science, reward.culture);
+    let u = game.units.get_mut(unit).unwrap();
+    u.hp = (u.hp + healing).min(100);
 }
 fn transfer_civilian(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
     let old = game.units.get(id).unwrap().owner;
@@ -1015,6 +1007,7 @@ pub use experience::{
     training_experience_percent, training_movement_bonus,
 };
 pub(crate) mod pillage;
+pub(crate) use pillage::{Plan as InfrastructurePlan, prepare as prepare_infrastructure_action};
 pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
 mod repair;
 pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, validate_repair};

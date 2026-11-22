@@ -163,7 +163,7 @@ impl Plan {
                 exhaust_raider(game, unit);
             }
             Target::Infrastructure(damage) => {
-                apply_pillage(rules, game, actor, unit, damage, false, shared);
+                apply_pillage(rules, game, actor, unit, damage, shared);
             }
         }
         if has(game, unit, "loot") {

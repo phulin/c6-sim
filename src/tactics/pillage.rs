@@ -216,7 +216,7 @@ pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
 }
 
 pub(super) fn direct_pillager(rules: &Ruleset, unit: &Unit) -> bool {
-    military(rules, unit) && !unit.embarked
+    military(rules, unit) && !unit.embarked && rules.units[&unit.kind].domain != Domain::Air
 }
 
 pub(super) fn hostile_tile(tile: &Plot, at_war: impl FnOnce(PlayerId) -> bool) -> bool {
@@ -240,16 +240,143 @@ pub(crate) fn neutral_engineer_infrastructure(tile: &Plot) -> bool {
             .is_some_and(|i| matches!(i.kind.as_str(), "fort" | "airstrip"))
 }
 
-pub(super) fn validate_direct(
+pub(crate) struct Plan {
+    actor: PlayerId,
+    unit: UnitId,
+    damage: InfrastructureDamage,
+    operation: Operation,
+}
+
+enum Operation {
+    Pillage(PillageEffects),
+    Repair,
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Plan, String> {
+    command_player(game, actor, false)?;
+    prepare_for_player(rules, game, actor, cmd).ok_or_else(|| "tactical prerequisites unmet".into())
+}
+
+pub(super) fn prepare_for_player(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Option<Plan> {
+    let (unit, target, repair) = match cmd {
+        Command::Pillage { unit, target } => (*unit, target, false),
+        Command::Repair { unit, target } => (*unit, target, true),
+        _ => unreachable!("infrastructure preparation requires Pillage or Repair"),
+    };
+    let u = game.units.get(unit)?;
+    if u.owner != actor || u.hp <= 0 || u.movement.is_empty() {
+        return None;
+    }
+    let tile = game.board.get(u.plot)?;
+    let allowed = if repair {
+        repair_allowed(rules, game, actor, u, tile, target)
+    } else {
+        direct_pillage_allowed(rules, game, actor, u, tile, target)
+    };
+    if !allowed {
+        return None;
+    }
+    let damage = InfrastructureDamage::on_tile(rules, game, u.plot, tile, target.clone());
+    let operation = if repair {
+        Operation::Repair
+    } else {
+        // Preserve family rewards where defined. A replacement can also have
+        // its own configured award even when the family has no plunder entry.
+        let exact_reward_kind = tile
+            .improvement
+            .as_ref()
+            .filter(|_| {
+                matches!(target, PillageTarget::Improvement)
+                    && improvement_plunder(rules, &damage.kind).is_none()
+            })
+            .map(|i| i.kind.clone());
+        let shared = tile
+            .owner
+            .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, unit, enemy));
+        Operation::Pillage(PillageEffects {
+            movement_cost: pillage_movement_cost(game, unit),
+            shared,
+            exact_reward_kind,
+        })
+    };
+    Some(Plan {
+        actor,
+        unit,
+        damage,
+        operation,
+    })
+}
+
+impl Plan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            unit,
+            damage,
+            operation,
+        } = self;
+        match operation {
+            Operation::Pillage(effects) => {
+                set_infrastructure_damage(rules, game, &damage, false);
+                finish_pillage(rules, game, actor, unit, &damage, effects);
+            }
+            Operation::Repair => {
+                set_infrastructure_damage(rules, game, &damage, true);
+                let worker = game.units.get_mut(unit).unwrap();
+                // A charge is required to qualify. Repair consumes movement.
+                worker.resume_attention();
+                worker.movement = crate::MovementPoints::ZERO;
+            }
+        }
+        cleanup(game);
+        vec!["tactical action completed".into()]
+    }
+}
+
+fn repair_allowed(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     unit: &Unit,
+    tile: &Plot,
     target: &PillageTarget,
 ) -> bool {
-    let Some(tile) = game.board.get(unit.plot) else {
+    if !crate::engine::workers::capabilities(rules, unit).repair
+        || unit.charges == 0
+        || (tile.owner != Some(actor)
+            && !(matches!(target, PillageTarget::Improvement)
+                && neutral_engineer_infrastructure(tile)))
+    {
         return false;
-    };
+    }
+    match target {
+        PillageTarget::Improvement => crate::engine::workers::improvement_repair_available(
+            tile,
+            crate::environment::drought_at(game, unit.plot),
+        ),
+        PillageTarget::Route => tile.route_is_pillaged(),
+        _ => false,
+    }
+}
+
+fn direct_pillage_allowed(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: &Unit,
+    tile: &Plot,
+    target: &PillageTarget,
+) -> bool {
     if !direct_pillager(rules, unit)
         || (!matches!(target, PillageTarget::Route)
             && !(matches!(target, PillageTarget::Improvement)

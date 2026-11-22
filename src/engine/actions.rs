@@ -124,6 +124,7 @@ pub(super) enum PreparedAction<'r, C> {
     Trade(crate::trade::Plan),
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
+    Infrastructure(crate::tactics::InfrastructurePlan),
     FormFormation(crate::tactics::FormationPlan),
     Engineer(crate::tactics::EngineerPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
@@ -645,6 +646,13 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::tactics::prepare_coastal_raid(rules, game, actor, *unit, *plot, target)
                 .map(PreparedAction::CoastalRaid);
         }
+        Command::System(SystemCommand::Tactics(
+            cmd
+            @ (crate::tactics::Command::Pillage { .. } | crate::tactics::Command::Repair { .. }),
+        )) => {
+            return crate::tactics::prepare_infrastructure_action(rules, game, actor, cmd)
+                .map(PreparedAction::Infrastructure);
+        }
         Command::System(SystemCommand::Tactics(crate::tactics::Command::FormFormation {
             unit,
             other,
@@ -1130,6 +1138,9 @@ pub(super) fn apply(
             events.extend(crate::tactics::apply_trade_plunder(rules, game, plan));
         }
         PreparedAction::CoastalRaid(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::Infrastructure(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::FormFormation(plan) => {
