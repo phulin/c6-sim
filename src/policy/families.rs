@@ -174,7 +174,7 @@ mod tests {
 
     fn optional_sim(extra_units: usize) -> Simulator {
         let rules = Arc::new(Ruleset::stock());
-        let mut game = new_game(
+        let game = new_game(
             &rules,
             GameConfig {
                 width: 24,
@@ -187,21 +187,6 @@ mod tests {
         )
         .unwrap();
         let actor = game.active_player;
-        let player = game.players.get_mut(actor).unwrap();
-        let units = &mut player.units;
-        units.retain(|&id| {
-            let unit = game.units.get(id).unwrap();
-            if rules.units.get(unit.kind.as_str()).unwrap().can_found {
-                game.units.remove(id);
-                false
-            } else {
-                true
-            }
-        });
-        let template = game.units.get(units[0]).unwrap().clone();
-        for _ in 0..extra_units {
-            units.push(game.units.insert(template.clone()));
-        }
         let mut sim = Simulator::new(rules, game).unwrap();
         let mut session = sim.decision_session();
         let mut policy = RandomPolicy::new(3);
@@ -217,6 +202,20 @@ mod tests {
             session.execute(actor, command).unwrap();
         }
         drop(session);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        let mut template = None;
+        for id in &player.units {
+            let unit = sim.game.units.get_mut(*id).unwrap();
+            if sim.rules.units.get(unit.kind.as_str()).unwrap().can_found {
+                unit.movement = Default::default();
+            } else if template.is_none() {
+                template = Some(unit.clone());
+            }
+        }
+        let template = template.unwrap();
+        for _ in 0..extra_units {
+            player.units.push(sim.game.units.insert(template.clone()));
+        }
         sim
     }
 
