@@ -8,6 +8,7 @@ mod building_yield;
 mod combat;
 mod conditional;
 mod movement;
+mod pillage_reward;
 pub use building_yield::{BuildingYieldCondition, BuildingYieldModifier};
 pub(crate) use building_yield::building_yield_percents;
 pub use combat::{
@@ -31,6 +32,8 @@ pub(crate) use conditional::{
     wonder_great_person_points, wonder_modifiers_in_channel, wonder_plot_amenities,
 };
 pub(crate) use movement::{unit_activation_movement_modifier, unit_movement_modifier};
+pub use pillage_reward::PillageRewardChannel;
+pub(crate) use pillage_reward::pillage_reward_percent;
 
 /// Selects a non-unit production order independently of its rate operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

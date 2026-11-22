@@ -1,5 +1,5 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
-use super::{Condition, Context};
+use super::{Condition, Context, PillageRewardChannel};
 use crate::{
     civilization::{ContentKind, infrastructure},
     culture::Class,
@@ -275,6 +275,11 @@ pub enum Value {
     },
     /// Percentage points applied to renewable Power generation.
     RenewablePower(i32),
+    /// Percentage points added to a pillage or plunder yield reward.
+    PillageReward {
+        channel: PillageRewardChannel,
+        percent: i32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +402,7 @@ impl WonderChannel {
                     | Value::ItemProduction { .. }
                     | Value::UnitGoldMaintenanceReduction(_)
                     | Value::UnitGoldMaintenanceSurcharge(_)
+                    | Value::PillageReward { .. }
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -732,6 +738,7 @@ impl Values {
             | Value::UnitGoldMaintenanceReduction(_)
             | Value::UnitGoldMaintenanceSurcharge(_)
             | Value::ItemProduction { .. }
+            | Value::PillageReward { .. }
             | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);

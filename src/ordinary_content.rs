@@ -96,11 +96,13 @@ pub enum TourismSource {
 pub enum PolicyEffect {
     CannotHealOutsideTerritory,
     UnitProductionCostPercent(i32),
+    /// Legacy Trade Route-only percentage, also used by Letters of Marque.
     TradePlunderYieldPercent(i32),
     TradeYieldPercent {
         scope: TradeScope,
         percent: i32,
     },
+    /// Legacy serialized tile pillage percentage, optionally also applied to Trade Routes.
     PillageYieldPercent {
         percent: i32,
         trade_routes: bool,
@@ -243,6 +245,8 @@ pub enum PolicyEffect {
         building: Key,
         rule: crate::modifier::Rule,
     },
+    /// A percentage adjustment to yields for a specified pillage or plunder reward.
+    PillageRewardModifier(crate::modifier::Operation),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {

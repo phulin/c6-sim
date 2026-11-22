@@ -286,6 +286,116 @@ fn direct_replacement_pillage_uses_exact_award_when_the_family_has_none() {
 }
 
 #[test]
+fn signed_tile_reward_percentages_stack_with_legacy_effects_and_leave_healing_fixed() {
+    use c6_sim::{
+        modifier::{Operation, PillageRewardChannel, Value},
+        ordinary_content::PolicyEffect,
+    };
+
+    let mut sim = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    let p = sim.game.players.get_mut(ACTOR).unwrap();
+    p.technologies.clear();
+    p.civics.clear();
+    p.policies = ["discipline".into()].into();
+    let policy = rules.policies.get_mut("discipline").unwrap();
+    policy.requirements.civic = None;
+    let tile_bonus = |percent| {
+        PolicyEffect::PillageRewardModifier(Operation::AddPercent(Value::PillageReward {
+            channel: PillageRewardChannel::TilePillage,
+            percent,
+        }))
+    };
+    let legacy: PolicyEffect =
+        serde_json::from_str(r#"{"PillageYieldPercent":{"percent":25,"trade_routes":true}}"#)
+            .unwrap();
+    let effects = vec![
+        legacy,
+        tile_bonus(5),
+        PolicyEffect::PillageRewardModifier(Operation::AddPercent(Value::PillageReward {
+            channel: PillageRewardChannel::TradeRoutePlunder,
+            percent: i32::MAX,
+        })),
+    ];
+    policy.effects = effects.clone();
+    sim.game.systems.environment.speed_percent = 67;
+    assert_eq!(
+        tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 1),
+        87
+    );
+
+    for (bonuses, expected) in [
+        ([i32::MAX, i32::MIN], 86),
+        ([i32::MAX, i32::MAX], i32::MAX),
+        ([i32::MIN, i32::MIN], 0),
+    ] {
+        let policy = rules.policies.get_mut("discipline").unwrap();
+        policy.effects.clone_from(&effects);
+        policy.effects.extend(bonuses.map(tile_bonus));
+        assert_eq!(
+            tactics::scaled_pillage_amount(rules, &sim.game, ACTOR, 1),
+            expected
+        );
+        let (yields, healing) = tactics::pillage_reward(rules, &sim.game, ACTOR, "farm", false)
+            .expect("Farm pillage reward");
+        assert_eq!(yields, c6_sim::yields::Yields::ZERO);
+        assert_eq!(healing, 50);
+    }
+
+    rules.policies.get_mut("discipline").unwrap().effects = vec![tile_bonus(i32::MAX)];
+    let unit = add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN);
+    let tile = sim.game.board.get_mut(ORIGIN).unwrap();
+    tile.owner = Some(ENEMY);
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    sim.game.players.get_mut(ACTOR).unwrap().gold = 1;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        ACTOR,
+        tactical(Command::Pillage {
+            unit,
+            target: PillageTarget::Improvement,
+        }),
+    )
+    .unwrap();
+    assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, i32::MAX);
+}
+
+#[test]
+fn pillage_reward_modifier_requires_an_additive_reward_percentage() {
+    use c6_sim::{
+        modifier::{Operation, PillageRewardChannel, Value},
+        ordinary_content::PolicyEffect,
+        validation::validate_game,
+    };
+
+    let mut rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    assert_eq!(
+        rules.policies["raid"].slot,
+        c6_sim::rules::PolicySlot::Military
+    );
+    validate_game(&rules, &game).unwrap();
+
+    for operation in [
+        Operation::Add(Value::PillageReward {
+            channel: PillageRewardChannel::TilePillage,
+            percent: 50,
+        }),
+        Operation::AddPercent(Value::Gold(50)),
+    ] {
+        rules.policies.get_mut("raid").unwrap().effects =
+            vec![PolicyEffect::PillageRewardModifier(operation)];
+        assert_eq!(
+            validate_game(&rules, &game).unwrap_err(),
+            "invalid policy effect: raid"
+        );
+    }
+}
+
+#[test]
 fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_award() {
     let ally = PlayerId(2);
     let replacement = "test_lock";

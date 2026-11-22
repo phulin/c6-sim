@@ -4,8 +4,8 @@ use crate::{
     culture::Class,
     modifier::{
         CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
-        ItemProductionSelector, Modifier, Operation, RecipientCondition, RecipientKind, Rule,
-        Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
+        ItemProductionSelector, Modifier, Operation, PillageRewardChannel, RecipientCondition,
+        RecipientKind, Rule, Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -2550,7 +2550,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         PolicyRule {
             key: "raid",
             name: "Raid",
-            slot: PolicySlot::Wildcard,
+            slot: PolicySlot::Military,
             civic: Some("military_training"),
             government: None,
             legacy_government: None,
@@ -2561,10 +2561,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["total_war"],
-            effects: vec![PillageYieldPercent {
+            effects: vec![PillageRewardModifier(AddPercent(Value::PillageReward {
+                channel: PillageRewardChannel::TilePillage,
                 percent: 50,
-                trade_routes: false,
-            }],
+            }))],
         },
         PolicyRule {
             key: "raj",
@@ -3147,10 +3147,16 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![PillageYieldPercent {
-                percent: 50,
-                trade_routes: true,
-            }],
+            effects: vec![
+                PillageRewardModifier(AddPercent(Value::PillageReward {
+                    channel: PillageRewardChannel::TilePillage,
+                    percent: 50,
+                })),
+                PillageRewardModifier(AddPercent(Value::PillageReward {
+                    channel: PillageRewardChannel::TradeRoutePlunder,
+                    percent: 50,
+                })),
+            ],
         },
         PolicyRule {
             key: "town_charters",

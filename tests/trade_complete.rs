@@ -799,7 +799,7 @@ fn captured_origin_recalls_to_another_city_and_preserves_its_posts() {
     assert!(trade::has_post(&g, a, PlayerId(0)));
 }
 #[test]
-fn total_war_and_elizabeth_naval_plunder_modifiers_are_scoped() {
+fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
     let (mut r, mut g, _, b, u) = fixture(5);
     g.players
         .get_mut(PlayerId(0))
@@ -832,24 +832,52 @@ fn total_war_and_elizabeth_naval_plunder_modifiers_are_scoped() {
     p.civilization = "england".into();
     p.leader = "elizabeth_i".into();
     p.policies.clear();
-    p.civics.insert("scorched_earth".into());
-    p.policies.insert("total_war".into());
     let before = p.gold;
+    for (civic, policies, expected) in [
+        ("military_training", &["raid"][..], 20000),
+        ("scorched_earth", &["total_war"][..], 25000),
+        (
+            "scorched_earth",
+            &["total_war", "letters_of_marque"][..],
+            35000,
+        ),
+    ] {
+        let mut game = g.clone();
+        let actor = PlayerId(1);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert(civic.into());
+        let tile_baseline = c6_sim::tactics::scaled_pillage_amount(&r, &game, actor, 50);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .policies
+            .extend(policies.iter().map(|key| (*key).into()));
+        assert_eq!(
+            c6_sim::tactics::scaled_pillage_amount(&r, &game, actor, 50),
+            tile_baseline * 3 / 2
+        );
+        trade::validate_plunder(&r, &game, actor, ship, id).unwrap();
+        trade::plunder(&r, &mut game, actor, ship, id);
+        assert_eq!(game.players.get(actor).unwrap().gold - before, expected);
+    }
+
+    r.policies.get_mut("raid").unwrap().effects = serde_json::from_str(
+        r#"[
+            {"PillageYieldPercent":{"percent":-100,"trade_routes":false}},
+            {"PillageYieldPercent":{"percent":12,"trade_routes":true}},
+            {"TradePlunderYieldPercent":13}
+        ]"#,
+    )
+    .unwrap();
+    let p = g.players.get_mut(PlayerId(1)).unwrap();
+    p.civics.insert("military_training".into());
+    p.policies.insert("raid".into());
     trade::validate_plunder(&r, &g, PlayerId(1), ship, id).unwrap();
-    let mut letters = g.clone();
-    letters
-        .players
-        .get_mut(PlayerId(1))
-        .unwrap()
-        .policies
-        .insert("letters_of_marque".into());
-    trade::plunder(&r, &mut letters, PlayerId(1), ship, id);
-    assert_eq!(
-        letters.players.get(PlayerId(1)).unwrap().gold - before,
-        35000
-    );
     trade::plunder(&r, &mut g, PlayerId(1), ship, id);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - before, 25000);
+    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - before, 22500);
 }
 fn suzerain(g: &mut Game, key: &str) -> PlayerId {
     let id = g.players.insert(Player {

@@ -55,6 +55,7 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::WonderProduction(modifier) => modifier.is_valid(),
         PolicyEffect::ItemProduction(modifier) => modifier.is_valid(rules),
+        PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
         PolicyEffect::CityYieldModifier(rule) => {
             crate::validation::validate_city_policy_rule(rules, rule, true).is_ok()
         }

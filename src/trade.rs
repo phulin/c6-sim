@@ -768,7 +768,7 @@ impl PlunderPlan {
         target: PlunderTarget,
     ) -> Self {
         let mut percent = if target.leg == RouteDomain::Sea {
-            i64::from(crate::culture::empire_bonus(
+            i128::from(crate::culture::empire_bonus(
                 game,
                 actor,
                 crate::culture::EmpireBonusKind::SeaPlunder,
@@ -776,18 +776,12 @@ impl PlunderPlan {
         } else {
             0
         };
-        for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
-            match effect {
-                crate::ordinary_content::PolicyEffect::PillageYieldPercent {
-                    percent: bonus,
-                    trade_routes: true,
-                }
-                | crate::ordinary_content::PolicyEffect::TradePlunderYieldPercent(bonus) => {
-                    percent += i64::from(*bonus);
-                }
-                _ => {}
-            }
-        }
+        percent += crate::modifier::pillage_reward_percent(
+            rules,
+            game,
+            actor,
+            crate::modifier::PillageRewardChannel::TradeRoutePlunder,
+        );
         if game
             .units
             .get(unit)
@@ -803,7 +797,7 @@ impl PlunderPlan {
         {
             percent += 100;
         }
-        let gold = (100 * (100 + percent).max(0)).min(i64::from(i32::MAX)) as i32;
+        let gold = (100 * (100 + percent).max(0)).min(i128::from(i32::MAX)) as i32;
         Self {
             actor,
             unit,

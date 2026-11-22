@@ -1,5 +1,6 @@
 //! Gathering Storm pillage rewards. No random selection or hidden policy decisions.
 use super::*;
+use crate::modifier::{PillageRewardChannel, pillage_reward_percent};
 pub use crate::rules::Plunder;
 use crate::yields::Yields;
 /// Base amounts at Standard speed, before research progress and Raid/Total War.
@@ -60,25 +61,12 @@ pub fn scaled_pillage_amount(rules: &Ruleset, game: &Game, actor: PlayerId, base
         (civic, civic_total)
     };
     let multiplier = 100 + 900 * known.min(total) / total;
-    let policy = 100
-        + crate::ordinary_content::active_policy_effects(rules, game, actor)
-            .filter_map(|e| {
-                if let crate::ordinary_content::PolicyEffect::PillageYieldPercent {
-                    percent, ..
-                } = e
-                {
-                    Some(percent)
-                } else {
-                    None
-                }
-            })
-            .sum::<i32>();
-    (i64::from(base)
-        * multiplier
-        * i64::from(crate::environment::speed_percent(game))
-        * i64::from(policy)
-        / 10000)
-        .clamp(0, i64::from(i32::MAX)) as i32
+    let policy =
+        100 + pillage_reward_percent(rules, game, actor, PillageRewardChannel::TilePillage);
+    let amount = i128::from(base)
+        * i128::from(multiplier)
+        * i128::from(crate::environment::speed_percent(game));
+    (amount.saturating_mul(policy) / 10000).clamp(0, i128::from(i32::MAX)) as i32
 }
 pub fn pillage_reward(
     rules: &Ruleset,
@@ -115,7 +103,9 @@ impl Reward {
         }
         if self.chapel_faith {
             let faith = crate::ordinary_content::chapel_pillage_faith(rules, game, actor, district);
-            yields.faith += scaled_pillage_amount(rules, game, actor, faith) / 100;
+            yields.faith = yields
+                .faith
+                .saturating_add(scaled_pillage_amount(rules, game, actor, faith) / 100);
         }
         (yields, healing)
     }
