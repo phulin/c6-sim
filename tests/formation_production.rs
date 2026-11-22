@@ -5,9 +5,11 @@ use c6_sim::{
     engine::{Command, Currency, Simulator},
     ids::*,
     model::*,
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     production, query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    tactics::{self, Experience},
 };
 use std::sync::Arc;
 fn fixture() -> (Simulator, CityId, DistrictId) {
@@ -133,7 +135,10 @@ fn formation_gates_costs_and_atomic_purchase() {
     let id = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
     assert_eq!(c6_sim::tactics::maintenance_percent(&s.game, id), 150);
-    assert!(s.game.units.get(id).unwrap().training_experience_percent > 0);
+    assert_eq!(
+        s.game.units.get(id).unwrap().training_experience_percent,
+        75
+    );
     for kind in ["builder", "battering_ram", "fighter", "giant_death_robot"] {
         assert!(
             query::can_produce(
@@ -145,6 +150,214 @@ fn formation_gates_costs_and_atomic_purchase() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn training_experience_follows_operating_building_families_and_unit_eligibility() {
+    let (mut s, city, encampment) = fixture();
+    fn check(s: &Simulator, city: CityId, cases: &[(&str, i32)]) {
+        for &(kind, expected) in cases {
+            assert!(
+                s.rules.units.contains_key(kind),
+                "missing fixture unit {kind}"
+            );
+            assert_eq!(
+                tactics::training_experience_percent(&s.rules, &s.game, city, kind),
+                expected,
+                "{kind}"
+            );
+        }
+    }
+    check(
+        &s,
+        city,
+        &[
+            ("warrior", 75),
+            ("scout", 75),
+            ("horseman", 50),
+            ("catapult", 50),
+            ("keshig", 50),
+            ("builder", 0),
+            ("battering_ram", 0),
+            ("apostle", 0),
+            ("giant_death_robot", 0),
+            ("galley", 0),
+            ("aircraft_carrier", 0),
+            ("fighter", 0),
+        ],
+    );
+    let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
+    buildings.install("basilikoi_paides".into());
+    check(&s, city, &[("warrior", 75)]);
+    let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
+    buildings.set_pillaged("barracks", true);
+    check(&s, city, &[("warrior", 75)]);
+    let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
+    buildings.set_pillaged("basilikoi_paides", true);
+    buildings.install("ordu".into());
+    buildings.install("stable".into());
+    check(
+        &s,
+        city,
+        &[
+            ("warrior", 50),
+            ("horseman", 75),
+            ("catapult", 75),
+            ("keshig", 75),
+        ],
+    );
+    s.game.districts.get_mut(encampment).unwrap().pillaged = true;
+    check(&s, city, &[("warrior", 0), ("keshig", 0)]);
+
+    let center = s.game.cities.get(city).unwrap().plot;
+    for ((kind, buildings), plot) in [
+        (
+            "harbor",
+            ["lighthouse".into(), "shipyard".into(), "seaport".into()].into(),
+        ),
+        ("aerodrome", ["hangar".into(), "airport".into()].into()),
+    ]
+    .into_iter()
+    .zip(s.game.board.neighbors(center).into_iter().skip(1))
+    {
+        let district = s.game.districts.insert(District {
+            city,
+            kind: kind.into(),
+            plot,
+            buildings,
+            ..District::default()
+        });
+        s.game.board.get_mut(plot).unwrap().district = Some(district);
+        s.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .push(district);
+    }
+    check(
+        &s,
+        city,
+        &[
+            ("galley", 75),
+            ("aircraft_carrier", 75),
+            ("fighter", 50),
+            ("warrior", 0),
+        ],
+    );
+}
+
+#[test]
+fn edited_training_rules_are_recorded_once_and_absent_rules_grant_nothing() {
+    let (mut s, city, district) = fixture();
+    let a = s.game.active_player;
+    let rules = Arc::make_mut(&mut s.rules);
+    let mut old_definition = serde_json::to_value(&rules.buildings["armory"]).unwrap();
+    old_definition
+        .as_object_mut()
+        .unwrap()
+        .remove("modifier_rules");
+    rules.buildings.insert(
+        "armory".into(),
+        serde_json::from_value(old_definition).unwrap(),
+    );
+    rules
+        .buildings
+        .get_mut("military_academy")
+        .unwrap()
+        .modifier_rules
+        .clear();
+    rules.buildings.get_mut("barracks").unwrap().modifier_rules = vec![Rule {
+        recipient: RecipientKind::TrainedUnit,
+        conditions: vec![
+            RecipientCondition::SameCity,
+            RecipientCondition::UnitKind("warrior".into()),
+        ],
+        operations: vec![Operation::AddPercent(Value::Experience(63))],
+    }];
+    c6_sim::validation::validate_game(&s.rules, &s.game).unwrap();
+    let ids: Vec<_> = s.game.units.ids().collect();
+    s.execute(
+        a,
+        Command::Purchase {
+            city,
+            item: Production::Unit("warrior".into()),
+            currency: Currency::Gold,
+        },
+    )
+    .unwrap();
+    let unit = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
+    assert_eq!(
+        s.game.units.get(unit).unwrap().training_experience_percent,
+        63
+    );
+    s.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("barracks", true);
+    assert_eq!(
+        tactics::training_experience_percent(&s.rules, &s.game, city, "warrior"),
+        0
+    );
+    let snapshot = s.snapshot_json().unwrap();
+    let s = Simulator::from_snapshot_json(Arc::clone(&s.rules), &snapshot).unwrap();
+    assert_eq!(
+        s.game.units.get(unit).unwrap().training_experience_percent,
+        63
+    );
+}
+
+#[test]
+fn training_percentage_admission_and_extreme_combat_gain() {
+    let (mut s, city, _) = fixture();
+    let a = s.game.active_player;
+    let mut rules = (*s.rules).clone();
+    let valid = Rule {
+        recipient: RecipientKind::TrainedUnit,
+        conditions: vec![RecipientCondition::SameCity],
+        operations: vec![Operation::AddPercent(Value::Experience(i32::MAX))],
+    };
+    for rule in [
+        Rule {
+            operations: vec![Operation::Add(Value::Experience(25))],
+            ..valid.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::OtherCity],
+            ..valid.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::UnitKind("missing_unit".into())],
+            ..valid.clone()
+        },
+        Rule {
+            recipient: RecipientKind::City,
+            ..valid.clone()
+        },
+    ] {
+        rules.buildings.get_mut("barracks").unwrap().modifier_rules = vec![rule];
+        assert!(c6_sim::validation::validate_game(&rules, &s.game).is_err());
+    }
+    rules.buildings.get_mut("barracks").unwrap().modifier_rules = vec![valid];
+    s = Simulator::new(Arc::new(rules), s.game).unwrap();
+    let ids: Vec<_> = s.game.units.ids().collect();
+    s.execute(
+        a,
+        Command::Purchase {
+            city,
+            item: Production::Unit("warrior".into()),
+            currency: Currency::Gold,
+        },
+    )
+    .unwrap();
+    let unit = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
+    assert_eq!(
+        s.game.units.get(unit).unwrap().training_experience_percent,
+        i32::MAX
+    );
+    assert!(tactics::experience_gain(&s.rules, &s.game, unit, Experience::CityDefense) > 2);
 }
 #[test]
 fn investments_resource_receipts_resume_and_completion_preserve_formation() {
@@ -462,6 +675,10 @@ fn turn_completion_and_upgrade_keep_order_identity() {
     s.execute(a, Command::EndTurn).unwrap();
     let id = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
+    assert_eq!(
+        s.game.units.get(id).unwrap().training_experience_percent,
+        75
+    );
     assert!(s.game.cities.get(city).unwrap().production.is_none());
     // A separate command-driven purchase can immediately use the ordinary upgrade pipeline.
     let (mut s, city, _) = fixture();

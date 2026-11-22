@@ -788,6 +788,7 @@ fn validate_city_or_plot_condition(
         | RecipientCondition::UnitDomain(_)
         | RecipientCondition::UnitClass(_)
         | RecipientCondition::UnitKind(_)
+        | RecipientCondition::LandTraining(_)
         | RecipientCondition::UnitCanImprove
         | RecipientCondition::Fact(Condition::UnitClass(_)) => {
             Err("modifier condition requires a unit recipient".into())
@@ -908,6 +909,24 @@ fn validate_additive_city_or_plot_yield_rule(rules: &Ruleset, rule: &Rule) -> Re
 }
 
 fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if rule.recipient == RecipientKind::TrainedUnit {
+        return require(
+            !rule.operations.is_empty()
+                && rule.operations.iter().all(|operation| {
+                    matches!(operation, Operation::AddPercent(Value::Experience(_)))
+                })
+                && rule.conditions.iter().all(|condition| match condition {
+                    RecipientCondition::SameCity
+                    | RecipientCondition::SameOwner
+                    | RecipientCondition::UnitDomain(_)
+                    | RecipientCondition::UnitClass(_)
+                    | RecipientCondition::LandTraining(_) => true,
+                    RecipientCondition::UnitKind(key) => rules.units.contains_key(key),
+                    _ => false,
+                }),
+            "trained unit modifier requires percentage Experience operations and local or unit definition conditions",
+        );
+    }
     if rule.operations.iter().any(|operation| {
         matches!(
             operation,
@@ -965,7 +984,10 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
         );
     }
     require(
-        rule.recipient != RecipientKind::District && !rule.operations.is_empty(),
+        !matches!(
+            rule.recipient,
+            RecipientKind::District | RecipientKind::TrainedUnit
+        ) && !rule.operations.is_empty(),
         "wonder modifier requires a city or plot recipient and at least one operation",
     )?;
     if rule.recipient == RecipientKind::OwnedPlot {

@@ -1681,7 +1681,9 @@ pub(super) fn spawn_unit_with_origin(
             ProductionSource::Production | ProductionSource::Purchase
         ) {
             let training = crate::tactics::training_experience_percent(rules, game, city, key);
-            game.units.get_mut(id).unwrap().training_experience_percent += training;
+            let unit = game.units.get_mut(id).unwrap();
+            unit.training_experience_percent =
+                unit.training_experience_percent.saturating_add(training);
             let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
                 + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
             if credits > 0

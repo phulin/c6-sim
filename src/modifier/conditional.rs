@@ -11,7 +11,7 @@ use crate::{
         active_policy_definitions, city_condition, operating_building_definitions,
         public_transportation_yield_rules,
     },
-    rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, WonderDef},
+    rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, UnitDef, WonderDef},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,8 @@ pub enum RecipientKind {
     /// A plot owned by the city owner and assigned to the city.
     Plot,
     Unit,
+    /// A unit trained or purchased in the operating building's city.
+    TrainedUnit,
     /// A plot assessed using the selected city's owner for source eligibility.
     /// The plot need not belong to that city or be available to work.
     PlotInCityContext,
@@ -56,6 +58,8 @@ pub enum RecipientCondition {
     UnitClass(UnitClass),
     /// Matches the unit's current definition key.
     UnitKind(Key),
+    /// Land military units eligible for a category of training instruction.
+    LandTraining(LandTraining),
     /// Matches units whose installed definition can build improvements.
     UnitCanImprove,
     ExcludesFeature(Feature),
@@ -84,6 +88,39 @@ pub enum RecipientCondition {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LandTraining {
+    All,
+    Barracks,
+    Stable,
+}
+
+impl LandTraining {
+    fn matches(self, unit: &UnitDef) -> bool {
+        if unit.domain != Domain::Land
+            || matches!(
+                unit.class,
+                UnitClass::Civilian
+                    | UnitClass::Support
+                    | UnitClass::Religious
+                    | UnitClass::GiantDeathRobot
+            )
+        {
+            return false;
+        }
+        let stable = unit.cavalry_training
+            || matches!(
+                unit.class,
+                UnitClass::LightCavalry | UnitClass::HeavyCavalry | UnitClass::Siege
+            );
+        match self {
+            Self::All => true,
+            Self::Barracks => !stable,
+            Self::Stable => stable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Value {
     Food(i32),
     Production(i32),
@@ -109,6 +146,8 @@ pub enum Value {
     Movement(i32),
     /// Whole Movement points granted to nearby same-owner surface units at activation.
     StartMovement(u8),
+    /// Percentage points added to experience earned by the trained unit.
+    Experience(i32),
     /// Whole housing units.
     Housing(i32),
     Appeal(i32),
@@ -188,6 +227,7 @@ impl WonderChannel {
                 Value::GreatPersonPoints { .. }
                     | Value::TradeCapacity(_)
                     | Value::BuildCharges(_)
+                    | Value::Experience(_)
                     | Value::Tourism { .. }
             ),
             Self::Yields => value.is_yield(),
@@ -377,6 +417,7 @@ impl Values {
             | Value::GreatPersonPoints { .. }
             | Value::TradeCapacity(_)
             | Value::BuildCharges(_)
+            | Value::Experience(_)
             | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);
@@ -1464,6 +1505,76 @@ fn legacy_policy_adjustments(effect: &PolicyEffect) -> Option<(&CityCondition, A
         _ => return None,
     };
     Some((condition, adjustments))
+}
+
+struct TrainingRecipient<'a> {
+    city: CityId,
+    kind: &'a str,
+    definition: &'a UnitDef,
+}
+
+impl TrainingRecipient<'_> {
+    fn matches(&self, source_city: CityId, condition: &RecipientCondition) -> bool {
+        match condition {
+            // Local building sources and trained units both belong to the city's current owner.
+            RecipientCondition::SameCity | RecipientCondition::SameOwner => {
+                self.city == source_city
+            }
+            RecipientCondition::UnitDomain(domain) => self.definition.domain == *domain,
+            RecipientCondition::UnitClass(class) => self.definition.class == *class,
+            RecipientCondition::UnitKind(kind) => self.kind == kind,
+            RecipientCondition::LandTraining(training) => training.matches(self.definition),
+            _ => false,
+        }
+    }
+}
+
+/// Collect instruction once per family, using the strongest operating family member's total.
+pub(crate) fn building_training_experience_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+) -> i32 {
+    let Some(definition) = rules.units.get(kind) else {
+        return 0;
+    };
+    let recipient = TrainingRecipient {
+        city,
+        kind,
+        definition,
+    };
+    let mut families = BTreeMap::<_, i64>::new();
+    for (_, _, building, definition) in operating_building_definitions(rules, game, city) {
+        let mut amounts = definition
+            .modifier_rules
+            .iter()
+            .filter(|rule| {
+                rule.recipient == RecipientKind::TrainedUnit
+                    && rule
+                        .conditions
+                        .iter()
+                        .all(|condition| recipient.matches(city, condition))
+            })
+            .flat_map(|rule| &rule.operations)
+            .filter_map(|operation| match *operation {
+                Operation::AddPercent(Value::Experience(amount)) => Some(i64::from(amount)),
+                _ => None,
+            });
+        if let Some(first) = amounts.next()
+            && let Ok(family) = infrastructure::root(rules, ContentKind::Building, building)
+        {
+            let total = first + amounts.sum::<i64>();
+            families
+                .entry(family)
+                .and_modify(|amount| *amount = (*amount).max(total))
+                .or_insert(total);
+        }
+    }
+    families
+        .into_values()
+        .sum::<i64>()
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// Resolve matching local yield rules in city district, building key and rule order.

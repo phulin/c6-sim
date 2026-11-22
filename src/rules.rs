@@ -369,7 +369,8 @@ pub struct BuildingDef {
     pub specialist_yield_bonus: Yields,
     #[serde(default)]
     pub effects: Vec<crate::ordinary_content::BuildingEffect>,
-    /// Additive local yields and regional Amenities from the operating building.
+    /// Local yields, regional Amenities and permanent training Experience from this building.
+    /// A definition without a training rule grants no training Experience.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifier_rules: Vec<crate::modifier::Rule>,
     /// Permanent movement instruction for eligible cavalry created by this city.

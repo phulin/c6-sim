@@ -1,8 +1,8 @@
 //! Ordinary building abilities, separate from their base and powered yields.
 use super::*;
 use crate::modifier::{
-    Condition, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind, Rule, Value,
-    city_building_modifiers, plot_building_effects, regional_building_amenities,
+    Condition, LandTraining, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind,
+    Rule, Value, city_building_modifiers, plot_building_effects, regional_building_amenities,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +206,40 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             ),
         ),
     ] {
+        if let Some(def) = rules.buildings.get_mut(key)
+            && !def.modifier_rules.contains(&rule)
+        {
+            def.modifier_rules.push(rule);
+        }
+    }
+    for (key, condition) in [
+        (
+            "barracks",
+            RecipientCondition::LandTraining(LandTraining::Barracks),
+        ),
+        (
+            "stable",
+            RecipientCondition::LandTraining(LandTraining::Stable),
+        ),
+        (
+            "armory",
+            RecipientCondition::LandTraining(LandTraining::All),
+        ),
+        (
+            "military_academy",
+            RecipientCondition::LandTraining(LandTraining::All),
+        ),
+        ("lighthouse", RecipientCondition::UnitDomain(Domain::Sea)),
+        ("shipyard", RecipientCondition::UnitDomain(Domain::Sea)),
+        ("seaport", RecipientCondition::UnitDomain(Domain::Sea)),
+        ("hangar", RecipientCondition::UnitDomain(Domain::Air)),
+        ("airport", RecipientCondition::UnitDomain(Domain::Air)),
+    ] {
+        let rule = Rule {
+            recipient: RecipientKind::TrainedUnit,
+            conditions: vec![RecipientCondition::SameCity, condition],
+            operations: vec![Operation::AddPercent(Value::Experience(25))],
+        };
         if let Some(def) = rules.buildings.get_mut(key)
             && !def.modifier_rules.contains(&rule)
         {
