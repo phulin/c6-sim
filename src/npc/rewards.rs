@@ -6,15 +6,29 @@ use crate::{
     rules::{ResourceClass, Ruleset, UnitClass},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Category {
-    Gold,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RewardCategory {
     Culture,
+    Gold,
     Faith,
-    Science,
-    Diplomacy,
     Military,
+    Science,
     Survivors,
+    Diplomacy,
+}
+
+impl RewardCategory {
+    const COUNT: u32 = 7;
+    const BASE_WEIGHT: u32 = 100;
+
+    fn draw_weight(prior_receipts: u32) -> u32 {
+        let base = Self::BASE_WEIGHT * Self::COUNT;
+        let Some(divisor) = 1u32.checked_shl(prior_receipts) else {
+            return 1;
+        };
+        ((base + divisor / 2) / divisor).max(1)
+    }
 }
 
 /// Applied outcome. Currency quantities are hundredths, as in the player ledger.
@@ -162,8 +176,8 @@ fn eligible_rewards(
     actor: PlayerId,
     visitor: Option<UnitId>,
     plot: PlotId,
-) -> BTreeMap<Category, Vec<(u32, Grant)>> {
-    use {Category::*, Grant::Fixed};
+) -> BTreeMap<RewardCategory, Vec<(u32, Grant)>> {
+    use {Grant::Fixed, RewardCategory::*};
     let p = game.players.get(actor).expect("validated reward recipient");
     let cities = city_order(game, actor, plot);
     let speed = crate::environment::speed_percent(game);
@@ -174,7 +188,7 @@ fn eligible_rewards(
         }
     };
     if let Some(&city) = cities.first() {
-        for (amount, weight, turn) in [(40i32, 55, 0u32), (75, 30, 20), (120, 15, 40)] {
+        for (amount, weight, turn) in [(120i32, 15, 40u32), (75, 30, 20), (40, 55, 0)] {
             add(
                 Gold,
                 weight,
@@ -182,7 +196,7 @@ fn eligible_rewards(
                 Fixed(Reward::Gold(amount.saturating_mul(speed as i32))),
             );
         }
-        for (amount, weight, turn) in [(20i32, 55, 20u32), (60, 30, 40), (100, 15, 60)] {
+        for (amount, weight, turn) in [(100i32, 15, 60u32), (60, 30, 40), (20, 55, 20)] {
             add(
                 Faith,
                 weight,
@@ -221,20 +235,17 @@ fn eligible_rewards(
             ResearchKind::Technology => Science,
         };
         let available = boost_keys(rules, game, actor, kind).len();
-        for (count, weight, turn) in [(1, 55, 0), (2, 30, 30)] {
+        for (count, weight, turn) in [(2, 30, 30), (1, 55, 0)] {
             if available >= count {
                 add(category, weight, turn, Grant::Boost { kind, count });
             }
         }
     }
+    add(Diplomacy, 15, 30, Fixed(Reward::GovernorTitle));
     add(Diplomacy, 40, 0, Fixed(Reward::Envoy));
     add(Diplomacy, 45, 30, Fixed(Reward::Favor(20)));
-    add(Diplomacy, 15, 30, Fixed(Reward::GovernorTitle));
     if let Some(unit) = visitor {
         let u = game.units.get(unit).expect("validated reward unit");
-        if u.hp < 100 {
-            add(Military, 25, 0, Fixed(Reward::Heal { unit }));
-        }
         if rules.units.get(&u.kind).is_some_and(|d| {
             d.melee > 0
                 && !matches!(
@@ -243,6 +254,9 @@ fn eligible_rewards(
                 )
         }) {
             add(Military, 20, 0, Grant::Experience { unit, amount: 20 });
+        }
+        if u.hp < 100 {
+            add(Military, 25, 0, Fixed(Reward::Heal { unit }));
         }
     }
     let resource = rules
@@ -302,19 +316,35 @@ fn draw_reward(
     visitor: Option<UnitId>,
     plot: PlotId,
 ) -> Reward {
-    let pools = eligible_rewards(rules, game, actor, visitor, plot);
-    let category = game
-        .rng
-        .gameplay
-        .below(pools.len() as u32)
-        .expect("envoy eligible") as usize;
-    let pool = pools.into_values().nth(category).unwrap();
-    let mut roll = game
-        .rng
-        .gameplay
-        .below(pool.iter().map(|(weight, _)| weight).sum())
-        .unwrap();
-    let (_, grant) = pool
+    let receipts = game.systems.npc.village_reward_receipts.get(&actor);
+    let pools = eligible_rewards(rules, game, actor, visitor, plot)
+        .into_iter()
+        .map(|(category, rewards)| {
+            let prior = receipts
+                .and_then(|counts| counts.get(&category))
+                .copied()
+                .unwrap_or(0);
+            (RewardCategory::draw_weight(prior), (category, rewards))
+        })
+        .collect();
+    let (category, rewards) = draw_weighted(&mut game.rng.gameplay, pools);
+    let grant = draw_weighted(&mut game.rng.gameplay, rewards);
+    let receipts = game
+        .systems
+        .npc
+        .village_reward_receipts
+        .entry(actor)
+        .or_default();
+    let count = receipts.entry(category).or_default();
+    *count = count.saturating_add(1);
+    apply(rules, game, actor, grant)
+}
+
+fn draw_weighted<T>(rng: &mut crate::rng::Rng, choices: Vec<(u32, T)>) -> T {
+    let mut roll = rng
+        .below(choices.iter().map(|(weight, _)| weight).sum())
+        .expect("eligible village reward");
+    let (_, choice) = choices
         .into_iter()
         .find(|(weight, _)| {
             if roll < *weight {
@@ -325,7 +355,7 @@ fn draw_reward(
             }
         })
         .unwrap();
-    apply(rules, game, actor, grant)
+    choice
 }
 
 fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, grant: Grant) -> Reward {
@@ -453,4 +483,18 @@ fn settle_village(
         crate::environment::HistoricMoment::TribalVillage { plot },
     );
     reward
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RewardCategory;
+
+    #[test]
+    fn category_weight_halves_with_stock_rounding_and_a_floor() {
+        assert_eq!(
+            (0..11).map(RewardCategory::draw_weight).collect::<Vec<_>>(),
+            [700, 350, 175, 88, 44, 22, 11, 5, 3, 1, 1]
+        );
+        assert_eq!(RewardCategory::draw_weight(u32::MAX), 1);
+    }
 }

@@ -17,7 +17,9 @@ pub(crate) use camps::{clear_camp, on_unit_enter_at, seed_outposts, seed_village
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub(crate) use partisans::partisan_kind;
 pub(crate) use rewards::collect_claimed_village;
-pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
+pub use rewards::{
+    Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,
+};
 pub(crate) use scout_routes::ScoutRoutes;
 pub(crate) use view::policy_score_with_routes;
 pub use view::{Observation, UnitMission, observe, policy_score};
@@ -39,6 +41,14 @@ pub struct Camp {
     pub kind: CampKind,
     pub phase: CampPhase,
     pub next_spawn_turn: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raid_roster: Option<RaidRosterState>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaidRosterState {
+    pub secondary_remaining: u8,
+    pub spawn_interval: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +95,8 @@ pub enum Role {
 pub struct State {
     pub units: BTreeMap<UnitId, CampUnit>,
     pub villages: BTreeSet<PlotId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub village_reward_receipts: BTreeMap<PlayerId, BTreeMap<RewardCategory, u32>>,
     /// Standard setup enables unseen outpost placement at later round boundaries.
     pub spawn_new_camps: bool,
     /// All successful placements, including repeat visits to one plot.
@@ -166,9 +178,13 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
             || game.board.get(plot).unwrap().owner.is_some()
             || match camp.phase {
                 CampPhase::Raiding { target, remaining } => {
-                    !(1..=6).contains(&remaining) || !valid_target(target)
+                    !(1..=6).contains(&remaining)
+                        || !valid_target(target)
+                        || camp.raid_roster.is_some_and(|roster| {
+                            roster.spawn_interval == 0 || roster.secondary_remaining > remaining
+                        })
                 }
-                _ => false,
+                _ => camp.raid_roster.is_some(),
             }
     }) {
         return Err("invalid barbarian outpost".into());
@@ -190,6 +206,20 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
             || crate::geography::natural_wonder_at(game, *plot).is_some()
     }) {
         return Err("invalid tribal village".into());
+    }
+    if game
+        .systems
+        .npc
+        .village_reward_receipts
+        .iter()
+        .any(|(actor, receipts)| {
+            game.players
+                .get(*actor)
+                .is_none_or(|player| player.kind != PlayerKind::Major)
+                || receipts.values().any(|&count| count == 0)
+        })
+    {
+        return Err("invalid Tribal Village reward receipts".into());
     }
     if game.systems.npc.units.iter().any(|(id, mission)| {
         !game.world.camps.contains_key(&mission.home)

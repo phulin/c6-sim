@@ -12,48 +12,143 @@ const HORSE_RADIUS: i32 = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RaidSlot {
-    Melee,
-    Ranged,
+    Primary,
+    Secondary,
 }
 
-struct RaidSchedule {
-    slots: &'static [RaidSlot],
+#[derive(Clone, Copy)]
+enum SpawnUnit {
+    Peaceful,
+    LegacyRaid(RaidSlot),
+    Raid(RaidSlot),
+}
+
+struct RaidRoster {
+    primary: u8,
+    secondary: u8,
     interval: u32,
 }
 
-impl RaidSchedule {
-    fn for_camp(game: &Game, kind: CampKind) -> Self {
+impl RaidRoster {
+    fn for_target(game: &Game, target: RaidTarget) -> Self {
         use GameDifficulty::*;
-        use RaidSlot::*;
-        let level = game
-            .world
-            .difficulty
-            .map_or(Prince, |settings| settings.level);
-        let (slots, interval): (&[RaidSlot], u32) = match level {
-            Settler | Chieftain if kind == CampKind::Horse => (&[Melee], 2),
-            Settler | Chieftain => (&[Melee, Melee], 2),
-            Warlord | Prince | King | Emperor => (&[Melee, Ranged, Melee], 2),
-            Immortal | Deity => (&[Melee, Ranged, Melee, Ranged, Melee], 1),
+        let (primary, secondary, interval) = match Self::target_difficulty(game, target) {
+            Settler | Chieftain => (1, 0, 2),
+            Warlord | Prince | King | Emperor => (2, 1, 2),
+            Immortal | Deity => (3, 2, 1),
         };
-        Self { slots, interval }
+        let interval = (interval * crate::environment::speed_percent(game) / 100).max(1);
+        Self {
+            primary,
+            secondary,
+            interval,
+        }
     }
 
-    fn next_slot(&self, remaining: u8) -> RaidSlot {
-        self.slots
-            .iter()
-            .rev()
-            .nth(usize::from(remaining.saturating_sub(1)))
-            .copied()
-            .unwrap_or_else(|| {
-                // Carried-forward raid records can have more slots pending.
-                // Use the old alternation for the excess before the scheduled tail.
-                if remaining.is_multiple_of(2) {
-                    RaidSlot::Ranged
-                } else {
-                    RaidSlot::Melee
-                }
-            })
+    fn target_difficulty(game: &Game, target: RaidTarget) -> GameDifficulty {
+        game.cities
+            .get(target.city)
+            .and_then(|city| game.players.get(city.owner))
+            // The simulator currently has one configured handicap for the map.
+            .and(game.world.difficulty)
+            .map_or(GameDifficulty::Prince, |settings| settings.level)
     }
+
+    fn start(mut self, rules: &Ruleset, game: &mut Game, home: PlotId, target: RaidTarget) {
+        let camp = &game.world.camps[&home];
+        let owner = super::barbarian(game);
+        for (&id, mission) in &mut game.systems.npc.units {
+            if self.primary == 0 && self.secondary == 0 {
+                break;
+            }
+            if mission.home != home
+                || matches!(
+                    mission.role,
+                    Role::Guardian | Role::Scout { report: Some(_) }
+                )
+            {
+                continue;
+            }
+            let Some(unit) = game
+                .units
+                .get(id)
+                .filter(|u| u.hp > 0 && Some(u.owner) == owner)
+            else {
+                continue;
+            };
+            let Some(def) = rules.units.get(&unit.kind) else {
+                continue;
+            };
+            let remaining = match raid_slot(camp.kind, &unit.kind, def) {
+                Some(RaidSlot::Primary) => &mut self.primary,
+                Some(RaidSlot::Secondary) => &mut self.secondary,
+                None => continue,
+            };
+            if *remaining > 0 {
+                *remaining -= 1;
+                mission.role = Role::Raider {
+                    target: Some(target),
+                };
+            }
+        }
+
+        let camp = game.world.camps.get_mut(&home).unwrap();
+        let remaining = self.primary + self.secondary;
+        if remaining == 0 {
+            camp.phase = CampPhase::Recovering {
+                until: game.turn.saturating_add(RECOVERY_TURNS),
+            };
+            return;
+        }
+        let elapsed_from = camp.next_spawn_turn.saturating_sub(PEACEFUL_INTERVAL);
+        camp.next_spawn_turn = elapsed_from.saturating_add(self.interval);
+        camp.raid_roster = Some(RaidRosterState {
+            secondary_remaining: self.secondary,
+            spawn_interval: self.interval,
+        });
+        camp.phase = CampPhase::Raiding { target, remaining };
+    }
+}
+
+fn raid_slot(kind: CampKind, key: &str, def: &UnitDef) -> Option<RaidSlot> {
+    use {CampKind::*, RaidSlot::*, UnitClass::*};
+    match (kind, def.class) {
+        (Land, Melee) | (Horse, LightCavalry) | (Naval, NavalMelee) => Some(Primary),
+        (Land, Ranged) | (Naval, NavalRanged) => Some(Secondary),
+        (Horse, _)
+            if (key == BARBARIAN_HORSE_ARCHER || def.class == Recon)
+                && def.domain == Domain::Land
+                && def.attack_modes.contains(&AttackMode::Ranged) =>
+        {
+            Some(Secondary)
+        }
+        _ => None,
+    }
+}
+
+fn legacy_raid_spawn(game: &Game, kind: CampKind, remaining: u8) -> (RaidSlot, u32) {
+    use {GameDifficulty::*, RaidSlot::*};
+    let level = game
+        .world
+        .difficulty
+        .map_or(Prince, |settings| settings.level);
+    let (slots, interval): (&[RaidSlot], _) = match level {
+        Settler | Chieftain if kind == CampKind::Horse => (&[Primary], 2),
+        Settler | Chieftain => (&[Primary, Primary], 2),
+        Warlord | Prince | King | Emperor => (&[Primary, Secondary, Primary], 2),
+        Immortal | Deity => (&[Primary, Secondary, Primary, Secondary, Primary], 1),
+    };
+    let slot = slots
+        .iter()
+        .rev()
+        .nth(usize::from(remaining.saturating_sub(1)))
+        .copied()
+        .unwrap_or(if remaining.is_multiple_of(2) {
+            Secondary
+        } else {
+            Primary
+        });
+    (slot, interval)
 }
 
 pub(super) fn open_land(game: &Game, plot: PlotId) -> bool {
@@ -132,9 +227,17 @@ fn unit_for(
     game: &Game,
     kind: CampKind,
     role: Role,
-    ranged: bool,
+    spawn_unit: SpawnUnit,
 ) -> Option<String> {
     use UnitClass::*;
+    let ranged = matches!(
+        spawn_unit,
+        SpawnUnit::Raid(RaidSlot::Secondary) | SpawnUnit::LegacyRaid(RaidSlot::Secondary)
+    );
+    let stock_slot = match spawn_unit {
+        SpawnUnit::Raid(slot) => Some(slot),
+        _ => None,
+    };
     let mounted_baseline = if kind == CampKind::Horse && matches!(role, Role::Raider { .. }) {
         let (key, mode) = if ranged {
             (BARBARIAN_HORSE_ARCHER, AttackMode::Ranged)
@@ -190,11 +293,15 @@ fn unit_for(
         .iter()
         .filter(|(key, d)| {
             let specialist = mounted_baseline == Some(key.as_str());
-            // The mobile ranged slot starts with the Horse Archer and admits
-            // ranged Recon units such as Skirmishers as their techs unlock.
-            (classes.contains(&d.class) || (mobile_ranged && specialist))
-                && (!mobile_ranged
-                    || (d.domain == Domain::Land && d.attack_modes.contains(&AttackMode::Ranged)))
+            let matches_class = if let Some(slot) = stock_slot {
+                raid_slot(kind, key, d) == Some(slot)
+            } else {
+                (classes.contains(&d.class) || (mobile_ranged && specialist))
+                    && (!mobile_ranged
+                        || (d.domain == Domain::Land
+                            && d.attack_modes.contains(&AttackMode::Ranged)))
+            };
+            matches_class
                 && (specialist || ordinary_unit(key, d))
                 && (key.as_str() == baseline
                     || (d.requirements.technology.as_ref().is_none_or(|tech| {
@@ -215,7 +322,7 @@ fn unit_for(
         .max_by_key(|(key, d)| (d.era, d.melee.max(d.ranged), std::cmp::Reverse(*key)))
         .map(|(key, _)| key.clone())
         .or_else(|| {
-            let key = fallback?;
+            let key = fallback.filter(|_| stock_slot.is_none())?;
             ordinary_unit(key, rules.units.get(key)?).then(|| key.to_owned())
         })
 }
@@ -227,9 +334,9 @@ fn spawn(
     owner: PlayerId,
     kind: CampKind,
     role: Role,
-    ranged: bool,
+    spawn_unit: SpawnUnit,
 ) -> Option<UnitId> {
-    let key = unit_for(rules, game, kind, role, ranged)?;
+    let key = unit_for(rules, game, kind, role, spawn_unit)?;
     let domain = rules.units[&key].domain;
     let plot = std::iter::once(home)
         .chain(game.board.neighbors(home))
@@ -264,7 +371,7 @@ fn maintain_camp(rules: &Ruleset, game: &mut Game, owner: PlayerId, home: PlotId
         if !game.systems.npc.units.values().any(|m| {
             m.home == home && std::mem::discriminant(&m.role) == std::mem::discriminant(&role)
         }) {
-            spawn(rules, game, home, owner, kind, role, false);
+            spawn(rules, game, home, owner, kind, role, SpawnUnit::Peaceful);
         }
     }
 }
@@ -301,10 +408,7 @@ pub(crate) fn on_unit_enter_at(rules: &Ruleset, game: &mut Game, id: UnitId, pos
     let report = report.filter(|city| game.cities.get(city.city).is_some_and(|c| c.owner != owner));
     if distance <= 1 {
         if let Some(target) = report {
-            let remaining = RaidSchedule::for_camp(game, camp.kind).slots.len() as u8;
-            let camp = game.world.camps.get_mut(&home).unwrap();
-            camp.phase = CampPhase::Raiding { target, remaining };
-            camp.next_spawn_turn = game.turn.saturating_add(1);
+            RaidRoster::for_target(game, target).start(rules, game, home, target);
         }
         game.systems.npc.units.get_mut(&id).unwrap().role = Role::Scout { report: None };
         return;
@@ -405,37 +509,54 @@ fn advance_camp(
         };
         match camp.phase {
             CampPhase::Raiding { target, remaining } => {
-                let schedule = RaidSchedule::for_camp(game, camp.kind);
+                let (spawn_unit, interval) = if let Some(roster) = &mut camp.raid_roster {
+                    let slot = if remaining > roster.secondary_remaining {
+                        RaidSlot::Primary
+                    } else {
+                        roster.secondary_remaining = roster.secondary_remaining.saturating_sub(1);
+                        RaidSlot::Secondary
+                    };
+                    (SpawnUnit::Raid(slot), roster.spawn_interval)
+                } else {
+                    let (slot, interval) = legacy_raid_spawn(game, camp.kind, remaining);
+                    (SpawnUnit::LegacyRaid(slot), interval)
+                };
                 if game
                     .cities
                     .get(target.city)
                     .is_none_or(|c| c.owner == owner)
                 {
                     camp.phase = recover;
-                } else if spawn(
-                    rules,
-                    game,
-                    plot,
-                    owner,
-                    camp.kind,
-                    Role::Raider {
-                        target: Some(target),
-                    },
-                    schedule.next_slot(remaining) == RaidSlot::Ranged,
-                )
-                .is_some()
-                {
-                    camp.phase = if remaining <= 1 {
-                        camp.next_spawn_turn = game.turn.saturating_add(1);
-                        recover
-                    } else {
-                        camp.next_spawn_turn = game.turn.saturating_add(schedule.interval);
-                        CampPhase::Raiding {
-                            target,
-                            remaining: remaining - 1,
-                        }
-                    };
-                    events.push("A barbarian outpost raised a raider".into());
+                    camp.raid_roster = None;
+                } else {
+                    let spawned = spawn(
+                        rules,
+                        game,
+                        plot,
+                        owner,
+                        camp.kind,
+                        Role::Raider {
+                            target: Some(target),
+                        },
+                        spawn_unit,
+                    )
+                    .is_some();
+                    if spawned {
+                        events.push("A barbarian outpost raised a raider".into());
+                    }
+                    if spawned || camp.raid_roster.is_some() {
+                        camp.phase = if remaining <= 1 {
+                            camp.raid_roster = None;
+                            camp.next_spawn_turn = game.turn.saturating_add(1);
+                            recover
+                        } else {
+                            camp.next_spawn_turn = game.turn.saturating_add(interval);
+                            CampPhase::Raiding {
+                                target,
+                                remaining: remaining - 1,
+                            }
+                        };
+                    }
                 }
             }
             CampPhase::Scouting => {
@@ -450,7 +571,7 @@ fn advance_camp(
                         owner,
                         camp.kind,
                         Role::Raider { target: None },
-                        false,
+                        SpawnUnit::Peaceful,
                     )
                     .is_some()
                 {

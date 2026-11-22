@@ -6,7 +6,7 @@ use c6_sim::{
     environment::{Event, HistoricMoment},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{Era, Game, Player, PlayerKind, Production, Terrain, Unit},
-    npc::{self, CampKind, CampPhase, RaidTarget, Role},
+    npc::{self, CampKind, CampPhase, RaidTarget, RewardCategory, Role},
     policy::{NpcPolicy, Policy},
     rng::{Rng, RngStreams},
     rules::{Domain, Ruleset, UnitAcquisition, UnitClass},
@@ -42,7 +42,9 @@ fn blank() -> Simulator {
         player.known_plots.clear();
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut game.board.plots {
         tile.terrain = Terrain::Grassland;
         tile.hills = false;
@@ -220,12 +222,12 @@ fn movement_claims_village_once_and_decision_frame_respects_fog() {
 #[test]
 fn survey_increases_the_guaranteed_recon_village_award() {
     for (policy, kind, initial_xp, expected_xp, seed) in [
-        ("discipline", "scout", 0, 5, 0),
-        ("survey", "scout", 0, 10, 0),
-        ("survey", "warrior", 0, 0, 0),
-        ("survey", "scout", 12, 15, 0),
+        ("discipline", "scout", 0, 5, 2),
+        ("survey", "scout", 0, 10, 2),
+        ("survey", "warrior", 0, 0, 2),
+        ("survey", "scout", 12, 15, 2),
         // The drawn 20 XP leaves only 5 XP of room for the guaranteed award.
-        ("survey", "scout", 20, 45, 1),
+        ("survey", "scout", 20, 45, 0),
     ] {
         let mut sim = blank();
         let actor = PlayerId(0);
@@ -247,7 +249,7 @@ fn survey_increases_the_guaranteed_recon_village_award() {
         if initial_xp >= 15 {
             u.promotions.insert("ranger".into());
         }
-        let reward = if seed == 1 {
+        let reward = if seed == 0 {
             npc::Reward::Experience {
                 unit: visitor,
                 amount: 20,
@@ -384,7 +386,7 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
     let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, village).unwrap();
     let original_gold = price + 1000;
     sim.game.players.get_mut(actor).unwrap().gold = original_gold;
-    sim.game.rng.gameplay = Rng::new(19);
+    sim.game.rng.gameplay = Rng::new(4);
     let mut expected_rng = sim.game.rng.clone();
     expected_rng.gameplay.next_u64();
     expected_rng.gameplay.next_u64();
@@ -437,7 +439,7 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     npc::place_village(&mut sim.game, village).unwrap();
     let scout = unit(&mut sim.game, actor, "scout", PlotId(130));
     sim.game.units.get_mut(scout).unwrap().hp = 50;
-    sim.game.rng.gameplay = Rng::new(2);
+    sim.game.rng.gameplay = Rng::new(37);
     let mut by_unit = sim.game.clone();
     assert_eq!(
         npc::grant_reward(&sim.rules, &mut by_unit, scout, village),
@@ -457,6 +459,53 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     assert_eq!(sim.game.units.iter().count(), original_units + 1);
     assert_eq!(sim.game.players.get(actor).unwrap().era_score, score);
     assert!(village_moments(&sim.game).is_empty());
+}
+
+#[test]
+fn village_category_receipts_survive_reload_and_only_weight_the_recipient() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let plot = PlotId(100);
+    let settler = unit(&mut sim.game, actor, "settler", plot);
+    let other_settler = unit(&mut sim.game, rival, "settler", PlotId(200));
+    sim.game.rng.gameplay = Rng::new(0);
+
+    assert!(matches!(
+        npc::grant_reward(&sim.rules, &mut sim.game, settler, plot),
+        Some(npc::Reward::Inspirations(_))
+    ));
+    assert_eq!(
+        sim.game.systems.npc.village_reward_receipts[&actor][&RewardCategory::Culture],
+        1
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut reloaded = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for run in [&mut sim, &mut reloaded] {
+        run.game.rng.gameplay = Rng::new(0);
+        assert_eq!(
+            npc::grant_reward(&run.rules, &mut run.game, settler, plot),
+            Some(npc::Reward::Envoy)
+        );
+        run.game.rng.gameplay = Rng::new(0);
+        assert!(matches!(
+            npc::grant_reward(&run.rules, &mut run.game, other_settler, PlotId(200)),
+            Some(npc::Reward::Inspirations(_))
+        ));
+        assert_eq!(
+            run.game.systems.npc.village_reward_receipts[&actor][&RewardCategory::Diplomacy],
+            1
+        );
+        assert_eq!(
+            run.game.systems.npc.village_reward_receipts[&rival][&RewardCategory::Culture],
+            1
+        );
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        reloaded.snapshot_json().unwrap()
+    );
 }
 
 #[test]
@@ -576,10 +625,10 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
     assert!(
         matches!(sim.game.world.camps[&home].phase, CampPhase::Raiding { target, remaining: 3 } if target.city == city)
     );
-    assert_eq!(sim.game.world.camps[&home].next_spawn_turn, report_turn + 1);
+    assert_eq!(sim.game.world.camps[&home].next_spawn_turn, report_turn + 2);
     assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
 
-    sim.game.turn += 1;
+    sim.game.turn += 2;
     npc::on_round(&sim.rules, &mut sim.game);
     assert!(matches!(
         sim.game.world.camps[&home].phase,
@@ -695,11 +744,9 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
     npc::on_round(&sim.rules, &mut sim.game);
     assert_eq!(raid_kinds(&sim, target), ["warrior"]);
 
-    for offset in 2..=3 {
-        sim.game.turn = report_turn + offset;
-        npc::on_round(&sim.rules, &mut sim.game);
-    }
-    assert_eq!(raid_kinds(&sim, target), ["warrior", "slinger", "warrior"]);
+    sim.game.turn = report_turn + 2;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(raid_kinds(&sim, target), ["warrior", "warrior"]);
 
     sim.game
         .players
@@ -707,13 +754,13 @@ fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
         .unwrap()
         .technologies
         .extend(["mining", "bronze_working", "iron_working"].map(str::to_owned));
-    for offset in 4..=5 {
+    for offset in 3..=5 {
         sim.game.turn = report_turn + offset;
         npc::on_round(&sim.rules, &mut sim.game);
     }
     assert_eq!(
         raid_kinds(&sim, target),
-        ["warrior", "slinger", "warrior", "slinger", "swordsman"]
+        ["warrior", "warrior", "swordsman", "slinger", "slinger"]
     );
     assert_eq!(sim.game.rng, rng);
 }
@@ -731,13 +778,13 @@ fn ordinary_outpost_roles_exclude_nontrainable_units() {
             CampKind::Land,
             &["spearman", "scout", "warrior", "slinger"][..],
             "scout",
-            ["warrior", "slinger"],
+            &["warrior", "warrior", "slinger"][..],
         ),
         (
             CampKind::Naval,
             &["spearman", "galley", "quadrireme"][..],
             "galley",
-            ["galley", "galley"],
+            &["galley", "galley"][..],
         ),
     ] {
         let (mut sim, target) = raid_outpost(kind, GameDifficulty::Prince, 6);
@@ -763,51 +810,12 @@ fn ordinary_outpost_roles_exclude_nontrainable_units() {
         }
 
         report_raid(&mut sim, target);
-        sim.game.turn += 1;
-        npc::on_round(&sim.rules, &mut sim.game);
-        sim.game.turn += 2;
-        npc::on_round(&sim.rules, &mut sim.game);
+        for _ in 0..3 {
+            sim.game.turn += 2;
+            npc::on_round(&sim.rules, &mut sim.game);
+        }
         assert_eq!(raid_kinds(&sim, target), expected_raiders);
     }
-}
-
-#[test]
-fn naval_ranged_fallback_requires_an_ordinary_trainable_definition() {
-    let (mut sim, target) = reported_raid(CampKind::Naval, GameDifficulty::Prince, 6);
-    sim.game.turn += 1;
-    npc::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(raid_kinds(&sim, target), ["galley"]);
-
-    sim.game.turn += 2;
-    let due = sim.game.turn;
-    for acquisition in NONTRAINABLE {
-        Arc::make_mut(&mut sim.rules)
-            .units
-            .get_mut("galley")
-            .unwrap()
-            .acquisition = acquisition;
-        npc::on_round(&sim.rules, &mut sim.game);
-        assert_eq!(raid_kinds(&sim, target), ["galley"]);
-        assert_eq!(sim.game.world.camps[&RAID_HOME].next_spawn_turn, due);
-        sim.game.turn += 1;
-    }
-
-    let rules = Arc::make_mut(&mut sim.rules);
-    rules.units.get_mut("galley").unwrap().acquisition = UnitAcquisition::Trainable;
-    rules.unique_content.insert(
-        "galley".into(),
-        rules.unique_content["barbarian_horseman"].clone(),
-    );
-    npc::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(raid_kinds(&sim, target), ["galley"]);
-    assert_eq!(sim.game.world.camps[&RAID_HOME].next_spawn_turn, due);
-
-    Arc::make_mut(&mut sim.rules)
-        .unique_content
-        .remove("galley");
-    sim.game.turn += 1;
-    npc::on_round(&sim.rules, &mut sim.game);
-    assert_eq!(raid_kinds(&sim, target), ["galley", "galley"]);
 }
 
 #[test]
@@ -816,29 +824,29 @@ fn ordinary_raid_rosters_and_spacing_follow_difficulty_and_outpost_kind() {
     use GameDifficulty::{Chieftain, Deity, Emperor, Immortal, King, Settler, Warlord};
     use UnitClass::{LightCavalry, Melee, NavalMelee, NavalRanged, Ranged};
     let cases: [(CampKind, GameDifficulty, u32, &[UnitClass]); 9] = [
-        (Land, Settler, 2, &[Melee, Melee]),
+        (Land, Settler, 2, &[Melee]),
         (Horse, Chieftain, 2, &[LightCavalry]),
-        (Naval, Settler, 2, &[NavalMelee, NavalMelee]),
-        (Land, Warlord, 2, &[Melee, Ranged, Melee]),
-        (Horse, King, 2, &[LightCavalry, Ranged, LightCavalry]),
-        (Naval, Emperor, 2, &[NavalMelee, NavalMelee, NavalMelee]),
-        (Land, Immortal, 1, &[Melee, Ranged, Melee, Ranged, Melee]),
+        (Naval, Settler, 2, &[NavalMelee]),
+        (Land, Warlord, 2, &[Melee, Melee, Ranged]),
+        (Horse, King, 2, &[LightCavalry, LightCavalry, Ranged]),
+        (Naval, Emperor, 2, &[NavalMelee, NavalMelee, NavalRanged]),
+        (Land, Immortal, 1, &[Melee, Melee, Melee, Ranged, Ranged]),
         (
             Horse,
             Deity,
             1,
-            &[LightCavalry, Ranged, LightCavalry, Ranged, LightCavalry],
+            &[LightCavalry, LightCavalry, LightCavalry, Ranged, Ranged],
         ),
         (
             Naval,
             Deity,
             1,
-            &[NavalMelee, NavalRanged, NavalMelee, NavalRanged, NavalMelee],
+            &[NavalMelee, NavalMelee, NavalMelee, NavalRanged, NavalRanged],
         ),
     ];
     for (kind, level, interval, expected) in cases {
         let (mut sim, target) = reported_raid(kind, level, 6);
-        if (kind, level) == (Naval, Deity) {
+        if kind == Naval && matches!(level, Emperor | Deity) {
             grant_shipbuilding(&mut sim);
         }
         assert_eq!(
@@ -850,11 +858,11 @@ fn ordinary_raid_rosters_and_spacing_follow_difficulty_and_outpost_kind() {
         );
         let report_turn = sim.game.turn;
         assert!(raid_kinds(&sim, target).is_empty());
-        let last_spawn = 1 + interval * (expected.len() as u32 - 1);
+        let last_spawn = interval * expected.len() as u32;
         for offset in 1..=last_spawn {
             sim.game.turn = report_turn + offset;
             npc::on_round(&sim.rules, &mut sim.game);
-            let deployed = 1 + ((offset - 1) / interval) as usize;
+            let deployed = (offset / interval) as usize;
             let raiders = raid_kinds(&sim, target);
             let classes: Vec<_> = raiders
                 .iter()
@@ -865,9 +873,6 @@ fn ordinary_raid_rosters_and_spacing_follow_difficulty_and_outpost_kind() {
                 expected[..deployed],
                 "{kind:?} outpost on {level:?} after {offset} rounds",
             );
-            if (kind, level) == (Naval, Emperor) {
-                assert_eq!(raiders, vec!["galley"; deployed]);
-            }
         }
         assert_eq!(
             sim.game.world.camps[&RAID_HOME].phase,
@@ -887,7 +892,7 @@ fn end_round(sim: &mut Simulator) {
 }
 
 #[test]
-fn saved_raid_keeps_due_round_and_retries_a_blocked_spawn() {
+fn saved_raid_keeps_due_round_and_consumes_a_blocked_slot() {
     let (mut sim, target) = reported_raid(CampKind::Naval, GameDifficulty::Prince, 2);
     grant_shipbuilding(&mut sim);
     for (_, player) in sim.game.players.iter_mut() {
@@ -905,57 +910,95 @@ fn saved_raid_keeps_due_round_and_retries_a_blocked_spawn() {
     )
     .unwrap();
     let report_turn = sim.game.turn;
-    sim.execute(PlayerId(0), Command::EndTurn).unwrap();
-    assert_eq!(sim.game.turn, report_turn);
-    assert!(raid_kinds(&sim, target).is_empty());
     end_round(&mut sim);
     assert_eq!(sim.game.turn, report_turn + 1);
-    assert_eq!(raid_kinds(&sim, target), ["galley"]);
+    assert!(raid_kinds(&sim, target).is_empty());
     end_round(&mut sim);
     assert_eq!(sim.game.turn, report_turn + 2);
     assert_eq!(raid_kinds(&sim, target), ["galley"]);
     assert_eq!(
         sim.game.world.camps[&RAID_HOME].next_spawn_turn,
-        report_turn + 3,
+        report_turn + 4
     );
 
     let snapshot = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    let neighbors = sim.game.board.neighbors(RAID_HOME);
-    let expected = ["galley", "quadrireme", "galley"];
-    for (open_coast, raider_count, due_offset) in [
-        (None, 1, 3),
-        (Some(neighbors[2]), 2, 6),
-        (None, 2, 6),
-        (Some(neighbors[3]), 3, 7),
-    ] {
-        for run in [&mut sim, &mut resumed] {
-            if let Some(plot) = open_coast {
-                run.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-            }
-            end_round(run);
-            assert_eq!(raid_kinds(run, target), expected[..raider_count]);
-            let camp = &run.game.world.camps[&RAID_HOME];
-            assert_eq!(camp.next_spawn_turn, report_turn + due_offset);
-            assert_eq!(
-                camp.phase,
-                if raider_count < expected.len() {
-                    CampPhase::Raiding {
-                        target,
-                        remaining: (expected.len() - raider_count) as u8,
-                    }
-                } else {
-                    CampPhase::Recovering {
-                        until: run.game.turn + 10,
-                    }
-                },
-            );
-        }
+    let coast = sim.game.board.neighbors(RAID_HOME)[2];
+    for run in [&mut sim, &mut resumed] {
+        end_round(run);
+        end_round(run); // No free Coast on the next primary attempt.
+        assert_eq!(run.game.turn, report_turn + 4);
+        assert_eq!(raid_kinds(run, target), ["galley"]);
+        let camp = &run.game.world.camps[&RAID_HOME];
+        assert_eq!(camp.next_spawn_turn, report_turn + 6);
         assert_eq!(
-            sim.snapshot_json().unwrap(),
-            resumed.snapshot_json().unwrap()
+            camp.phase,
+            CampPhase::Raiding {
+                target,
+                remaining: 1
+            }
         );
+
+        run.game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+        end_round(run);
+        end_round(run);
+        assert_eq!(raid_kinds(run, target), ["galley", "quadrireme"]);
+        let camp = &run.game.world.camps[&RAID_HOME];
+        assert_eq!(
+            camp.phase,
+            CampPhase::Recovering {
+                until: run.game.turn + 10
+            }
+        );
+        assert!(camp.raid_roster.is_none());
     }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        resumed.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn scout_report_recruits_existing_raider_and_keeps_elapsed_spawn_time() {
+    let (mut sim, target) = raid_outpost(CampKind::Land, GameDifficulty::Prince, 0);
+    let initial_spawn = sim.game.world.camps[&RAID_HOME].next_spawn_turn;
+    sim.game.systems.environment.speed_percent = 150;
+    sim.game.turn = initial_spawn;
+    npc::on_round(&sim.rules, &mut sim.game);
+    let roaming = sim
+        .game
+        .systems
+        .npc
+        .units
+        .iter()
+        .find_map(|(&id, mission)| (mission.role == Role::Raider { target: None }).then_some(id))
+        .unwrap();
+
+    sim.game.turn += 2;
+    report_raid(&mut sim, target);
+    let camp = &sim.game.world.camps[&RAID_HOME];
+    assert_eq!(
+        camp.phase,
+        CampPhase::Raiding {
+            target,
+            remaining: 2
+        }
+    );
+    assert_eq!(camp.next_spawn_turn, initial_spawn + 3);
+    assert_eq!(
+        sim.game.systems.npc.units[&roaming].role,
+        Role::Raider {
+            target: Some(target)
+        }
+    );
+    assert_eq!(raid_kinds(&sim, target), ["warrior"]);
+
+    sim.game.turn += 1;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(raid_kinds(&sim, target), ["warrior", "warrior"]);
+    sim.game.turn += 3;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(raid_kinds(&sim, target), ["warrior", "warrior", "slinger"]);
 }
 
 #[test]
@@ -997,7 +1040,7 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
         .unwrap()
         .technologies
         .insert("archery".into());
-    for offset in 1..=3 {
+    for offset in 1..=4 {
         sim.game.turn = report_turn + offset;
         npc::on_round(&sim.rules, &mut sim.game);
     }
@@ -1005,8 +1048,9 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
         raid_kinds(&sim, target),
         [
             "barbarian_horseman",
+            "barbarian_horseman",
+            "barbarian_horseman",
             "barbarian_horse_archer",
-            "barbarian_horseman"
         ]
     );
 
@@ -1016,22 +1060,23 @@ fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
         .unwrap()
         .technologies
         .insert("machinery".into());
-    sim.game.turn = report_turn + 4;
+    sim.game.turn = report_turn + 5;
     npc::on_round(&sim.rules, &mut sim.game);
     assert_eq!(
         raid_kinds(&sim, target),
         [
             "barbarian_horseman",
-            "barbarian_horse_archer",
             "barbarian_horseman",
-            "skirmisher"
+            "barbarian_horseman",
+            "barbarian_horse_archer",
+            "skirmisher",
         ]
     );
     assert_eq!(sim.game.rng, rng);
 }
 
 #[test]
-fn mounted_raid_uses_ordinary_ranged_pool_without_a_horse_archer() {
+fn mounted_raid_keeps_mobile_ranged_class_without_a_horse_archer() {
     let (mut sim, target) = reported_raid(CampKind::Horse, GameDifficulty::Prince, 0);
     Arc::make_mut(&mut sim.rules)
         .units
@@ -1042,13 +1087,13 @@ fn mounted_raid_uses_ordinary_ranged_pool_without_a_horse_archer() {
         .unwrap()
         .technologies
         .insert("machinery".into());
-    sim.game.turn += 1;
-    npc::on_round(&sim.rules, &mut sim.game);
-    sim.game.turn += 2;
-    npc::on_round(&sim.rules, &mut sim.game);
+    for _ in 0..3 {
+        sim.game.turn += 2;
+        npc::on_round(&sim.rules, &mut sim.game);
+    }
     assert_eq!(
         raid_kinds(&sim, target),
-        ["barbarian_horseman", "crossbowman"]
+        ["barbarian_horseman", "barbarian_horseman", "skirmisher"]
     );
 }
 
@@ -1360,21 +1405,43 @@ fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
     let actor = PlayerId(0);
     found(&mut sim, PlotId(130));
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.civilization = "sumeria".into(); p.leader = "gilgamesh".into();
+    p.civilization = "sumeria".into();
+    p.leader = "gilgamesh".into();
     barbarian(&mut sim.game);
     let from = PlotId(100);
     let target = sim.game.board.neighbors(from)[0];
     let u = unit(&mut sim.game, actor, "scout", from);
     npc::place_camp(&mut sim.game, target).unwrap();
     refresh_visibility(&sim.rules, &mut sim.game);
-    let mut control = Simulator { rules: sim.rules.clone(), game: sim.game.clone() };
+    let mut control = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
     government_fixture::enter(&sim.rules, &mut sim.game, actor);
     let gold = sim.game.players.get(actor).unwrap().gold;
     let before_rng = sim.game.rng.clone();
-    sim.execute(actor, Command::MoveUnit { unit: u, to: target }).unwrap();
-    control.execute(actor, Command::MoveUnit { unit: u, to: target }).unwrap();
+    sim.execute(
+        actor,
+        Command::MoveUnit {
+            unit: u,
+            to: target,
+        },
+    )
+    .unwrap();
+    control
+        .execute(
+            actor,
+            Command::MoveUnit {
+                unit: u,
+                to: target,
+            },
+        )
+        .unwrap();
     assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
     assert_eq!(sim.game.rng, control.game.rng);
+    let receipts = &sim.game.systems.npc.village_reward_receipts;
+    assert_eq!(receipts, &control.game.systems.npc.village_reward_receipts);
+    assert_eq!(receipts[&actor].values().sum::<u32>(), 1);
     assert_ne!(sim.game.rng, before_rng);
     assert!(!sim.game.world.camps.contains_key(&target));
     assert!(sim.game.units.get(u).unwrap().movement.is_empty());
