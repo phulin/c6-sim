@@ -136,6 +136,9 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
         if order != StandingOrder::Sleep {
             assert_eq!(unit.fortified_turns, 2);
         }
+        let skip = Command::SkipUnit { unit: id };
+        assert!(!sim.decision().action_space.contains(&skip));
+        assert!(sim.validate(OWNER, &skip).is_err());
         let old = (
             unit.movement,
             unit.attacks_remaining,
@@ -195,12 +198,11 @@ fn primitive_order_choices_track_budget_without_erasing_fortification() {
     };
     check(&sim, &[&skip, &fortify, &sleep, &alert, &disband, &explore]);
     sim.execute(OWNER, fortify.clone()).unwrap();
-    check(&sim, &[&wake, &disband, &explore]);
-    activate(&mut sim);
+    check(&sim, &[&skip, &wake, &disband, &explore]);
 
     let fortified = sim.game.units.get(unit).unwrap().clone();
     assert!(fortified.fortified);
-    assert_eq!(fortified.fortified_turns, 1);
+    assert_eq!(fortified.fortified_turns, 0);
     let round = sim.game.turn;
     let report = sim.execute(OWNER, skip.clone()).unwrap();
     let skipped = sim.game.units.get(unit).unwrap();
@@ -215,14 +217,11 @@ fn primitive_order_choices_track_budget_without_erasing_fortification() {
     assert_eq!(skipped.fortified_turns, fortified.fortified_turns);
     assert_eq!(report.round, round);
     assert_eq!(report.next_player, Some(OWNER));
-    check(&sim, &[&fortify, &sleep, &alert, &wake, &disband, &explore]);
+    check(&sim, &[&wake, &disband, &explore]);
 
     let snapshot = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    check(
-        &replay,
-        &[&fortify, &sleep, &alert, &wake, &disband, &explore],
-    );
+    check(&replay, &[&wake, &disband, &explore]);
     sim.execute(OWNER, wake).unwrap();
     let awake = sim.game.units.get(unit).unwrap();
     assert!(awake.needs_orders());
@@ -236,6 +235,30 @@ fn primitive_order_choices_track_budget_without_erasing_fortification() {
     let ended = replay.game.units.get(unit).unwrap();
     assert_eq!(ended.standing_order, StandingOrder::None);
     assert_eq!(ended.movement, fortified.movement);
+}
+
+#[test]
+fn skip_turn_is_a_legal_observed_order_after_spending_all_movement() {
+    let (mut sim, line) = move_to_fixture();
+    let unit = add(&mut sim, OWNER, "warrior", line[0]);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ONE;
+    sim.execute(OWNER, Command::MoveUnit { unit, to: line[1] })
+        .unwrap();
+    assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
+
+    let skip = Command::SkipUnit { unit };
+    assert!(sim.decision().action_space.contains(&skip));
+    sim.execute(OWNER, skip).unwrap();
+    let held = sim.game.units.get(unit).unwrap();
+    assert_eq!(held.standing_order, StandingOrder::Hold);
+    assert_eq!(held.movement, MovementPoints::ZERO);
+    assert_eq!(held.activity, UnitActivity::Active);
+    assert!(
+        sim.decision()
+            .action_space
+            .contains(&Command::WakeUnit { unit })
+    );
 }
 
 #[test]
@@ -279,6 +302,12 @@ fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
             NpcPolicy::new(1).choose(frame.observation(), &decision)
         };
         assert_eq!(choose_attention(&sim), Some(skip_peer.clone()));
+        let remaining = sim.game.units.get(held).unwrap().movement;
+        sim.game.units.get_mut(held).unwrap().movement = MovementPoints::ZERO;
+        assert!(sim.decision().action_space.contains(&skip_peer));
+        assert_eq!(choose_attention(&sim), Some(Command::EndTurn));
+        sim.game.units.get_mut(held).unwrap().movement = remaining;
+
         sim.execute(OWNER, Command::SkipUnit { unit: held })
             .unwrap();
         assert_eq!(
@@ -1127,6 +1156,9 @@ fn explicit_wake_strike_and_patrol_clear_grounded_fighter_alert() {
             .is_err()
     );
     assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, Some(patrol));
+    let skip = Command::SkipUnit { unit: fighter };
+    assert!(!sim.decision().action_space.contains(&skip));
+    assert!(sim.validate(OWNER, &skip).is_err());
 }
 
 #[test]
@@ -1596,9 +1628,33 @@ fn explicit_spy_travel_resumes_attention_without_changing_activity_or_allowances
         old
     );
     assert_eq!(unit.activity, UnitActivity::Idle);
-    assert!(
-        matches!(sim.game.systems.espionage.spies[&spy].status,c6_sim::espionage::MissionState::Traveling {city,..} if city == target)
-    );
+    let c6_sim::espionage::MissionState::Traveling { city, due, .. } =
+        sim.game.systems.espionage.spies[&spy].status
+    else {
+        panic!("spy should be traveling");
+    };
+    assert_eq!(city, target);
+    let skip = Command::SkipUnit { unit: spy };
+    assert!(!sim.decision().action_space.contains(&skip));
+    assert!(sim.validate(OWNER, &skip).is_err());
+
+    sim.game.turn = due;
+    c6_sim::espionage::on_player_turn(&sim.rules, &mut sim.game, OWNER);
+    assert!(sim.decision().action_space.contains(&skip));
+    assert!(sim.validate(OWNER, &skip).is_ok());
+    sim.execute(
+        OWNER,
+        Command::System(SystemCommand::Espionage(
+            c6_sim::espionage::Command::Start {
+                spy,
+                mission: c6_sim::espionage::Mission::GainSources,
+                district: None,
+            },
+        )),
+    )
+    .unwrap();
+    assert!(!sim.decision().action_space.contains(&skip));
+    assert!(sim.validate(OWNER, &skip).is_err());
 }
 
 fn load_carrier(sim: &mut Simulator, count: usize, patrol: bool) -> (UnitId, Vec<UnitId>) {

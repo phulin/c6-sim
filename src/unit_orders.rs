@@ -56,13 +56,7 @@ impl Plan {
             Command::AutomateExploration { .. } => {
                 prepare_route(rules, game, id, unit, StandingOrder::AutomateExploration)?
             }
-            Command::SkipUnit { .. } => {
-                require_movement(unit)?;
-                if unit.standing_order == StandingOrder::Hold {
-                    return Err("unit has already used Skip Turn".into());
-                }
-                OrderEffect::Hold
-            }
+            Command::SkipUnit { .. } => prepare_hold(game, id, unit)?,
             _ => prepare_attention(rules, game, id, unit, command)?,
         };
         Ok(Self { unit: id, effect })
@@ -101,6 +95,34 @@ impl Plan {
         }
         None
     }
+}
+
+fn prepare_hold(game: &Game, id: UnitId, unit: &Unit) -> Result<OrderEffect, String> {
+    if crate::air::deployed(game, id) {
+        return Err("aircraft on patrol cannot use Skip Turn".into());
+    }
+    if game.systems.espionage.spies.get(&id).is_some_and(|spy| {
+        !matches!(
+            spy.status,
+            crate::espionage::MissionState::Home | crate::espionage::MissionState::Ready { .. }
+        )
+    }) {
+        return Err("spy must be home or established and ready to use Skip Turn".into());
+    }
+    if game
+        .players
+        .get(unit.owner)
+        .is_some_and(|player| player.kind == PlayerKind::Major)
+    {
+        let reason = match unit.standing_order {
+            StandingOrder::Hold => "unit has already used Skip Turn",
+            StandingOrder::Sleep => "sleeping unit cannot use Skip Turn",
+            _ if unit.fortified_turns > 0 => "fortified unit cannot use Skip Turn",
+            _ => return Ok(OrderEffect::Hold),
+        };
+        return Err(reason.into());
+    }
+    Ok(OrderEffect::Hold)
 }
 
 fn prepare_route(

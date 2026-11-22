@@ -34,9 +34,9 @@ pub(crate) fn observed_primitive_choices(
     }
     for (id, unit) in &view.units {
         let Some(own) = &unit.owned else { continue };
+        choices.push(Command::SkipUnit { unit: *id });
         if !own.movement.is_empty() {
             choices.extend([
-                Command::SkipUnit { unit: *id },
                 Command::FortifyUnit { unit: *id },
                 Command::FortifyUntilHealed { unit: *id },
                 Command::RestAndRepair { unit: *id },

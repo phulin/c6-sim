@@ -160,7 +160,12 @@ fn idle_skip_and_fortify_recover_and_stance_accumulates_only_on_idle_activation(
             sim.game.units.get(id).unwrap().fortified_turns,
             u8::from(fortify)
         );
-        sim.execute(OWNER, Command::SkipUnit { unit: id }).unwrap();
+        let skip = Command::SkipUnit { unit: id };
+        if fortify {
+            assert!(sim.validate(OWNER, &skip).is_err());
+        } else {
+            sim.execute(OWNER, skip).unwrap();
+        }
         activate(&mut sim, OWNER);
         assert_eq!(sim.game.units.get(id).unwrap().hp, 70);
         assert_eq!(

@@ -525,12 +525,11 @@ fn run_self_play_inner(
 // NPCs alone suppress attention to waiting units. External policies retain all choices.
 fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
     use crate::tactics::Command as T;
-    let needs_orders = |id| {
+    let owned_unit = |id| {
         o.units
             .iter()
             .find(|(unit, _)| *unit == id)
             .and_then(|(_, unit)| unit.owned.as_ref())
-            .is_none_or(|unit| unit.needs_orders())
     };
     let ready = |id| {
         let group = o.domains.tactics.as_ref().and_then(|tactics| {
@@ -539,8 +538,13 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
                 .flatten()
         });
         group.map_or_else(
-            || needs_orders(id),
-            |group| group.members().all(needs_orders),
+            || owned_unit(id).is_none_or(|unit| unit.needs_orders()),
+            |group| {
+                group.members().all(|member| {
+                    owned_unit(member)
+                        .is_some_and(|unit| unit.needs_orders() && !unit.movement.is_empty())
+                })
+            },
         )
     };
     let escorting = |id| {

@@ -94,6 +94,7 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
     assert!(sim.game.flow.pending_events.is_empty());
 
     let unit = opening.player.units[0];
+    let movement = sim.game.units.get(unit).unwrap().movement;
     let discoveries = sim.game.systems.geography.discoveries.clone();
     let rng = sim.game.rng.clone();
     let report = sim.execute(actor, Command::SkipUnit { unit }).unwrap();
@@ -111,7 +112,9 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
     let snapshot = sim.snapshot_json().unwrap();
     let resumed = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
-    assert!(resumed.game.units.get(unit).unwrap().movement.is_empty());
+    let held = resumed.game.units.get(unit).unwrap();
+    assert_eq!(held.standing_order, c6_sim::model::StandingOrder::Hold);
+    assert_eq!(held.movement, movement);
     assert!(resumed.decision().mandatory.contains(&Obligation::Civic));
 }
 
