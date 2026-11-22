@@ -278,12 +278,8 @@ fn settle_cities_and_income(
         }
     }
     settle_fortification(rules, game, actor);
-    // Charge Gold maintenance against the units and buildings present after production.
-    let mut maintenance = crate::unit_economy::total_gold_maintenance(rules, game, actor);
-    if game.players.get(actor).unwrap().kind.uses_gold_budget() {
-        maintenance = query::owner_building_gold_maintenance(rules, game, actor)
-            .fold(maintenance, i32::saturating_add);
-    }
+    // Charge Gold maintenance for units, districts and buildings after production.
+    let maintenance = query::owner_gold_maintenance(rules, game, actor);
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
     use crate::setup::game_difficulty::add_recurring_income;

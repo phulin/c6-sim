@@ -8,7 +8,7 @@ mod recurring_research;
 
 use std::{
     cell::{LazyCell, OnceCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
 };
 
 use crate::city_economy::{HappinessLevel, amenity_demand};
@@ -474,39 +474,51 @@ pub(crate) fn owner_city_yields<'a>(
     owner_city_yield_facts(rules, game, owner, cities).map(|(id, facts)| (id, facts.yields))
 }
 
-/// Building costs are nonnegative in validated rules, so totals can use roster order.
-pub(crate) fn owner_building_gold_maintenance<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    owner: PlayerId,
-) -> impl Iterator<Item = i32> + 'a {
-    game.players
+/// Recurring unit, district and building Gold costs in hundredths.
+pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
+    let Some(player) = game
+        .players
         .get(owner)
-        .into_iter()
-        .flat_map(|player| player.cities.iter().copied())
-        .filter_map(move |id| {
-            let city = game.cities.get(id).filter(|city| city.owner == owner)?;
-            Some((id, city))
-        })
-        .flat_map(move |(id, city)| {
-            city.districts.iter().filter_map(move |&district_id| {
-                game.districts
-                    .get(district_id)
-                    .filter(|district| district.city == id)
-            })
-        })
-        .flat_map(move |district| {
-            district.buildings.unpillaged().filter_map(move |key| {
-                let base = rules.buildings.get(key)?.maintenance;
-                if key == "flood_barrier" {
-                    district.building_operational(key).then(|| {
-                        crate::environment::flood_barrier_maintenance(game, district.city, base)
-                    })
+        .filter(|p| p.kind.uses_gold_budget())
+    else {
+        return 0;
+    };
+    let mut maintenance = crate::unit_economy::total_gold_maintenance(rules, game, owner);
+    for &city_id in &player.cities {
+        let Some(city) = game.cities.get(city_id).filter(|city| city.owner == owner) else {
+            continue;
+        };
+        let mut paid_types = BTreeSet::new();
+        for district in city.districts.iter().filter_map(|&id| {
+            game.districts
+                .get(id)
+                .filter(|district| district.city == city_id)
+        }) {
+            if crate::production::district_operational(district)
+                && let Some(definition) = rules.districts.get(&district.kind)
+                && definition.maintenance > 0
+                && paid_types.insert(district.kind.as_str())
+            {
+                maintenance = maintenance.saturating_add(definition.maintenance);
+            }
+            for key in district.buildings.unpillaged() {
+                let Some(definition) = rules.buildings.get(key) else {
+                    continue;
+                };
+                let base = definition.maintenance;
+                let cost = if key == "flood_barrier" {
+                    if !district.building_operational(key) {
+                        continue;
+                    }
+                    crate::environment::flood_barrier_maintenance(game, city_id, base)
                 } else {
-                    Some(base)
-                }
-            })
-        })
+                    base
+                };
+                maintenance = maintenance.saturating_add(cost);
+            }
+        }
+    }
+    maintenance
 }
 
 pub(crate) fn owner_city_yield_facts<'a>(
@@ -2701,6 +2713,68 @@ mod tests {
         hex::Board,
         setup::{GameConfig, new_game},
     };
+
+    #[test]
+    fn district_upkeep_is_per_operational_type_per_city() {
+        let mut rules = Ruleset::stock();
+        rules.buildings.get_mut("library").unwrap().maintenance = 175;
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let owner = game.active_player;
+        let city = |game: &mut Game| {
+            let id = game.cities.insert(City {
+                owner,
+                ..City::default()
+            });
+            game.players.get_mut(owner).unwrap().cities.push(id);
+            id
+        };
+        let first = city(&mut game);
+        let second = city(&mut game);
+        let district = |game: &mut Game, city, kind: &str, pillaged, construction| {
+            let id = game.districts.insert(District {
+                city,
+                kind: kind.into(),
+                pillaged,
+                construction,
+                ..District::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(id);
+            id
+        };
+        use crate::production::ConstructionStatus::{Complete, Placed};
+        district(&mut game, first, "campus", true, Complete);
+        district(&mut game, first, "campus", false, Placed);
+        let active = district(&mut game, first, "campus", false, Complete);
+        let duplicate = district(&mut game, first, "campus", false, Complete);
+        district(&mut game, first, "seowon", false, Complete);
+        district(&mut game, first, "holy_site", false, Placed);
+        district(&mut game, first, "theater_square", true, Complete);
+        district(&mut game, first, "commercial_hub", false, Complete);
+        district(&mut game, second, "campus", false, Complete);
+        for id in [active, duplicate] {
+            game.districts
+                .get_mut(id)
+                .unwrap()
+                .buildings
+                .install("library".into());
+        }
+
+        let units = crate::unit_economy::total_gold_maintenance(&rules, &game, owner);
+        let upkeep = |game: &Game| owner_gold_maintenance(&rules, game, owner) - units;
+        assert_eq!(upkeep(&game), 300 + 350);
+        game.districts.get_mut(active).unwrap().pillaged = true;
+        assert_eq!(upkeep(&game), 300 + 350);
+        game.districts.get_mut(duplicate).unwrap().pillaged = true;
+        assert_eq!(upkeep(&game), 200 + 350);
+    }
 
     #[test]
     fn competing_luxuries_use_war_weariness_and_regional_building_amenities() {

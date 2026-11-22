@@ -326,6 +326,9 @@ pub struct DistrictDef {
     pub great_people_points: Vec<(crate::culture::Class, i32)>,
     pub name: String,
     pub cost: i32,
+    /// Hundredths of Gold per turn for each city with an operational district of this type.
+    #[serde(default)]
+    pub maintenance: i32,
     pub specialty: bool,
     pub population_required: u32,
     pub coastal: bool,

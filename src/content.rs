@@ -742,6 +742,7 @@ fn add_districts(r: &mut Ruleset) {
                 great_people_points: Vec::new(),
                 name: name.into(),
                 cost: cost * 100,
+                maintenance: 0,
                 specialty,
                 population_required: if specialty { 1 } else { 0 },
                 coastal,

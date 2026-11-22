@@ -55,6 +55,106 @@ fn settle_fixture(speed: GameSpeed, deposit: Option<&str>) -> (Ruleset, Game, Pl
     let city = sim.game.players.get(actor).unwrap().cities[0];
     (rules, sim.game, actor, city)
 }
+
+#[test]
+fn district_upkeep_agrees_in_budget_quotes_and_treasury() {
+    use c6_sim::{action_space::Knowledge, diplomacy};
+
+    let (rules, mut game, actor, city) = fixture();
+    let rival = game.players.ids().find(|&p| p != actor).unwrap();
+    game.players.get_mut(actor).unwrap().met.insert(rival);
+    game.players.get_mut(rival).unwrap().met.insert(actor);
+    game.players.get_mut(actor).unwrap().gold = 10_000;
+    let center = game.cities.get(city).unwrap().plot;
+    let plot = query::workable_plots_with_rules(&rules, &game, city)
+        .into_iter()
+        .find(|&plot| plot != center)
+        .unwrap();
+    let district = game.districts.insert(District {
+        city,
+        plot,
+        kind: "campus".into(),
+        ..District::default()
+    });
+    game.board.get_mut(plot).unwrap().district = Some(district);
+    game.cities.get_mut(city).unwrap().districts.push(district);
+
+    let projected = |rules: &Ruleset, game: &Game| {
+        let Knowledge::Known(budget) = diplomacy::observe_with_rules(rules, game, actor)
+            .eligibility
+            .budget
+        else {
+            panic!("missing own budget");
+        };
+        budget
+    };
+    let mut free_campus = rules.clone();
+    free_campus.districts.get_mut("campus").unwrap().maintenance = 0;
+    let budget = projected(&rules, &game);
+    assert_eq!(
+        budget.net_income,
+        projected(&free_campus, &game).net_income - 100
+    );
+    let duration = 10;
+    let give = diplomacy::Terms {
+        gold_per_turn: budget.treasury / duration as i32 + budget.net_income as i32,
+        ..Default::default()
+    };
+    assert!(budget.contains(&give, duration));
+    let validate = |give| {
+        diplomacy::validate(
+            &rules,
+            &game,
+            actor,
+            &diplomacy::Command::Propose {
+                target: rival,
+                give,
+                receive: diplomacy::Terms::default(),
+                duration,
+            },
+        )
+    };
+    assert!(validate(give.clone()).is_ok());
+    let excess = diplomacy::Terms {
+        gold_per_turn: give.gold_per_turn + 1,
+        ..give
+    };
+    assert!(!budget.contains(&excess, duration));
+    assert_eq!(
+        validate(excess).unwrap_err(),
+        "gold installments exceed projected treasury and income"
+    );
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let choose_research = |sim: &mut Simulator, player| {
+        for command in [
+            EngineCommand::ChooseResearch {
+                technology: "pottery".into(),
+            },
+            EngineCommand::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        ] {
+            sim.execute(player, command).unwrap();
+        }
+    };
+    choose_research(&mut sim, actor);
+    sim.execute(
+        actor,
+        EngineCommand::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    choose_research(&mut sim, rival);
+    sim.execute(rival, EngineCommand::EndTurn).unwrap();
+    assert_eq!(
+        i64::from(sim.game.players.get(actor).unwrap().gold),
+        i64::from(budget.treasury) + budget.net_income
+    );
+}
 #[test]
 fn cultural_expansion_escalates_and_serializes_without_changing_civic_progress() {
     let (rules, mut game, actor, city) = fixture();

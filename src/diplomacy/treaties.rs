@@ -1747,22 +1747,10 @@ pub(super) fn project_terms_budget(
         city_gold.saturating_add(i64::from(policy_gold)),
         difficulty.production_gold,
     );
-    // The treaty projection uses base unit maintenance.
-    let unit_upkeep: i64 = p
-        .units
-        .iter()
-        .filter_map(|&u| game.units.get(u))
-        .filter_map(|u| rules.units.get(&u.kind))
-        .map(|u| i64::from(u.maintenance))
-        .sum();
-    let building_upkeep = crate::query::owner_building_gold_maintenance(rules, game, actor)
-        .map(i64::from)
-        .sum::<i64>();
+    let maintenance = crate::query::owner_gold_maintenance(rules, game, actor);
     Some(TermsBudget {
         treasury: p.gold,
-        net_income: income
-            .saturating_sub(unit_upkeep)
-            .saturating_sub(building_upkeep),
+        net_income: income.saturating_sub(i64::from(maintenance)),
         turn: game.turn,
         installments: game
             .systems

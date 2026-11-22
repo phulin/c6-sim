@@ -1547,6 +1547,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for (key, d) in &rules.districts {
         require(d.cost >= 0, "negative district cost")?;
+        require(
+            d.maintenance >= 0,
+            format!("negative district maintenance: {key}"),
+        )?;
         validate_requirements(rules, &d.requirements)?;
         for rule in &d.adjacency_rules {
             use crate::rules::DistrictAdjacencySource;

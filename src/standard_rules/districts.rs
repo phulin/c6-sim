@@ -1,4 +1,4 @@
-//! Standard Gathering Storm district costs, unlocks and ordinary adjacency.
+//! Standard Gathering Storm district costs, upkeep, unlocks and ordinary adjacency.
 use crate::{
     geography::NaturalWonder::{GreatBarrierReef, Pamukkale},
     model::Feature::{Geothermal, Rainforest, Reef, Woods},
@@ -8,25 +8,26 @@ use crate::{
 };
 use std::num::NonZeroU8;
 #[rustfmt::skip]
-const DISTRICTS: &[(&str, &str, i32, &str, &str)] = &[
-    ("campus", "Campus", 54, "writing", ""),
-    ("holy_site", "Holy Site", 54, "astrology", ""),
-    ("encampment", "Encampment", 54, "bronze_working", ""),
-    ("harbor", "Harbor", 54, "celestial_navigation", ""),
-    ("commercial_hub", "Commercial Hub", 54, "currency", ""),
-    ("entertainment_complex", "Entertainment Complex", 54, "", "games_and_recreation"),
-    ("theater_square", "Theater Square", 54, "", "drama_and_poetry"),
-    ("industrial_zone", "Industrial Zone", 54, "apprenticeship", ""),
-    ("aqueduct", "Aqueduct", 36, "engineering", ""),
-    ("neighborhood", "Neighborhood", 54, "", "urbanization"),
-    ("aerodrome", "Aerodrome", 54, "flight", ""),
-    ("spaceport", "Spaceport", 1800, "rocketry", ""),
-    ("government_plaza", "Government Plaza", 30, "", "state_workforce"),
-    ("water_park", "Water Park", 54, "", "natural_history"),
-    ("dam", "Dam", 81, "buttress", ""),
-    ("canal", "Canal", 81, "steam_power", ""),
-    ("diplomatic_quarter", "Diplomatic Quarter", 30, "mathematics", ""),
-    ("preserve", "Preserve", 54, "", "mysticism"),
+const DISTRICTS: &[(&str, &str, i32, i32, &str, &str)] = &[
+    // Key, name, Production cost, Gold maintenance, technology, civic.
+    ("campus", "Campus", 54, 1, "writing", ""),
+    ("holy_site", "Holy Site", 54, 1, "astrology", ""),
+    ("encampment", "Encampment", 54, 1, "bronze_working", ""),
+    ("harbor", "Harbor", 54, 0, "celestial_navigation", ""),
+    ("commercial_hub", "Commercial Hub", 54, 0, "currency", ""),
+    ("entertainment_complex", "Entertainment Complex", 54, 1, "", "games_and_recreation"),
+    ("theater_square", "Theater Square", 54, 1, "", "drama_and_poetry"),
+    ("industrial_zone", "Industrial Zone", 54, 1, "apprenticeship", ""),
+    ("aqueduct", "Aqueduct", 36, 0, "engineering", ""),
+    ("neighborhood", "Neighborhood", 54, 0, "", "urbanization"),
+    ("aerodrome", "Aerodrome", 54, 1, "flight", ""),
+    ("spaceport", "Spaceport", 1800, 0, "rocketry", ""),
+    ("government_plaza", "Government Plaza", 30, 1, "", "state_workforce"),
+    ("water_park", "Water Park", 54, 1, "", "natural_history"),
+    ("dam", "Dam", 81, 0, "buttress", ""),
+    ("canal", "Canal", 81, 0, "steam_power", ""),
+    ("diplomatic_quarter", "Diplomatic Quarter", 30, 1, "mathematics", ""),
+    ("preserve", "Preserve", 54, 0, "", "mysticism"),
 ];
 fn key(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.into())
@@ -89,7 +90,7 @@ pub(crate) fn adjacency_rules(district: &str) -> Vec<DistrictAdjacencyRule> {
 }
 
 pub(super) fn install(rules: &mut Ruleset) {
-    for &(id, name, cost, technology, civic) in DISTRICTS {
+    for &(id, name, cost, maintenance, technology, civic) in DISTRICTS {
         let definition = rules
             .districts
             .entry(id.into())
@@ -123,6 +124,7 @@ pub(super) fn install(rules: &mut Ruleset) {
         };
         definition.name = name.into();
         definition.cost = cost * 100;
+        definition.maintenance = maintenance * 100;
         definition.adjacency_rules = adjacency_rules(id);
         definition.requirements = Requirements {
             technology: key(technology),
