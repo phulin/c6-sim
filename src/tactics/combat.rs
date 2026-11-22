@@ -349,24 +349,56 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
     attack_after_movement(
         d,
         u,
-        crate::query::unit_stats(rules, game, id).map(|s| s.movement),
-        near_support(game, id, &["supply_convoy"], 1),
+        || crate::query::unit_stats(rules, game, id).map(|s| s.movement),
+        || near_support(game, id, &["supply_convoy"], 1),
     )
 }
 pub(super) fn attack_after_movement(
     d: &crate::rules::UnitDef,
     u: &Unit,
-    allowance: Option<crate::MovementPoints>,
-    convoy: bool,
+    allowance: impl FnOnce() -> Option<crate::MovementPoints>,
+    convoy: impl FnOnce() -> bool,
 ) -> bool {
-    d.class != UnitClass::Siege
-        || !u.embarked
-            && (d.move_and_fire
-                || u.has_full_movement(
-                    allowance.unwrap_or_else(|| crate::MovementPoints::from_whole(d.movement)),
-                )
-                || u.promotions.contains("expert_crew")
-                || convoy)
+    if d.class != UnitClass::Siege {
+        return true;
+    }
+    if u.embarked || u.movement.is_empty() {
+        return false;
+    }
+    let base = crate::MovementPoints::from_whole(d.movement);
+    if d.move_and_fire
+        || u.promotions.contains("expert_crew")
+        || (u.movement_start.is_some() && u.has_full_movement(base))
+    {
+        return true;
+    }
+    // A moved Siege unit uses its maximum at the firing position. Older
+    // snapshots use that same maximum as their fallback activation allowance.
+    let maximum = allowance().unwrap_or(base);
+    (u.movement_start.is_none() && u.has_full_movement(maximum))
+        || maximum.quarters() >= base.quarters() + crate::MovementPoints::ONE.quarters()
+        // Convoy movement is sampled at activation rather than included in UnitStats.
+        || convoy()
+}
+pub(super) fn attack_after_movement_observed(
+    d: &crate::rules::UnitDef,
+    u: &Unit,
+    o: &crate::visibility::Observation,
+    id: UnitId,
+) -> bool {
+    u.owner == o.player_id
+        && attack_after_movement(
+            d,
+            u,
+            || o.owned_unit_stats.get(&id).map(|s| s.movement),
+            || {
+                o.units.iter().any(|(_, v)| {
+                    v.owner == u.owner
+                        && v.kind == "supply_convoy"
+                        && crate::action_space::distance(o, u.plot, v.plot).is_some_and(|n| n <= 1)
+                })
+            },
+        )
 }
 pub fn can_attack_after_moving_observed(
     rules: &Ruleset,
@@ -384,17 +416,7 @@ pub fn can_attack_after_moving_observed(
     let Some(d) = rules.units.get(&u.kind) else {
         return false;
     };
-    let convoy = o.units.iter().any(|(_, v)| {
-        v.owner == u.owner
-            && v.kind == "supply_convoy"
-            && crate::action_space::distance(o, u.plot, v.plot).is_some_and(|n| n <= 1)
-    });
-    attack_after_movement(
-        d,
-        u,
-        o.owned_unit_stats.get(&id).map(|s| s.movement),
-        convoy,
-    )
+    attack_after_movement_observed(d, u, o, id)
 }
 
 pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {

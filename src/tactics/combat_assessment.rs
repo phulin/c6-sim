@@ -113,13 +113,20 @@ impl<'a> Assessment<'a> {
         actor: PlayerId,
         id: UnitId,
     ) -> Result<Self, &'static str> {
-        let unit = game.units.get(id).ok_or("unit is not owned")?;
+        let unit = game
+            .units
+            .get(id)
+            .filter(|unit| unit.owner == actor)
+            .ok_or("unit is not owned")?;
         let definition = rules.units.get(&unit.kind).ok_or("unknown attacker kind")?;
         ready(unit, definition)?;
         let stats = crate::query::unit_stats(rules, game, id).ok_or("unknown attacker kind")?;
-        let after_moving =
-            super::combat::attack_after_movement(definition, unit, Some(stats.movement), false)
-                || (!unit.embarked && near_support(game, id, &["supply_convoy"], 1));
+        let after_moving = super::combat::attack_after_movement(
+            definition,
+            unit,
+            || Some(stats.movement),
+            || near_support(game, id, &["supply_convoy"], 1),
+        );
         Ok(Self {
             rules,
             id,
@@ -142,15 +149,7 @@ impl<'a> Assessment<'a> {
         if definition.attack_modes.is_empty() {
             return None;
         }
-        let allowance = o.owned_unit_stats.get(&id).map(|s| s.movement);
-        let after_moving = super::combat::attack_after_movement(definition, unit, allowance, false)
-            || (!unit.embarked
-                && o.units.iter().any(|(_, v)| {
-                    v.owner == unit.owner
-                        && v.kind == "supply_convoy"
-                        && crate::action_space::distance(o, unit.plot, v.plot)
-                            .is_some_and(|n| n <= 1)
-                }));
+        let after_moving = super::combat::attack_after_movement_observed(definition, unit, o, id);
         Some(Self {
             rules,
             id,

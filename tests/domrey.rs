@@ -1,6 +1,7 @@
 use c6_sim::{
-    Command, MovementPoints as Mp, Simulator, action_space,
+    Command, MovementPoints as Mp, RouteTier, Simulator, action_space,
     content::stock_ruleset,
+    culture::{Person, PersonLocation},
     engine::AttackTarget,
     ids::{PlayerId, PlotId, UnitId},
     model::Unit,
@@ -137,6 +138,107 @@ fn ordinary_trebuchet_retains_rest_promotion_and_convoy_rules() {
             let before = sim.snapshot_json().unwrap();
             assert!(sim.execute(ACTOR, attack).is_err());
             assert_eq!(before, sim.snapshot_json().unwrap());
+        }
+    }
+}
+
+#[test]
+fn catapult_move_and_fire_follows_the_live_great_general_aura() {
+    let staging = PlotId(0);
+    let before = PlotId(1);
+    let firing = PlotId(2);
+    let target = PlotId(4);
+    for enters_aura in [true, false] {
+        let mut sim = fixture();
+        let general = sim
+            .game
+            .board
+            .ids()
+            .find(|&plot| {
+                let distance = |from| sim.game.board.distance(from, plot);
+                plot != target
+                    && if enters_aura {
+                        distance(staging).is_some_and(|n| n > 2)
+                            && distance(before) == Some(3)
+                            && distance(firing) == Some(2)
+                    } else {
+                        distance(before) == Some(2) && distance(firing) == Some(3)
+                    }
+            })
+            .unwrap();
+        sim.game.systems.culture.people.push(Person {
+            definition: "boudica".into(),
+            owner: ACTOR,
+            charges: 1,
+            location: PersonLocation::OnMap {
+                embarked: false,
+                plot: general,
+                movement: Mp::from_whole(4),
+            },
+            activations: 0,
+            charge_grants: Default::default(),
+        });
+        let start = if enters_aura { staging } else { before };
+        let id = unit(&mut sim, "catapult", start.0, ACTOR);
+        let target_id = unit(&mut sim, "warrior", target.0, RIVAL);
+        let base = Mp::from_whole(sim.rules.units["catapult"].movement);
+        let boosted = base.with_whole_bonus(1);
+        let allowance = query::unit_stats(&sim.rules, &sim.game, id)
+            .unwrap()
+            .movement;
+        assert_eq!(allowance, if enters_aura { base } else { boosted });
+        let catapult = sim.game.units.get_mut(id).unwrap();
+        catapult.movement = allowance;
+        catapult.movement_start = Some(allowance);
+        if enters_aura {
+            for plot in [staging, before] {
+                sim.game.board.get_mut(plot).unwrap().road = RouteTier::Industrial;
+            }
+        }
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let step = |sim: &mut Simulator, to| {
+            sim.execute(ACTOR, Command::MoveUnit { unit: id, to })
+                .unwrap();
+        };
+        if enters_aura {
+            step(&mut sim, before);
+        }
+        step(&mut sim, firing);
+        assert_eq!(
+            sim.game.units.get(id).unwrap().movement,
+            if enters_aura {
+                Mp::from_quarters(1)
+            } else {
+                base
+            }
+        );
+        assert_eq!(
+            query::unit_stats(&sim.rules, &sim.game, id)
+                .unwrap()
+                .movement,
+            if enters_aura { boosted } else { base }
+        );
+        let attack = Command::Attack {
+            mode: c6_sim::engine::AttackMode::Bombard,
+            attacker: id,
+            target: AttackTarget::Unit(target_id),
+        };
+        let view = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
+        assert_eq!(
+            tactics::can_attack_after_moving(&sim.rules, &sim.game, id),
+            enters_aura
+        );
+        assert_eq!(
+            tactics::can_attack_after_moving_observed(&sim.rules, &view, id),
+            enters_aura
+        );
+        assert_eq!(
+            action_space::from_observation(&sim.rules, &view).contains(&attack),
+            enters_aura
+        );
+        assert_eq!(sim.validate(ACTOR, &attack).is_ok(), enters_aura);
+        if enters_aura {
+            sim.execute(ACTOR, attack).unwrap();
         }
     }
 }
