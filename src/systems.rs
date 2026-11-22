@@ -11,8 +11,8 @@ pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
 pub(crate) use upkeep::{settle_end_turn, settle_recurring_economy};
 pub(crate) use victory::{
-    DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_counts, leads_a_victory,
-    religious_majority_counts, victories_at_activation, victory_after_action,
+    DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_counts, religious_majority_counts,
+    victories_at_activation, victory_after_action,
 };
 pub use victory::{ScienceVictoryMilestone, victories};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

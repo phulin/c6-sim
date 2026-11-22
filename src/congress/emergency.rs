@@ -172,7 +172,7 @@ pub fn disaster(game: &mut Game, victim: PlayerId) {
     }
 }
 pub fn city_captured(
-    rules: &Ruleset,
+    _rules: &Ruleset,
     game: &mut Game,
     city: CityId,
     victim: PlayerId,
@@ -204,7 +204,9 @@ pub fn city_captured(
                 u32::MAX,
             );
         }
-        Some(PlayerKind::Major) if crate::systems::leads_a_victory(rules, game, aggressor) => {
+        Some(PlayerKind::Major) => {
+            // Stock Gathering Storm always checks a victory with missing progress.
+            // Its NaN progress ratio allows the captor to pass the standings check.
             opportunity(
                 game,
                 EmergencyKind::Military {
