@@ -1,5 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
     air::{Aircraft, Base},
@@ -1044,7 +1046,7 @@ fn upgrading_exhausts_current_orders_and_does_not_carry_the_old_capability() {
     p.gold = 1_000_000;
     p.technologies.insert("stirrups".into());
     p.resources.insert("iron".into(), 1000);
-    s.execute(A, Command::UpgradeUnit { unit: id }).unwrap();
+    let id = upgrade_replacement::upgrade(&mut s, A, id);
     assert_eq!(s.game.units.get(id).unwrap().kind, "knight");
     assert_eq!(budget(&s, id), Mp::ZERO);
     no_step(&mut s, id, PlotId(1));

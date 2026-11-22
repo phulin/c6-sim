@@ -18,15 +18,15 @@ pub enum Experience {
     },
     CityDefense,
 }
-fn experience_room(game: &Game, id: UnitId, current: u32) -> u32 {
-    if free_promotion_count(game, id) > 0 {
+fn experience_room(game: &Game, id: UnitId, unit: &Unit) -> u32 {
+    if unit.promotion_ready || free_promotion_count(game, id) > 0 {
         return 0;
     }
     experience_required_at_speed(
         promotion_level(game, id) as usize,
         crate::environment::speed_percent(game),
     )
-    .saturating_sub(current)
+    .saturating_sub(unit.experience)
 }
 
 /// Award ordinary XP up to the next promotion and return the amount earned.
@@ -38,7 +38,7 @@ pub(crate) fn award_experience(game: &mut Game, id: UnitId, amount: u32) -> u32 
     let Some(unit) = game.units.get(id) else {
         return 0;
     };
-    let gain = amount.min(experience_room(game, id, unit.experience));
+    let gain = amount.min(experience_room(game, id, unit));
     game.units.get_mut(id).unwrap().experience += gain;
     gain
 }
@@ -67,7 +67,7 @@ fn experience_gain_inner(
     let Some(u) = game.units.get(id) else {
         return 0;
     };
-    let room = experience_room(game, id, u.experience);
+    let room = experience_room(game, id, u);
     if room == 0 {
         return 0;
     }

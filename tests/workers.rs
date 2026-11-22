@@ -1,4 +1,6 @@
 //! Public-documentation-based approximate charged worker operations.
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
     MovementPoints, Simulator,
     engine::Command,
@@ -239,43 +241,22 @@ fn fallout_cleanup_is_offered_and_survival_follows_installed_capability() {
     }
 }
 #[test]
-fn upgrade_keeps_earned_maintenance_and_remaining_charge_without_construction() {
+fn field_upgrade_initializes_the_replacement_worker_charges() {
     let (mut sim, actor, _, unit, plot) = fixture("legion");
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold = 1000000;
     p.resources.insert("iron".into(), 1000);
     p.technologies.insert("apprenticeship".into());
-    sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
-    assert_ne!(sim.game.units.get(unit).unwrap().kind, "legion");
     assert_eq!(sim.game.units.get(unit).unwrap().charges, 1);
+
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
+    assert_eq!(sim.game.units.get(unit).unwrap().kind, "man_at_arms");
+    assert_eq!(sim.game.units.get(unit).unwrap().charges, 0);
     reset(&mut sim, unit);
     let tile = sim.game.board.get_mut(plot).unwrap();
     tile.road = c6_sim::RouteTier::Ancient;
     tile.route_pillaged = true;
-    sim.execute(actor, Command::RepairTile { builder: unit })
-        .unwrap();
-    reset(&mut sim, unit);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .insert("mining".into());
-    sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
-    sim.execute(actor, Command::RemoveFeature { builder: unit })
-        .unwrap();
-    assert_eq!(sim.game.units.get(unit).unwrap().charges, 0);
-    assert!(sim.game.units.contains(unit));
-    reset(&mut sim, unit);
-    reject(
-        &mut sim,
-        actor,
-        Command::ImproveTile {
-            builder: unit,
-            plot,
-            improvement: "farm".into(),
-        },
-    );
+    reject(&mut sim, actor, Command::RepairTile { builder: unit });
 }
 #[test]
 fn hidden_resource_does_not_grant_hill_exception_and_observed_orders_validate() {

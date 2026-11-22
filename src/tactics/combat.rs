@@ -336,7 +336,8 @@ pub fn moves_after_attacking(game: &Game, id: UnitId) -> bool {
 pub(super) fn attack_ready(unit: &Unit, definition: &crate::rules::UnitDef) -> bool {
     unit.attacks_remaining > 0
         && (!unit.movement.is_empty()
-            || (definition.class == UnitClass::NavalRaider
+            || (!unit.upgrade_finished_moves
+                && definition.class == UnitClass::NavalRaider
                 && unit.activity == crate::model::UnitActivity::Attacked
                 && unit.attacks_remaining == 1
                 && unit.promotions.contains_id(Wolfpack)

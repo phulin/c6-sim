@@ -1,5 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
     content::stock_ruleset,
@@ -249,7 +251,7 @@ fn policy_stacks_and_transfer_or_upgrade_never_grants_midturn_movement() {
     assert_eq!(budget(&s, id), Mp::from_whole(4));
     s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(B);
     s.game.players.get_mut(B).unwrap().gold = 1_000_000;
-    s.execute(B, Command::UpgradeUnit { unit: id }).unwrap();
+    let id = upgrade_replacement::upgrade(&mut s, B, id);
     assert_eq!(s.game.units.get(id).unwrap().kind, "caravel");
     assert_eq!(budget(&s, id), Mp::ZERO);
     assert!(s.rules.units["caravel"].start_movement_bonus.is_none());

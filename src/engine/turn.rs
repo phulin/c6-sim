@@ -219,6 +219,7 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         }
         let unit = game.units.get_mut(id).unwrap();
         unit.activity = crate::model::UnitActivity::Idle;
+        unit.upgrade_finished_moves = false;
         unit.recovery_eligible = Some(recovery_eligible);
         unit.reset_movement(movement);
         unit.attacks_remaining = attacks;

@@ -1,5 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use super::owner_activation::next_activation;
 use c6_sim::{
     Command, GameConfig, Simulator,
@@ -205,7 +207,7 @@ fn rejected_upgrade_preserves_both_balances_and_owned_choices_use_the_same_quote
         set_funds(&mut sim, actor, gold, iron);
         let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
         assert!(unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
-        sim.execute(actor, command).unwrap();
+        let id = upgrade_replacement::upgrade(&mut sim, actor, id);
         assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
         assert_eq!(stock(&sim, actor), 0);
         assert_eq!(sim.game.units.get(id).unwrap().kind, "swordsman");
@@ -1048,14 +1050,14 @@ fn mixed_frame_orders_consume_their_prepared_operation_only() {
         assert_eq!(branch.game.rng, rng);
         let city_data = branch.game.cities.get(city).unwrap();
         let player = branch.game.players.get(actor).unwrap();
-        let original_unit = branch.game.units.get(warrior).unwrap();
+        let original_unit = branch.game.units.get(warrior);
         match command {
             Command::MoveUnit { to, .. } => {
                 assert_eq!(
                     report.movement.as_ref().unwrap().result,
                     c6_sim::engine::MovementResult::Moved { to }
                 );
-                assert_eq!(original_unit.plot, to);
+                assert_eq!(original_unit.unwrap().plot, to);
                 assert_eq!((player.gold, stock(&branch, actor)), (100_000, 20));
                 assert!(city_data.production.is_none());
             }
@@ -1070,19 +1072,26 @@ fn mixed_frame_orders_consume_their_prepared_operation_only() {
                     20
                 );
                 assert_eq!((player.gold, stock(&branch, actor)), (100_000, 0));
-                assert_eq!(original_unit.kind, "warrior");
+                assert_eq!(original_unit.unwrap().kind, "warrior");
             }
             Command::Purchase { .. } => {
                 assert_eq!((player.gold, stock(&branch, actor)), (64_000, 0));
                 assert!(city_data.production.is_none());
-                assert_eq!(original_unit.kind, "warrior");
+                assert_eq!(original_unit.unwrap().kind, "warrior");
                 assert!(player.units.iter().any(|id| {
                     *id != warrior && branch.game.units.get(*id).unwrap().kind == "swordsman"
                 }));
             }
             Command::UpgradeUnit { .. } => {
                 assert_eq!((player.gold, stock(&branch, actor)), (89_000, 0));
-                assert_eq!(original_unit.kind, "swordsman");
+                assert!(original_unit.is_none());
+                assert!(!player.units.contains(&warrior));
+                assert!(
+                    player
+                        .units
+                        .iter()
+                        .any(|id| branch.game.units.get(*id).unwrap().kind == "swordsman")
+                );
                 assert!(city_data.production.is_none());
             }
             _ => unreachable!(),

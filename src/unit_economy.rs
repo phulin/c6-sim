@@ -450,6 +450,16 @@ pub fn plan_upgrade_at_speed<'r>(
         .ok_or("unknown unit definition")?;
     let target = upgrade_target(rules, player, &unit.kind)?;
     let next = &rules.units[target];
+    if target == "archaeologist" {
+        return Err("field upgrade cannot provide an Archaeologist's source museum".into());
+    }
+    if facts.formation_size > 1
+        && (!crate::tactics::military_kind(rules, target)
+            || next.domain == crate::rules::Domain::Air
+            || next.class == crate::rules::UnitClass::GiantDeathRobot)
+    {
+        return Err("upgrade target cannot retain the military formation".into());
+    }
     let policy_cost_percent = eligible_policies
         .iter()
         .filter_map(|key| rules.policies.get(key))

@@ -1,6 +1,8 @@
 //! Independent public-documentation profile, not native Civ VI parity.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
@@ -613,7 +615,7 @@ fn conquistador_stock_acquisition_upgrade_and_obsolete_effects() {
         rules: Arc::new(r),
         game: g,
     };
-    s.execute(A, Command::UpgradeUnit { unit: id }).unwrap();
+    let id = upgrade_replacement::upgrade(&mut s, A, id);
     assert_eq!(s.game.units.get(id).unwrap().kind, "conquistador");
     // Keep this fixture's intermediate unique stage until its successor unlocks.
     s.game
@@ -623,7 +625,7 @@ fn conquistador_stock_acquisition_upgrade_and_obsolete_effects() {
         .technologies
         .insert("military_science".into());
     s.game.units.get_mut(id).unwrap().movement = MovementPoints::from_whole(2);
-    s.execute(A, Command::UpgradeUnit { unit: id }).unwrap();
+    let id = upgrade_replacement::upgrade(&mut s, A, id);
     assert_eq!(s.game.units.get(id).unwrap().kind, "line_infantry");
     assert!(!s.rules.units["line_infantry"].converts_captured_city);
     let _ = c;

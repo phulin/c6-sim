@@ -244,14 +244,15 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
         if u.movement.is_empty() {
             continue;
         }
-        if u.experience
-            >= experience_required_at_speed(
-                s.promotion_levels
-                    .get(id)
-                    .copied()
-                    .unwrap_or(u.promotions.len() as u32) as usize,
-                speed_percent,
-            )
+        if u.promotion_ready
+            || u.experience
+                >= experience_required_at_speed(
+                    s.promotion_levels
+                        .get(id)
+                        .copied()
+                        .unwrap_or(u.promotions.len() as u32) as usize,
+                    speed_percent,
+                )
             || s.free_promotions.get(id).copied().unwrap_or(0) > 0
         {
             known.extend(

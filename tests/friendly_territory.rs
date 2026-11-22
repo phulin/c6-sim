@@ -1,5 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
     Command, GameConfig, Simulator,
     diplomacy::{Alliance, AllianceKind},
@@ -127,10 +129,8 @@ fn alliance_upgrade_and_snapshot_use_active_timer_not_relationship_marker() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert!(offered(&restored, a, u));
-    restored
-        .execute(a, Command::UpgradeUnit { unit: u })
-        .unwrap();
-    assert_eq!(restored.game.units.get(u).unwrap().kind, "swordsman");
+    let upgraded = upgrade_replacement::upgrade(&mut restored, a, u);
+    assert_eq!(restored.game.units.get(upgraded).unwrap().kind, "swordsman");
     sim.game
         .systems
         .diplomacy

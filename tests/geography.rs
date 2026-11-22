@@ -1,3 +1,5 @@
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
     Command, Simulator,
     geography::*,
@@ -330,7 +332,7 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
     let tile = game.board.get_mut(outside).unwrap();
     tile.terrain = Terrain::Coast;
     tile.owner = Some(actor);
-    let ship = unit(&mut game, actor, "galley", (1, 3));
+    let mut ship = unit(&mut game, actor, "galley", (1, 3));
     game.units.get_mut(ship).unwrap().experience = 15;
     let player = game.players.get_mut(actor).unwrap();
     player.technologies.insert("cartography".into());
@@ -341,47 +343,46 @@ fn lysefjord_grants_one_next_promotion_per_ship_type() {
         game,
     };
 
-    let promote = |promotion: &str| {
+    let promote = |ship, promotion: &str| {
         Command::System(SystemCommand::Tactics(tactics::Command::Promote {
             unit: ship,
             promotion: promotion.into(),
         }))
     };
-    let sail_to = |sim: &mut Simulator, to| {
+    let sail_to = |sim: &mut Simulator, ship, to| {
         sim.execute(actor, Command::MoveUnit { unit: ship, to })
             .unwrap();
         assert_eq!(sim.game.units.get(ship).unwrap().plot, to);
     };
-    let restore_movement = |sim: &mut Simulator| {
+    let restore_movement = |sim: &mut Simulator, ship| {
         sim.game.units.get_mut(ship).unwrap().movement = MovementPoints::from_whole(4);
     };
 
-    sim.execute(actor, promote("helmsman")).unwrap();
+    sim.execute(actor, promote(ship, "helmsman")).unwrap();
     for (level, promotion) in [(1, "rutter"), (2, "convoy")] {
-        restore_movement(&mut sim);
+        restore_movement(&mut sim, ship);
         assert_eq!(tactics::promotion_level(&sim.game, ship), level);
-        assert!(sim.validate(actor, &promote(promotion)).is_err());
-        sail_to(&mut sim, adjacent);
-        sim.validate(actor, &promote(promotion)).unwrap();
+        assert!(sim.validate(actor, &promote(ship, promotion)).is_err());
+        sail_to(&mut sim, ship, adjacent);
+        sim.validate(actor, &promote(ship, promotion)).unwrap();
         assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
         assert_eq!(tactics::promotion_level(&sim.game, ship), level);
 
-        sail_to(&mut sim, outside);
-        sail_to(&mut sim, adjacent);
+        sail_to(&mut sim, ship, outside);
+        sail_to(&mut sim, ship, adjacent);
         assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
-        sim.execute(actor, promote(promotion)).unwrap();
+        sim.execute(actor, promote(ship, promotion)).unwrap();
         assert_eq!(tactics::free_promotion_count(&sim.game, ship), 0);
         assert_eq!(tactics::promotion_level(&sim.game, ship), level + 1);
         assert_eq!(sim.game.units.get(ship).unwrap().experience, 15);
 
-        restore_movement(&mut sim);
-        sail_to(&mut sim, outside);
-        sail_to(&mut sim, adjacent);
+        restore_movement(&mut sim, ship);
+        sail_to(&mut sim, ship, outside);
+        sail_to(&mut sim, ship, adjacent);
         assert_eq!(tactics::free_promotion_count(&sim.game, ship), 0);
         if level == 1 {
-            sail_to(&mut sim, outside);
-            sim.execute(actor, Command::UpgradeUnit { unit: ship })
-                .unwrap();
+            sail_to(&mut sim, ship, outside);
+            ship = upgrade_replacement::upgrade(&mut sim, actor, ship);
             assert_eq!(sim.game.units.get(ship).unwrap().kind, "caravel");
         }
     }

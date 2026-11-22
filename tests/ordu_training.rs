@@ -1,6 +1,8 @@
 //! Public-rule Ordu scenarios in the approximate simulator; no native parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
     civilization::{self, ContentKind},
     engine::{self, Command, Currency, Simulator},
@@ -362,8 +364,7 @@ fn upgrades_merges_and_snapshots_retain_movement_without_stacking() {
             .insert(req);
     }
     sim.game.units.get_mut(first).unwrap().movement = c6_sim::MovementPoints::from_whole(5);
-    sim.execute(PlayerId(0), Command::UpgradeUnit { unit: first })
-        .unwrap();
+    let first = upgrade_replacement::upgrade(&mut sim, PlayerId(0), first);
     assert_eq!(
         sim.game.units.get(first).unwrap().training_movement_bonus(),
         1

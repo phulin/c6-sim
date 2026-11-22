@@ -1,6 +1,8 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use super::owner_activation::next_activation;
 use c6_sim::{
     civilization::{self},
@@ -447,8 +449,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         .technologies
         .insert("cartography".into());
     sim.game.units.get_mut(survivor).unwrap().movement = c6_sim::MovementPoints::from_whole(5);
-    sim.execute(PlayerId(0), Command::UpgradeUnit { unit: survivor })
-        .unwrap();
+    let survivor = upgrade_replacement::upgrade(&mut sim, PlayerId(0), survivor);
     assert_eq!(sim.game.units.get(survivor).unwrap().kind, "caravel");
     assert_eq!(
         sim.game

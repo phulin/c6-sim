@@ -1,6 +1,8 @@
 //! Public-rule coverage for the independent approximate simulator.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use super::owner_activation::next_activation;
@@ -891,7 +893,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         .unwrap()
         .resources
         .insert("iron".into(), 100);
-    s.execute(a, Command::UpgradeUnit { unit: id }).unwrap();
+    let id = upgrade_replacement::upgrade(&mut s, a, id);
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
     let upgraded_kind = s.game.units.get(id).unwrap().kind.as_str();
     assert_ne!(upgraded_kind, "warrior");

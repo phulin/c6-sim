@@ -1,14 +1,19 @@
 //! Approximate contiguous-unlock field progression, from public player reports.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use c6_sim::{
-    Command, GameConfig, Simulator,
+    Command, GameConfig, MovementPoints, Simulator,
     civilization::{CivilizationSelection, ContentKind, UniqueContent},
     diplomacy::Quest,
-    ids::{PlayerId, UnitId},
-    model::UnitActivity,
+    engine::{AttackMode, AttackTarget},
+    ids::{PlayerId, PlotId, UnitId},
+    model::{OriginalVegetation, PermanentUnitAbility, Terrain, Unit, UnitActivity},
     rules::Ruleset,
     setup::new_game_with_roster,
+    systems::SystemCommand,
+    tactics::{self, Command as Tactical},
     unit_economy::{self, UpgradeQuote},
     visibility::refresh_visibility,
 };
@@ -55,9 +60,11 @@ fn fixture() -> (Simulator, PlayerId, UnitId) {
     .unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
     player.gold = 1_000_000;
-    player
-        .resources
-        .extend([("iron".into(), 100), ("niter".into(), 100)]);
+    player.resources.extend([
+        ("iron".into(), 100),
+        ("niter".into(), 100),
+        ("oil".into(), 100),
+    ]);
     let city = player.cities[0];
     let unit = player
         .units
@@ -117,8 +124,298 @@ fn rejects_atomically(sim: &mut Simulator, actor: PlayerId, unit: UnitId, messag
     assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
+fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let unit = sim.game.units.insert(Unit {
+        owner,
+        kind: kind.into(),
+        plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(unit);
+    unit
+}
+
+fn enemy(sim: &mut Simulator, actor: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    let owner = sim.game.players.ids().find(|&id| id != actor).unwrap();
+    sim.game.diplomacy.relation_mut(actor, owner).at_war = true;
+    let enemy = place_unit(sim, owner, kind, plot);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    enemy
+}
+
 #[test]
-fn chain_quotes_original_to_final_once_and_preserves_unit_and_rng() {
+fn warrior_upgrade_creates_a_swordsman_and_breaks_the_escort() {
+    let (mut sim, actor, old) = fixture();
+    unlock(&mut sim, actor, &["swordsman"]);
+    let plot = sim.game.units.get(old).unwrap().plot;
+    let civilian = place_unit(&mut sim, actor, "builder", plot);
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::Tactics(Tactical::LinkEscort {
+            military: old,
+            civilian,
+        })),
+    )
+    .unwrap();
+    let previous_civilian_movement = sim.game.units.get(civilian).unwrap().movement;
+    let source = sim.game.units.get_mut(old).unwrap();
+    source.activity = UnitActivity::Attacked;
+    source.hp = 61;
+    source.experience = 1;
+    source.promotions.insert("battlecry".into());
+    source
+        .permanent_abilities
+        .insert(PermanentUnitAbility::BarracksExperience, 25);
+    source.promotion_ready = true;
+    source.attacks_remaining = 0;
+    source.charges = 7;
+    sim.game.systems.tactics.promotion_levels.insert(old, 1);
+    sim.game.systems.tactics.free_promotions.insert(old, 3);
+
+    let enemy_plot = sim.game.board.neighbors(plot)[0];
+    let tile = sim.game.board.get_mut(enemy_plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    let target = enemy(&mut sim, actor, "archer", enemy_plot);
+    admitted(&sim, actor, old, true);
+
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, old);
+    let replacement = sim.game.units.get(unit).unwrap();
+    assert_eq!(replacement.kind, "swordsman");
+    assert_eq!((replacement.owner, replacement.plot), (actor, plot));
+    assert_eq!((replacement.hp, replacement.experience), (61, 1));
+    assert_eq!(replacement.activity, UnitActivity::Attacked);
+    assert!(replacement.promotions.contains("battlecry"));
+    assert_eq!(tactics::promotion_level(&sim.game, unit), 1);
+    assert_eq!(replacement.training_experience_bonus(), 25);
+    assert_eq!(replacement.charges, 0);
+    assert_eq!(replacement.movement, MovementPoints::ZERO);
+    assert_eq!(replacement.attacks_remaining, 1);
+    assert_eq!(tactics::free_promotion_count(&sim.game, unit), 0);
+    assert!(replacement.promotion_ready);
+    assert_eq!(tactics::escort(&sim.game, unit), None);
+    assert_eq!(tactics::escort(&sim.game, civilian), None);
+    assert_eq!(
+        sim.game.units.get(civilian).unwrap().movement,
+        previous_civilian_movement
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let attack = Command::Attack {
+        mode: AttackMode::Melee,
+        attacker: unit,
+        target: AttackTarget::Unit(target),
+    };
+    assert!(
+        !restored
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&attack)
+    );
+    assert!(restored.validate(actor, &attack).is_err());
+    assert!(restored.execute(actor, attack.clone()).is_err());
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+
+    restored.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(2);
+    assert!(restored.validate(actor, &attack).is_ok());
+    let promote = Command::System(SystemCommand::Tactics(Tactical::Promote {
+        unit,
+        promotion: "tortoise".into(),
+    }));
+    assert!(
+        restored
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&promote)
+    );
+    restored.execute(actor, promote).unwrap();
+    assert!(!restored.game.units.get(unit).unwrap().promotion_ready);
+    assert_eq!(tactics::promotion_level(&restored.game, unit), 2);
+}
+
+#[test]
+fn fresh_naval_raider_cannot_use_an_inherited_attack_as_its_wolfpack_follow_up() {
+    let (mut sim, actor, old) = fixture();
+    let capital = sim.game.units.get(old).unwrap().plot;
+    let neighbors = sim.game.board.neighbors(capital);
+    let plot = neighbors[0];
+    let enemy_plot = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&id| id != capital)
+        .unwrap();
+    for id in [plot, enemy_plot] {
+        let tile = sim.game.board.get_mut(id).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.feature = None;
+        tile.original_vegetation = OriginalVegetation::Absent;
+        tile.owner = Some(actor);
+    }
+    let source = sim.game.units.get_mut(old).unwrap();
+    source.kind = "privateer".into();
+    source.plot = plot;
+    source.activity = UnitActivity::Attacked;
+    source.promotions.insert("wolfpack".into());
+    sim.game.systems.tactics.free_promotions.insert(old, 2);
+    unlock(&mut sim, actor, &["submarine"]);
+    let target = enemy(&mut sim, actor, "galley", enemy_plot);
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, old);
+    let replacement = sim.game.units.get(unit).unwrap();
+    assert_eq!(replacement.kind, "submarine");
+    assert_eq!(replacement.attacks_remaining, 1);
+    assert!(!replacement.promotion_ready);
+    assert_eq!(tactics::free_promotion_count(&sim.game, unit), 0);
+
+    let attack = Command::Attack {
+        mode: AttackMode::Ranged,
+        attacker: unit,
+        target: AttackTarget::Unit(target),
+    };
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&attack)
+    );
+    assert!(sim.validate(actor, &attack).is_err());
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(1);
+    assert!(sim.validate(actor, &attack).is_ok());
+}
+
+#[test]
+fn aircraft_upgrade_rekeys_its_carrier_base() {
+    use c6_sim::air::{Aircraft, Base};
+    let (mut sim, actor, warrior) = fixture();
+    unlock(&mut sim, actor, &["jet_fighter"]);
+    let plot = sim
+        .game
+        .board
+        .neighbors(sim.game.units.get(warrior).unwrap().plot)[0];
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    tile.owner = Some(actor);
+    let carrier = place_unit(&mut sim, actor, "aircraft_carrier", plot);
+    let fighter = place_unit(&mut sim, actor, "fighter", plot);
+    let basing = Aircraft {
+        base: Base::Carrier(carrier),
+        patrol: None,
+    };
+    sim.game
+        .systems
+        .air
+        .aircraft
+        .insert(fighter, basing.clone());
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let jet = upgrade_replacement::upgrade(&mut sim, actor, fighter);
+    assert_eq!(sim.game.units.get(jet).unwrap().kind, "jet_fighter");
+    assert_eq!(sim.game.units.get(jet).unwrap().plot, plot);
+    assert_eq!(sim.game.units.get(jet).unwrap().attacks_remaining, 1);
+    assert!(!sim.game.systems.air.aircraft.contains_key(&fighter));
+    assert_eq!(sim.game.systems.air.aircraft.get(&jet), Some(&basing));
+    assert!(sim.game.units.contains(carrier));
+    let snapshot = sim.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+}
+
+#[test]
+fn naval_upgrade_transfers_named_experience_and_leaves_hannos_movement_attachment() {
+    let (mut sim, actor, warrior) = fixture();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "portugal".into();
+    player.leader = "joao_iii".into();
+    unlock(&mut sim, actor, &["nau"]);
+    let plot = sim
+        .game
+        .board
+        .neighbors(sim.game.units.get(warrior).unwrap().plot)[0];
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    tile.owner = Some(actor);
+    let galley = place_unit(&mut sim, actor, "galley", plot);
+    sim.game.systems.tactics.free_promotions.insert(galley, 3);
+    let effects = &mut sim.game.systems.culture.people_effects;
+    effects.unit_movement.insert(galley, 2);
+    effects.unit_experience_percent.insert(galley, 15);
+    let source = sim.game.units.get_mut(galley).unwrap();
+    source.charges = 7;
+    source
+        .permanent_abilities
+        .insert(PermanentUnitAbility::HimeriosExperience, 25);
+    assert_eq!(
+        c6_sim::culture::unit_retirement_bonuses(&sim.rules, &sim.game, galley),
+        (0, 2, 40)
+    );
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let nau = upgrade_replacement::upgrade(&mut sim, actor, galley);
+    let replacement = sim.game.units.get(nau).unwrap();
+    assert_eq!(replacement.kind, "nau");
+    assert_eq!(replacement.charges, 2);
+    assert_eq!(tactics::free_promotion_count(&sim.game, nau), 1);
+    assert_eq!(
+        c6_sim::culture::unit_retirement_bonuses(&sim.rules, &sim.game, nau),
+        (0, 0, 25)
+    );
+    let effects = &sim.game.systems.culture.people_effects;
+    assert!(!effects.unit_movement.contains_key(&galley));
+    assert!(!effects.unit_experience_percent.contains_key(&galley));
+}
+
+#[test]
+fn keshig_upgrade_drops_ordu_abilities_from_the_field_cannon() {
+    let (mut sim, actor, old) = fixture();
+    unlock(&mut sim, actor, &["field_cannon"]);
+    let source = sim.game.units.get_mut(old).unwrap();
+    source.kind = "keshig".into();
+    source
+        .permanent_abilities
+        .insert(PermanentUnitAbility::OrduMovement, 1);
+    source
+        .permanent_abilities
+        .insert(PermanentUnitAbility::OrduExperience, 25);
+    assert_eq!(source.training_movement_bonus(), 1);
+    assert_eq!(source.training_experience_bonus(), 25);
+
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, old);
+    let replacement = sim.game.units.get(unit).unwrap();
+    assert_eq!(replacement.kind, "field_cannon");
+    assert_eq!(replacement.training_movement_bonus(), 0);
+    assert_eq!(replacement.training_experience_bonus(), 0);
+    assert!(
+        !replacement
+            .permanent_abilities
+            .contains_key(&PermanentUnitAbility::OrduMovement)
+    );
+}
+
+#[test]
+fn unavailable_upgrade_replacement_leaves_the_source_and_treasury_intact() {
+    let (mut sim, actor, unit) = fixture();
+    let old = Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("warrior")
+        .unwrap();
+    old.upgrades_to = Some("archaeologist".into());
+    unlock(&mut sim, actor, &["archaeologist"]);
+    rejects_atomically(&mut sim, actor, unit, "source museum");
+}
+
+#[test]
+fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
     for target in ["man_at_arms", "musketman"] {
         let (mut sim, actor, unit) = fixture();
         unlock(&mut sim, actor, &["swordsman", "man_at_arms"]);
@@ -161,7 +458,6 @@ fn chain_quotes_original_to_final_once_and_preserves_unit_and_rng() {
                 paid: 10,
                 returned: false,
             });
-        let levy = serde_json::to_value(&sim.game.systems.diplomacy.levies).unwrap();
         let ids = sim.game.players.get(actor).unwrap().units.clone();
         let rng = sim.game.rng.clone();
         admitted(&sim, actor, unit, true);
@@ -186,7 +482,19 @@ fn chain_quotes_original_to_final_once_and_preserves_unit_and_rng() {
                 .count(),
             1
         );
-        let upgraded = sim.game.units.get(unit).unwrap();
+        assert!(!sim.game.units.contains(unit));
+        let mut added = sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .filter(|id| !ids.contains(id));
+        let upgraded_id = added.next().unwrap();
+        assert!(added.next().is_none());
+        let upgraded = sim.game.units.get(upgraded_id).unwrap();
         assert_eq!(
             (
                 upgraded.kind.as_str(),
@@ -212,19 +520,17 @@ fn chain_quotes_original_to_final_once_and_preserves_unit_and_rng() {
                 upgraded.training_experience_percent,
                 upgraded.training_movement_bonus
             ),
-            (
-                original.charges,
-                original.embarked,
-                original.training_experience_percent,
-                original.training_movement_bonus
-            )
+            (sim.rules.units[&selected].charges, original.embarked, 0, 0)
         );
         assert_eq!(upgraded.standing_order, c6_sim::model::StandingOrder::None);
         assert!(upgraded.movement.is_empty());
-        assert_eq!(upgraded.attacks_remaining, 0);
-        assert_eq!(upgraded.activity, UnitActivity::Active);
+        assert_eq!(upgraded.attacks_remaining, 1);
+        assert_eq!(upgraded.activity, original.activity);
         assert!(!upgraded.fortified);
-        assert_eq!(sim.game.players.get(actor).unwrap().units, ids);
+        let mut expected_roster = ids;
+        expected_roster.retain(|id| *id != unit);
+        expected_roster.push(upgraded_id);
+        assert_eq!(sim.game.players.get(actor).unwrap().units, expected_roster);
         assert_eq!(
             sim.game.players.get(actor).unwrap().gold,
             player.gold - quote.gold
@@ -235,10 +541,11 @@ fn chain_quotes_original_to_final_once_and_preserves_unit_and_rng() {
             player.resources[&payment.resource] - payment.amount
         );
         assert_eq!(sim.game.rng, rng);
-        assert_eq!(
-            serde_json::to_value(&sim.game.systems.diplomacy.levies).unwrap(),
-            levy
-        );
+        let levy = &sim.game.systems.diplomacy.levies[0];
+        assert_eq!(levy.city_state, city_state);
+        assert_eq!(levy.controller, actor);
+        assert_eq!(levy.units, vec![upgraded_id]);
+        assert_eq!(levy.expires, sim.game.turn + 30);
     }
 }
 
@@ -270,7 +577,7 @@ fn final_funding_failure_does_not_fall_back_or_mutate_pending_quests() {
     rejects_atomically(&mut sim, actor, unit, "insufficient");
     sim.game.players.get_mut(actor).unwrap().gold = quote.gold;
     admitted(&sim, actor, unit, true);
-    sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
     assert_eq!(sim.game.units.get(unit).unwrap().kind, "musketman");
     assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
     assert_eq!(
@@ -298,7 +605,7 @@ fn first_research_gap_rejects_and_later_gap_stops_at_last_unlocked_edge() {
         .remove(&gap);
     assert_eq!(plan(&sim, actor, unit).unwrap().0, "swordsman");
     admitted(&sim, actor, unit, true);
-    sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
     assert_eq!(sim.game.units.get(unit).unwrap().kind, "swordsman");
 }
 
@@ -393,7 +700,7 @@ fn actual_owner_replacement_uses_own_research_cost_and_successor() {
         .technologies
         .remove(&apprenticeship);
     admitted(&sim, actor, unit, true);
-    sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+    let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
     assert_eq!(sim.game.units.get(unit).unwrap().kind, "musketman");
 }
 
@@ -495,7 +802,7 @@ fn endpoint_resources_and_formation_discounts_are_applied_once() {
         let niter = sim.game.players.get(actor).unwrap().resources["niter"];
         let gold = sim.game.players.get(actor).unwrap().gold;
         admitted(&sim, actor, unit, true);
-        sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+        let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
         assert_eq!(sim.game.players.get(actor).unwrap().gold, gold - quote.gold);
         assert_eq!(sim.game.players.get(actor).unwrap().resources["iron"], iron);
         assert_eq!(
@@ -585,15 +892,16 @@ fn snapshot_continuation_uses_identical_target_quote_result_and_exemption() {
     assert_eq!(plan(&sim, actor, unit), plan(&restored, actor, unit));
     assert!(plan(&sim, actor, unit).unwrap().1.resource.is_none());
     admitted(&restored, actor, unit, true);
-    sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
-    restored
-        .execute(actor, Command::UpgradeUnit { unit })
-        .unwrap();
+    let upgraded = upgrade_replacement::upgrade(&mut sim, actor, unit);
+    assert_eq!(
+        upgrade_replacement::upgrade(&mut restored, actor, unit),
+        upgraded
+    );
     assert_eq!(
         sim.snapshot_json().unwrap(),
         restored.snapshot_json().unwrap()
     );
-    assert!(unit_economy::adapter::upgrade_facts(&sim.game, unit).resource_exempt);
+    assert!(unit_economy::adapter::upgrade_facts(&sim.game, upgraded).resource_exempt);
 }
 
 #[test]

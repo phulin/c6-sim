@@ -1,6 +1,8 @@
 //! Independent approximate public-reference availability; no native parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/upgrade_replacement.rs"]
+mod upgrade_replacement;
 use super::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
@@ -1234,7 +1236,7 @@ fn existing_obsolete_field_unit_survives_and_upgrades_normally() {
         .insert("gunpowder".into());
     assert_eq!(s.game.units.get(unit).unwrap().kind, "warrior");
     refresh_visibility(&s.rules, &mut s.game);
-    s.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+    let unit = upgrade_replacement::upgrade(&mut s, actor, unit);
     assert_eq!(s.game.units.get(unit).unwrap().kind, "swordsman");
 }
 

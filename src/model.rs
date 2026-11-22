@@ -693,6 +693,45 @@ pub(crate) enum PermanentAbilityEffect {
 }
 
 impl PermanentUnitAbility {
+    /// The replacement must accept the ability's stock unit-class tags.
+    pub(crate) fn eligible_for(self, key: &str, definition: &crate::rules::UnitDef) -> bool {
+        use crate::rules::UnitClass::*;
+        use PermanentUnitAbility::*;
+
+        let class = definition.class;
+        // The Keshig shares the Ranged promotion class, but has its own stock ability tags.
+        let keshig = key == "keshig";
+        let infantry = !keshig && matches!(class, AntiCavalry | Melee | Ranged);
+        let cavalry = matches!(class, HeavyCavalry | LightCavalry);
+        let siege = class == Siege;
+        let recon = class == Recon;
+        let aircraft = matches!(class, AirFighter | AirBomber);
+        let naval_combat = matches!(class, NavalMelee | NavalRanged | NavalRaider);
+        match self {
+            BarracksExperience => infantry,
+            BasilikoiPaidesExperience => infantry || siege || key == "hetairoi",
+            StableExperience => cavalry || siege,
+            ArmoryExperience | MilitaryAcademyExperience => infantry || cavalry || siege,
+            OrduExperience => cavalry || siege || keshig,
+            OrduMovement => cavalry || keshig,
+            HangarExperience | AirportExperience => aircraft,
+            LighthouseExperience
+            | ShipyardExperience
+            | SeaportExperience
+            | RoyalNavyDockyardMovement
+            | HimeriosExperience
+            | LaskarinaBouboulinaExperience
+            | SergeyGorshkovExperience
+            | ClancyFernandoExperience => naval_combat || class == NavalCarrier,
+            ToquiFoundedCityExperience | ToquiConqueredCityExperience => {
+                infantry || cavalry || siege || recon || aircraft || naval_combat || keshig
+            }
+            TimurExperience | JohnMonashExperience | VijayaWimalaratneExperience => {
+                infantry || cavalry || siege || recon
+            }
+        }
+    }
+
     fn effect(self) -> PermanentAbilityEffect {
         use PermanentAbilityEffect::*;
         match self {
@@ -726,7 +765,7 @@ pub struct Unit {
     /// Original player eligible for founding grants from this starting Settler.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_settler_for: Option<PlayerId>,
-    /// Earned charged maintenance retained through upgrades.
+    /// Additional charged maintenance capabilities recorded on legacy units.
     #[serde(default)]
     pub inherited_worker: crate::rules::WorkerCapabilities,
     pub owner: PlayerId,
@@ -737,7 +776,13 @@ pub struct Unit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub movement_start: Option<crate::MovementPoints>,
     pub attacks_remaining: u32,
+    /// An inherited attack activity cannot authorize a follow-up on a fresh replacement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upgrade_finished_moves: bool,
     pub experience: u32,
+    /// A pending promotion independent of earned experience and free promotion credits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub promotion_ready: bool,
     /// Experience instruction without a named ability and legacy snapshot bonuses.
     #[serde(default)]
     pub training_experience_percent: i64,
@@ -881,6 +926,7 @@ impl Unit {
     pub(crate) fn mark_attack(&mut self) {
         self.mark_activity();
         self.activity = UnitActivity::Attacked;
+        self.upgrade_finished_moves = false;
     }
 
     /// Set an explicit new activation allowance. Costs change only the remainder.

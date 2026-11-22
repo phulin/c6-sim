@@ -672,7 +672,7 @@ pub(super) fn prepare_for_player(
     let credits = free_promotion_count(game, unit);
     let threshold =
         experience_required_at_speed(level as usize, crate::environment::speed_percent(game));
-    if credits == 0 && u.experience < threshold {
+    if !u.promotion_ready && credits == 0 && u.experience < threshold {
         return None;
     }
     let promotion = PromotionId::from_key(promotion)?;
@@ -688,7 +688,11 @@ pub(super) fn prepare_for_player(
         unit,
         promotion,
         next_level: level.saturating_add(1),
-        remaining_credits: credits.saturating_sub(1),
+        remaining_credits: if u.promotion_ready {
+            credits
+        } else {
+            credits.saturating_sub(1)
+        },
         hp: u.hp.saturating_add(50).min(100),
         movement,
         previous_allowances: crate::query::escort_allowances(rules, game, unit),
@@ -709,6 +713,7 @@ impl Plan {
         let u = game.units.get_mut(self.unit).unwrap();
         u.preserve_legacy_recovery_eligibility();
         u.mark_activity();
+        u.promotion_ready = false;
         u.promotions.insert_id(self.promotion);
         u.hp = self.hp;
         u.movement = self.movement;

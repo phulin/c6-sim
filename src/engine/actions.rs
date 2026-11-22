@@ -1326,26 +1326,15 @@ pub(super) fn apply(
             crate::production::advance_queue(rules, game, city);
         }
         PreparedAction::Upgrade { unit, plan } => {
-            let previous = crate::query::escort_allowances(rules, game, unit);
             let player = game.players.get_mut(actor).unwrap();
             crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
                 .expect("upgrade quote is still funded");
-            let target = game.units.kind_for_key(plan.target);
-            let u = game.units.get_mut(unit).unwrap();
-            u.inherited_worker = workers::capabilities(rules, u);
-            u.kind = target;
-            u.mark_activity();
-            u.movement = crate::MovementPoints::ZERO;
-            u.attacks_remaining = 0;
-            if crate::tactics::is_escorted(game, unit)
-                && crate::tactics::active_escort(rules, game, unit).is_none()
-            {
-                crate::tactics::detach_unit(rules, game, unit);
-            }
-            crate::tactics::on_unit_created(rules, game, unit);
-            crate::query::reconcile_escort_allowances(rules, game, previous);
+            let replacement = replace_upgraded_unit(rules, game, unit, plan.target);
             crate::diplomacy::on_unit_acquired(rules, game, actor, plan.target);
-            events.push(format!("Unit {} upgraded", unit.0));
+            events.push(format!(
+                "Unit {} upgraded to unit {}",
+                unit.0, replacement.0
+            ));
         }
         PreparedAction::Work(plan) => plan.apply(rules, game, actor, &mut events),
         PreparedAction::Harvest(plan) => plan.apply(rules, game, actor, &mut events),
@@ -1712,6 +1701,81 @@ pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
         remove_unit(rules, game, id);
     }
 }
+fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, target: &str) -> UnitId {
+    let old = game.units.get(old_id).unwrap().clone();
+    let definition = &rules.units[target];
+    let rank = crate::tactics::formation(game, old_id);
+    let level = crate::tactics::promotion_level(game, old_id);
+    let levy_positions: Vec<_> = game
+        .systems
+        .diplomacy
+        .levies
+        .iter()
+        .enumerate()
+        .filter(|(_, state)| !state.returned && state.controller == old.owner)
+        .filter_map(|(levy, state)| {
+            let position = state.units.iter().position(|&unit| unit == old_id)?;
+            Some((levy, position))
+        })
+        .collect();
+    let aircraft = game.systems.air.aircraft.remove(&old_id);
+    // Retain existing simulator bookkeeping for civilization effects and Fjord visits.
+    let civilization = game.systems.civilization.units.remove(&old_id);
+    let gifts = game.systems.geography.unit_gifts.remove(&old_id);
+    let fjord_visits = game.systems.geography.fjord_visits.remove(&old_id);
+    remove_unit(rules, game, old_id);
+
+    let id = spawn_unit_with_origin(
+        rules,
+        game,
+        old.owner,
+        target,
+        old.plot,
+        None,
+        UnitAcquisitionSource::Grant,
+    );
+    let unit = game.units.get_mut(id).unwrap();
+    unit.activity = old.activity;
+    unit.hp = old.hp;
+    unit.experience = old.experience;
+    unit.promotion_ready |= old.promotion_ready;
+    // Creation without a training city can grant credits, but has no selected promotions.
+    unit.promotions = old.promotions;
+    for (ability, amount) in old.permanent_abilities {
+        if ability.eligible_for(target, definition) {
+            unit.permanent_abilities.entry(ability).or_insert(amount);
+        }
+    }
+    unit.embarked = old.embarked && definition.domain == Domain::Land;
+    unit.movement = crate::MovementPoints::ZERO;
+    unit.upgrade_finished_moves = true;
+    game.systems.tactics.promotion_levels.insert(id, level);
+    if rank > 1 {
+        game.systems.tactics.units.entry(id).or_default().formation = rank;
+    }
+    for (levy, position) in levy_positions {
+        game.systems.diplomacy.levies[levy]
+            .units
+            .insert(position, id);
+    }
+    if let Some(aircraft) = aircraft
+        && definition.domain == Domain::Air
+    {
+        game.systems.air.aircraft.insert(id, aircraft);
+    }
+    if let Some(state) = civilization {
+        game.systems.civilization.units.insert(id, state);
+    }
+    if let Some(gifts) = gifts {
+        game.systems.geography.unit_gifts.insert(id, gifts);
+    }
+    if let Some(visits) = fjord_visits {
+        game.systems.geography.fjord_visits.insert(id, visits);
+    }
+    crate::tactics::on_unit_created(rules, game, id);
+    id
+}
+
 pub(super) fn spawn_unit(
     rules: &Ruleset,
     game: &mut Game,
