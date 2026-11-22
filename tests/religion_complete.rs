@@ -761,30 +761,246 @@ fn founding_can_choose_worship_or_enhancer_and_later_evangelize_a_founder() {
     }
 }
 #[test]
+fn checked_evangelize_exhausts_apostles_and_completes_the_religion_once() {
+    use c6_sim::{
+        Command as EngineCommand, Simulator,
+        engine::{Error, GameEvent},
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let faith = found(&rules, &mut game, city);
+    let rival_faith = game.world.religions.insert(Religion {
+        founder: rival,
+        beliefs: ["cathedral".into()].into(),
+        ..Default::default()
+    });
+    let first = add_unit(&mut game, actor, PlotId(10), "apostle", Some(faith), 3);
+    let second = add_unit(&mut game, actor, PlotId(10), "apostle", Some(faith), 4);
+    let rival_apostle = add_unit(&mut game, rival, PlotId(11), "apostle", Some(faith), 3);
+    let foreign_faith = add_unit(
+        &mut game,
+        actor,
+        PlotId(10),
+        "apostle",
+        Some(rival_faith),
+        3,
+    );
+    game.systems.religion.extra_promotions.insert(first, 1);
+    game.systems.religion.initialized_units.insert(second);
+    game.flow.pending_events.clear();
+
+    let evangelize = |apostle, belief: &str| Command::Evangelize {
+        apostle,
+        belief: belief.into(),
+    };
+    let engine_religion = |command| EngineCommand::System(SystemCommand::Religion(command));
+    let add_mosque = evangelize(first, "mosque");
+    let add_holy_order = evangelize(second, "holy_order");
+    let stale_category = engine_religion(evangelize(second, "pagoda"));
+    let mut standalone = game.clone();
+    assert_eq!(
+        religion::apply(&rules, &mut standalone, actor, add_mosque.clone()),
+        ["religion command completed"]
+    );
+    assert!(standalone.flow.pending_events.is_empty());
+    assert_eq!(
+        religion::apply(&rules, &mut standalone, actor, add_holy_order.clone()),
+        ["religion command completed"]
+    );
+    assert_eq!(standalone.flow.pending_events.len(), 1);
+    assert!(matches!(
+        standalone.flow.pending_events.front(),
+        Some(GameEvent::ReligionCompleted { actor: completing_actor, religion })
+            if *completing_actor == actor && *religion == faith
+    ));
+
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let frame = sim.decision_frame().unwrap();
+    assert!(
+        frame
+            .action_space()
+            .contains(&engine_religion(add_mosque.clone()))
+    );
+    assert!(frame.action_space().contains(&stale_category));
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    for command in [
+        evangelize(first, "cathedral"),
+        evangelize(first, "choral_music"),
+        evangelize(rival_apostle, "mosque"),
+        evangelize(foreign_faith, "mosque"),
+    ] {
+        let command = engine_religion(command);
+        assert!(!frame.action_space().contains(&command));
+        assert!(matches!(
+            sim.execute(actor, command),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+    }
+    let report = sim.execute(actor, engine_religion(add_mosque)).unwrap();
+    assert!(report.events.contains(&"religion command completed".into()));
+    assert!(!sim.game.units.contains(first));
+    assert!(
+        !sim.game
+            .systems
+            .religion
+            .extra_promotions
+            .contains_key(&first)
+    );
+    assert!(!sim.game.systems.environment.historic_moments[&actor].contains("religion-completed"));
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    assert!(matches!(
+        sim.execute(actor, stale_category),
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+
+    let finish = engine_religion(add_holy_order);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&finish)
+    );
+    sim.execute(actor, finish.clone()).unwrap();
+    assert!(!sim.game.units.contains(second));
+    assert!(!sim.game.players.get(actor).unwrap().units.contains(&second));
+    assert!(
+        !sim.game
+            .systems
+            .religion
+            .initialized_units
+            .contains(&second)
+    );
+    assert!(sim.game.systems.environment.historic_moments[&actor].contains("religion-completed"));
+    assert_eq!(
+        sim.game.world.religions.get(faith).unwrap().beliefs,
+        [
+            "god_of_the_sea",
+            "tithe",
+            "choral_music",
+            "mosque",
+            "holy_order"
+        ]
+        .map(str::to_owned)
+        .into()
+    );
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    assert!(matches!(sim.execute(actor, finish), Err(Error::Invalid(_))));
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+}
+
+#[test]
+fn apostle_decision_offers_respect_known_ownership() {
+    use c6_sim::{
+        Command as EngineCommand, Simulator, action_space::Availability, engine::Error,
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, city);
+    let plot = PlotId(14);
+    let apostle = add_unit(&mut game, actor, plot, "apostle", Some(faith), 3);
+    let player = game.players.get_mut(actor).unwrap();
+    player.known_plots.remove(&plot);
+    player.visible.remove(&plot);
+    game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let commands = [
+        Command::Evangelize {
+            apostle,
+            belief: "mosque".into(),
+        },
+        Command::LaunchInquisition { apostle },
+    ]
+    .map(|command| EngineCommand::System(SystemCommand::Religion(command)));
+    let frame = sim.decision_frame().unwrap();
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    for command in &commands {
+        assert!(matches!(
+            frame.action_space().availability(command),
+            Some(Availability::Conditional { .. })
+        ));
+        assert!(matches!(
+            sim.execute(actor, command.clone()),
+            Err(Error::Invalid(_))
+        ));
+        assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+    }
+    let tile = sim.game.board.get(plot).unwrap().clone();
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(plot, tile);
+    let frame = sim.decision_frame().unwrap();
+    for command in commands {
+        assert!(frame.action_space().availability(&command).is_none());
+    }
+}
+
+#[test]
 fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
+    use c6_sim::{Command as EngineCommand, Simulator, engine::Error, systems::SystemCommand};
+    use std::sync::Arc;
+
     let (mut r, mut g, a, _) = fixture();
+    let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
-    let apostle = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 1);
+    let apostle = add_unit(&mut g, actor, PlotId(10), "apostle", Some(faith), 1);
+    let reserve = add_unit(&mut g, actor, PlotId(10), "apostle", Some(faith), 3);
     let cmd = Command::LaunchInquisition { apostle };
-    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_err());
+    assert!(religion::validate(&r, &g, actor, &cmd).is_err());
     g.players
-        .get_mut(PlayerId(0))
+        .get_mut(actor)
         .unwrap()
         .policies
         .insert("inquisition".into());
     g.world.era = Era::Classical;
-    g.systems
-        .environment
-        .eras
-        .get_mut(&PlayerId(0))
-        .unwrap()
-        .age = c6_sim::environment::Age::Dark;
-    configuration_fixture::neutral_government(&mut r, &mut g, PlayerId(0), [0, 0, 0, 1]);
-    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
-    assert!(religion::legal_commands(&r, &g, PlayerId(0)).contains(&cmd));
-    religion::apply(&r, &mut g, PlayerId(0), cmd);
-    assert!(!g.units.contains(apostle));
-    assert!(g.systems.religion.inquisitions.contains(&faith));
+    g.systems.environment.eras.get_mut(&actor).unwrap().age = c6_sim::environment::Age::Dark;
+    configuration_fixture::neutral_government(&mut r, &mut g, actor, [0, 0, 0, 1]);
+    assert!(religion::validate(&r, &g, actor, &cmd).is_ok());
+    assert!(religion::legal_commands(&r, &g, actor).contains(&cmd));
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let command = EngineCommand::System(SystemCommand::Religion(cmd));
+    let stale = EngineCommand::System(SystemCommand::Religion(Command::LaunchInquisition {
+        apostle: reserve,
+    }));
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&command));
+    assert!(frame.action_space().contains(&stale));
+    let report = sim.execute(actor, command).unwrap();
+    assert!(report.events.contains(&"religion command completed".into()));
+    assert!(!sim.game.units.contains(apostle));
+    assert!(sim.game.systems.religion.inquisitions.contains(&faith));
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&stale)
+    );
+    let state = serde_json::to_vec(&sim.game).unwrap();
+    assert_eq!(
+        sim.execute(actor, stale).unwrap_err(),
+        Error::Invalid("founder apostle with sufficient charges required".into())
+    );
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), state);
 }
 #[test]
 fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards() {

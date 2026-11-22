@@ -1,4 +1,5 @@
 //! Religion founding, beliefs, and conversion. See `docs/culture.md#religion`.
+mod apostle_decisions;
 mod beliefs;
 mod effects;
 mod founding;
@@ -7,6 +8,7 @@ mod purchase;
 mod view;
 use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
+pub(crate) use apostle_decisions::ApostleDecisionPlan;
 use beliefs::definition;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub(crate) use beliefs::{housing_sources, religious_community_trade_gold, represented_religions};
@@ -495,6 +497,9 @@ pub fn validate(
             return PantheonPlan::prepare(rules, game, actor, belief).map(|_| ());
         }
         Command::Found { .. } => return founding::validate_founding(rules, game, actor, cmd),
+        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
+            return ApostleDecisionPlan::prepare(rules, game, actor, cmd).map(|_| ());
+        }
         _ => {}
     }
     living_major(game, actor)?;
@@ -509,61 +514,8 @@ pub fn validate(
         Command::SelectPantheon { .. } | Command::Found { .. } => {
             unreachable!("founding has its own admission checks")
         }
-        Command::Evangelize { apostle, belief } => {
-            let u = unit(game, actor, *apostle, Some("apostle"))?;
-            let id = u.religion.ok_or("unit has no religion")?;
-            let r = game.world.religions.get(id).ok_or("unknown religion")?;
-            let b = definition(belief).ok_or("unsupported belief")?;
-            if r.founder != actor
-                || (!game.cities.iter().any(|(_, c)| {
-                    c.owner == actor && (c.plot == u.plot || c.territory.contains(&u.plot))
-                }) && game
-                    .board
-                    .get(u.plot)
-                    .is_none_or(|p| p.owner != Some(actor)))
-                || u.charges < 3
-                || !matches!(
-                    b.category,
-                    Category::Founder | Category::Worship | Category::Enhancer
-                )
-                || !available(rules, game, belief, b.category)
-                || r.beliefs
-                    .iter()
-                    .any(|key| definition(key).is_some_and(|x| x.category == b.category))
-            {
-                return Err("evangelize requires founder apostle with three charges and an unfilled belief category".into());
-            }
-        }
-        Command::LaunchInquisition { apostle } => {
-            let u = unit(game, actor, *apostle, Some("apostle"))?;
-            let id = u.religion.ok_or("unit has no religion")?;
-            let needed =
-                if crate::ordinary_content::active_policy_effects(rules, game, actor).any(|e| {
-                    matches!(
-                        e,
-                        crate::ordinary_content::PolicyEffect::InquisitionOneCharge
-                    )
-                }) {
-                    1
-                } else {
-                    3
-                };
-            if u.charges < needed
-                || (!game.cities.iter().any(|(_, c)| {
-                    c.owner == actor && (c.plot == u.plot || c.territory.contains(&u.plot))
-                }) && game
-                    .board
-                    .get(u.plot)
-                    .is_none_or(|p| p.owner != Some(actor)))
-                || game
-                    .world
-                    .religions
-                    .get(id)
-                    .is_none_or(|r| r.founder != actor)
-                || game.systems.religion.inquisitions.contains(&id)
-            {
-                return Err("founder apostle with sufficient charges required".into());
-            }
+        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
+            unreachable!("apostle decisions have a prepared action")
         }
         Command::Spread { .. } | Command::RemoveHeresy { .. } => {
             unreachable!("active spread has a prepared action")
@@ -1027,6 +979,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 Err(error) => vec![format!("rejected religion command: {error}")],
             };
         }
+        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
+            return match ApostleDecisionPlan::prepare(rules, game, actor, &cmd) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![format!("rejected religion command: {error}")],
+            };
+        }
         _ => {}
     }
     if let Err(error) = validate(rules, game, actor, &cmd) {
@@ -1043,36 +1001,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::SelectPantheon { .. } | Command::Found { .. } => {
             unreachable!("founding has a prepared action")
         }
-        Command::Evangelize { apostle, belief } => {
-            let id = game.units.get(apostle).unwrap().religion.unwrap();
-            game.world
-                .religions
-                .get_mut(id)
-                .unwrap()
-                .beliefs
-                .insert(belief);
-            remove_unit(rules, game, apostle);
-            if game.world.religions.get(id).unwrap().beliefs.len() == 5 {
-                crate::engine::emit_game_event(
-                    game,
-                    crate::engine::GameEvent::ReligionCompleted {
-                        actor,
-                        religion: id,
-                    },
-                );
-                crate::environment::historic_moment(
-                    game,
-                    actor,
-                    crate::environment::HistoricMoment::ReligionCompleted,
-                );
-            }
-        }
-        Command::LaunchInquisition { apostle } => {
-            game.systems
-                .religion
-                .inquisitions
-                .insert(game.units.get(apostle).unwrap().religion.unwrap());
-            remove_unit(rules, game, apostle);
+        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
+            unreachable!("apostle decisions have a prepared action")
         }
         Command::Spread { .. } | Command::RemoveHeresy { .. } => {
             unreachable!("active spread has a prepared action")

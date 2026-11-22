@@ -90,6 +90,7 @@ pub(super) enum PreparedAction<'r, C> {
     },
     SelectPantheon(religion::PantheonPlan),
     FoundReligion(religion::FoundReligionPlan),
+    ApostleDecision(religion::ApostleDecisionPlan),
     ReligiousPurchase(crate::religion::PurchasePlan),
     ReligiousSpread(religion::SpreadPlan),
     GuruHeal(religion::HealPlan),
@@ -887,6 +888,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return religion::FoundReligionPlan::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::FoundReligion);
         }
+        Command::System(SystemCommand::Religion(
+            cmd @ (religion::Command::Evangelize { .. }
+            | religion::Command::LaunchInquisition { .. }),
+        )) => {
+            require(p.alive, "player eliminated")?;
+            return religion::ApostleDecisionPlan::prepare(rules, game, actor, cmd)
+                .map(PreparedAction::ApostleDecision);
+        }
         Command::System(crate::systems::SystemCommand::Religion(
             crate::religion::Command::Purchase { city, kind },
         )) => {
@@ -1179,6 +1188,7 @@ pub(super) fn apply(
         }
         PreparedAction::SelectPantheon(plan) => events.extend(plan.apply(rules, game)),
         PreparedAction::FoundReligion(plan) => events.extend(plan.apply(rules, game)),
+        PreparedAction::ApostleDecision(plan) => events.extend(plan.apply(rules, game)),
         PreparedAction::ReligiousPurchase(plan) => {
             events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
         }

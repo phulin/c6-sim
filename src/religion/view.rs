@@ -1,4 +1,7 @@
 use super::*;
+use apostle_decisions::{
+    EVANGELIZE_CHARGES, city_claims_plot, evangelize_category_open, inquisition_charges,
+};
 /// Complete own-city religious facts; none are inferred from hidden occupancy.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CityReligionFacts {
@@ -313,24 +316,14 @@ pub fn action_options(
     }
     let distance = |a, b| crate::action_space::distance(o, a, b);
     let near = |a, b| distance(a, b).is_some_and(|n| n <= 1);
-    let inquisition_charges = if o
-        .player
-        .policies
-        .iter()
-        .filter(|key| crate::ordinary_content::observed_policy_active(o, key))
-        .filter_map(|k| rules.policies.get(k))
-        .any(|p| {
-            p.effects.iter().any(|e| {
-                matches!(
-                    e,
-                    crate::ordinary_content::PolicyEffect::InquisitionOneCharge
-                )
-            })
-        }) {
-        1
-    } else {
-        3
-    };
+    let launch_charges = inquisition_charges(
+        o.player
+            .policies
+            .iter()
+            .filter(|key| crate::ordinary_content::observed_policy_active(o, key))
+            .filter_map(|key| rules.policies.get(key))
+            .flat_map(|policy| &policy.effects),
+    );
     for (id, uv) in &o.units {
         let Some(u) = uv.owned.as_ref().filter(|u| u.hp > 0) else {
             continue;
@@ -357,7 +350,7 @@ pub fn action_options(
                 .cities
                 .iter()
                 .filter_map(|(_, c)| c.owned.as_ref())
-                .any(|c| c.plot == u.plot || c.territory.contains(&u.plot));
+                .any(|c| city_claims_plot(c, u.plot));
             let owner = o.known_tiles.get(&u.plot).map(|t| t.owner);
             let own = territory || owner == Some(Some(o.player_id));
             let unknown = !territory && owner.is_none();
@@ -367,13 +360,9 @@ pub fn action_options(
                     .iter()
                     .find(|(rid, r)| Some(*rid) == u.religion && r.founder == o.player_id)
             {
-                if u.charges >= 3 {
+                if u.charges >= EVANGELIZE_CHARGES {
                     for category in [Category::Founder, Category::Worship, Category::Enhancer] {
-                        if !r
-                            .beliefs
-                            .iter()
-                            .any(|k| definition(k).is_some_and(|b| b.category == category))
-                        {
+                        if evangelize_category_open(r, category) {
                             for belief in choices(category) {
                                 add(
                                     Command::Evangelize {
@@ -387,7 +376,7 @@ pub fn action_options(
                     }
                 }
                 if (o.player.policies.is_empty() || o.domains.ordinary_content.is_some())
-                    && u.charges >= inquisition_charges
+                    && u.charges >= launch_charges
                     && !v.inquisitions.contains(rid)
                 {
                     add(Command::LaunchInquisition { apostle: *id }, unknown)
