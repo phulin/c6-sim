@@ -564,7 +564,7 @@ fn foment_unrest_uses_same_direct_acquisition_boundary() {
         espionage::on_player_turn(&rules, &mut game, E);
     }
     let seed = (0..1000)
-        .find(|&seed| c6_sim::rng::Rng::new(seed).below(100).unwrap() < 5)
+        .find(|&seed| c6_sim::rng::Rng::new(seed).below(216).unwrap() == 215)
         .unwrap();
     game.rng.gameplay = c6_sim::rng::Rng::new(seed);
     game.turn += 8;
@@ -659,7 +659,7 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
         espionage::on_player_turn(&rules, &mut game, E);
     }
     let seed = (0..1000)
-        .find(|&seed| c6_sim::rng::Rng::new(seed).below(100).unwrap() < 5)
+        .find(|&seed| c6_sim::rng::Rng::new(seed).below(216).unwrap() == 215)
         .unwrap();
     game.rng.gameplay = c6_sim::rng::Rng::new(seed);
     game.turn += 8;

@@ -633,7 +633,6 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
                 let due = game.turn.saturating_add(duration(
                     route.turns(),
                     crate::environment::speed_percent(game),
-                    100,
                 ));
                 return_home(game, spy);
                 if let Some(city) = city {
@@ -646,12 +645,7 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
                         };
                 }
             } else {
-                let killed = roll >= 95
-                    || game
-                        .players
-                        .get(captor)
-                        .is_some_and(|p| p.kind != PlayerKind::Major);
-                capture_or_kill(rules, game, spy, captor, killed);
+                capture_or_kill(rules, game, spy, captor, roll >= 95);
             }
         }
     }

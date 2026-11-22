@@ -91,11 +91,7 @@ impl Operation {
                 had_loyalty
             }
             Mission::NeutralizeGovernor => {
-                let turns = duration(
-                    7 + u32::from(rank),
-                    crate::environment::speed_percent(game),
-                    100,
-                );
+                let turns = duration(7 + u32::from(rank), crate::environment::speed_percent(game));
                 crate::diplomacy::neutralize_governor(game, self.city, turns)
             }
             Mission::FabricateScandal => scandal(rules, game, actor, self.owner, rank),
@@ -349,7 +345,12 @@ pub(super) fn capture_or_kill(
         crate::research::credit_income(rules, game, captor, ResearchKind::Technology, science)
             .expect("valid Chancery research track");
     }
-    if killed {
+    if killed
+        || game
+            .players
+            .get(captor)
+            .is_some_and(|p| p.kind != PlayerKind::Major)
+    {
         turns::kill(rules, game, id);
         crate::research_boosts::record(
             game,

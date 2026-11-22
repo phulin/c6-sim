@@ -54,11 +54,11 @@ pub(super) fn mission_duration(
         - 50 * i32::from(
             offensive && crate::culture::culturally_dominates(game, spy.owner, target),
         );
-    duration(
-        mission_def(mission).duration,
-        crate::environment::speed_percent(game),
-        percent,
-    )
+    let base = mission_def(mission).duration;
+    // Finish the whole-turn reduction at Standard speed before scaling the clock.
+    let standard_turns = base * percent.clamp(0, 100) as u32 / 100;
+    let speed = crate::environment::speed_percent(game);
+    (u64::from(standard_turns) * u64::from(speed) / 100) as u32
 }
 
 pub(super) fn target_plot(game: &Game, city: CityId, target: Option<DistrictId>) -> Option<PlotId> {

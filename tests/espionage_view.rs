@@ -533,11 +533,8 @@ fn recruit_partisans_blocks_both_neighborhoods_until_repair_with_no_deployment()
         panic!("Recruit Partisans did not begin");
     };
     sim.game.rng.gameplay = (0..1000)
-        .find_map(|seed| {
-            let mut rng = c6_sim::rng::Rng::new(seed);
-            (rng.below(100).unwrap() < 5 && (20..45).contains(&rng.below(100).unwrap()))
-                .then(|| c6_sim::rng::Rng::new(seed))
-        })
+        .map(c6_sim::rng::Rng::new)
+        .find(|rng| rng.clone().below(216).unwrap() == 215)
         .unwrap();
     sim.game.turn = due - 1;
     assert!(espionage::on_player_turn(&sim.rules, &mut sim.game, actor).is_empty());

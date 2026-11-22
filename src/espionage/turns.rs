@@ -268,10 +268,15 @@ pub fn success_probability(
         district,
     };
     let context = offensive_context(rules, game, id, spy, &op);
-    probability(spy, mission, context)
+    outcome_table(spy, mission, context).map_or(100, |odds| odds.success_percent())
 }
 
-fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) -> (bool, bool) {
+fn resolve_offense(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    op: Operation,
+) -> (bool, MissionOutcome) {
     let spy = &game.systems.espionage.spies[&id];
     let actor = spy.owner;
     let guards = covering_counterspies(game, op.city, op.district);
@@ -282,15 +287,16 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
     let mut context = offensive_context(rules, game, id, spy, &op);
     context.defensive_levels = actual_defense(rules, game, actor, &op);
     context.counterspy_levels = strongest.map_or(0, |(_, level)| level);
-    let chance = probability(spy, op.mission, context);
-    let passed = game.rng.gameplay.below(100).unwrap() < u32::from(chance);
+    let outcome = outcome_table(spy, op.mission, context)
+        .expect("offensive mission with a chance of failure")
+        .draw(&mut game.rng.gameplay);
+    let passed = outcome.succeeds();
+    let detected = outcome.detected();
     let output = passed.then(|| crate::query::city_yields(rules, game, op.city));
     // Choose any loot now, so resolving the chase cannot reroll the reward.
     let effect = passed.then(|| op.effect(rules, game, id)).flatten();
     let succeeded = effect.is_some();
     game.systems.espionage.siphon_income.remove(&id);
-    let detection = (if succeeded { 20 } else { 45 }) + 15 * guards.len().min(3) as u32;
-    let detected = game.rng.gameplay.below(100).unwrap() < detection;
     let counterspy = strongest.map(|(guard, _)| guard);
     let pursuit = match effect {
         Some(OperationEffect::Loot(reward)) if detected => {
@@ -344,19 +350,23 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
             );
         }
     }
-    let spy = game.systems.espionage.spies.get_mut(&id).unwrap();
-    spy.status = if detected {
-        MissionState::EscapeChoice {
-            city: op.city,
-            captor: op.owner,
-        }
+    if outcome.intercepted() {
+        capture_or_kill(rules, game, id, op.owner, outcome == MissionOutcome::Killed);
     } else {
-        MissionState::Ready {
-            city: op.city,
-            owner: op.owner,
-        }
-    };
-    (succeeded, detected)
+        let spy = game.systems.espionage.spies.get_mut(&id).unwrap();
+        spy.status = if detected {
+            MissionState::EscapeChoice {
+                city: op.city,
+                captor: op.owner,
+            }
+        } else {
+            MissionState::Ready {
+                city: op.city,
+                owner: op.owner,
+            }
+        };
+    }
+    (succeeded, outcome)
 }
 
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
@@ -407,11 +417,9 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             } if due <= game.turn => {
                 if mission_def(mission).base_success == 100 {
                     if mission == Mission::GainSources {
-                        let until = game.turn.saturating_add(duration(
-                            24,
-                            crate::environment::speed_percent(game),
-                            100,
-                        ));
+                        let until = game
+                            .turn
+                            .saturating_add(duration(24, crate::environment::speed_percent(game)));
                         game.systems
                             .espionage
                             .sources
@@ -423,7 +431,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                         MissionState::Ready { city, owner };
                     events.push(format!("spy {} completed {mission:?}", id.0));
                 } else {
-                    let (succeeded, detected) = resolve_offense(
+                    let (succeeded, outcome) = resolve_offense(
                         rules,
                         game,
                         id,
@@ -434,10 +442,14 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                             district,
                         },
                     );
+                    let detected = outcome.detected();
                     events.push(format!(
                         "spy {} {mission:?}: success={succeeded}, detected={detected}",
                         id.0
                     ));
+                    if outcome.intercepted() {
+                        continue;
+                    }
                 }
                 refresh(rules, game, id, city);
             }

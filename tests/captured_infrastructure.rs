@@ -1484,10 +1484,7 @@ fn due_foment_unrest(game: &mut Game, actor: PlayerId, city: CityId) {
         },
     );
     let seed = (0..1000)
-        .find(|&seed| {
-            let mut rng = Rng::new(seed);
-            rng.below(100).unwrap() < 5 && rng.below(100).unwrap() >= 20
-        })
+        .find(|&seed| Rng::new(seed).below(216).unwrap() == 215)
         .unwrap();
     game.rng.gameplay = Rng::new(seed);
 }

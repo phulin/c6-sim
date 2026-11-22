@@ -274,8 +274,8 @@ impl<'a> Map<'a> {
             .unwrap()
         };
         let speed = crate::environment::speed_percent(self.game);
-        let transport_turns = duration(base, speed, 100);
-        let ready_turns = duration(base + foreign_establishment, speed, 100);
+        let transport_turns = duration(base, speed);
+        let ready_turns = duration(base + foreign_establishment, speed);
         TravelQuote {
             mode,
             transport_turns,

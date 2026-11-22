@@ -268,12 +268,11 @@ fn successful_foment_unrest_deploys_defenders_at_loyalty_settlement() {
         },
     );
     let seed = (0..1000)
-        .find(|&seed| Rng::new(seed).below(100).unwrap() < 5)
+        .find(|&seed| Rng::new(seed).below(216).unwrap() == 215)
         .unwrap();
     sim.game.rng.gameplay = Rng::new(seed);
     let mut expected_rng = sim.game.rng.clone();
-    expected_rng.gameplay.below(100).unwrap();
-    expected_rng.gameplay.below(100).unwrap();
+    expected_rng.gameplay.below(216).unwrap();
 
     espionage::on_player_turn(&sim.rules, &mut sim.game, CHALLENGER);
     let target = sim.game.cities.get(city).unwrap();

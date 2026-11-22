@@ -852,10 +852,7 @@ fn statue_of_liberty_blocks_indie_and_foment_unrest_without_changing_their_outco
         control.systems.espionage.spies[&spy].status
     );
     let seed = (0..1000)
-        .find(|&seed| {
-            let mut rng = c6_sim::rng::Rng::new(seed);
-            rng.below(100).unwrap() < 5 && rng.below(100).unwrap() >= 20
-        })
+        .find(|&seed| c6_sim::rng::Rng::new(seed).below(216).unwrap() == 215)
         .unwrap();
     for game in [&mut protected, &mut control] {
         game.rng.gameplay = c6_sim::rng::Rng::new(seed);

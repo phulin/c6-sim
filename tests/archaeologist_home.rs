@@ -538,7 +538,7 @@ fn heist_final_fill_retires_collection_at_mission_batch_boundary() {
     };
     for seed in 0..1000 {
         let mut rng = c6_sim::rng::Rng::new(seed);
-        if rng.below(100).unwrap() < 5 {
+        if rng.below(216).unwrap() == 215 {
             sim.game.rng.gameplay = c6_sim::rng::Rng::new(seed);
             break;
         }

@@ -148,7 +148,7 @@ fn strict_total_threshold_directionality_and_live_roster() {
 }
 #[test]
 fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
-    for speed in [50, 100, 150] {
+    for speed in [50, 75, 100, 150] {
         for linguist in [false, true] {
             for policy in [false, true] {
                 let (mut r, mut g, spy, _, city, _) = fixture();
@@ -181,9 +181,8 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                 let rng = g.rng.clone();
                 let turns =
                     espionage::observe(&r, &g, A).mission_turns[&spy][&Mission::GainSources];
-                let percent =
-                    (50i32 - 25 * i32::from(linguist) - 25 * i32::from(policy)).max(10) as u32;
-                assert_eq!(turns, (8 * speed * percent).div_ceil(10000));
+                let percent = 50 - 25 * u32::from(linguist) - 25 * u32::from(policy);
+                assert_eq!(turns, (8 * percent / 100) * speed / 100);
                 assert_eq!(g.rng, rng);
                 let command = Command::Start {
                     spy,
@@ -203,9 +202,12 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                     matches!(loaded.systems.espionage.spies[&spy].status,MissionState::Active{due: d,..} if d==due)
                 );
                 espionage::on_player_turn(&r, &mut g, A);
-                assert!(
-                    matches!(g.systems.espionage.spies[&spy].status,MissionState::Active{due: d,..} if d==due)
-                );
+                let status = &g.systems.espionage.spies[&spy].status;
+                if turns == 0 {
+                    assert_eq!(status, &MissionState::Ready { city, owner: B });
+                } else {
+                    assert!(matches!(status, MissionState::Active { due: d, .. } if *d == due));
+                }
                 assert_eq!(g.rng, rng);
             }
         }

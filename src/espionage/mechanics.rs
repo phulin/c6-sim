@@ -1,8 +1,104 @@
-//! Approximate mission math shared by authoritative resolution and public estimates.
+//! Mission math shared by authoritative resolution and public estimates.
 use super::*;
 
-// The 5% and 10% steps extend the observed range for defended operations.
-const SUCCESS_BY_LEVEL: [u8; 10] = [5, 10, 16, 25, 37, 50, 63, 74, 84, 90];
+const DICE_COMBINATIONS: u32 = 6 * 6 * 6;
+// Counts of three-dice sums strictly below each threshold from 3 through 19.
+const DICE_CUMULATIVE: [u32; 17] = [
+    0,
+    1,
+    4,
+    10,
+    20,
+    35,
+    56,
+    81,
+    108,
+    135,
+    160,
+    181,
+    196,
+    206,
+    212,
+    215,
+    DICE_COMBINATIONS,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MissionOutcome {
+    Killed,
+    Captured,
+    FailureDetected,
+    FailureUndetected,
+    SuccessDetected,
+    SuccessUndetected,
+}
+
+impl MissionOutcome {
+    const ALL: [Self; 6] = [
+        Self::Killed,
+        Self::Captured,
+        Self::FailureDetected,
+        Self::FailureUndetected,
+        Self::SuccessDetected,
+        Self::SuccessUndetected,
+    ];
+
+    pub(super) fn succeeds(self) -> bool {
+        matches!(self, Self::SuccessUndetected | Self::SuccessDetected)
+    }
+
+    pub(super) fn detected(self) -> bool {
+        !matches!(self, Self::SuccessUndetected | Self::FailureUndetected)
+    }
+
+    pub(super) fn intercepted(self) -> bool {
+        matches!(self, Self::Captured | Self::Killed)
+    }
+}
+
+pub(super) struct OutcomeTable([u32; 6]);
+
+impl OutcomeTable {
+    fn from_needed_roll(needed: i64) -> Self {
+        // Include 19 as the exclusive upper end of the last outcome.
+        let starts = [
+            3,
+            (needed - 7).clamp(4, 14),
+            (needed - 5).clamp(5, 15),
+            (needed - 3).clamp(6, 16),
+            (needed - 2).clamp(7, 17),
+            needed.clamp(8, 18),
+            19,
+        ];
+        Self(std::array::from_fn(|i| {
+            DICE_CUMULATIVE[(starts[i + 1] - 3) as usize]
+                - DICE_CUMULATIVE[(starts[i] - 3) as usize]
+        }))
+    }
+
+    pub(super) fn success_percent(&self) -> u8 {
+        let successes: u32 = MissionOutcome::ALL
+            .into_iter()
+            .zip(self.0)
+            .filter_map(|(outcome, weight)| outcome.succeeds().then_some(weight))
+            .sum();
+        (100 * successes / DICE_COMBINATIONS) as u8
+    }
+
+    pub(super) fn draw(&self, rng: &mut crate::rng::Rng) -> MissionOutcome {
+        self.outcome_at(rng.below(DICE_COMBINATIONS).unwrap())
+    }
+
+    fn outcome_at(&self, mut roll: u32) -> MissionOutcome {
+        for (outcome, weight) in MissionOutcome::ALL.into_iter().zip(self.0) {
+            if roll < weight {
+                return outcome;
+            }
+            roll -= weight;
+        }
+        unreachable!("espionage outcome weights must cover every dice combination");
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct SecurityContext {
@@ -12,11 +108,19 @@ pub(super) struct SecurityContext {
     pub sources: bool,
 }
 
-pub(super) fn probability(spy: &Spy, mission: Mission, security: SecurityContext) -> u8 {
-    let base = mission_def(mission).base_success;
-    if base == 100 {
-        return 100;
-    }
+pub(super) fn outcome_table(
+    spy: &Spy,
+    mission: Mission,
+    security: SecurityContext,
+) -> Option<OutcomeTable> {
+    let base_needed = match mission_def(mission).base_success {
+        50 => 13_i64,
+        37 => 14,
+        25 => 15,
+        16 => 16,
+        100 => return None,
+        _ => unreachable!("risk-bearing mission base must be on the success ladder"),
+    };
     let specialist = match mission {
         Mission::SiphonFunds => Promotion::ConArtist,
         Mission::StealTechBoost => Promotion::Technologist,
@@ -30,24 +134,19 @@ pub(super) fn probability(spy: &Spy, mission: Mission, security: SecurityContext
         Mission::FabricateScandal => Promotion::SmearCampaign,
         Mission::GainSources | Mission::ListeningPost | Mission::Counterspy => unreachable!(),
     };
-    let levels = i32::from(spy.level)
-        + 2 * i32::from(security.sources)
-        + 2 * i32::from(spy.promotions.contains(&specialist))
-        + security.offensive_levels
-        - security.defensive_levels
-        - security.counterspy_levels;
-    let base_step = SUCCESS_BY_LEVEL
-        .iter()
-        .position(|&chance| chance == base)
-        .expect("risk-bearing mission base must be on the success ladder");
-    let step = (base_step as i32 + levels).clamp(0, (SUCCESS_BY_LEVEL.len() - 1) as i32);
-    SUCCESS_BY_LEVEL[step as usize]
+    let levels = i64::from(spy.level)
+        + 2 * i64::from(security.sources)
+        + 2 * i64::from(spy.promotions.contains(&specialist))
+        + i64::from(security.offensive_levels)
+        - i64::from(security.defensive_levels)
+        - i64::from(security.counterspy_levels);
+    Some(OutcomeTable::from_needed_roll(base_needed - levels))
 }
 
-/// Apply game speed and additive time reductions, rounding once.
-pub(super) fn duration(base: u32, speed: u32, percent: i32) -> u32 {
-    (u64::from(base) * u64::from(speed.min(1000)) * percent.clamp(10, 100) as u64)
-        .div_ceil(10_000)
+/// Scale a whole-turn clock by game speed.
+pub(super) fn duration(base: u32, speed: u32) -> u32 {
+    (u64::from(base) * u64::from(speed.min(1000)))
+        .div_ceil(100)
         .clamp(1, u64::from(u32::MAX)) as u32
 }
 
@@ -86,9 +185,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn needed_roll_thirteen_partitions_the_three_dice_distribution() {
+        let table = OutcomeTable::from_needed_roll(13);
+        let expected = [10, 25, 46, 27, 52, 56];
+        let mut counts = [0; 6];
+        let cutoffs = [6, 8, 10, 11, 13];
+        for a in 1..=6 {
+            for b in 1..=6 {
+                for c in 1..=6 {
+                    let bin = cutoffs.partition_point(|&cutoff| a + b + c >= cutoff);
+                    counts[bin] += 1;
+                }
+            }
+        }
+        assert_eq!(counts, expected);
+        assert_eq!(table.0, expected);
+        assert_eq!(table.success_percent(), 50);
+        let mut roll = 0;
+        for (outcome, weight) in MissionOutcome::ALL.into_iter().zip(expected) {
+            for _ in 0..weight {
+                assert_eq!(table.outcome_at(roll), outcome, "result for {roll}");
+                roll += 1;
+            }
+        }
+        assert_eq!(roll, DICE_COMBINATIONS);
+        assert_eq!(
+            OutcomeTable::from_needed_roll(-100).0,
+            [1, 3, 6, 10, 15, 181]
+        );
+        assert_eq!(
+            OutcomeTable::from_needed_roll(100).0,
+            [181, 15, 10, 6, 3, 1]
+        );
+    }
+
+    #[test]
     fn mission_odds_move_one_step_per_effective_level() {
         let spy = fresh(PlayerId(0));
-        let expected = [5, 5, 10, 16, 25, 37, 50, 63, 74, 84, 90, 90];
+        let expected = [1, 4, 9, 16, 25, 37, 50, 62, 74, 83, 90, 90];
         for (levels, chance) in (-6_i32..).zip(expected) {
             let security = SecurityContext {
                 offensive_levels: levels.max(0),
@@ -96,7 +230,9 @@ mod tests {
                 ..SecurityContext::default()
             };
             assert_eq!(
-                probability(&spy, Mission::SiphonFunds, security),
+                outcome_table(&spy, Mission::SiphonFunds, security)
+                    .unwrap()
+                    .success_percent(),
                 chance,
                 "effective level {levels}"
             );

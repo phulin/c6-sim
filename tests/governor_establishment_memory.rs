@@ -91,23 +91,26 @@ fn governor(s: &Simulator, kind: GovernorKind) -> &Governor {
 fn rounds(s: &mut Simulator, rounds: u32) {
     let until = s.game.turn + rounds;
     while s.game.turn < until || s.game.active_player != A {
-        let actor = s.game.active_player;
-        configuration_fixture::repair(s, actor);
-        let cities = s.game.players.get(actor).unwrap().cities.clone();
-        for city in cities {
-            if s.game.cities.get(city).unwrap().production.is_none() {
-                s.execute(
-                    actor,
-                    Command::SetProduction {
-                        city,
-                        production: Production::Unit("scout".into()),
-                    },
-                )
-                .unwrap();
-            }
-        }
-        s.execute(actor, Command::EndTurn).unwrap();
+        end_active_turn(s);
     }
+}
+fn end_active_turn(s: &mut Simulator) {
+    let actor = s.game.active_player;
+    configuration_fixture::repair(s, actor);
+    let cities = s.game.players.get(actor).unwrap().cities.clone();
+    for city in cities {
+        if s.game.cities.get(city).unwrap().production.is_none() {
+            s.execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: Production::Unit("scout".into()),
+                },
+            )
+            .unwrap();
+        }
+    }
+    s.execute(actor, Command::EndTurn).unwrap();
 }
 #[test]
 fn thresholds_returns_effects_and_promotions_use_real_rounds() {
@@ -598,17 +601,15 @@ fn neutralization_preserves_history_but_requires_recovery_then_external_assignme
         MissionState::Active { due, .. } => due,
         _ => unreachable!(),
     };
-    while s.game.turn + 1 < due {
-        rounds(&mut s, 1);
-    }
+    let turns_until_due = due - s.game.turn;
+    rounds(&mut s, turns_until_due);
+    end_active_turn(&mut s);
+    assert_eq!((s.game.turn, s.game.active_player), (due, B));
     s.game.rng.gameplay = (0..1000)
         .map(c6_sim::rng::Rng::new)
-        .find(|rng| {
-            let mut rng = rng.clone();
-            rng.below(100).unwrap() < 5 && rng.below(100).unwrap() >= 20
-        })
+        .find(|rng| rng.clone().below(216).unwrap() == 215)
         .unwrap();
-    rounds(&mut s, 2);
+    rounds(&mut s, 1);
     let g = governor(&s, GovernorKind::Victor);
     assert!(g.city.is_none());
     assert_eq!(
