@@ -134,7 +134,7 @@ fn copy(s: &Simulator) -> Simulator {
 fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
     for kind in ["horseman", "heavy_chariot", "tagma"] {
         let (mut full, a, c, _) = fixture(kind);
-        full.game.rng.gameplay = c6_sim::rng::Rng::new(1);
+        full.game.rng.gameplay = c6_sim::rng::Rng::new(20);
         // Pillaged fixture walls have no operational building strength bonus.
         let mut unwalled = copy(&full);
         unwalled
@@ -147,8 +147,8 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
         let mut ordinary = copy(&full);
         ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
         let mut wall_roll = copy(&unwalled);
-        wall_roll.game.rng.gameplay.below(13).unwrap();
-        wall_roll.game.rng.gameplay.below(13).unwrap();
+        wall_roll.game.rng.gameplay.below(12).unwrap();
+        wall_roll.game.rng.gameplay.below(12).unwrap();
         let before = full.snapshot_json().unwrap();
         let command = order(a, c);
         full.validate(PlayerId(0), &command).unwrap();
@@ -182,7 +182,7 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
         );
         assert_eq!(full.game.rng, ordinary.game.rng);
         let mut expected = unwalled.game.rng.clone();
-        expected.gameplay.below(13).unwrap();
+        expected.gameplay.below(12).unwrap();
         assert_eq!(full.game.rng, expected);
         assert_eq!(
             full.game.units.get(a).unwrap().hp,

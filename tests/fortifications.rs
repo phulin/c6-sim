@@ -873,14 +873,14 @@ fn siege_tower_bypass_spends_only_the_two_melee_combat_draws() {
     unit(&mut s, actor.0, "siege_tower", from);
 
     let mut expected = s.game.rng.clone();
-    expected.gameplay.below(13).unwrap();
-    expected.gameplay.below(13).unwrap();
+    expected.gameplay.below(12).unwrap();
+    expected.gameplay.below(12).unwrap();
     s.execute(actor, command.clone()).unwrap();
     assert_eq!(s.game.rng, expected);
     assert_eq!(view(&s, site).remaining, 100);
     assert!(view(&s, site).inner_hp < 99);
 
-    expected.gameplay.below(13).unwrap();
+    expected.gameplay.below(12).unwrap();
     no_tower.execute(actor, command).unwrap();
     assert_eq!(no_tower.game.rng, expected);
     assert!(view(&no_tower, site).remaining < 100);
@@ -916,10 +916,10 @@ fn site_attack_modes_observation_parity_and_naval_terrain_gate() {
             "{kind}"
         );
         let mut expected = s.game.rng.clone();
-        expected.gameplay.below(13).unwrap();
-        expected.gameplay.below(13).unwrap();
+        expected.gameplay.below(12).unwrap();
+        expected.gameplay.below(12).unwrap();
         if mode == AttackMode::Melee {
-            expected.gameplay.below(13).unwrap();
+            expected.gameplay.below(12).unwrap();
         }
         s.execute(PlayerId(0), cmd).unwrap();
         assert_eq!(view(&s, S::City(c)).inner_hp, 200);
@@ -1366,8 +1366,8 @@ fn simultaneous_lethal_district_attack_cannot_finish_or_expose_occupants() {
     assert!(f::protects(&s.game, PlayerId(1), plot));
     assert!(f::blocks_entry(&s.game, PlayerId(0), plot));
     let mut expected = rng.gameplay;
-    expected.below(13).unwrap();
-    expected.below(13).unwrap();
+    expected.below(12).unwrap();
+    expected.below(12).unwrap();
     assert_eq!(s.game.rng.gameplay, expected);
 }
 #[test]

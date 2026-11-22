@@ -2078,7 +2078,7 @@ fn combat(
                 && crate::civilization::complete::full_city_damage(rules, game, id, c);
             let can_finish = !ranged && (is_city || game.units.get(id).is_some_and(|u| u.hp > 0));
             let wall_amount = if facts.remaining > 0 && !bypass {
-                let roll = 24 + game.rng.gameplay.below(13).unwrap();
+                let roll = 24 + game.rng.gameplay.below(12).unwrap();
                 crate::tactics::combat_damage(attack - defense, roll)
             } else {
                 0

@@ -71,10 +71,10 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                     let a = unit(&mut s, 0, "tank", from);
                     let before_rng = s.game.rng.clone();
                     let mut expected = before_rng.clone();
-                    expected.gameplay.below(13).unwrap();
-                    expected.gameplay.below(13).unwrap();
+                    expected.gameplay.below(12).unwrap();
+                    expected.gameplay.below(12).unwrap();
                     if oldcap > 0 && !depleted {
-                        expected.gameplay.below(13).unwrap();
+                        expected.gameplay.below(12).unwrap();
                     }
                     let snap = s.snapshot_json().unwrap();
                     let cmd = attack(a, AttackTarget::City(c), AttackMode::Melee);

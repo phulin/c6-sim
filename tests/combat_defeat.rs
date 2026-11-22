@@ -170,8 +170,8 @@ fn retaliation_and_mutual_death_preserve_killer_facts_without_capture_rng() {
         let before = [gold(&g, 0), gold(&g, 1)];
         let moment = g.systems.environment.next_moment_event;
         let mut expected = g.rng.clone();
-        expected.gameplay.below(13);
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
+        expected.gameplay.below(12);
         let mut s = sim(r, g);
         {
             let command = attack(&s, a, b);
@@ -230,9 +230,9 @@ fn city_retaliation_uses_city_owner_and_no_unit_capture_policy() {
     let a = unit(&mut g, 0, "eagle_warrior", PlotId(0), 1);
     let before = gold(&g, 1);
     let mut expected = g.rng.clone();
-    expected.gameplay.below(13);
-    expected.gameplay.below(13);
-    expected.gameplay.below(13);
+    expected.gameplay.below(12);
+    expected.gameplay.below(12);
+    expected.gameplay.below(12);
     let mut s = sim(r, g);
     execute(
         &mut s,
@@ -612,8 +612,8 @@ fn successful_eagle_capture_keeps_builder_and_has_one_capture_roll() {
     let b = unit(&mut g, 1, "warrior", to, 1);
     g.rng.gameplay = c6_sim::rng::Rng::new(0);
     let mut expected = g.rng.clone();
-    expected.gameplay.below(13);
-    expected.gameplay.below(13);
+    expected.gameplay.below(12);
+    expected.gameplay.below(12);
     assert_eq!(expected.gameplay.below(200), Some(79)); // Below the 140/200 Eagle capture chance.
     let mut s = sim(r, g);
     {
@@ -648,8 +648,8 @@ fn successful_mongol_capture_uses_freed_slot_and_holds_attacker_origin() {
     let b = unit(&mut g, 1, "horseman", to, 1);
     g.rng.gameplay = c6_sim::rng::Rng::new(4);
     let mut expected = g.rng.clone();
-    expected.gameplay.below(13);
-    expected.gameplay.below(13);
+    expected.gameplay.below(12);
+    expected.gameplay.below(12);
     assert_eq!(expected.gameplay.below(100), Some(47));
     let mut s = sim(r, g);
     {
