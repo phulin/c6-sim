@@ -339,7 +339,7 @@ mod tests {
         assert!(saw_major && saw_npc && saw_obligation);
         assert!(borrowed > 0 && optional_compatibility > 0);
         eprintln!(
-            "{BUDGET} decisions: {borrowed} borrowed, {optional_compatibility} optional compatibility, +             {obligation_compatibility} mandatory compatibility, {npc} NPC"
+            "{BUDGET} decisions: {borrowed} borrowed, {optional_compatibility} optional compatibility, {obligation_compatibility} mandatory compatibility, {npc} NPC"
         );
         let summary = run_self_play_with_action_budget(&mut selective, BUDGET).unwrap();
         assert_eq!(summary.actions, BUDGET);

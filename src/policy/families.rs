@@ -143,15 +143,19 @@ impl RandomPolicy {
     }
 
     fn choose_compatibility(&mut self, actions: &ActionSpace) -> Option<Command> {
-        let families = actions.families.iter().filter(|family| {
-            !matches!(
-                family.choices,
+        let families = actions
+            .families
+            .iter()
+            .filter(|family| match &family.choices {
                 ActionFamily::Navigation(_)
-                    | ActionFamily::MoveTo(_)
-                    | ActionFamily::FoundCity(_)
-                    | ActionFamily::Attack(_)
-            )
-        });
+                | ActionFamily::MoveTo(_)
+                | ActionFamily::FoundCity(_)
+                | ActionFamily::Attack(_) => false,
+                ActionFamily::Base(commands) => commands
+                    .iter()
+                    .any(|command| compatibility_allows(&self.activation, command)),
+                _ => true,
+            });
         ActionSpace::sample_families(
             &mut self.rng,
             families,
@@ -204,18 +208,10 @@ fn compatibility_member(
     activation: &Activation,
     family: &ActionFamily,
 ) -> Option<Command> {
-    let allowed = |command: &Command| {
-        activation.can_choose_optional(command)
-            && !matches!(
-                command,
-                Command::MoveUnit { .. }
-                    | Command::MoveTo { .. }
-                    | Command::FoundCity { .. }
-                    | Command::Purchase { .. }
-                    | Command::Attack { .. }
-            )
-            && unit_orders::unit(command).is_none()
-    };
+    let allowed = |command: &Command| compatibility_allows(activation, command);
+    if matches!(family, ActionFamily::Base(_)) {
+        return family.sample_with_base_filter(rng, allowed);
+    }
     if matches!(
         family,
         ActionFamily::PolicyLoadout(_)
@@ -229,6 +225,19 @@ fn compatibility_member(
     }
     let candidates = family.representative_commands(rng);
     choose_commands(rng, candidates, allowed)
+}
+
+fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
+    activation.can_choose_optional(command)
+        && !matches!(
+            command,
+            Command::MoveUnit { .. }
+                | Command::MoveTo { .. }
+                | Command::FoundCity { .. }
+                | Command::Purchase { .. }
+                | Command::Attack { .. }
+        )
+        && unit_orders::unit(command).is_none()
 }
 
 fn choose_commands(
@@ -398,6 +407,36 @@ mod tests {
             policy.choose_stock_view(&view, || Ok(actions)).unwrap(),
             Some(chosen)
         );
+    }
+
+    #[test]
+    fn stock_optional_compatibility_ignores_families_with_no_residual_members() {
+        let mut actions = ActionSpace::default();
+        for focus in [CitizenFocus::Balanced, CitizenFocus::Production] {
+            actions.push(
+                ActionFamily::Base(vec![Command::SetCitizenFocus {
+                    city: CityId(0),
+                    focus,
+                }]),
+                Availability::Known,
+                vec![],
+            );
+        }
+        let mut with_borrowed = actions.clone();
+        with_borrowed.push(
+            ActionFamily::Base(vec![Command::SkipUnit { unit: UnitId(0) }]),
+            Availability::Known,
+            vec![],
+        );
+        for seed in 0..16 {
+            let mut residual = RandomPolicy::new(seed);
+            let mut mixed = RandomPolicy::new(seed);
+            assert_eq!(
+                residual.choose_compatibility(&actions),
+                mixed.choose_compatibility(&with_borrowed)
+            );
+            assert_eq!(residual.rng, mixed.rng);
+        }
     }
 
     #[test]
