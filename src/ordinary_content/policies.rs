@@ -15,6 +15,7 @@ use CombatRecipientCondition::*;
 use Operation::{Add, AddPercent};
 use PolicyEffect::*;
 use TourismSource::*;
+use std::sync::LazyLock;
 const fn y(
     food: i32,
     production: i32,
@@ -51,6 +52,34 @@ fn improvement_modifier(kind: &str, value: Value) -> PolicyEffect {
         conditions: vec![RecipientCondition::OperatingImprovement(kind.into())],
         operations: vec![Add(value)],
     })
+}
+
+pub(crate) fn public_transportation_yield_rules() -> &'static [Rule; 3] {
+    static RULES: LazyLock<[Rule; 3]> = LazyLock::new(|| {
+        let rule = |minimum_appeal: Option<i16>, operations| {
+            let mut conditions = vec![RecipientCondition::Fact(Condition::District(
+                "neighborhood".into(),
+            ))];
+            conditions.extend(minimum_appeal.map(RecipientCondition::AppealAtLeast));
+            Rule {
+                recipient: RecipientKind::District,
+                conditions,
+                operations,
+            }
+        };
+        [
+            rule(None, vec![Add(Value::Gold(100))]),
+            rule(
+                Some(2),
+                vec![Add(Value::Food(300)), Add(Value::Production(100))],
+            ),
+            rule(
+                Some(4),
+                vec![Add(Value::Food(100)), Add(Value::Production(100))],
+            ),
+        ]
+    });
+    &RULES
 }
 
 fn combat_modifier(conditions: Vec<CombatRecipientCondition>, strength: i32) -> PolicyEffect {
@@ -2441,7 +2470,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         },
         PolicyRule {
             key: "public_transport",
-            name: "Public Transport",
+            name: "Public Transportation",
             slot: PolicySlot::Economic,
             civic: Some("urbanization"),
             government: None,
@@ -2453,7 +2482,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![PublicTransport],
+            effects: public_transportation_yield_rules()
+                .iter()
+                .cloned()
+                .map(CityYieldModifier)
+                .collect(),
         },
         PolicyRule {
             key: "public_works",

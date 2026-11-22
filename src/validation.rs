@@ -783,6 +783,10 @@ fn validate_city_or_plot_condition(
             (0..=100).contains(minimum),
             "modifier Loyalty threshold must be 0 to 100",
         ),
+        RecipientCondition::AppealAtLeast(_) => require(
+            recipient == RecipientKind::District,
+            "modifier Appeal threshold requires a district recipient",
+        ),
         RecipientCondition::OtherUnit
         | RecipientCondition::UnitDomain(_)
         | RecipientCondition::UnitClass(_)
@@ -810,28 +814,43 @@ pub(crate) fn validate_city_policy_rule(
     yields_only: bool,
 ) -> Result<(), String> {
     validate_policy_modifier_source(rule)?;
-    require(
-        rule.recipient == RecipientKind::City
-            && !rule.operations.is_empty()
-            && rule
-                .operations
-                .iter()
-                .all(|operation| match (operation, yields_only) {
-                    (
-                        Operation::Add(
-                            Value::Amenities(_)
-                            | Value::Housing(_)
-                            | Value::Loyalty(_)
-                            | Value::CityDefenseStrength(_)
-                            | Value::CityRangedStrikeStrength(_),
-                        )
-                        | Operation::AddPercent(Value::Growth(_)),
-                        false,
-                    ) => true,
-                    (Operation::Add(value) | Operation::AddPercent(value), _) => value.is_yield(),
+    if yields_only && rule.recipient == RecipientKind::District {
+        require(
+            !rule.operations.is_empty()
+                && rule.operations.iter().all(
+                    |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
+                )
+                && rule.conditions.iter().any(|condition| {
+                    matches!(condition, RecipientCondition::Fact(Condition::District(_)))
                 }),
-        "policy modifier requires supported city values",
-    )?;
+            "district policy modifier requires an operating district condition and additive yields",
+        )?;
+    } else {
+        require(
+            rule.recipient == RecipientKind::City
+                && !rule.operations.is_empty()
+                && rule
+                    .operations
+                    .iter()
+                    .all(|operation| match (operation, yields_only) {
+                        (
+                            Operation::Add(
+                                Value::Amenities(_)
+                                | Value::Housing(_)
+                                | Value::Loyalty(_)
+                                | Value::CityDefenseStrength(_)
+                                | Value::CityRangedStrikeStrength(_),
+                            )
+                            | Operation::AddPercent(Value::Growth(_)),
+                            false,
+                        ) => true,
+                        (Operation::Add(value) | Operation::AddPercent(value), _) => {
+                            value.is_yield()
+                        }
+                    }),
+            "policy modifier requires supported city values",
+        )?;
+    }
     rule.conditions
         .iter()
         .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
@@ -925,7 +944,7 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
         );
     }
     require(
-        !rule.operations.is_empty(),
+        rule.recipient != RecipientKind::District && !rule.operations.is_empty(),
         "wonder modifier requires a city or plot recipient and at least one operation",
     )?;
     if rule.recipient == RecipientKind::OwnedPlot {

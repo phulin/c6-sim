@@ -14,6 +14,7 @@ mod wonders;
 pub use effects::*;
 pub use events::*;
 pub use infrastructure::*;
+pub(crate) use policies::public_transportation_yield_rules;
 pub use wonders::wonder_allowed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +113,7 @@ pub enum PolicyEffect {
     /// Legacy serialized class filter for ordinary combat strength.
     ClassCombat(Vec<UnitClass>, i32),
     CityYields(CityCondition, Yields),
-    /// A conditional city yield addition or percentage.
+    /// Conditional city yield adjustments, including additions per qualifying district.
     CityYieldModifier(crate::modifier::Rule),
     CityYieldPercent(CityCondition, Yields),
     Housing(CityCondition, i32),

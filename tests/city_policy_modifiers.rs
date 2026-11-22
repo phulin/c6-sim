@@ -91,6 +91,222 @@ fn slot_policies(s: &mut Simulator) {
 }
 
 #[test]
+fn public_transportation_grants_each_operating_neighborhoods_live_appeal_yields() {
+    use ConstructionStatus::{Complete, Placed};
+
+    let (mut rules, mut game) = fixture();
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .economic_slots = 1;
+    let owner = game.players.get_mut(OWNER).unwrap();
+    owner.civics.insert("urbanization".into());
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let city = add_city(&mut sim.game, OWNER, PlotId(0));
+    let second = add_city(&mut sim.game, OWNER, PlotId(1));
+    let rival = add_city(&mut sim.game, RIVAL, PlotId(2));
+    let cases = [
+        (city, OWNER, "neighborhood", 1, Complete, false),
+        (city, OWNER, "neighborhood", 2, Complete, false),
+        (city, OWNER, "neighborhood", 3, Complete, false),
+        (city, OWNER, "neighborhood", 4, Complete, false),
+        (city, OWNER, "neighborhood", 4, Placed, false),
+        (city, OWNER, "neighborhood", 4, Complete, true),
+        (city, OWNER, "mbanza", 4, Complete, false),
+        (rival, RIVAL, "neighborhood", 4, Complete, false),
+    ];
+    let plots = (3..3 + cases.len() as u32).map(PlotId);
+    for ((city, owner, kind, _, construction, pillaged), plot) in
+        cases.into_iter().zip(plots.clone())
+    {
+        let district = sim.game.districts.insert(District {
+            city,
+            plot,
+            kind: kind.into(),
+            construction,
+            pillaged,
+            ..District::default()
+        });
+        let state = sim.game.cities.get_mut(city).unwrap();
+        state.districts.push(district);
+        state.territory.insert(plot);
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            district: Some(district),
+            owner: Some(owner),
+            ..Plot::default()
+        };
+    }
+    let set_appeal = |game: &mut Game, plot, target| {
+        let appeal = c6_sim::geography::appeal_value(game, plot);
+        game.board.get_mut(plot).unwrap().appeal += target - appeal;
+    };
+    for ((_, _, _, appeal, _, _), plot) in cases.into_iter().zip(plots) {
+        set_appeal(&mut sim.game, plot, appeal);
+    }
+
+    let initial = query::city_yields(&sim.rules, &sim.game, city);
+    let tile = query::tile_yields(&sim.rules, &sim.game, PlotId(6));
+    sim.execute(
+        OWNER,
+        Command::SetPolicies {
+            policies: vec!["public_transport".into()],
+        },
+    )
+    .unwrap();
+
+    let policy = &sim.rules.policies["public_transport"];
+    assert_eq!(policy.name, "Public Transportation");
+    assert_eq!(policy.effects.len(), 3);
+    assert!(policy.effects.iter().all(|effect| matches!(
+        effect,
+        PolicyEffect::CityYieldModifier(rule) if rule.recipient == RecipientKind::District
+    )));
+    let expected = Yields {
+        food: 1000,
+        production: 400,
+        gold: 400,
+        ..Yields::ZERO
+    };
+    let grants: Vec<_> = city_policy_modifiers(&sim.rules, &sim.game, city).collect();
+    assert_eq!(
+        grants
+            .iter()
+            .map(|grant| (grant.effect_index, grant.adjustments.add.yields))
+            .collect::<Vec<_>>(),
+        [
+            (
+                0,
+                Yields {
+                    gold: 400,
+                    ..Yields::ZERO
+                }
+            ),
+            (
+                1,
+                Yields {
+                    food: 900,
+                    production: 300,
+                    ..Yields::ZERO
+                }
+            ),
+            (
+                2,
+                Yields {
+                    food: 100,
+                    production: 100,
+                    ..Yields::ZERO
+                }
+            ),
+        ]
+    );
+    assert_eq!(
+        ordinary_content::city_yields(&sim.rules, &sim.game, city),
+        expected
+    );
+    assert_eq!(
+        query::city_yields(&sim.rules, &sim.game, city) - initial,
+        expected
+    );
+    assert_eq!(query::tile_yields(&sim.rules, &sim.game, PlotId(6)), tile);
+    assert_eq!(
+        city_policy_modifiers(&sim.rules, &sim.game, second).count(),
+        0
+    );
+    assert_eq!(
+        city_policy_modifiers(&sim.rules, &sim.game, rival).count(),
+        0
+    );
+
+    let mut legacy_rules = (*sim.rules).clone();
+    legacy_rules
+        .policies
+        .get_mut("public_transport")
+        .unwrap()
+        .effects = serde_json::from_str(r#"["PublicTransport"]"#).unwrap();
+    assert_eq!(
+        ordinary_content::city_yields(&legacy_rules, &sim.game, city),
+        expected
+    );
+
+    set_appeal(&mut sim.game, PlotId(3), 4);
+    assert_eq!(
+        ordinary_content::city_yields(&sim.rules, &sim.game, city),
+        Yields {
+            food: 1400,
+            production: 600,
+            ..expected
+        }
+    );
+    engine::transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
+    assert_eq!(
+        city_policy_modifiers(&sim.rules, &sim.game, city).count(),
+        0
+    );
+}
+
+#[test]
+fn district_policy_modifiers_validate_scope_operations_and_district_keys() {
+    let (mut rules, game) = fixture();
+    let rule = Rule {
+        recipient: RecipientKind::District,
+        conditions: vec![
+            RecipientCondition::Fact(Condition::District("neighborhood".into())),
+            RecipientCondition::AppealAtLeast(2),
+        ],
+        operations: vec![Operation::Add(Value::Gold(100))],
+    };
+    let set_effect = |rules: &mut Ruleset, effect| {
+        rules.policies.get_mut("public_transport").unwrap().effects = vec![effect];
+    };
+    set_effect(&mut rules, PolicyEffect::CityYieldModifier(rule.clone()));
+    assert!(validate_game(&rules, &game).is_ok());
+    for invalid in [
+        Rule {
+            recipient: RecipientKind::City,
+            ..rule.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::AppealAtLeast(2)],
+            ..rule.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::Fact(Condition::District(
+                "missing".into(),
+            ))],
+            ..rule.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Gold(100))],
+            ..rule.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::Amenities(100))],
+            ..rule.clone()
+        },
+    ] {
+        set_effect(&mut rules, PolicyEffect::CityYieldModifier(invalid));
+        assert_eq!(
+            validate_game(&rules, &game),
+            Err("invalid policy effect: public_transport".into())
+        );
+    }
+    set_effect(&mut rules, PolicyEffect::CityModifier(rule.clone()));
+    assert_eq!(
+        validate_game(&rules, &game),
+        Err("invalid policy effect: public_transport".into())
+    );
+    set_effect(&mut rules, PolicyEffect::CityYieldModifier(rule.clone()));
+    rules
+        .wonders
+        .get_mut("hanging_gardens")
+        .unwrap()
+        .modifier_rules
+        .push(rule);
+    assert!(validate_game(&rules, &game).is_err());
+}
+
+#[test]
 fn stock_policy_sources_follow_current_owners_capital_and_eligibility() {
     let (rules, game) = fixture();
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();

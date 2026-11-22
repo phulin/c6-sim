@@ -253,27 +253,6 @@ pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: 
                     suzerains(game, c.owner),
                 );
             }
-            PolicyEffect::PublicTransport => {
-                for d in c
-                    .districts
-                    .iter()
-                    .filter_map(|d| game.districts.get(*d))
-                    .filter(|d| {
-                        crate::production::district_operational(d) && d.kind == "neighborhood"
-                    })
-                {
-                    let appeal = crate::geography::appeal_value(game, d.plot);
-                    out.gold += 100;
-                    if appeal >= 2 {
-                        out.food += 300;
-                        out.production += 100
-                    }
-                    if appeal >= 4 {
-                        out.food += 100;
-                        out.production += 100
-                    }
-                }
-            }
             _ => {}
         }
     }

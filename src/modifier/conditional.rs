@@ -5,10 +5,10 @@ use crate::{
     culture::Class,
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, Feature, Game, Key, Plot, Terrain},
+    model::{City, District, Feature, Game, Key, Plot, Terrain},
     ordinary_content::{
         BuildingEffect, CityCondition, PolicyEffect, WonderEffect, active_policy_definitions,
-        city_condition, operating_building_definitions,
+        city_condition, operating_building_definitions, public_transportation_yield_rules,
     },
     rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, WonderDef},
     yields::Yields,
@@ -30,6 +30,8 @@ pub enum RecipientKind {
     PlotInCityContext,
     /// A plot with an owner, including plots outside a city's territory.
     OwnedPlot,
+    /// A district whose matching yield adjustments go to its city.
+    District,
 }
 
 /// A plot is evaluated with the supplied city as context.
@@ -60,6 +62,8 @@ pub enum RecipientCondition {
     NoImprovement,
     Freshwater,
     ResourceClass(ResourceClass),
+    /// The district plot's current Appeal.
+    AppealAtLeast(i16),
     /// The recipient city's current Loyalty, including the city assigned to a plot.
     LoyaltyAtLeast(i32),
     /// The recipient city differs from its current owner's original capital continent.
@@ -464,6 +468,7 @@ pub(crate) struct RecipientFacts<'a> {
     city: &'a City,
     location: RecipientLocation,
     plot: Option<&'a Plot>,
+    district: Option<(&'a District, OnceCell<i16>)>,
     context: OnceCell<Context<'a>>,
     policy_loyalty: CityPolicyLoyaltyFacts,
 }
@@ -507,6 +512,27 @@ impl<'a> RecipientFacts<'a> {
                 plot: plot_id,
             },
             plot,
+            district: None,
+            context: OnceCell::new(),
+            policy_loyalty: CityPolicyLoyaltyFacts::default(),
+        })
+    }
+
+    fn for_district(&self, game: &'a Game, district: &'a District) -> Option<Self> {
+        if district.city != self.city_id {
+            return None;
+        }
+        Some(Self {
+            rules: self.rules,
+            kind: RecipientKind::District,
+            city_id: self.city_id,
+            city: self.city,
+            location: RecipientLocation {
+                owner: self.city.owner,
+                plot: district.plot,
+            },
+            plot: game.board.get(district.plot),
+            district: Some((district, OnceCell::new())),
             context: OnceCell::new(),
             policy_loyalty: CityPolicyLoyaltyFacts::default(),
         })
@@ -542,6 +568,20 @@ impl<'a> RecipientFacts<'a> {
         range_bonus: u32,
         condition: &RecipientCondition,
     ) -> bool {
+        match condition {
+            RecipientCondition::Fact(Condition::District(kind))
+                if let Some((district, _)) = &self.district =>
+            {
+                return district.kind == *kind && crate::production::district_operational(district);
+            }
+            RecipientCondition::AppealAtLeast(minimum) => {
+                return self.district.as_ref().is_some_and(|(district, appeal)| {
+                    *appeal.get_or_init(|| crate::geography::appeal_value(game, district.plot))
+                        >= *minimum
+                });
+            }
+            _ => {}
+        }
         let expanded_range;
         let condition = if let RecipientCondition::WithinRadius(radius) = condition {
             expanded_range = RecipientCondition::WithinRadius(radius.saturating_add(range_bonus));
@@ -768,6 +808,7 @@ impl<'a> AppealRecipient<'a> {
                     city,
                     location: self.location,
                     plot: Some(self.plot),
+                    district: None,
                     context: OnceCell::new(),
                     policy_loyalty: CityPolicyLoyaltyFacts::default(),
                 };
@@ -1149,6 +1190,7 @@ pub fn plot_policy_modifiers<'a>(
 }
 
 /// Resolve recurring city adjustments in active policy key and effect order.
+/// A district-scoped effect reports the sum of its matching district grants.
 pub fn city_policy_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -1211,9 +1253,48 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
         .flat_map(move |mut facts| {
             facts.policy_loyalty = loyalty_facts;
             let owner = facts.location.owner;
+            let district_facts = LazyCell::new({
+                let city_facts = facts.clone();
+                move || {
+                    city_facts
+                        .city
+                        .districts
+                        .iter()
+                        .filter_map(|&district| game.districts.get(district))
+                        .filter_map(|district| city_facts.for_district(game, district))
+                        .collect::<Vec<_>>()
+                }
+            });
             active_indexed_policy_effects(rules, game, owner).filter_map(
                 move |(policy, effect_index, effect)| {
+                    let district_adjustments = |rules: &[Rule]| {
+                        rules
+                            .iter()
+                            .filter_map(|rule| {
+                                let adjustments = Adjustments::from_operations(&rule.operations);
+                                include(&adjustments).then_some((rule, adjustments))
+                            })
+                            .flat_map(|(rule, adjustments)| {
+                                district_facts.iter().filter_map(move |district| {
+                                    district
+                                        .rule_applies(game, None, owner, || None, 0, rule)
+                                        .then_some(adjustments)
+                                })
+                            })
+                            .reduce(|mut total, grant| {
+                                total.add_adjustments(grant);
+                                total
+                            })
+                    };
                     let adjustments = match effect {
+                        PolicyEffect::CityYieldModifier(rule)
+                            if rule.recipient == RecipientKind::District =>
+                        {
+                            district_adjustments(std::slice::from_ref(rule))?
+                        }
+                        PolicyEffect::PublicTransport => {
+                            district_adjustments(public_transportation_yield_rules())?
+                        }
                         PolicyEffect::CityModifier(rule)
                         | PolicyEffect::CityYieldModifier(rule) => {
                             let adjustments = Adjustments::from_operations(&rule.operations);
