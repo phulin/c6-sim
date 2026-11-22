@@ -4,12 +4,15 @@ use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
     air::{Aircraft, Base},
     content::stock_ruleset,
+    diplomacy::{Alliance, AllianceKind, Terms, Treaty},
     engine,
     environment::Age,
     ids::{PlayerId, PlotId, UnitId},
-    model::{City, Era, Feature, Improvement, Terrain, Unit},
+    model::{City, Diplomacy, Era, Feature, Improvement, PlayerKind, Terrain, Unit},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
-    ordinary_content::{PolicyEffect, WonderEffect, unit_movement_bonus},
+    ordinary_content::{
+        PolicyEffect, WonderEffect, turn_start_movement_bonus, unit_movement_bonus,
+    },
     query, readiness,
     rules::{Domain, Ruleset, StartMovementBonus, StartMovementCondition, UnitClass},
     setup::{GameConfig, new_game},
@@ -241,6 +244,14 @@ fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
         ],
         operations: vec![Operation::Add(Value::Movement(1))],
     };
+    let activation = Rule {
+        recipient: RecipientKind::Unit,
+        conditions: vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::UnitInFriendlyTerritory,
+        ],
+        operations: vec![Operation::Add(Value::ActivationMovement(1))],
+    };
     for rule in [
         Rule {
             operations: vec![Operation::AddPercent(Value::Movement(1))],
@@ -262,6 +273,41 @@ fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
             ],
             ..valid.clone()
         },
+        Rule {
+            operations: vec![Operation::Add(Value::ActivationMovement(1))],
+            ..valid.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::ActivationMovement(1))],
+            ..activation.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::Movement(1))],
+            ..activation.clone()
+        },
+        Rule {
+            operations: vec![
+                Operation::Add(Value::ActivationMovement(1)),
+                Operation::Add(Value::Movement(1)),
+            ],
+            ..activation.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::StartMovement(1))],
+            ..activation.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::UnitInFriendlyTerritory],
+            ..activation.clone()
+        },
+        Rule {
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::UnitInFriendlyTerritory,
+                RecipientCondition::UnitInEnemyTerritory,
+            ],
+            ..activation.clone()
+        },
     ] {
         let mut rules = (*s.rules).clone();
         rules.policies.get_mut("letters_of_marque").unwrap().effects =
@@ -278,20 +324,37 @@ fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
         let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
         assert!(err.contains(naval_movement_requirement), "{err}");
     }
+    for rule in [
+        activation,
+        Rule {
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::UnitDomain(Domain::Land),
+            ],
+            ..valid
+        },
+    ] {
+        let mut rules = (*s.rules).clone();
+        rules
+            .wonders
+            .get_mut("great_lighthouse")
+            .unwrap()
+            .modifier_rules = vec![rule];
+        let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
+        assert!(err.contains(naval_movement_requirement), "{err}");
+    }
+
     let mut rules = (*s.rules).clone();
-    rules
-        .wonders
-        .get_mut("great_lighthouse")
-        .unwrap()
-        .modifier_rules = vec![Rule {
+    rules.policies.get_mut("logistics").unwrap().effects = vec![PolicyEffect::CityModifier(Rule {
+        recipient: RecipientKind::City,
         conditions: vec![
             RecipientCondition::SameOwner,
-            RecipientCondition::UnitDomain(Domain::Land),
+            RecipientCondition::UnitInFriendlyTerritory,
         ],
-        ..valid
-    }];
+        operations: vec![Operation::Add(Value::Food(100))],
+    })];
     let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
-    assert!(err.contains(naval_movement_requirement), "{err}");
+    assert_eq!(err, "invalid policy effect: logistics");
 }
 
 #[test]
@@ -634,6 +697,202 @@ fn installed_capability_removal_custom_units_and_land_feature_contract() {
     assert_eq!(s.game.rng, rng);
 }
 
+fn slot_territory_policy(s: &mut Simulator, policy: &str) {
+    let rules = Arc::make_mut(&mut s.rules);
+    configuration_fixture::neutral_government(rules, &mut s.game, A, [1, 0, 0, 1]);
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civics
+        .insert(rules.policies[policy].requirements.civic.clone().unwrap());
+    configuration_fixture::select(s, A, &[policy]);
+}
+
+#[test]
+fn logistics_uses_active_alliances_and_current_suzerainty() {
+    let rules = Arc::new(stock_ruleset());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut s = Simulator::new(rules, game).unwrap();
+    slot_territory_policy(&mut s, "logistics");
+    let city_state = s
+        .game
+        .players
+        .iter()
+        .find(|(_, player)| player.kind == PlayerKind::CityState)
+        .unwrap()
+        .0;
+    let unit = add(&mut s, "builder");
+    let base = Mp::from_whole(s.rules.units["builder"].movement);
+    let mut legacy = (*s.rules).clone();
+    legacy.policies.get_mut("logistics").unwrap().effects = vec![PolicyEffect::MovementFriendly(1)];
+    let check_bonus = |s: &Simulator, bonus| {
+        assert_eq!(
+            readiness::movement_allowance(&s.rules, &s.game, unit),
+            base.with_whole_bonus(bonus)
+        );
+        assert_eq!(readiness::movement_allowance(&legacy, &s.game, unit), base);
+    };
+
+    s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(B);
+    s.game.diplomacy.relation_mut(A, B).friendship = true;
+    check_bonus(&s, 0);
+    s.game.systems.diplomacy.treaties.push(Treaty {
+        agreement: 0,
+        from: B,
+        to: A,
+        terms: Terms {
+            open_borders: true,
+            ..Default::default()
+        },
+        until: s.game.turn + 30,
+    });
+    assert!(c6_sim::systems::has_open_borders(&s.rules, &s.game, B, A));
+    check_bonus(&s, 0);
+    let alliance_key = Diplomacy::key(A, B);
+    s.game.systems.diplomacy.alliances.insert(
+        alliance_key,
+        Alliance {
+            a: A,
+            b: B,
+            kind: AllianceKind::Economic,
+            experience: 24_000,
+            until: s.game.turn + 30,
+            boost_elapsed: 0,
+        },
+    );
+    check_bonus(&s, 1);
+
+    s.game.diplomacy.relation_mut(A, B).at_war = true;
+    check_bonus(&s, 0);
+    s.game.diplomacy.relation_mut(A, B).at_war = false;
+
+    s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(city_state);
+    s.game
+        .players
+        .get_mut(B)
+        .unwrap()
+        .envoys
+        .insert(city_state, 3);
+    assert!(c6_sim::diplomacy::alliance_shared_suzerain(
+        &s.game, A, city_state
+    ));
+    check_bonus(&s, 0);
+    s.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .envoys
+        .insert(city_state, 4);
+    check_bonus(&s, 1);
+    s.game
+        .players
+        .get_mut(B)
+        .unwrap()
+        .envoys
+        .insert(city_state, 4);
+    check_bonus(&s, 0);
+
+    s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(B);
+    s.game
+        .systems
+        .diplomacy
+        .alliances
+        .get_mut(&alliance_key)
+        .unwrap()
+        .until = s.game.turn;
+    check_bonus(&s, 0);
+}
+
+#[test]
+fn territory_policies_sample_readiness_and_read_legacy_effects() {
+    for (policy, condition, legacy_effect, eligible_owner) in [
+        (
+            "logistics",
+            RecipientCondition::UnitInFriendlyTerritory,
+            PolicyEffect::MovementFriendly(1),
+            A,
+        ),
+        (
+            "future_victory_domination",
+            RecipientCondition::UnitInEnemyTerritory,
+            PolicyEffect::MovementEnemy(1),
+            B,
+        ),
+    ] {
+        let mut s = fixture();
+        slot_territory_policy(&mut s, policy);
+        let expected = PolicyEffect::UnitMovementModifier(Rule {
+            recipient: RecipientKind::Unit,
+            conditions: vec![RecipientCondition::SameOwner, condition],
+            operations: vec![Operation::Add(Value::ActivationMovement(1))],
+        });
+        assert_eq!(s.rules.policies[policy].effects[0], expected);
+
+        let typed: Ruleset =
+            serde_json::from_value(serde_json::to_value(&*s.rules).unwrap()).unwrap();
+        let typed = Arc::new(typed);
+        s.rules = typed.clone();
+        let mut legacy = serde_json::to_value(&*typed).unwrap();
+        legacy["policies"][policy]["effects"][0] = serde_json::to_value(legacy_effect).unwrap();
+        let legacy: Ruleset = serde_json::from_value(legacy).unwrap();
+        let unit = add(&mut s, "builder");
+        let base = Mp::from_whole(s.rules.units["builder"].movement);
+        for (owner, at_war, bonus) in [
+            (None, false, 0),
+            (Some(A), false, i32::from(eligible_owner == A)),
+            (Some(B), false, 0),
+            (Some(B), true, i32::from(eligible_owner == B)),
+        ] {
+            s.game.board.get_mut(PlotId(0)).unwrap().owner = owner;
+            s.game.diplomacy.relation_mut(A, B).at_war = at_war;
+            for rules in [&*typed, &legacy] {
+                assert_eq!(turn_start_movement_bonus(rules, &s.game, unit), bonus);
+                assert_eq!(
+                    readiness::movement_allowance(rules, &s.game, unit),
+                    base.with_whole_bonus(bonus)
+                );
+                assert_eq!(unit_movement_bonus(rules, &s.game, unit), 0);
+                assert_eq!(
+                    query::unit_stats(rules, &s.game, unit).unwrap().movement,
+                    base
+                );
+            }
+        }
+
+        s.game.board.get_mut(PlotId(0)).unwrap().owner = None;
+        s.game.board.get_mut(PlotId(1)).unwrap().owner = Some(eligible_owner);
+        activate(&mut s);
+        assert_eq!(budget(&s, unit), base);
+        step(&mut s, unit, PlotId(1));
+        assert_eq!(budget(&s, unit), base.spend(Mp::ONE));
+        assert_eq!(s.game.units.get(unit).unwrap().movement_start, Some(base));
+
+        activate(&mut s);
+        let boosted = base.with_whole_bonus(1);
+        assert_eq!(budget(&s, unit), boosted);
+        step(&mut s, unit, PlotId(2));
+        let saved = s.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(typed, &saved).unwrap();
+        assert_eq!(budget(&restored, unit), base);
+        assert_eq!(
+            restored.game.units.get(unit).unwrap().movement_start,
+            Some(boosted)
+        );
+        activate(&mut restored);
+        assert_eq!(budget(&restored, unit), base);
+    }
+}
+
 #[test]
 fn conditional_readiness_stacks_with_friendly_and_enemy_policy_bonuses() {
     for (kind, policy, owner, expected) in [
@@ -642,15 +901,7 @@ fn conditional_readiness_stacks_with_friendly_and_enemy_policy_bonuses() {
     ] {
         let mut s = fixture();
         let id = add(&mut s, kind);
-        let player = s.game.players.get_mut(A).unwrap();
-        player.government = "democracy".into();
-        player.government_history = c6_sim::government::initial_history(&player.government);
-        player.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &player.government);
-        player.policies = [policy.into()].into();
-        player
-            .civics
-            .insert(s.rules.policies[policy].requirements.civic.clone().unwrap());
-        configuration_fixture::repair(&mut s, A);
+        slot_territory_policy(&mut s, policy);
         s.game.board.get_mut(PlotId(0)).unwrap().owner = Some(owner);
         s.game.diplomacy.relation_mut(A, B).at_war = true;
         activate(&mut s);

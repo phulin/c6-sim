@@ -69,7 +69,7 @@ pub(crate) fn validate_policy_definition(
             crate::validation::validate_plot_policy_rule(rules, rule).is_ok()
         }
         PolicyEffect::CombatModifier(modifier) => modifier.is_valid(),
-        PolicyEffect::UnitMovementModifier(rule) => rule.is_unit_movement_rule(rules),
+        PolicyEffect::UnitMovementModifier(rule) => rule.is_unit_movement_policy_rule(rules),
         PolicyEffect::CityYields(condition, _)
         | PolicyEffect::CityYieldPercent(condition, _)
         | PolicyEffect::Housing(condition, _)

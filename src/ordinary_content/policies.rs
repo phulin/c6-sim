@@ -89,11 +89,11 @@ fn combat_modifier(conditions: Vec<CombatRecipientCondition>, strength: i32) -> 
     })
 }
 
-fn movement_modifier(condition: RecipientCondition, amount: i32) -> PolicyEffect {
+fn movement_modifier(condition: RecipientCondition, value: Value) -> PolicyEffect {
     UnitMovementModifier(Rule {
         recipient: RecipientKind::Unit,
         conditions: vec![RecipientCondition::SameOwner, condition],
-        operations: vec![Add(Value::Movement(amount))],
+        operations: vec![Add(value)],
     })
 }
 
@@ -803,7 +803,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: true,
             obsolete_by: &[],
             effects: vec![
-                movement_modifier(RecipientCondition::UnitClass(UnitClass::Religious), 2),
+                movement_modifier(
+                    RecipientCondition::UnitClass(UnitClass::Religious),
+                    Value::Movement(2),
+                ),
                 ReligiousCharges(2),
                 GreatPeople {
                     class: crate::culture::Class::Prophet,
@@ -1106,7 +1109,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                MovementEnemy(1),
+                movement_modifier(
+                    RecipientCondition::UnitInEnemyTerritory,
+                    Value::ActivationMovement(1),
+                ),
                 unit_production(
                     UnitSelector::Classes {
                         classes: vec![UnitClass::GiantDeathRobot],
@@ -1824,7 +1830,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![MovementFriendly(1)],
+            effects: vec![movement_modifier(
+                RecipientCondition::UnitInFriendlyTerritory,
+                Value::ActivationMovement(1),
+            )],
         },
         PolicyRule {
             key: "machiavellianism",
@@ -2141,8 +2150,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: true,
             obsolete_by: &[],
             effects: vec![
-                movement_modifier(RecipientCondition::UnitKind("builder".into()), 2),
-                movement_modifier(RecipientCondition::UnitKind("settler".into()), 2),
+                movement_modifier(
+                    RecipientCondition::UnitKind("builder".into()),
+                    Value::Movement(2),
+                ),
+                movement_modifier(
+                    RecipientCondition::UnitKind("settler".into()),
+                    Value::Movement(2),
+                ),
                 FaithCivilianPurchase,
                 BuilderPurchaseDiscount(30),
             ],
@@ -3407,7 +3422,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                 },
                 100,
             ),
-            movement_modifier(RecipientCondition::UnitClass(UnitClass::NavalRaider), 2),
+            movement_modifier(
+                RecipientCondition::UnitClass(UnitClass::NavalRaider),
+                Value::Movement(2),
+            ),
             TradePlunderYieldPercent(100),
             TradeYieldPercent {
                 scope: TradeScope::All,

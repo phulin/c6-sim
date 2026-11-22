@@ -791,6 +791,8 @@ fn validate_city_or_plot_condition(
         | RecipientCondition::UnitDomain(_)
         | RecipientCondition::UnitClass(_)
         | RecipientCondition::UnitKind(_)
+        | RecipientCondition::UnitInFriendlyTerritory
+        | RecipientCondition::UnitInEnemyTerritory
         | RecipientCondition::LandTraining(_)
         | RecipientCondition::UnitCanImprove
         | RecipientCondition::Fact(Condition::UnitClass(_)) => {

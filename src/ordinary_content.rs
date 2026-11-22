@@ -158,7 +158,9 @@ pub enum PolicyEffect {
     },
     InjuryPenaltyReduction(i32),
     NaturalWonderDiscoveryExperiencePercent(i32),
+    /// Legacy serialized activation Movement in territory of the unit's owner.
     MovementFriendly(i32),
+    /// Legacy serialized activation Movement in territory of a wartime opponent.
     MovementEnemy(i32),
     MovementClass(UnitClass, i32),
     MovementUnit(Key, i32),
@@ -222,7 +224,7 @@ pub enum PolicyEffect {
     CityModifier(crate::modifier::Rule),
     /// An ordinary combat strength adjustment for the owner's units.
     CombatModifier(crate::modifier::CombatModifier),
-    /// A continuous Movement adjustment for the owner's units.
+    /// A continuous or activation Movement adjustment for the owner's units.
     UnitMovementModifier(crate::modifier::Rule),
     /// Conditional additive plot yields for an operating improvement.
     PlotModifier(crate::modifier::Rule),

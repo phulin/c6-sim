@@ -1431,22 +1431,7 @@ pub(crate) fn land_unit_cost_increase(rules: &Ruleset, game: &Game, actor: Playe
 /// One activation's territory-dependent movement allowance, without mutating units.
 /// Apply after computing the ordinary allowance, on activation and initial deployment.
 pub fn turn_start_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
-    let Some(u) = game.units.get(unit) else {
-        return 0;
-    };
-    let territory = game.board.get(u.plot).and_then(|p| p.owner);
-    active_policy_effects(rules, game, u.owner)
-        .map(|effect| match effect {
-            PolicyEffect::MovementFriendly(amount) if territory == Some(u.owner) => *amount,
-            PolicyEffect::MovementEnemy(amount)
-                if territory
-                    .is_some_and(|owner| crate::systems::is_at_war(game, u.owner, owner)) =>
-            {
-                *amount
-            }
-            _ => 0,
-        })
-        .sum()
+    crate::modifier::unit_activation_movement_modifier(rules, game, unit)
 }
 
 /// Fixed national recurring policy income. Food/Production stay capital-local.

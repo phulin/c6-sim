@@ -26,7 +26,7 @@ pub(crate) use conditional::{
     powered_building_amenities, regional_building_amenities, stock_wonder_plot_appeal,
     wonder_great_person_points, wonder_modifiers_in_channel, wonder_plot_amenities,
 };
-pub(crate) use movement::unit_movement_modifier;
+pub(crate) use movement::{unit_activation_movement_modifier, unit_movement_modifier};
 
 /// Selects a non-unit production order independently of its rate operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
