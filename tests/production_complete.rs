@@ -464,11 +464,12 @@ fn wonder_race_refund_is_once_and_includes_switched_away_target() {
 }
 
 #[test]
-fn snapshot_preserves_investments_payment_receipts_and_capture_clears_only_selection() {
-    let (rules, mut game, _, city) = fixture();
+fn snapshot_preserves_investment_work_after_city_transfer() {
+    let (rules, mut game, actor, city) = fixture();
+    let recipient = game.players.ids().find(|&id| id != actor).unwrap();
     production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
     production::add(&rules, &mut game, city, 321).unwrap();
-    production::owner_changed(&mut game, city);
+    c6_sim::engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
     assert!(game.cities.get(city).unwrap().production.is_none());
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
     let json = sim.snapshot_json().unwrap();
@@ -680,6 +681,7 @@ fn capture_releases_the_live_quote_under_the_outgoing_governor() {
             promotions: ["black_marketeer".into()].into(),
             city: Some(city),
             established_turn: game.turn,
+            ..Default::default()
         });
     let recipient_balance = game_stock(&game, recipient, &payment.resource);
     c6_sim::engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
@@ -727,6 +729,7 @@ fn first_updater_uses_the_live_discount_and_zero_work_can_repeat_the_charge() {
             promotions: ["black_marketeer".into()].into(),
             city: initially_discounted.then_some(city),
             established_turn: game.turn,
+            ..Default::default()
         });
         production::select(&rules, &mut game, city, Production::Unit(kind.into())).unwrap();
         game.players.get_mut(actor).unwrap().governors[0].city =
