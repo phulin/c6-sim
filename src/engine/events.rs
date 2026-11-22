@@ -469,17 +469,17 @@ impl PublicationState {
         unit: UnitId,
         segment: &[PlotId],
     ) -> PublicationChanges {
-        if !self.settled
-            || crate::tactics::movement_participants(game, unit)
-                .any(|id| game.systems.npc.units.contains_key(&id))
+        let Some(sites) = self.sites.as_ref().filter(|_| self.settled) else {
+            return PublicationChanges::full();
+        };
+        if crate::tactics::movement_participants(game, unit)
+            .any(|id| game.systems.npc.units.contains_key(&id))
             || !game.systems.air.aircraft.is_empty()
             || segment.iter().any(|plot| {
                 game.world.camps.contains_key(plot)
                     || game.systems.npc.villages.contains(plot)
                     || crate::environment::has_meteor_site(game, *plot)
-            })
-            || game.units.iter().any(|(_, other)| {
-                segment.contains(&other.plot) && crate::systems::is_at_war(game, actor, other.owner)
+                    || sites.has_hostile_unit_at(game, actor, *plot)
             })
             || crate::culture::all_people_sight_sources(game).any(|(owner, plot)| {
                 segment.contains(&plot) && crate::systems::is_at_war(game, actor, owner)
@@ -680,10 +680,110 @@ mod publication_tests {
     use crate::{
         civilization::CivilizationSelection,
         content::stock_ruleset,
+        model::Unit,
         research_boosts::{self, Event},
         rules::UnitClass,
         setup::{GameConfig, new_game_with_roster},
     };
+
+    #[test]
+    fn movement_publication_admission_tracks_hidden_hostile_occupants() {
+        use crate::setup::new_game;
+        use crate::visibility::{observe_with_rules, refresh_visibility};
+
+        let rules = stock_ruleset();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let actor = game.active_player;
+        let rival = game
+            .players
+            .iter()
+            .find(|&(id, player)| id != actor && player.kind == PlayerKind::Major)
+            .unwrap()
+            .0;
+        let mover = game.players.get(actor).unwrap().units[0];
+        let start = game.units.get(mover).unwrap().plot;
+        let waypoint = game.board.neighbors(start)[0];
+        let remote = game
+            .board
+            .ids()
+            .find(|&plot| game.board.distance(start, plot).is_some_and(|n| n > 6))
+            .unwrap();
+        let spy_destination = game.board.neighbors(remote)[0];
+        for unit in game.players.get(rival).unwrap().units.clone() {
+            game.units.get_mut(unit).unwrap().plot = remote;
+        }
+        let spy = crate::lifecycle::insert_unit(
+            &mut game,
+            Unit {
+                owner: rival,
+                plot: waypoint,
+                kind: "spy".into(),
+                hp: 100,
+                ..Unit::default()
+            },
+        );
+        let mut state = PublicationState::managed(true);
+        assert!(state.movement(&game, actor, mover, &[waypoint]).full);
+        state.start(&mut game, &PublicationChanges::full());
+        state.publish(
+            &rules,
+            &mut game,
+            &mut Vec::new(),
+            None,
+            PublicationChanges::full(),
+        );
+        // Follow-up full publication can be required by the opening discoveries.
+        state.publish(
+            &rules,
+            &mut game,
+            &mut Vec::new(),
+            None,
+            PublicationChanges::full(),
+        );
+        assert!(state.settled);
+        assert!(!state.movement(&game, actor, mover, &[waypoint]).full);
+        game.diplomacy.relation_mut(actor, rival).at_war = true;
+        assert!(state.movement(&game, actor, mover, &[waypoint]).full);
+        assert!(!state.movement(&game, actor, mover, &[spy_destination]).full);
+        let view = observe_with_rules(&rules, &game, actor).unwrap();
+        assert!(view.visible.contains(&waypoint));
+        assert!(view.units.iter().all(|(unit, _)| *unit != spy));
+        let saved_view = serde_json::to_vec(&view).unwrap();
+
+        game.units.get_mut(spy).unwrap().plot = spy_destination;
+        let mut changes = PublicationChanges::default();
+        changes.event(
+            &game,
+            &GameEvent::UnitMoved {
+                actor: rival,
+                unit: spy,
+                from: waypoint,
+                to: spy_destination,
+            },
+        );
+        let mut full = game.clone();
+        refresh_visibility(&rules, &mut full);
+        let before = state.counts();
+        state.publish(&rules, &mut game, &mut Vec::new(), None, changes);
+        assert_eq!(state.counts(), (before.0 + 1, before.1));
+        assert!(!state.movement(&game, actor, mover, &[waypoint]).full);
+        assert!(
+            state
+                .movement(&game, actor, mover, &[waypoint, spy_destination])
+                .full
+        );
+        assert_eq!(game.systems.entity_knowledge, full.systems.entity_knowledge);
+        assert_eq!(serde_json::to_vec(&view).unwrap(), saved_view);
+    }
 
     #[test]
     fn scoped_triggers_reenter_semantic_effects_in_order() {

@@ -631,7 +631,7 @@ pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_wo
     ) == Sight::Clear
 }
 
-/// Terrain-independent facts shared by the rays of one visibility refresh.
+/// Board geometry and natural wonder obstructions shared across sight refreshes.
 pub(crate) struct GroundSight {
     pub(crate) geometry: HexGeometry,
     wrap_width: Option<i32>,

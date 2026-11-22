@@ -554,7 +554,7 @@ pub(crate) fn refresh_visibility_for_owners(
 }
 
 /// Changed entity plots update observers whose own visibility stays fixed.
-/// Sources, sharing and world sight geometry follow their own invalidation rules.
+/// The caller also ensures board geometry and natural wonder placement are unchanged.
 pub(crate) fn refresh_visibility_for_changes(
     rules: &crate::rules::Ruleset,
     game: &mut Game,
@@ -734,12 +734,7 @@ fn refresh(
         .flat_map(|observer| std::iter::once(observer.actor).chain(observer.partners()))
         .filter(|id| game.players.get(*id).is_some())
         .collect();
-    let ground_sight = if needed_bases.is_empty() && passage.is_none() {
-        None
-    } else {
-        GroundSight::new(game)
-    };
-    let ground_sight = ground_sight.as_ref();
+    let ground_sight = sites.ground_sight();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
     let base_sight = collect_base_sight(
         rules,
@@ -796,7 +791,7 @@ fn refresh(
                 }
                 for &center in centers {
                     reveal_radius(
-                        ground_sight,
+                        sites.ground_sight(),
                         &game.board,
                         center,
                         CITY_SIGHT_RANGE,
@@ -1989,6 +1984,64 @@ mod tests {
                 assert!(known.current_units_at(to).next().is_none());
             }
         }
+    }
+
+    #[test]
+    fn scoped_refresh_reads_current_terrain_and_rebuilds_wonder_geometry_on_full_refresh() {
+        use crate::geography::{NaturalWonder, WonderId, WonderInstance};
+
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (start, destination, middle, beyond) = (PlotId(0), PlotId(1), PlotId(2), PlotId(3));
+        let unit = add_sight_unit(&mut game, actor, start, "warrior");
+        game.systems.geography.wonders.insert(
+            WonderId(2),
+            WonderInstance {
+                kind: NaturalWonder::MountEverest,
+                tiles: BTreeSet::from([middle]),
+            },
+        );
+        let mut sites = intelligence::Sites::default();
+        refresh_visibility_with_sites(&rules, &mut game, None, &mut sites);
+        let move_and_compare = |game: &mut Game, sites: &mut intelligence::Sites, from, to| {
+            game.units.get_mut(unit).unwrap().plot = to;
+            let mut full = game.clone();
+            refresh_visibility(&rules, &mut full);
+            assert!(refresh_visibility_for_changes(
+                &rules,
+                game,
+                None,
+                &BTreeSet::from([actor]),
+                &BTreeSet::from([from, to]),
+                &BTreeSet::from([unit]),
+                sites,
+            ));
+            assert_eq!(
+                serde_json::to_vec(game).unwrap(),
+                serde_json::to_vec(&full).unwrap()
+            );
+        };
+        move_and_compare(&mut game, &mut sites, start, destination);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&beyond));
+
+        // A new lower-ID wonder on the same tile takes precedence on this ray.
+        game.systems.geography.wonders.insert(
+            WonderId(1),
+            WonderInstance {
+                kind: NaturalWonder::FountainOfYouth,
+                tiles: BTreeSet::from([middle]),
+            },
+        );
+        refresh_visibility_with_sites(&rules, &mut game, None, &mut sites);
+        move_and_compare(&mut game, &mut sites, destination, start);
+        move_and_compare(&mut game, &mut sites, start, destination);
+        assert!(game.players.get(actor).unwrap().visible.contains(&beyond));
+
+        game.board.get_mut(middle).unwrap().feature = Some(Feature::Woods);
+        move_and_compare(&mut game, &mut sites, destination, start);
+        move_and_compare(&mut game, &mut sites, start, destination);
+        assert!(!game.players.get(actor).unwrap().visible.contains(&beyond));
     }
 
     #[test]

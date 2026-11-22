@@ -308,16 +308,26 @@ impl EntityKnowledge {
 #[derive(Default)]
 pub(crate) struct Sites {
     units: BTreeMap<PlotId, BTreeSet<UnitId>>,
-    unit_placements: BTreeMap<UnitId, (PlotId, PlayerId)>,
+    unit_placements: BTreeMap<UnitId, UnitPlacement>,
     detector_owners: BTreeMap<PlayerId, BTreeSet<UnitId>>,
     cities: BTreeMap<PlotId, Vec<CityId>>,
     districts: BTreeMap<PlotId, Vec<DistrictId>>,
+    ground_sight: Option<crate::geography::GroundSight>,
+}
+
+struct UnitPlacement {
+    plot: PlotId,
+    owner: PlayerId,
+    spy: bool,
 }
 
 impl Sites {
     pub(super) fn new(game: &Game) -> Self {
-        let mut result = Self::default();
-        for (id, unit) in game.units.iter().filter(|(_, unit)| unit.kind != "spy") {
+        let mut result = Self {
+            ground_sight: crate::geography::GroundSight::new(game),
+            ..Self::default()
+        };
+        for (id, unit) in game.units.iter() {
             result.add_unit(id, unit);
         }
         for (id, city) in game.cities.iter() {
@@ -331,11 +341,34 @@ impl Sites {
 
     fn add_unit(&mut self, id: UnitId, unit: &Unit) {
         self.units.entry(unit.plot).or_default().insert(id);
-        self.unit_placements.insert(id, (unit.plot, unit.owner));
-        self.detector_owners
-            .entry(unit.owner)
-            .or_default()
-            .insert(id);
+        let spy = unit.kind == "spy";
+        self.unit_placements.insert(
+            id,
+            UnitPlacement {
+                plot: unit.plot,
+                owner: unit.owner,
+                spy,
+            },
+        );
+        if !spy {
+            self.detector_owners
+                .entry(unit.owner)
+                .or_default()
+                .insert(id);
+        }
+    }
+
+    /// Truth-only admission check for scoped movement publication.
+    pub(crate) fn has_hostile_unit_at(&self, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+        self.units
+            .get(&plot)
+            .into_iter()
+            .flatten()
+            .any(|id| crate::systems::is_at_war(game, actor, self.unit_placements[id].owner))
+    }
+
+    pub(super) fn ground_sight(&self) -> Option<&crate::geography::GroundSight> {
+        self.ground_sight.as_ref()
     }
 
     pub(super) fn update_units(
@@ -348,22 +381,21 @@ impl Sites {
             let Some(unit) = game.units.get(id) else {
                 return false;
             };
-            if unit.kind == "spy" && !self.unit_placements.contains_key(&id) {
-                continue;
-            }
-            let Some((old_plot, owner)) = self.unit_placements.get_mut(&id) else {
+            let Some(placement) = self.unit_placements.get_mut(&id) else {
                 return false;
             };
-            if *owner != unit.owner
-                || unit.kind == "spy"
-                || !changed_plots.contains(old_plot)
+            if placement.owner != unit.owner
+                || placement.spy != (unit.kind == "spy")
+                || !changed_plots.contains(&placement.plot)
                 || !changed_plots.contains(&unit.plot)
             {
                 return false;
             }
-            remove_from_bucket(&mut self.units, *old_plot, id);
-            self.units.entry(unit.plot).or_default().insert(id);
-            *old_plot = unit.plot;
+            if placement.plot != unit.plot {
+                remove_from_bucket(&mut self.units, placement.plot, id);
+                self.units.entry(unit.plot).or_default().insert(id);
+                placement.plot = unit.plot;
+            }
         }
         true
     }
@@ -419,7 +451,7 @@ impl Observer<'_> {
                 let Some(unit) = game
                     .units
                     .get(id)
-                    .filter(|u| u.plot == plot && u.owner != self.actor)
+                    .filter(|u| u.plot == plot && u.owner != self.actor && u.kind != "spy")
                 else {
                     continue;
                 };
