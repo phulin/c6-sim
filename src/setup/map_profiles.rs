@@ -18,6 +18,7 @@ pub enum MapProfile {
     Lakes,
     SevenSeas,
     SmallContinents,
+    Primordial,
 }
 
 impl FromStr for MapProfile {
@@ -36,8 +37,9 @@ impl FromStr for MapProfile {
             "lakes" => Ok(Self::Lakes),
             "seven-seas" => Ok(Self::SevenSeas),
             "small-continents" => Ok(Self::SmallContinents),
+            "primordial" => Ok(Self::Primordial),
             _ => Err(
-                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, inland-sea, lakes, seven-seas, or small-continents",
+                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, inland-sea, lakes, seven-seas, small-continents, or primordial",
             ),
         }
     }
@@ -106,6 +108,7 @@ pub(super) fn generate_land_mask(
         MapProfile::Lakes => lakes(board, rng, adjustment),
         MapProfile::SevenSeas => seven_seas(board, rng, adjustment),
         MapProfile::SmallContinents => small_continents(board, rng, adjustment),
+        MapProfile::Primordial => primordial(board, rng, adjustment),
     }
 }
 
@@ -271,27 +274,52 @@ fn fractal(board: &Board, rng: &mut Rng, adjustment: i32, splintered: bool) -> V
     let coarse = ValueNoise::new(board, grain, rng);
     let middle = ValueNoise::new(board, 2 * grain, rng);
     let fine = ValueNoise::new(board, 4 * grain, rng);
+    let standard = if splintered { 55 } else { 54 };
+    land_at_waterline(board, standard, adjustment, |x, y| {
+        let coarse = coarse.sample(board, x, y);
+        let middle = middle.sample(board, x, y);
+        let fine = fine.sample(board, x, y);
+        if splintered {
+            // Follow winding ridges near the middle field's zero contour.
+            // Coarse and fine heights break up the ridges and vary their width.
+            3 * coarse - 5 * middle.abs() + 2 * fine
+        } else {
+            4 * coarse + 4 * middle + fine
+        }
+    })
+}
+
+fn primordial(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
+    let continent_grain = 2 + rng.below(3).unwrap();
+    let island_grain = 5 + rng.below(5).unwrap();
+    let standard = 51 + rng.below(9).unwrap();
+    let continents = ValueNoise::new(board, continent_grain, rng);
+    let shelves = ValueNoise::new(board, 2 * continent_grain, rng);
+    let summits = ValueNoise::new(board, island_grain, rng);
+    land_at_waterline(board, standard, adjustment, |x, y| {
+        let continent = continents.sample(board, x, y);
+        let shelf = shelves.sample(board, x, y);
+        let summit = summits.sample(board, x, y);
+        let mainland_height = 5 * continent + 3 * shelf;
+        // Smaller peaks can break the surface in shallow seas while leaving
+        // the broad landmasses and the deeper water between them intact.
+        let island_height = 2 * continent + shelf + 6 * summit - 24_000;
+        mainland_height.max(island_height)
+    })
+}
+
+fn land_at_waterline(
+    board: &Board,
+    standard_percent: u32,
+    adjustment: i32,
+    height: impl Fn(u32, u32) -> i32,
+) -> Vec<bool> {
     let mut ranked: Vec<_> = board
         .ids()
-        .map(|plot| {
-            let (x, y) = (plot.0 % board.width, plot.0 / board.width);
-            let coarse = coarse.sample(board, x, y);
-            let middle = middle.sample(board, x, y);
-            let fine = fine.sample(board, x, y);
-            let height = if splintered {
-                // Follow winding ridges near the middle field's zero contour.
-                // Coarse and fine heights break up the ridges and vary their width.
-                3 * coarse - 5 * middle.abs() + 2 * fine
-            } else {
-                4 * coarse + 4 * middle + fine
-            };
-            (height, plot)
-        })
+        .map(|plot| (height(plot.0 % board.width, plot.0 / board.width), plot))
         .collect();
-
     let area = board.width * board.height;
-    let standard = if splintered { 55 } else { 54 };
-    let targets = GrowthTargets::new(area, standard, adjustment);
+    let targets = GrowthTargets::new(area, standard_percent, adjustment);
     let cutoff = (area - targets.selected) as usize;
     // Raise or lower the waterline on the same landscape at every Sea Level.
     ranked.select_nth_unstable(cutoff);

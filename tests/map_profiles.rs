@@ -1,6 +1,8 @@
 use c6_sim::{
     civilization::{Ability, CivilizationSelection, traits::Trait},
     engine::{Command as GameCommand, Error, Simulator},
+    environment::{DisasterIntensity, VolcanoActivity, init_game, volcano_activity},
+    geography::{natural_wonder_at, volcano_profile},
     hex::{Board, HexGeometry},
     ids::{PlayerId, PlotId},
     model::{Feature, Game, OriginalVegetation, PlayerKind, Plot, Terrain, Unit, VegetationKind},
@@ -137,9 +139,69 @@ fn fractal_profiles_vary_landmass_sizes_and_splintered_has_more_shoreline() {
 }
 
 #[test]
-fn fractal_sea_level_moves_the_waterline_and_keeps_balanced_starts() {
+fn primordial_varies_mainland_sizes_and_offshore_islands() {
     let rules = Ruleset::stock();
-    for map_profile in [MapProfile::Fractal, MapProfile::SplinteredFractal] {
+    let seeds = [0, 1, 2, 5, 9, 13, 21, 34, 42, 91];
+    let mut mainland_shares = Vec::new();
+    let mut islands_per_map = Vec::new();
+    for seed in seeds {
+        let generate = |map_profile| {
+            new_game(
+                &rules,
+                GameConfig {
+                    map_seed: Some(seed),
+                    map_profile,
+                    natural_wonder_pool: Some(Vec::new()),
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{map_profile:?}, seed {seed}: {error}"))
+        };
+        let game = generate(MapProfile::Primordial);
+        let fractal = generate(MapProfile::Fractal);
+        assert_balanced_starts(&rules, &game, 7);
+        let board = &game.board;
+        assert!(board.wrap_x);
+        assert!(board.plots.iter().any(|p| p.terrain == Terrain::Ocean));
+        assert!(
+            board
+                .plots
+                .iter()
+                .zip(&fractal.board.plots)
+                .any(|(a, b)| is_water(a) != is_water(b)),
+            "seed {seed}"
+        );
+        let components = land_components(board);
+        let land: usize = components.iter().sum();
+        mainland_shares.push(components[0] * 100 / land);
+        islands_per_map.push(
+            components
+                .iter()
+                .skip(1)
+                .filter(|&&size| size >= 2 && size * 10 < land)
+                .count(),
+        );
+    }
+    let min = mainland_shares.iter().min().unwrap();
+    let max = mainland_shares.iter().max().unwrap();
+    assert!(max - min >= 15, "{mainland_shares:?}");
+    assert!(
+        islands_per_map.iter().filter(|&&count| count > 0).count() > seeds.len() / 2,
+        "{islands_per_map:?}"
+    );
+    islands_per_map.sort_unstable();
+    islands_per_map.dedup();
+    assert!(islands_per_map.len() > 1);
+}
+
+#[test]
+fn fractal_and_primordial_sea_level_moves_the_waterline_and_keeps_balanced_starts() {
+    let rules = Ruleset::stock();
+    for map_profile in [
+        MapProfile::Fractal,
+        MapProfile::SplinteredFractal,
+        MapProfile::Primordial,
+    ] {
         for seed in [0, 1, 9, 42] {
             let [low, standard, high] =
                 [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High].map(|sea_level| {
@@ -574,26 +636,7 @@ fn generated_coastal_lowlands_fill_a_map_wide_quota() {
             },
         )
         .unwrap();
-        let board = &game.board;
-        let seas: BTreeSet<_> = connected_components(board, is_water)
-            .into_iter()
-            .filter(|basin| {
-                basin.len() > 9
-                    || basin
-                        .iter()
-                        .any(|&p| board.get(p).unwrap().terrain == Terrain::Ocean)
-            })
-            .flatten()
-            .collect();
-        let coast: BTreeSet<_> = board
-            .ids()
-            .filter(|&id| {
-                let tile = board.get(id).unwrap();
-                is_passable_land(tile)
-                    && !tile.hills
-                    && board.neighbors(id).iter().any(|n| seas.contains(n))
-            })
-            .collect();
+        let coast = eligible_coastal_land(&game.board);
         let mut lowland_count = 0;
         for (&id, hazard) in &game.systems.environment.hazards {
             if let Some(elevation) = hazard.lowland {
@@ -609,6 +652,101 @@ fn generated_coastal_lowlands_fill_a_map_wide_quota() {
         );
     }
     assert_eq!(elevations, [1, 2, 3].into());
+}
+
+fn eligible_coastal_land(board: &Board) -> BTreeSet<PlotId> {
+    let seas: BTreeSet<_> = connected_components(board, is_water)
+        .into_iter()
+        .filter(|basin| {
+            basin.len() > 9
+                || basin
+                    .iter()
+                    .any(|&p| board.get(p).unwrap().terrain == Terrain::Ocean)
+        })
+        .flatten()
+        .collect();
+    board
+        .ids()
+        .filter(|&id| {
+            let tile = board.get(id).unwrap();
+            is_passable_land(tile)
+                && !tile.hills
+                && board.neighbors(id).iter().any(|n| seas.contains(n))
+        })
+        .collect()
+}
+
+#[test]
+fn primordial_has_more_eligible_hazards_at_any_disaster_intensity() {
+    let rules = Ruleset::stock();
+    let mut ordinary_volcano_counts = [0; 2];
+    for seed in [1, 9, 42, 91] {
+        let generate = |disaster_intensity| {
+            new_game(
+                &rules,
+                GameConfig {
+                    map_seed: Some(seed),
+                    map_profile: MapProfile::Primordial,
+                    disaster_intensity,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap()
+        };
+        let game = generate(DisasterIntensity::Minimal);
+        let hyperreal = generate(DisasterIntensity::Hyperreal);
+        let environment = &game.systems.environment;
+        assert_eq!(environment.disaster_intensity, DisasterIntensity::Minimal);
+        assert_eq!(
+            hyperreal.systems.environment.disaster_intensity,
+            DisasterIntensity::Hyperreal
+        );
+        assert_eq!(
+            serde_json::to_value(&game.board).unwrap(),
+            serde_json::to_value(&hyperreal.board).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&environment.hazards).unwrap(),
+            serde_json::to_value(&hyperreal.systems.environment.hazards).unwrap()
+        );
+
+        // Reapply default hazard generation on the same terrain to isolate the
+        // density effect from differences in coastline and mountain counts.
+        let mut ordinary = game.clone();
+        init_game(&mut ordinary);
+        let coast = eligible_coastal_land(&game.board);
+        let mut lowlands = [0; 2];
+        for (&id, hazard) in &environment.hazards {
+            let default_hazard = &ordinary.systems.environment.hazards[&id];
+            if let Some(level) = hazard.lowland {
+                assert!(coast.contains(&id), "seed {seed}, lowland {id:?}");
+                assert!((1..=3).contains(&level));
+                lowlands[1] += 1;
+            }
+            if default_hazard.lowland.is_some() {
+                assert_eq!(hazard.lowland, default_hazard.lowland);
+                lowlands[0] += 1;
+            }
+            if hazard.volcano && volcano_profile(&game, id).is_none() {
+                let p = game.board.get(id).unwrap();
+                assert_eq!(p.terrain, Terrain::Mountain);
+                assert!(p.feature.is_none() && p.resource.is_none());
+                assert!(natural_wonder_at(&game, id).is_none());
+                assert!(!game.world.camps.contains_key(&id));
+                assert!(!game.systems.npc.villages.contains(&id));
+                assert_eq!(volcano_activity(&game, id), Some(VolcanoActivity::Dormant));
+                ordinary_volcano_counts[1] += 1;
+            }
+            if default_hazard.volcano && volcano_profile(&game, id).is_none() {
+                ordinary_volcano_counts[0] += 1;
+            }
+        }
+        assert!(lowlands[1] > lowlands[0], "seed {seed}, {lowlands:?}");
+    }
+    assert!(
+        ordinary_volcano_counts[1] > ordinary_volcano_counts[0],
+        "{ordinary_volcano_counts:?}"
+    );
 }
 
 #[test]
@@ -1091,6 +1229,7 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
         (MapProfile::Lakes, "lakes"),
         (MapProfile::SevenSeas, "seven-seas"),
         (MapProfile::SmallContinents, "small-continents"),
+        (MapProfile::Primordial, "primordial"),
     ] {
         let config = GameConfig {
             map_profile,
@@ -1115,6 +1254,7 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
         MapProfile::Lakes,
         MapProfile::SevenSeas,
         MapProfile::SmallContinents,
+        MapProfile::Primordial,
     ] {
         assert_map_random_seed_reproduces_geography(&rules, map_profile);
     }
@@ -1271,6 +1411,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         MapProfile::Lakes,
         MapProfile::SevenSeas,
         MapProfile::SmallContinents,
+        MapProfile::Primordial,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1423,6 +1564,7 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
         MapProfile::Lakes,
         MapProfile::SevenSeas,
         MapProfile::SmallContinents,
+        MapProfile::Primordial,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1722,6 +1864,7 @@ fn cli_selects_profiles_for_new_games() {
         "lakes",
         "seven-seas",
         "small-continents",
+        "primordial",
     ] {
         let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
         assert!(
@@ -1740,7 +1883,9 @@ fn cli_selects_profiles_for_new_games() {
     assert!(String::from_utf8_lossy(&help.stdout).contains("|fractal|splintered-fractal|"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|terra"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|inland-sea|lakes"));
-    assert!(String::from_utf8_lossy(&help.stdout).contains("|seven-seas|small-continents"));
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("|seven-seas|small-continents|primordial")
+    );
     let incompatible = run(&["--map-profile", "inland-sea", "--sea-level", "high"]);
     assert!(!incompatible.status.success());
     assert!(

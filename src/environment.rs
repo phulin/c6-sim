@@ -283,9 +283,23 @@ pub(crate) fn prepare_volcano_mountains(game: &mut Game, reserved: &BTreeSet<Plo
 
 /// Initialize fresh-game hazards from the map seed without consuming any random stream.
 pub fn init_game(game: &mut Game) {
-    const COASTAL_LOWLAND_PERCENT: u64 = 45;
+    init_game_with_hazard_density(game, InitialHazardDensity::Standard);
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum InitialHazardDensity {
+    Standard,
+    Elevated,
+}
+
+pub(crate) fn init_game_with_hazard_density(game: &mut Game, density: InitialHazardDensity) {
     const LOWLAND_RANK_SALT: u64 = 0x0eca_5dbd_33f7_ae19;
     const LOWLAND_ELEVATION_SALT: u64 = 0xbf12_e7b4_38cd_3b5f;
+    const EXTRA_VOLCANO_SALT: u64 = 0x66eb_9b21_858a_93c7;
+    let coastal_lowland_percent = match density {
+        InitialHazardDensity::Standard => 45,
+        InitialHazardDensity::Elevated => 65,
+    };
     let mut hazards = BTreeMap::new();
     let seed = game.map_seed.unwrap_or(game.seed);
     let protected = protected_volcano_plots(game);
@@ -297,8 +311,11 @@ pub fn init_game(game: &mut Game) {
         let hash = hazard_hash(seed, id);
         let mountain =
             p.terrain == Terrain::Mountain && !protected.contains(&id) && bare_volcano_plot(p);
-        let volcano =
-            geography::volcano_profile(game, id).is_some() || mountain && hash.is_multiple_of(11);
+        let volcano = geography::volcano_profile(game, id).is_some()
+            || mountain
+                && (hash.is_multiple_of(11)
+                    || matches!(density, InitialHazardDensity::Elevated)
+                        && mix_u64(hash ^ EXTRA_VOLCANO_SALT).is_multiple_of(4));
         if let Some(continent) = geography::continent(game, id) {
             if volcano {
                 volcanic_continents.insert(continent);
@@ -327,7 +344,7 @@ pub fn init_game(game: &mut Game) {
         );
     }
     // Round the map-wide quota to the nearest plot, with half rounded up.
-    let lowland_count = (coastal_candidates.len() as u64 * COASTAL_LOWLAND_PERCENT + 50) / 100;
+    let lowland_count = (coastal_candidates.len() as u64 * coastal_lowland_percent + 50) / 100;
     coastal_candidates.sort_unstable();
     for (_, id) in coastal_candidates.into_iter().take(lowland_count as usize) {
         let elevation = mix_u64(hazard_hash(seed, id) ^ LOWLAND_ELEVATION_SALT) % 3 + 1;
