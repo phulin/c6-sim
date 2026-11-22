@@ -7,6 +7,7 @@ pub mod movement;
 mod recurring_research;
 
 use std::{
+    borrow::Borrow,
     cell::{LazyCell, OnceCell},
     collections::{BTreeMap, BTreeSet},
 };
@@ -126,7 +127,7 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         return 0;
     };
     let context = CityAmenities::new(rules, game, c.owner);
-    city_amenities_with_luxuries(rules, game, city, c, &context, |powered, inputs| {
+    city_amenities_with_luxuries(rules, game, city, c, &context, None, |powered, inputs| {
         non_luxury_amenities(rules, game, city, c, powered, inputs)
     })
 }
@@ -467,7 +468,14 @@ pub(crate) struct CityYieldFacts {
 
 pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Option<CityYieldFacts> {
     let city = game.cities.get(id)?;
-    Some(city_yields_inner(rules, game, id, city, None, None, false))
+    Some(city_yields_inner(
+        rules,
+        game,
+        id,
+        city,
+        CityYieldContext::default(),
+        false,
+    ))
 }
 
 /// Sample yields in the supplied city order from a single immutable game state.
@@ -480,62 +488,130 @@ pub(crate) fn owner_city_yields<'a>(
     owner_city_yield_facts(rules, game, owner, cities).map(|(id, facts)| (id, facts.yields))
 }
 
-/// Batch opening yields and citizen jobs while the owner shares one set of inputs.
-pub(crate) fn owner_city_settlement_yields<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
+/// Owner-wide inputs shared by opening income and sequential city settlement.
+pub(crate) struct CitySettlementQueries {
     owner: PlayerId,
-    cities: &'a [CityId],
-) -> impl Iterator<Item = (CityId, Yields, CityJobs)> + 'a {
-    owner_city_yield_facts_inner(rules, game, owner, cities, true).map(|(id, facts)| {
+    luxuries: OnceCell<LuxuryAllocation>,
+    trade_routes: OnceCell<CityTradeRouteIndex>,
+}
+
+impl CitySettlementQueries {
+    pub(crate) fn new(owner: PlayerId) -> Self {
+        Self {
+            owner,
+            luxuries: OnceCell::new(),
+            trade_routes: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn invalidate_amenities(&mut self) {
+        self.luxuries.take();
+    }
+
+    fn context<'a, 'g>(
+        &'a self,
+        game: &Game,
+        cities: &[CityId],
+        city: &City,
+        amenities: Option<&'a CityAmenities<'g>>,
+    ) -> CityYieldContext<'a, 'g> {
+        let owner_amenities = city.owner == self.owner;
+        CityYieldContext {
+            amenities: amenities.filter(|_| owner_amenities),
+            luxuries: owner_amenities.then_some(&self.luxuries),
+            trade_routes: (cities.len() > 1).then(|| {
+                self.trade_routes
+                    .get_or_init(|| CityTradeRouteIndex::new(game, cities))
+            }),
+        }
+    }
+
+    /// Batch opening yields and citizen jobs from one immutable game state.
+    pub(crate) fn opening_yields<'a>(
+        &'a self,
+        rules: &'a Ruleset,
+        game: &'a Game,
+        cities: &'a [CityId],
+    ) -> impl Iterator<Item = (CityId, Yields, CityJobs)> + 'a {
+        owner_city_yield_facts_inner(rules, game, cities, true, self).map(|(id, facts)| {
+            (
+                id,
+                facts.yields,
+                facts.opening_jobs.expect("requested opening jobs"),
+            )
+        })
+    }
+
+    /// Read current yields and the jobs responsible for them before Production.
+    pub(crate) fn city_yields_and_jobs(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        cities: &[CityId],
+        id: CityId,
+    ) -> (Yields, CityJobs) {
+        let city = game.cities.get(id).expect("settling city exists");
+        let context = self.context(game, cities, city, None);
+        let facts = city_yields_inner(rules, game, id, city, context, true);
         (
-            id,
             facts.yields,
             facts.opening_jobs.expect("requested opening jobs"),
         )
-    })
+    }
+
+    /// Read current Culture after growth changes the workforce.
+    pub(crate) fn city_culture(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        cities: &[CityId],
+        id: CityId,
+    ) -> i32 {
+        let city = game.cities.get(id).expect("settling city exists");
+        let context = self.context(game, cities, city, None);
+        city_yields_inner(rules, game, id, city, context, false)
+            .yields
+            .culture
+    }
+
+    /// Revalue the opening workforce and all city Food sources after Production.
+    pub(crate) fn city_food_with_jobs(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        cities: &[CityId],
+        id: CityId,
+        jobs: &CityJobs,
+    ) -> i32 {
+        let city = game.cities.get(id).expect("settling city exists");
+        let context = self.context(game, cities, city, None);
+        let inputs = city_yield_inputs(rules, game, id, city, context, false);
+        let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
+        inputs.food_projection(rules, game, id)(yields.food, yields.production)
+    }
+
+    /// Revalue the opening workforce and current city Culture sources for borders.
+    pub(crate) fn city_culture_with_jobs(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        cities: &[CityId],
+        id: CityId,
+        jobs: &CityJobs,
+    ) -> i32 {
+        let city = game.cities.get(id).expect("settling city exists");
+        let context = self.context(game, cities, city, None);
+        let inputs = city_yield_inputs(rules, game, id, city, context, true);
+        let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
+        inputs.finish(rules, game, id, yields).culture
+    }
 }
 
-/// Sample city yields and the jobs responsible for them before Production.
-pub(crate) fn city_settlement_yields(
-    rules: &Ruleset,
-    game: &Game,
-    id: CityId,
-) -> (Yields, CityJobs) {
-    let city = game.cities.get(id).expect("settling city exists");
-    let facts = city_yields_inner(rules, game, id, city, None, None, true);
-    (
-        facts.yields,
-        facts.opening_jobs.expect("requested opening jobs"),
-    )
-}
-
-/// Revalue the opening workforce and all city Food sources after Production.
-pub(crate) fn city_food_with_jobs(
-    rules: &Ruleset,
-    game: &Game,
-    id: CityId,
-    jobs: &CityJobs,
-) -> i32 {
-    let Some(city) = game.cities.get(id) else {
-        return 0;
-    };
-    let inputs = CityYieldInputs::for_food(rules, game, id, city);
-    let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
-    inputs.food_projection(rules, game, id)(yields.food, yields.production)
-}
-
-/// Revalue the opening workforce and current city Culture sources for borders.
-pub(crate) fn city_culture_with_jobs(
-    rules: &Ruleset,
-    game: &Game,
-    id: CityId,
-    jobs: &CityJobs,
-) -> i32 {
-    let city = game.cities.get(id).expect("settling city exists");
-    let inputs = city_yield_inputs(rules, game, id, city, None, None, true);
-    let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
-    inputs.finish(rules, game, id, yields).culture
+#[derive(Default)]
+struct CityYieldContext<'a, 'g> {
+    amenities: Option<&'a CityAmenities<'g>>,
+    luxuries: Option<&'a OnceCell<LuxuryAllocation>>,
+    trade_routes: Option<&'a CityTradeRouteIndex>,
 }
 
 /// Recurring unit, district and building Gold costs in hundredths.
@@ -591,29 +667,31 @@ pub(crate) fn owner_city_yield_facts<'a>(
     owner: PlayerId,
     cities: &'a [CityId],
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
-    owner_city_yield_facts_inner(rules, game, owner, cities, false)
+    owner_city_yield_facts_inner(
+        rules,
+        game,
+        cities,
+        false,
+        CitySettlementQueries::new(owner),
+    )
 }
 
 fn owner_city_yield_facts_inner<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
-    owner: PlayerId,
     cities: &'a [CityId],
     capture_jobs: bool,
+    queries: impl Borrow<CitySettlementQueries> + 'a,
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
-    let owner_amenities = CityAmenities {
-        luxuries: Some(OnceCell::new()),
-        ..CityAmenities::new(rules, game, owner)
-    };
-    let trade_routes = OnceCell::new();
+    let owner_amenities = CityAmenities::new(rules, game, queries.borrow().owner);
     cities.iter().copied().filter_map(move |id| {
         let city = game.cities.get(id)?;
-        let amenities = (city.owner == owner).then_some(&owner_amenities);
-        let routes = (cities.len() > 1)
-            .then(|| trade_routes.get_or_init(|| CityTradeRouteIndex::new(game, cities)));
+        let context = queries
+            .borrow()
+            .context(game, cities, city, Some(&owner_amenities));
         Some((
             id,
-            city_yields_inner(rules, game, id, city, amenities, routes, capture_jobs),
+            city_yields_inner(rules, game, id, city, context, capture_jobs),
         ))
     })
 }
@@ -623,11 +701,10 @@ fn city_yields_inner<'a>(
     game: &'a Game,
     id: CityId,
     c: &City,
-    owner_amenities: Option<&CityAmenities<'a>>,
-    trade_routes: Option<&CityTradeRouteIndex<'_>>,
+    context: CityYieldContext<'_, 'a>,
     capture_jobs: bool,
 ) -> CityYieldFacts {
-    let inputs = city_yield_inputs(rules, game, id, c, owner_amenities, trade_routes, true);
+    let inputs = city_yield_inputs(rules, game, id, c, context, true);
     let mut yields = inputs.initial;
     let opening_jobs = crate::city_economy::add_citizen_yields(
         rules,
@@ -674,7 +751,7 @@ pub(crate) struct CityYieldInputs<'a> {
 
 impl<'a> CityYieldInputs<'a> {
     pub(crate) fn for_food(rules: &'a Ruleset, game: &'a Game, id: CityId, city: &City) -> Self {
-        city_yield_inputs(rules, game, id, city, None, None, false)
+        city_yield_inputs(rules, game, id, city, CityYieldContext::default(), false)
     }
 
     pub(crate) fn converts_production_to_food(&self) -> bool {
@@ -783,8 +860,7 @@ fn city_yield_inputs<'a>(
     game: &'a Game,
     id: CityId,
     c: &City,
-    owner_amenities: Option<&CityAmenities<'a>>,
-    trade_routes: Option<&CityTradeRouteIndex<'_>>,
+    query_context: CityYieldContext<'_, 'a>,
     all_yields: bool,
 ) -> CityYieldInputs<'a> {
     let project = match &c.production {
@@ -792,7 +868,9 @@ fn city_yield_inputs<'a>(
         _ => None,
     };
     let standalone_amenities = LazyCell::new(|| CityAmenities::new(rules, game, c.owner));
-    let yield_amenities = owner_amenities.unwrap_or_else(|| &*standalone_amenities);
+    let yield_amenities = query_context
+        .amenities
+        .unwrap_or_else(|| &*standalone_amenities);
     let mut initial = worked_plot_yields(rules, game, id, c.plot);
     if crate::capital::has_palace(game, id) {
         initial += Yields {
@@ -835,9 +913,10 @@ fn city_yield_inputs<'a>(
     }
     let wonder_modifiers = city_modifiers(rules, game, id, WonderChannel::All);
     additions += wonder_modifiers.add.yields;
-    if let Some(routes) = trade_routes {
-        routes.add_yields(rules, id, &mut additions);
-    } else {
+    if !query_context
+        .trade_routes
+        .is_some_and(|routes| routes.add_yields(rules, game, id, &mut additions))
+    {
         for (_, route) in game.trade_routes.iter() {
             if route.origin == id {
                 additions += trade_route_yields(rules, game, route);
@@ -906,28 +985,34 @@ fn city_yield_inputs<'a>(
         }
     }
     // Standalone assignment only needs Happiness if Production becomes Food.
-    let happiness = if all_yields
-        || project.is_some_and(|p| p.process == Some(ProjectProcess::Food))
-    {
-        let amenities =
-            city_amenities_with_luxuries(rules, game, id, c, yield_amenities, |powered, inputs| {
-                non_luxury_amenities_with_modifiers(
-                    rules,
-                    game,
-                    id,
-                    c,
-                    powered,
-                    CityAmenityModifiers {
-                        wonders: wonder_modifiers,
-                        modifier_amenities,
-                        inputs,
-                    },
-                )
-            });
-        HappinessLevel::from_amenities(amenities)
-    } else {
-        HappinessLevel::Content
-    };
+    let happiness =
+        if all_yields || project.is_some_and(|p| p.process == Some(ProjectProcess::Food)) {
+            let amenities = city_amenities_with_luxuries(
+                rules,
+                game,
+                id,
+                c,
+                yield_amenities,
+                query_context.luxuries,
+                |powered, inputs| {
+                    non_luxury_amenities_with_modifiers(
+                        rules,
+                        game,
+                        id,
+                        c,
+                        powered,
+                        CityAmenityModifiers {
+                            wonders: wonder_modifiers,
+                            modifier_amenities,
+                            inputs,
+                        },
+                    )
+                },
+            );
+            HappinessLevel::from_amenities(amenities)
+        } else {
+            HappinessLevel::Content
+        };
     let happiness_yields = happiness.non_food_yield_percent();
     let happiness_yields = if happiness_yields > 0 {
         apply_percent(
@@ -2849,7 +2934,6 @@ pub fn luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 
 struct CityAmenities<'a> {
-    luxuries: Option<OnceCell<LuxuryAllocation>>,
     powered: PoweredBuildingAmenities<'a>,
     regional: RegionalBuildingAmenities<'a>,
 }
@@ -2857,7 +2941,6 @@ struct CityAmenities<'a> {
 impl<'a> CityAmenities<'a> {
     fn new(rules: &'a Ruleset, game: &'a Game, owner: PlayerId) -> Self {
         Self {
-            luxuries: None,
             powered: PoweredBuildingAmenities::new(rules, game, owner),
             regional: RegionalBuildingAmenities::new(rules, game, owner),
         }
@@ -2870,6 +2953,7 @@ fn city_amenities_with_luxuries(
     id: CityId,
     city: &City,
     amenities: &CityAmenities<'_>,
+    luxuries: Option<&OnceCell<LuxuryAllocation>>,
     balance: impl Fn(&PoweredBuildingAmenities<'_>, CityAmenityInputs) -> AmenityBalance,
 ) -> i32 {
     let powered = &amenities.powered;
@@ -2889,7 +2973,7 @@ fn city_amenities_with_luxuries(
         )
     };
     let standalone;
-    let (allocation, entry) = if let Some(luxuries) = &amenities.luxuries {
+    let (allocation, entry) = if let Some(luxuries) = luxuries {
         let allocation = luxuries.get_or_init(|| {
             let mut allocation = build();
             allocation.cities.sort_unstable_by_key(|entry| entry.id);
@@ -2915,8 +2999,7 @@ fn city_amenities_with_luxuries(
             .with_luxuries(allocation.universal.saturating_add(entry.allocated))
     } else {
         // Universal allocations never need to collect owner-wide balances.
-        let regional_buildings = amenities
-            .luxuries
+        let regional_buildings = luxuries
             .is_some()
             .then(|| amenities.regional.for_city(id, city.plot));
         balance(

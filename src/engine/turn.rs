@@ -234,6 +234,11 @@ struct CitySettlement {
     jobs: CityJobs,
 }
 
+struct CitySettlements {
+    opening: Vec<CitySettlement>,
+    queries: query::CitySettlementQueries,
+}
+
 struct OwnerIncome {
     city_gold: i32,
     city_faith: i32,
@@ -241,7 +246,7 @@ struct OwnerIncome {
     city_culture: i64,
     policy: Yields,
     founder: Yields,
-    cities: Vec<CitySettlement>,
+    cities: CitySettlements,
 }
 
 impl OwnerIncome {
@@ -254,16 +259,24 @@ impl OwnerIncome {
             city_culture: 0,
             policy: crate::ordinary_content::policy_recurring_yields(rules, game, actor),
             founder: crate::religion::founder_recurring_yields(rules, game, actor),
-            cities: Vec::with_capacity(player.cities.len()),
+            cities: CitySettlements {
+                opening: Vec::with_capacity(player.cities.len()),
+                queries: query::CitySettlementQueries::new(actor),
+            },
         };
-        for (id, yields, jobs) in
-            query::owner_city_settlement_yields(rules, game, actor, &player.cities)
+        for (id, yields, jobs) in income
+            .cities
+            .queries
+            .opening_yields(rules, game, &player.cities)
         {
             income.city_gold = income.city_gold.saturating_add(yields.gold);
             income.city_faith = income.city_faith.saturating_add(yields.faith);
             income.city_science += i64::from(yields.science);
             income.city_culture += i64::from(yields.culture);
-            income.cities.push(CitySettlement { id, yields, jobs });
+            income
+                .cities
+                .opening
+                .push(CitySettlement { id, yields, jobs });
         }
         income
     }
@@ -293,7 +306,7 @@ impl OwnerIncome {
     }
 
     fn settle_treasury(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-        let siphon_losses = self.cities.iter().fold(0i64, |losses, city| {
+        let siphon_losses = self.cities.opening.iter().fold(0i64, |losses, city| {
             losses.saturating_add(crate::espionage::settle_siphoned_city_gold(
                 game,
                 actor,
@@ -347,7 +360,7 @@ fn settle_owner_income(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
-) -> Vec<CitySettlement> {
+) -> CitySettlements {
     // Credits and payments alone leave the income sources intact. A completed
     // Technology or Civic can change those sources before the next stage.
     let mut income = OwnerIncome::read(rules, game, actor);
@@ -364,7 +377,10 @@ fn settle_owner_income(
         crate::diplomacy::finish_installments(game, events);
     }
     if !game.players.get(actor).unwrap().alive {
-        return Vec::new();
+        return CitySettlements {
+            opening: Vec::new(),
+            queries: query::CitySettlementQueries::new(actor),
+        };
     }
     if refresh {
         income = OwnerIncome::read(rules, game, actor);
@@ -382,14 +398,19 @@ fn settle_cities(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
-    opening: Vec<CitySettlement>,
+    CitySettlements {
+        opening,
+        mut queries,
+    }: CitySettlements,
 ) {
     let cities = game.players.get(actor).unwrap().cities.clone();
-    // Share the opening Amenity and Trade Route reads as long as the cities
-    // only accrue progress. After a change, query the remaining cities live.
+    // Keep opening yields while cities only accrue progress. Live reads after
+    // a change can still share the current owner-wide query inputs.
+    // Trade Routes start and advance outside this loop. Removed routes are
+    // skipped by ID, and Loyalty transfers follow settlement of every city.
     let mut cached = opening.into_iter();
     let mut loyalty_transfers = Vec::new();
-    for id in cities {
+    for &id in &cities {
         let Some(c) = game.cities.get(id).filter(|city| city.owner == actor) else {
             cached = Default::default();
             continue;
@@ -405,13 +426,14 @@ fn settle_cities(
         let opening_order = game.cities.get(id).unwrap().production.clone();
         if opening_order != previous_order {
             cached = Default::default();
+            queries.invalidate_amenities();
         }
         let (yields, jobs) = match cached.next() {
             Some(settlement) => {
                 debug_assert_eq!(settlement.id, id);
                 (settlement.yields, settlement.jobs)
             }
-            None => query::city_settlement_yields(rules, game, id),
+            None => queries.city_yields_and_jobs(rules, game, &cities, id),
         };
         let recovering = opening_order
             .as_ref()
@@ -452,7 +474,9 @@ fn settle_cities(
             || resolution == ProductionResolution::Completed
             || c.production != opening_order;
         let food = if production_changed {
-            query::city_food_with_jobs(rules, game, id, &jobs)
+            cached = Default::default();
+            queries.invalidate_amenities();
+            queries.city_food_with_jobs(rules, game, &cities, id, &jobs)
         } else {
             yields.food
         };
@@ -462,9 +486,11 @@ fn settle_cities(
         let population_changed = game.cities.get(id).unwrap().population != old_population;
         let culture = if population_changed {
             crate::religion::on_population_changed(game, id, old_population);
-            query::city_yields(rules, game, id).culture
+            cached = Default::default();
+            queries.invalidate_amenities();
+            queries.city_culture(rules, game, &cities, id)
         } else if production_changed {
-            query::city_culture_with_jobs(rules, game, id, &jobs)
+            queries.city_culture_with_jobs(rules, game, &cities, id, &jobs)
         } else {
             yields.culture
         };
@@ -474,13 +500,9 @@ fn settle_cities(
             crate::diplomacy::record_city_loyalty_with_food(rules, game, id, food);
         let loyalty_changed = game.cities.get(id).map(City::loyalty_units) != loyalty_before;
         // Changed Loyalty can affect Amenity allocation through conditional modifiers.
-        if production_changed
-            || population_changed
-            || !border_events.is_empty()
-            || loyalty_changed
-            || loyalty_transfer.is_some()
-        {
+        if !border_events.is_empty() || loyalty_changed || loyalty_transfer.is_some() {
             cached = Default::default();
+            queries.invalidate_amenities();
         }
         events.extend(border_events);
         loyalty_transfers.extend(loyalty_transfer);
@@ -488,6 +510,7 @@ fn settle_cities(
         if !game.flow.pending_events.is_empty() {
             settle_semantic_effects(rules, game, events);
             cached = Default::default();
+            queries.invalidate_amenities();
         }
     }
     for transfer in loyalty_transfers {

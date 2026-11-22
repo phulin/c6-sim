@@ -308,59 +308,55 @@ struct IncomingRoute<'a> {
     passes_city: bool,
 }
 
-struct IndexedCityRoutes<'a> {
-    city: &'a City,
-    outgoing: Vec<&'a TradeRoute>,
-    incoming: Vec<IncomingRoute<'a>>,
+struct IndexedCityRoutes {
+    owner: PlayerId,
+    plot: PlotId,
+    outgoing: Vec<TradeRouteId>,
+    incoming: Vec<(TradeRouteId, bool)>,
 }
 
-/// Live route sources for the requested cities, in Trade Route ID order.
-pub(crate) struct CityTradeRouteIndex<'a> {
-    game: &'a Game,
-    by_city: BTreeMap<CityId, IndexedCityRoutes<'a>>,
+/// Route membership for the requested cities, in Trade Route ID order.
+/// Eligibility and yields are read from the current game when used.
+/// Rebuild the index after routes are started or their paths are advanced.
+pub(crate) struct CityTradeRouteIndex {
+    by_city: BTreeMap<CityId, IndexedCityRoutes>,
 }
 
-impl<'a> CityTradeRouteIndex<'a> {
-    pub(crate) fn new(game: &'a Game, cities: &[CityId]) -> Self {
+impl CityTradeRouteIndex {
+    pub(crate) fn new(game: &Game, cities: &[CityId]) -> Self {
         let mut by_city = BTreeMap::new();
         let mut routes = game.trade_routes.iter().peekable();
         if routes.peek().is_none() {
-            return Self { game, by_city };
+            return Self { by_city };
         }
+        let mut by_plot: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        let mut only_owner = None;
+        let mut mixed_owners = false;
         for &id in cities {
-            if let Some(city) = game.cities.get(id) {
-                by_city.entry(id).or_insert_with(|| IndexedCityRoutes {
-                    city,
+            let Some(city) = game.cities.get(id) else {
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(entry) = by_city.entry(id) {
+                entry.insert(IndexedCityRoutes {
+                    owner: city.owner,
+                    plot: city.plot,
                     outgoing: Vec::new(),
                     incoming: Vec::new(),
                 });
+                by_plot.entry(city.plot).or_default().push((id, city.owner));
+                mixed_owners |= *only_owner.get_or_insert(city.owner) != city.owner;
             }
         }
-        let mut by_plot: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for (&id, city_routes) in &by_city {
-            by_plot
-                .entry(city_routes.city.plot)
-                .or_default()
-                .push((id, city_routes.city.owner));
-        }
-        let only_owner = by_city
-            .values()
-            .next()
-            .map(|routes| routes.city.owner)
-            .filter(|&owner| by_city.values().all(|routes| routes.city.owner == owner));
-        for (_, route) in routes {
-            if !route.is_operating(game) {
-                continue;
-            }
+        for (id, route) in routes {
             if let Some(city) = by_city.get_mut(&route.origin) {
-                city.outgoing.push(route);
+                city.outgoing.push(id);
             }
             // A destination can also receive passage Gold, once even if the path revisits it.
             let mut recipients = BTreeMap::new();
             if by_city.contains_key(&route.destination) {
                 recipients.insert(route.destination, false);
             }
-            if only_owner != Some(route.owner) {
+            if mixed_owners || only_owner != Some(route.owner) {
                 for plot in route.path.iter().skip(1) {
                     for &(id, owner) in by_plot.get(plot).into_iter().flatten() {
                         if route.owner != owner {
@@ -369,37 +365,51 @@ impl<'a> CityTradeRouteIndex<'a> {
                     }
                 }
             }
-            for (id, passes_city) in recipients {
+            for (city, passes_city) in recipients {
                 by_city
-                    .get_mut(&id)
+                    .get_mut(&city)
                     .unwrap()
                     .incoming
-                    .push(IncomingRoute { route, passes_city });
+                    .push((id, passes_city));
             }
         }
-        Self { game, by_city }
+        Self { by_city }
     }
 
+    /// Return false when the recipient needs a fresh route membership scan.
     pub(crate) fn add_yields(
         &self,
         rules: &Ruleset,
+        game: &Game,
         id: CityId,
         yields: &mut impl std::ops::AddAssign<Yields>,
-    ) {
-        let Some(routes) = self.by_city.get(&id) else {
-            return;
-        };
-        // Each outgoing route adds into the running city total, where addition saturates.
-        for route in &routes.outgoing {
-            *yields += route_yields(rules, self.game, route);
+    ) -> bool {
+        if self.by_city.is_empty() {
+            return true;
         }
-        *yields += sum_incoming_yields(
-            rules,
-            self.game,
-            id,
-            routes.city,
-            routes.incoming.iter().copied(),
-        );
+        let (Some(city), Some(routes)) = (game.cities.get(id), self.by_city.get(&id)) else {
+            return false;
+        };
+        if routes.owner != city.owner || routes.plot != city.plot {
+            return false;
+        }
+        // Each outgoing route adds into the running city total, where addition saturates.
+        for route in routes
+            .outgoing
+            .iter()
+            .filter_map(|&id| game.trade_routes.get(id))
+        {
+            *yields += route_yields(rules, game, route);
+        }
+        let incoming = routes.incoming.iter().filter_map(|&(id, passes_city)| {
+            let route = game
+                .trade_routes
+                .get(id)
+                .filter(|route| route.is_operating(game))?;
+            Some(IncomingRoute { route, passes_city })
+        });
+        *yields += sum_incoming_yields(rules, game, id, city, incoming);
+        true
     }
 }
 
@@ -551,6 +561,7 @@ mod tests {
         route(&mut game, origin, foreign, &[]);
 
         let ids = [passage, origin, CityId(99), foreign, domestic, passage];
+        let index = CityTradeRouteIndex::new(&game, &[passage, foreign, origin]);
         let assert_routes = |game: &Game, passage_gold, destination_gold| {
             let expected: Vec<_> = [passage, origin, foreign, domestic, passage]
                 .into_iter()
@@ -560,15 +571,35 @@ mod tests {
                 owner_city_yields(&rules, game, owner, &ids).collect::<Vec<_>>(),
                 expected
             );
-            let index = CityTradeRouteIndex::new(game, &[passage, foreign]);
             for (id, gold) in [(passage, passage_gold), (foreign, destination_gold)] {
                 let mut indexed = Yields::ZERO;
-                index.add_yields(&rules, id, &mut indexed);
+                assert!(index.add_yields(&rules, game, id, &mut indexed));
                 assert_eq!(indexed, incoming_yields(&rules, game, id));
                 assert_eq!(indexed.gold, gold);
             }
         };
         assert_routes(&game, 200, 500);
+
+        let origin_yields = |game: &Game| {
+            let mut indexed = Yields::ZERO;
+            assert!(index.add_yields(&rules, game, origin, &mut indexed));
+            assert_eq!(
+                indexed,
+                game.trade_routes
+                    .iter()
+                    .map(|(_, route)| route_yields(&rules, game, route))
+                    .fold(Yields::ZERO, |total, yields| total + yields)
+            );
+            indexed
+        };
+        let science = origin_yields(&game).science;
+        let campus = game.districts.insert(District {
+            city: foreign,
+            kind: "campus".into(),
+            ..District::default()
+        });
+        game.cities.get_mut(foreign).unwrap().districts.push(campus);
+        assert!(origin_yields(&game).science > science);
 
         game.diplomacy.relation_mut(owner, foreign_owner).at_war = true;
         assert_routes(&game, 100, 0);
@@ -585,6 +616,12 @@ mod tests {
         let trader = game.trade_routes.get(repeated).unwrap().trader;
         game.units.get_mut(trader).unwrap().hp = 0;
         assert_routes(&game, 100, 200);
+        game.trade_routes.remove(repeated);
+        assert_routes(&game, 100, 200);
+
+        game.cities.get_mut(passage).unwrap().owner = owner;
+        let mut indexed = Yields::ZERO;
+        assert!(!index.add_yields(&rules, &game, passage, &mut indexed));
     }
 
     #[test]

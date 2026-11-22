@@ -936,7 +936,7 @@ fn buenos_aires_supplies_one_amenity_per_distinct_bonus_resource() {
 }
 
 #[test]
-fn settlement_freezes_luxury_yields_but_growth_uses_live_allocation() {
+fn later_city_production_and_growth_use_live_luxury_allocation() {
     use c6_sim::{
         city_economy,
         engine::{Command, Simulator},
@@ -983,9 +983,15 @@ fn settlement_freezes_luxury_yields_but_growth_uses_live_allocation() {
     }
     assert_eq!(query::luxury_amenities(&rules, &game, first), 0);
     assert_eq!(query::luxury_amenities(&rules, &game, second), 1);
-    let frozen = query::city_yields(&rules, &game, second);
-    let frozen_production = query::production_yield(&rules, &game, second, frozen.production);
-    assert!(frozen.food > 200);
+    let opening = query::city_yields(&rules, &game, second);
+    let opening_production = query::production_yield(&rules, &game, second, opening.production);
+    let opening_science = query::player_recurring_science(&rules, &game, owner);
+    assert!(opening.food > 200);
+    let mut after_growth = game.clone();
+    after_growth.cities.get_mut(first).unwrap().population = 3;
+    let live = query::city_yields(&rules, &after_growth, second);
+    let live_production = query::production_yield(&rules, &after_growth, second, live.production);
+    assert_eq!(live_production, opening_production * 90 / 100);
     let mut sim = Simulator {
         rules: rules.into(),
         game,
@@ -1006,9 +1012,12 @@ fn settlement_freezes_luxury_yields_but_growth_uses_live_allocation() {
     let second_city = sim.game.cities.get(second).unwrap();
     assert_eq!(
         second_city.production_bank.invested(&production),
-        frozen_production
+        live_production
     );
-    assert_eq!(second_city.food, (frozen.food - 200) * 85 / 100);
+    assert_eq!(second_city.food, (opening.food - 200) * 85 / 100);
+    let player = sim.game.players.get(owner).unwrap();
+    assert_eq!(player.research.invested("pottery"), opening_science);
+    assert!(query::player_recurring_science(&sim.rules, &sim.game, owner) > opening_science);
 }
 
 #[test]
