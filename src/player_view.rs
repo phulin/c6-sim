@@ -1,5 +1,6 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 mod air;
+mod civilization;
 mod culture;
 mod diplomacy;
 mod espionage;
@@ -375,6 +376,7 @@ impl<'g> PlayerView<'g> {
                 Ok(self.air_orders().is_some_and(|orders| orders.allows(order)))
             }
             Command::System(SystemCommand::Religion(order)) => Ok(self.allows_religion(order)),
+            Command::System(SystemCommand::Civilization(order)) => Ok(self.allows_civilization(order)),
             Command::System(SystemCommand::SpreadReligion { .. }) => Ok(false),
             Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
                 && self.can_offer_unit_orders()

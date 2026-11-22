@@ -88,6 +88,12 @@ fn military(d: &UnitDef) -> bool {
             UnitClass::Religious | UnitClass::Civilian | UnitClass::Support
         )
 }
+pub(crate) fn retirement_combat_unit(r: &Ruleset, unit: &Unit) -> bool {
+    r.units
+        .get(unit.kind.as_str())
+        .is_some_and(|def| def.domain == Domain::Land && military(def))
+}
+
 pub fn validate_retirement(
     r: &Ruleset,
     g: &Game,
@@ -113,10 +119,7 @@ pub fn validate_retirement(
                 v.owner == actor && g.board.distance(u.plot, v.plot).is_some_and(|d| d <= 2)
             })
             .ok_or("retirement requires an owned land combat unit within two tiles")?;
-        if r.units
-            .get(v.kind.as_str())
-            .is_none_or(|d| d.domain != Domain::Land || !military(d))
-        {
+        if !retirement_combat_unit(r, v) {
             return Err("retirement target must be a land combat unit".into());
         }
     } else if target.is_some() {

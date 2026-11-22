@@ -31,13 +31,125 @@ pub enum Command {
         target: Option<UnitId>,
     },
 }
+impl Command {
+    pub(crate) fn unit(&self) -> UnitId {
+        match *self {
+            Self::RushDistrict { unit, .. }
+            | Self::RushWonder { unit, .. }
+            | Self::ConvertBarbarians { unit }
+            | Self::CreateInfrastructure { unit, .. }
+            | Self::PlantWoods { unit }
+            | Self::RetireGeneral { unit, .. } => unit,
+        }
+    }
+}
+
+pub(super) fn ready(actor: PlayerId, unit: &Unit) -> bool {
+    unit.owner == actor && unit.hp > 0 && !unit.movement.is_empty()
+}
+
+pub(super) fn charged_builder(unit: &Unit) -> bool {
+    unit.kind == "builder" && unit.charges > 0
+}
+
+pub(super) fn can_convert(r: &Ruleset, p: &Player, unit: &Unit) -> bool {
+    has(r, p, Trait::ThirtySixStratagems)
+        && r.units
+            .get(unit.kind.as_str())
+            .is_some_and(|d| d.class == UnitClass::Melee)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rush {
+    District,
+    Wonder,
+}
+
+impl Rush {
+    pub(super) fn for_production(r: &Ruleset, p: &Player, item: &Production) -> Option<Self> {
+        match item {
+            Production::District { .. } if has(r, p, Trait::FiveSuns) => Some(Self::District),
+            Production::Wonder { kind, .. }
+                if has(r, p, Trait::MandateHeaven)
+                    && r.wonders.get(kind).is_some_and(|def| {
+                        def.requirements
+                            .technology
+                            .as_ref()
+                            .and_then(|key| r.technologies.get(key))
+                            .or_else(|| {
+                                def.requirements
+                                    .civic
+                                    .as_ref()
+                                    .and_then(|key| r.civics.get(key))
+                            })
+                            .is_none_or(|unlock| unlock.era <= Era::Classical)
+                    }) =>
+            {
+                Some(Self::Wonder)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn command(self, unit: UnitId, city: CityId) -> Command {
+        match self {
+            Self::District => Command::RushDistrict { unit, city },
+            Self::Wonder => Command::RushWonder { unit, city },
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Infrastructure {
+    RomanFort,
+    Pa,
+    QhapaqNan,
+    Feitoria,
+}
+
+impl Infrastructure {
+    pub(super) fn for_unit(r: &Ruleset, p: &Player, unit: &Unit) -> Option<Self> {
+        match unit.kind.as_str() {
+            "legion" => Some(Self::RomanFort),
+            "toa" => Some(Self::Pa),
+            "nau" if r.improvements.contains_key("feitoria") => Some(Self::Feitoria),
+            "builder" if has(r, p, Trait::QhapaqNan) && p.civics.contains("foreign_trade") => {
+                Some(Self::QhapaqNan)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Self::RomanFort => "roman_fort",
+            Self::Pa => "pa",
+            Self::QhapaqNan => "qhapaq_nan",
+            Self::Feitoria => "feitoria",
+        }
+    }
+
+    pub(super) fn supports(self, terrain: Terrain) -> bool {
+        match self {
+            Self::RomanFort | Self::Pa => {
+                !matches!(terrain, Terrain::Mountain | Terrain::Coast | Terrain::Ocean)
+            }
+            Self::QhapaqNan => terrain == Terrain::Mountain,
+            Self::Feitoria => terrain == Terrain::Coast,
+        }
+    }
+}
+
+pub(super) fn empty(tile: &Plot) -> bool {
+    tile.improvement.is_none()
+        && tile.city.is_none()
+        && tile.district.is_none()
+        && tile.wonder.is_none()
+}
+
 pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result<(), String> {
     let p = g.players.get(actor).ok_or("unknown player")?;
-    let unit = |id| {
-        g.units
-            .get(id)
-            .filter(|u| u.owner == actor && u.hp > 0 && !u.movement.is_empty())
-    };
+    let unit = |id| g.units.get(id).filter(|u| ready(actor, u));
     match cmd {
         Command::RushDistrict { unit: id, city } | Command::RushWonder { unit: id, city } => {
             let u = unit(*id).ok_or("unit not ready")?;
@@ -46,7 +158,7 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
                 .get(*city)
                 .filter(|c| c.owner == actor)
                 .ok_or("city not owned")?;
-            if u.kind != "builder" || u.charges == 0 {
+            if !charged_builder(u) {
                 return Err("a Builder charge is required".into());
             }
             if !c.territory.contains(&u.plot) {
@@ -59,35 +171,18 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
             crate::query::can_continue_production(r, g, *city, item)?;
             crate::query::production_cost_in_city(r, g, *city, item)
                 .ok_or("construction cost unavailable")?;
-            match (cmd, &c.production) {
-                (Command::RushDistrict { .. }, Some(Production::District { .. }))
-                    if has(r, p, Trait::FiveSuns) => {}
-                (Command::RushWonder { .. }, Some(Production::Wonder { kind, .. }))
-                    if has(r, p, Trait::MandateHeaven)
-                        && r.wonders.get(kind).is_some_and(|d| {
-                            d.requirements
-                                .technology
-                                .as_ref()
-                                .and_then(|k| r.technologies.get(k))
-                                .or_else(|| {
-                                    d.requirements.civic.as_ref().and_then(|k| r.civics.get(k))
-                                })
-                                .is_none_or(|d| d.era <= Era::Classical)
-                        }) => {}
-                _ => {
-                    return Err(
-                        "identity or current construction cannot use this rush action".into(),
-                    );
-                }
+            let action = if matches!(cmd, Command::RushDistrict { .. }) {
+                Rush::District
+            } else {
+                Rush::Wonder
+            };
+            if Rush::for_production(r, p, item) != Some(action) {
+                return Err("identity or current construction cannot use this rush action".into());
             }
         }
         Command::ConvertBarbarians { unit: id } => {
             let u = unit(*id).ok_or("unit not ready")?;
-            if !has(r, p, Trait::ThirtySixStratagems)
-                || r.units
-                    .get(u.kind.as_str())
-                    .is_none_or(|d| d.class != UnitClass::Melee)
-            {
+            if !can_convert(r, p, u) {
                 return Err("Qin Unifier requires a melee unit".into());
             }
             if !g.units.iter().any(|(_, v)| {
@@ -116,43 +211,28 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
             if crate::geography::natural_wonder_at(g, *plot).is_some() {
                 return Err("cannot replace a natural wonder".into());
             }
-            if u.charges == 0
-                || crate::production::wonder_site_reserved(g, *plot)
-                || t.improvement.is_some()
-                || t.city.is_some()
-                || t.district.is_some()
-                || t.wonder.is_some()
-            {
+            if u.charges == 0 || crate::production::wonder_site_reserved(g, *plot) || !empty(t) {
                 return Err("charged unit requires an empty tile".into());
             }
-            let valid = match (kind.as_str(), u.kind.as_str()) {
-                ("roman_fort", "legion") => !matches!(
-                    t.terrain,
-                    Terrain::Mountain | Terrain::Coast | Terrain::Ocean
-                ),
-                ("pa", "toa") => !matches!(
-                    t.terrain,
-                    Terrain::Mountain | Terrain::Coast | Terrain::Ocean
-                ),
-                ("qhapaq_nan", "builder") => {
-                    has(r, p, Trait::QhapaqNan)
-                        && p.civics.contains("foreign_trade")
-                        && t.terrain == Terrain::Mountain
-                }
-                ("feitoria", "nau") => feitoria_site(
-                    r,
-                    actor,
-                    t,
-                    g.board
-                        .neighbors(*plot)
-                        .iter()
-                        .filter_map(|id| g.board.get(*id)),
-                    t.owner.is_some_and(|owner| {
-                        crate::diplomacy::has_open_borders(r, g, owner, actor)
-                    }),
-                ),
-                _ => false,
-            };
+            let valid = Infrastructure::for_unit(r, p, u)
+                .filter(|infrastructure| {
+                    infrastructure.key() == kind && infrastructure.supports(t.terrain)
+                })
+                .is_some_and(|infrastructure| {
+                    infrastructure != Infrastructure::Feitoria
+                        || feitoria_site(
+                            r,
+                            actor,
+                            t,
+                            g.board
+                                .neighbors(*plot)
+                                .iter()
+                                .filter_map(|id| g.board.get(*id)),
+                            t.owner.is_some_and(|owner| {
+                                crate::diplomacy::has_open_borders(r, g, owner, actor)
+                            }),
+                        )
+                });
             if !valid {
                 return Err("invalid unique infrastructure action or placement".into());
             }
@@ -281,14 +361,8 @@ pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
                 }
             }
         }
-        for kind in match u.kind.as_str() {
-            "legion" => &["roman_fort"][..],
-            "toa" => &["pa"][..],
-            "nau" => &["feitoria"][..],
-            "builder" => &["qhapaq_nan"][..],
-            _ => &[],
-        } {
-            let plots = if *kind == "qhapaq_nan" {
+        if let Some(infrastructure) = Infrastructure::for_unit(r, p, u) {
+            let plots = if infrastructure == Infrastructure::QhapaqNan {
                 g.board.neighbors(u.plot)
             } else {
                 vec![u.plot]
@@ -296,7 +370,7 @@ pub fn legal_commands(r: &Ruleset, g: &Game, actor: PlayerId) -> Vec<Command> {
             for plot in plots {
                 let cmd = Command::CreateInfrastructure {
                     unit: id,
-                    kind: (*kind).into(),
+                    kind: infrastructure.key().into(),
                     plot,
                 };
                 if validate(r, g, actor, &cmd).is_ok() {
