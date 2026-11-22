@@ -689,7 +689,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v344\0"
+    for b in b"c6-sim/rules/mechanics/v345\0"
         .iter()
         .copied()
         .chain(bytes)
