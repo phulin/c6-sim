@@ -723,6 +723,8 @@ fn sight_on_geometry<'a>(
     sight_between_hexes(geometry, (from, a), (to, b), ignore_woods, facts)
 }
 
+const SIGHT_EPSILON: f64 = 0.000001;
+
 fn sight_between_hexes<'a>(
     geometry: HexGeometry,
     (from, a): (PlotId, Hex),
@@ -751,41 +753,58 @@ fn sight_between_hexes<'a>(
     } else {
         1
     };
+    if steps == 2 {
+        let midpoint_sight = |midpoint| {
+            let Some(p) = geometry.id_at(midpoint) else {
+                return Sight::Blocked;
+            };
+            let Some((tile, mountain)) = facts(p) else {
+                return Sight::Unconfirmed;
+            };
+            if 2 * sight_obstruction(tile, mountain, ignore_woods) < eye + endpoint {
+                Sight::Clear
+            } else {
+                Sight::Blocked
+            }
+        };
+        let dq = b.q - a.q;
+        let dr = b.r - a.r;
+        if dq % 2 == 0 && dr % 2 == 0 {
+            // An integer midpoint rounds to the same hex for both perturbations.
+            return midpoint_sight(Hex {
+                q: a.q + dq / 2,
+                r: a.r + dr / 2,
+            });
+        }
+        let q = f64::from(a.q) + f64::from(dq) * 0.5;
+        let r = f64::from(a.r) + f64::from(dr) * 0.5;
+        let first = midpoint_sight(round_sight_hex(q - SIGHT_EPSILON, r - SIGHT_EPSILON));
+        if first == Sight::Clear {
+            return first;
+        }
+        let second = midpoint_sight(round_sight_hex(q + SIGHT_EPSILON, r + SIGHT_EPSILON));
+        return match (first, second) {
+            (_, Sight::Clear) => Sight::Clear,
+            (Sight::Unconfirmed, _) | (_, Sight::Unconfirmed) => Sight::Unconfirmed,
+            _ => Sight::Blocked,
+        };
+    }
     let mut uncertain = false;
-    for epsilon in [-0.000001, 0.000001] {
+    for epsilon in [-SIGHT_EPSILON, SIGHT_EPSILON] {
         let mut ray_unknown = false;
         let clear = (1..steps).all(|i| {
             let t = f64::from(i) / f64::from(steps);
             let q = f64::from(a.q) + (f64::from(b.q - a.q)) * t + epsilon;
             let r = f64::from(a.r) + (f64::from(b.r - a.r)) * t + epsilon;
-            let s = -q - r;
-            let (mut rq, mut rr, rs) = (q.round(), r.round(), s.round());
-            let (dq, dr, ds) = ((rq - q).abs(), (rr - r).abs(), (rs - s).abs());
-            if dq > dr && dq > ds {
-                rq = -rr - rs
-            } else if dr > ds {
-                rr = -rq - rs
-            }
-            let Some(p) = geometry.id_at(Hex {
-                q: rq as i32,
-                r: rr as i32,
-            }) else {
+            let Some(p) = geometry.id_at(round_sight_hex(q, r)) else {
                 return false;
             };
             let Some((tile, mountain)) = facts(p) else {
                 ray_unknown = true;
                 return true;
             };
-            let obstruction = if tile.terrain == Terrain::Mountain || mountain {
-                4
-            } else {
-                i32::from(tile.hills) * 2
-                    + i32::from(
-                        !ignore_woods
-                            && matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
-                    ) * 2
-            };
-            f64::from(obstruction) < f64::from(eye) * (1.0 - t) + f64::from(endpoint) * t
+            f64::from(sight_obstruction(tile, mountain, ignore_woods))
+                < f64::from(eye) * (1.0 - t) + f64::from(endpoint) * t
         });
         if clear && !ray_unknown {
             return Sight::Clear;
@@ -798,6 +817,33 @@ fn sight_between_hexes<'a>(
         Sight::Blocked
     }
 }
+
+fn round_sight_hex(q: f64, r: f64) -> Hex {
+    let s = -q - r;
+    let (mut rq, mut rr, rs) = (q.round(), r.round(), s.round());
+    let (dq, dr, ds) = ((rq - q).abs(), (rr - r).abs(), (rs - s).abs());
+    if dq > dr && dq > ds {
+        rq = -rr - rs;
+    } else if dr > ds {
+        rr = -rq - rs;
+    }
+    Hex {
+        q: rq as i32,
+        r: rr as i32,
+    }
+}
+
+fn sight_obstruction(tile: &Plot, mountain_wonder: bool, ignore_woods: bool) -> i32 {
+    if tile.terrain == Terrain::Mountain || mountain_wonder {
+        4
+    } else {
+        i32::from(tile.hills) * 2
+            + i32::from(
+                !ignore_woods && matches!(tile.feature, Some(Feature::Woods | Feature::Rainforest)),
+            ) * 2
+    }
+}
+
 fn fixed_base_appeal(game: &Game, plot: PlotId, tile: &Plot) -> Option<i32> {
     if natural_wonder_at(game, plot).is_some() {
         Some(5)

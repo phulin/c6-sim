@@ -268,9 +268,48 @@ fn sight_blocks_forests_mountains_and_respects_high_ground_and_sentry() {
     assert!(line_of_sight(&g, a, b));
     g.board.get_mut(mid).unwrap().terrain = Terrain::Mountain;
     assert!(!line_of_sight(&g, a, b));
+    g.board.get_mut(b).unwrap().terrain = Terrain::Mountain;
+    assert!(!line_of_sight(&g, a, b));
     assert!(line_of_sight(&g, a, mid));
     assert!(!line_of_sight(&g, PlotId(u32::MAX), b));
 }
+#[test]
+fn two_step_sight_uses_both_diagonal_rays_with_incomplete_knowledge() {
+    let (_, mut game, player) = fixture();
+    let source = at(&game, 1, 4);
+    let target = at(&game, 3, 3);
+    let first = at(&game, 2, 3);
+    let second = at(&game, 2, 4);
+    let viewer = game.players.get_mut(player).unwrap();
+    for plot in [source, target, second] {
+        viewer.visible.insert(plot);
+        viewer
+            .known_plots
+            .insert(plot, game.board.get(plot).unwrap().clone());
+    }
+    assert_eq!(
+        actor_line_of_sight(&game, player, source, target),
+        Sight::Clear
+    );
+
+    let viewer = game.players.get_mut(player).unwrap();
+    viewer.known_plots.get_mut(&second).unwrap().feature = Some(Feature::Woods);
+    assert_eq!(
+        actor_line_of_sight(&game, player, source, target),
+        Sight::Unconfirmed
+    );
+
+    let viewer = game.players.get_mut(player).unwrap();
+    viewer.visible.insert(first);
+    let mut first_tile = game.board.get(first).unwrap().clone();
+    first_tile.terrain = Terrain::Mountain;
+    viewer.known_plots.insert(first, first_tile);
+    assert_eq!(
+        actor_line_of_sight(&game, player, source, target),
+        Sight::Blocked
+    );
+}
+
 #[test]
 fn sight_refresh_can_reveal_a_plot_blocked_for_another_source() {
     let (r, mut g, p) = fixture();
