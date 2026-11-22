@@ -240,6 +240,73 @@ fn capacity_inventory_steel_injury_and_new_site_profile() {
         assert_eq!(s.rules.districts[key].defensible, yes, "{key}");
     }
 }
+
+#[test]
+fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
+    let (mut s, _, city, district, _) = fixture();
+    let city_defense = |s: &Simulator| tactics::city_defense_strength(&s.rules, &s.game, city);
+    let city_ranged = |s: &Simulator| tactics::city_ranged_strength(&s.rules, &s.game, city);
+    let owner = PlayerId(1);
+    let plot = s.game.cities.get(city).unwrap().plot;
+    let guard = unit(&mut s, owner.0, "archer", plot);
+    unit(&mut s, owner.0, "fighter", PlotId(150));
+    unit(&mut s, 0, "giant_death_robot", PlotId(0));
+    s.game.systems.tactics.strongest_melee.remove(&owner);
+    s.game.systems.tactics.strongest_ranged.remove(&owner);
+    s.game
+        .systems
+        .tactics
+        .units
+        .entry(guard)
+        .or_default()
+        .formation = 2;
+
+    let archer = &s.rules.units["archer"];
+    let melee = archer.melee + 10;
+    let ranged = archer.ranged + 10;
+    assert_eq!(city_defense(&s), melee + 4);
+    assert_eq!(city_ranged(&s), ranged);
+    assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 10);
+
+    s.game.units.get_mut(guard).unwrap().embarked = true;
+    assert_eq!(city_defense(&s), melee - 10 + 4);
+    tactics::on_unit_created(&s.rules, &mut s.game, guard);
+    s.game.units.remove(guard);
+    s.game.systems.tactics.units.remove(&guard);
+    s.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .units
+        .retain(|&id| id != guard);
+    assert_eq!(city_defense(&s), melee - 10 + 4);
+    assert_eq!(city_ranged(&s), ranged);
+    assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 10);
+}
+
+#[test]
+fn city_defense_counts_operating_wall_replacements_while_the_shell_remains() {
+    let (mut s, _, city, _, _) = fixture();
+    let city_defense = |s: &Simulator| tactics::city_defense_strength(&s.rules, &s.game, city);
+    let base = city_defense(&s);
+    walls(&mut s.game, city, 4);
+    assert_eq!(city_defense(&s), base + 9);
+
+    let center = center(&s.game, city);
+    let district = s.game.districts.get_mut(center).unwrap();
+    district.buildings.set_pillaged("tsikhe", true);
+    assert_eq!(city_defense(&s), base + 6);
+
+    s.game.districts.get_mut(center).unwrap().pillaged = true;
+    assert!(f::city_remaining(&s.rules, &s.game, city) > 0);
+    assert_eq!(city_defense(&s), base);
+
+    s.game.districts.get_mut(center).unwrap().pillaged = false;
+    s.game.cities.get_mut(city).unwrap().outer_defense.damage =
+        f::capacity(&s.rules, &s.game, city);
+    assert_eq!(city_defense(&s), base);
+}
+
 #[test]
 fn shell_blockade_real_target_floor_and_regeneration() {
     let (mut s, _, c, d, _) = fixture();

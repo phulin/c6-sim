@@ -1,5 +1,7 @@
 //! Shared city strength queries; historical army strength survives unit loss.
 use super::*;
+use crate::rules::UnitDef;
+
 pub fn formation_base_strength(game: &Game, id: UnitId) -> i32 {
     match formation(game, id) {
         2 => 10,
@@ -7,22 +9,33 @@ pub fn formation_base_strength(game: &Game, id: UnitId) -> i32 {
         _ => 0,
     }
 }
-fn base_melee(rules: &Ruleset, game: &Game, id: UnitId, u: &Unit) -> i32 {
-    crate::diplomacy::unit_melee_override(game, &u.kind, u.owner)
-        .unwrap_or_else(|| rules.units.get(&u.kind).map_or(0, |d| d.melee))
+fn base_melee(game: &Game, id: UnitId, u: &Unit, def: &UnitDef) -> i32 {
+    crate::diplomacy::unit_melee_override(game, &u.kind, u.owner).unwrap_or(def.melee)
         + formation_base_strength(game, id)
 }
-pub(crate) fn empire_melee_baseline(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
-    game.units
-        .iter()
-        .filter(|(_, u)| {
-            u.owner == owner
-                && rules
-                    .units
-                    .get(&u.kind)
-                    .is_some_and(|d| d.domain != Domain::Air)
+
+fn owned_non_air_units<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+) -> impl Iterator<Item = (UnitId, &'a Unit, &'a UnitDef)> {
+    game.players
+        .get(owner)
+        .into_iter()
+        .flat_map(|player| player.units.iter().copied())
+        .filter_map(move |id| {
+            let unit = game.units.get(id).filter(|unit| unit.owner == owner)?;
+            let def = rules
+                .units
+                .get(&unit.kind)
+                .filter(|def| def.domain != Domain::Air)?;
+            Some((id, unit, def))
         })
-        .map(|(id, u)| base_melee(rules, game, id, u))
+}
+
+pub(crate) fn empire_melee_baseline(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
+    owned_non_air_units(rules, game, owner)
+        .map(|(id, u, d)| base_melee(game, id, u, d))
         .max()
         .unwrap_or(0)
         .max(
@@ -42,14 +55,8 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
         return 0;
     };
     let (mut current, mut garrison) = (0, 0);
-    for (id, u) in game.units.iter().filter(|(_, u)| {
-        u.owner == c.owner
-            && rules
-                .units
-                .get(&u.kind)
-                .is_some_and(|d| d.domain != Domain::Air)
-    }) {
-        let strength = base_melee(rules, game, id, u);
+    for (id, u, d) in owned_non_air_units(rules, game, c.owner) {
+        let strength = base_melee(game, id, u, d);
         current = current.max(strength);
         if u.plot == c.plot && !u.embarked {
             garrison = garrison.max(strength);
@@ -79,29 +86,20 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
             )
         })
         .count() as i32;
-    let buildings: Vec<_> = c
-        .districts
-        .iter()
-        .filter_map(|id| game.districts.get(*id))
-        .filter(|d| crate::production::district_operational(d))
-        .flat_map(|d| d.operating_buildings())
-        .map(|k| {
-            rules
-                .unique_content
-                .get(k)
-                .and_then(|u| u.replaces.as_deref())
-                .unwrap_or(k)
-        })
-        .collect();
     let wall_bonus = if crate::fortifications::city_remaining(rules, game, city) > 0 {
-        3 * buildings
+        3 * c
+            .districts
             .iter()
-            .filter(|k| {
-                matches!(
-                    **k,
-                    "ancient_walls" | "medieval_walls" | "renaissance_walls"
-                )
+            .filter_map(|id| game.districts.get(*id))
+            .flat_map(District::operating_buildings)
+            .map(|k| {
+                rules
+                    .unique_content
+                    .get(k)
+                    .and_then(|u| u.replaces.as_deref())
+                    .unwrap_or(k)
             })
+            .filter(|k| matches!(*k, "ancient_walls" | "medieval_walls" | "renaissance_walls"))
             .count() as i32
     } else {
         0
@@ -139,17 +137,9 @@ pub fn city_ranged_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let current = game
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == c.owner)
-        .filter_map(|(id, u)| {
-            rules
-                .units
-                .get(&u.kind)
-                .filter(|d| d.domain != Domain::Air && d.ranged > 0)
-                .map(|d| d.ranged + formation_base_strength(game, id))
-        })
+    let current = owned_non_air_units(rules, game, c.owner)
+        .filter(|(_, _, d)| d.ranged > 0)
+        .map(|(id, _, d)| d.ranged + formation_base_strength(game, id))
         .max()
         .unwrap_or(0);
     let strongest = current
@@ -182,7 +172,7 @@ pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
         return;
     }
     let owner = u.owner;
-    let melee = base_melee(rules, game, id, u);
+    let melee = base_melee(game, id, u, d);
     let ranged = if d.ranged > 0 {
         d.ranged + formation_base_strength(game, id)
     } else {
