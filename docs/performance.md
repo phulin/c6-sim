@@ -596,6 +596,44 @@ and byte-for-byte final snapshots matched within each fixture, including all
 three RNG streams. Renaissance self-play took 4.6% less time at the median.
 The Ancient timing ranges overlapped.
 
+## Culture turn settlement
+
+Culture settlement borrows the active player's contacts while preparing Tourism
+pressure, then applies the ordered quotes and Great Person points. The turn
+calculates base Tourism, including Level 3 Cultural Alliance sharing, once for
+the eligible rivals that need it.
+
+A CPU-clock sample of the release baseline at `468bcc7` put recursive copies of
+the known-plot map on about 20% of stacks in the settlement probe. The probe uses
+two seed 42 fixtures. The Ancient fixture has one founded city on a generated
+24×16 map. The synthetic Modern fixture has eight owned cities, seven Film
+Studios, five met rivals, and an active Level 3 Cultural Alliance. The actor has
+explored the entire 48×32 map and has current sight over a subset of it.
+
+The timed region contains repeated calls to `culture::on_player_turn` on a
+mutable copy of the fixture. Setup, an independent Player clone measurement, and
+serialization run outside the timed region.
+
+On 2026-11-22, default release builds before and after the change ran five
+interleaved trials on vCPU 11 of the AMD EPYC 7642 guest with rustc 1.98.1.
+Each trial timed 10,000 settlements per fixture after three warmup calls.
+The ordered reports and game states from a single settlement matched byte for
+byte in memory, including the gameplay, map, and policy RNG streams.
+
+| Fixture | Known plots | Met rivals | Ordered checksum | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- | --- | --- |
+| Ancient | 31 | 1 | `12319f9f22b8d3a9` | 8.500 (8.339–8.862) | 5.156 (5.114–5.290) |
+| Modern | 1,536 | 5 | `4d6b1cacd77e13fb` | 343.024 (341.129–353.848) | 217.195 (216.311–226.459) |
+
+Median Culture settlement took 39% less time on the Ancient fixture and
+37% less time on the Modern fixture. Development builds ran concurrently on
+the shared host.
+
+Two stock self-play runs per build produced byte-identical summaries and
+versioned snapshots in memory. The seed 1 Ancient game on 24×16 completed
+5,353 actions through round 50. The seed 1 Renaissance start on 48×32 ran
+900 actions. Wall-clock timing ranges overlapped for both workloads.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,

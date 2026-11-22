@@ -2,7 +2,7 @@ use super::tourism::{adjacency_tourism, tourism_pressure};
 use super::*;
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     crate::culture::turn_upkeep(rules, game, actor);
-    let Some(p) = game.players.get(actor).cloned() else {
+    let Some(p) = game.players.get(actor) else {
         return vec![];
     };
     if !p.alive || p.kind != PlayerKind::Major {
