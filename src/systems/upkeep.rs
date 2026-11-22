@@ -22,7 +22,12 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
 
 /// Recurring systems settled when the owner ends their activation.
 pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    settle_closing_systems(rules, game, actor, crate::espionage::settle_closing_spies)
+    let mut events =
+        settle_closing_systems(rules, game, actor, crate::espionage::settle_closing_spies);
+    if active_major(game, actor) {
+        events.extend(crate::trade::settle_end_turn(rules, game, actor));
+    }
+    events
 }
 
 fn settle_closing_systems(
@@ -51,7 +56,7 @@ fn settle_closing_systems(
     events
 }
 
-/// Advance Trade Routes after their receipt and settle specialized budget flows.
+/// Settle specialized budget flows after city income.
 pub(crate) fn settle_post_city_economy(
     rules: &Ruleset,
     game: &mut Game,
@@ -60,9 +65,7 @@ pub(crate) fn settle_post_city_economy(
     if !active_major(game, actor) {
         return vec![];
     }
-    let mut events = crate::trade::on_player_turn(rules, game, actor);
-    events.extend(crate::congress::on_player_turn(rules, game, actor));
-    events
+    crate::congress::on_player_turn(rules, game, actor)
 }
 
 fn active_major(game: &Game, actor: PlayerId) -> bool {

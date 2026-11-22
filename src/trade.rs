@@ -14,6 +14,9 @@ pub use yields::{incoming_yields, route_yields};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
     pub trading_posts: BTreeMap<CityId, BTreeSet<PlayerId>>,
+    // The establishment command already spent this activation's movement.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    launched_this_activation: BTreeSet<TradeRouteId>,
 }
 pub fn has_post(game: &Game, city: CityId, actor: PlayerId) -> bool {
     game.systems
@@ -327,6 +330,7 @@ pub(crate) fn apply_plan(
     actor: PlayerId,
     plan: Plan,
 ) -> Vec<String> {
+    let mut events = vec!["Trade order completed".into()];
     match plan {
         Plan::ChangeOrigin { trader, plot } => {
             crate::tactics::detach_unit(rules, game, trader);
@@ -343,9 +347,7 @@ pub(crate) fn apply_plan(
             itinerary,
         } => {
             crate::tactics::detach_unit(rules, game, trader);
-            game.units.get_mut(trader).unwrap().mark_activity();
-            game.units.get_mut(trader).unwrap().movement = crate::MovementPoints::ZERO;
-            game.trade_routes.insert(TradeRoute {
+            let id = game.trade_routes.insert(TradeRoute {
                 owner: actor,
                 origin: from,
                 destination,
@@ -364,9 +366,11 @@ pub(crate) fn apply_plan(
                     destination,
                 },
             );
+            game.systems.trade.launched_this_activation.insert(id);
+            events.extend(advance_route(rules, game, id));
         }
     }
-    vec!["Trade order completed".into()]
+    events
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = Vec::new();
@@ -395,8 +399,12 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
 pub fn cancel(game: &mut Game, id: TradeRouteId) {
     cancel_except(game, id, None);
 }
+fn remove_route(game: &mut Game, id: TradeRouteId) -> Option<TradeRoute> {
+    game.systems.trade.launched_this_activation.remove(&id);
+    game.trade_routes.remove(id)
+}
 fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
-    let Some(r) = game.trade_routes.remove(id) else {
+    let Some(r) = remove_route(game, id) else {
         return;
     };
     let Some(u) = game
@@ -440,7 +448,21 @@ pub fn city_removed(game: &mut Game, city: CityId) {
     cancel_city_routes(game, city);
     game.systems.trade.trading_posts.remove(&city);
 }
+/// Advance the owner's ongoing routes by a turn for standalone callers.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    advance_owner_routes(rules, game, actor, false)
+}
+
+pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    advance_owner_routes(rules, game, actor, true)
+}
+
+fn advance_owner_routes(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    skip_launch: bool,
+) -> Vec<String> {
     let ids: Vec<_> = game
         .trade_routes
         .iter()
@@ -448,130 +470,130 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .collect();
     let mut events = Vec::new();
     for id in ids {
-        let route = game.trade_routes.get(id).unwrap();
-        if !route.is_operating(game) {
-            cancel(game, id);
-            continue;
+        let launched = game.systems.trade.launched_this_activation.remove(&id);
+        if !(launched && skip_launch) {
+            events.extend(advance_route(rules, game, id));
         }
-        let mut r = route.clone();
-        let next_index = if r.returning {
-            r.path_index - 1
-        } else {
-            r.path_index + 1
-        };
-        if crate::cliffs::surface_blocked(
-            game,
-            actor,
-            r.path[r.path_index],
-            r.path[next_index],
-            r.domain_at(game, r.path_index) == RouteDomain::Sea,
-            r.domain_at(game, next_index) == RouteDomain::Sea,
-        ) || !path::step_allowed(
-            rules,
-            game,
-            actor,
-            r.origin,
-            r.destination,
-            (
-                r.path[r.path_index],
-                r.domain_at(game, r.path_index) == RouteDomain::Sea,
-            ),
-            (
-                r.path[next_index],
-                r.domain_at(game, next_index) == RouteDomain::Sea,
-            ),
-        ) {
-            cancel(game, id);
-            events.push("Trade route interrupted by an impassable route segment".into());
-            continue;
-        }
-        r.elapsed_turns += 1;
-        if r.returning {
-            r.path_index -= 1;
-        } else {
-            r.path_index += 1;
-        }
-        let previous = game.units.get(r.trader).unwrap().plot;
-        let plot = r.path[r.path_index];
-        let water = r.domain_at(game, r.path_index) == RouteDomain::Sea;
-        let u = game.units.get_mut(r.trader).unwrap();
-        u.mark_activity();
-        u.plot = plot;
-        u.embarked = water;
-        u.movement = crate::MovementPoints::ZERO;
-        if crate::civilization::traits::has(
-            rules,
-            game.players.get(actor).unwrap(),
-            crate::civilization::traits::Trait::Nihithaw,
-        ) && game.board.get(plot).is_some_and(|p| p.owner.is_none())
-        {
-            let city = game
-                .cities
-                .iter()
-                .filter(|(_, c)| c.owner == actor)
-                .filter_map(|(id, c)| {
-                    game.board
-                        .distance(c.plot, plot)
-                        .filter(|d| *d <= 3)
-                        .map(|distance| (distance, id))
-                })
-                .min()
-                .map(|(_, id)| id);
-            if let Some(city) = city {
-                crate::lifecycle::set_plot_owner(game, plot, Some(actor));
-                game.cities.get_mut(city).unwrap().territory.insert(plot);
-            }
-        }
-        crate::engine::emit_game_event(
-            game,
-            crate::engine::GameEvent::UnitMoved {
-                actor,
-                unit: r.trader,
-                from: previous,
-                to: plot,
-            },
-        );
-        let road = crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
-        for tile in [previous, plot] {
-            if let Some(tile) = game
-                .board
-                .get_mut(tile)
-                .filter(|t| !crate::query::is_water(t))
-            {
-                tile.upgrade_route(road);
-            }
-        }
-        if r.path_index == r.path.len() - 1 {
-            r.returning = true;
-        }
-        if r.path_index == 0 {
-            r.returning = false;
-            if r.elapsed_turns >= minimum_duration(game) {
-                for city in [r.origin, r.destination] {
-                    establish_post(rules, game, city, actor);
-                }
-                crate::environment::historic_moment(
-                    game,
-                    actor,
-                    crate::environment::HistoricMoment::TradeCompleted {
-                        route: u64::from(id.0),
-                    },
-                );
-                game.trade_routes.remove(id);
-                let movement = crate::query::unit_stats(rules, game, r.trader)
-                    .expect("live Trader has registered unit stats")
-                    .movement;
-                game.units
-                    .get_mut(r.trader)
-                    .unwrap()
-                    .reset_movement(movement);
-                events.push("Trade route completed; Trader awaits a destination".into());
-                continue;
-            }
-        }
-        *game.trade_routes.get_mut(id).unwrap() = r;
     }
     events
+}
+
+fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<String> {
+    let mut r = game.trade_routes.get(id).unwrap().clone();
+    let actor = r.owner;
+    if !r.is_operating(game) {
+        cancel(game, id);
+        return None;
+    }
+    let next_index = if r.returning {
+        r.path_index - 1
+    } else {
+        r.path_index + 1
+    };
+    if crate::cliffs::surface_blocked(
+        game,
+        actor,
+        r.path[r.path_index],
+        r.path[next_index],
+        r.domain_at(game, r.path_index) == RouteDomain::Sea,
+        r.domain_at(game, next_index) == RouteDomain::Sea,
+    ) || !path::step_allowed(
+        rules,
+        game,
+        actor,
+        r.origin,
+        r.destination,
+        (
+            r.path[r.path_index],
+            r.domain_at(game, r.path_index) == RouteDomain::Sea,
+        ),
+        (
+            r.path[next_index],
+            r.domain_at(game, next_index) == RouteDomain::Sea,
+        ),
+    ) {
+        cancel(game, id);
+        return Some("Trade route interrupted by an impassable route segment".into());
+    }
+    r.elapsed_turns += 1;
+    r.path_index = next_index;
+    let previous = game.units.get(r.trader).unwrap().plot;
+    let plot = r.path[r.path_index];
+    let water = r.domain_at(game, r.path_index) == RouteDomain::Sea;
+    let u = game.units.get_mut(r.trader).unwrap();
+    u.mark_activity();
+    u.plot = plot;
+    u.embarked = water;
+    u.movement = crate::MovementPoints::ZERO;
+    if crate::civilization::traits::has(
+        rules,
+        game.players.get(actor).unwrap(),
+        crate::civilization::traits::Trait::Nihithaw,
+    ) && game.board.get(plot).is_some_and(|p| p.owner.is_none())
+    {
+        let city = game
+            .cities
+            .iter()
+            .filter(|(_, c)| c.owner == actor)
+            .filter_map(|(id, c)| {
+                game.board
+                    .distance(c.plot, plot)
+                    .filter(|d| *d <= 3)
+                    .map(|distance| (distance, id))
+            })
+            .min()
+            .map(|(_, id)| id);
+        if let Some(city) = city {
+            crate::lifecycle::set_plot_owner(game, plot, Some(actor));
+            game.cities.get_mut(city).unwrap().territory.insert(plot);
+        }
+    }
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::UnitMoved {
+            actor,
+            unit: r.trader,
+            from: previous,
+            to: plot,
+        },
+    );
+    let road = crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
+    for tile in [previous, plot] {
+        if let Some(tile) = game
+            .board
+            .get_mut(tile)
+            .filter(|t| !crate::query::is_water(t))
+        {
+            tile.upgrade_route(road);
+        }
+    }
+    if r.path_index == r.path.len() - 1 {
+        r.returning = true;
+    }
+    if r.path_index == 0 {
+        r.returning = false;
+        if r.elapsed_turns >= minimum_duration(game)
+            && game
+                .cities
+                .get(r.origin)
+                .is_some_and(|city| city.plot == plot)
+        {
+            for city in [r.origin, r.destination] {
+                establish_post(rules, game, city, actor);
+            }
+            crate::environment::historic_moment(
+                game,
+                actor,
+                crate::environment::HistoricMoment::TradeCompleted {
+                    route: u64::from(id.0),
+                },
+            );
+            remove_route(game, id);
+            return Some("Trade route completed; Trader awaits a destination".into());
+        }
+    }
+    *game.trade_routes.get_mut(id).unwrap() = r;
+    None
 }
 pub fn remaining_turns(game: &Game, route: &TradeRoute) -> u32 {
     let length = route.path.len().saturating_sub(1) as u32;
@@ -584,15 +606,27 @@ pub fn remaining_turns(game: &Game, route: &TradeRoute) -> u32 {
     target.saturating_sub(route.elapsed_turns)
 }
 fn minimum_duration(game: &Game) -> u32 {
-    let standard = match game.world.era {
-        Era::Ancient | Era::Classical => 21,
-        Era::Medieval | Era::Renaissance => 31,
-        Era::Industrial | Era::Modern | Era::Atomic => 41,
-        Era::Information | Era::Future => 51,
+    let era_delta = match game.world.era {
+        Era::Ancient | Era::Classical => 0,
+        Era::Medieval | Era::Renaissance => 10,
+        Era::Industrial | Era::Modern | Era::Atomic => 20,
+        Era::Information | Era::Future => 30,
     };
-    1 + (standard - 1) * crate::environment::speed_percent(game) / 100
+    let speed = u64::from(crate::environment::speed_percent(game));
+    let turn_delta = (20 * speed / 100 + era_delta * speed / 100).max(1);
+    // Count the command turn's move in addition to the elapsed-turn threshold.
+    1 + u32::try_from(turn_delta).expect("trade duration fits in u32")
 }
 pub fn validate_state(game: &Game) -> Result<(), String> {
+    for id in &game.systems.trade.launched_this_activation {
+        if !game
+            .trade_routes
+            .get(*id)
+            .is_some_and(|r| r.elapsed_turns == 1)
+        {
+            return Err("invalid launched trade route reference".into());
+        }
+    }
     for (city, owners) in &game.systems.trade.trading_posts {
         if !game.cities.contains(*city) || owners.iter().any(|p| !game.players.contains(*p)) {
             return Err("invalid trading post references".into());
@@ -825,7 +859,7 @@ impl PlunderPlan {
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
-        game.trade_routes.remove(self.target.route).unwrap();
+        remove_route(game, self.target.route).unwrap();
         game.players
             .get_mut(self.actor)
             .unwrap()
@@ -1070,7 +1104,7 @@ pub fn unit_removed(game: &mut Game, unit: UnitId) {
         .filter_map(|(id, r)| (r.trader == unit).then_some(id))
         .collect();
     for id in ids {
-        game.trade_routes.remove(id);
+        remove_route(game, id);
     }
 }
 /// Defensive cleanup for removed units, separate from command legality.
@@ -1081,7 +1115,7 @@ pub fn reconcile(game: &mut Game) {
         .filter_map(|(id, r)| (!game.units.contains(r.trader)).then_some(id))
         .collect();
     for id in missing {
-        game.trade_routes.remove(id);
+        remove_route(game, id);
     }
     game.systems.trade.trading_posts.retain(|city, owners| {
         owners.retain(|owner| game.players.contains(*owner));

@@ -217,7 +217,6 @@ fn pillaged_building_district_and_unfinished_district_suspend_live_bonus() {
         district.construction = c6_sim::production::ConstructionStatus::Complete;
         assert_eq!(delta(&r, &g, id).gold, 400);
     }
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(g.units.get(u).unwrap().plot, PlotId(1));
     assert_eq!(delta(&r, &g, id).gold, 400);
     trade::cancel(&mut g, id);

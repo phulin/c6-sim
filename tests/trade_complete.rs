@@ -117,10 +117,10 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
     let (r, mut g, a, b, u) = fixture(5);
     let id = start(&r, &mut g, u, b);
     assert!(g.units.contains(u));
-    assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
+    assert_eq!(g.units.get(u).unwrap().plot, PlotId(1));
     assert_eq!(
         trade::remaining_turns(&g, g.trade_routes.get(id).unwrap()),
-        24
+        23
     );
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
@@ -130,8 +130,6 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
             ..Yields::ZERO
         }
     );
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
-    assert_eq!(g.units.get(u).unwrap().plot, PlotId(1));
     assert_eq!(
         g.board.get(PlotId(1)).unwrap().road,
         c6_sim::RouteTier::Ancient
@@ -146,13 +144,12 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
     assert!(trade::has_post(&g, b, PlayerId(0)));
     assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().units, vec![u]);
-    assert!(!g.units.get(u).unwrap().movement.is_empty());
+    assert!(g.units.get(u).unwrap().movement.is_empty());
 }
 #[test]
-fn incoming_activation_leaves_route_trader_under_automatic_control() {
+fn launch_moves_immediately_and_later_steps_run_on_owner_closing() {
     let (rules, mut game, origin, destination, trader) = fixture(5);
     let (actor, other) = (PlayerId(0), PlayerId(1));
-    let route = start(&rules, &mut game, trader, destination);
     for (_, player) in game.players.iter_mut() {
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
@@ -171,13 +168,35 @@ fn incoming_activation_leaves_route_trader_under_automatic_control() {
         )
         .unwrap();
     }
+    sim.execute(
+        actor,
+        trade_order(Command::Establish {
+            trader,
+            destination,
+        }),
+    )
+    .unwrap();
+    let route = sim.game.trade_routes.iter().next().unwrap().0;
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
+    assert_eq!(
+        sim.game.board.get(PlotId(1)).unwrap().road,
+        c6_sim::RouteTier::Ancient
+    );
+    sim.game = serde_json::from_slice(&serde_json::to_vec(&sim.game).unwrap()).unwrap();
     sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
     sim.execute(other, EngineCommand::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, actor);
     assert_eq!(sim.game.trade_routes.get(route).unwrap().elapsed_turns, 1);
     let unit = sim.game.units.get(trader).unwrap();
     assert_eq!(unit.plot, PlotId(1));
     assert_eq!(unit.movement, c6_sim::MovementPoints::from_whole(0));
+    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(2));
+    assert_eq!(
+        sim.game.board.get(PlotId(2)).unwrap().road,
+        c6_sim::RouteTier::Ancient
+    );
 }
 
 #[test]
@@ -185,10 +204,6 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
     let (mut rules, mut game, origin, destination, trader) = fixture(5);
     let (actor, other) = (PlayerId(0), PlayerId(1));
     rules.units.get_mut("warrior").unwrap().cost = 100_000;
-    let route = start(&rules, &mut game, trader, destination);
-    while trade::remaining_turns(&game, game.trade_routes.get(route).unwrap()) > 1 {
-        trade::on_player_turn(&rules, &mut game, actor);
-    }
     for (_, player) in game.players.iter_mut() {
         player.research.selected = Some("pottery".into());
         player.civic_research.selected = Some("code_of_laws".into());
@@ -206,6 +221,19 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
             },
         )
         .unwrap();
+    }
+    sim.execute(
+        actor,
+        trade_order(Command::Establish {
+            trader,
+            destination,
+        }),
+    )
+    .unwrap();
+    let start_turn = sim.game.turn;
+    let route = sim.game.trade_routes.iter().next().unwrap().0;
+    while sim.game.turn < start_turn + 22 {
+        next_activation(&mut sim, actor);
     }
     let rate = |sim: &Simulator| {
         let raw = c6_sim::query::city_yields(&sim.rules, &sim.game, origin).production;
@@ -215,12 +243,14 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
 
     let first = rate(&sim);
     let before = progress(&sim);
-    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert!(sim.game.trade_routes.contains(route));
-    assert_eq!(progress(&sim), before);
-    let report = sim.execute(other, EngineCommand::EndTurn).unwrap();
     assert_eq!(progress(&sim), before + first);
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
+    assert!(sim.game.units.get(trader).unwrap().movement.is_empty());
+    let report = sim.execute(actor, EngineCommand::EndTurn).unwrap();
     assert!(!sim.game.trade_routes.contains(route));
+    assert_eq!(progress(&sim), before + first);
     assert!(
         report
             .events
@@ -228,13 +258,14 @@ fn final_route_step_credits_income_before_releasing_the_original_trader() {
             .any(|event| event.contains("Trade route completed"))
     );
     assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(0));
-    assert!(!sim.game.units.get(trader).unwrap().movement.is_empty());
+    assert!(sim.game.units.get(trader).unwrap().movement.is_empty());
 
     let next = rate(&sim);
     assert!(next < first);
-    sim.execute(actor, EngineCommand::EndTurn).unwrap();
     let report = sim.execute(other, EngineCommand::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, start_turn + 24);
     assert_eq!(progress(&sim), before + first + next);
+    assert!(!sim.game.units.get(trader).unwrap().movement.is_empty());
     assert!(
         !report
             .events
@@ -387,7 +418,7 @@ fn posts_extend_range_and_expiry_waits_for_home() {
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()).gold,
         0
     );
-    for _ in 0..47 {
+    for _ in 0..46 {
         trade::on_player_turn(&r, &mut g, PlayerId(0));
     }
     assert!(g.trade_routes.contains(id));
@@ -585,7 +616,6 @@ fn active_snapshot_roundtrip_preserves_unit_path_progress() {
 fn plunder_uses_current_trader_position_and_destroys_that_unit() {
     let (r, mut g, _, b, u) = fixture(5);
     let id = start(&r, &mut g, u, b);
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
     let raider = g.units.insert(Unit {
         owner: PlayerId(1),
         kind: "warrior".into(),
@@ -636,7 +666,6 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
             }
         }
         let route = start(&rules, &mut game, trader, destination);
-        trade::on_player_turn(&rules, &mut game, owner);
         assert_eq!(game.units.get(trader).unwrap().plot, plot);
         assert_eq!(game.units.get(trader).unwrap().embarked, sea);
         let raider = add_unit(&mut game, actor, raider_kind, plot);
@@ -702,7 +731,7 @@ fn land_trader_on_a_golden_gate_deck_uses_land_protection() {
     );
     assert!(c6_sim::bridges::deck(&rules, &game, plot));
     let route = start(&rules, &mut game, trader, destination);
-    for _ in 0..3 {
+    for _ in 0..2 {
         trade::on_player_turn(&rules, &mut game, owner);
     }
     assert_eq!(game.units.get(trader).unwrap().plot, plot);
@@ -758,6 +787,9 @@ fn plunder_offers_require_surface_units_and_reachable_trader_legs() {
         game.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
     }
     let route = start(&rules, &mut game, trader, destination);
+    for _ in 1..10 {
+        trade::on_player_turn(&rules, &mut game, owner);
+    }
     assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
     let raider = add_unit(&mut game, actor, "privateer", PlotId(1));
     let aircraft = add_unit(&mut game, actor, "fighter", PlotId(0));
@@ -801,7 +833,7 @@ fn plunder_offers_require_surface_units_and_reachable_trader_legs() {
 fn world_era_extends_running_route() {
     let (r, mut g, _, b, u) = fixture(5);
     let id = start(&r, &mut g, u, b);
-    for _ in 0..16 {
+    for _ in 1..16 {
         trade::on_player_turn(&r, &mut g, PlayerId(0));
     }
     g.world.era = Era::Medieval;
@@ -843,7 +875,6 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
         g.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
     }
     let id = start(&r, &mut g, u, b);
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
     let ship = g.units.insert(Unit {
         owner: PlayerId(1),
         kind: "galley".into(),
@@ -1009,7 +1040,6 @@ fn raid_total_war_and_legacy_policy_modifiers_are_scoped_for_trade_plunder() {
         g.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
     }
     let id = start(&r, &mut g, u, b);
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
     let ship = g.units.insert(Unit {
         owner: PlayerId(1),
         kind: "galley".into(),
@@ -2458,15 +2488,57 @@ fn nonstandard_speed_scales_duration_before_round_trip_completion() {
     let id = start(&r, &mut g, u, b);
     assert_eq!(
         trade::remaining_turns(&g, g.trade_routes.get(id).unwrap()),
-        16
+        15
     );
-    for _ in 0..15 {
+    for _ in 0..14 {
         trade::on_player_turn(&r, &mut g, PlayerId(0));
     }
     assert!(g.trade_routes.contains(id));
     trade::on_player_turn(&r, &mut g, PlayerId(0));
     assert!(!g.trade_routes.contains(id));
 }
+
+#[test]
+fn quick_medieval_routes_scale_base_and_era_turns_separately() {
+    let (rules, mut game, _, destination, trader) = fixture(6);
+    let actor = PlayerId(0);
+    game.world.era = Era::Medieval;
+    game.systems.environment.speed_percent = 67;
+    for (_, player) in game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    let quote = trade::preview(&rules, &game, actor, trader, destination).unwrap();
+    assert_eq!(quote.path.len(), 6);
+    // 13 base turns and 6 era turns, plus the first move on the command turn.
+    assert_eq!(quote.duration, 20);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    sim.execute(
+        actor,
+        trade_order(Command::Establish {
+            trader,
+            destination,
+        }),
+    )
+    .unwrap();
+    let start_turn = sim.game.turn;
+    for offset in 1..20 {
+        next_activation(&mut sim, actor);
+        assert_eq!(sim.game.turn, start_turn + offset);
+        assert!(trade::is_active_trader(&sim.game, trader));
+    }
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
+    next_activation(&mut sim, actor);
+    assert_eq!(sim.game.turn, start_turn + 20);
+    assert!(!trade::is_active_trader(&sim.game, trader));
+    let unit = sim.game.units.get(trader).unwrap();
+    assert_eq!(unit.plot, PlotId(0));
+    assert!(!unit.movement.is_empty());
+}
+
 #[test]
 fn pillaged_tunnel_interrupts_a_live_route_and_returns_its_trader() {
     let (r, mut g, _, b, u) = fixture(5);
@@ -2477,7 +2549,6 @@ fn pillaged_tunnel_interrupts_a_live_route_and_returns_its_trader() {
         pillaged: false,
     });
     let id = start(&r, &mut g, u, b);
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
     g.board
         .get_mut(PlotId(2))
         .unwrap()
@@ -2495,7 +2566,6 @@ fn pillaged_tunnel_interrupts_a_live_route_and_returns_its_trader() {
 fn active_route_trader_cannot_be_captured_as_an_idle_civilian() {
     let (r, mut g, _, b, u) = fixture(5);
     start(&r, &mut g, u, b);
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
     let attacker = g.units.insert(Unit {
         owner: PlayerId(1),
         kind: "warrior".into(),
@@ -2528,7 +2598,6 @@ fn active_route_trader_cannot_be_captured_as_an_idle_civilian() {
 fn destruction_hook_ends_contract_without_creating_or_recalling_a_unit() {
     let (r, mut g, _, b, u) = fixture(5);
     let id = start(&r, &mut g, u, b);
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
     trade::unit_removed(&mut g, u);
     assert!(!g.trade_routes.contains(id));
     assert_eq!(g.units.get(u).unwrap().plot, PlotId(1));

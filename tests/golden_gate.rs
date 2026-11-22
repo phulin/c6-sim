@@ -448,7 +448,7 @@ fn trade_deck_itinerary_progression_yield_and_connection_loss() {
     game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
     assert!(enabled > trade::route_yields(&rules, &game, &retained).gold);
     game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-    for _ in 0..3 {
+    for _ in 1..3 {
         trade::on_player_turn(&rules, &mut game, actor);
     }
     assert_eq!(game.units.get(trader).unwrap().plot, plot);
@@ -618,7 +618,7 @@ fn maritime_trade_passes_beneath_bridge_on_nonspan_edges() {
             destination: to,
         },
     );
-    for _ in 0..3 {
+    for _ in 1..3 {
         trade::on_player_turn(&rules, &mut game, actor);
     }
     assert_eq!(game.units.get(trader).unwrap().plot, plot);

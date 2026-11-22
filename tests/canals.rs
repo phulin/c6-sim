@@ -674,7 +674,7 @@ fn maritime_trade_uses_channel_domains_yields_progression_and_no_range_reset() {
     let disabled = trade::route_yields(&rules, &game, &route).gold;
     assert!(enabled > disabled);
     game.districts.get_mut(sides[0]).unwrap().pillaged = false;
-    for _ in 0..18 {
+    for _ in 1..18 {
         trade::on_player_turn(&rules, &mut game, actor);
     }
     assert_eq!(game.units.get(trader).unwrap().plot, plot);

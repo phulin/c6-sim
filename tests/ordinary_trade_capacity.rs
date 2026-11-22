@@ -680,7 +680,7 @@ fn capacity_loss_preserves_routes_and_roundtrips_without_auto_decisions() {
             .game
             .trade_routes
             .iter()
-            .all(|(_, route)| route.elapsed_turns == 1 && route.path_index == 1)
+            .all(|(_, route)| route.elapsed_turns == 2 && route.path_index == 2)
     );
     assert_eq!(rng, serde_json::to_value(&restored.game.rng).unwrap());
     // Restore enough capability for a third route and choose a distinct origin pair.
