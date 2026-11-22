@@ -58,6 +58,7 @@ impl Simulator {
             crate::district_pricing::initialize(&rules, &mut game);
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
+        crate::culture::settle_dominance(&mut game);
         Ok(Self { rules, game })
     }
     pub fn snapshot_json(&self) -> Result<String, Error> {

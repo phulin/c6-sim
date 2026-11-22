@@ -121,10 +121,9 @@ pub(crate) fn leads_a_victory(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
         return true;
     }
     if enabled(VictoryKind::Culture) {
-        let visiting = crate::culture::visiting_tourists(game, actor);
-        if visiting > 0
-            && rivals().all(|(id, _)| visiting > crate::culture::visiting_tourists(game, id))
-        {
+        let tourists = crate::culture::TouristSettlement::new(game);
+        let visiting = tourists.visiting(actor);
+        if visiting > 0 && rivals().all(|(id, _)| visiting > tourists.visiting(id)) {
             return true;
         }
     }
@@ -237,6 +236,8 @@ fn evaluate_victories(
     let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
     let expedition_destination = crate::space_race::expedition_destination(game);
     let competing = has_rivals(game);
+    let tourists =
+        enabled(VictoryKind::Culture).then(|| crate::culture::TouristSettlement::new(game));
     let (domination_owner, prevailing_religion) = competitive_conditions(game, competing);
     let mut result = Vec::new();
     for (id, p) in major_players(game).filter(|(_, p)| p.alive) {
@@ -247,9 +248,10 @@ fn evaluate_victories(
         if enabled(VictoryKind::Science) && p.space_race.has_arrived_at(expedition_destination) {
             won.push(VictoryKind::Science);
         }
-        if enabled(VictoryKind::Culture)
-            && competing
-            && crate::culture::has_culture_victory(game, id)
+        if competing
+            && tourists
+                .as_ref()
+                .is_some_and(|tourists| tourists.has_culture_victory(game, id))
         {
             won.push(VictoryKind::Culture);
         }

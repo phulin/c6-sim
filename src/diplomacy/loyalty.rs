@@ -349,7 +349,7 @@ pub fn citizen_pressure(rules: &Ruleset, game: &Game, city: CityId) -> BTreeMap<
 struct CitizenPressure<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
-    dominance: crate::culture::DominanceFacts,
+    dominance: crate::culture::DominanceFacts<'a>,
     owner_factors: BTreeMap<PlayerId, i64>,
     source_factors: BTreeMap<CityId, i64>,
 }

@@ -71,7 +71,11 @@ pub(crate) fn eliminate_player(rules: &Ruleset, game: &mut Game, owner: PlayerId
     for unit in units {
         remove_unit(rules, game, unit);
     }
-    game.players.get_mut(owner).unwrap().alive = false;
+    let player = game.players.get_mut(owner).unwrap();
+    player.alive = false;
+    if player.kind == crate::model::PlayerKind::Major {
+        crate::culture::settle_dominance(game);
+    }
 }
 
 pub(crate) enum UnitTransfer {
@@ -270,7 +274,12 @@ impl CityTransfer {
             normalization,
         } = self;
         if revive_recipient {
-            game.players.get_mut(recipient).unwrap().alive = true;
+            let player = game.players.get_mut(recipient).unwrap();
+            let restored_major = !player.alive && player.kind == PlayerKind::Major;
+            player.alive = true;
+            if restored_major {
+                crate::culture::settle_dominance(game);
+            }
         }
         let air_bases = crate::air::city_transfer_bases(game, city);
         let previous_slots = [old_owner, recipient].map(|actor| {

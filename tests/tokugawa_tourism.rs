@@ -729,6 +729,7 @@ fn district_tourism_shares_global_rival_film_studio_and_turn_snapshot_paths() {
     culture::tourism_sources_in_city(&r, &g, PlayerId(0), near);
     assert_eq!(serde_json::to_string(&g).unwrap(), serialized); // RNG and state purity.
     let mut restored: Game = serde_json::from_str(&serialized).unwrap();
+    culture::record_culture(&mut restored, PlayerId(1), 10000);
     let threshold = culture::tourist_threshold(&restored);
     culture::accrue_tourism(
         &mut restored,

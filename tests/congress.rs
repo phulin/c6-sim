@@ -620,6 +620,7 @@ fn military_emergency_recognizes_progress_in_each_victory_race() {
                 }
             }
             VictoryKind::Culture => {
+                c6_sim::culture::record_culture(&mut game, victim, 10000);
                 let pressure = c6_sim::culture::tourist_threshold(&game);
                 game.systems
                     .culture

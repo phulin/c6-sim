@@ -831,8 +831,17 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
         .get(&Diplomacy::key(actor, target))
         .map_or(0, |a| u32::from(a.level()));
     suspend_war_quests(game, actor, target);
-    game.players.get_mut(actor).unwrap().met.insert(target);
-    game.players.get_mut(target).unwrap().met.insert(actor);
+    let actor_met_target = game.players.get_mut(actor).unwrap().met.insert(target);
+    let target_met_actor = game.players.get_mut(target).unwrap().met.insert(actor);
+    if (actor_met_target || target_met_actor)
+        && [actor, target].iter().all(|&id| {
+            game.players
+                .get(id)
+                .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+        })
+    {
+        crate::culture::settle_dominance(game);
+    }
     sever_treaties(game, actor, target);
     let turn = game.turn;
     let r = game.diplomacy.relation_mut(actor, target);

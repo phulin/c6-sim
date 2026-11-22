@@ -2440,6 +2440,7 @@ fn counted_wonder_trade_gold_preserves_legacy_serialization_and_saturated_order(
         assert_eq!(quote(rules, &game, destination), i32::MAX - 10 - 70 - 80);
     }
 
+    c6_sim::culture::record_culture(&mut game, neighbor, 10000);
     let pressure = c6_sim::culture::tourist_threshold(&game);
     c6_sim::culture::accrue_tourism(&mut game, actor, neighbor, pressure);
     assert!(c6_sim::culture::culturally_dominates(

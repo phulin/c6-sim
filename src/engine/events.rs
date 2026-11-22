@@ -261,6 +261,7 @@ pub(super) fn publish_decisions_with_passage(
             break;
         }
     }
+    crate::culture::prune_dominance(game);
     // Resolve all queued recruitments before failing any remaining Great Person quests.
     crate::diplomacy::reconcile_great_person_quests(rules, game);
     if !finish_if_no_surviving_majors(game, trace)

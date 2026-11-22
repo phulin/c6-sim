@@ -519,6 +519,11 @@ fn culture_victory_must_exceed_largest_opponent_domestic_total() {
         ..Player::default()
     });
     game.systems.culture.lifetime_culture.insert(third, 210_000);
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .met
+        .extend([PlayerId(1), third]);
     let threshold = c6_sim::culture::tourist_threshold(&game);
     game.systems
         .culture

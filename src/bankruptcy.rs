@@ -123,7 +123,7 @@ pub(crate) fn settle(
         && player.cities.is_empty()
         && player.units.is_empty()
     {
-        player.alive = false;
+        crate::lifecycle::eliminate_player(rules, game, actor);
         events.push(format!("Player {} eliminated after bankruptcy", actor.0));
     }
     events

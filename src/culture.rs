@@ -3,7 +3,8 @@ mod archaeology;
 pub use archaeology::*;
 mod corporations;
 mod dominance;
-pub use dominance::{DominanceFacts, culturally_dominates};
+pub(crate) use dominance::prune_dominance;
+pub use dominance::{DominanceFacts, culturally_dominates, settle_dominance};
 mod national_parks;
 pub use national_parks::naturalist_cost;
 pub(crate) use national_parks::{NaturalistPurchase, ParkDesignation};
@@ -142,6 +143,8 @@ pub struct State {
     pub parks: Vec<Park>,
     pub lifetime_culture: BTreeMap<PlayerId, i64>,
     pub tourism_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cultural_dominance: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
 }
 
 pub(crate) fn unit_removed(game: &mut Game, unit: UnitId) {

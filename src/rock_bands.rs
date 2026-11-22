@@ -521,7 +521,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                 .saturating_add(crate::congress::rock_album_sales(game, actor));
             let amount =
                 i64::from(v.base_tourism) * (100 + i64::from(bomb) + i64::from(album_sales));
-            culture::accrue_tourism(game, actor, v.target, amount);
+            let mut pressure = vec![(v.target, amount)];
             let peace_percent = crate::ordinary_content::tourism_percent(
                 rules,
                 game,
@@ -544,7 +544,7 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                     .map(|(id, _)| id)
                     .collect();
                 for target in peaceful_civilizations {
-                    culture::accrue_tourism(game, actor, target, peace_bonus);
+                    pressure.push((target, peace_bonus));
                     if target == v.target {
                         venue_tourism += peace_bonus;
                     }
@@ -568,9 +568,10 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
                     .into_iter()
                     .collect();
                 for target in targets {
-                    culture::accrue_tourism(game, actor, target, amount / 2);
+                    pressure.push((target, amount / 2));
                 }
             }
+            culture::accrue_tourism_batch(game, actor, pressure);
             if b.promotions.contains(&Promotion::PopStar) {
                 let p = game.players.get_mut(actor).unwrap();
                 p.add_generated_gold_saturating((venue_tourism / 4).min(i64::from(i32::MAX)) as i32);

@@ -179,6 +179,9 @@ pub struct Player {
     pub civilization: Key,
     pub leader: Key,
     pub kind: PlayerKind,
+    /// Explicit team identity for an authored match. Unassigned players are independent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<u32>,
     pub alive: bool,
     pub gold: i32,
     pub faith: i32,

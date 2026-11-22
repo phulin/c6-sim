@@ -492,6 +492,7 @@ pub(crate) fn refresh_visibility_with_passage(
     passage: Option<&PassageSight>,
 ) {
     // Freeze every player's own sight before sharing: no stale or transitive sight.
+    let mut encountered_major = false;
     let plot_count = game.board.plots.len();
     let ground_sight = GroundSight::new(game);
     let ground_sight = ground_sight.as_ref();
@@ -725,6 +726,7 @@ pub(crate) fn refresh_visibility_with_passage(
             }
         }
         if met_major {
+            encountered_major = true;
             let met = &game.players.get(id).unwrap().met;
             if game.players.iter().all(|(rival, p)| {
                 rival == id || !p.alive || p.kind != PlayerKind::Major || met.contains(&rival)
@@ -735,6 +737,9 @@ pub(crate) fn refresh_visibility_with_passage(
         if circumnavigated {
             historic_moment(game, id, HistoricMoment::Circumnavigated);
         }
+    }
+    if encountered_major {
+        crate::culture::settle_dominance(game);
     }
     crate::geography::refresh_discoveries_with_passage(
         rules,

@@ -345,6 +345,7 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
         light_years: EXPEDITION_DESTINATION,
         lagrange_stations: 0,
     });
+    c6_sim::culture::record_culture(&mut game, B, 10000);
     let threshold = c6_sim::culture::tourist_threshold(&game);
     game.systems
         .culture

@@ -299,6 +299,7 @@ fn per_opponent_floors_initial_count_and_death_are_canonical() {
     let a = PlayerId(0);
     let b = PlayerId(1);
     let c = PlayerId(2);
+    g.players.get_mut(c).unwrap().met.insert(b);
     culture::record_culture(&mut g, b, 100000);
     culture::accrue_tourism(&mut g, a, b, 59999);
     culture::accrue_tourism(&mut g, a, c, 59999);
@@ -329,6 +330,7 @@ fn per_opponent_floors_initial_count_and_death_are_canonical() {
 fn online_tourist_totals_agree_across_race_dominance_and_victory() {
     let (r, mut g, _, _) = fixture();
     let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    g.players.get_mut(c).unwrap().met.insert(b);
     g.systems.environment.speed_percent = c6_sim::setup::GameSpeed::Online.percent();
     let threshold = culture::tourist_threshold(&g);
     assert_eq!(threshold, 30000);
@@ -363,17 +365,69 @@ fn online_tourist_totals_agree_across_race_dominance_and_victory() {
 
     culture::accrue_tourism(&mut g, a, c, threshold);
     assert_eq!(culture::domestic_tourists(&g, c), 0);
-    assert_eq!(culture::visiting_tourists(&g, a), 4);
+    assert_eq!(culture::visiting_tourists(&g, a), 3);
     assert_eq!(
         culture::observation(&r, &g, a).race,
-        [(a, 1, 4), (b, 2, 0), (c, 0, 1)]
+        [(a, 1, 3), (b, 2, 0), (c, 0, 1)]
     );
+}
+
+#[test]
+fn oversubscribed_tourists_use_proportional_demand_and_stay_private_to_their_recipient() {
+    let (r, mut g, _, _) = fixture();
+    let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    g.players.get_mut(c).unwrap().met.insert(b);
+    let threshold = culture::tourist_threshold(&g);
+    culture::accrue_tourism(&mut g, a, b, 3 * threshold);
+    culture::accrue_tourism(&mut g, c, b, 5 * threshold);
+    assert_eq!(culture::visiting_tourists(&g, a), 0);
+    assert_eq!(culture::visiting_tourists(&g, c), 0);
+
+    let d = g.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Major,
+        ..Player::default()
+    });
+    g.players.get_mut(a).unwrap().met.insert(d);
+    culture::record_culture(&mut g, d, 10000);
+    culture::record_culture(&mut g, b, 40000);
+    let ours = |g: &Game| culture::observation(&r, g, a).rivals[&b].visiting_tourists_from;
+    let theirs = |g: &Game| culture::observation(&r, g, c).rivals[&b].visiting_tourists_from;
+    assert_eq!((ours(&g), theirs(&g)), (2, 2)); // equal remainders favor the lower ID
+    assert_eq!(culture::domestic_tourists(&g, b), 0);
+    assert!(culture::culturally_dominates(&g, a, d));
+
+    culture::accrue_tourism(&mut g, c, b, 2 * threshold);
+    assert_eq!((ours(&g), theirs(&g)), (1, 3));
+    assert!(culture::culturally_dominates(&g, a, d)); // persists while tied
+    culture::accrue_tourism(&mut g, c, b, 20 * threshold);
+    assert_eq!((ours(&g), theirs(&g)), (0, 4));
+    assert!(!culture::culturally_dominates(&g, a, d));
+    assert!(culture::culturally_dominates(&g, a, b)); // zero domestic still ties
+    g.players.get_mut(a).unwrap().team = Some(1);
+    g.players.get_mut(b).unwrap().team = Some(1);
+    culture::settle_dominance(&mut g);
+    assert_eq!(culture::visiting_tourists(&g, a), 0);
+    assert_eq!(theirs(&g), 4);
+    assert!(!culture::culturally_dominates(&g, a, b));
+
+    let neutral = c6_sim::visibility::observe_with_rules(&r, &g, b).unwrap();
+    let rank = neutral.domains.world_rankings.unwrap();
+    let own = neutral.domains.culture.unwrap();
+    assert_eq!(rank.culture_rivals, own.rivals);
+    assert!(
+        own.rivals
+            .values()
+            .all(|rival| rival.visiting_tourists_from == 0)
+    );
+    assert_eq!(rank.civilizations[&c].culture.unwrap().visiting_tourists, 4);
 }
 
 #[test]
 fn tourist_totals_clamp_after_deduction_and_ignore_ineligible_flows() {
     let (r, mut g, _, _) = fixture();
     let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    g.players.get_mut(c).unwrap().met.insert(b);
     let threshold = culture::tourist_threshold(&g);
     g.systems
         .culture
@@ -1189,6 +1243,19 @@ fn researched_enlightenment_halves_religious_tourism_until_cristo_redentor() {
     set_target_religion(&mut g, other);
     assert_eq!(culture::tourism_to(&r, &g, actor, target), 1800);
 
+    g.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .clear();
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 3400);
+    set_target_religion(&mut g, ReligionId(u32::MAX));
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 3400);
+    set_target_religion(&mut g, other);
+    g.players.get_mut(actor).unwrap().religion = Some(ReligionId(u32::MAX));
+    assert_eq!(culture::tourism_to(&r, &g, actor, target), 3400);
+    g.players.get_mut(actor).unwrap().religion = Some(rel);
+
     let enlightenment = "enlightenment";
     let prerequisites = r.civics[enlightenment].prerequisites.clone();
     g.players
@@ -1277,6 +1344,66 @@ fn researched_enlightenment_halves_religious_tourism_until_cristo_redentor() {
         .remove(enlightenment);
     assert_eq!(culture::tourism_to(&custom_rules, &g, actor, target), 1000);
 }
+#[test]
+fn religious_tourism_halves_each_city_subtotal_before_combining_them() {
+    let (mut r, mut g, home, foreign) = fixture();
+    let [actor, target] = [PlayerId(0), PlayerId(1)];
+    let second = g.cities.insert(City {
+        owner: actor,
+        ..City::default()
+    });
+    let home_faith = g.world.religions.insert(Religion {
+        founder: actor,
+        holy_city: Some(home),
+        ..Religion::default()
+    });
+    let other_faith = g.world.religions.insert(Religion {
+        founder: target,
+        holy_city: Some(second),
+        ..Religion::default()
+    });
+    let home_player = g.players.get_mut(actor).unwrap();
+    home_player.cities.push(second);
+    home_player.religion = Some(home_faith);
+    home_player.technologies.insert("computers".into());
+    let foreign_player = g.players.get_mut(target).unwrap();
+    foreign_player
+        .civics
+        .extend(["early_empire".into(), "enlightenment".into()]);
+    g.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .insert(other_faith, 5);
+    let mut wonder = r.wonders["st_basils_cathedral"].clone();
+    let modifier = Operation::AddPercent(Value::Tourism {
+        source: TourismSource::Religious,
+        percent: 100,
+    });
+    let rule = wonder
+        .modifier_rules
+        .iter_mut()
+        .find(|rule| rule.operations.contains(&modifier))
+        .unwrap();
+    rule.operations = vec![Operation::AddPercent(Value::Tourism {
+        source: TourismSource::Religious,
+        percent: 1,
+    })];
+    r.wonders
+        .insert("st_basils_cathedral".into(), wonder.clone());
+    r.wonders.insert("second_religious_wonder".into(), wonder);
+    g.world.wonders.insert("st_basils_cathedral".into(), home);
+    g.world
+        .wonders
+        .insert("second_religious_wonder".into(), second);
+    let sources = culture::tourism_sources(&r, &g, actor);
+    assert_eq!(sources.religious, 2020);
+    assert_eq!(
+        culture::tourism_to(&r, &g, actor, target) - sources.secular,
+        504, // Each city retains 1010 / 2 / 2, with truncation before adding.
+    );
+}
+
 #[test]
 fn park_is_vertical_and_amenities_follow_city() {
     let (r, mut g, c, _) = fixture();

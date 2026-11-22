@@ -88,7 +88,7 @@ impl Plan {
                     && player.cities.is_empty()
                     && player.units.is_empty()
                 {
-                    player.alive = false;
+                    crate::lifecycle::eliminate_player(rules, game, owner);
                     return Some(owner);
                 }
             }

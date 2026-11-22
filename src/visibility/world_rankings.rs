@@ -2,7 +2,7 @@
 
 pub use crate::systems::ScienceVictoryMilestone;
 use crate::{
-    culture::CultureObservation,
+    culture::{CultureObservation, CultureRivalProgress},
     ids::PlayerId,
     model::{Game, PlayerKind, VictoryKind},
     rules::Ruleset,
@@ -19,6 +19,9 @@ use std::collections::BTreeMap;
 pub struct WorldRankings {
     /// Surviving major civilizations, indexed in PlayerId order.
     pub civilizations: BTreeMap<PlayerId, VictoryProgress>,
+    /// The observer's own directed Tourism and Cultural Dominance.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub culture_rivals: BTreeMap<PlayerId, CultureRivalProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diplomatic_victory_point_goal: Option<u32>,
     /// Known majors whose capital is required, including eliminated claimants.
@@ -101,7 +104,7 @@ pub(super) fn observe(
             }
         }
     }
-    if enabled(VictoryKind::Culture) {
+    let culture_rivals = if enabled(VictoryKind::Culture) {
         for &(player, domestic_tourists, visiting_tourists) in &culture.race {
             if let Some(progress) = civilizations.get_mut(&player) {
                 progress.culture = Some(CultureVictoryProgress {
@@ -110,7 +113,10 @@ pub(super) fn observe(
                 });
             }
         }
-    }
+        culture.rivals.clone()
+    } else {
+        BTreeMap::new()
+    };
     let known_capital_claimants = domination.then(|| {
         let (claimants, counts) = domination_capital_counts(game, known.iter().map(|&(_, p)| p));
         for (holder, count) in counts {
@@ -134,6 +140,7 @@ pub(super) fn observe(
 
     Some(WorldRankings {
         civilizations,
+        culture_rivals,
         diplomatic_victory_point_goal: diplomacy.then_some(DIPLOMATIC_VICTORY_POINT_GOAL),
         known_capital_claimants,
     })

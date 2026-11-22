@@ -5,6 +5,7 @@ use crate::modifier::{TourismPolicyScope, policy_tourism_percents};
 use crate::ordinary_content::{
     TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
 };
+use std::cell::OnceCell;
 
 pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
     let works: Vec<_> = game
@@ -268,7 +269,22 @@ fn era_number(era: Era) -> i32 {
         Era::Future => 8,
     }
 }
-pub fn tourism_sources(rules: &Ruleset, game: &Game, actor: PlayerId) -> TourismSources {
+#[derive(Default)]
+struct TourismOutput {
+    secular: i64,
+    religious_by_city: BTreeMap<CityId, i64>,
+}
+
+impl TourismOutput {
+    fn totals(&self) -> TourismSources {
+        TourismSources {
+            secular: self.secular,
+            religious: self.religious_by_city.values().sum(),
+        }
+    }
+}
+
+fn empire_tourism_sources(rules: &Ruleset, game: &Game, actor: PlayerId) -> TourismOutput {
     let mut sources = tourism_sources_in(rules, game, actor, TourismScope::Empire);
     if let Some(partner) = crate::diplomacy::cultural_alliance_partner(game, actor) {
         // Start from the ally's own sources so neither partner re-shares Tourism.
@@ -276,17 +292,24 @@ pub fn tourism_sources(rules: &Ruleset, game: &Game, actor: PlayerId) -> Tourism
         let secular = ally.secular + adjacency_tourism(rules, game, partner);
         let divisor = i64::from(crate::diplomacy::TOURISM_SHARE_DIVISOR);
         sources.secular += secular.max(0) / divisor;
-        sources.religious += ally.religious.max(0) / divisor;
+        for (city, religious) in ally.religious_by_city {
+            *sources.religious_by_city.entry(city).or_default() += religious.max(0) / divisor;
+        }
     }
     sources
 }
+
+pub fn tourism_sources(rules: &Ruleset, game: &Game, actor: PlayerId) -> TourismSources {
+    empire_tourism_sources(rules, game, actor).totals()
+}
+
 pub fn tourism_sources_in_city(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     city: CityId,
 ) -> TourismSources {
-    tourism_sources_in(rules, game, actor, TourismScope::City(city))
+    tourism_sources_in(rules, game, actor, TourismScope::City(city)).totals()
 }
 
 #[derive(Clone, Copy)]
@@ -309,14 +332,14 @@ fn tourism_sources_in(
     game: &Game,
     actor: PlayerId,
     scope: TourismScope,
-) -> TourismSources {
+) -> TourismOutput {
     let Some(p) = game.players.get(actor) else {
-        return TourismSources::default();
+        return TourismOutput::default();
     };
     if matches!(scope, TourismScope::City(city) if !owned(game, actor, city)) {
-        return TourismSources::default();
+        return TourismOutput::default();
     }
-    let mut out = TourismSources::default();
+    let mut out = TourismOutput::default();
     let (mut art_tourism, mut music_tourism) = (0, 0);
     for (source, percent) in
         policy_tourism_percents(rules, game, actor, TourismPolicyScope::SourceOutput)
@@ -391,7 +414,7 @@ fn tourism_sources_in(
             None => local,
         };
         if kind == WorkKind::Relic {
-            out.religious += n;
+            *out.religious_by_city.entry(slot.city).or_default() += n;
         } else {
             out.secular += n;
         }
@@ -474,7 +497,7 @@ fn tourism_sources_in(
             .filter(|&c| included(c) && owned(game, actor, c))
         {
             let local = city_bonuses.get(&city).map_or(0, |b| b.religious);
-            out.religious += 800 * (100 + local) / 100;
+            *out.religious_by_city.entry(city).or_default() += 800 * (100 + local) / 100;
         }
     }
     if p.civics.contains("conservation") {
@@ -514,7 +537,9 @@ fn tourism_sources_in(
     }
     let global = global_tourism_percent(rules, game, actor);
     out.secular = out.secular * i64::from(global.max(0)) / 100;
-    out.religious = out.religious * i64::from(global.max(0)) / 100;
+    for religious in out.religious_by_city.values_mut() {
+        *religious = *religious * i64::from(global) / 100;
+    }
     out
 }
 
@@ -665,12 +690,8 @@ pub fn tourism_to_with_rules(
     actor: PlayerId,
     target: PlayerId,
 ) -> i64 {
-    tourism_pressure(rules, game, actor, target, || {
-        (
-            tourism_sources(rules, game, actor),
-            adjacency_tourism(rules, game, actor),
-        )
-    })
+    let sources = OnceCell::new();
+    tourism_pressure(rules, game, actor, target, &sources, true)
 }
 pub fn tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let s = tourism_sources(rules, game, actor);
@@ -735,14 +756,29 @@ pub fn government_tourism_percent(a: &str, b: &str) -> i32 {
         }
     }
 }
-fn majority_religion(game: &Game, actor: PlayerId) -> Option<ReligionId> {
-    crate::religion::empire_majority(game, actor)
+pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
+    let sources = OnceCell::new();
+    tourism_pressure(rules, game, actor, target, &sources, false)
 }
 
-pub fn tourism_to(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
-    tourism_pressure(rules, game, actor, target, || {
-        (tourism_sources(rules, game, actor), 0)
-    })
+pub(super) struct PressureSources {
+    empire: TourismOutput,
+    adjacency: i64,
+    film: OnceCell<TourismOutput>,
+}
+
+impl PressureSources {
+    fn new(rules: &Ruleset, game: &Game, actor: PlayerId, include_adjacency: bool) -> Self {
+        Self {
+            empire: empire_tourism_sources(rules, game, actor),
+            adjacency: if include_adjacency {
+                adjacency_tourism(rules, game, actor)
+            } else {
+                0
+            },
+            film: OnceCell::new(),
+        }
+    }
 }
 
 pub(super) fn tourism_pressure(
@@ -750,7 +786,8 @@ pub(super) fn tourism_pressure(
     game: &Game,
     actor: PlayerId,
     target: PlayerId,
-    sources: impl FnOnce() -> (TourismSources, i64),
+    sources: &OnceCell<PressureSources>,
+    include_adjacency: bool,
 ) -> i64 {
     let Some(p) = game.players.get(actor) else {
         return 0;
@@ -758,29 +795,57 @@ pub(super) fn tourism_pressure(
     let Some(q) = game.players.get(target) else {
         return 0;
     };
-    if actor == target || q.kind != PlayerKind::Major {
+    if actor == target || q.kind != PlayerKind::Major || same_team(p, q) {
         return 0;
     }
-    let (mut sources, adjacency) = sources();
-    if q.era >= Era::Modern {
-        for &city in &p.cities {
-            if building(game, city, "film_studio") {
-                let bonus = tourism_sources_in_city(rules, game, actor, city);
-                sources.secular += bonus.secular;
-                sources.religious += bonus.religious;
+    let sources =
+        sources.get_or_init(|| PressureSources::new(rules, game, actor, include_adjacency));
+    let film = (q.era >= Era::Modern).then(|| {
+        sources.film.get_or_init(|| {
+            let mut bonus_output = TourismOutput::default();
+            for &city in &p.cities {
+                if building(game, city, "film_studio") {
+                    let bonus = tourism_sources_in_city(rules, game, actor, city);
+                    bonus_output.secular += bonus.secular;
+                    bonus_output.religious_by_city.insert(city, bonus.religious);
+                }
             }
-        }
-    }
-    if p.religion.is_some() && p.religion != majority_religion(game, target) {
-        sources.religious /= 2;
-    }
+            bonus_output
+        })
+    });
+    let secular = sources.empire.secular + film.map_or(0, |bonus| bonus.secular);
+    let valid_religion = |id: &ReligionId| game.world.religions.contains(*id);
+    let has_mismatch = !sources.empire.religious_by_city.is_empty()
+        && p.religion.filter(valid_religion).is_some_and(|home| {
+            crate::religion::empire_majority(game, target)
+                .filter(valid_religion)
+                .is_some_and(|rival| home != rival)
+        });
     // Custom rulesets may still define the key formerly recognized by Tourism.
     let has_enlightenment = q.civics.contains("enlightenment")
         || (q.civics.contains("the_enlightenment")
             && rules.civics.contains_key("the_enlightenment"));
-    if has_enlightenment && !no_religious_tourism_penalty(rules, game, actor) {
-        sources.religious /= 2;
-    }
+    let reduced_by_enlightenment =
+        has_enlightenment && !no_religious_tourism_penalty(rules, game, actor);
+    let religious: i64 = sources
+        .empire
+        .religious_by_city
+        .iter()
+        .map(|(&city, &base)| {
+            let bonus = film
+                .and_then(|bonus| bonus.religious_by_city.get(&city))
+                .copied()
+                .unwrap_or(0);
+            let mut local = base + bonus;
+            if has_mismatch {
+                local /= 2;
+            }
+            if reduced_by_enlightenment {
+                local /= 2;
+            }
+            local
+        })
+        .sum();
     let mut percent = 100 + i64::from(government_tourism_percent(&p.government, &q.government));
     // Permission is directional: the destination must open its borders to the source.
     if crate::diplomacy::has_open_borders(rules, game, target, actor) {
@@ -795,7 +860,7 @@ pub(super) fn tourism_pressure(
                 .sum::<i64>();
     }
     let percent = percent.max(0);
-    ((sources.secular + sources.religious) * percent / 100).max(0) + adjacency * percent / 100
+    ((secular + religious) * percent / 100).max(0) + sources.adjacency * percent / 100
 }
 pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
     let n = game
@@ -804,7 +869,13 @@ pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {
         .lifetime_culture
         .entry(actor)
         .or_default();
-    *n = n.saturating_add(i64::from(amount.max(0)));
+    let previous = *n;
+    *n = previous.saturating_add(i64::from(amount.max(0)));
+    let current = *n;
+    let threshold = domestic_threshold(game);
+    if previous / threshold != current / threshold {
+        settle_dominance(game);
+    }
 }
 pub fn tourist_threshold(game: &Game) -> i64 {
     let major_count = game.systems.culture.initial_major_count.unwrap_or_else(|| {
@@ -817,6 +888,18 @@ pub fn tourist_threshold(game: &Game) -> i64 {
         .saturating_mul(i64::from(major_count.max(1)))
 }
 pub fn accrue_tourism(game: &mut Game, actor: PlayerId, target: PlayerId, amount: i64) {
+    accrue_tourism_batch(game, actor, [(target, amount)]);
+}
+
+pub(crate) fn accrue_tourism_batch(
+    game: &mut Game,
+    actor: PlayerId,
+    amounts: impl IntoIterator<Item = (PlayerId, i64)>,
+) {
+    let mut amounts = amounts.into_iter().peekable();
+    if amounts.peek().is_none() {
+        return;
+    }
     if game.systems.culture.initial_major_count.is_none() {
         game.systems.culture.initial_major_count = Some(
             game.players
@@ -826,32 +909,53 @@ pub fn accrue_tourism(game: &mut Game, actor: PlayerId, target: PlayerId, amount
                 .max(1) as u32,
         );
     }
-    let n = game
+    let threshold = tourist_threshold(game);
+    let mut changed = false;
+    let pressures = game
         .systems
         .culture
         .tourism_by_target
         .entry(actor)
-        .or_default()
-        .entry(target)
         .or_default();
-    *n = n.saturating_add(amount.max(0));
+    for (target, amount) in amounts {
+        let entry = pressures.entry(target).or_default();
+        let previous = *entry;
+        *entry = previous.saturating_add(amount.max(0));
+        changed |= whole_visits(previous, threshold) != whole_visits(*entry, threshold);
+    }
+    if changed {
+        settle_dominance(game);
+    }
 }
+
 pub(super) fn living_major(game: &Game, player: PlayerId) -> bool {
     game.players
         .get(player)
         .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
 }
 
-fn gross_domestic_tourists(game: &Game, origin: PlayerId) -> i64 {
-    let culture = game
-        .systems
-        .culture
-        .lifetime_culture
-        .get(&origin)
-        .copied()
-        .unwrap_or_default();
-    let threshold = 10000 * i64::from(crate::environment::speed_percent(game)) / 100;
-    culture.max(0) / threshold
+fn same_team(a: &Player, b: &Player) -> bool {
+    a.team.is_some() && a.team == b.team
+}
+
+pub(super) fn eligible_rival(game: &Game, actor: PlayerId, rival: PlayerId) -> bool {
+    actor != rival
+        && game
+            .players
+            .get(actor)
+            .zip(game.players.get(rival))
+            .is_some_and(|(a, b)| {
+                a.alive
+                    && b.alive
+                    && a.kind == PlayerKind::Major
+                    && b.kind == PlayerKind::Major
+                    && a.met.contains(&rival)
+                    && !same_team(a, b)
+            })
+}
+
+fn domestic_threshold(game: &Game) -> i64 {
+    100 * i64::from(crate::environment::speed_percent(game))
 }
 
 fn whole_visits(pressure: i64, threshold: i64) -> i64 {
@@ -862,53 +966,29 @@ fn tourist_count(count: i64) -> u32 {
     count.clamp(0, i64::from(u32::MAX)) as u32
 }
 
-/// Remaining domestic tourists after rival visits. Lifetime Culture and tourism
-/// pressure remain the authoritative counters.
 pub fn domestic_tourists(game: &Game, origin: PlayerId) -> u32 {
     if !living_major(game, origin) {
         return 0;
     }
-    let gross = gross_domestic_tourists(game, origin);
-    if gross == 0 {
-        return 0;
-    }
-    let threshold = tourist_threshold(game);
-    let drawn = game
-        .systems
-        .culture
-        .tourism_by_target
-        .iter()
-        .filter(|(actor, _)| **actor != origin && living_major(game, **actor))
-        .filter_map(|(_, pressures)| pressures.get(&origin))
-        .map(|&pressure| whole_visits(pressure, threshold))
-        .fold(0i64, i64::saturating_add);
-    tourist_count(gross - drawn)
+    let (domestic, _) = visitors_from_origin(game, origin, tourist_threshold(game));
+    tourist_count(domestic)
 }
 
 pub fn visiting_tourists(game: &Game, actor: PlayerId) -> u32 {
     if !living_major(game, actor) {
         return 0;
     }
-    let Some(pressures) = game.systems.culture.tourism_by_target.get(&actor) else {
-        return 0;
-    };
-    let threshold = tourist_threshold(game);
-    let visiting = pressures
-        .iter()
-        .filter(|(origin, _)| **origin != actor && living_major(game, **origin))
-        .map(|(_, &pressure)| whole_visits(pressure, threshold))
-        .fold(0i64, i64::saturating_add);
-    tourist_count(visiting)
+    TouristSettlement::new(game).visiting(actor)
 }
 
 #[derive(Default)]
 pub(super) struct TouristCounts {
-    domestic: i64,
-    visiting: i64,
+    pub(super) domestic: i64,
+    pub(super) visiting: i64,
 }
 
 impl TouristCounts {
-    pub(super) fn domestic(&self) -> u32 {
+    fn domestic(&self) -> u32 {
         tourist_count(self.domestic)
     }
 
@@ -917,53 +997,113 @@ impl TouristCounts {
     }
 }
 
-/// Count each flow once when several players' totals are needed together.
-pub(super) fn tourist_counts(game: &Game) -> BTreeMap<PlayerId, TouristCounts> {
-    let mut counts: BTreeMap<_, _> = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .map(|(id, _)| {
-            (
-                id,
-                TouristCounts {
-                    domestic: gross_domestic_tourists(game, id),
-                    visiting: 0,
-                },
-            )
-        })
-        .collect();
-    let threshold = tourist_threshold(game);
-    for (&actor, pressures) in &game.systems.culture.tourism_by_target {
-        if !counts.contains_key(&actor) {
-            continue;
-        }
-        let mut visiting = 0i64;
-        for (&origin, &pressure) in pressures {
-            if origin != actor
-                && let Some(origin_counts) = counts.get_mut(&origin)
-            {
-                let visits = whole_visits(pressure, threshold);
-                origin_counts.domestic = (origin_counts.domestic - visits).max(0);
-                visiting = visiting.saturating_add(visits);
+/// A canonical snapshot of settled flows and their totals. Lifetime pressure and
+/// Culture are the persisted inputs. Both sides of a visit use the same allocation.
+pub(crate) struct TouristSettlement {
+    pub(super) counts: BTreeMap<PlayerId, TouristCounts>,
+    by_pair: BTreeMap<(PlayerId, PlayerId), i64>,
+}
+
+impl TouristSettlement {
+    pub(crate) fn new(game: &Game) -> Self {
+        let mut counts: BTreeMap<_, _> = game
+            .players
+            .iter()
+            .filter(|(id, _)| living_major(game, *id))
+            .map(|(id, _)| (id, TouristCounts::default()))
+            .collect();
+        let threshold = tourist_threshold(game);
+        let mut by_pair = BTreeMap::new();
+        for origin in counts.keys().copied().collect::<Vec<_>>() {
+            let (domestic, visits) = visitors_from_origin(game, origin, threshold);
+            counts.get_mut(&origin).unwrap().domestic = domestic;
+            for (destination, visits) in visits {
+                let destination_counts = counts.get_mut(&destination).unwrap();
+                destination_counts.visiting = destination_counts.visiting.saturating_add(visits);
+                by_pair.insert((destination, origin), visits);
             }
         }
-        counts.get_mut(&actor).unwrap().visiting = visiting;
+        Self { counts, by_pair }
     }
-    counts
+
+    pub(crate) fn visiting(&self, actor: PlayerId) -> u32 {
+        self.counts.get(&actor).map_or(0, TouristCounts::visiting)
+    }
+
+    fn from(&self, actor: PlayerId, origin: PlayerId) -> u32 {
+        self.by_pair
+            .get(&(actor, origin))
+            .copied()
+            .map_or(0, tourist_count)
+    }
+
+    pub(crate) fn has_culture_victory(&self, game: &Game, actor: PlayerId) -> bool {
+        let Some(counts) = self.counts.get(&actor).filter(|counts| counts.visiting > 0) else {
+            return false;
+        };
+        let player = game.players.get(actor).unwrap();
+        let mut rivals = self
+            .counts
+            .iter()
+            .filter(|&(&id, _)| id != actor && !same_team(player, game.players.get(id).unwrap()))
+            .peekable();
+        rivals.peek().is_some() && rivals.all(|(_, other)| counts.visiting > other.domestic)
+    }
+}
+
+fn visitors_from_origin(
+    game: &Game,
+    origin: PlayerId,
+    threshold: i64,
+) -> (i64, Vec<(PlayerId, i64)>) {
+    let pool = whole_visits(
+        game.systems
+            .culture
+            .lifetime_culture
+            .get(&origin)
+            .copied()
+            .unwrap_or_default(),
+        domestic_threshold(game),
+    );
+    if pool == 0 {
+        return (0, Vec::new());
+    }
+    let mut demands: Vec<_> = game
+        .systems
+        .culture
+        .tourism_by_target
+        .iter()
+        .filter_map(|(&destination, pressure)| {
+            let demand = whole_visits(*pressure.get(&origin)?, threshold);
+            (demand > 0 && eligible_rival(game, destination, origin))
+                .then_some((destination, demand))
+        })
+        .collect();
+    let total: i128 = demands.iter().map(|&(_, demand)| i128::from(demand)).sum();
+    if total <= i128::from(pool) {
+        return (pool - total as i64, demands);
+    }
+
+    // Oversubscription uses proportional whole demand, with remaining tourists
+    // assigned by fractional remainder and then by ascending PlayerId.
+    let mut left = pool;
+    let mut remainders = Vec::with_capacity(demands.len());
+    for (index, (destination, visits)) in demands.iter_mut().enumerate() {
+        let scaled = i128::from(*visits) * i128::from(pool);
+        *visits = (scaled / total) as i64;
+        left -= *visits;
+        remainders.push((std::cmp::Reverse(scaled % total), *destination, index));
+    }
+    remainders.sort_unstable();
+    for (_, _, index) in remainders.into_iter().take(left as usize) {
+        demands[index].1 += 1;
+    }
+    demands.retain(|&(_, visits)| visits > 0);
+    (0, demands)
 }
 
 pub fn has_culture_victory(game: &Game, actor: PlayerId) -> bool {
-    let visiting = visiting_tourists(game, actor);
-    if visiting == 0 {
-        return false;
-    }
-    let mut rivals = game
-        .players
-        .iter()
-        .filter(|(id, p)| *id != actor && p.alive && p.kind == PlayerKind::Major)
-        .peekable();
-    rivals.peek().is_some() && rivals.all(|(id, _)| visiting > domestic_tourists(game, id))
+    TouristSettlement::new(game).has_culture_victory(game, actor)
 }
 fn relic_destination(
     game: &Game,
@@ -1041,17 +1181,26 @@ pub struct CultureObservation {
     pub race: Vec<(PlayerId, u32, u32)>,
     pub tourism: i32,
     pub lifetime_pressure: BTreeMap<PlayerId, i64>,
+    /// The observer's own directed relations with contacted major rivals.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rivals: BTreeMap<PlayerId, CultureRivalProgress>,
     /// Own state and public prices needed to derive choices without reading Game.
     #[serde(default)]
     pub actions: Option<CultureActionFacts>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CultureRivalProgress {
+    pub visiting_tourists_from: u32,
+    pub culturally_dominates: bool,
+}
+
 pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> CultureObservation {
     observation_with_tourism(game, actor, tourism(rules, game, actor))
 }
 
 fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> CultureObservation {
     let met = game.players.get(actor).map(|p| &p.met);
-    let tourists = tourist_counts(game);
+    let tourists = TouristSettlement::new(game);
     let no_tourists = TouristCounts::default();
     CultureObservation {
         actions: None,
@@ -1080,8 +1229,23 @@ fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> Cultu
                 p.kind == PlayerKind::Major && (*id == actor || met.is_some_and(|m| m.contains(id)))
             })
             .map(|(id, _)| {
-                let counts = tourists.get(&id).unwrap_or(&no_tourists);
+                let counts = tourists.counts.get(&id).unwrap_or(&no_tourists);
                 (id, counts.domestic(), counts.visiting())
+            })
+            .collect(),
+        rivals: met
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&rival| eligible_rival(game, actor, rival))
+            .map(|rival| {
+                (
+                    rival,
+                    CultureRivalProgress {
+                        visiting_tourists_from: tourists.from(actor, rival),
+                        culturally_dominates: culturally_dominates(game, actor, rival),
+                    },
+                )
             })
             .collect(),
         tourism,
@@ -1090,8 +1254,11 @@ fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> Cultu
             .culture
             .tourism_by_target
             .get(&actor)
-            .cloned()
-            .unwrap_or_default(),
+            .into_iter()
+            .flatten()
+            .filter(|(target, _)| met.is_some_and(|players| players.contains(target)))
+            .map(|(&target, &pressure)| (target, pressure))
+            .collect(),
     }
 }
 
@@ -1172,7 +1339,10 @@ pub fn observation_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
 pub(crate) fn on_district_removed(game: &mut Game, district: &crate::model::District) {
     for (index, work) in game.systems.culture.works.iter().enumerate() {
         if work.location.city() == Some(district.city)
-            && work.location.building().is_some_and(|key| district.buildings.is_installed(key))
+            && work
+                .location
+                .building()
+                .is_some_and(|key| district.buildings.is_installed(key))
         {
             game.systems.culture.destroyed_works.insert(index as u32);
         }

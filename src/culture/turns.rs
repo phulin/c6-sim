@@ -1,4 +1,4 @@
-use super::tourism::{adjacency_tourism, tourism_pressure};
+use super::tourism::{eligible_rival, tourism_pressure};
 use super::*;
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     crate::culture::turn_upkeep(rules, game, actor);
@@ -14,28 +14,13 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .met
         .iter()
         .copied()
-        .filter(|&id| {
-            id != actor
-                && game
-                    .players
-                    .get(id)
-                    .is_some_and(|q| q.alive && q.kind == PlayerKind::Major)
-        })
+        .filter(|&target| eligible_rival(game, actor, target))
         .map(|target| {
-            let pressure = tourism_pressure(rules, game, actor, target, || {
-                *sources.get_or_init(|| {
-                    (
-                        tourism_sources(rules, game, actor),
-                        adjacency_tourism(rules, game, actor),
-                    )
-                })
-            });
+            let pressure = tourism_pressure(rules, game, actor, target, &sources, true);
             (target, pressure)
         })
         .collect();
-    for (target, amount) in targets {
-        accrue_tourism(game, actor, target, amount);
-    }
+    accrue_tourism_batch(game, actor, targets);
     for (class, n) in points {
         earn_person_points(rules, game, actor, class.key(), n);
     }
@@ -206,6 +191,24 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
 }
 pub fn validate_state(game: &Game) -> Vec<String> {
     let mut errors = validate_archaeologists(game);
+    let major = |id| {
+        game.players
+            .get(id)
+            .is_some_and(|p| p.kind == PlayerKind::Major)
+    };
+    if game
+        .systems
+        .culture
+        .cultural_dominance
+        .iter()
+        .any(|(&actor, rivals)| {
+            !major(actor)
+                || rivals.is_empty()
+                || rivals.iter().any(|&rival| actor == rival || !major(rival))
+        })
+    {
+        errors.push("invalid Cultural Dominance pair".into());
+    }
     if !site_history::valid_history(game) {
         errors.push("invalid archaeology history plot, participants or generation state".into());
     }
