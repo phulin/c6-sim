@@ -526,6 +526,11 @@ pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) 
                     .get(r.destination)
                     .is_some_and(|c| c.owner == target)
         })) as i32;
+    let alliance_or_listening_post = if alliance(game, observer, target).is_some() {
+        1
+    } else {
+        crate::espionage::diplomatic_visibility(game, observer, target)
+    };
     (mission
         + crate::culture::empire_bonus(
             game,
@@ -535,8 +540,8 @@ pub fn diplomatic_visibility(game: &Game, observer: PlayerId, target: PlayerId) 
         + crate::civilization::complete::visibility_bonus(game, observer, target)
         + trade
         + p.is_some_and(|p| p.technologies.contains("printing")) as i32
-        + crate::espionage::diplomatic_visibility(game, observer, target))
-    .min(4)
+        + alliance_or_listening_post)
+        .min(4)
 }
 pub fn visibility_combat_bonus(game: &Game, actor: PlayerId, target: PlayerId) -> i32 {
     crate::civilization::complete::visibility_strength_multiplier(game, actor)

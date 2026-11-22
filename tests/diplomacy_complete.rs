@@ -385,6 +385,8 @@ fn alliances_gain_levels_keep_experience_and_apply_typed_benefits() {
 }
 #[test]
 fn missions_are_pending_and_directional_observations_exclude_other_deals() {
+    use c6_sim::{espionage, trade::TradeRoute};
+
     let (r, mut g) = fixture();
     act(
         &r,
@@ -415,6 +417,86 @@ fn missions_are_pending_and_directional_observations_exclude_other_deals() {
         serde_json::to_value(d::observe(&r, &g, PlayerId(0))).unwrap(),
         serde_json::to_value(d::observe(&r, &restored, PlayerId(0))).unwrap()
     );
+
+    let observer = PlayerId(0);
+    let target = PlayerId(1);
+    let origin = city(&mut g, observer.0, observer.0, 200);
+    let destination = city(&mut g, target.0, target.0, 201);
+    let trader = g.units.insert(Unit {
+        owner: observer,
+        kind: "trader".into(),
+        plot: PlotId(200),
+        hp: 100,
+        ..Unit::default()
+    });
+    g.players.get_mut(observer).unwrap().units.push(trader);
+    g.trade_routes.insert(TradeRoute {
+        owner: observer,
+        origin,
+        destination,
+        trader,
+        path: vec![PlotId(200), PlotId(201)],
+        path_domains: vec![],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    });
+    assert_eq!(d::diplomatic_visibility(&g, observer, target), 2);
+    assert_eq!(d::diplomatic_visibility(&g, target, observer), 0);
+
+    let friendship = Terms {
+        friendship: true,
+        ..Terms::default()
+    };
+    deal(&r, &mut g, friendship.clone(), friendship, 30);
+    assert_eq!(d::diplomatic_visibility(&g, observer, target), 2);
+
+    let spy = g.units.insert(Unit {
+        owner: observer,
+        kind: "spy".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    g.players.get_mut(observer).unwrap().units.push(spy);
+    g.systems.espionage.spies.insert(
+        spy,
+        espionage::Spy {
+            owner: observer,
+            level: 2,
+            promotions: Default::default(),
+            promotion_pending: false,
+            sources_until: 0,
+            promotion_offers: Default::default(),
+            status: espionage::MissionState::Active {
+                city: destination,
+                owner: target,
+                mission: espionage::Mission::ListeningPost,
+                district: None,
+                due: g.turn + 8,
+            },
+            intel: vec![],
+        },
+    );
+    assert_eq!(d::diplomatic_visibility(&g, observer, target), 4);
+
+    let alliance = Terms {
+        alliance: Some(AllianceKind::Research),
+        ..Terms::default()
+    };
+    deal(&r, &mut g, alliance.clone(), alliance, 30);
+    let until = d::alliance(&g, observer, target).unwrap().until;
+    // The agreement can be queried before the ongoing Spy mission is reconciled.
+    assert_eq!(d::diplomatic_visibility(&g, observer, target), 3);
+    assert_eq!(d::diplomatic_visibility(&g, target, observer), 1);
+    espionage::reconcile(&r, &mut g);
+
+    g.turn = until - 1;
+    assert_eq!(d::diplomatic_visibility(&g, observer, target), 3);
+    assert_eq!(d::diplomatic_visibility(&g, target, observer), 1);
+    g.turn = until;
+    d::on_round(&r, &mut g);
+    assert_eq!(d::diplomatic_visibility(&g, observer, target), 2);
+    assert_eq!(d::diplomatic_visibility(&g, target, observer), 0);
 }
 #[test]
 fn captive_spy_can_be_exchanged_for_gold_and_favor() {
