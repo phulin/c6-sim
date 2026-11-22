@@ -375,6 +375,7 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         });
     }
     governor_options(o, &mut out);
+    let can_propose = proposed_offer_expiry(o.turn).is_some();
     for (&target, known) in &o.known_players {
         if !known.alive
             || target == actor
@@ -527,7 +528,8 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                 }
             }
         }
-        if (known.kind == PlayerKind::Major || known.at_war)
+        if can_propose
+            && (known.kind == PlayerKind::Major || known.at_war)
             && !pending(view, actor, target, o.turn)
             && (!known.at_war
                 || peer

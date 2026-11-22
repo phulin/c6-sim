@@ -130,6 +130,11 @@ pub(super) enum PreparedAction<'r, C> {
     FormFormation(crate::tactics::FormationPlan),
     Promote(crate::tactics::PromotionPlan),
     Engineer(crate::tactics::EngineerPlan),
+    DiplomaticOfferProposal {
+        plan: crate::diplomacy::OfferProposal,
+        command: C,
+    },
+    DiplomaticOfferWithdrawal(crate::diplomacy::OfferWithdrawal),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
     PromiseRequest(crate::diplomacy::PromiseRequest),
     PromiseResponse(crate::diplomacy::PromiseResponse),
@@ -708,6 +713,30 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::systems::prepare_trade(rules, game, actor, cmd)
                 .map(PreparedAction::Trade);
         }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::Propose {
+            target,
+            give,
+            receive,
+            duration,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            let plan = crate::diplomacy::OfferProposal::prepare(
+                rules,
+                game,
+                actor,
+                *target,
+                (give, receive),
+                *duration,
+            )?;
+            return Ok(PreparedAction::DiplomaticOfferProposal { plan, command });
+        }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::Withdraw {
+            offer,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::OfferWithdrawal::prepare(game, actor, *offer)
+                .map(PreparedAction::DiplomaticOfferWithdrawal);
+        }
         Command::System(crate::systems::SystemCommand::Diplomacy(
             crate::diplomacy::Command::Respond { offer, accept },
         )) => {
@@ -1198,6 +1227,20 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Engineer(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::DiplomaticOfferProposal { plan, command } => {
+            let Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::Propose {
+                give,
+                receive,
+                ..
+            })) = command
+            else {
+                unreachable!("offer proposal plan requires its original command");
+            };
+            events.extend(plan.apply(rules, game, give, receive));
+        }
+        PreparedAction::DiplomaticOfferWithdrawal(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {

@@ -488,7 +488,7 @@ fn promises_refund_refusal_and_track_breaches() {
     assert_eq!(d::grievances(&g, PlayerId(0), PlayerId(1)), 25);
 }
 
-fn promise_engine_fixture() -> (Ruleset, Game) {
+fn diplomatic_engine_fixture() -> (Ruleset, Game) {
     let (r, mut g) = fixture();
     g.turn = 1;
     for actor in [PlayerId(0), PlayerId(1)] {
@@ -509,7 +509,7 @@ fn promise_request_checks_expiry_before_spending_favor() {
         systems::SystemCommand,
     };
 
-    let (r, mut g) = promise_engine_fixture();
+    let (r, mut g) = diplomatic_engine_fixture();
     g.turn = u32::MAX - 29;
     g.world.turn_limit = u32::MAX;
     let requester = PlayerId(0);
@@ -550,7 +550,7 @@ fn promise_request_checks_expiry_before_spending_favor() {
 fn promise_responses_check_actor_and_refunds_saturate() {
     use c6_sim::{engine::Command as EngineCommand, systems::SystemCommand};
 
-    let (r, mut g) = promise_engine_fixture();
+    let (r, mut g) = diplomatic_engine_fixture();
     let requester = PlayerId(0);
     let responder = PlayerId(1);
     let kind = PromiseKind::StopSettling;
@@ -917,6 +917,179 @@ fn mission_proposals_cannot_bypass_one_pending_offer_and_withdrawal() {
     assert!(d::validate(&r, &g, PlayerId(0), &command).is_ok());
     assert!(g.systems.diplomacy.missions.is_empty());
 }
+
+fn assert_offer_rejected(sim: &mut Simulator, actor: PlayerId, command: Command, reason: &str) {
+    use c6_sim::{
+        engine::{Command as EngineCommand, Error},
+        systems::SystemCommand,
+    };
+
+    let snapshot = sim.snapshot_json().unwrap();
+    assert_eq!(
+        d::apply(&sim.rules, &mut sim.game, actor, command.clone()),
+        [format!("diplomatic offer command rejected: {reason}")]
+    );
+    assert_eq!(
+        d::apply_checked(&sim.rules, &mut sim.game, actor, command.clone()).unwrap_err(),
+        reason
+    );
+    let engine_command = EngineCommand::System(SystemCommand::Diplomacy(command));
+    assert_eq!(
+        sim.validate(actor, &engine_command).unwrap_err(),
+        Error::Invalid(reason.into())
+    );
+    assert_eq!(
+        sim.execute(actor, engine_command).unwrap_err(),
+        Error::Invalid(reason.into())
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+}
+
+#[test]
+fn offer_proposals_check_bilateral_terms_and_leave_counterpart_assets_conditional() {
+    use c6_sim::{
+        action_space::ActionFamily, engine::Command as EngineCommand, systems::SystemCommand,
+    };
+
+    let (r, mut g) = diplomatic_engine_fixture();
+    let proposer = PlayerId(0);
+    let target = PlayerId(1);
+    g.players.get_mut(target).unwrap().gold = 0;
+    let proposal = |give| Command::Propose {
+        target,
+        give,
+        receive: Terms {
+            gold: 100,
+            ..Terms::default()
+        },
+        duration: 10,
+    };
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    assert_offer_rejected(
+        &mut sim,
+        proposer,
+        proposal(Terms {
+            friendship: true,
+            ..Terms::default()
+        }),
+        "mutual treaty terms must match",
+    );
+    let command = proposal(Terms::default());
+    let mut late_game = sim.game.clone();
+    late_game.turn = u32::MAX - 9;
+    late_game.world.turn_limit = u32::MAX;
+    let mut late_sim = Simulator::new(sim.rules.clone(), late_game).unwrap();
+    assert!(
+        !d::action_options(
+            &late_sim.rules,
+            &diplomatic_view(&late_sim.rules, &late_sim.game, proposer)
+        )
+        .iter()
+        .any(|family| matches!(&family.choices, ActionFamily::NegotiatedDeal(_)))
+    );
+    assert_offer_rejected(
+        &mut late_sim,
+        proposer,
+        command.clone(),
+        "diplomatic offer expiry exceeds the supported turn range",
+    );
+
+    let mut standalone = sim.game.clone();
+    let standalone_events = d::apply(&sim.rules, &mut standalone, proposer, command.clone());
+    let engine_command = EngineCommand::System(SystemCommand::Diplomacy(command.clone()));
+    sim.validate(proposer, &engine_command).unwrap();
+    let report = sim.execute(proposer, engine_command).unwrap();
+    assert_eq!(standalone_events, ["Diplomatic action completed"]);
+    assert_eq!(report.events[0], standalone_events[0]);
+    let stored = &sim.game.systems.diplomacy.offers[0];
+    assert_eq!(
+        serde_json::to_value(stored).unwrap(),
+        serde_json::to_value(&standalone.systems.diplomacy.offers[0]).unwrap()
+    );
+    assert_eq!(stored.expires, 11);
+    assert_eq!(stored.receive.gold, 100);
+    assert_eq!(sim.game.players.get(target).unwrap().gold, 0);
+    assert_offer_rejected(
+        &mut sim,
+        proposer,
+        command,
+        "an offer is already pending for this pair",
+    );
+}
+
+#[test]
+fn pending_offers_enforce_response_and_withdrawal_authority() {
+    use c6_sim::{engine::Command as EngineCommand, systems::SystemCommand};
+
+    let (r, mut g) = diplomatic_engine_fixture();
+    let proposer = PlayerId(0);
+    for target in [PlayerId(1), PlayerId(2)] {
+        act(
+            &r,
+            &mut g,
+            proposer.0,
+            Command::Propose {
+                target,
+                give: Terms {
+                    gold: 100,
+                    ..Terms::default()
+                },
+                receive: Terms::default(),
+                duration: 10,
+            },
+        );
+    }
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    for (offer, reason) in [
+        (0, "offer is not pending for this player"),
+        (u32::MAX, "unknown offer"),
+    ] {
+        assert_offer_rejected(
+            &mut sim,
+            proposer,
+            Command::Respond {
+                offer,
+                accept: false,
+            },
+            reason,
+        );
+    }
+
+    sim.game.turn = 10;
+    let withdrawal = Command::Withdraw { offer: 0 };
+    let mut standalone = sim.game.clone();
+    let events = d::apply(&sim.rules, &mut standalone, proposer, withdrawal.clone());
+    let report = sim
+        .execute(
+            proposer,
+            EngineCommand::System(SystemCommand::Diplomacy(withdrawal)),
+        )
+        .unwrap();
+    assert_eq!(events, ["Diplomatic action completed"]);
+    assert_eq!(report.events[0], events[0]);
+    assert_eq!(
+        standalone.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Withdrawn)
+    );
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Withdrawn)
+    );
+
+    sim.game.turn = 11;
+    assert_offer_rejected(
+        &mut sim,
+        proposer,
+        Command::Withdraw { offer: 1 },
+        "no pending own offer",
+    );
+    d::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[1].outcome,
+        Some(OfferOutcome::Expired)
+    );
+}
+
 #[test]
 fn pending_city_disposition_cannot_be_bypassed_with_a_gift() {
     let (r, mut g) = fixture();

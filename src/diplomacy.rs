@@ -454,6 +454,18 @@ pub fn validate(
         return prepare_defection_response(rules, game, actor, *city, *accept).map(|_| ());
     }
     match cmd {
+        Command::Propose {
+            target,
+            give,
+            receive,
+            duration,
+        } => {
+            return OfferProposal::prepare(rules, game, actor, *target, (give, receive), *duration)
+                .map(|_| ());
+        }
+        Command::Withdraw { offer } => {
+            return OfferWithdrawal::prepare(game, actor, *offer).map(|_| ());
+        }
         Command::RequestPromise { target, kind } => {
             return PromiseRequest::prepare(game, actor, *target, *kind).map(|_| ());
         }
@@ -468,41 +480,11 @@ pub fn validate(
     }
     require_diplomatic_actor_kind(p, false)?;
     match cmd {
-        Command::Withdraw { offer } => {
-            if game
-                .systems
-                .diplomacy
-                .offers
-                .get(*offer as usize)
-                .is_some_and(|o| o.proposer == actor && !o.resolved && o.expires > game.turn)
-            {
-                Ok(())
-            } else {
-                Err("no pending own offer".into())
-            }
-        }
         Command::SendMission { target, embassy } => {
-            if game.systems.diplomacy.offers.iter().any(|o| {
-                o.proposer == actor && o.target == *target && !o.resolved && o.expires > game.turn
-            }) {
-                return Err("an offer is already pending for this pair".into());
-            }
+            require_no_pending_offer(game, actor, *target)?;
             validate_mission(game, actor, *target, *embassy)
         }
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
-        Command::Propose {
-            target,
-            give,
-            receive,
-            duration,
-        } => {
-            if game.systems.diplomacy.offers.iter().any(|d| {
-                !d.resolved && d.expires > game.turn && d.proposer == actor && d.target == *target
-            }) {
-                return Err("an offer is already pending for this pair".into());
-            }
-            validate_proposal(rules, game, actor, *target, give, receive, *duration)
-        }
         Command::Denounce { target } => {
             if !contact(game, actor, *target)
                 || crate::systems::is_at_war(game, actor, *target)
@@ -544,7 +526,9 @@ pub fn validate(
                 Ok(())
             }
         }
-        Command::IssueQuest { .. }
+        Command::Propose { .. }
+        | Command::Withdraw { .. }
+        | Command::IssueQuest { .. }
         | Command::Respond { .. }
         | Command::RespondDefection { .. }
         | Command::RequestPromise { .. }
@@ -677,6 +661,98 @@ impl DefectionResponse {
     }
 }
 
+fn require_no_pending_offer(game: &Game, actor: PlayerId, target: PlayerId) -> Result<(), String> {
+    if game.systems.diplomacy.offers.iter().any(|offer| {
+        offer.proposer == actor
+            && offer.target == target
+            && !offer.resolved
+            && offer.expires > game.turn
+    }) {
+        return Err("an offer is already pending for this pair".into());
+    }
+    Ok(())
+}
+
+fn proposed_offer_expiry(turn: u32) -> Option<u32> {
+    turn.checked_add(10)
+}
+
+pub(crate) struct OfferProposal {
+    proposer: PlayerId,
+    target: PlayerId,
+    duration: u32,
+    expires: u32,
+}
+
+impl OfferProposal {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        proposer: PlayerId,
+        target: PlayerId,
+        (give, receive): (&Terms, &Terms),
+        duration: u32,
+    ) -> Result<Self, String> {
+        require_diplomatic_actor_kind(diplomatic_actor(game, proposer)?, false)?;
+        require_no_pending_offer(game, proposer, target)?;
+        validate_proposal(rules, game, proposer, target, give, receive, duration)?;
+        let expires = proposed_offer_expiry(game.turn)
+            .ok_or("diplomatic offer expiry exceeds the supported turn range")?;
+        Ok(Self {
+            proposer,
+            target,
+            duration,
+            expires,
+        })
+    }
+
+    pub(crate) fn apply(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        give: Terms,
+        receive: Terms,
+    ) -> Vec<String> {
+        game.systems.diplomacy.offers.push(Offer {
+            proposer: self.proposer,
+            target: self.target,
+            give,
+            receive,
+            duration: self.duration,
+            expires: self.expires,
+            resolved: false,
+            outcome: None,
+        });
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        events
+    }
+}
+
+pub(crate) struct OfferWithdrawal(u32);
+
+impl OfferWithdrawal {
+    pub(crate) fn prepare(game: &Game, actor: PlayerId, id: u32) -> Result<Self, String> {
+        require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+        game.systems
+            .diplomacy
+            .offers
+            .get(id as usize)
+            .filter(|offer| offer.proposer == actor && !offer.resolved && offer.expires > game.turn)
+            .ok_or("no pending own offer")?;
+        Ok(Self(id))
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let offer = &mut game.systems.diplomacy.offers[self.0 as usize];
+        offer.resolved = true;
+        offer.outcome = Some(OfferOutcome::Withdrawn);
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        events
+    }
+}
+
 pub(crate) struct OfferResponse {
     id: u32,
     outcome: ResponseOutcome,
@@ -771,9 +847,11 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
     let previous = peaceful_suzerains(game, governor_hosts.into_iter().flatten(), game.turn);
     let mut events = Vec::new();
     match cmd {
-        Command::Withdraw { offer } => {
-            game.systems.diplomacy.offers[offer as usize].resolved = true;
-            game.systems.diplomacy.offers[offer as usize].outcome = Some(OfferOutcome::Withdrawn);
+        offer @ (Command::Propose { .. } | Command::Withdraw { .. } | Command::Respond { .. }) => {
+            return match apply_offer_command(_rules, game, actor, offer) {
+                Ok(events) => events,
+                Err(e) => vec![format!("diplomatic offer command rejected: {e}")],
+            };
         }
         Command::SendMission { target, embassy } => send_mission(game, actor, target, embassy),
         Command::RequestPromise { target, kind } => {
@@ -803,28 +881,6 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
                     vec!["unsupported city infrastructure transfer".into()]
                 }
             };
-        }
-        Command::Propose {
-            target,
-            give,
-            receive,
-            duration,
-        } => {
-            game.systems.diplomacy.offers.push(Offer {
-                proposer: actor,
-                target,
-                give,
-                receive,
-                duration,
-                expires: game.turn.saturating_add(10),
-                resolved: false,
-                outcome: None,
-            });
-        }
-        Command::Respond { offer, accept } => {
-            let pending = &game.systems.diplomacy.offers[offer as usize];
-            return OfferResponse::prepare(_rules, game, offer, pending, accept)
-                .apply(_rules, game);
         }
         Command::Denounce { target } => {
             add_grievances(game, target, actor, 25, "denouncement");
@@ -1623,6 +1679,33 @@ fn validate_persisted_terms(rules: &Ruleset, terms: &Terms) -> Result<(), String
         Ok(())
     }
 }
+fn apply_offer_command(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    command: Command,
+) -> Result<Vec<String>, String> {
+    match command {
+        Command::Propose {
+            target,
+            give,
+            receive,
+            duration,
+        } => {
+            let plan =
+                OfferProposal::prepare(rules, game, actor, target, (&give, &receive), duration)?;
+            Ok(plan.apply(rules, game, give, receive))
+        }
+        Command::Withdraw { offer } => {
+            Ok(OfferWithdrawal::prepare(game, actor, offer)?.apply(rules, game))
+        }
+        Command::Respond { offer, accept } => {
+            Ok(prepare_offer_response(rules, game, actor, offer, accept)?.apply(rules, game))
+        }
+        _ => unreachable!("offer preparation requires an offer command"),
+    }
+}
+
 /// Transaction entry point for integrations that do not use the engine command dispatcher.
 /// Validation performs no mutation; all assets are rechecked at acceptance.
 pub fn apply_checked(
@@ -1632,8 +1715,8 @@ pub fn apply_checked(
     command: Command,
 ) -> Result<Vec<String>, String> {
     let mut events = match command {
-        Command::Respond { offer, accept } => {
-            prepare_offer_response(rules, game, actor, offer, accept)?.apply(rules, game)
+        offer @ (Command::Propose { .. } | Command::Withdraw { .. } | Command::Respond { .. }) => {
+            apply_offer_command(rules, game, actor, offer)?
         }
         Command::RespondDefection { city, accept } => {
             prepare_defection_response(rules, game, actor, city, accept)?.apply(rules, game)
