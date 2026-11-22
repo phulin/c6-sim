@@ -1,4 +1,4 @@
-//! Government identity, adoption history and the approximate return/anarchy profile.
+//! Government identity, adoption history and anarchy.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -50,13 +50,8 @@ impl crate::model::Player {
 pub fn initial_history(key: &str) -> BTreeMap<String, u32> {
     BTreeMap::from([(key.to_owned(), 1)])
 }
-/// Simulator timing, not a verified Civ VI speed/repeat formula.
-pub fn return_duration(prior_adoptions: u32, speed_percent: u32) -> u32 {
-    (3_u64
-        .saturating_mul(u64::from(prior_adoptions))
-        .saturating_mul(u64::from(speed_percent)))
-    .div_ceil(100)
-    .clamp(3, u64::from(u32::MAX)) as u32
+pub fn return_duration(prior_adoptions: u32) -> u32 {
+    prior_adoptions.saturating_add(2)
 }
 pub fn initial_tier_history(rules: &Ruleset, key: &str) -> BTreeMap<u8, String> {
     rules
@@ -67,14 +62,13 @@ pub fn initial_tier_history(rules: &Ruleset, key: &str) -> BTreeMap<u8, String> 
         .unwrap_or_default()
 }
 pub(crate) fn adopt(rules: &Ruleset, game: &mut Game, actor: PlayerId, destination: String) {
-    let speed = crate::environment::speed_percent(game);
     let p = game.players.get_mut(actor).unwrap();
     let prior = p.government_history.get(&destination).copied().unwrap_or(0);
     p.government_phase = if prior == 0 {
         GovernmentPhase::Stable
     } else {
         GovernmentPhase::Anarchy {
-            remaining_owner_settlements: return_duration(prior, speed),
+            remaining_owner_settlements: return_duration(prior),
         }
     };
     p.government_history
@@ -105,11 +99,7 @@ pub(crate) fn begin_activation(game: &mut Game, actor: PlayerId) {
         p.government_phase = GovernmentPhase::Stable;
     }
 }
-pub(crate) fn validate(
-    rules: &Ruleset,
-    game: &Game,
-    p: &crate::model::Player,
-) -> Result<(), String> {
+pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player) -> Result<(), String> {
     if p.kind != crate::model::PlayerKind::Major && p.free_configuration {
         return Err("nonmajor has political configuration opportunity".into());
     }
@@ -155,10 +145,7 @@ pub(crate) fn validate(
         remaining_owner_settlements,
     } = p.government_phase
         && remaining_owner_settlements
-            > return_duration(
-                p.government_history[&p.government].saturating_sub(1),
-                crate::environment::speed_percent(game),
-            )
+            > return_duration(p.government_history[&p.government].saturating_sub(1))
     {
         return Err("anarchy interval exceeds adoption profile".into());
     }

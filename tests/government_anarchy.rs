@@ -86,17 +86,9 @@ fn return_chiefdom(s: &mut Simulator) {
 }
 
 #[test]
-fn new_adoptions_return_rejections_and_every_speed_repeat_profile() {
-    for (speed, duration, repeat_duration) in [
-        (0, 3, 6),
-        (50, 3, 3),
-        (67, 3, 5),
-        (100, 3, 6),
-        (150, 5, 9),
-        (200, 6, 12),
-        (300, 9, 18),
-        (1000, 30, 60),
-    ] {
+fn new_adoptions_and_repeated_returns_are_speed_independent() {
+    let (duration, repeat_duration) = (3, 4);
+    for speed in [50, 67, 100, 150, 300] {
         let (mut s, _) = fixture();
         s.game.systems.environment.speed_percent = speed;
         assert_eq!(
@@ -155,7 +147,7 @@ fn new_adoptions_return_rejections_and_every_speed_repeat_profile() {
             }
         );
     }
-    assert_eq!(government::return_duration(u32::MAX, u32::MAX), u32::MAX);
+    assert_eq!(government::return_duration(u32::MAX), u32::MAX);
 }
 
 #[test]
