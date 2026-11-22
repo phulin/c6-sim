@@ -740,6 +740,39 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_navigation_discloses_current_border_access_before_contact() {
+        let (rules, mut game, from, to) = fixture();
+        let id = unit(&mut game, ACTOR, "warrior", from);
+        game.board.get_mut(to).unwrap().owner = Some(OTHER);
+        game.players
+            .get_mut(OTHER)
+            .unwrap()
+            .civics
+            .insert("early_empire".into());
+        refresh_visibility(&rules, &mut game);
+        let command = Command::MoveUnit { unit: id, to };
+
+        for visible in [true, false] {
+            let actor = game.players.get_mut(ACTOR).unwrap();
+            actor.met.remove(&OTHER);
+            if !visible {
+                actor.visible.remove(&to);
+            }
+            assert_eq!(actor.known_plots[&to].owner, Some(OTHER));
+            assert_eq!(actor.visible.contains(&to), visible);
+
+            let view = crate::player_view::PlayerView::new(&rules, &game).unwrap();
+            let observed = view.export().unwrap();
+            assert_eq!(observed.known_players.contains_key(&OTHER), visible);
+            assert_eq!(
+                view.action_space_for(&observed).contains(&command),
+                !visible
+            );
+            assert_eq!(view.allows(&command).unwrap(), !visible);
+        }
+    }
+
+    #[test]
     fn borrowed_navigation_discloses_visible_stack_and_river_cost_only() {
         let (rules, mut game, from, to) = fixture();
         let id = unit(&mut game, ACTOR, "warrior", from);
