@@ -451,6 +451,11 @@ pub fn install_rules(rules: &mut Ruleset) {
                     .cloned()
                     .into_iter()
                     .collect(),
+                founder_yield_modifiers: crate::modifier::stock_founder_yield_modifiers(b.key)
+                    .iter()
+                    .filter(|modifier| modifier.is_valid(rules))
+                    .cloned()
+                    .collect(),
                 ..Default::default()
             },
         );

@@ -1973,6 +1973,264 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
 }
 
 #[test]
+fn founder_follower_groups_include_non_majority_cities_and_support_authored_effects() {
+    use c6_sim::{
+        modifier::{FounderYieldScope, Operation::Add, Value},
+        yields::Yields,
+    };
+
+    let (mut rules, mut game, own, foreign) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, own);
+    game.cities
+        .get_mut(own)
+        .unwrap()
+        .religion_followers
+        .insert(faith, 3);
+    game.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .insert(faith, 2);
+    assert_eq!(
+        religion::majority(game.cities.get(own).unwrap()),
+        Some(faith)
+    );
+    assert_eq!(religion::majority(game.cities.get(foreign).unwrap()), None);
+
+    let set_belief = |game: &mut Game, key: &str| {
+        game.world.religions.get_mut(faith).unwrap().beliefs = [key.into()].into();
+    };
+    set_belief(&mut game, "world_church");
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, actor),
+        Yields {
+            culture: 100,
+            ..Yields::ZERO
+        }
+    );
+    set_belief(&mut game, "cross_cultural_dialogue");
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, actor),
+        Yields {
+            science: 100,
+            ..Yields::ZERO
+        }
+    );
+
+    let effect = &mut rules
+        .beliefs
+        .get_mut("cross_cultural_dialogue")
+        .unwrap()
+        .founder_yield_modifiers[0];
+    effect.scope = FounderYieldScope::Followers {
+        group_size: 2.try_into().unwrap(),
+    };
+    effect.operations = vec![Add(Value::Science(175))];
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, actor),
+        Yields {
+            science: 350,
+            ..Yields::ZERO
+        }
+    );
+}
+
+#[test]
+fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
+    use c6_sim::{
+        modifier::{Operation, Value},
+        yields::Yields,
+    };
+    let (mut rules, mut game, own, foreign) = fixture();
+    let founder = PlayerId(0);
+    let adopter = PlayerId(1);
+    let faith = found(&rules, &mut game, own);
+    game.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .insert(faith, 3);
+    game.players.get_mut(adopter).unwrap().leader = "trajan".into();
+
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, founder),
+        Yields {
+            gold: 600,
+            ..Yields::ZERO
+        }
+    );
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, adopter),
+        Yields::ZERO
+    );
+    let founder_gold = game.players.get(founder).unwrap().gold;
+    let adopter_gold = game.players.get(adopter).unwrap().gold;
+    religion::on_player_turn(&rules, &mut game, founder);
+    religion::on_player_turn(&rules, &mut game, adopter);
+    assert_eq!(game.players.get(founder).unwrap().gold - founder_gold, 600);
+    assert_eq!(game.players.get(adopter).unwrap().gold, adopter_gold);
+    game.players.get_mut(adopter).unwrap().leader = "mvemba_a_nzinga".into();
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, adopter).gold,
+        600
+    );
+
+    game.world.religions.get_mut(faith).unwrap().beliefs = ["pilgrimage".into()].into();
+    let founder_faith = game.players.get(founder).unwrap().faith;
+    religion::on_player_turn(&rules, &mut game, founder);
+    assert_eq!(
+        game.players.get(founder).unwrap().faith - founder_faith,
+        400
+    );
+
+    rules
+        .beliefs
+        .get_mut("pilgrimage")
+        .unwrap()
+        .founder_yield_modifiers[0]
+        .operations = vec![Operation::Add(Value::Faith(i32::MAX))];
+    religion::on_player_turn(&rules, &mut game, founder);
+    assert_eq!(game.players.get(founder).unwrap().faith, i32::MAX);
+
+    rules
+        .beliefs
+        .get_mut("pilgrimage")
+        .unwrap()
+        .founder_yield_modifiers[0]
+        .operations = vec![Operation::Add(Value::Faith(i32::MIN))];
+    religion::on_player_turn(&rules, &mut game, founder);
+    assert_eq!(game.players.get(founder).unwrap().faith, 0);
+}
+
+#[test]
+fn sacred_places_counts_only_majority_cities_once_each() {
+    use c6_sim::yields::Yields;
+    let (rules, mut game, own, foreign) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, own);
+    game.world.religions.get_mut(faith).unwrap().beliefs = ["sacred_places".into()].into();
+    game.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .insert(faith, 2);
+    game.world.wonders.insert("pyramids".into(), foreign);
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, actor),
+        Yields::ZERO
+    );
+
+    game.world.wonders.insert("stonehenge".into(), own);
+    game.world.wonders.insert("hanging_gardens".into(), own);
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, actor),
+        Yields {
+            gold: 200,
+            science: 200,
+            culture: 200,
+            faith: 200,
+            ..Yields::ZERO
+        }
+    );
+}
+
+#[test]
+fn older_founder_definitions_keep_stock_yields_alongside_legacy_modifiers() {
+    use c6_sim::{
+        modifier::{Condition, Effect, Modifier, Target},
+        rules::BeliefDef,
+    };
+    let (mut rules, mut game, own, _) = fixture();
+    let actor = PlayerId(0);
+    found(&rules, &mut game, own);
+
+    let mut legacy = rules.beliefs["tithe"].clone();
+    legacy.modifiers.push(Modifier {
+        target: Target::Unit,
+        condition: Condition::Always,
+        effect: Effect::ReligiousStrength(5),
+    });
+    let mut json = serde_json::to_value(legacy).unwrap();
+    json.as_object_mut()
+        .unwrap()
+        .remove("founder_yield_modifiers")
+        .unwrap();
+    let decoded: BeliefDef = serde_json::from_value(json.clone()).unwrap();
+    assert!(decoded.founder_yield_modifiers.is_empty());
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), json);
+    rules.beliefs.insert("tithe".into(), decoded);
+    let initial = new_game(&rules, GameConfig::default()).unwrap();
+    c6_sim::validation::validate_game(&rules, &initial).unwrap();
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, actor).gold,
+        300
+    );
+    rules.beliefs.remove("tithe");
+    assert_eq!(
+        religion::founder_recurring_yields(&rules, &game, actor).gold,
+        300
+    );
+}
+
+#[test]
+fn founder_yield_modifiers_validate_scope_operations_and_belief_category() {
+    use c6_sim::{
+        modifier::{FounderYieldModifier, FounderYieldScope, Operation, Value},
+        validation::validate_game,
+    };
+    let mut rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let effects = rules.beliefs["tithe"].founder_yield_modifiers.clone();
+    let effect = &mut rules
+        .beliefs
+        .get_mut("tithe")
+        .unwrap()
+        .founder_yield_modifiers[0];
+    effect.operations[0] = Operation::AddPercent(Value::Gold(30));
+    assert!(
+        validate_game(&rules, &game)
+            .unwrap_err()
+            .contains("requires additive Gold")
+    );
+
+    let effect = &mut rules
+        .beliefs
+        .get_mut("tithe")
+        .unwrap()
+        .founder_yield_modifiers[0];
+    effect.operations[0] = Operation::Add(Value::Gold(30));
+    effect.scope = FounderYieldScope::MajorityCityDistricts("missing_district".into());
+    assert!(
+        validate_game(&rules, &game)
+            .unwrap_err()
+            .contains("named district to exist")
+    );
+
+    rules
+        .beliefs
+        .get_mut("tithe")
+        .unwrap()
+        .founder_yield_modifiers = effects.clone();
+    rules
+        .beliefs
+        .get_mut("fertility_rites")
+        .unwrap()
+        .founder_yield_modifiers = effects;
+    assert!(
+        validate_game(&rules, &game)
+            .unwrap_err()
+            .contains("require a catalog Founder Belief")
+    );
+
+    let zero_group = serde_json::json!({
+        "scope": { "Followers": { "group_size": 0 } },
+        "operations": [{ "Add": { "Science": 100 } }],
+    });
+    assert!(serde_json::from_value::<FounderYieldModifier>(zero_group).is_err());
+}
+
+#[test]
 fn unique_founder_districts_use_their_registered_base_families() {
     let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
@@ -2010,7 +2268,23 @@ fn unique_founder_districts_use_their_registered_base_families() {
     assert_eq!(p.faith - before.faith, 100);
     // Founder Culture now shares the frozen national recurring boundary too.
     assert_eq!(p.civic_research.overflow, before.civic_research.overflow);
-    assert_eq!(religion::founder_recurring_yields(&r, &g, PlayerId(0)).culture, 100);
+    assert_eq!(
+        religion::founder_recurring_yields(&r, &g, PlayerId(0)).culture,
+        100
+    );
+
+    let district_ids = &g.cities.get(a).unwrap().districts;
+    let [seowon, acropolis] = [district_ids[1], district_ids[3]];
+    g.districts.get_mut(seowon).unwrap().pillaged = true;
+    g.districts.get_mut(acropolis).unwrap().pillaged = true;
+    let lay_ministry = religion::founder_recurring_yields(&r, &g, PlayerId(0));
+    assert_eq!((lay_ministry.culture, lay_ministry.faith), (0, 100));
+
+    let beliefs = &mut g.world.religions.get_mut(faith).unwrap().beliefs;
+    beliefs.remove("lay_ministry");
+    beliefs.insert("stewardship".into());
+    let stewardship = religion::founder_recurring_yields(&r, &g, PlayerId(0));
+    assert_eq!((stewardship.science, stewardship.gold), (0, 100));
 }
 
 #[test]
@@ -2379,9 +2653,11 @@ mod government_fixture;
 #[test]
 fn founder_income_stays_suppressed_even_on_zero_remaining_foreign_interval() {
     let (r, mut g, a, _) = fixture();
-    let religion = found(&r, &mut g, a);
-    let beliefs = &mut g.world.religions.get_mut(religion).unwrap().beliefs;
-    beliefs.remove("tithe"); beliefs.insert("stewardship".into());
+    found(&r, &mut g, a);
+    assert_eq!(
+        religion::founder_recurring_yields(&r, &g, PlayerId(0)).gold,
+        300
+    );
     government_fixture::enter(&r, &mut g, PlayerId(0));
     for left in [3, 1, 0] {
         g.players.get_mut(PlayerId(0)).unwrap().government_phase = c6_sim::government::GovernmentPhase::Anarchy { remaining_owner_settlements: left };

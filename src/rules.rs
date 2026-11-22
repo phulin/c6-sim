@@ -1,6 +1,9 @@
 use crate::{
     model::{Era, Feature, Key, Plot, Terrain},
-    modifier::{CityItemProductionModifier, DistrictAdjacencyYieldModifier, Modifier, Rule},
+    modifier::{
+        CityItemProductionModifier, DistrictAdjacencyYieldModifier, FounderYieldModifier,
+        Modifier, Rule,
+    },
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -822,4 +825,8 @@ pub struct BeliefDef {
     /// An empty list uses any stock adjacency effect for this Pantheon.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adjacency_modifiers: Vec<DistrictAdjacencyYieldModifier>,
+    /// Recurring national yield effects for catalog Founder Beliefs.
+    /// Older definitions without these effects use the stock Founder Belief rates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub founder_yield_modifiers: Vec<FounderYieldModifier>,
 }

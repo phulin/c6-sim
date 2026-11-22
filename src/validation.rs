@@ -1744,6 +1744,22 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     let catalog_beliefs = crate::religion::beliefs();
     for (key, d) in &rules.beliefs {
         validate_modifiers(rules, &d.modifiers, format_args!("belief {key:?}"))?;
+        if !d.founder_yield_modifiers.is_empty() {
+            require(
+                catalog_beliefs.iter().any(|belief| {
+                    belief.key == key && belief.category == crate::religion::Category::Founder
+                }),
+                format!("belief {key:?} founder yield modifiers require a catalog Founder Belief"),
+            )?;
+            for (index, modifier) in d.founder_yield_modifiers.iter().enumerate() {
+                require(
+                    modifier.is_valid(rules),
+                    format!(
+                        "belief {key:?} founder yield modifier [{index}] requires additive Gold, Science, Culture, or Faith and any named district to exist"
+                    ),
+                )?;
+            }
+        }
         if !d.modifier_rules.is_empty() {
             let category = catalog_beliefs
                 .iter()

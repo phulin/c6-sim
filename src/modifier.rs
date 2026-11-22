@@ -10,6 +10,7 @@ mod combat;
 mod conditional;
 mod district_adjacency;
 mod espionage;
+mod founder_yield;
 mod great_person_points;
 mod movement;
 mod national_yield;
@@ -50,6 +51,10 @@ pub use district_adjacency::{
 };
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
+pub use founder_yield::{FounderYieldModifier, FounderYieldScope};
+pub(crate) use founder_yield::{
+    recurring_yields as founder_recurring_yields, stock_modifiers as stock_founder_yield_modifiers,
+};
 pub(crate) use great_person_points::apply_great_person_point_policies;
 pub use great_person_points::{GreatPersonPointModifier, GreatPersonPointRecipient};
 pub(crate) use movement::{unit_activation_movement_modifier, unit_movement_modifier};

@@ -1276,100 +1276,21 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     let yields = founder_recurring_yields(rules, game, actor);
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
-    p.add_generated_gold(crate::query::apply_percent(
+    p.add_generated_gold_saturating(crate::query::apply_percent(
         yields.gold,
         difficulty.production_gold,
     ));
-    p.add_generated_faith(crate::query::apply_percent(
+    p.add_generated_faith_saturating(crate::query::apply_percent(
         yields.faith,
         difficulty.science_culture_faith,
     ));
+    p.faith = p.faith.max(0);
     // Recurring Science/Culture are frozen and credited with city income by settlement.
     vec![]
 }
 /// Pure founder income; Science/Culture are sampled with ordinary settlement inputs.
 pub fn founder_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {
-    let Some(religion) = effective_religion(game, actor) else {
-        return Yields::ZERO;
-    };
-    let followers: u32 = game
-        .cities
-        .iter()
-        .map(|(_, c)| c.religion_followers.get(&religion).copied().unwrap_or(0))
-        .sum();
-    let cities = game
-        .cities
-        .iter()
-        .filter(|(_, c)| majority(c) == Some(religion))
-        .count() as i32;
-    let gold = if has(game, religion, "tithe") {
-        cities * 300
-    } else {
-        0
-    };
-    let science = if has(game, religion, "cross_cultural_dialogue") {
-        followers as i32 / 4 * 100
-    } else {
-        0
-    };
-    let culture = if has(game, religion, "world_church") {
-        followers as i32 / 4 * 100
-    } else {
-        0
-    };
-    let pilgrimage = if has(game, religion, "pilgrimage") {
-        cities * 200
-    } else {
-        0
-    };
-    let mut extra = Yields::ZERO;
-    for (cid, c) in game
-        .cities
-        .iter()
-        .filter(|(_, c)| majority(c) == Some(religion))
-    {
-        for id in &c.districts {
-            if let Some(d) = game
-                .districts
-                .get(*id)
-                .filter(|d| crate::production::district_operational(d))
-            {
-                if has(game, religion, "stewardship") {
-                    if district_is(rules, &d.kind, "campus") {
-                        extra.science += 100;
-                    }
-                    if district_is(rules, &d.kind, "commercial_hub") {
-                        extra.gold += 100;
-                    }
-                }
-                if has(game, religion, "lay_ministry") {
-                    if district_is(rules, &d.kind, "theater_square") {
-                        extra.culture += 100;
-                    }
-                    if district_is(rules, &d.kind, "holy_site") {
-                        extra.faith += 100;
-                    }
-                }
-            }
-        }
-        if has(game, religion, "sacred_places") && game.world.wonders.values().any(|&id| id == cid)
-        {
-            extra += Yields {
-                gold: 200,
-                science: 200,
-                culture: 200,
-                faith: 200,
-                ..Yields::ZERO
-            };
-        }
-    }
-    Yields {
-        gold: gold.saturating_add(extra.gold),
-        faith: pilgrimage.saturating_add(extra.faith),
-        science: science.saturating_add(extra.science),
-        culture: culture.saturating_add(extra.culture),
-        ..Yields::ZERO
-    }
+    crate::modifier::founder_recurring_yields(rules, game, actor)
 }
 
 pub use beliefs::{
