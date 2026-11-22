@@ -394,7 +394,7 @@ mod tests {
             .find(|command| matches!(command, Command::FoundCity { .. }))
             .unwrap();
         sim.execute(actor, found).unwrap();
-        let city = sim.game.cities.iter().next().unwrap().0;
+        let city = sim.game.players.get(actor).unwrap().cities[0];
 
         let militia = Production::Unit(custom.into());
         let warrior = Production::Unit("warrior".into());
