@@ -1,6 +1,6 @@
 //! Domain integration checks for the approximate simulator, not native parity.
 use c6_sim::{
-    engine::{Command, Simulator},
+    engine::{self, Command, Simulator},
     ids::{CityId, PlotId},
     model::{
         City, District, DistrictLayout, Era, Game, OriginalVegetation, Player, Production, Terrain,
@@ -10,7 +10,7 @@ use c6_sim::{
         Context, ItemProductionModifier, ItemProductionSelector, Operation, Value,
         WonderProductionModifier,
     },
-    ordinary_content::{self, PolicyEffect, ProductionSelector},
+    ordinary_content::{self, PolicyEffect, ProductionSelector, WonderEffect},
     production_rules::{
         self, ActivatedSource, ProductionContext, ProductionFact, ProductionFactKind as Fact,
         ProductionRuleSource as Source, ProductionScope, UnitProductionModifier,
@@ -509,7 +509,7 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
 
 #[test]
 fn invalid_unit_production_modifiers_are_rejected() {
-    let (mut rules, game, _) = fixture(Ruleset::stock());
+    let (rules, game, _) = fixture(Ruleset::stock());
     for (selector, operation) in [
         (UnitSelector::All, Operation::Add(Value::Production(50))),
         (UnitSelector::All, Operation::AddPercent(Value::Gold(50))),
@@ -518,18 +518,118 @@ fn invalid_unit_production_modifiers_are_rejected() {
             Operation::AddPercent(Value::Production(50)),
         ),
     ] {
-        rules.policies.get_mut("agoge").unwrap().effects =
-            vec![PolicyEffect::UnitProduction(UnitProductionModifier {
-                selector,
-                operation,
-                requires: None,
-                scale: None,
-            })];
-        let Err(error) = Simulator::new(Arc::new(rules.clone()), game.clone()) else {
-            panic!("invalid unit production modifier was accepted");
+        let modifier = UnitProductionModifier {
+            selector,
+            operation,
+            requires: None,
+            scale: None,
+        };
+        let mut policy_rules = rules.clone();
+        policy_rules.policies.get_mut("agoge").unwrap().effects =
+            vec![PolicyEffect::UnitProduction(modifier.clone())];
+        let Err(error) = Simulator::new(Arc::new(policy_rules), game.clone()) else {
+            panic!("invalid policy unit production modifier was accepted");
         };
         assert!(error.to_string().contains("invalid policy effect: agoge"));
+
+        let mut wonder_rules = rules.clone();
+        wonder_rules
+            .wonders
+            .get_mut("statue_of_zeus")
+            .unwrap()
+            .effects = vec![WonderEffect::UnitProductionModifier(modifier)];
+        let Err(error) = Simulator::new(Arc::new(wonder_rules), game.clone()) else {
+            panic!("invalid wonder unit production modifier was accepted");
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("invalid wonder effect reference")
+        );
     }
+}
+
+#[test]
+fn statue_of_zeus_unit_rate_follows_ownership_and_matches_legacy_rules() {
+    let key = "statue_of_zeus";
+    let (rules, mut game, host) = fixture(Ruleset::stock());
+    let owner = game.active_player;
+    let rival = game.players.ids().find(|&id| id != owner).unwrap();
+    let rate = |rules: &Ruleset, game: &Game, city, unit| {
+        production_rules::adapter::unit_production_breakdown(rules, game, city, unit, 103).unwrap()
+    };
+    let wonder_contribution = production_rules::ProductionContribution {
+        rule: "wonder:statue_of_zeus:0".into(),
+        source: Source::Wonder(key.into()),
+        percent: 50,
+    };
+    let wonder_contributions = std::slice::from_ref(&wonder_contribution);
+    let [WonderEffect::UnitProductionModifier(modifier)] = rules.wonders[key].effects.as_slice()
+    else {
+        panic!("Statue of Zeus must declare one unit production modifier");
+    };
+    assert_eq!(
+        modifier.operation,
+        Operation::AddPercent(Value::Production(50))
+    );
+    let mut legacy = rules.clone();
+    legacy.wonders.get_mut(key).unwrap().effects[0] =
+        serde_json::from_str(r#"{"UnitProduction":{"class":"AntiCavalry","percent":50}}"#).unwrap();
+    Simulator::new(Arc::new(legacy.clone()), game.clone()).unwrap();
+
+    let plot = game
+        .board
+        .ids()
+        .find(|&plot| game.board.get(plot).unwrap().owner.is_none())
+        .unwrap();
+    let other_city = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        population: 1,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = Some(other_city);
+    tile.owner = Some(owner);
+    game.players.get_mut(owner).unwrap().cities.push(other_city);
+    let player = game.players.get_mut(owner).unwrap();
+    player
+        .civics
+        .extend(["code_of_laws".into(), "craftsmanship".into()]);
+    player.policies = ["agoge".into(), "god_king".into()].into();
+
+    assert_eq!(rate(&rules, &game, other_city, "spearman").amount, 154);
+    game.world.wonders.insert(key.into(), host);
+    let stacked = rate(&rules, &game, other_city, "spearman");
+    assert_eq!((stacked.percent, stacked.amount), (100, 206));
+    assert_eq!(stacked.contributions[0].rule, "policy:agoge:0");
+    assert_eq!(&stacked.contributions[1..], wonder_contributions);
+    let later = rate(&rules, &game, other_city, "modern_at");
+    assert_eq!(later.amount, 154);
+    assert_eq!(later.contributions.as_slice(), wonder_contributions);
+    assert_eq!(rate(&rules, &game, other_city, "archer").amount, 154);
+    for unit in rules.units.keys() {
+        assert_eq!(
+            rate(&rules, &game, other_city, unit),
+            rate(&legacy, &game, other_city, unit),
+            "{unit}",
+        );
+    }
+
+    engine::transfer_city(&rules, &mut game, host, rival).unwrap();
+    assert!(
+        rate(&rules, &game, other_city, "modern_at")
+            .contributions
+            .is_empty()
+    );
+    assert_eq!(
+        rate(&rules, &game, host, "modern_at")
+            .contributions
+            .as_slice(),
+        wonder_contributions
+    );
 }
 
 fn wonder_order(kind: &str, plot: PlotId) -> Production {

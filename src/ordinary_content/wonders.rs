@@ -1,9 +1,12 @@
 //! Public Civilopedia GS/NFP wonder facts, with typed placement and effects.
 use super::*;
-use crate::modifier::{
-    Condition, Operation,
-    Operation::{Add, AddPercent},
-    RecipientCondition, RecipientKind, Rule, Value,
+use crate::{
+    modifier::{
+        Condition, Operation,
+        Operation::{Add, AddPercent},
+        RecipientCondition, RecipientKind, Rule, Value,
+    },
+    production_rules::{UnitProductionModifier, UnitSelector},
 };
 use WonderEffect::*;
 use WonderGrant::*;
@@ -928,10 +931,17 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, Flat, AdjacentBuilding("barracks".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![UnitProduction {
-                class: UnitClass::AntiCavalry,
-                percent: 50,
-            }],
+            effects: vec![WonderEffect::UnitProductionModifier(
+                UnitProductionModifier {
+                    selector: UnitSelector::Classes {
+                        classes: vec![UnitClass::AntiCavalry],
+                        through: Era::Future,
+                    },
+                    operation: AddPercent(Value::Production(50)),
+                    requires: None,
+                    scale: None,
+                },
+            )],
             modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(300))])],
             grants: vec![
                 WonderGrant::Unit("archer".into(), 3),

@@ -238,6 +238,18 @@ impl ProductionContext<'_> {
             .saturating_mul(scale.map_or(1, |fact| self.fact(fact)))
     }
 
+    fn modifier_percent(&self, modifier: &UnitProductionModifier, quantity: i32) -> i32 {
+        modifier.percent().map_or(0, |percent| {
+            self.declared_percent(
+                &modifier.selector,
+                modifier.requires,
+                modifier.scale,
+                quantity,
+                percent,
+            )
+        })
+    }
+
     fn quantity(&self, rule: &UnitProductionRule) -> i32 {
         match &rule.source {
             ProductionRuleSource::Policy(_) | ProductionRuleSource::Wonder(_) => 0,
@@ -300,18 +312,7 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
                     {
                         *percent
                     }
-                    PolicyEffect::UnitProduction(modifier) => {
-                        let Some(percent) = modifier.percent() else {
-                            continue;
-                        };
-                        context.declared_percent(
-                            &modifier.selector,
-                            modifier.requires,
-                            modifier.scale,
-                            1,
-                            percent,
-                        )
-                    }
+                    PolicyEffect::UnitProduction(modifier) => context.modifier_percent(modifier, 1),
                     _ => continue,
                 };
                 if percent != 0 {
@@ -333,9 +334,18 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
         };
         for (index, effect) in wonder.effects.iter().enumerate() {
             use crate::ordinary_content::WonderEffect;
-            let percent = match *effect {
-                WonderEffect::UnitProduction { class, percent } if context.unit.class == class => {
-                    percent
+            let percent = match effect {
+                WonderEffect::UnitProductionModifier(modifier) => {
+                    context.modifier_percent(modifier, activated.quantity)
+                }
+                WonderEffect::UnitProduction { class, percent }
+                    if UnitSelector::classes_match(
+                        context.unit,
+                        std::slice::from_ref(class),
+                        ..,
+                    ) =>
+                {
+                    percent.saturating_mul(activated.quantity)
                 }
                 WonderEffect::SuzerainYieldPercent(percent)
                     if UnitSelector::CombatStrength.matches(context.unit_key, context.unit) =>
@@ -344,11 +354,12 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
                         && context.fact(ProductionFactKind::MilitaristicSuzerains) > 0;
                     let empire =
                         context.fact(ProductionFactKind::MultipleMilitaristicSuzerains) > 0;
-                    percent.saturating_mul(i32::from(local) + i32::from(empire))
+                    percent
+                        .saturating_mul(i32::from(local) + i32::from(empire))
+                        .saturating_mul(activated.quantity)
                 }
                 _ => continue,
-            }
-            .saturating_mul(activated.quantity);
+            };
             if percent != 0 {
                 contributions.push(ProductionContribution {
                     rule: format!("wonder:{key}:{index}"),

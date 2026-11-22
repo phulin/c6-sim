@@ -1188,6 +1188,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         for effect in &d.effects {
             let valid = match effect {
+                WonderEffect::UnitProductionModifier(modifier) => modifier.is_valid(rules),
                 WonderEffect::ReligiousUnitPurchaseDiscount(key, _) => {
                     rules.units.contains_key(key)
                 }

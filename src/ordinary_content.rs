@@ -339,10 +339,12 @@ pub enum WonderEffect {
     CityTradeDestinationDistrictScience(i32),
     CityTradeDestinationDomesticFaith(i32),
     WonderProduction(i32),
+    /// Legacy unit production rate serialized by earlier rulesets.
     UnitProduction {
         class: UnitClass,
         percent: i32,
     },
+    UnitProductionModifier(crate::production_rules::UnitProductionModifier),
     ReligiousStrength(i32),
     NoReligiousTourismPenalty,
     ArchaeologistBorders,
