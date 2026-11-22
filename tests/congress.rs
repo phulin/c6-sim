@@ -30,6 +30,7 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     )
     .unwrap();
     g.turn = 0;
+    g.systems.environment.carbon = Default::default();
     g.world.era = Era::Modern;
     for (_, p) in g.players.iter_mut() {
         p.era = Era::Modern;

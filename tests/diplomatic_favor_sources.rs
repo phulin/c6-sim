@@ -404,6 +404,17 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
     assert!(sim.game.systems.congress.session.is_none());
     assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [2, 2, 0]);
 
+    let initial_sample = c6_sim::environment::carbon_round_sample(&sim.game)
+        .unwrap()
+        .clone();
+    assert_eq!(initial_sample.turn, sim.game.turn);
+    assert_eq!(initial_sample.changes, [(OWNER, 0), (PARTNER, 0)].into());
+    sim.game
+        .systems
+        .environment
+        .emissions
+        .insert(PARTNER, 2_000);
+
     for id in [OWNER, PARTNER] {
         let player = sim.game.players.get_mut(id).unwrap();
         player.research.selected = Some("pottery".into());
@@ -411,11 +422,19 @@ fn begin_round_awards_every_living_major_before_the_first_decision() {
     }
     sim.execute(OWNER, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, PARTNER);
+    assert_eq!(
+        c6_sim::environment::carbon_round_sample(&sim.game),
+        Some(&initial_sample)
+    );
     assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [2, 2, 0]);
     sim.execute(PARTNER, Command::EndTurn).unwrap();
     sim.execute(RIVAL, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, OWNER);
     assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [4, 4, 0]);
+    let sample = c6_sim::environment::carbon_round_sample(&sim.game).unwrap();
+    assert_eq!(sample.turn, sim.game.turn);
+    assert_eq!(sample.changes, [(OWNER, 0), (PARTNER, 2)].into());
+    assert_eq!(sample.mean, 1);
 }
 
 #[test]

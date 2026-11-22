@@ -32,6 +32,7 @@ fn fixture_with_barbarians(barbarians: bool) -> (Ruleset, Game) {
     )
     .unwrap();
     game.turn = 0;
+    game.systems.environment.carbon = Default::default();
     for a in [PlayerId(0), PlayerId(1), PlayerId(2)] {
         for b in [PlayerId(0), PlayerId(1), PlayerId(2)] {
             if a != b {

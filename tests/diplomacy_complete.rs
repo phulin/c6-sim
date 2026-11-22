@@ -28,6 +28,7 @@ fn fixture_at_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     )
     .unwrap();
     g.turn = 0;
+    g.systems.environment.carbon = Default::default();
     for a in 0..4 {
         let p = g.players.get_mut(PlayerId(a)).unwrap();
         p.gold = 100000;

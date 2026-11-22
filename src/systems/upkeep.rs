@@ -77,6 +77,7 @@ fn active_major(game: &Game, actor: PlayerId) -> bool {
 
 /// Settle the shared round-start systems before any owner decisions.
 pub(crate) fn settle_round_start(rules: &Ruleset, game: &mut Game, initial: bool) -> Vec<String> {
+    crate::environment::sample_carbon_round(game);
     let mut events = Vec::new();
     if !initial {
         events.extend(crate::environment::on_round(rules, game));
