@@ -476,11 +476,22 @@ pub fn city_yield_adjustment(rules: &Ruleset, game: &Game, city: CityId) -> Yiel
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
-    let powered = effective_power(rules, game, city).is_powered();
+    let power = ActorPowerLookup::new(rules, game, c.owner);
+    city_yield_adjustment_with_power(rules, game, city, c, &power)
+}
+
+pub(crate) fn city_yield_adjustment_with_power(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    c: &City,
+    power: &ActorPowerLookup<'_>,
+) -> Yields {
+    let powered = std::cell::LazyCell::new(|| power.is_powered(city));
     let mut result = Yields::ZERO;
     for b in buildings(game, city) {
         let (need, mut extra) = power_building(b);
-        if need == 0 || powered {
+        if need == 0 || *powered {
             if need > 0
                 && game
                     .players
@@ -522,7 +533,7 @@ pub fn city_yield_adjustment(rules: &Ruleset, game: &Game, city: CityId) -> Yiel
     {
         result.culture += 400;
     }
-    result += regional_yields(rules, game, city);
+    result += power::regional_yields_with_power(rules, game, city, c, power);
     for (_, d) in game
         .districts
         .iter()

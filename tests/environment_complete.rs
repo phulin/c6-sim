@@ -500,14 +500,22 @@ fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
         .resources
         .insert("coal".into(), 1);
     on_player_turn(&r, &mut g, p);
-    g.districts.insert(District {
+    g.players.get_mut(p).unwrap().civilization = "england".into();
+    g.players
+        .get_mut(p)
+        .unwrap()
+        .cities
+        .retain(|&id| id != new_load);
+    let new_factory = g.districts.insert(District {
         city: new_load,
         plot: cities[0],
-        buildings: ["factory".into()].into(),
+        buildings: ["electronics_factory".into()].into(),
         ..Default::default()
     });
     assert_eq!(effective_power(&r, &g, old_load).supplied, 2);
     assert_eq!(effective_power(&r, &g, new_load).supplied, 0);
+    assert_eq!(regional_yields(&r, &g, new_load).production, 700);
+    assert_eq!(regional_yields(&r, &g, old_load).production, 0);
 
     g.board.get_mut(PlotId(0)).unwrap().improvement = Some(Improvement {
         kind: "solar_farm".into(),
@@ -519,6 +527,13 @@ fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
     assert_eq!(power_breakdown(&r, &g, old_load).fuel_power, 2);
     assert_eq!(observation(&r, &g, p).power[&new_load].fuel_power, 2);
     assert_eq!(g.world.co2, 3280);
+    assert_eq!(regional_yields(&r, &g, old_load).production, 200);
+    g.districts
+        .get_mut(new_factory)
+        .unwrap()
+        .buildings
+        .set_pillaged("electronics_factory", true);
+    assert_eq!(regional_yields(&r, &g, old_load).production, 0);
 }
 
 #[test]

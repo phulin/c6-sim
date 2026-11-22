@@ -1,5 +1,6 @@
 use super::*;
 use reactors::NUCLEAR_PLANT;
+use std::cell::RefCell;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PowerBreakdown {
@@ -421,12 +422,17 @@ pub fn effective_power(rules: &Ruleset, game: &Game, city: CityId) -> Power {
         .unwrap_or_else(|| paid_network(rules, game, c.owner)[&city].clone())
 }
 
-/// Reuse the first necessary replay across a single actor's city queries.
+enum PowerLookupState {
+    Direct(BTreeMap<CityId, Power>),
+    Replayed(BTreeMap<CityId, Power>),
+}
+
+/// Reuse direct results until a city needs the full paid allocation.
 pub(crate) struct ActorPowerLookup<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
-    allocation: std::cell::OnceCell<BTreeMap<CityId, Power>>,
+    state: RefCell<PowerLookupState>,
 }
 
 impl<'a> ActorPowerLookup<'a> {
@@ -435,22 +441,36 @@ impl<'a> ActorPowerLookup<'a> {
             rules,
             game,
             actor,
-            allocation: std::cell::OnceCell::new(),
+            state: RefCell::new(PowerLookupState::Direct(BTreeMap::new())),
         }
     }
 
-    pub(crate) fn power(&self, city: CityId) -> Power {
-        if let Some(power) = self.allocation.get() {
-            return power.get(&city).cloned().unwrap_or_default();
+    fn power(&self, city: CityId) -> Power {
+        let mut state = self.state.borrow_mut();
+        let direct = match &mut *state {
+            PowerLookupState::Direct(direct) => direct,
+            PowerLookupState::Replayed(allocation) => {
+                return allocation.get(&city).cloned().unwrap_or_default();
+            }
+        };
+        if let Some(power) = direct.get(&city) {
+            return power.clone();
         }
         let Some(c) = self.game.cities.get(city).filter(|c| c.owner == self.actor) else {
             return Power::default();
         };
-        direct_power(self.rules, self.game, city, c).unwrap_or_else(|| {
-            self.allocation
-                .get_or_init(|| paid_network(self.rules, self.game, self.actor))[&city]
-                .clone()
-        })
+        if let Some(power) = direct_power(self.rules, self.game, city, c) {
+            direct.insert(city, power.clone());
+            return power;
+        }
+        let allocation = paid_network(self.rules, self.game, self.actor);
+        let power = allocation[&city].clone();
+        *state = PowerLookupState::Replayed(allocation);
+        power
+    }
+
+    pub(crate) fn is_powered(&self, city: CityId) -> bool {
+        self.power(city).is_powered()
     }
 }
 
@@ -514,6 +534,17 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
+    let power = ActorPowerLookup::new(rules, game, c.owner);
+    regional_yields_with_power(rules, game, city, c, &power)
+}
+
+pub(super) fn regional_yields_with_power(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    c: &City,
+    power: &ActorPowerLookup<'_>,
+) -> Yields {
     let stacks = crate::diplomacy::regional_industrial_stacks(game, city);
     let radius = 6 + crate::diplomacy::citystate_regional_range(game, c.owner);
     let mut factories = Vec::new();
@@ -532,9 +563,7 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     }) {
         for factory in ["factory", "electronics_factory"] {
             if d.building_operational(factory) {
-                let supplied = power_breakdown(rules, game, d.city)
-                    .powered_buildings
-                    .contains(factory);
+                let supplied = power.is_powered(d.city);
                 let england = game
                     .players
                     .get(c.owner)

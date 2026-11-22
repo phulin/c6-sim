@@ -18,7 +18,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    cell::{LazyCell, OnceCell, RefCell},
+    cell::{LazyCell, OnceCell},
     cmp::Reverse,
     collections::BTreeMap,
 };
@@ -2410,7 +2410,6 @@ pub(crate) struct PoweredBuildingAmenities<'a> {
     families: OnceCell<BTreeMap<&'a str, Vec<PoweredAmenityGrant>>>,
     range_bonus: OnceCell<u32>,
     power: ActorPowerLookup<'a>,
-    power_by_city: RefCell<BTreeMap<CityId, bool>>,
 }
 
 impl<'a> PoweredBuildingAmenities<'a> {
@@ -2422,8 +2421,11 @@ impl<'a> PoweredBuildingAmenities<'a> {
             families: OnceCell::new(),
             range_bonus: OnceCell::new(),
             power: ActorPowerLookup::new(rules, game, owner),
-            power_by_city: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    pub(crate) fn power_lookup(&self) -> &ActorPowerLookup<'a> {
+        &self.power
     }
 
     fn discover_sources(&self) -> BTreeMap<&'a str, Vec<PoweredAmenityGrant>> {
@@ -2471,7 +2473,6 @@ impl<'a> PoweredBuildingAmenities<'a> {
             owner: self.owner,
             plot,
         };
-        let mut power_by_city = self.power_by_city.borrow_mut();
         families
             .values()
             .filter_map(|grants| {
@@ -2493,10 +2494,7 @@ impl<'a> PoweredBuildingAmenities<'a> {
                                 },
                             ),
                         };
-                        reaches
-                            && *power_by_city
-                                .entry(grant.source)
-                                .or_insert_with(|| self.power.power(grant.source).is_powered())
+                        reaches && self.power.is_powered(grant.source)
                     })
                     .map(|grant| grant.amount)
             })
