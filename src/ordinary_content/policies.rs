@@ -5,7 +5,7 @@ use crate::{
     modifier::{
         CityStateCount, CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
         ItemProductionSelector, Modifier, NationalYieldModifier, Operation, PillageRewardChannel,
-        RecipientCondition, RecipientKind, Rule, Target, TradeRouteCondition,
+        RecipientCondition, RecipientKind, Rule, StrategicResourceSource, Target, TradeRouteCondition,
         TradeRouteResourceSelector, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
@@ -60,6 +60,16 @@ fn improvement_modifier(kind: &str, value: Value) -> PolicyEffect {
         recipient: RecipientKind::PlotInCityContext,
         conditions: vec![RecipientCondition::OperatingImprovement(kind.into())],
         operations: vec![Add(value)],
+    })
+}
+
+fn improved_resource_income(resources: [&str; 2]) -> PolicyEffect {
+    // The public card descriptions say improved resources, modeled here as deposits
+    // with a working extracting improvement.
+    StrategicResourceIncomeModifier(crate::modifier::StrategicResourceIncomeModifier {
+        resources: resources.into_iter().map(str::to_owned).collect(),
+        source: StrategicResourceSource::ExtractingImprovement,
+        operation: Add(Value::StrategicResourceIncome(1)),
     })
 }
 
@@ -729,7 +739,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ResourceAccumulation(vec!["niter".into(), "coal".into()], 1)],
+            effects: vec![improved_resource_income(["niter", "coal"])],
         },
         PolicyRule {
             key: "ecommerce",
@@ -813,10 +823,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ResourceAccumulation(
-                vec!["horses".into(), "iron".into()],
-                1,
-            )],
+            effects: vec![improved_resource_income(["horses", "iron"])],
         },
         PolicyRule {
             key: "exodus_of_the_evangelists",
@@ -2677,10 +2684,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ResourceAccumulation(
-                vec!["aluminum".into(), "oil".into()],
-                1,
-            )],
+            effects: vec![improved_resource_income(["aluminum", "oil"])],
         },
         PolicyRule {
             key: "retainers",

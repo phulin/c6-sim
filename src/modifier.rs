@@ -10,8 +10,9 @@ mod conditional;
 mod movement;
 mod national_yield;
 mod pillage_reward;
-pub use building_yield::{BuildingYieldCondition, BuildingYieldModifier};
+mod strategic_resource_income;
 pub(crate) use building_yield::building_yield_percents;
+pub use building_yield::{BuildingYieldCondition, BuildingYieldModifier};
 pub use combat::{
     CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
 };
@@ -41,6 +42,8 @@ pub(crate) use national_yield::{
 };
 pub use pillage_reward::PillageRewardChannel;
 pub(crate) use pillage_reward::pillage_reward_percent;
+pub(crate) use strategic_resource_income::strategic_resource_policy_income;
+pub use strategic_resource_income::{StrategicResourceIncomeModifier, StrategicResourceSource};
 
 /// Selects a non-unit production order independently of its rate operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

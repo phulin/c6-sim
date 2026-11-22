@@ -187,6 +187,7 @@ pub enum PolicyEffect {
         building: Option<Key>,
     },
     GreatPeoplePercent(i32),
+    /// Legacy serialized flat bonus per connected deposit, including covered sites.
     ResourceAccumulation(Vec<Key>, i32),
     Influence(i32),
     NoInfluence,
@@ -252,6 +253,8 @@ pub enum PolicyEffect {
     },
     /// A percentage adjustment to yields for a specified pillage or plunder reward.
     PillageRewardModifier(crate::modifier::Operation),
+    /// A flat stockpile bonus per eligible domestic Strategic Resource deposit.
+    StrategicResourceIncomeModifier(crate::modifier::StrategicResourceIncomeModifier),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {

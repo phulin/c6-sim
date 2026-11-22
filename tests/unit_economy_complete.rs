@@ -494,11 +494,140 @@ fn strategic_income_connects_revealed_sites_and_applies_one_building_cap() {
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
     add_district(&mut sim, city, sites[2], "encampment", "barracks");
     let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
-    assert_eq!(income["iron"], 3);
+    assert_eq!(income["iron"], 2);
     assert_eq!(income["oil"], 3);
     unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
     assert_eq!(stock(&sim, actor), 60);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 3);
+}
+
+#[test]
+fn strategic_resource_cards_pay_per_extracting_deposit_and_preserve_legacy_rates() {
+    use c6_sim::{
+        model::{Improvement, Terrain},
+        modifier::{Operation, StrategicResourceIncomeModifier, StrategicResourceSource, Value},
+        ordinary_content::{PolicyEffect, resource_accumulation_bonus},
+    };
+
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let keys = [
+        "horses", "iron", "niter", "coal", "aluminum", "oil", "uranium",
+    ];
+    let sites: Vec<_> = sim
+        .game
+        .board
+        .ids()
+        .filter(|&plot| plot != center)
+        .take(keys.len() + 1)
+        .collect();
+    for tile in &mut sim.game.board.plots {
+        tile.resource = None;
+    }
+    for (key, &plot) in keys.into_iter().chain(["iron"]).zip(&sites) {
+        let resource = &sim.rules.resources[key];
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.resource = Some(key.into());
+        let (terrain, improvement) = if key == "oil" {
+            (Terrain::Coast, "offshore_oil_rig")
+        } else {
+            (resource.valid_terrains[0], resource.improvement.as_str())
+        };
+        tile.terrain = terrain;
+        tile.improvement = Some(Improvement {
+            kind: improvement.into(),
+            pillaged: false,
+        });
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .insert(plot);
+        if let Some(tech) = &resource.reveal_technology {
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert(tech.clone());
+        }
+    }
+    sim.game.board.get_mut(center).unwrap().resource = Some("iron".into());
+    let baseline = unit_economy::resource_income(&sim.rules, &sim.game, actor);
+    assert_eq!(baseline["iron"], 6);
+
+    for (policy, targeted_resources) in [
+        ("drill_manuals", ["niter", "coal"]),
+        ("resource_management", ["aluminum", "oil"]),
+        ("equestrian_orders", ["horses", "iron"]),
+    ] {
+        let civic = sim.rules.policies[policy]
+            .requirements
+            .civic
+            .clone()
+            .unwrap();
+        c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
+        sim.game.players.get_mut(actor).unwrap().policies = [policy.into()].into();
+        let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
+        for key in keys {
+            let rate = i32::from(targeted_resources.contains(&key));
+            let improved_deposits = if key == "iron" { 2 } else { 1 };
+            assert_eq!(
+                income[key],
+                baseline[key] + rate * improved_deposits,
+                "{policy}: {key}"
+            );
+            assert_eq!(
+                resource_accumulation_bonus(&sim.rules, &sim.game, actor, key),
+                rate
+            );
+        }
+    }
+
+    let rules = Arc::make_mut(&mut sim.rules);
+    let effects = &mut rules.policies.get_mut("equestrian_orders").unwrap().effects;
+    effects.push(serde_json::from_str(r#"{"ResourceAccumulation":[["iron","iron"],2]}"#).unwrap());
+    effects.push(PolicyEffect::StrategicResourceIncomeModifier(
+        StrategicResourceIncomeModifier {
+            resources: vec!["iron".into()],
+            source: StrategicResourceSource::ConnectedDeposit,
+            operation: Operation::Add(Value::StrategicResourceIncome(4)),
+        },
+    ));
+    assert_eq!(
+        resource_accumulation_bonus(&sim.rules, &sim.game, actor, "iron"),
+        7
+    );
+    let income = unit_economy::resource_income(&sim.rules, &sim.game, actor);
+    assert_eq!(income["iron"], 26);
+
+    let iron = sites[1];
+    let tile = sim.game.board.get_mut(iron).unwrap();
+    tile.improvement.as_mut().unwrap().pillaged = true;
+    assert_eq!(
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)["iron"],
+        17
+    );
+    let tile = sim.game.board.get_mut(iron).unwrap();
+    tile.improvement.as_mut().unwrap().pillaged = false;
+    sim.game
+        .systems
+        .environment
+        .hazards
+        .entry(iron)
+        .or_default()
+        .flooded = true;
+    assert_eq!(
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)["iron"],
+        17
+    );
+    sim.game.players.get_mut(actor).unwrap().policies.clear();
+    assert_eq!(
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)["iron"],
+        4
+    );
 }
 
 #[test]

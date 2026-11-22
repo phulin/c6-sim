@@ -17,12 +17,24 @@ pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, k
     })
 }
 
-/// An occupied deposit connects after revelation even if there is no improvement.
+#[derive(Clone, Copy)]
+pub(crate) struct DepositConnection<'a> {
+    pub key: &'a str,
+    pub extracting_improvement: bool,
+}
+
+/// City Centers, districts and wonders connect covered deposits on revelation.
 /// A partially built district already occupies the tile and reserves the deposit.
-pub(crate) fn connected_tile_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&'p str> {
+fn connected_tile<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<DepositConnection<'p>> {
     let key = tile.resource.as_deref()?;
     let def = rules.resources.get(key)?;
     let covered = tile.city.is_some() || tile.district.is_some() || tile.wonder.is_some();
+    if covered {
+        return Some(DepositConnection {
+            key,
+            extracting_improvement: false,
+        });
+    }
     let improved = tile.improvement.as_ref().is_some_and(|improvement| {
         if improvement.pillaged {
             return false;
@@ -46,7 +58,14 @@ pub(crate) fn connected_tile_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Opt
                         .is_some_and(|i| i.valid_resources.iter().any(|k| k == key))
             }
     });
-    (covered || improved).then_some(key)
+    improved.then_some(DepositConnection {
+        key,
+        extracting_improvement: true,
+    })
+}
+
+pub(crate) fn connected_tile_deposit<'p>(rules: &Ruleset, tile: &'p Plot) -> Option<&'p str> {
+    connected_tile(rules, tile).map(|deposit| deposit.key)
 }
 
 pub(crate) fn connected_deposit<'a>(
@@ -68,8 +87,16 @@ pub(crate) fn connected_site_deposit<'a>(
     game: &'a Game,
     plot: PlotId,
 ) -> Option<&'a str> {
-    let tile = game.board.get(plot)?;
-    let key = connected_tile_deposit(rules, tile).or_else(|| {
+    connected_site(rules, game, plot, game.board.get(plot)?).map(|deposit| deposit.key)
+}
+
+fn connected_site<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    tile: &'a Plot,
+) -> Option<DepositConnection<'a>> {
+    let deposit = connected_tile(rules, tile).or_else(|| {
         let key = tile.resource.as_deref()?;
         let site = game.world.wonder_sites.get(&plot)?;
         let city = game.cities.get(site.city)?;
@@ -79,9 +106,29 @@ pub(crate) fn connected_site_deposit<'a>(
                 .resources
                 .get(key)
                 .is_some_and(|r| r.class == ResourceClass::Strategic))
-        .then_some(key)
+        .then_some(DepositConnection {
+            key,
+            extracting_improvement: false,
+        })
     })?;
-    deposit_accessible(game, plot).then_some(key)
+    deposit_accessible(game, plot).then_some(deposit)
+}
+
+pub(crate) fn owned_revealed_deposit<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+    plot: PlotId,
+    class: ResourceClass,
+) -> Option<DepositConnection<'a>> {
+    let tile = game
+        .board
+        .get(plot)
+        .filter(|tile| tile.owner == Some(owner))?;
+    let deposit = connected_site(rules, game, plot, tile)?;
+    (rules.resources[deposit.key].class == class
+        && resource_revealed(rules, game, owner, deposit.key))
+    .then_some(deposit)
 }
 
 /// Distinct connected and revealed resource types physically controlled in a city.
@@ -101,16 +148,8 @@ pub fn city_connected_resource_types(
     }
     c.territory
         .iter()
-        .filter(|plot| {
-            game.board
-                .get(**plot)
-                .is_some_and(|tile| tile.owner == Some(c.owner))
-        })
-        .filter_map(|plot| connected_site_deposit(rules, game, *plot))
-        .filter(|key| {
-            rules.resources[*key].class == class && resource_revealed(rules, game, c.owner, key)
-        })
-        .map(str::to_owned)
+        .filter_map(|&plot| owned_revealed_deposit(rules, game, c.owner, plot, class))
+        .map(|deposit| deposit.key.to_owned())
         .collect()
 }
 

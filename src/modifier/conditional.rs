@@ -280,6 +280,8 @@ pub enum Value {
         channel: PillageRewardChannel,
         percent: i32,
     },
+    /// Whole units of a Strategic Resource produced per eligible deposit each turn.
+    StrategicResourceIncome(i32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -403,6 +405,7 @@ impl WonderChannel {
                     | Value::UnitGoldMaintenanceReduction(_)
                     | Value::UnitGoldMaintenanceSurcharge(_)
                     | Value::PillageReward { .. }
+                    | Value::StrategicResourceIncome(_)
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -764,6 +767,7 @@ impl Values {
             | Value::UnitGoldMaintenanceSurcharge(_)
             | Value::ItemProduction { .. }
             | Value::PillageReward { .. }
+            | Value::StrategicResourceIncome(_)
             | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);

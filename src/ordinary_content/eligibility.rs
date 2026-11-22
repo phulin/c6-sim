@@ -114,6 +114,7 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::ResourceAccumulation(keys, _) => {
             !keys.is_empty() && keys.iter().all(|key| rules.resources.contains_key(key))
         }
+        PolicyEffect::StrategicResourceIncomeModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::ClassCombat(classes, _) => !classes.is_empty(),
         _ => true,
     }) {

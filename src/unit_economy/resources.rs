@@ -2,8 +2,9 @@
 use crate::{
     ids::PlayerId,
     model::{Game, Key},
-    ordinary_content::{self, BuildingEffect, PolicyEffect, WonderEffect},
-    resources::{connected_site_deposit, resource_revealed},
+    modifier::strategic_resource_policy_income,
+    ordinary_content::{self, BuildingEffect, WonderEffect},
+    resources::owned_revealed_deposit,
     rules::{ResourceClass, Ruleset},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,12 +40,7 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
     };
     let government = crate::government::abilities(rules, game, actor)
         .map_or(0, |a| a.strategic_accumulation_per_improved_deposit);
-    let accumulation: Vec<_> = ordinary_content::active_policy_effects(rules, game, actor)
-        .filter_map(|effect| match effect {
-            PolicyEffect::ResourceAccumulation(keys, amount) => Some((keys, amount)),
-            _ => None,
-        })
-        .collect();
+    let accumulation = strategic_resource_policy_income(rules, game, actor);
     let mut seen_deposits = BTreeSet::new();
     for &id in &player.cities {
         let Some(city) = game.cities.get(id).filter(|city| city.owner == actor) else {
@@ -53,53 +49,44 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
         let governor = crate::diplomacy::strategic_extraction_bonus(game, id);
         let competition = crate::congress::resource_accumulation_bonus(rules, game, id);
         for &plot in &city.territory {
-            let Some(tile) = game
-                .board
-                .get(plot)
-                .filter(|tile| tile.owner == Some(actor))
+            let Some(deposit) =
+                owned_revealed_deposit(rules, game, actor, plot, ResourceClass::Strategic)
             else {
                 continue;
             };
-            let Some(key) = connected_site_deposit(rules, game, plot) else {
-                continue;
-            };
-            if rules.resources[key].class != ResourceClass::Strategic
-                || !resource_revealed(rules, game, actor, key)
-                || !seen_deposits.insert(plot)
-            {
+            if !seen_deposits.insert(plot) {
                 continue;
             }
+            let key = deposit.key;
             let base = if matches!(key, "coal" | "oil" | "uranium") {
                 3
             } else {
                 2
             };
             let policies = accumulation
-                .iter()
-                .filter(|(keys, _)| keys.iter().any(|candidate| candidate == key))
-                .map(|(_, amount)| *amount)
-                .sum::<i32>();
-            // A covered deposit is connected, but has no extracting improvement.
-            let government = if tile.improvement.as_ref().is_some_and(|i| !i.pillaged)
-                && tile.city.is_none()
-                && tile.district.is_none()
-                && tile.wonder.is_none()
-                && crate::resources::connected_deposit(rules, game, plot).is_some()
-            {
+                .get(key)
+                .map_or(0, |rate| rate.bonus(deposit.extracting_improvement));
+            let government = if deposit.extracting_improvement {
                 government
             } else {
                 0
             };
-            let amount = base
-                + government
-                + governor
+            let civilization = crate::civilization::complete::resource_accumulation_bonus(
+                rules, game, actor, key, plot, base,
+            );
+            let dedication = crate::environment::resource_extraction_bonus(game, actor, key);
+            let amount = i64::from(base)
+                + i64::from(government)
+                + i64::from(governor)
                 + policies
-                + crate::civilization::complete::resource_accumulation_bonus(
-                    rules, game, actor, key, plot, base,
-                )
-                + crate::environment::resource_extraction_bonus(game, actor, key);
-            let amount = amount.saturating_add(competition);
-            add(&mut income, key, amount);
+                + i64::from(civilization)
+                + i64::from(dedication)
+                + i64::from(competition);
+            add(
+                &mut income,
+                key,
+                amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+            );
         }
     }
     // The Bazaar grants one additional unit per distinct local strategic type,

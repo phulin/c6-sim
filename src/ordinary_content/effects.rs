@@ -1022,21 +1022,19 @@ pub fn plot_purchase_discount(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
         })
         .sum()
 }
+/// Installed policy rate for a deposit of this type with an extracting improvement.
 pub fn resource_accumulation_bonus(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     key: &str,
 ) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::ResourceAccumulation(ks, n) = e {
-                ks.iter().any(|candidate| candidate == key).then_some(n)
-            } else {
-                None
-            }
+    crate::modifier::strategic_resource_policy_income(rules, game, actor)
+        .get(key)
+        .map_or(0, |rate| {
+            rate.bonus(true)
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
         })
-        .sum()
 }
 pub fn spaceport_resource_and_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     let Some(c) = game.cities.get(city) else {
