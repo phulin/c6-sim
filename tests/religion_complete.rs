@@ -3443,13 +3443,13 @@ fn borrowed_pantheon_matches_authored_air_reward_deployment() {
             .visible
             .remove(&plot);
     }
-    assert_availability(
-        &sim,
-        Some(Availability::Conditional {
-            reason: "Requires undiscovered occupancy, ownership, or foreign religious identity"
-                .into(),
-        }),
-    );
+    let conditional = Some(Availability::Conditional {
+        reason: "Requires undiscovered occupancy, ownership, or foreign religious identity".into(),
+    });
+    assert_availability(&sim, conditional.clone());
     sim.game.districts.get_mut(aerodrome).unwrap().pillaged = true;
+    assert_availability(&sim, conditional);
+    sim.game.districts.get_mut(aerodrome).unwrap().construction =
+        c6_sim::production::ConstructionStatus::Placed;
     assert_availability(&sim, None);
 }
