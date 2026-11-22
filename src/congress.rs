@@ -643,6 +643,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     if new_favor_round {
         score_nobel_peace_round(game);
     }
+    score_aid_round(game);
     events
 }
 pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {

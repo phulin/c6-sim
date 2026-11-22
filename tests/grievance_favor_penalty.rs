@@ -149,15 +149,12 @@ fn apply_emergency(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: E
 
 #[test]
 fn aid_round_penalties_follow_enrollment_and_emergency_kind() {
-    for (military, first_round, second_round) in
-        [(false, -40_000, -30_000), (true, -200_000, -200_000)]
-    {
+    for (military, first_round) in [(false, -33_000), (true, -200_000)] {
         let (rules, mut game) = fixture();
         game.systems.congress.last_session = 1;
         add_grievances(&mut game, SECOND, OWNER, 250, "competitor transgression");
         add_grievances(&mut game, OWNER, THIRD, 250, "credit against another major");
         add_grievances(&mut game, FIRST, THIRD, 250, "another transgression");
-        game.systems.environment.emissions.insert(OWNER, 12_000);
         if military {
             game.diplomacy.relation_mut(FIRST, THIRD).at_war = true;
             congress::war_declared(&mut game, FIRST, THIRD, 0);
@@ -186,22 +183,47 @@ fn aid_round_penalties_follow_enrollment_and_emergency_kind() {
         }
         assert_eq!(game.systems.congress.competitions[0].scores[&OWNER], 0);
 
+        game.systems.environment.speed_percent = GameSpeed::Online.percent();
+        game.systems.environment.emissions =
+            [(OWNER, 6_000), (FIRST, 4_000), (THIRD, -1_500)].into();
         game.diplomacy.relation_mut(OWNER, FIRST).at_war = true;
+        congress::on_round(&rules, &mut game);
+        // The already published opening-round sample stays available after the ballots.
+        assert_eq!(
+            game.systems.congress.competitions[0].scores[&OWNER],
+            if military { -200_000 } else { -30_000 }
+        );
+        let opening_score = game.systems.congress.competitions[0].scores[&OWNER];
         game.turn += 1;
         congress::on_round(&rules, &mut game);
         congress::on_round(&rules, &mut game);
+        let sample = c6_sim::environment::carbon_round_sample(&game).unwrap();
+        assert_eq!(
+            sample.changes,
+            [(OWNER, 12), (FIRST, 8), (SECOND, 0), (THIRD, -3)].into()
+        );
+        assert_eq!(sample.mean, 4);
         let scores = &game.systems.congress.competitions[0].scores;
-        assert_eq!(scores[&OWNER], first_round);
+        assert_eq!(scores[&OWNER], opening_score + first_round);
+        assert!(!scores.contains_key(&FIRST));
         assert_eq!(scores[&SECOND], 0);
         assert!(!scores.contains_key(&THIRD));
 
-        game.systems.environment.emissions.clear();
-        add_grievances(&mut game, OWNER, SECOND, 51, "retaliation");
+        // The old war relation cannot count against a member after the recipient dies.
+        game.players.get_mut(FIRST).unwrap().alive = false;
         game.turn += 1;
         congress::on_round(&rules, &mut game);
         assert_eq!(
             game.systems.congress.competitions[0].scores[&OWNER],
-            first_round + second_round
+            opening_score + first_round
         );
+
+        game.players.get_mut(FIRST).unwrap().alive = true;
+        game.systems.environment.emissions.insert(OWNER, 100_000);
+        game.turn = game.systems.congress.competitions[0].deadline;
+        congress::on_round(&rules, &mut game);
+        let competition = &game.systems.congress.competitions[0];
+        assert!(competition.resolved);
+        assert_eq!(competition.scores[&OWNER], opening_score + first_round);
     }
 }

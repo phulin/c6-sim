@@ -140,18 +140,10 @@ pub fn observe(
                 price,
             });
         }
-        if !c.kind.aid() {
-            continue;
-        }
         // Recipient treasury is private. Advertise the actor's entire affordable
         // domain and let a conditional execution check reject integer overflow.
         let max_gold = game.players.get(actor).map_or(0, |p| p.gold);
-        if max_gold > 0
-            && c.started
-            && !c.resolved
-            && c.deadline > game.turn
-            && c.responses.get(&actor) == Some(&true)
-        {
+        if max_gold > 0 && c.aid_contribution_open(game, actor) {
             view.aid.push(AidOptions {
                 competition,
                 min_gold: 1,

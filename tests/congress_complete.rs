@@ -300,6 +300,25 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
         },
     );
     assert_eq!(total, game.players.iter().map(|(_, p)| p.gold).sum::<i32>());
+    assert_eq!(
+        game.systems.congress.competitions[0].scores[&PlayerId(1)],
+        12_340
+    );
+    let recipient = PlayerId(0);
+    let member = PlayerId(1);
+    assert!(c::send_aid_project_allowed(&game, member));
+    assert!(!c::send_aid_project_allowed(&game, recipient));
+    let recipient_gold = game.players.get(recipient).unwrap().gold;
+    c::send_aid_project_completed(&mut game, recipient);
+    c::send_aid_project_completed(&mut game, member);
+    assert_eq!(
+        game.systems.congress.competitions[0].scores[&member],
+        212_340
+    );
+    assert_eq!(
+        game.players.get(recipient).unwrap().gold,
+        recipient_gold + 20_000
+    );
     assert!(
         c::validate(
             &rules,
@@ -323,6 +342,97 @@ fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
             })
         )
         .is_err()
+    );
+}
+
+#[test]
+fn aid_and_favor_use_the_same_sample_before_the_next_owner_activation() {
+    let (rules, mut game) = fixture_with_speed(GameSpeed::Online);
+    let recipient = PlayerId(0);
+    let member = PlayerId(1);
+    let outsider = PlayerId(2);
+    c::disaster(&mut game, recipient);
+    command(
+        &rules,
+        &mut game,
+        recipient.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    for (actor, approve, votes) in [(member, true, 2), (outsider, false, 1)] {
+        command(
+            &rules,
+            &mut game,
+            actor.0,
+            EmergencyCommand::Vote {
+                competition: 0,
+                approve,
+                votes,
+            },
+        );
+    }
+    game.systems.congress.competitions[0].deadline = game.turn + 2;
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let member_favor = sim.game.players.get(member).unwrap().diplomatic_favor;
+    c6_sim::environment::record_resource_burn(&mut sim.game, member, "coal", 2);
+    crate::owner_activation::next_activation(&mut sim, recipient);
+
+    let sample = c6_sim::environment::carbon_round_sample(&sim.game).unwrap();
+    assert_eq!(sample.changes[&member], 13);
+    assert_eq!(sample.mean, 4);
+    let competition = &sim.game.systems.congress.competitions[0];
+    assert_eq!(competition.scores[&member], -3_000);
+    assert!(!competition.resolved);
+    assert_eq!(
+        sim.game.players.get(member).unwrap().diplomatic_favor,
+        member_favor - 3
+    );
+
+    c6_sim::environment::record_resource_burn(&mut sim.game, member, "coal", 2);
+    crate::owner_activation::next_activation(&mut sim, recipient);
+    let competition = &sim.game.systems.congress.competitions[0];
+    assert_eq!(competition.scores[&member], -3_000);
+    assert!(competition.resolved);
+    assert!(!c::send_aid_project_allowed(&sim.game, member));
+    assert!(c::observe(&sim.rules, &sim.game, member).aid.is_empty());
+    assert_eq!(
+        sim.game.players.get(member).unwrap().diplomatic_favor,
+        member_favor - 6
+    );
+}
+
+#[test]
+fn aid_round_uses_single_precision_before_truncating_whole_score() {
+    let (rules, mut game) = fixture();
+    let member = PlayerId(1);
+    game.systems.environment.speed_percent = 1;
+    game.systems
+        .environment
+        .emissions
+        .insert(member, 157_286_420);
+    game.systems.congress.competitions.push(Competition {
+        kind: EmergencyKind::Aid {
+            victim: PlayerId(0),
+        },
+        invited: vec![member],
+        responses: [(member, true)].into(),
+        scores: Default::default(),
+        deadline: game.turn + 1,
+        started: true,
+        resolved: false,
+        ballots: Default::default(),
+        opens: game.turn - 1,
+        announced: true,
+        last_scored_turn: game.turn - 1,
+        away_turns: 0,
+        previous_open_borders: Default::default(),
+    });
+    c::on_round(&rules, &mut game);
+
+    let sample = c6_sim::environment::carbon_round_sample(&game).unwrap();
+    assert_eq!(sample.changes[&member] - sample.mean, 10_485_762);
+    assert_eq!(
+        game.systems.congress.competitions[0].scores[&member],
+        -4_194_305_000
     );
 }
 
