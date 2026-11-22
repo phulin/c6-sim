@@ -8,10 +8,10 @@ use c6_sim::{
     model::*,
     modifier::{
         Operation, RecipientCondition, RecipientKind, TradeRouteCondition, TradeRouteEndpoint,
-        Value,
+        TradeRouteResourceSelector, Value,
     },
     ordinary_content::WonderEffect,
-    rules::Ruleset,
+    rules::{ResourceClass, Ruleset},
     setup::{GameConfig, new_game},
     systems::{CaptureDisposition, PendingCapture, SystemCommand},
     trade::{self, Command},
@@ -1145,16 +1145,26 @@ fn legacy_wonder_route_effects_keep_their_individual_addition_order() {
 #[test]
 fn wonder_trade_route_modifiers_validate_only_supported_rule_shapes() {
     use RecipientCondition::TradeRoute;
-    use TradeRouteCondition::{DestinationIsSourceCity, Domestic, International};
+    use TradeRouteCondition::{
+        DestinationIsSourceCity, Domestic, International, OriginIsSourceCity,
+    };
     use TradeRouteEndpoint::{Destination, Origin};
 
     let mut rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
     let source = TradeRoute(DestinationIsSourceCity);
+    let origin_source = TradeRoute(OriginIsSourceCity);
     let domestic = TradeRoute(Domestic);
     let international = TradeRoute(International);
     let add_science = Operation::Add(Value::Science(100));
+    let add_gold = Operation::Add(Value::Gold(200));
     let route = RecipientKind::TradeRoute;
+    let counted = RecipientKind::TradeRouteOriginPerResource(TradeRouteResourceSelector {
+        endpoint: Destination,
+        class: ResourceClass::Luxury,
+        requires_connection: true,
+        radius: None,
+    });
     for (recipient, conditions, operation, valid) in [
         (route(Destination), vec![source.clone()], add_science, true),
         (
@@ -1183,7 +1193,7 @@ fn wonder_trade_route_modifiers_validate_only_supported_rule_shapes() {
         ),
         (
             route(Destination),
-            vec![source.clone(), domestic, international],
+            vec![source.clone(), domestic, international.clone()],
             add_science,
             false,
         ),
@@ -1199,7 +1209,29 @@ fn wonder_trade_route_modifiers_validate_only_supported_rule_shapes() {
             Operation::Add(Value::Housing(1)),
             false,
         ),
-        (RecipientKind::City, vec![source], add_science, false),
+        (
+            RecipientKind::City,
+            vec![source.clone()],
+            add_science,
+            false,
+        ),
+        (counted, vec![origin_source.clone()], add_gold, true),
+        (
+            counted,
+            vec![international.clone(), origin_source.clone()],
+            add_gold,
+            true,
+        ),
+        (counted, vec![international], add_gold, false),
+        (counted, vec![source], add_gold, false),
+        (counted, vec![origin_source.clone()], add_science, false),
+        (
+            counted,
+            vec![origin_source.clone()],
+            Operation::AddPercent(Value::Gold(200)),
+            false,
+        ),
+        (route(Origin), vec![origin_source], add_gold, false),
     ] {
         rules
             .wonders
@@ -1393,6 +1425,164 @@ fn great_zimbabwe_counts_live_bonus_resources_within_three_hexes_of_its_origin()
             .gold,
         600
     );
+}
+
+#[test]
+fn torre_de_belem_counts_live_connected_luxury_deposits_at_foreign_destinations() {
+    let (rules, mut game, origin, domestic, trader) = fixture(10);
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let center = PlotId(5);
+    let foreign = city(&mut game, neighbor, center);
+    let remembered = game.board.get(center).unwrap().clone();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(center, remembered);
+
+    for (plot, owner, assigned, resource, improvement) in [
+        (2, actor, Some(foreign), "silk", Some("plantation")),
+        (3, neighbor, None, "silk", Some("plantation")),
+        (4, neighbor, Some(foreign), "silk", Some("plantation")),
+        (5, neighbor, Some(foreign), "silk", None),
+        (6, neighbor, Some(foreign), "silk", None),
+        (7, neighbor, Some(foreign), "cattle", Some("pasture")),
+        (9, actor, Some(domestic), "silk", None),
+    ] {
+        let plot = PlotId(plot);
+        if let Some(city) = assigned {
+            game.cities.get_mut(city).unwrap().territory.insert(plot);
+        }
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.resource = Some(resource.into());
+        tile.improvement = improvement.map(|kind| Improvement {
+            kind: kind.into(),
+            pillaged: false,
+        });
+    }
+    let quote = |game: &Game, destination| {
+        trade::preview(&rules, game, actor, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    let wonder = "torre_de_belem";
+    let foreign_base = quote(&game, foreign);
+    let domestic_base = quote(&game, domestic);
+    game.world.wonders.insert(wonder.into(), foreign);
+    assert_eq!(quote(&game, foreign), foreign_base);
+
+    game.world.wonders.insert(wonder.into(), origin);
+    assert_eq!(quote(&game, domestic), domestic_base);
+    assert_eq!(quote(&game, foreign), foreign_base + 400);
+
+    let id = start(&rules, &mut game, trader, foreign);
+    let route_gold =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(id).unwrap()).gold;
+    assert_eq!(route_gold(&game), foreign_base + 400);
+    game.board
+        .get_mut(PlotId(4))
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(route_gold(&game), foreign_base + 200);
+    game.cities
+        .get_mut(foreign)
+        .unwrap()
+        .territory
+        .remove(&center);
+    assert_eq!(route_gold(&game), foreign_base);
+}
+
+#[test]
+fn counted_wonder_trade_gold_preserves_legacy_serialization_and_saturated_order() {
+    use WonderEffect::{
+        CityTradeGoldPerBonus, CityTradeGoldPerDestinationLuxury, CityTradeIncomingForeign,
+    };
+
+    let (mut rules, mut game, origin, domestic, trader) = fixture(6);
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let destination_plot = PlotId(4);
+    let destination = city(&mut game, neighbor, destination_plot);
+    let destination_tile = game.board.get_mut(destination_plot).unwrap();
+    destination_tile.resource = Some("silk".into());
+    let remembered = destination_tile.clone();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(destination_plot, remembered);
+    for plot in [PlotId(0), PlotId(1)] {
+        game.cities.get_mut(origin).unwrap().territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.resource = Some("cattle".into());
+    }
+    for (key, amounts) in [
+        ("great_zimbabwe", vec![i32::MAX, -5]),
+        ("torre_de_belem", vec![-70]),
+    ] {
+        let definition = rules.wonders.get_mut(key).unwrap();
+        let rule = definition
+            .modifier_rules
+            .iter_mut()
+            .find(|rule| {
+                matches!(
+                    rule.recipient,
+                    RecipientKind::TradeRouteOriginPerResource(_)
+                )
+            })
+            .unwrap();
+        rule.operations = amounts
+            .into_iter()
+            .map(|amount| Operation::Add(Value::Gold(amount)))
+            .collect();
+        game.world.wonders.insert(key.into(), origin);
+    }
+    game.world.wonders.insert("alhambra".into(), destination);
+    rules.wonders.get_mut("alhambra").unwrap().effects = vec![CityTradeIncomingForeign(Yields {
+        gold: -80,
+        ..Yields::ZERO
+    })];
+
+    let mut legacy_rules = rules.clone();
+    for (key, effects) in [
+        (
+            "great_zimbabwe",
+            vec![CityTradeGoldPerBonus(i32::MAX), CityTradeGoldPerBonus(-5)],
+        ),
+        (
+            "torre_de_belem",
+            vec![CityTradeGoldPerDestinationLuxury(-70)],
+        ),
+    ] {
+        let definition = legacy_rules.wonders.get_mut(key).unwrap();
+        definition.modifier_rules.clear();
+        definition.effects = effects;
+        *definition = serde_json::from_value(serde_json::to_value(&*definition).unwrap()).unwrap();
+    }
+    let quote = |rules: &Ruleset, game: &Game, destination| {
+        trade::preview(rules, game, actor, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    for rules in [&rules, &legacy_rules] {
+        assert_eq!(quote(rules, &game, domestic), i32::MAX - 10);
+        assert_eq!(quote(rules, &game, destination), i32::MAX - 10 - 70 - 80);
+    }
+
+    let pressure = c6_sim::culture::tourist_threshold(&game);
+    c6_sim::culture::accrue_tourism(&mut game, actor, neighbor, pressure);
+    assert!(c6_sim::culture::culturally_dominates(
+        &game, actor, neighbor
+    ));
+    for rules in [&rules, &legacy_rules] {
+        assert_eq!(quote(rules, &game, destination), i32::MAX);
+    }
 }
 
 #[test]

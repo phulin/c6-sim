@@ -6,7 +6,8 @@ use crate::{
     modifier::{
         Condition, ItemProductionTarget, Operation,
         Operation::{Add, AddPercent},
-        RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint, Value,
+        RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
+        TradeRouteResourceSelector, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -576,7 +577,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 AdjacentResource("cattle".into()),
             ],
             amenities: 0,
-            effects: vec![CityTradeGoldPerBonus(200)],
+            effects: vec![],
             modifier_rules: vec![
                 local_city_modifier(vec![Add(Value::Gold(500))]),
                 local_great_person_points(&[(Class::Merchant, 200)]),
@@ -584,6 +585,15 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     recipient: RecipientKind::Player,
                     conditions: vec![RecipientCondition::SameOwner],
                     operations: vec![Add(Value::TradeCapacity(1))],
+                },
+                Rule {
+                    recipient: RecipientKind::TradeRouteOriginPerResource(
+                        TradeRouteResourceSelector::ORIGIN_BONUS_WITHIN_THREE,
+                    ),
+                    conditions: vec![RecipientCondition::TradeRoute(
+                        TradeRouteCondition::OriginIsSourceCity,
+                    )],
+                    operations: vec![Add(Value::Gold(200))],
                 },
             ],
             grants: vec![],
@@ -1093,10 +1103,20 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: Some("mercantilism"),
             placement: vec![Coast, AdjacentDistrict("harbor".into())],
             amenities: 0,
-            effects: vec![CityTradeGoldPerDestinationLuxury(200)],
+            effects: vec![],
             modifier_rules: vec![
                 local_city_modifier(vec![Add(Value::Gold(500))]),
                 local_great_person_points(&[(Class::Admiral, 100)]),
+                Rule {
+                    recipient: RecipientKind::TradeRouteOriginPerResource(
+                        TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES,
+                    ),
+                    conditions: vec![
+                        RecipientCondition::TradeRoute(TradeRouteCondition::OriginIsSourceCity),
+                        RecipientCondition::TradeRoute(TradeRouteCondition::International),
+                    ],
+                    operations: vec![Add(Value::Gold(200))],
+                },
             ],
             grants: vec![ForeignContinentLowerTierBuildings],
         },

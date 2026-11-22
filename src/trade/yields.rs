@@ -1,7 +1,7 @@
 use super::*;
 use crate::civilization::{ContentKind, is_kind};
 use crate::modifier::{TradeRouteContext, TradeRouteEndpoint};
-use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope, WonderEffect};
+use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope};
 use crate::yields::Yields;
 fn family(rules: &Ruleset, actual: &str, base: &str) -> bool {
     is_kind(rules, ContentKind::District, actual, base)
@@ -285,45 +285,7 @@ pub(super) fn route_yields_for_viewer(
             _ => {}
         }
     }
-    for (_, city, effect) in crate::ordinary_content::wonder_effects(rules, game, route.owner) {
-        if city != route.origin {
-            continue;
-        }
-        match *effect {
-            WonderEffect::CityTradeGoldPerBonus(amount) => {
-                out.gold += amount
-                    * a.territory
-                        .iter()
-                        .filter_map(|&id| game.board.get(id).map(|t| (id, t)))
-                        .filter(|&(id, t)| {
-                            t.owner == Some(a.owner)
-                                && t.resource
-                                    .as_ref()
-                                    .and_then(|key| rules.resources.get(key))
-                                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
-                                && game.board.distance(a.plot, id).is_some_and(|d| d <= 3)
-                        })
-                        .count() as i32
-            }
-            WonderEffect::CityTradeGoldPerDestinationLuxury(amount) if foreign => {
-                out.gold += amount
-                    * b.territory
-                        .iter()
-                        .filter(|&&id| {
-                            game.board.get(id).is_some_and(|t| t.owner == Some(b.owner))
-                                && crate::resources::connected_deposit(rules, game, id).is_some_and(
-                                    |key| {
-                                        rules.resources[key].class
-                                            == crate::rules::ResourceClass::Luxury
-                                    },
-                                )
-                        })
-                        .count() as i32
-            }
-            _ => {}
-        }
-    }
-    TradeRouteContext::new(route.destination, foreign).add_wonder_yields(
+    TradeRouteContext::new(route.origin, route.destination, foreign).add_wonder_yields(
         rules,
         game,
         TradeRouteEndpoint::Origin,
@@ -342,7 +304,7 @@ pub(super) fn route_yields_for_viewer(
         out.food += 200;
     }
     if crate::culture::culturally_dominates(game, route.owner, b.owner) {
-        out.gold += 400;
+        out.gold = out.gold.saturating_add(400);
     }
     let policy_percent: i32 =
         crate::ordinary_content::active_policy_effects(rules, game, route.owner)
@@ -500,12 +462,8 @@ fn sum_incoming_yields<'a>(
                 None,
             )
             .destination;
-            TradeRouteContext::new(route.destination, route.owner != city.owner).add_wonder_yields(
-                rules,
-                game,
-                TradeRouteEndpoint::Destination,
-                &mut out,
-            );
+            TradeRouteContext::new(route.origin, route.destination, route.owner != city.owner)
+                .add_wonder_yields(rules, game, TradeRouteEndpoint::Destination, &mut out);
         }
         if route.owner == city.owner {
             continue;

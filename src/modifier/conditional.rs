@@ -39,6 +39,8 @@ pub enum RecipientKind {
     Player,
     /// Flat Trade Route yields paid to this endpoint.
     TradeRoute(TradeRouteEndpoint),
+    /// Trade Route Gold paid to the origin for each matching resource plot.
+    TradeRouteOriginPerResource(TradeRouteResourceSelector),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,8 +49,20 @@ pub enum TradeRouteEndpoint {
     Destination,
 }
 
+/// Selects resource plots owned by and assigned to one Trade Route endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TradeRouteResourceSelector {
+    pub endpoint: TradeRouteEndpoint,
+    pub class: ResourceClass,
+    pub requires_connection: bool,
+    /// Maximum distance from the endpoint city center, when present.
+    pub radius: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TradeRouteCondition {
+    OriginIsSourceCity,
     DestinationIsSourceCity,
     Domestic,
     International,
@@ -683,13 +697,64 @@ impl Values {
 /// Live endpoint facts for an operational Trade Route or a legal preview.
 #[derive(Clone, Copy)]
 pub(crate) struct TradeRouteContext {
+    origin: CityId,
     destination: CityId,
     foreign: bool,
 }
 
+impl TradeRouteResourceSelector {
+    pub(crate) const ORIGIN_BONUS_WITHIN_THREE: Self = Self {
+        endpoint: TradeRouteEndpoint::Origin,
+        class: ResourceClass::Bonus,
+        requires_connection: false,
+        radius: Some(3),
+    };
+
+    pub(crate) const CONNECTED_DESTINATION_LUXURIES: Self = Self {
+        endpoint: TradeRouteEndpoint::Destination,
+        class: ResourceClass::Luxury,
+        requires_connection: true,
+        radius: None,
+    };
+
+    fn count(self, rules: &Ruleset, game: &Game, route: TradeRouteContext) -> i32 {
+        let endpoint = match self.endpoint {
+            TradeRouteEndpoint::Origin => route.origin,
+            TradeRouteEndpoint::Destination => route.destination,
+        };
+        let Some(city) = game.cities.get(endpoint) else {
+            return 0;
+        };
+        let count = city
+            .territory
+            .iter()
+            .filter_map(|&id| game.board.get(id).map(|tile| (id, tile)))
+            .filter(|&(id, tile)| {
+                if tile.owner != Some(city.owner) {
+                    return false;
+                }
+                let key = if self.requires_connection {
+                    crate::resources::connected_deposit(rules, game, id)
+                } else {
+                    tile.resource.as_deref()
+                };
+                key.and_then(|key| rules.resources.get(key))
+                    .is_some_and(|def| def.class == self.class)
+                    && self.radius.is_none_or(|radius| {
+                        game.board
+                            .distance(city.plot, id)
+                            .is_some_and(|d| d <= radius)
+                    })
+            })
+            .count();
+        i32::try_from(count).unwrap_or(i32::MAX)
+    }
+}
+
 impl TradeRouteContext {
-    pub(crate) fn new(destination: CityId, foreign: bool) -> Self {
+    pub(crate) fn new(origin: CityId, destination: CityId, foreign: bool) -> Self {
         Self {
+            origin,
             destination,
             foreign,
         }
@@ -697,6 +762,9 @@ impl TradeRouteContext {
 
     fn matches(self, source_city: CityId, condition: &RecipientCondition) -> bool {
         match condition {
+            RecipientCondition::TradeRoute(TradeRouteCondition::OriginIsSourceCity) => {
+                self.origin == source_city
+            }
             RecipientCondition::TradeRoute(TradeRouteCondition::DestinationIsSourceCity) => {
                 self.destination == source_city
             }
@@ -713,18 +781,24 @@ impl TradeRouteContext {
         recipient: TradeRouteEndpoint,
         out: &mut Yields,
     ) {
-        // Sender payouts require an international route. Screen sources by city
-        // before looking up definitions, keeping completed wonder key order.
-        if recipient == TradeRouteEndpoint::Origin && !self.foreign {
-            return;
-        }
-        for (key, &city) in &game.world.wonders {
-            if city != self.destination {
-                continue;
+        // Screen sources by city before looking up definitions, keeping key order.
+        let city_wonders = |source| {
+            game.world
+                .wonders
+                .iter()
+                .filter(move |&(_, &city)| city == source)
+                .filter_map(|(key, _)| rules.wonders.get(key))
+        };
+        if recipient == TradeRouteEndpoint::Origin {
+            // Host bonuses precede the destination's international sender payouts.
+            for wonder in city_wonders(self.origin) {
+                self.add_origin_resource_gold(rules, game, wonder, out);
             }
-            let Some(wonder) = rules.wonders.get(key) else {
-                continue;
-            };
+            if !self.foreign {
+                return;
+            }
+        }
+        for wonder in city_wonders(self.destination) {
             for effect in &wonder.effects {
                 match (recipient, effect) {
                     (
@@ -746,7 +820,7 @@ impl TradeRouteContext {
                     || !rule
                         .conditions
                         .iter()
-                        .all(|condition| self.matches(city, condition))
+                        .all(|condition| self.matches(self.destination, condition))
                 {
                     continue;
                 }
@@ -762,6 +836,48 @@ impl TradeRouteContext {
                     }
                 }
                 *out = values.yields;
+            }
+        }
+    }
+
+    fn add_origin_resource_gold(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        wonder: &WonderDef,
+        out: &mut Yields,
+    ) {
+        use TradeRouteResourceSelector as Selector;
+
+        for effect in &wonder.effects {
+            let (selector, amount) = match *effect {
+                WonderEffect::CityTradeGoldPerBonus(amount) => {
+                    (Selector::ORIGIN_BONUS_WITHIN_THREE, amount)
+                }
+                WonderEffect::CityTradeGoldPerDestinationLuxury(amount) if self.foreign => {
+                    (Selector::CONNECTED_DESTINATION_LUXURIES, amount)
+                }
+                _ => continue,
+            };
+            let count = selector.count(rules, game, self);
+            out.gold = out.gold.saturating_add(amount.saturating_mul(count));
+        }
+        for rule in &wonder.modifier_rules {
+            let RecipientKind::TradeRouteOriginPerResource(selector) = rule.recipient else {
+                continue;
+            };
+            if !rule
+                .conditions
+                .iter()
+                .all(|condition| self.matches(self.origin, condition))
+            {
+                continue;
+            }
+            let count = selector.count(rules, game, self);
+            for &operation in &rule.operations {
+                if let Operation::Add(Value::Gold(amount)) = operation {
+                    out.gold = out.gold.saturating_add(amount.saturating_mul(count));
+                }
             }
         }
     }

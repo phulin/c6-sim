@@ -13,8 +13,8 @@ pub use combat::{
 pub use conditional::{
     Adjustments, BuildingModifier, ItemProductionTarget, LandTraining, Operation, PolicyModifier,
     Recipient, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
-    Value, Values, WonderModifier, city_building_modifiers, city_policy_modifiers,
-    plot_policy_modifiers, wonder_modifiers,
+    TradeRouteResourceSelector, Value, Values, WonderModifier, city_building_modifiers,
+    city_policy_modifiers, plot_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
     CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties, PlotBuildingEffect, RecipientFacts,

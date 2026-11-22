@@ -975,13 +975,25 @@ fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
-    if let RecipientKind::TradeRoute(endpoint) = rule.recipient {
-        use RecipientCondition::TradeRoute;
-        use TradeRouteCondition::{DestinationIsSourceCity, Domestic, International};
+    use RecipientCondition::TradeRoute;
+    use TradeRouteCondition::{
+        DestinationIsSourceCity, Domestic, International, OriginIsSourceCity,
+    };
 
-        let source = TradeRoute(DestinationIsSourceCity);
+    let source = match rule.recipient {
+        RecipientKind::TradeRoute(_) => Some(TradeRoute(DestinationIsSourceCity)),
+        RecipientKind::TradeRouteOriginPerResource(_) => Some(TradeRoute(OriginIsSourceCity)),
+        _ => None,
+    };
+    if let Some(source) = source {
+        let requires_international =
+            rule.recipient == RecipientKind::TradeRoute(TradeRouteEndpoint::Origin);
+        let counts_resources = matches!(
+            rule.recipient,
+            RecipientKind::TradeRouteOriginPerResource(_)
+        );
         let has_supported_conditions = match rule.conditions.as_slice() {
-            [TradeRoute(DestinationIsSourceCity)] => endpoint == TradeRouteEndpoint::Destination,
+            [condition] => *condition == source && !requires_international,
             [
                 condition,
                 TradeRoute(relationship @ (Domestic | International)),
@@ -990,19 +1002,18 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
                 TradeRoute(relationship @ (Domestic | International)),
                 condition,
             ] => {
-                *condition == source
-                    && (endpoint == TradeRouteEndpoint::Destination
-                        || *relationship == International)
+                *condition == source && (!requires_international || *relationship == International)
             }
             _ => false,
         };
         return require(
             has_supported_conditions
                 && !rule.operations.is_empty()
-                && rule.operations.iter().all(
-                    |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
-                ),
-            "wonder Trade Route modifier requires the source city as destination and additive yields, with an international route for origin payouts",
+                && rule.operations.iter().all(|operation| {
+                    matches!(operation, Operation::Add(value) if value.is_yield()
+                        && (!counts_resources || matches!(value, Value::Gold(_))))
+                }),
+            "wonder Trade Route modifier requires a destination source with additive yields (international for origin payouts), or an origin source with additive Gold per resource",
         );
     }
     if rule.operations.iter().any(|operation| {
