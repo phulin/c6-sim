@@ -10,6 +10,7 @@ use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 pub(crate) use apostle_decisions::ApostleDecisionPlan;
 use beliefs::definition;
+pub(crate) use beliefs::pantheon_adjacency_modifiers;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub(crate) use beliefs::{
     great_person_points, housing_sources, religious_community_trade_gold, represented_religions,

@@ -1574,7 +1574,14 @@ fn district_adjacency_with_modifiers(
     if district.is_some_and(|d| d.kind == kind && !crate::production::district_operational(d)) {
         return Yields::ZERO;
     }
-    let sources = district_adjacency::ordinary_adjacency(rules, game, plot, def);
+    let owned_by = tile
+        .owner
+        .and_then(|id| game.players.get(id).map(|player| (id, player)));
+    let pantheon = owned_by.and_then(|(_, player)| player.pantheon.as_deref());
+    let pantheon_modifiers =
+        crate::religion::pantheon_adjacency_modifiers(rules, pantheon, kind, family);
+    let (sources, pantheon_yields) =
+        district_adjacency::ordinary_adjacency(rules, game, plot, def, pantheon_modifiers);
     let mut base = def
         .adjacency
         .scale_percent(sources.amount.saturating_add(sources.contribution));
@@ -1586,30 +1593,10 @@ fn district_adjacency_with_modifiers(
     }
     let mut adjacency =
         base + crate::ordinary_content::extra_district_adjacency(rules, game, plot, family);
-    let Some((owner, player)) = tile
-        .owner
-        .and_then(|id| game.players.get(id).map(|player| (id, player)))
-    else {
+    let Some((owner, player)) = owned_by else {
         return adjacency;
     };
-    if family == "holy_site" {
-        let pantheon = player.pantheon.as_deref();
-        let mut neighbor_ids = [PlotId(0); 6];
-        adjacency.faith += game
-            .board
-            .neighbors_into(plot, &mut neighbor_ids)
-            .iter()
-            .filter(|id| {
-                game.board.get(**id).is_some_and(|p| match pantheon {
-                    Some("sacred_path") => p.feature == Some(Feature::Rainforest),
-                    Some("dance_of_the_aurora") => p.terrain == Terrain::Tundra,
-                    Some("desert_folklore") => p.terrain == Terrain::Desert,
-                    _ => false,
-                })
-            })
-            .count() as i32
-            * 100;
-    }
+    adjacency += pantheon_yields;
     adjacency = crate::civilization::traits::district_adjacency_with_sources(
         rules,
         game,

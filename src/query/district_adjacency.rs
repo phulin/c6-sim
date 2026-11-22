@@ -3,8 +3,10 @@ use crate::{
     geography::{self, NaturalWonder},
     ids::PlotId,
     model::{District, Feature, Game, Plot, Terrain},
+    modifier::DistrictAdjacencyYieldModifier,
     production::district_operational,
     rules::{DistrictAdjacencySource, DistrictDef, ResourceAcquisition, ResourceClass, Ruleset},
+    yields::Yields,
 };
 
 /// Matched ordinary sources reused by existing civilization abilities that replace a bonus.
@@ -30,12 +32,13 @@ impl Neighbor<'_> {
     }
 }
 
-pub(super) fn ordinary_adjacency(
+pub(super) fn ordinary_adjacency<'a>(
     rules: &Ruleset,
     game: &Game,
     plot: PlotId,
     definition: &DistrictDef,
-) -> OrdinaryAdjacency {
+    pantheon_modifiers: impl Iterator<Item = &'a DistrictAdjacencyYieldModifier>,
+) -> (OrdinaryAdjacency, Yields) {
     use DistrictAdjacencySource::*;
     let mut neighbor_ids = [PlotId(0); 6];
     let adjacent = game.board.neighbors_into(plot, &mut neighbor_ids);
@@ -124,5 +127,8 @@ pub(super) fn ordinary_adjacency(
         .filter_map(|n| rules.districts.get(&n.district?.kind))
         .map(|d| d.adjacency_contribution_percent)
         .fold(0, i32::saturating_add);
-    out
+    let pantheon_yields = pantheon_modifiers
+        .map(|modifier| modifier.contribution(neighbors().map(|neighbor| neighbor.plot)))
+        .fold(Yields::ZERO, |total, amount| total + amount);
+    (out, pantheon_yields)
 }

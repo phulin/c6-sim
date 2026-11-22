@@ -44,7 +44,10 @@ pub(crate) use conditional::{
     wonder_plot_amenities,
 };
 pub(crate) use district_adjacency::policy_district_adjacency_percent;
-pub use district_adjacency::{DistrictAdjacencyModifier, DistrictAdjacencyRecipient};
+pub use district_adjacency::{
+    AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
+    DistrictAdjacencyYieldModifier,
+};
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
 pub(crate) use great_person_points::apply_great_person_point_policies;

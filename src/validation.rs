@@ -1756,6 +1756,20 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 })?;
             }
         }
+        if !d.adjacency_modifiers.is_empty() {
+            require(
+                catalog_beliefs.iter().any(|belief| {
+                    belief.key == key && belief.category == crate::religion::Category::Pantheon
+                }),
+                format!("belief {key:?} adjacency modifiers require a catalog Pantheon"),
+            )?;
+            for (index, modifier) in d.adjacency_modifiers.iter().enumerate() {
+                require(
+                    modifier.is_valid(rules),
+                    format!("belief {key:?} invalid adjacency modifier [{index}]"),
+                )?;
+            }
+        }
     }
     for (key, c) in &rules.civilizations {
         crate::civilization::validate_selection(

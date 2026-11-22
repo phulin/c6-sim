@@ -6,8 +6,11 @@ use c6_sim::{
     government::GovernmentPhase,
     hex::{Board, Hex},
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, District, Feature, Game, Improvement, Plot, Production, Terrain},
-    modifier::{DistrictAdjacencyModifier, DistrictAdjacencyRecipient, Operation, Value},
+    model::{City, District, Feature, Game, Improvement, Plot, Production, Religion, Terrain},
+    modifier::{
+        AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
+        DistrictAdjacencyYieldModifier, Operation, RecipientCondition, RecipientKind, Rule, Value,
+    },
     ordinary_content::{self, PolicyEffect},
     production::{self, ConstructionStatus},
     query,
@@ -159,6 +162,188 @@ fn wrapped_map_edge_counts_signed_rule_groups_and_pantheon_adjacency() {
     assert_eq!(
         query::starting_district_adjacency(&rules, &game, plot, "holy_site").faith,
         -100
+    );
+}
+
+#[test]
+fn stock_pantheons_add_one_faith_per_matching_tile_with_legacy_fallback() {
+    let (mut rules, mut game, _, plot, adjacent) = fixture();
+    rules
+        .districts
+        .insert("nested_lavra".into(), rules.districts["lavra"].clone());
+    let mut replacement = rules.unique_content["lavra"].clone();
+    replacement.replaces = Some("lavra".into());
+    rules
+        .unique_content
+        .insert("nested_lavra".into(), replacement);
+    game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
+    for &id in &adjacent[1..3] {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Tundra;
+    }
+    game.board.get_mut(adjacent[2]).unwrap().hills = true;
+    for &id in &adjacent[3..] {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Desert;
+    }
+    game.board.get_mut(adjacent[4]).unwrap().hills = true;
+    game.board.get_mut(adjacent[5]).unwrap().feature = Some(Feature::Floodplains);
+
+    let mut legacy_rules = rules.clone();
+    for (key, faith) in [
+        ("sacred_path", 100),
+        ("dance_of_the_aurora", 200),
+        ("desert_folklore", 300),
+    ] {
+        game.players.get_mut(OWNER).unwrap().pantheon = Some(key.into());
+        let belief = legacy_rules.beliefs.get_mut(key).unwrap();
+        assert_eq!(belief.adjacency_modifiers.len(), 1);
+        belief.modifier_rules.push(Rule {
+            recipient: RecipientKind::OwnedPlot,
+            conditions: vec![RecipientCondition::HasFeature(Feature::Woods)],
+            operations: vec![Operation::Add(Value::Faith(500))],
+        });
+        let mut legacy = serde_json::to_value(&*belief).unwrap();
+        legacy
+            .as_object_mut()
+            .unwrap()
+            .remove("adjacency_modifiers");
+        *belief = serde_json::from_value(legacy).unwrap();
+
+        for rulebook in [&rules, &legacy_rules] {
+            for kind in ["holy_site", "lavra", "nested_lavra"] {
+                assert_eq!(
+                    query::starting_district_adjacency(rulebook, &game, plot, kind).faith,
+                    faith
+                );
+            }
+            assert_eq!(
+                query::district_adjacency(rulebook, &game, plot, "campus").faith,
+                0
+            );
+        }
+    }
+}
+
+#[test]
+fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
+    let (mut rules, mut game, city, plot, adjacent) = fixture();
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.pantheon = Some("sacred_path".into());
+    player.civics.insert("theology".into());
+    player.policies.insert("scripture".into());
+    game.board.get_mut(adjacent[0]).unwrap().feature = Some(Feature::Rainforest);
+    for &id in &adjacent[1..3] {
+        game.board.get_mut(id).unwrap().terrain = Terrain::Tundra;
+    }
+    let modifier = |family: &str, adjacent, operation| DistrictAdjacencyYieldModifier {
+        recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(family.into()),
+        adjacent,
+        operation,
+    };
+    let modifiers = vec![
+        modifier(
+            "holy_site",
+            AdjacentPlotCondition::Terrain(Terrain::Tundra),
+            Operation::Add(Value::Faith(125)),
+        ),
+        modifier(
+            "holy_site",
+            AdjacentPlotCondition::Feature(Feature::Rainforest),
+            Operation::Add(Value::Faith(-25)),
+        ),
+        modifier(
+            "campus",
+            AdjacentPlotCondition::Feature(Feature::Rainforest),
+            Operation::Add(Value::Science(75)),
+        ),
+    ];
+    let serialized = serde_json::to_string(&modifiers).unwrap();
+    let decoded: Vec<DistrictAdjacencyYieldModifier> = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(decoded, modifiers);
+    rules
+        .beliefs
+        .get_mut("sacred_path")
+        .unwrap()
+        .adjacency_modifiers = decoded;
+    c6_sim::validation::validate_game(&rules, &game).unwrap();
+
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "campus").science,
+        75
+    );
+    assert_eq!(
+        query::starting_district_adjacency(&rules, &game, plot, "holy_site").faith,
+        225
+    );
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "holy_site").faith,
+        450
+    );
+    game.board.get_mut(plot).unwrap().owner = None;
+    assert_eq!(
+        query::district_adjacency(&rules, &game, plot, "holy_site").faith,
+        0
+    );
+
+    let lavra = add_district(&mut game, city, plot, "lavra");
+    let religion = game.world.religions.insert(Religion {
+        founder: OWNER,
+        name: "Test Faith".into(),
+        beliefs: ["work_ethic".into()].into(),
+        holy_city: Some(city),
+    });
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+    assert_eq!(
+        c6_sim::religion::city_yields(&rules, &game, city).production,
+        450
+    );
+
+    game.districts.get_mut(lavra).unwrap().pillaged = true;
+    assert_eq!(
+        c6_sim::religion::city_yields(&rules, &game, city).production,
+        0
+    );
+}
+
+#[test]
+fn pantheon_adjacency_modifiers_validate_the_recipient_and_operation() {
+    let (mut rules, game, _, _, _) = fixture();
+    let mut modifier = rules.beliefs["sacred_path"].adjacency_modifiers[0].clone();
+    for (family, operation) in [
+        ("missing", Operation::Add(Value::Faith(100))),
+        ("lavra", Operation::Add(Value::Faith(100))),
+        ("holy_site", Operation::AddPercent(Value::Faith(100))),
+        ("holy_site", Operation::Add(Value::Housing(1))),
+    ] {
+        modifier.recipient = DistrictAdjacencyRecipient::OwnedDistrictFamily(family.into());
+        modifier.operation = operation;
+        rules
+            .beliefs
+            .get_mut("sacred_path")
+            .unwrap()
+            .adjacency_modifiers[0] = modifier.clone();
+        assert_eq!(
+            c6_sim::validation::validate_game(&rules, &game),
+            Err("belief \"sacred_path\" invalid adjacency modifier [0]".into())
+        );
+    }
+    rules
+        .beliefs
+        .get_mut("sacred_path")
+        .unwrap()
+        .adjacency_modifiers
+        .clear();
+    rules
+        .beliefs
+        .get_mut("feed_the_world")
+        .unwrap()
+        .adjacency_modifiers = rules.beliefs["desert_folklore"].adjacency_modifiers.clone();
+    assert_eq!(
+        c6_sim::validation::validate_game(&rules, &game),
+        Err("belief \"feed_the_world\" adjacency modifiers require a catalog Pantheon".into())
     );
 }
 

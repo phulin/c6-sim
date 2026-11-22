@@ -1,6 +1,6 @@
 use crate::{
     model::{Era, Feature, Key, Plot, Terrain},
-    modifier::{CityItemProductionModifier, Modifier, Rule},
+    modifier::{CityItemProductionModifier, DistrictAdjacencyYieldModifier, Modifier, Rule},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -816,4 +816,8 @@ pub struct BeliefDef {
     /// An empty list retains the stock order rules for older definitions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_production_modifiers: Vec<CityItemProductionModifier>,
+    /// Catalog Pantheon yields from adjacent plots, before adjacency multipliers.
+    /// An empty list uses any stock adjacency effect for this Pantheon.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adjacency_modifiers: Vec<DistrictAdjacencyYieldModifier>,
 }

@@ -5,7 +5,8 @@ use crate::civilization::{
 };
 use crate::culture::Class;
 use crate::modifier::{
-    Adjustments, CityItemProductionModifier, ItemProductionModifier, ItemProductionSelector,
+    AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
+    DistrictAdjacencyYieldModifier, ItemProductionModifier, ItemProductionSelector,
     Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, Value,
 };
 use crate::ordinary_content::CityCondition;
@@ -217,6 +218,69 @@ fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
     RULES.get(key)
 }
 
+fn stock_pantheon_adjacency_modifier(key: &str) -> Option<&'static DistrictAdjacencyYieldModifier> {
+    use AdjacentPlotCondition as Adjacent;
+
+    static MODIFIERS: LazyLock<BTreeMap<&str, DistrictAdjacencyYieldModifier>> =
+        LazyLock::new(|| {
+            [
+                ("sacred_path", Adjacent::Feature(Feature::Rainforest)),
+                ("dance_of_the_aurora", Adjacent::Terrain(Terrain::Tundra)),
+                ("desert_folklore", Adjacent::Terrain(Terrain::Desert)),
+            ]
+            .into_iter()
+            .map(|(key, adjacent)| {
+                (
+                    key,
+                    DistrictAdjacencyYieldModifier {
+                        recipient: DistrictAdjacencyRecipient::OwnedDistrictFamily(
+                            "holy_site".into(),
+                        ),
+                        adjacent,
+                        operation: Operation::Add(Value::Faith(100)),
+                    },
+                )
+            })
+            .collect()
+        });
+    MODIFIERS.get(key)
+}
+
+pub(crate) fn pantheon_adjacency_modifiers<'a>(
+    rules: &'a Ruleset,
+    pantheon: Option<&str>,
+    kind: &str,
+    family: &'a str,
+) -> impl Iterator<Item = &'a DistrictAdjacencyYieldModifier> {
+    let modifiers = pantheon
+        .map(|key| {
+            rules
+                .beliefs
+                .get(key)
+                .map(|belief| belief.adjacency_modifiers.as_slice())
+                .filter(|modifiers| !modifiers.is_empty())
+                .unwrap_or_else(|| {
+                    stock_pantheon_adjacency_modifier(key)
+                        .map(std::slice::from_ref)
+                        .unwrap_or_default()
+                })
+        })
+        .unwrap_or_default();
+    let family = if kind == family || modifiers.is_empty() {
+        family
+    } else {
+        rules
+            .unique_content
+            .get(family)
+            .and_then(|declaration| declaration.replaces.as_deref())
+            .and_then(|parent| infrastructure::root(rules, ContentKind::District, parent).ok())
+            .unwrap_or(family)
+    };
+    modifiers
+        .iter()
+        .filter(move |modifier| modifier.applies_to(family))
+}
+
 fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
     use Operation::Add;
     use RecipientCondition::{City, CityOperatingDistrictOnRiver, CityPlacedSpecialtyDistricts};
@@ -354,6 +418,11 @@ pub fn install_rules(rules: &mut Ruleset) {
                 name: b.name.into(),
                 modifier_rules,
                 item_production_modifiers: stock_pantheon_production_modifier(b.key)
+                    .cloned()
+                    .into_iter()
+                    .collect(),
+                adjacency_modifiers: stock_pantheon_adjacency_modifier(b.key)
+                    .filter(|modifier| modifier.is_valid(rules))
                     .cloned()
                     .into_iter()
                     .collect(),
