@@ -549,7 +549,31 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
         return Yields::ZERO;
     };
     let power = ActorPowerLookup::new(rules, game, c.owner);
-    regional_yields_with_power(rules, game, city, c, &power)
+    let local_coal_production =
+        rules
+            .buildings
+            .get(PowerPlant::Coal.building())
+            .map_or(0, |definition| {
+                city_districts(game, city, c)
+                    .filter(|district| district.building_operational(PowerPlant::Coal.building()))
+                    .map(|district| {
+                        operating_building_adjacency_yields(
+                            PowerPlant::Coal.building(),
+                            &definition.modifier_rules,
+                            || {
+                                query::district_adjacency(
+                                    rules,
+                                    game,
+                                    district.plot,
+                                    &district.kind,
+                                )
+                            },
+                        )
+                        .production
+                    })
+                    .fold(0, i32::saturating_add)
+            });
+    regional_yields_with_power(rules, game, city, c, &power, local_coal_production)
 }
 
 pub(super) fn regional_yields_with_power(
@@ -558,6 +582,7 @@ pub(super) fn regional_yields_with_power(
     city: CityId,
     c: &City,
     power: &ActorPowerLookup<'_>,
+    local_coal_production: i32,
 ) -> Yields {
     let stacks = crate::diplomacy::regional_industrial_stacks(game, city);
     let radius = 6 + crate::diplomacy::citystate_regional_range(game, c.owner);
@@ -606,8 +631,9 @@ pub(super) fn regional_yields_with_power(
         .filter(|(id, _)| *id == city)
         .map(|(_, v)| *v)
         .fold(0, i32::saturating_add);
-    let own_plant = buildings(game, city)
-        .filter(|b| matches!(*b, "oil_power_plant" | "nuclear_power_plant"))
+    let own_plant = city_districts(game, city, c)
+        .flat_map(District::operating_buildings)
+        .filter(|b| matches!(b.as_str(), "oil_power_plant" | "nuclear_power_plant"))
         .filter_map(|b| rules.buildings.get(b))
         .map(|b| b.yields)
         .fold(Yields::ZERO, |mut a, b| {
@@ -615,16 +641,6 @@ pub(super) fn regional_yields_with_power(
             a.science = a.science.max(b.science);
             a
         });
-    let own_coal = game
-        .districts
-        .iter()
-        .filter(|(_, d)| {
-            d.city == city
-                && crate::production::district_operational(d)
-                && d.building_operational("coal_power_plant")
-        })
-        .map(|(_, d)| crate::query::district_adjacency(rules, game, d.plot, &d.kind).production)
-        .sum::<i32>();
     let factory = if stacks {
         factories
             .iter()
@@ -638,11 +654,15 @@ pub(super) fn regional_yields_with_power(
     } else {
         plants.iter().map(|(_, v)| *v).max().unwrap_or(0)
     };
+    let regional_plant = plant
+        .saturating_sub(own_plant.production)
+        .saturating_sub(local_coal_production)
+        .max(0);
     Yields {
         production: factory
             .saturating_sub(own_factory)
             .max(0)
-            .saturating_add((plant - own_plant.production - own_coal).max(0)),
+            .saturating_add(regional_plant),
         science: (plant_science - own_plant.science).max(0),
         ..Yields::ZERO
     }

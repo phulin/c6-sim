@@ -933,6 +933,12 @@ fn validate_additive_city_or_plot_yield_rule(rules: &Ruleset, rule: &Rule) -> Re
 }
 
 fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if rule.uses_district_adjacency_copy() {
+        return require(
+            rule.host_district_adjacency().is_some(),
+            "host district adjacency modifier requires a city, SameCity and one additive adjacency copy",
+        );
+    }
     if rule.recipient == RecipientKind::TrainedUnit {
         return require(
             !rule.operations.is_empty()

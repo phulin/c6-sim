@@ -3,6 +3,10 @@ use crate::{
     geography,
     ids::*,
     model::*,
+    modifier::{
+        COAL_PLANT_ADJACENCY, Operation, RecipientCondition, RecipientKind, Rule, Value,
+        operating_building_adjacency_yields,
+    },
     ordinary_content::is_lake,
     query,
     rng::mix_u64,
@@ -409,6 +413,17 @@ fn buildings(game: &Game, city: CityId) -> impl Iterator<Item = &str> {
         .filter(move |(_, d)| d.city == city && crate::production::district_operational(d))
         .flat_map(|(_, d)| d.operating_buildings().map(String::as_str))
 }
+
+fn city_districts<'a>(
+    game: &'a Game,
+    id: CityId,
+    city: &'a City,
+) -> impl Iterator<Item = &'a District> {
+    city.districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .filter(move |district| district.city == id)
+}
 /// Historical load and yield defaults for older rulesets. Installed definitions
 /// can override these values. Use `power_breakdown` for live city Power.
 pub fn power_building(key: &str) -> (u32, Yields) {
@@ -494,7 +509,7 @@ fn powered_building_yields(key: &str, definition: Option<&BuildingDef>) -> Yield
         let declared = definition
             .modifier_rules
             .iter()
-            .filter_map(crate::modifier::Rule::local_powered_building_yields)
+            .filter_map(Rule::local_powered_building_yields)
             .reduce(|a, b| a + b);
         if let Some(yields) = declared {
             return yields;
@@ -536,36 +551,56 @@ pub(crate) fn city_yield_adjustment_with_power(
             .is_some_and(|p| p.civilization == "england")
     });
     let mut result = Yields::ZERO;
-    for b in buildings(game, city) {
-        let definition = rules.buildings.get(b);
-        let mut extra = powered_building_yields(b, definition);
-        if extra == Yields::ZERO || !*powered {
-            continue;
+    let mut adjacency_bonus = Yields::ZERO;
+    let mut local_coal_production = 0i32;
+    let mut electronics_factory = false;
+    for district in city_districts(game, city, c) {
+        let adjacency = std::cell::LazyCell::new(|| {
+            query::district_adjacency(rules, game, district.plot, &district.kind)
+        });
+        for building in district.operating_buildings() {
+            electronics_factory |= building == "electronics_factory";
+            let definition = rules.buildings.get(building);
+            if let Some(definition) = definition {
+                let bonus = operating_building_adjacency_yields(
+                    building,
+                    &definition.modifier_rules,
+                    || *adjacency,
+                );
+                adjacency_bonus += bonus;
+                if building == "coal_power_plant" {
+                    local_coal_production = local_coal_production.saturating_add(bonus.production);
+                }
+            }
+            let mut extra = powered_building_yields(building, definition);
+            if extra == Yields::ZERO || !*powered {
+                continue;
+            }
+            for value in [
+                &mut extra.food,
+                &mut extra.production,
+                &mut extra.gold,
+                &mut extra.science,
+                &mut extra.culture,
+                &mut extra.faith,
+            ] {
+                *value = english_powered_yield(*value, *england);
+            }
+            if let Some(definition) = definition {
+                let family = rules
+                    .unique_content
+                    .get(&definition.district)
+                    .and_then(|content| content.replaces.as_deref())
+                    .unwrap_or(&definition.district);
+                extra = query::apply_yield_percent(
+                    extra,
+                    crate::ordinary_content::building_yield_percent(rules, game, city, family),
+                );
+            }
+            result += extra;
         }
-        for value in [
-            &mut extra.food,
-            &mut extra.production,
-            &mut extra.gold,
-            &mut extra.science,
-            &mut extra.culture,
-            &mut extra.faith,
-        ] {
-            *value = english_powered_yield(*value, *england);
-        }
-        if let Some(definition) = definition {
-            let family = rules
-                .unique_content
-                .get(&definition.district)
-                .and_then(|content| content.replaces.as_deref())
-                .unwrap_or(&definition.district);
-            extra = crate::query::apply_yield_percent(
-                extra,
-                crate::ordinary_content::building_yield_percent(rules, game, city, family),
-            );
-        }
-        result += extra;
     }
-    if buildings(game, city).any(|b| b == "electronics_factory")
+    if electronics_factory
         && game
             .players
             .get(c.owner)
@@ -573,15 +608,8 @@ pub(crate) fn city_yield_adjustment_with_power(
     {
         result.culture += 400;
     }
-    result += power::regional_yields_with_power(rules, game, city, c, power);
-    for (_, d) in game
-        .districts
-        .iter()
-        .filter(|(_, d)| d.city == city && d.building_operational("coal_power_plant"))
-    {
-        result.production +=
-            crate::query::district_adjacency(rules, game, d.plot, &d.kind).production;
-    }
+    result += power::regional_yields_with_power(rules, game, city, c, power, local_coal_production);
+    result += adjacency_bonus;
     result += ages::dedication_district_yields(rules, game, c);
     result
 }
@@ -1619,6 +1647,19 @@ pub fn install_rules(rules: &mut Ruleset) {
         });
     if let Some(d) = rules.buildings.get_mut("coal_power_plant") {
         d.yields = Yields::ZERO;
+        if !d
+            .modifier_rules
+            .iter()
+            .any(Rule::uses_district_adjacency_copy)
+        {
+            d.modifier_rules.push(Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![RecipientCondition::SameCity],
+                operations: vec![Operation::Add(Value::DistrictAdjacencyYieldCopy(
+                    COAL_PLANT_ADJACENCY,
+                ))],
+            });
+        }
     }
     if let Some(d) = rules.buildings.get_mut("nuclear_power_plant") {
         d.yields = Yields {

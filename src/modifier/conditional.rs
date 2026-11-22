@@ -1,7 +1,7 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
 use super::{
-    CityItemProductionModifier, Condition, Context, PillageRewardChannel, UnitAcquisitionSource,
-    UpgradeCostChannel,
+    CityItemProductionModifier, Condition, Context, DistrictAdjacencyYieldCopy,
+    PillageRewardChannel, UnitAcquisitionSource, UpgradeCostChannel,
 };
 use crate::{
     civilization::{ContentKind, infrastructure},
@@ -313,6 +313,8 @@ pub enum Value {
     RenewablePower(i32),
     /// Percentage points applied to a district's placement adjacency yields.
     DistrictAdjacency(i32),
+    /// Copies one live adjacency yield from an operating district to its city.
+    DistrictAdjacencyYieldCopy(DistrictAdjacencyYieldCopy),
     /// Percentage points added to a pillage or plunder yield reward.
     PillageReward {
         channel: PillageRewardChannel,
@@ -492,6 +494,7 @@ impl WonderChannel {
                     | Value::Tourism { .. }
                     | Value::RenewablePower(_)
                     | Value::DistrictAdjacency(_)
+                    | Value::DistrictAdjacencyYieldCopy(_)
                     | Value::ItemProduction { .. }
                     | Value::UnitGoldMaintenanceReduction(_)
                     | Value::UnitGoldMaintenanceSurcharge(_)
@@ -528,6 +531,31 @@ pub struct Rule {
 }
 
 impl Rule {
+    pub(crate) fn uses_district_adjacency_copy(&self) -> bool {
+        self.operations.iter().any(|operation| {
+            matches!(
+                operation,
+                Operation::Add(Value::DistrictAdjacencyYieldCopy(_))
+                    | Operation::AddPercent(Value::DistrictAdjacencyYieldCopy(_))
+            )
+        })
+    }
+
+    pub(crate) fn host_district_adjacency(&self) -> Option<DistrictAdjacencyYieldCopy> {
+        match (
+            self.recipient,
+            self.conditions.as_slice(),
+            self.operations.as_slice(),
+        ) {
+            (
+                RecipientKind::City,
+                [RecipientCondition::SameCity],
+                [Operation::Add(Value::DistrictAdjacencyYieldCopy(copy))],
+            ) => Some(*copy),
+            _ => None,
+        }
+    }
+
     /// Match this rule after the caller has established ownership of the source.
     pub(crate) fn matches_owner_scope(
         &self,
@@ -886,6 +914,7 @@ impl Values {
             | Value::Experience(_)
             | Value::RenewablePower(_)
             | Value::DistrictAdjacency(_)
+            | Value::DistrictAdjacencyYieldCopy(_)
             | Value::UnitGoldMaintenanceReduction(_)
             | Value::UnitGoldMaintenanceSurcharge(_)
             | Value::ItemProduction { .. }
@@ -2634,7 +2663,7 @@ pub(crate) fn building_training_experience_percent(
         .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// Resolve matching local yield rules in city district, building key and rule order.
+/// Resolve matching flat local yield rules in city district, building key and rule order.
 pub fn city_building_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -2691,7 +2720,8 @@ fn local_building_modifiers<'a>(
                     ..Adjustments::default()
                 }
             } else {
-                if rule.regional_building_value().is_some() {
+                // Host adjacency copies contribute at the environment yield stage.
+                if rule.regional_building_value().is_some() || rule.uses_district_adjacency_copy() {
                     return None;
                 }
                 facts.assess(game, Some(city), owner, || Some(plot), rule)?

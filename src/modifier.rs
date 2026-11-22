@@ -52,9 +52,10 @@ pub use district_adjacency::{
     DistrictAdjacencyYieldModifier,
 };
 pub(crate) use district_yield::{
-    DistrictYieldChannel, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
-    city_district_yields,
+    COAL_PLANT_ADJACENCY, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
+    city_district_yields, operating_building_adjacency_yields,
 };
+pub use district_yield::{DistrictAdjacencyYieldCopy, DistrictYieldChannel};
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
 pub use founder_yield::{FounderYieldModifier, FounderYieldScope};
