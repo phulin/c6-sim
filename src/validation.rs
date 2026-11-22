@@ -817,7 +817,13 @@ pub(crate) fn validate_city_policy_rule(
                 .iter()
                 .all(|operation| match (operation, yields_only) {
                     (
-                        Operation::Add(Value::Amenities(_) | Value::Housing(_) | Value::Loyalty(_))
+                        Operation::Add(
+                            Value::Amenities(_)
+                            | Value::Housing(_)
+                            | Value::Loyalty(_)
+                            | Value::CityDefenseStrength(_)
+                            | Value::CityRangedStrikeStrength(_),
+                        )
                         | Operation::AddPercent(Value::Growth(_)),
                         false,
                     ) => true,

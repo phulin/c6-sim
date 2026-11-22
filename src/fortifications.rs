@@ -625,15 +625,7 @@ pub fn district_defense(rules: &Ruleset, game: &Game, district: DistrictId) -> i
     // Bounded district profile: historical empire baseline, wall levels, policies,
     // diplomacy and district terrain; no center garrison or Palace substitution.
     let baseline = crate::tactics::empire_melee_baseline(rules, game, s.owner);
-    let policy: i32 = crate::ordinary_content::active_policy_effects(rules, game, s.owner)
-        .filter_map(|e| {
-            if let crate::ordinary_content::PolicyEffect::CityDefense(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum();
+    let policy = crate::modifier::city_policy_defense_strength(rules, game, s.city);
     ((baseline - 10).max(0)
         + 3 * i32::from(game.board.get(d.plot).is_some_and(|t| t.hills))
         + if s.remaining > 0 {

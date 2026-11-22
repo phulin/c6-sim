@@ -184,7 +184,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["public_works"],
-            effects: vec![CityDefense(6), CityRanged(5)],
+            effects: vec![city_modifier(
+                CityCondition::All,
+                vec![
+                    Add(Value::CityDefenseStrength(6)),
+                    Add(Value::CityRangedStrikeStrength(5)),
+                ],
+            )],
         },
         PolicyRule {
             key: "caravansaries",

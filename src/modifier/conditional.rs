@@ -83,6 +83,8 @@ pub enum Value {
     /// A population growth percentage applied to surplus Food.
     Growth(i32),
     CombatStrength(i32),
+    CityDefenseStrength(i32),
+    CityRangedStrikeStrength(i32),
     ReligiousStrength(i32),
     /// Whole Movement points.
     Movement(i32),
@@ -203,6 +205,8 @@ pub struct Values {
     pub loyalty: i32,
     pub growth: i32,
     pub housing: i32,
+    pub city_defense_strength: i32,
+    pub city_ranged_strike_strength: i32,
 }
 
 impl Values {
@@ -218,6 +222,8 @@ impl Values {
             Value::Loyalty(n) => (&mut self.loyalty, n),
             Value::Growth(n) => (&mut self.growth, n),
             Value::Housing(n) => (&mut self.housing, n),
+            Value::CityDefenseStrength(n) => (&mut self.city_defense_strength, n),
+            Value::CityRangedStrikeStrength(n) => (&mut self.city_ranged_strike_strength, n),
             Value::CombatStrength(_)
             | Value::ReligiousStrength(_)
             | Value::Movement(_)
@@ -232,6 +238,12 @@ impl Values {
         self.loyalty = self.loyalty.saturating_add(other.loyalty);
         self.growth = self.growth.saturating_add(other.growth);
         self.housing = self.housing.saturating_add(other.housing);
+        self.city_defense_strength = self
+            .city_defense_strength
+            .saturating_add(other.city_defense_strength);
+        self.city_ranged_strike_strength = self
+            .city_ranged_strike_strength
+            .saturating_add(other.city_ranged_strike_strength);
     }
 }
 
@@ -723,6 +735,32 @@ pub fn city_policy_modifiers<'a>(
     city_policy_effects(rules, game, city, |_| true).filter_map(CityPolicyEffect::modifier)
 }
 
+pub(crate) fn city_policy_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    city_policy_strength(rules, game, city, |values| values.city_defense_strength)
+}
+
+pub(crate) fn city_policy_ranged_strike_strength(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> i32 {
+    city_policy_strength(rules, game, city, |values| {
+        values.city_ranged_strike_strength
+    })
+}
+
+fn city_policy_strength(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    strength: impl Fn(&Values) -> i32 + Copy,
+) -> i32 {
+    city_policy_effects(rules, game, city, |a| strength(&a.add) != 0)
+        .filter_map(CityPolicyEffect::modifier)
+        .map(|modifier| strength(&modifier.adjustments.add))
+        .sum()
+}
+
 /// A city query supplies its adjustment channel so unrelated rules skip condition checks.
 pub(crate) fn city_policy_effects<'a>(
     rules: &'a Ruleset,
@@ -819,6 +857,14 @@ fn legacy_policy_adjustments(effect: &PolicyEffect) -> Option<(&CityCondition, A
         PolicyEffect::Growth(condition, amount) => {
             adjustments.percent.growth = *amount;
             condition
+        }
+        PolicyEffect::CityDefense(amount) => {
+            adjustments.add.city_defense_strength = *amount;
+            &CityCondition::All
+        }
+        PolicyEffect::CityRanged(amount) => {
+            adjustments.add.city_ranged_strike_strength = *amount;
+            &CityCondition::All
         }
         _ => return None,
     };

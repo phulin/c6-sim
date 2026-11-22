@@ -113,15 +113,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
     } else {
         0
     };
-    let policy: i32 = crate::ordinary_content::active_policy_effects(rules, game, c.owner)
-        .filter_map(|e| {
-            if let crate::ordinary_content::PolicyEffect::CityDefense(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum();
+    let policy = crate::modifier::city_policy_defense_strength(rules, game, city);
     ((strongest - 10).max(garrison)
         + wall_bonus
         + 2 * districts
@@ -152,16 +144,7 @@ pub fn city_ranged_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 .unwrap_or(0),
         )
         .max(3);
-    strongest
-        + crate::ordinary_content::active_policy_effects(rules, game, c.owner)
-            .filter_map(|e| {
-                if let crate::ordinary_content::PolicyEffect::CityRanged(n) = e {
-                    Some(n)
-                } else {
-                    None
-                }
-            })
-            .sum::<i32>()
+    strongest + crate::modifier::city_policy_ranged_strike_strength(rules, game, city)
 }
 pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(u) = game.units.get(id) else { return };

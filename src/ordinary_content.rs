@@ -143,7 +143,9 @@ pub enum PolicyEffect {
     BuilderCharges(u32),
     /// Legacy serialized combat predicate, including theological combat.
     Combat(CombatCondition, i32),
+    /// Legacy serialized flat City Defense Strength.
     CityDefense(i32),
+    /// Legacy serialized flat City Ranged Strike Strength.
     CityRanged(i32),
     Experience {
         class: Option<UnitClass>,
@@ -211,7 +213,7 @@ pub enum PolicyEffect {
     FavorFromAlliancesAndSuzerainty(i32),
     SpaceportResourcesAndPower,
     CombatRange(i32),
-    /// Recurring city yields, amenities or housing.
+    /// Conditional adjustments for cities, including yields and combat strength.
     CityModifier(crate::modifier::Rule),
     /// An ordinary combat strength adjustment for the owner's units.
     CombatModifier(crate::modifier::CombatModifier),

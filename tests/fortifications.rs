@@ -6,6 +6,8 @@ use c6_sim::{
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
     model::{Game, Production},
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, city_policy_modifiers},
+    ordinary_content::{CityCondition, PolicyEffect},
     production,
     systems::SystemCommand,
     tactics,
@@ -282,6 +284,119 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     assert_eq!(city_defense(&s), melee - 10 + 4);
     assert_eq!(city_ranged(&s), ranged);
     assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 10);
+}
+
+#[test]
+fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
+    let (mut s, _, city, district, _) = fixture();
+    assert!(matches!(
+        s.rules.policies["bastions"].effects.as_slice(),
+        [PolicyEffect::CityModifier(_)]
+    ));
+    let actor = PlayerId(1);
+    walls(&mut s.game, city, 1);
+    unit(&mut s, actor.0, "archer", PlotId(39));
+    let target = unit(&mut s, 0, "warrior", PlotId(54));
+    activate(&mut s, actor);
+
+    let strengths = |s: &Simulator| {
+        [
+            tactics::city_defense_strength(&s.rules, &s.game, city),
+            f::district_defense(&s.rules, &s.game, district),
+            tactics::city_ranged_strength(&s.rules, &s.game, city),
+        ]
+    };
+    let [city_defense, district_defense, ranged] = strengths(&s);
+    let remaining_hp = |s: &Simulator, command: tactics::Command| {
+        let mut battle = Simulator {
+            rules: s.rules.clone(),
+            game: s.game.clone(),
+        };
+        battle
+            .execute(actor, Command::System(SystemCommand::Tactics(command)))
+            .unwrap();
+        battle.game.units.get(target).unwrap().hp
+    };
+    let commands = [
+        tactics::Command::CityRangedAttack { city, target },
+        tactics::Command::DistrictRangedAttack { district, target },
+    ];
+    let baseline = commands.clone().map(|command| remaining_hp(&s, command));
+    let owner = s.game.players.get_mut(actor).unwrap();
+    owner.civics.insert("defensive_tactics".into());
+    owner.free_configuration = true;
+    s.execute(
+        actor,
+        Command::SetPolicies {
+            policies: vec!["bastions".into()],
+        },
+    )
+    .unwrap();
+
+    let expected = [city_defense + 6, district_defense + 6, ranged + 5];
+    assert_eq!(strengths(&s), expected);
+    let stock = commands.clone().map(|command| remaining_hp(&s, command));
+    assert!(stock.into_iter().zip(baseline).all(|(hp, base)| hp < base));
+
+    std::sync::Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut("bastions")
+        .unwrap()
+        .effects = serde_json::from_str(r#"[{"CityDefense":6},{"CityRanged":5}]"#).unwrap();
+    assert_eq!(strengths(&s), expected);
+    assert_eq!(commands.map(|command| remaining_hp(&s, command)), stock);
+}
+
+#[test]
+fn conditional_city_strength_uses_the_owning_city_and_keeps_legacy_effect_order() {
+    let (mut s, _, city, district, _) = fixture();
+    walls(&mut s.game, city, 1);
+    let strengths = |s: &Simulator| {
+        [
+            tactics::city_defense_strength(&s.rules, &s.game, city),
+            f::district_defense(&s.rules, &s.game, district),
+            tactics::city_ranged_strength(&s.rules, &s.game, city),
+        ]
+    };
+    let [city_defense, district_defense, ranged] = strengths(&s);
+    std::sync::Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut("bastions")
+        .unwrap()
+        .effects = vec![
+        PolicyEffect::CityDefense(2),
+        PolicyEffect::CityModifier(Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![RecipientCondition::City(CityCondition::PopulationAtLeast(
+                5,
+            ))],
+            operations: vec![
+                Operation::Add(Value::CityDefenseStrength(3)),
+                Operation::Add(Value::CityRangedStrikeStrength(4)),
+            ],
+        }),
+        PolicyEffect::CityRanged(1),
+    ];
+    let owner = s.game.players.get_mut(PlayerId(1)).unwrap();
+    owner.civics.insert("defensive_tactics".into());
+    owner.policies.insert("bastions".into());
+    let effect_indices = |s: &Simulator| {
+        city_policy_modifiers(&s.rules, &s.game, city)
+            .map(|modifier| modifier.effect_index)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        strengths(&s),
+        [city_defense + 2, district_defense + 2, ranged + 1]
+    );
+    assert_eq!(effect_indices(&s), [0, 2]);
+
+    s.game.cities.get_mut(city).unwrap().population = 5;
+    assert_eq!(
+        strengths(&s),
+        [city_defense + 5, district_defense + 5, ranged + 5]
+    );
+    assert_eq!(effect_indices(&s), [0, 1, 2]);
 }
 
 #[test]
