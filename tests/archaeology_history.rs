@@ -396,7 +396,7 @@ fn actual_outpost_clear_archives_the_actor_before_deferred_dispatch() {
         scout,
         plot
     ));
-    grant_civic(&mut sim, "natural_history", plot);
+    grant_civic(&mut sim, "natural_history", PlotId(100));
     let site = observed_site(&sim, ACTOR, plot).unwrap();
     let provenance = site.provenance.unwrap();
     assert_eq!(provenance.artifact_type, ArtifactType::BarbarianOutpost);
