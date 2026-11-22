@@ -385,6 +385,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
         })
         .unwrap();
     sim.execute(actor, move_order).unwrap();
+    let moved_remaining = sim.game.units.get(moved).unwrap().movement;
     sim.execute(actor, Command::SkipUnit { unit: moved })
         .unwrap();
     let report = sim.execute(actor, Command::EndTurn).unwrap();
@@ -411,10 +412,8 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     );
     assert_eq!(npc_unit_state.attacks_remaining, 1);
     assert_eq!(sim.game.units.get(rested).unwrap().hp, 70);
-    assert_eq!(
-        sim.game.units.get(moved).unwrap().movement,
-        c6_sim::MovementPoints::from_whole(0)
-    );
+    assert_eq!(sim.game.units.get(moved).unwrap().movement, moved_remaining);
+    assert!(sim.game.units.get(moved).unwrap().needs_orders());
 
     sim.game.systems.tactics.city_attacks.insert(npc_city);
     sim.game
@@ -422,6 +421,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
         .tactics
         .city_attack_counts
         .insert(npc_city, 1);
+    let npc_remaining = sim.game.units.get(npc_unit).unwrap().movement;
     sim.execute(city_state, Command::SkipUnit { unit: npc_unit })
         .unwrap();
     let report = sim.execute(city_state, Command::EndTurn).unwrap();
@@ -429,8 +429,9 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     assert!(sim.game.systems.tactics.city_attacks.contains(&npc_city));
     assert_eq!(
         sim.game.units.get(npc_unit).unwrap().movement,
-        c6_sim::MovementPoints::from_whole(0)
+        npc_remaining
     );
+    assert!(sim.game.units.get(npc_unit).unwrap().needs_orders());
     assert!(sim.game.units.get(rested).unwrap().hp > 70);
     assert_eq!(sim.game.units.get(moved).unwrap().hp, 70);
     assert!(!sim.game.units.get(moved).unwrap().movement.is_empty());

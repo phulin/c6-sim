@@ -612,7 +612,7 @@ pub enum UnitActivity {
     Active,
     Attacked,
 }
-/// Persistent policy attention intent, independent of movement and rest history.
+/// Policy attention intent, independent of movement and rest history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StandingOrder {
     #[default]
@@ -625,6 +625,8 @@ pub enum StandingOrder {
         destination: PlotId,
     },
     AutomateExploration,
+    /// Temporary attention order issued by Skip Turn.
+    Hold,
 }
 impl StandingOrder {
     pub(crate) fn automates_movement(self) -> bool {

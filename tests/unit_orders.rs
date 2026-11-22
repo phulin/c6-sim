@@ -1,4 +1,4 @@
-//! Approximate public-documentation unit orders; no native-parity assertion.
+//! Unit attention and route orders.
 use c6_sim::{
     MovementPoints,
     air::{self, Base},
@@ -204,16 +204,104 @@ fn primitive_order_choices_track_budget_without_erasing_fortification() {
     let round = sim.game.turn;
     let report = sim.execute(OWNER, skip.clone()).unwrap();
     let skipped = sim.game.units.get(unit).unwrap();
-    assert!(skipped.needs_orders());
-    assert_eq!(skipped.movement, MovementPoints::ZERO);
+    assert_eq!(skipped.standing_order, StandingOrder::Hold);
+    assert!(!skipped.needs_orders());
+    assert_eq!(skipped.movement, fortified.movement);
     assert_eq!(skipped.movement_start, fortified.movement_start);
     assert_eq!(skipped.attacks_remaining, fortified.attacks_remaining);
     assert_eq!(skipped.activity, fortified.activity);
+    assert_eq!(skipped.recovery_eligible, fortified.recovery_eligible);
     assert_eq!(skipped.fortified, fortified.fortified);
     assert_eq!(skipped.fortified_turns, fortified.fortified_turns);
     assert_eq!(report.round, round);
     assert_eq!(report.next_player, Some(OWNER));
-    check(&sim, &[&disband, &explore]);
+    check(&sim, &[&fortify, &sleep, &alert, &wake, &disband, &explore]);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    check(
+        &replay,
+        &[&fortify, &sleep, &alert, &wake, &disband, &explore],
+    );
+    sim.execute(OWNER, wake).unwrap();
+    let awake = sim.game.units.get(unit).unwrap();
+    assert!(awake.needs_orders());
+    assert_eq!(awake.movement, fortified.movement);
+    assert_eq!(awake.attacks_remaining, fortified.attacks_remaining);
+    assert_eq!(awake.activity, fortified.activity);
+    assert_eq!(awake.fortified_turns, fortified.fortified_turns);
+
+    replay.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(replay.game.active_player, PlayerId(1));
+    let ended = replay.game.units.get(unit).unwrap();
+    assert_eq!(ended.standing_order, StandingOrder::None);
+    assert_eq!(ended.movement, fortified.movement);
+}
+
+#[test]
+fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
+    use c6_sim::{
+        action_space::ActionFamily,
+        policy::{NpcPolicy, Policy},
+        tactics,
+    };
+
+    for hold_companion in [false, true] {
+        let (mut sim, line) = move_to_fixture();
+        let military = add(&mut sim, OWNER, "warrior", line[0]);
+        let civilian = add(&mut sim, OWNER, "builder", line[0]);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        sim.execute(
+            OWNER,
+            Command::System(SystemCommand::Tactics(tactics::Command::LinkEscort {
+                military,
+                civilian,
+            })),
+        )
+        .unwrap();
+        let (held, peer) = if hold_companion {
+            (civilian, military)
+        } else {
+            (military, civilian)
+        };
+        let skip_peer = Command::SkipUnit { unit: peer };
+        let choose_attention = |sim: &Simulator| {
+            let frame = sim.decision_frame().unwrap();
+            let mut decision = sim.decision();
+            decision.action_space.families.retain_mut(|family| {
+                if let ActionFamily::Base(choices) = &mut family.choices {
+                    choices.retain(|choice| choice == &skip_peer || choice == &Command::EndTurn);
+                    !choices.is_empty()
+                } else {
+                    false
+                }
+            });
+            NpcPolicy::new(1).choose(frame.observation(), &decision)
+        };
+        assert_eq!(choose_attention(&sim), Some(skip_peer.clone()));
+        sim.execute(OWNER, Command::SkipUnit { unit: held })
+            .unwrap();
+        assert_eq!(
+            sim.game.units.get(held).unwrap().standing_order,
+            StandingOrder::Hold
+        );
+        assert!(sim.game.units.get(peer).unwrap().needs_orders());
+        assert!(sim.decision().action_space.contains(&skip_peer));
+        assert_eq!(choose_attention(&sim), Some(Command::EndTurn));
+
+        let movement = Command::MoveUnit {
+            unit: held,
+            to: line[1],
+        };
+        assert!(sim.decision().action_space.contains(&movement));
+        sim.execute(OWNER, movement).unwrap();
+        for id in [held, peer] {
+            let member = sim.game.units.get(id).unwrap();
+            assert_eq!(member.plot, line[1]);
+            assert_eq!(member.activity, UnitActivity::Active);
+            assert!(member.needs_orders());
+        }
+    }
 }
 
 #[test]
@@ -1855,7 +1943,7 @@ fn move_to_can_queue_at_zero_movement_and_wake_or_move_can_override_it() {
         unit,
         destination: line[2],
     };
-    sim.execute(OWNER, Command::SkipUnit { unit }).unwrap();
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     assert!(sim.decision().action_space.contains(&command));
     sim.execute(OWNER, command.clone()).unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
@@ -2227,7 +2315,7 @@ fn automate_exploration_queues_and_can_be_replaced_or_woken() {
     let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    sim.execute(OWNER, Command::SkipUnit { unit }).unwrap();
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     sim.execute(OWNER, Command::AutomateExploration { unit })
         .unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
@@ -2422,7 +2510,7 @@ fn automate_exploration_resumes_only_after_a_blocking_civilian_decision() {
     let (mut sim, line) = exploration_corridor(Terrain::Grassland, Terrain::Mountain);
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    sim.execute(OWNER, Command::SkipUnit { unit }).unwrap();
+    sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
     sim.execute(OWNER, Command::AutomateExploration { unit })
         .unwrap();
 

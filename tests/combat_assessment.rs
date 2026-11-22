@@ -413,7 +413,11 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
             skipped
                 .execute(owner, Command::SkipUnit { unit: a })
                 .unwrap();
-            assert!(skipped.validate(owner, &shot).is_err());
+            assert!(skipped.decision().action_space.contains(&shot));
+            skipped.execute(owner, shot.clone()).unwrap();
+            let attacker = skipped.game.units.get(a).unwrap();
+            assert!(attacker.needs_orders());
+            assert_eq!(attacker.attacks_remaining, 0);
         }
 
         // Readiness alone produces no attack choice when there is no target.

@@ -187,7 +187,7 @@ fn all_owners_heal_at_round_close_and_refresh_movement_on_their_activation() {
     for (owner, id) in [(OWNER, first), (OTHER, other), (last, last_unit)] {
         assert_eq!(sim.game.active_player, owner);
         assert_eq!(sim.game.units.get(id).unwrap().hp, 40);
-        sim.execute(owner, Command::SkipUnit { unit: id }).unwrap();
+        sim.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::ZERO;
         sim.execute(owner, Command::EndTurn).unwrap();
     }
     assert_eq!(sim.game.turn, 2);
@@ -281,7 +281,7 @@ fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
         .unwrap();
     for id in [raider, veteran, walker] {
         let state = sim.game.units.get(id).unwrap();
-        assert!(state.movement.is_empty());
+        assert_eq!(state.movement.is_empty(), id == veteran);
         assert_eq!(state.activity, UnitActivity::Active);
     }
 

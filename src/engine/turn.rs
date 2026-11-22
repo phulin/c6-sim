@@ -13,6 +13,12 @@ pub(super) fn end_turn(
     let player = game.players.get_mut(actor).unwrap();
     player.free_configuration = false;
     player.free_government_destinations.clear();
+    for &id in &player.units {
+        let unit = game.units.get_mut(id).unwrap();
+        if unit.standing_order == crate::model::StandingOrder::Hold {
+            unit.resume_attention();
+        }
+    }
     settle_semantic_effects(rules, game, events);
     crate::environment::settle_end_turn(rules, game, actor);
     settle_fortification(rules, game, actor);

@@ -1,4 +1,4 @@
-//! Ordinary persistent attention orders for the approximate simulator.
+//! Ordinary unit attention and route orders.
 use crate::{
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
@@ -28,6 +28,7 @@ pub(crate) struct Plan {
 
 enum OrderEffect {
     Exhaust { order: StandingOrder, fortify: bool },
+    Hold,
     Wake,
     Disband,
     Route(StandingOrder),
@@ -57,10 +58,10 @@ impl Plan {
             }
             Command::SkipUnit { .. } => {
                 require_movement(unit)?;
-                OrderEffect::Exhaust {
-                    order: StandingOrder::None,
-                    fortify: false,
+                if unit.standing_order == StandingOrder::Hold {
+                    return Err("unit has already used Skip Turn".into());
                 }
+                OrderEffect::Hold
             }
             _ => prepare_attention(rules, game, id, unit, command)?,
         };
@@ -79,6 +80,9 @@ impl Plan {
                 unit.standing_order = order;
                 unit.fortified |= fortify;
                 unit.movement = crate::MovementPoints::ZERO;
+            }
+            OrderEffect::Hold => {
+                game.units.get_mut(self.unit).unwrap().standing_order = StandingOrder::Hold;
             }
             OrderEffect::Wake => game.units.get_mut(self.unit).unwrap().resume_attention(),
             OrderEffect::Disband => {
