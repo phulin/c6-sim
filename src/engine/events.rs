@@ -246,10 +246,10 @@ pub(super) fn publish_decisions_with_passage(
 
         game.flow.phase = ResolutionPhase::ResearchTriggers;
         let mut changed = false;
-        let sources = crate::research_boosts::ImprovementSources::default();
+        let pass = crate::research_boosts::TriggerPass::new(rules);
         let players: Vec<_> = game.players.ids().collect();
         for owner in players {
-            for boost in sources.apply(rules, game, owner) {
+            for boost in pass.apply(game, owner) {
                 changed = true;
                 trace.push(format!("Research boost: {}", boost.key));
             }

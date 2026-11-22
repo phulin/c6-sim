@@ -486,6 +486,18 @@ fn supplied_research_scope_and_custom_unavailability_remain_authoritative() {
         boosts::catalog::condition("custom_chemistry", false),
         boosts::Condition::Unavailable(_)
     ));
+
+    let rules = Arc::make_mut(&mut s.rules);
+    let mut def = rules.technologies["custom_chemistry"].clone();
+    def.boost_description = "Custom description".into();
+    rules.technologies.insert("chemistry".into(), def);
+    assert!(has(&s, A, "chemistry"));
+    assert!(!has(&s, A, "custom_chemistry"));
+    assert!(
+        boosts::apply(&s.rules, &mut s.game, A)
+            .iter()
+            .any(|b| b.key == "chemistry")
+    );
 }
 
 #[test]

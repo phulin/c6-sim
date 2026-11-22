@@ -1,6 +1,12 @@
 //! Conditions are data, never parsed from localized description strings.
 use super::Historical as H;
-use crate::{model::Era, rules::UnitClass};
+use crate::{
+    culture::Class,
+    model::Era,
+    research::ResearchKind,
+    rules::{Ruleset, UnitClass},
+};
+use std::{cmp::Ordering, sync::LazyLock};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Metric {
     Historical(H),
@@ -33,7 +39,7 @@ pub enum Metric {
     GovernmentSlots,
     Policies,
     PowerPlants,
-    GreatPeopleClass(crate::culture::Class),
+    GreatPeopleClass(Class),
     ClassUnits(UnitClass),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,156 +68,243 @@ pub struct Definition {
     pub condition: Condition,
 }
 
-pub fn condition(key: &str, civic: bool) -> Condition {
+type Entry = (&'static str, Condition);
+
+fn ordered(mut entries: Vec<Entry>) -> Vec<Entry> {
+    entries.sort_unstable_by_key(|(key, _)| *key);
+    entries
+}
+
+fn at_least(key: &'static str, metric: Metric, count: u32) -> Entry {
+    (key, Condition::AtLeast(metric, count))
+}
+
+static TECHNOLOGIES: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     use Condition::*;
     use Metric::*;
-    let n = |metric, count| AtLeast(metric, count);
-    if !civic {
-        match key {
-            "archery" => n(Kills("slinger"), 1),
-            "astrology" => n(Historical(H::NaturalWonderDiscovered), 1),
-            "bronze_working" => n(Historical(H::BarbarianKills), 3),
-            "irrigation" => n(Historical(H::ResourceFarmBuilt), 1),
-            "masonry" => n(Historical(H::QuarryBuilt), 1),
-            "sailing" => n(Historical(H::CoastalCityFounded), 1),
-            "wheel" => n(Historical(H::ResourceMineBuilt), 1),
-            "writing" => n(MetMajors, 1),
-            "celestial_navigation" => n(ImprovementResources("fishing_boats"), 2),
-            "construction" => n(Buildings("water_mill"), 1),
-            "currency" => n(TradeRoutes, 1),
-            "engineering" => n(Buildings("ancient_walls"), 1),
-            "horseback_riding" => n(Historical(H::PastureBuilt), 1),
-            "iron_working" => n(Historical(H::IronMineBuilt), 1),
-            "mathematics" => n(SpecialtyKinds, 3),
-            "shipbuilding" => n(Units("galley"), 2),
-            "apprenticeship" => n(Improvements("mine"), 3),
-            "buttress" => WonderEraAtLeast(Era::Classical),
-            "castles" => n(GovernmentSlots, 6),
-            "education" => n(GreatPeopleClass(crate::culture::Class::Scientist), 1),
-            "machinery" => n(Units("archer"), 3),
-            "military_engineering" => n(Districts("aqueduct"), 1),
-            "military_tactics" => n(Kills("spearman"), 1),
-            "stirrups" => Civic("feudalism"),
-            "astronomy" => UniversityByMountain,
-            "banking" => Civic("guilds"),
-            "cartography" => n(Units("caravel"), 2),
-            "gunpowder" => n(Buildings("armory"), 1),
-            "mass_production" => n(Improvements("lumber_mill"), 1),
-            "metal_casting" => n(Units("crossbowman"), 2),
-            "printing" => n(Buildings("university"), 2),
-            "siege_tactics" => n(Units("trebuchet"), 2),
-            "square_rigging" => n(Kills("musketman"), 1),
-            "ballistics" => n(Historical(H::FortBuilt), 2),
-            "economics" => n(Buildings("bank"), 2),
-            "industrialization" => n(Buildings("workshop"), 3),
-            "military_science" => n(Kills("knight"), 1),
-            "rifling" => n(Historical(H::NiterMineBuilt), 1),
-            "sanitation" => n(Districts("neighborhood"), 2),
-            "scientific_theory" => Civic("enlightenment"),
-            "steam_power" => n(Buildings("shipyard"), 2),
-            "chemistry" => n(Historical(H::AllianceLevelTwo), 1),
-            "combustion" => n(Historical(H::ArtifactExtracted), 1),
-            "electricity" => n(Units("privateer"), 2),
-            "flight" => WonderEraAtLeast(Era::Industrial),
-            "radio" => n(Parks, 1),
-            "refining" => n(Buildings("coal_power_plant"), 1),
-            "replaceable_parts" => n(Units("line_infantry"), 3),
-            "steel" => All(vec![
-                n(Historical(H::CoalMineBuilt), 1),
-                n(Units("ironclad"), 1),
+    ordered(vec![
+        at_least("archery", Kills("slinger"), 1),
+        at_least("astrology", Historical(H::NaturalWonderDiscovered), 1),
+        at_least("bronze_working", Historical(H::BarbarianKills), 3),
+        at_least("irrigation", Historical(H::ResourceFarmBuilt), 1),
+        at_least("masonry", Historical(H::QuarryBuilt), 1),
+        at_least("sailing", Historical(H::CoastalCityFounded), 1),
+        at_least("wheel", Historical(H::ResourceMineBuilt), 1),
+        at_least("writing", MetMajors, 1),
+        at_least(
+            "celestial_navigation",
+            ImprovementResources("fishing_boats"),
+            2,
+        ),
+        at_least("construction", Buildings("water_mill"), 1),
+        at_least("currency", TradeRoutes, 1),
+        at_least("engineering", Buildings("ancient_walls"), 1),
+        at_least("horseback_riding", Historical(H::PastureBuilt), 1),
+        at_least("iron_working", Historical(H::IronMineBuilt), 1),
+        at_least("mathematics", SpecialtyKinds, 3),
+        at_least("shipbuilding", Units("galley"), 2),
+        at_least("apprenticeship", Improvements("mine"), 3),
+        ("buttress", WonderEraAtLeast(Era::Classical)),
+        at_least("castles", GovernmentSlots, 6),
+        at_least("education", GreatPeopleClass(Class::Scientist), 1),
+        at_least("machinery", Units("archer"), 3),
+        at_least("military_engineering", Districts("aqueduct"), 1),
+        at_least("military_tactics", Kills("spearman"), 1),
+        ("stirrups", Civic("feudalism")),
+        ("astronomy", UniversityByMountain),
+        ("banking", Civic("guilds")),
+        at_least("cartography", Units("caravel"), 2),
+        at_least("gunpowder", Buildings("armory"), 1),
+        at_least("mass_production", Improvements("lumber_mill"), 1),
+        at_least("metal_casting", Units("crossbowman"), 2),
+        at_least("printing", Buildings("university"), 2),
+        at_least("siege_tactics", Units("trebuchet"), 2),
+        at_least("square_rigging", Kills("musketman"), 1),
+        at_least("ballistics", Historical(H::FortBuilt), 2),
+        at_least("economics", Buildings("bank"), 2),
+        at_least("industrialization", Buildings("workshop"), 3),
+        at_least("military_science", Kills("knight"), 1),
+        at_least("rifling", Historical(H::NiterMineBuilt), 1),
+        at_least("sanitation", Districts("neighborhood"), 2),
+        ("scientific_theory", Civic("enlightenment")),
+        at_least("steam_power", Buildings("shipyard"), 2),
+        at_least("chemistry", Historical(H::AllianceLevelTwo), 1),
+        at_least("combustion", Historical(H::ArtifactExtracted), 1),
+        at_least("electricity", Units("privateer"), 2),
+        ("flight", WonderEraAtLeast(Era::Industrial)),
+        at_least("radio", Parks, 1),
+        at_least("refining", Buildings("coal_power_plant"), 1),
+        at_least("replaceable_parts", Units("line_infantry"), 3),
+        (
+            "steel",
+            All(vec![
+                AtLeast(Historical(H::CoalMineBuilt), 1),
+                AtLeast(Units("ironclad"), 1),
             ]),
-            "advanced_ballistics" => n(Buildings("oil_power_plant"), 1),
-            "advanced_flight" => n(Units("biplane"), 2),
-            "combined_arms" => n(Armies, 3),
-            "computers" => n(GovernmentSlots, 8),
-            "nuclear_fission" => ExternalOnly("great scientist or spy"),
-            "plastics" => n(Historical(H::OilWellBuilt), 1),
-            "rocketry" => ExternalOnly("great scientist or spy"),
-            "synthetic_materials" => n(Districts("aerodrome"), 2),
-            "composites" => n(Units("tank"), 3),
-            "guidance_systems" => n(Victims("fighter"), 1),
-            "lasers" => n(Units("drone"), 2),
-            "nanotechnology" => n(Historical(H::AluminumMineBuilt), 1),
-            "nuclear_fusion" => n(Buildings("nuclear_power_plant"), 1),
-            "robotics" => Civic("globalization"),
-            "satellites" => n(Buildings("broadcast_center"), 2),
-            "stealth_technology" | "telecommunications" => ExternalOnly("great scientist or spy"),
-            "advanced_ai"
-            | "advanced_power_cells"
-            | "cybernetics"
-            | "offworld_mission"
-            | "predictive_systems"
-            | "seasteads"
-            | "smart_materials" => ExternalOnly("spy"),
-            "animal_husbandry" | "mining" | "pottery" | "future_tech" => {
-                Unavailable("no ordinary Eureka")
-            }
-            _ => Unavailable("no declared trigger for custom research"),
-        }
-    } else {
-        match key {
-            "craftsmanship" => n(ImprovementsTotal, 3),
-            "early_empire" => n(CityPopulation, 6),
-            "foreign_trade" => n(Historical(H::ContinentDiscovered), 1),
-            "military_tradition" => n(Historical(H::CampCleared), 1),
-            "mysticism" => Pantheon,
-            "state_workforce" => n(DistrictsTotal, 1),
-            "defensive_tactics" => n(Historical(H::DeclarationOfWarReceived), 1),
-            "drama_and_poetry" => n(Historical(H::WonderBuilt), 1),
-            "games_and_recreation" => Technology("construction"),
-            "military_training" => n(Districts("encampment"), 1),
-            "political_philosophy" => n(MetCityStates, 3),
-            "recorded_history" => n(Districts("campus"), 2),
-            "theology" => Religion,
-            "civil_service" => n(MaximumPopulation, 10),
-            "divine_right" => n(Buildings("temple"), 2),
-            "feudalism" => n(Improvements("farm"), 6),
-            "guilds" => n(Buildings("market"), 2),
-            "medieval_faires" => n(TradeRoutes, 4),
-            "mercenaries" => n(LandCombatUnits, 8),
-            "naval_tradition" => n(Kills("quadrireme"), 1),
-            "diplomatic_service" => Alliance,
-            "exploration" => n(Units("caravel"), 2),
-            "humanism" => n(GreatPeopleClass(crate::culture::Class::Artist), 1),
-            "mercantilism" => n(GreatPeopleClass(crate::culture::Class::Merchant), 1),
-            "reformed_church" => n(ReligionCities, 6),
-            "enlightenment" => n(GreatPeople, 3),
-            "civil_engineering" => n(SpecialtyKinds, 7),
-            "colonialism" => Technology("astronomy"),
-            "nationalism" => n(Historical(H::WarDeclaredWithCasusBelli), 1),
-            "natural_history" => n(Buildings("archaeological_museum"), 1),
-            "opera_and_ballet" => n(Buildings("art_museum"), 1),
-            "scorched_earth" => n(Kills("field_cannon"), 1),
-            "urbanization" => n(MaximumPopulation, 15),
-            "capitalism" => n(Buildings("stock_exchange"), 2),
-            "communism" => n(Buildings("factory"), 3),
-            "conservation" => BreathtakingNeighborhood,
-            "mass_media" => Technology("radio"),
-            "mobilization" => n(Corps, 3),
-            "nuclear_program" => n(Buildings("research_lab"), 1),
-            "democracy" => n(Buildings("sewer"), 4),
-            "fascism" => n(Buildings("military_academy"), 3),
-            "cold_war" => Technology("nuclear_fission"),
-            "cultural_heritage" => ThemedBuilding,
-            "professional_sports" => n(Districts("entertainment_complex"), 2),
-            "rapid_deployment" => ForeignContinentAirfield,
-            "space_race" => n(Districts("spaceport"), 1),
-            "environmentalism" => n(Improvements("solar_farm"), 2),
-            "globalization" => n(Buildings("airport"), 2),
-            "social_media" => Technology("telecommunications"),
-            "digital_democracy" => n(Units("rock_band"), 1),
-            "synthetic_technocracy" => Technology("robotics"),
-            "corporate_libertarianism" => n(ResourceImproved("uranium"), 1),
-            "near_future_governance" => n(GovernmentSlots, 10),
-            "code_of_laws"
-            | "ideology"
-            | "cultural_hegemony"
-            | "exodus_imperative"
-            | "future_civic"
-            | "global_warming_mitigation"
-            | "information_warfare"
-            | "smart_power_doctrine" => Unavailable("no ordinary Inspiration"),
-            _ => Unavailable("no declared trigger for custom research"),
-        }
+        ),
+        at_least("advanced_ballistics", Buildings("oil_power_plant"), 1),
+        at_least("advanced_flight", Units("biplane"), 2),
+        at_least("combined_arms", Armies, 3),
+        at_least("computers", GovernmentSlots, 8),
+        ("nuclear_fission", ExternalOnly("great scientist or spy")),
+        at_least("plastics", Historical(H::OilWellBuilt), 1),
+        ("rocketry", ExternalOnly("great scientist or spy")),
+        at_least("synthetic_materials", Districts("aerodrome"), 2),
+        at_least("composites", Units("tank"), 3),
+        at_least("guidance_systems", Victims("fighter"), 1),
+        at_least("lasers", Units("drone"), 2),
+        at_least("nanotechnology", Historical(H::AluminumMineBuilt), 1),
+        at_least("nuclear_fusion", Buildings("nuclear_power_plant"), 1),
+        ("robotics", Civic("globalization")),
+        at_least("satellites", Buildings("broadcast_center"), 2),
+        ("stealth_technology", ExternalOnly("great scientist or spy")),
+        ("telecommunications", ExternalOnly("great scientist or spy")),
+        ("advanced_ai", ExternalOnly("spy")),
+        ("advanced_power_cells", ExternalOnly("spy")),
+        ("cybernetics", ExternalOnly("spy")),
+        ("offworld_mission", ExternalOnly("spy")),
+        ("predictive_systems", ExternalOnly("spy")),
+        ("seasteads", ExternalOnly("spy")),
+        ("smart_materials", ExternalOnly("spy")),
+        ("animal_husbandry", Unavailable("no ordinary Eureka")),
+        ("mining", Unavailable("no ordinary Eureka")),
+        ("pottery", Unavailable("no ordinary Eureka")),
+        ("future_tech", Unavailable("no ordinary Eureka")),
+    ])
+});
+
+static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+    use Condition::*;
+    use Metric::*;
+    ordered(vec![
+        at_least("craftsmanship", ImprovementsTotal, 3),
+        at_least("early_empire", CityPopulation, 6),
+        at_least("foreign_trade", Historical(H::ContinentDiscovered), 1),
+        at_least("military_tradition", Historical(H::CampCleared), 1),
+        ("mysticism", Pantheon),
+        at_least("state_workforce", DistrictsTotal, 1),
+        at_least(
+            "defensive_tactics",
+            Historical(H::DeclarationOfWarReceived),
+            1,
+        ),
+        at_least("drama_and_poetry", Historical(H::WonderBuilt), 1),
+        ("games_and_recreation", Technology("construction")),
+        at_least("military_training", Districts("encampment"), 1),
+        at_least("political_philosophy", MetCityStates, 3),
+        at_least("recorded_history", Districts("campus"), 2),
+        ("theology", Religion),
+        at_least("civil_service", MaximumPopulation, 10),
+        at_least("divine_right", Buildings("temple"), 2),
+        at_least("feudalism", Improvements("farm"), 6),
+        at_least("guilds", Buildings("market"), 2),
+        at_least("medieval_faires", TradeRoutes, 4),
+        at_least("mercenaries", LandCombatUnits, 8),
+        at_least("naval_tradition", Kills("quadrireme"), 1),
+        ("diplomatic_service", Alliance),
+        at_least("exploration", Units("caravel"), 2),
+        at_least("humanism", GreatPeopleClass(Class::Artist), 1),
+        at_least("mercantilism", GreatPeopleClass(Class::Merchant), 1),
+        at_least("reformed_church", ReligionCities, 6),
+        at_least("enlightenment", GreatPeople, 3),
+        at_least("civil_engineering", SpecialtyKinds, 7),
+        ("colonialism", Technology("astronomy")),
+        at_least("nationalism", Historical(H::WarDeclaredWithCasusBelli), 1),
+        at_least("natural_history", Buildings("archaeological_museum"), 1),
+        at_least("opera_and_ballet", Buildings("art_museum"), 1),
+        at_least("scorched_earth", Kills("field_cannon"), 1),
+        at_least("urbanization", MaximumPopulation, 15),
+        at_least("capitalism", Buildings("stock_exchange"), 2),
+        at_least("communism", Buildings("factory"), 3),
+        ("conservation", BreathtakingNeighborhood),
+        ("mass_media", Technology("radio")),
+        at_least("mobilization", Corps, 3),
+        at_least("nuclear_program", Buildings("research_lab"), 1),
+        at_least("democracy", Buildings("sewer"), 4),
+        at_least("fascism", Buildings("military_academy"), 3),
+        ("cold_war", Technology("nuclear_fission")),
+        ("cultural_heritage", ThemedBuilding),
+        at_least("professional_sports", Districts("entertainment_complex"), 2),
+        ("rapid_deployment", ForeignContinentAirfield),
+        at_least("space_race", Districts("spaceport"), 1),
+        at_least("environmentalism", Improvements("solar_farm"), 2),
+        at_least("globalization", Buildings("airport"), 2),
+        ("social_media", Technology("telecommunications")),
+        at_least("digital_democracy", Units("rock_band"), 1),
+        ("synthetic_technocracy", Technology("robotics")),
+        at_least("corporate_libertarianism", ResourceImproved("uranium"), 1),
+        at_least("near_future_governance", GovernmentSlots, 10),
+        ("code_of_laws", Unavailable("no ordinary Inspiration")),
+        ("ideology", Unavailable("no ordinary Inspiration")),
+        ("cultural_hegemony", Unavailable("no ordinary Inspiration")),
+        ("exodus_imperative", Unavailable("no ordinary Inspiration")),
+        ("future_civic", Unavailable("no ordinary Inspiration")),
+        (
+            "global_warming_mitigation",
+            Unavailable("no ordinary Inspiration"),
+        ),
+        (
+            "information_warfare",
+            Unavailable("no ordinary Inspiration"),
+        ),
+        (
+            "smart_power_doctrine",
+            Unavailable("no ordinary Inspiration"),
+        ),
+    ])
+});
+
+fn entries(kind: ResearchKind) -> &'static [Entry] {
+    match kind {
+        ResearchKind::Technology => &TECHNOLOGIES,
+        ResearchKind::Civic => &CIVICS,
     }
+}
+
+pub fn condition(key: &str, civic: bool) -> Condition {
+    let entries = entries(ResearchKind::from_civic(civic));
+    match entries.binary_search_by(|entry| entry.0.cmp(key)) {
+        Ok(index) => entries[index].1.clone(),
+        Err(_) => Condition::Unavailable("no declared trigger for custom research"),
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Automatic {
+    pub(super) key: &'static str,
+    pub(super) kind: ResearchKind,
+    pub(super) condition: &'static Condition,
+}
+
+/// Visit only installed automatic triggers, in technology then civic key order.
+pub(super) fn automatic(rules: &Ruleset) -> impl Iterator<Item = Automatic> + '_ {
+    ResearchKind::ALL.into_iter().flat_map(|kind| {
+        let mut installed = kind.definitions(rules).keys().peekable();
+        entries(kind)
+            .iter()
+            .filter_map(move |&(key, ref condition)| {
+                if matches!(
+                    condition,
+                    Condition::ExternalOnly(_) | Condition::Unavailable(_)
+                ) {
+                    return None;
+                }
+                loop {
+                    match installed.peek()?.as_str().cmp(key) {
+                        Ordering::Less => {
+                            installed.next();
+                        }
+                        Ordering::Equal => {
+                            installed.next();
+                            return Some(Automatic {
+                                key,
+                                kind,
+                                condition,
+                            });
+                        }
+                        Ordering::Greater => return None,
+                    }
+                }
+            })
+    })
 }

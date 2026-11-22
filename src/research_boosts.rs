@@ -167,7 +167,7 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
 pub mod catalog;
 mod evaluate;
 pub use catalog::{Condition, Definition, Metric};
-pub(crate) use evaluate::ImprovementSources;
+use evaluate::ImprovementSources;
 
 fn research_keys(rules: &Ruleset) -> impl Iterator<Item = (bool, &String)> {
     [(false, &rules.technologies), (true, &rules.civics)]
@@ -186,47 +186,73 @@ pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
         .collect()
 }
 pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
-    eligible_with_sources(rules, game, actor, None)
+    eligible_with_sources(rules, game, actor, catalog::automatic(rules), None)
 }
 
 fn eligible_with_sources(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
+    automatic: impl Iterator<Item = catalog::Automatic>,
     sources: Option<&ImprovementSources>,
 ) -> Vec<Boost> {
     let Some(player) = game.players.get(actor) else {
         return vec![];
     };
     let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources);
-    research_keys(rules)
-        .filter(|(civic, key)| {
-            crate::research::ResearchKind::from_civic(*civic).can_receive_boost(player, key)
-                && evaluate::matches(&evaluation, &catalog::condition(key, *civic))
+    automatic
+        .filter(|entry| {
+            entry.kind.can_receive_boost(player, entry.key)
+                && evaluate::matches(&evaluation, entry.condition)
         })
-        .map(|(civic, key)| Boost {
-            key: key.clone(),
-            civic,
+        .map(|entry| Boost {
+            key: entry.key.into(),
+            civic: entry.kind.is_civic(),
         })
         .collect()
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
-    apply_with_sources(rules, game, actor, None)
+    let boosts = eligible(rules, game, actor);
+    grant_eligible(rules, game, actor, boosts)
 }
 
-impl ImprovementSources {
-    pub(crate) fn apply(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
-        apply_with_sources(rules, game, actor, Some(self))
+/// Inputs shared across all players during one pass of automatic research triggers.
+pub(crate) struct TriggerPass<'a> {
+    rules: &'a Ruleset,
+    automatic: Vec<catalog::Automatic>,
+    improvements: ImprovementSources,
+}
+
+impl<'a> TriggerPass<'a> {
+    pub(crate) fn new(rules: &'a Ruleset) -> Self {
+        let mut automatic = Vec::with_capacity(rules.technologies.len() + rules.civics.len());
+        automatic.extend(catalog::automatic(rules));
+        Self {
+            rules,
+            automatic,
+            improvements: ImprovementSources::default(),
+        }
+    }
+
+    pub(crate) fn apply(&self, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
+        let boosts = eligible_with_sources(
+            self.rules,
+            game,
+            actor,
+            self.automatic.iter().copied(),
+            Some(&self.improvements),
+        );
+        grant_eligible(self.rules, game, actor, boosts)
     }
 }
 
-fn apply_with_sources(
+fn grant_eligible(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
-    sources: Option<&ImprovementSources>,
+    boosts: Vec<Boost>,
 ) -> Vec<Boost> {
-    eligible_with_sources(rules, game, actor, sources)
+    boosts
         .into_iter()
         .filter(|boost| {
             crate::research::grant_boost(
