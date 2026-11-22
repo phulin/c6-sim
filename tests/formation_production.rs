@@ -3,6 +3,7 @@
 mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
+use super::owner_activation::next_activation;
 use c6_sim::{
     engine::{Command, Currency, Simulator},
     ids::*,
@@ -850,20 +851,8 @@ fn turn_completion_and_upgrade_keep_order_identity() {
     .unwrap();
     let cost = query::production_cost_in_city(&s.rules, &s.game, city, &corps).unwrap();
     production::add(&s.rules, &mut s.game, city, cost).unwrap();
-    for _ in 0..50 {
-        let decision = s.decision();
-        let Some(command) = decision
-            .legal_commands
-            .iter()
-            .find(|c| decision.is_required_command(c))
-            .cloned()
-        else {
-            break;
-        };
-        s.execute(a, command).unwrap();
-    }
     let ids: Vec<_> = s.game.units.ids().collect();
-    s.execute(a, Command::EndTurn).unwrap();
+    next_activation(&mut s, a);
     let id = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
     assert_eq!(
@@ -988,19 +977,7 @@ fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {
     .unwrap();
     let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
     production::add(&s.rules, &mut s.game, city, cost).unwrap();
-    for _ in 0..50 {
-        let decision = s.decision();
-        let Some(command) = decision
-            .legal_commands
-            .iter()
-            .find(|c| decision.is_required_command(c))
-            .cloned()
-        else {
-            break;
-        };
-        s.execute(a, command).unwrap();
-    }
-    s.execute(a, Command::EndTurn).unwrap();
+    next_activation(&mut s, a);
     let unit = s
         .game
         .units

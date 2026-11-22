@@ -11,6 +11,8 @@ mod domrey;
 mod formation_production;
 #[path = "../ordu_training.rs"]
 mod ordu_training;
+#[path = "../support/owner_activation.rs"]
+mod owner_activation;
 #[path = "../production_complete.rs"]
 mod production_complete;
 #[path = "../production_game_speed.rs"]

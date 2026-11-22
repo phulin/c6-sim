@@ -1,5 +1,6 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
+use super::owner_activation::next_activation;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::*,
@@ -594,7 +595,7 @@ fn sea_rise_releases_destroyed_site_and_matching_order() {
 }
 
 #[test]
-fn end_turn_migrates_an_unlocked_unit_and_pays_for_the_successor() {
+fn owner_activation_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     let (rules, mut game, actor, city) = fixture();
     let target = c6_sim::civilization::replacement_for(
         &rules,
@@ -625,7 +626,7 @@ fn end_turn_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     player
         .resources
         .insert(payment.resource.clone(), payment.amount);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     let c = sim.game.cities.get(city).unwrap();
     let successor = Production::Unit(target.into());
     assert_eq!(c.production.as_ref(), Some(&successor));

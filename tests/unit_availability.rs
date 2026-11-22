@@ -1,6 +1,7 @@
 //! Independent approximate public-reference availability; no native parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use super::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
     civilization::{CivilizationSelection, ContentKind, UniqueContent},
@@ -1038,7 +1039,7 @@ fn existing_migration_keeps_formation_work_and_historical_payment() {
 }
 
 #[test]
-fn end_turn_migrates_selected_corps_past_hard_obsolete_successor() {
+fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Case {
         Funded,
@@ -1108,7 +1109,7 @@ fn end_turn_migrates_selected_corps_past_hard_obsolete_successor() {
         let started_turn = bank.investment(&old).unwrap().started_turn;
         let before = serde_json::to_value(&bank.investments).unwrap();
 
-        s.execute(actor, Command::EndTurn).unwrap();
+        next_activation(&mut s, actor);
 
         let c = s.game.cities.get(city).unwrap();
         let bank = &c.production_bank;

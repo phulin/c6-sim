@@ -1,5 +1,6 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use super::owner_activation::next_activation;
 use c6_sim::{
     Command, GameConfig, Simulator,
     civilization::CivilizationSelection,
@@ -806,7 +807,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
         .unwrap()
         .melee;
     ready_to_settle(&mut sim, actor, city);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
 
     let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
     assert_eq!((fact.demand, fact.paid, fact.unfunded_units), (2, 1, 1));
@@ -832,7 +833,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
     p.resources.insert("oil".into(), 3);
     p.technologies.insert("advanced_power_cells".into());
     ready_to_settle(&mut sim, actor, city);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(sim.game.world.co2, 980 + 3 * 490);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
     assert_eq!(
@@ -892,6 +893,17 @@ fn hattusa_grants_once_in_owner_settlement_for_revealed_unconnected_deposits() {
     assert_eq!(income["iron"], 2);
     ready_to_settle(&mut sim, actor, city);
     sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, state_id);
+    assert!(
+        !sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .resources
+            .contains_key("iron")
+    );
+    sim.execute(state_id, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, actor);
     assert_eq!(stock(&sim, actor), 2);
 }
 

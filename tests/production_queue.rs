@@ -1,3 +1,4 @@
+use super::owner_activation::next_activation;
 use c6_sim::{
     engine::{Command, Currency, Obligation, Simulator, complete_city_production, transfer_city},
     ids::{CityId, PlayerId},
@@ -151,7 +152,7 @@ fn queue_commands_round_trip_and_validate_limits_edits_and_ownership() {
 }
 
 #[test]
-fn overflow_reaches_next_copy_and_turn_resolves_only_one_unit() {
+fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
     let (mut sim, actor, city) = fixture(Ruleset::stock());
     let scout = unit("scout");
     for _ in 0..3 {
@@ -160,7 +161,7 @@ fn overflow_reaches_next_copy_and_turn_resolves_only_one_unit() {
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
     add_to_completion(&mut sim, city, cost + 75);
     assert_eq!(current(&sim, city).production_bank.investments.len(), 1);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     let c = current(&sim, city);
     assert_eq!(c.production, Some(scout.clone()));
     assert_eq!(c.production_bank.queue, vec![scout.clone()]);
@@ -206,7 +207,7 @@ fn paid_project_fixture() -> (Simulator, PlayerId, CityId, Production) {
 }
 
 #[test]
-fn end_turn_carries_only_raw_work_to_the_next_order() {
+fn owner_activation_carries_only_raw_work_to_the_next_order() {
     for (policy, bonus) in [("discipline", 0), ("agoge", 50)] {
         let (mut sim, actor, city) = fixture(Ruleset::stock());
         let player = sim.game.players.get_mut(actor).unwrap();
@@ -228,24 +229,7 @@ fn end_turn_carries_only_raw_work_to_the_next_order() {
         );
         let remaining = 101;
         add_to_completion(&mut sim, city, -remaining);
-        sim.execute(actor, Command::EndTurn).unwrap();
-        let other = sim.game.active_player;
-        sim.execute(
-            other,
-            Command::ChooseResearch {
-                technology: "pottery".into(),
-            },
-        )
-        .unwrap();
-        sim.execute(
-            other,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        )
-        .unwrap();
-        sim.execute(other, Command::EndTurn).unwrap();
-        assert_eq!(sim.game.active_player, actor);
+        next_activation(&mut sim, actor);
         assert_eq!(current(&sim, city).production, Some(next));
         let raw_spent = (remaining * 100 + multiplier - 1) / multiplier;
         assert_eq!(production::progress(&sim.game, city), base - raw_spent);

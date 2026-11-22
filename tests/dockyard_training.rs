@@ -1,6 +1,7 @@
 //! Public-rule Dockyard scenarios in the approximate simulator; no native parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use super::owner_activation::next_activation;
 use c6_sim::{
     civilization::{self},
     engine::{self, Command, Currency, Simulator},
@@ -146,7 +147,7 @@ fn fixture_for(leader: &str) -> (Simulator, CityId, DistrictId) {
             },
         )
         .unwrap();
-        sim.execute(actor, Command::EndTurn).unwrap();
+        next_activation(&mut sim, actor);
     } else {
         build(&mut sim, city, dockyard);
     }
@@ -529,7 +530,7 @@ fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
 #[test]
 fn victoria_district_completion_grant_has_movement_but_no_city_experience() {
     let (sim, city, district) = fixture_for("victoria");
-    assert_eq!(sim.game.active_player, PlayerId(1));
+    assert_eq!(sim.game.active_player, PlayerId(0));
     assert!(sim.game.flow.pending_events.is_empty());
     assert_eq!(sim.game.flow.phase, engine::ResolutionPhase::Decisions);
     let (id, unit) = sim

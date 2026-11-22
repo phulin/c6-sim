@@ -1,4 +1,5 @@
 use super::configuration_fixture;
+use super::owner_activation::next_activation;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::*,
@@ -242,7 +243,7 @@ fn required_marsh_is_consumed_but_admission_survives_switch_and_completion() {
     sim.execute(actor, resume).unwrap();
     let cost = sim.rules.wonders["etemenanki"].cost;
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(
         sim.game.world.wonder_sites[&plot].status,
         ConstructionStatus::Complete
@@ -288,7 +289,7 @@ fn chichen_retains_its_prerequisite_rainforest_across_finish() {
     production::add(&rules, &mut game, city, rules.wonders["chichen_itza"].cost).unwrap();
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(
         sim.game.board.get(plot).unwrap().feature,
         Some(Feature::Rainforest)
@@ -664,7 +665,7 @@ fn completed_wonder_submergence_preserves_historical_completion_claim() {
     production::add(&rules, &mut game, city, rules.wonders["pyramids"].cost).unwrap();
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert!(
         sim.game
             .systems
@@ -746,7 +747,7 @@ fn completed_transport_capability_requires_retained_physical_layout() {
     production::add(&rules, &mut game, city, rules.wonders["pyramids"].cost).unwrap();
     visibility::refresh_visibility(&rules, &mut game);
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     let mut transport_rules = rules.clone();
     transport_rules
         .wonders

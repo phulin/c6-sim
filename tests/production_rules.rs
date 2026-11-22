@@ -1,4 +1,5 @@
 //! Domain integration checks for the approximate simulator, not native parity.
+use super::owner_activation::next_activation;
 use c6_sim::{
     engine::{self, Command, Simulator},
     ids::{CityId, PlotId},
@@ -591,7 +592,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
             },
         )
         .unwrap();
-    replay.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut replay, actor);
     assert_eq!(
         c6_sim::production::progress(&replay.game, city) - before,
         base * 133 / 100
@@ -609,7 +610,7 @@ fn installed_replacement_controls_admission_production_and_snapshot_identity() {
 }
 
 #[test]
-fn end_turn_accrues_using_installed_policy_effects() {
+fn owner_activation_accrues_using_installed_policy_effects() {
     let key = "external_content_production_policy";
     let mut rules = Ruleset::stock();
     rules.policies.insert(
@@ -641,7 +642,7 @@ fn end_turn_accrues_using_installed_policy_effects() {
     ] {
         sim.execute(actor, command).unwrap();
     }
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
         expected
@@ -733,10 +734,10 @@ fn agoge_applies_once_to_eligible_training_without_increasing_displayed_city_pro
         Command::ChooseCivic {
             civic: "foreign_trade".into(),
         },
-        Command::EndTurn,
     ] {
         sim.execute(actor, command).unwrap();
     }
+    next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
         displayed * 175 / 100
@@ -1149,7 +1150,7 @@ fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
 }
 
 #[test]
-fn authored_pantheon_production_uses_live_city_conditions_and_accrues_on_turn_end() {
+fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     use c6_sim::{
         modifier::{CityItemProductionModifier, RecipientCondition},
         ordinary_content::CityCondition,
@@ -1220,7 +1221,7 @@ fn authored_pantheon_production_uses_live_city_conditions_and_accrues_on_turn_en
     assert_eq!(base, displayed);
     assert!(base > 0);
     let before = c6_sim::production::progress(&sim.game, city);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
         base * 135 / 100,
@@ -1473,7 +1474,7 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
     let base = query::city_yields(&sim.rules, &sim.game, city).production;
     assert!(base > 0);
     let before = c6_sim::production::progress(&sim.game, city);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
         base * 130 / 100
@@ -1698,7 +1699,7 @@ fn stock_project_operations_match_legacy_order_scope_and_accrue() {
     }
     let base = query::city_yields(&sim.rules, &sim.game, city).production;
     let before = c6_sim::production::progress(&sim.game, city);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert!(base > 0);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
@@ -1857,7 +1858,7 @@ fn installed_item_operations_stack_round_once_and_read_edited_definitions() {
     }
     let base = query::city_yields(&sim.rules, &sim.game, city).production;
     let before = c6_sim::production::progress(&sim.game, city);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(
         c6_sim::production::progress(&sim.game, city) - before,
         base * 130 / 100
