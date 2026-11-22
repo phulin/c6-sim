@@ -184,6 +184,74 @@ fn fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
 }
 
 #[test]
+fn fighter_interception_selects_by_live_strength_before_support() {
+    let (r, mut g) = fixture();
+    city(&mut g, 0, 0);
+    let target = city(&mut g, 1, 3);
+    city(&mut g, 1, 4);
+    city(&mut g, 1, 5);
+    let attacker = unit(&mut g, 0, "fighter", 0);
+    let adjacent = unit(&mut g, 1, "fighter", 4);
+    let center = unit(&mut g, 1, "fighter", 3);
+    let supporter = unit(&mut g, 1, "fighter", 5);
+    air::reconcile(&r, &mut g);
+    patrol(&mut g, adjacent, 4);
+    patrol(&mut g, center, 3);
+    patrol(&mut g, supporter, 2);
+    g.units.get_mut(supporter).unwrap().hp = 70;
+
+    let mut expected_rng = g.rng.clone();
+    let interception_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let retaliation_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let command =
+        c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(Command::Strike {
+            unit: attacker,
+            target: Target::City(target),
+        }));
+
+    // The center can draw +10 support. The adjacent fighter draws +5 and
+    // engages when stronger or tied with the center, as it has the lower ID.
+    for (adjacent_hp, center_hp, interceptor, support_bonus) in [
+        (100, 70, adjacent, 5),
+        (100, 100, adjacent, 5),
+        (70, 100, center, 10),
+    ] {
+        let mut game = g.clone();
+        game.units.get_mut(adjacent).unwrap().hp = adjacent_hp;
+        game.units.get_mut(center).unwrap().hp = center_hp;
+        let mut sim = Simulator {
+            rules: r.clone().into(),
+            game,
+        };
+        sim.execute(PlayerId(0), command.clone()).unwrap();
+
+        assert_eq!(
+            sim.game.units.get(attacker).unwrap().hp,
+            100 - combat_damage(support_bonus, interception_roll)
+        );
+        for (id, hp) in [
+            (adjacent, adjacent_hp),
+            (center, center_hp),
+            (supporter, 70),
+        ] {
+            let unit = sim.game.units.get(id).unwrap();
+            if id == interceptor {
+                assert_eq!(
+                    unit.hp,
+                    hp - combat_damage(-support_bonus, retaliation_roll)
+                );
+                assert_eq!(unit.activity, UnitActivity::Attacked);
+            } else {
+                assert_eq!(unit.hp, hp);
+                assert_eq!(unit.activity, UnitActivity::Idle);
+            }
+        }
+        assert_eq!(sim.game.cities.get(target).unwrap().outer_defense.damage, 0);
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
 fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
     let (mut r, g, bomber, target, aa) = aa_fixture();
     let bomber_def = r.units.get_mut("bomber").unwrap();

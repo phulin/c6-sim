@@ -405,8 +405,8 @@ pub(super) fn dogfight(
 pub(super) struct Interception {
     pub fighter: bool,
 }
-/// Ground AA then fighters, strongest in each category, stable ID ties. Each
-/// same-owner adjacent supporter in that category contributes +5 support.
+/// Ground AA ranks with support. Fighters rank by encounter strength and
+/// receive support after selection. Both break ties by stable ID.
 pub(super) fn intercept(
     rules: &Ruleset,
     game: &mut Game,
@@ -449,21 +449,28 @@ pub(super) fn intercept(
             } else {
                 aa_strength(rules, u) > 0 && !u.embarked
             } {
-                candidates.push((
-                    id,
-                    strength(rules, game, id, attacker, method, true, !fighter)
-                        + support(rules, game, id, plot, fighter),
-                ));
+                let encounter_strength =
+                    strength(rules, game, id, attacker, method, true, !fighter);
+                let ranking_strength = if fighter {
+                    encounter_strength
+                } else {
+                    encounter_strength + support(rules, game, id, plot, false)
+                };
+                candidates.push((id, ranking_strength));
             }
         }
-        let Some((id, base)) = candidates
+        let Some((id, ranking_strength)) = candidates
             .iter()
             .copied()
             .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
         else {
             continue;
         };
-        let attack = base;
+        let attack = if fighter {
+            ranking_strength + support(rules, game, id, plot, true)
+        } else {
+            ranking_strength
+        };
         let defense = strength(rules, game, attacker, id, method, false, false);
         if fighter {
             result.fighter = true;
