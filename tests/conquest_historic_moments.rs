@@ -84,6 +84,14 @@ fn original_capital_and_final_noncapital_score_at_their_respective_captures() {
     let (mut sim, capital, final_city) = capital_fixture();
     let regular_city = city(&mut sim.game, RIVAL.0, PlotId(100));
     let rival_settler = unit(&mut sim, RIVAL.0, "settler", PlotId(125));
+    for (observer, opponent) in [(ACTOR, RIVAL), (RIVAL, ACTOR)] {
+        sim.game
+            .players
+            .get_mut(observer)
+            .unwrap()
+            .met
+            .insert(opponent);
+    }
     let score = sim.game.players.get(ACTOR).unwrap().era_score;
 
     capture(&mut sim, ACTOR, regular_city);

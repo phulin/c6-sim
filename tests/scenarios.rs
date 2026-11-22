@@ -82,7 +82,7 @@ fn founding_production_research_and_builder_lifecycle() {
             civic: "code_of_laws".into(),
         },
     );
-    // Exercise actual upkeep; policies are unnecessary for this focused scenario.
+    // Exercise upkeep until the city trains a Builder and Pottery completes.
     for _ in 0..200 {
         if sim
             .game
@@ -122,6 +122,7 @@ fn founding_production_research_and_builder_lifecycle() {
         satisfy_choices(&mut sim);
         submit(&mut sim, Command::EndTurn);
     }
+    satisfy_choices(&mut sim);
     let plot = sim
         .game
         .cities

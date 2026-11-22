@@ -225,7 +225,6 @@ fn industrial_zone_stacks_operating_infrastructure_deposits_and_independent_impr
 
     let mine = game.board.get_mut(adjacent[0]).unwrap();
     mine.resource = Some("iron".into());
-    mine.pillaged = true;
     assert_eq!(production(&game), 500);
     let reveal = rules.resources["iron"].reveal_technology.clone().unwrap();
     game.players

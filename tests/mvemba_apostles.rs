@@ -239,7 +239,7 @@ fn resumed_and_purchased_districts_complete_once() {
         PlayerId(0),
         Command::SetProduction {
             city,
-            production: Production::Unit("scout".into()),
+            production: Production::Building("monument".into()),
         },
     )
     .unwrap();

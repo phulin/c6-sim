@@ -635,7 +635,7 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
     game.turn += 10;
     let garrison = deal_unit(&mut game, proposer, 9, "warrior");
     let enemy = deal_unit(&mut game, third_party, 10, "warrior");
-    let unrelated = deal_unit(&mut game, recipient, 31, "warrior");
+    let unrelated = deal_unit(&mut game, third_party, 31, "warrior");
     let carrier = deal_unit(&mut game, third_party, 18, "aircraft_carrier");
     let fighter = deal_unit(&mut game, third_party, 18, "fighter");
     let base = Base::Carrier(carrier);

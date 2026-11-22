@@ -145,17 +145,21 @@ fn city_owned_unworked_coast_and_inland_lake_count_in_complete_pairs() {
 
 #[test]
 fn terrain_science_is_city_income_independent_of_building_multiplier_and_power() {
-    let (mut sim, city, _, water) = fixture();
+    let (mut sim, city, campus, water) = fixture();
     let actor = sim.game.active_player;
     for p in &water {
         sim.game.board.get_mut(*p).unwrap().terrain = Terrain::Coast;
     }
     Arc::make_mut(&mut sim.rules)
         .districts
-        .get_mut("campus")
+        .get_mut("city_center")
         .unwrap()
-        .adjacency
-        .science = 400;
+        .adjacency_contribution_percent = 400;
+    let campus_plot = sim.game.districts.get(campus).unwrap().plot;
+    assert_eq!(
+        query::district_adjacency(&sim.rules, &sim.game, campus_plot, "campus").science,
+        400
+    );
     let before = query::city_yields(&sim.rules, &sim.game, city).science;
     Arc::make_mut(&mut sim.rules).policies.insert(
         "test_building".into(),

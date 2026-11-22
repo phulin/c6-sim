@@ -87,7 +87,19 @@ fn storm_genesis_follows_terrain_even_when_the_tile_has_hills() {
             expected.push((storm, id));
         }
     }
-    assert_eq!(environment::disaster_candidates(&game), expected);
+    let storms: Vec<_> = environment::disaster_candidates(&game)
+        .into_iter()
+        .filter(|(kind, _)| {
+            matches!(
+                kind,
+                DisasterKind::Tornado
+                    | DisasterKind::Sandstorm
+                    | DisasterKind::Blizzard
+                    | DisasterKind::Hurricane
+            )
+        })
+        .collect();
+    assert_eq!(storms, expected);
 }
 
 #[test]

@@ -196,7 +196,8 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
     p.capital = None; // Isolate route effects from the separately tested district source.
     p.civics.insert("conservation".into());
     district(&mut g, a, PlotId(66), "thanh", &[]);
-    district(&mut g, a, PlotId(53), "city_center", &["ancient_walls"]);
+    let center = g.cities.get(a).unwrap().plot;
+    district(&mut g, a, center, "city_center", &["ancient_walls"]);
     g.world.wonders.insert("oracle".into(), a);
     g.world.religions.insert(Religion {
         founder: PlayerId(0),
