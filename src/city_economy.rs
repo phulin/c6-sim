@@ -599,10 +599,18 @@ fn focus_score(focus: CitizenFocus, y: Yields) -> i64 {
     }
 }
 pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
+    let workable = crate::query::workable_plots_with_rules(rules, game, city);
+    citizen_tiles_from_workable(rules, game, city, workable)
+}
+fn citizen_tiles_from_workable(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    workable: Vec<PlotId>,
+) -> Vec<PlotId> {
     let Some(c) = game.cities.get(city) else {
         return vec![];
     };
-    let workable = crate::query::workable_plots_with_rules(rules, game, city);
     let s = city_state(game, city);
     let specialists = s
         .map_or(0, |s| {
@@ -640,19 +648,21 @@ pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> 
     chosen
 }
 pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
-    normalize_assignments(rules, game, city);
-    let tiles = citizen_tiles(rules, game, city).into_iter().collect();
+    let workable = crate::query::workable_plots_with_rules(rules, game, city);
+    normalize_assignments(rules, game, city, &workable);
+    let tiles = citizen_tiles_from_workable(rules, game, city, workable)
+        .into_iter()
+        .collect();
     if let Some(c) = game.cities.get_mut(city) {
         c.worked_plots = tiles;
     }
 }
-fn normalize_assignments(rules: &Ruleset, game: &mut Game, city: CityId) {
+fn normalize_assignments(rules: &Ruleset, game: &mut Game, city: CityId, workable: &[PlotId]) {
     let Some(c) = game.cities.get(city) else {
         return;
     };
     let population = c.population;
     let center = c.plot;
-    let workable = crate::query::workable_plots_with_rules(rules, game, city);
     let slots: BTreeMap<_, _> = c
         .districts
         .iter()

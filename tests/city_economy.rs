@@ -471,6 +471,61 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     assert_eq!(economy::citizen_tiles(&rules, &game, city).len(), 2);
     assert_eq!(economy::specialist_yields(&rules, &game, city).science, 0);
 }
+
+#[test]
+fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_id() {
+    let (rules, mut game, actor, city) = fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let mut neighbors = game.board.neighbors(center);
+    neighbors.sort_unstable();
+    let [first, second, locked, nazca, foreign] = (&neighbors[..5]).try_into().unwrap();
+    for plot in [first, second, locked, nazca, foreign] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.terrain = Terrain::Grassland;
+        tile.hills = false;
+        tile.feature = None;
+        tile.resource = None;
+        tile.improvement = None;
+    }
+    game.board.get_mut(nazca).unwrap().improvement = Some(Improvement {
+        kind: "nazca_line".into(),
+        pillaged: true,
+    });
+    let other = game.players.ids().find(|p| *p != actor).unwrap();
+    game.board.get_mut(foreign).unwrap().owner = Some(other);
+    let c = game.cities.get_mut(city).unwrap();
+    c.population = 2;
+    c.focus = CitizenFocus::Food;
+    c.territory = BTreeSet::from([center, first, second, locked, nazca, foreign]);
+    game.systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default()
+        .locked_tiles = BTreeSet::from([center, locked, nazca, foreign]);
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, city, first),
+        query::worked_plot_yields(&rules, &game, city, second)
+    );
+    let before = serde_json::to_vec(&game).unwrap();
+    assert_eq!(
+        economy::citizen_tiles(&rules, &game, city),
+        vec![locked, first]
+    );
+    assert_eq!(serde_json::to_vec(&game).unwrap(), before);
+
+    economy::assign_citizens(&rules, &mut game, city);
+    assert_eq!(
+        game.systems.city_economy.cities[&city].locked_tiles,
+        BTreeSet::from([locked])
+    );
+    assert_eq!(
+        game.cities.get(city).unwrap().worked_plots,
+        BTreeSet::from([first, locked])
+    );
+}
+
 #[test]
 fn improvement_housing_counts_halves_and_ignores_pillage() {
     let (rules, mut game, _, city) = fixture();
