@@ -946,6 +946,90 @@ fn assert_offer_rejected(sim: &mut Simulator, actor: PlayerId, command: Command,
 }
 
 #[test]
+fn mission_offers_require_a_representable_response_window() {
+    use c6_sim::{
+        action_space::{ActionFamily, Availability},
+        engine::Command as EngineCommand,
+        systems::SystemCommand,
+    };
+
+    let (r, mut g) = diplomatic_engine_fixture();
+    g.turn = u32::MAX - 10;
+    g.world.turn_limit = u32::MAX;
+    let proposer = PlayerId(0);
+    let target = PlayerId(1);
+    let sim = Simulator::new(Arc::new(r), g).unwrap();
+    let availability = |sim: &Simulator, command: &Command| {
+        d::action_options(
+            &sim.rules,
+            &diplomatic_view(&sim.rules, &sim.game, proposer),
+        )
+        .into_iter()
+        .find_map(|family| match family.choices {
+            ActionFamily::Diplomacy(commands) if commands.contains(command) => {
+                Some(family.availability)
+            }
+            _ => None,
+        })
+    };
+    for (embassy, fee) in [(false, 2_500), (true, 5_000)] {
+        let command = Command::SendMission { target, embassy };
+        let mut late_game = sim.game.clone();
+        late_game.turn += 1;
+        let mut late_sim = Simulator::new(sim.rules.clone(), late_game).unwrap();
+        let reason = "diplomatic offer expiry exceeds the supported turn range";
+        assert_eq!(availability(&late_sim, &command), None);
+        assert_eq!(
+            d::validate(&late_sim.rules, &late_sim.game, proposer, &command).unwrap_err(),
+            reason
+        );
+        assert_offer_rejected(&mut late_sim, proposer, command.clone(), reason);
+
+        let mut boundary_sim = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        assert_eq!(
+            availability(&boundary_sim, &command),
+            Some(Availability::Known)
+        );
+        let engine_command = EngineCommand::System(SystemCommand::Diplomacy(command));
+        boundary_sim.validate(proposer, &engine_command).unwrap();
+        let report = boundary_sim.execute(proposer, engine_command).unwrap();
+        assert_eq!(report.events[0], "Diplomatic action completed");
+        let offer = &boundary_sim.game.systems.diplomacy.offers[0];
+        assert_eq!(offer.expires, u32::MAX);
+        assert_eq!(offer.give.delegation, !embassy);
+        assert_eq!(offer.give.embassy, embassy);
+        assert_eq!(offer.receive, Terms::default());
+        assert_eq!(
+            boundary_sim.game.players.get(proposer).unwrap().gold,
+            100_000
+        );
+        assert!(boundary_sim.game.systems.diplomacy.missions.is_empty());
+
+        act(
+            &boundary_sim.rules,
+            &mut boundary_sim.game,
+            target.0,
+            Command::Respond {
+                offer: 0,
+                accept: true,
+            },
+        );
+        let state = &boundary_sim.game.systems.diplomacy;
+        assert_eq!(state.offers[0].outcome, Some(OfferOutcome::Accepted));
+        assert_eq!(state.missions.len(), 1);
+        assert_eq!(
+            state.missions[&d::directed_key(proposer, target)].embassy,
+            embassy
+        );
+        assert_eq!(
+            boundary_sim.game.players.get(proposer).unwrap().gold,
+            100_000 - fee
+        );
+        assert_eq!(boundary_sim.game.players.get(target).unwrap().gold, 100_000);
+    }
+}
+
+#[test]
 fn offer_proposals_check_bilateral_terms_and_leave_counterpart_assets_conditional() {
     use c6_sim::{
         action_space::ActionFamily, engine::Command as EngineCommand, systems::SystemCommand,

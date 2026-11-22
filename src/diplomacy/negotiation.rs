@@ -203,6 +203,25 @@ pub fn record_diplomatic_incident(
     });
     record_promise_offense(game, offender, victim, kind);
 }
+pub(super) fn mission_available(
+    gold: i32,
+    has_diplomatic_service: bool,
+    existing: Option<&DiplomaticMission>,
+    embassy: bool,
+) -> bool {
+    i64::from(gold) >= mission_terms(embassy).mission_fee()
+        && (!embassy || has_diplomatic_service)
+        && existing.is_none_or(|mission| embassy && !mission.embassy)
+}
+
+fn mission_terms(embassy: bool) -> Terms {
+    Terms {
+        delegation: !embassy,
+        embassy,
+        ..Terms::default()
+    }
+}
+
 pub(super) fn validate_mission(
     game: &Game,
     actor: PlayerId,
@@ -231,35 +250,50 @@ pub(super) fn validate_mission(
         return Err("missions unavailable while denounced".into());
     }
     let p = game.players.get(actor).unwrap();
-    if p.gold < if embassy { 5000 } else { 2500 }
-        || (embassy && !p.civics.contains("diplomatic_service"))
-        || game
-            .systems
+    if !mission_available(
+        p.gold,
+        p.civics.contains("diplomatic_service"),
+        game.systems
             .diplomacy
             .missions
-            .get(&directed_key(actor, target))
-            .is_some_and(|m| m.embassy || !embassy)
-    {
+            .get(&directed_key(actor, target)),
+        embassy,
+    ) {
         return Err("mission unavailable or unaffordable".into());
     }
     Ok(())
 }
-pub(super) fn send_mission(game: &mut Game, actor: PlayerId, target: PlayerId, embassy: bool) {
-    let duration = negotiated_deal_duration(crate::environment::speed_percent(game)).max;
-    game.systems.diplomacy.offers.push(Offer {
-        proposer: actor,
-        target,
-        give: Terms {
-            delegation: !embassy,
+
+pub(crate) struct MissionProposal {
+    offer: OfferProposal,
+    embassy: bool,
+}
+
+impl MissionProposal {
+    pub(crate) fn prepare(
+        game: &Game,
+        proposer: PlayerId,
+        target: PlayerId,
+        embassy: bool,
+    ) -> Result<Self, String> {
+        require_diplomatic_actor_kind(diplomatic_actor(game, proposer)?, false)?;
+        require_no_pending_offer(game, proposer, target)?;
+        validate_mission(game, proposer, target, embassy)?;
+        Ok(Self {
+            offer: OfferProposal {
+                proposer,
+                target,
+                duration: negotiated_deal_duration(crate::environment::speed_percent(game)).max,
+                expires: proposed_offer_expiry(game.turn)?,
+            },
             embassy,
-            ..Terms::default()
-        },
-        receive: Terms::default(),
-        duration,
-        expires: game.turn + 10,
-        resolved: false,
-        outcome: None,
-    });
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        self.offer
+            .apply(rules, game, mission_terms(self.embassy), Terms::default())
+    }
 }
 const PROMISE_FAVOR: i32 = 30;
 const PROMISE_TURNS: u32 = 30;

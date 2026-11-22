@@ -375,7 +375,7 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         });
     }
     governor_options(o, &mut out);
-    let can_propose = proposed_offer_expiry(o.turn).is_some();
+    let can_propose = proposed_offer_expiry(o.turn).is_ok();
     for (&target, known) in &o.known_players {
         if !known.alive
             || target == actor
@@ -490,15 +490,18 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
             }
         }
         if !known.at_war && known.kind == PlayerKind::Major {
-            if !denounced(peer, o.turn) && !pending(view, actor, target, o.turn) {
+            if can_propose && !denounced(peer, o.turn) && !pending(view, actor, target, o.turn) {
+                let existing = view
+                    .missions
+                    .iter()
+                    .find(|m| m.from == actor && m.to == target);
                 for embassy in [false, true] {
-                    if o.player.gold >= if embassy { 5000 } else { 2500 }
-                        && (!embassy || o.player.civics.contains("diplomatic_service"))
-                        && !view
-                            .missions
-                            .iter()
-                            .any(|m| m.from == actor && m.to == target && (m.embassy || !embassy))
-                    {
+                    if mission_available(
+                        o.player.gold,
+                        o.player.civics.contains("diplomatic_service"),
+                        existing,
+                        embassy,
+                    ) {
                         finite(
                             &mut out,
                             Command::SendMission { target, embassy },
@@ -908,19 +911,15 @@ fn deal_options(
             && !v.treaties.iter().any(|t| {
                 t.from == target && t.to == o.player_id && t.until > o.turn && t.terms.open_borders
             });
-        give.delegation = clear
-            && o.player.gold >= 2500
-            && !v
-                .missions
-                .iter()
-                .any(|m| m.from == o.player_id && m.to == target);
-        give.embassy = clear
-            && o.player.gold >= 5000
-            && o.player.civics.contains("diplomatic_service")
-            && !v
-                .missions
-                .iter()
-                .any(|m| m.from == o.player_id && m.to == target && m.embassy);
+        let existing = v
+            .missions
+            .iter()
+            .find(|m| m.from == o.player_id && m.to == target);
+        let has_diplomatic_service = o.player.civics.contains("diplomatic_service");
+        give.delegation =
+            clear && mission_available(o.player.gold, has_diplomatic_service, existing, false);
+        give.embassy =
+            clear && mission_available(o.player.gold, has_diplomatic_service, existing, true);
         receive.delegation = clear
             && !v
                 .missions

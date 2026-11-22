@@ -134,6 +134,7 @@ pub(super) enum PreparedAction<'r, C> {
         plan: crate::diplomacy::OfferProposal,
         command: C,
     },
+    DiplomaticMissionProposal(crate::diplomacy::MissionProposal),
     DiplomaticOfferWithdrawal(crate::diplomacy::OfferWithdrawal),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
     PromiseRequest(crate::diplomacy::PromiseRequest),
@@ -730,6 +731,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             )?;
             return Ok(PreparedAction::DiplomaticOfferProposal { plan, command });
         }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::SendMission {
+            target,
+            embassy,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::MissionProposal::prepare(game, actor, *target, *embassy)
+                .map(PreparedAction::DiplomaticMissionProposal);
+        }
         Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::Withdraw {
             offer,
         })) => {
@@ -1239,6 +1248,9 @@ pub(super) fn apply(
                 unreachable!("offer proposal plan requires its original command");
             };
             events.extend(plan.apply(rules, game, give, receive));
+        }
+        PreparedAction::DiplomaticMissionProposal(plan) => {
+            events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferWithdrawal(plan) => {
             events.extend(plan.apply(rules, game));
