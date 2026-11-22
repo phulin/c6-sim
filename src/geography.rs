@@ -825,7 +825,18 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
         }
         for &n in neighbors {
             let t = game.board.get(n).unwrap();
-            if let Some((_, k)) = natural_wonder_at(game, n) {
+            let natural_wonder = natural_wonder_at(game, n);
+            // Model Forestry Management as a property of the source tile, including across borders.
+            score += i32::from(
+                crate::diplomacy::forestry_management_source_city(
+                    game,
+                    n,
+                    t,
+                    natural_wonder.is_some(),
+                )
+                .is_some(),
+            );
+            if let Some((_, k)) = natural_wonder {
                 score += i32::from(definition(k).adjacent_appeal);
                 continue;
             }
@@ -926,25 +937,6 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
             {
                 score += bonus
             }
-        }
-        let city = game
-            .cities
-            .iter()
-            .find(|(_, c)| c.territory.contains(&plot))
-            .map(|(_, c)| c);
-        if city.is_some_and(|c| {
-            owner.governors.iter().any(|g| {
-                g.city
-                    .is_some_and(|id| game.cities.get(id).is_some_and(|v| v.plot == c.plot))
-                    && g.kind == "reyna"
-                    && g.promotions.contains("forestry_management")
-                    && game.turn >= g.established_turn
-            })
-        }) && p.improvement.is_none()
-            && p.feature
-                .is_some_and(|f| matches!(f, Feature::Woods | Feature::Rainforest | Feature::Marsh))
-        {
-            score += 1;
         }
     }
     score.clamp(i16::MIN as i32, i16::MAX as i32) as i16

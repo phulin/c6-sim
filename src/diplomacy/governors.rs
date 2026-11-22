@@ -1043,21 +1043,67 @@ pub fn spy_defense_levels(game: &Game, city: CityId) -> i32 {
         0
     }
 }
+pub(crate) fn forestry_management_source_city(
+    game: &Game,
+    plot: PlotId,
+    source: &Plot,
+    is_natural_wonder: bool,
+) -> Option<CityId> {
+    if source.improvement.is_some() {
+        return None;
+    }
+    let owner = source.owner?;
+    let reyna = game.players.get(owner)?.governors.iter().find(|governor| {
+        governor.kind == GovernorKind::Reyna.key()
+            && governor.established_turn <= game.turn
+            && governor
+                .promotions
+                .contains(Promotion::ForestryManagement.key())
+    })?;
+    let city = reyna.city?;
+    game.cities
+        .get(city)
+        .filter(|city| city.owner == owner && city.territory.contains(&plot))?;
+    let has_feature = is_natural_wonder
+        || source.feature.is_some()
+        || game
+            .systems
+            .environment
+            .hazards
+            .get(&plot)
+            .is_some_and(|hazard| {
+                !hazard.submerged
+                    && (hazard.volcano && source.terrain == Terrain::Mountain
+                        || hazard.volcanic_soil && crate::query::is_passable_land(source))
+            });
+    has_feature.then_some(city)
+}
+
+/// Appeal provided to `plot` by unimproved features in `city` with Forestry Management.
 pub fn feature_appeal_bonus(game: &Game, city: CityId, plot: PlotId) -> i16 {
-    if governor_has(
+    if !governor_has(
         game,
         city,
         GovernorKind::Reyna,
         Some(Promotion::ForestryManagement),
-    ) && game.board.neighbors(plot).iter().any(|&p| {
-        game.board
-            .get(p)
-            .is_some_and(|p| p.feature.is_some() && p.improvement.is_none())
-    }) {
-        1
-    } else {
-        0
+    ) || game
+        .board
+        .get(plot)
+        .is_none_or(|p| p.terrain == Terrain::Mountain)
+        || crate::geography::natural_wonder_at(game, plot).is_some()
+    {
+        return 0;
     }
+    let mut neighbor_ids = [PlotId(0); 6];
+    game.board
+        .neighbors_into(plot, &mut neighbor_ids)
+        .iter()
+        .filter(|&&neighbor| {
+            let source = game.board.get(neighbor).unwrap();
+            let is_natural_wonder = crate::geography::natural_wonder_at(game, neighbor).is_some();
+            forestry_management_source_city(game, neighbor, source, is_natural_wonder) == Some(city)
+        })
+        .count() as i16
 }
 pub fn renewable_extra_power(game: &Game, city: CityId) -> u32 {
     if !governor_has(

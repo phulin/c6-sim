@@ -396,6 +396,196 @@ fn appeal_is_pure_and_changes_after_adjacent_development() {
     assert_eq!(appeal(&r, &g, at(&g, 3, 3)), 5);
 }
 #[test]
+fn forestry_management_stacks_after_establishment_and_excludes_improved_sources() {
+    use c6_sim::diplomacy::feature_appeal_bonus;
+    let (rules, mut game, player) = fixture();
+    let recipient = at(&game, 5, 5);
+    let woods = at(&game, 6, 5);
+    let rainforest = at(&game, 4, 5);
+    let city = game.cities.insert(City {
+        owner: player,
+        territory: [recipient, woods, rainforest].into(),
+        ..Default::default()
+    });
+    for plot in [recipient, woods, rainforest] {
+        game.board.get_mut(plot).unwrap().owner = Some(player);
+    }
+    game.board.get_mut(woods).unwrap().feature = Some(Feature::Woods);
+    game.board.get_mut(rainforest).unwrap().feature = Some(Feature::Rainforest);
+    game.players
+        .get_mut(player)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "reyna".into(),
+            city: Some(city),
+            established_turn: game.turn + 1,
+            ..Default::default()
+        });
+    assert_eq!(appeal(&rules, &game, recipient), 0);
+    game.turn += 1;
+    assert_eq!(appeal(&rules, &game, recipient), 0);
+    let reyna = &mut game.players.get_mut(player).unwrap().governors[0];
+    reyna.promotions.insert("forestry_management".into());
+    reyna.established_turn = game.turn + 1;
+    assert_eq!(appeal(&rules, &game, recipient), 0);
+    game.turn += 1;
+    assert_eq!(appeal(&rules, &game, recipient), 2);
+    assert_eq!(feature_appeal_bonus(&game, city, recipient), 2);
+    assert_eq!(appeal(&rules, &game, woods), 0);
+
+    game.board.get_mut(woods).unwrap().improvement = Some(Improvement {
+        kind: "lumber_mill".into(),
+        pillaged: false,
+    });
+    assert_eq!(appeal(&rules, &game, recipient), 1);
+    game.board
+        .get_mut(woods)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(appeal(&rules, &game, recipient), 0);
+    assert_eq!(feature_appeal_bonus(&game, city, recipient), 1);
+}
+
+#[test]
+fn forestry_management_tracks_live_source_territory_across_recipient_borders() {
+    let (_, mut game, player) = fixture();
+    let other_player = game.players.iter().find(|(id, _)| *id != player).unwrap().0;
+    let recipient = at(&game, 5, 5);
+    let source = at(&game, 6, 5);
+    let source_tile = game.board.get_mut(source).unwrap();
+    source_tile.owner = Some(player);
+    source_tile.feature = Some(Feature::Oasis);
+    let reyna_city = game.cities.insert(City {
+        owner: player,
+        plot: at(&game, 8, 5),
+        territory: [source].into(),
+        ..Default::default()
+    });
+    let other_city = game.cities.insert(City {
+        owner: player,
+        plot: at(&game, 3, 5),
+        ..Default::default()
+    });
+    let foreign_city = game.cities.insert(City {
+        owner: other_player,
+        plot: at(&game, 5, 7),
+        ..Default::default()
+    });
+    game.players
+        .get_mut(player)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "reyna".into(),
+            city: Some(reyna_city),
+            promotions: ["forestry_management".into()].into(),
+            ..Default::default()
+        });
+    assert_eq!(appeal_value(&game, recipient), 2);
+    game.board.get_mut(recipient).unwrap().owner = Some(player);
+    game.cities
+        .get_mut(other_city)
+        .unwrap()
+        .territory
+        .insert(recipient);
+    assert_eq!(appeal_value(&game, recipient), 2);
+    game.board.get_mut(recipient).unwrap().owner = Some(other_player);
+    game.cities
+        .get_mut(other_city)
+        .unwrap()
+        .territory
+        .remove(&recipient);
+    game.cities
+        .get_mut(foreign_city)
+        .unwrap()
+        .territory
+        .insert(recipient);
+    assert_eq!(appeal_value(&game, recipient), 2);
+
+    // A stale territory entry cannot grant Appeal after a change of plot ownership.
+    game.board.get_mut(source).unwrap().owner = Some(other_player);
+    assert_eq!(appeal_value(&game, recipient), 1);
+    game.board.get_mut(source).unwrap().owner = Some(player);
+    game.cities
+        .get_mut(reyna_city)
+        .unwrap()
+        .territory
+        .remove(&source);
+    game.cities
+        .get_mut(other_city)
+        .unwrap()
+        .territory
+        .insert(source);
+    assert_eq!(appeal_value(&game, recipient), 1);
+    game.players.get_mut(player).unwrap().governors[0].city = Some(other_city);
+    assert_eq!(appeal_value(&game, recipient), 2);
+}
+
+#[test]
+fn forestry_management_counts_special_features_beside_fixed_appeal_tiles() {
+    use c6_sim::environment::HazardMetadata;
+    let (_, mut game, player) = fixture();
+    put(&mut game, NaturalWonder::Uluru);
+    let wonder = at(&game, 3, 3);
+    let recipient = at(&game, 2, 3);
+    let volcano = at(&game, 2, 2);
+    let mountain = at(&game, 1, 3);
+    let ice = at(&game, 2, 4);
+    let volcanic_soil = at(&game, 1, 4);
+    for plot in [wonder, volcano, mountain, ice, volcanic_soil] {
+        game.board.get_mut(plot).unwrap().owner = Some(player);
+    }
+    game.board.get_mut(volcano).unwrap().terrain = Terrain::Mountain;
+    game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+    game.systems.environment.hazards.clear();
+    game.systems.environment.hazards.insert(
+        volcano,
+        HazardMetadata {
+            volcano: true,
+            ..Default::default()
+        },
+    );
+    game.systems.environment.hazards.insert(
+        volcanic_soil,
+        HazardMetadata {
+            volcanic_soil: true,
+            ..Default::default()
+        },
+    );
+    let ice_tile = game.board.get_mut(ice).unwrap();
+    ice_tile.terrain = Terrain::Coast;
+    ice_tile.feature = Some(Feature::Ice);
+    let woods = at(&game, 3, 2);
+    let woods_tile = game.board.get_mut(woods).unwrap();
+    woods_tile.owner = Some(player);
+    woods_tile.feature = Some(Feature::Woods);
+    let city = game.cities.insert(City {
+        owner: player,
+        territory: [wonder, volcano, mountain, ice, woods, volcanic_soil].into(),
+        ..Default::default()
+    });
+    let baseline = appeal_value(&game, recipient);
+    game.players
+        .get_mut(player)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "reyna".into(),
+            city: Some(city),
+            promotions: ["forestry_management".into()].into(),
+            ..Default::default()
+        });
+    assert_eq!(appeal_value(&game, recipient), baseline + 5);
+    assert_eq!(appeal_value(&game, wonder), 5);
+    assert_eq!(appeal_value(&game, volcano), 4);
+    assert_eq!(appeal_value(&game, mountain), 4);
+}
+
+#[test]
 fn dams_and_canals_each_raise_adjacent_appeal() {
     let (_, mut game, _) = fixture();
     let plot = at(&game, 2, 3);
