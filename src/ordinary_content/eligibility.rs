@@ -1,9 +1,6 @@
 //! One policy eligibility and slot formula for validation and redacted projections.
 use super::*;
-use crate::{
-    culture::{self, Class},
-    modifier::{RecipientCondition, Rule},
-};
+use crate::culture::{self, Class};
 
 pub(crate) fn city_condition_references_valid(rules: &Ruleset, condition: &CityCondition) -> bool {
     match condition {
@@ -58,8 +55,12 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::WonderProduction(modifier) => modifier.is_valid(),
         PolicyEffect::ItemProduction(modifier) => modifier.is_valid(rules),
-        PolicyEffect::CityYieldModifier(rule) => city_modifier_valid(rules, rule, true),
-        PolicyEffect::CityModifier(rule) => city_modifier_valid(rules, rule, false),
+        PolicyEffect::CityYieldModifier(rule) => {
+            crate::validation::validate_city_policy_rule(rules, rule, true).is_ok()
+        }
+        PolicyEffect::CityModifier(rule) => {
+            crate::validation::validate_city_policy_rule(rules, rule, false).is_ok()
+        }
         PolicyEffect::PlotModifier(rule) => {
             crate::validation::validate_plot_policy_rule(rules, rule).is_ok()
         }
@@ -90,16 +91,6 @@ pub(crate) fn validate_policy_definition(
         return Err(format!("invalid policy effect: {key}"));
     }
     Ok(())
-}
-
-fn city_modifier_valid(rules: &Ruleset, rule: &Rule, yields_only: bool) -> bool {
-    crate::validation::validate_city_policy_rule(rules, rule, yields_only).is_ok()
-        && !rule.conditions.iter().any(|condition| {
-            matches!(
-                condition,
-                RecipientCondition::SameCity | RecipientCondition::WithinRadius(_)
-            )
-        })
 }
 
 pub fn policy_allowed(

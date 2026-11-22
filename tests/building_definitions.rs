@@ -525,6 +525,14 @@ fn invalid_building_modifier_rules_are_rejected_at_admission() {
             ..base_rule.clone()
         },
         Rule {
+            conditions: vec![RecipientCondition::DifferentOwner],
+            ..base_rule.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::OtherCity],
+            ..base_rule.clone()
+        },
+        Rule {
             operations: vec![],
             ..base_rule.clone()
         },

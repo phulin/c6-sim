@@ -331,7 +331,9 @@ fn serialized_building_yields_saturate_at_each_grant_in_policy_order() {
 fn validation_rejects_inapplicable_policy_modifier_conditions() {
     let (mut rules, game) = fixture();
     for condition in [
+        RecipientCondition::DifferentOwner,
         RecipientCondition::SameCity,
+        RecipientCondition::OtherCity,
         RecipientCondition::WithinRadius(1),
         RecipientCondition::Fact(Condition::HasTechnology("missing".into())),
         RecipientCondition::City(CityCondition::District("missing".into())),

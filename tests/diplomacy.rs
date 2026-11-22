@@ -235,6 +235,114 @@ fn governors_establish_promote_and_lose_effects_when_reassigned() {
     );
 }
 #[test]
+fn garrison_commander_loyalty_uses_current_ownership_and_wrapped_range() {
+    let (rules, mut game) = fixture();
+    let owner = PlayerId(0);
+    let rival = PlayerId(1);
+    let wrapped_plot = PlotId(game.board.width - 1);
+    let host = city(&mut game, owner, PlotId(0), 3);
+    let wrapped = city(&mut game, owner, wrapped_plot, 3);
+    let at_limit = city(&mut game, owner, PlotId(9), 3);
+    let too_far = city(&mut game, owner, PlotId(10), 3);
+    let foreign = city(&mut game, rival, PlotId(1), 3);
+    game.players.get_mut(owner).unwrap().governor_titles = 2;
+    act(
+        &rules,
+        &mut game,
+        owner,
+        Command::AppointGovernor {
+            kind: GovernorKind::Victor,
+            city: host,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        owner,
+        Command::PromoteGovernor {
+            kind: GovernorKind::Victor,
+            promotion: Promotion::GarrisonCommander,
+        },
+    );
+
+    let loyalty = |game: &Game, city| {
+        let breakdown = d::loyalty_breakdown(&rules, game, city);
+        (breakdown.governor, breakdown.governor_auras)
+    };
+    game.turn = 2;
+    assert_eq!(loyalty(&game, host), (8, 0));
+    assert_eq!(loyalty(&game, wrapped), (0, 0));
+    game.turn = 3;
+    assert_eq!(loyalty(&game, host), (8, 4));
+    assert_eq!(loyalty(&game, wrapped), (0, 4));
+    assert_eq!(loyalty(&game, at_limit), (0, 4));
+    assert_eq!(loyalty(&game, too_far), (0, 0));
+    assert_eq!(loyalty(&game, foreign), (0, 0));
+
+    c6_sim::engine::transfer_city(&rules, &mut game, wrapped, rival).unwrap();
+    assert_eq!(loyalty(&game, wrapped), (0, 0));
+    c6_sim::engine::transfer_city(&rules, &mut game, host, rival).unwrap();
+    assert_eq!(loyalty(&game, host), (0, 0));
+    assert_eq!(loyalty(&game, at_limit), (0, 0));
+}
+#[test]
+fn emissary_loyalty_from_city_state_excludes_host_and_appointing_owner() {
+    let (rules, mut game) = fixture();
+    let owner = PlayerId(0);
+    let rival = PlayerId(1);
+    let city_state = PlayerId(2);
+    let host = game.players.get(city_state).unwrap().cities[0];
+    let host_plot = game.cities.get(host).unwrap().plot;
+    let plots = game.board.neighbors(host_plot);
+    let own = city(&mut game, owner, plots[0], 3);
+    let foreign = city(&mut game, rival, plots[1], 3);
+    let player = game.players.get_mut(owner).unwrap();
+    player.governor_titles = 2;
+    player
+        .known_plots
+        .insert(host_plot, game.board.get(host_plot).unwrap().clone());
+    act(
+        &rules,
+        &mut game,
+        owner,
+        Command::AppointGovernor {
+            kind: GovernorKind::Amani,
+            city: host,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        owner,
+        Command::PromoteGovernor {
+            kind: GovernorKind::Amani,
+            promotion: Promotion::Emissary,
+        },
+    );
+
+    let loyalty = |game: &Game, city| {
+        let breakdown = d::loyalty_breakdown(&rules, game, city);
+        (breakdown.governor, breakdown.governor_auras)
+    };
+    game.turn = 4;
+    assert_eq!(loyalty(&game, foreign), (0, 0));
+    game.turn = 5;
+    assert_eq!(loyalty(&game, host), (0, 0));
+    assert_eq!(loyalty(&game, own), (0, 0));
+    assert_eq!(loyalty(&game, foreign), (0, -2));
+
+    act(
+        &rules,
+        &mut game,
+        owner,
+        Command::DeclareWar {
+            target: city_state,
+            casus_belli: CasusBelli::Surprise,
+        },
+    );
+    assert_eq!(loyalty(&game, foreign), (0, 0));
+}
+#[test]
 fn rebellion_preserves_city_and_district_identity_then_defection_is_external() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);

@@ -209,6 +209,7 @@ fn loyalty_breakdown_with_facts(
                 Some(_) => -3,
                 None => 0,
             }),
+        governor_auras: governors::governor_loyalty_auras(rules, game, city),
         city_state: if p.kind == PlayerKind::CityState {
             20
         } else {
@@ -242,33 +243,6 @@ fn loyalty_breakdown_with_facts(
         _ => 0,
     })
     .sum();
-    for (owner, p) in game.players.iter() {
-        for g in &p.governors {
-            if g.established_turn > game.turn {
-                continue;
-            }
-            let Some(other) = g.city.and_then(|id| game.cities.get(id)) else {
-                continue;
-            };
-            if !game
-                .board
-                .distance(c.plot, other.plot)
-                .is_some_and(|d| d <= 9)
-            {
-                continue;
-            }
-            if g.kind == "amani" && g.promotions.contains("emissary") && owner != c.owner {
-                out.governor_auras -= 2;
-            }
-            if g.kind == "victor"
-                && g.promotions.contains("garrison_commander")
-                && owner == c.owner
-                && g.city != Some(city)
-            {
-                out.governor_auras += 4;
-            }
-        }
-    }
     out.city_state += citystate_loyalty(game, city);
     out.policy += crate::environment::foreign_continent_loyalty(game, city);
     let wonder = facts.wonder_modifiers;

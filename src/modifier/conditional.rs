@@ -40,7 +40,10 @@ pub enum Recipient {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecipientCondition {
     SameOwner,
+    DifferentOwner,
     SameCity,
+    /// A source city must exist and differ from the recipient's city.
+    OtherCity,
     WithinRadius(u32),
     OtherUnit,
     UnitDomain(Domain),
@@ -356,6 +359,7 @@ impl RecipientLocation {
     ) -> Option<bool> {
         match condition {
             RecipientCondition::SameOwner => Some(self.same_owner(source_owner)),
+            RecipientCondition::DifferentOwner => Some(!self.same_owner(source_owner)),
             RecipientCondition::WithinRadius(radius) => {
                 Some(source_plot().is_some_and(|plot| self.within_radius(board, plot, *radius)))
             }
@@ -365,7 +369,7 @@ impl RecipientLocation {
 }
 
 #[derive(Clone)]
-struct RecipientFacts<'a> {
+pub(crate) struct RecipientFacts<'a> {
     rules: &'a Ruleset,
     kind: RecipientKind,
     city_id: CityId,
@@ -384,7 +388,11 @@ fn operating_improvement(plot: &Plot) -> Option<&str> {
 }
 
 impl<'a> RecipientFacts<'a> {
-    fn resolve(rules: &'a Ruleset, game: &'a Game, recipient: Recipient) -> Option<Self> {
+    pub(crate) fn resolve(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        recipient: Recipient,
+    ) -> Option<Self> {
         let (city_id, explicit_plot) = match recipient {
             Recipient::City(city) => (city, None),
             Recipient::Plot { city, plot } => (city, Some(plot)),
@@ -462,6 +470,7 @@ impl<'a> RecipientFacts<'a> {
         }
         match condition {
             RecipientCondition::SameCity => source_city == Some(self.city_id),
+            RecipientCondition::OtherCity => source_city.is_some_and(|city| city != self.city_id),
             RecipientCondition::ExcludesFeature(feature) => {
                 self.plot.is_some_and(|plot| plot.feature != Some(*feature))
             }
@@ -554,7 +563,7 @@ impl<'a> RecipientFacts<'a> {
                 && self.kind == RecipientKind::Plot)
     }
 
-    fn assess(
+    pub(crate) fn assess(
         &self,
         game: &'a Game,
         source_city: Option<CityId>,

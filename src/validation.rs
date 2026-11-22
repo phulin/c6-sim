@@ -809,6 +809,7 @@ pub(crate) fn validate_city_policy_rule(
     rule: &Rule,
     yields_only: bool,
 ) -> Result<(), String> {
+    validate_policy_modifier_source(rule)?;
     require(
         rule.recipient == RecipientKind::City
             && !rule.operations.is_empty()
@@ -836,18 +837,29 @@ pub(crate) fn validate_city_policy_rule(
         .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
 }
 
+fn validate_policy_modifier_source(rule: &Rule) -> Result<(), String> {
+    require(
+        !rule.conditions.iter().any(|condition| {
+            matches!(
+                condition,
+                RecipientCondition::DifferentOwner
+                    | RecipientCondition::SameCity
+                    | RecipientCondition::OtherCity
+                    | RecipientCondition::WithinRadius(_)
+            )
+        }),
+        "policy modifier conditions must match the policy owner's recipients without a source city or plot",
+    )
+}
+
 pub(crate) fn validate_plot_policy_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    validate_policy_modifier_source(rule)?;
     require(
         matches!(
             rule.recipient,
             RecipientKind::Plot | RecipientKind::PlotInCityContext
-        ) && !rule.conditions.iter().any(|condition| {
-            matches!(
-                condition,
-                RecipientCondition::SameCity | RecipientCondition::WithinRadius(_)
-            )
-        }),
-        "policy modifier requires a plot recipient and conditions without a source city or plot",
+        ),
+        "policy modifier requires a plot recipient",
     )?;
     require(
         rule.conditions
@@ -890,6 +902,15 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
             "regional building modifier requires a city, SameOwner and WithinRadius conditions, and one additive Amenities operation",
         );
     }
+    require(
+        !rule.conditions.iter().any(|condition| {
+            matches!(
+                condition,
+                RecipientCondition::DifferentOwner | RecipientCondition::OtherCity
+            )
+        }),
+        "building yield modifier requires recipients in its own city context",
+    )?;
     validate_additive_city_or_plot_yield_rule(rules, rule)
 }
 

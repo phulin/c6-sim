@@ -16,10 +16,11 @@ pub use conditional::{
     city_policy_modifiers, plot_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
-    CityPolicyEffect, CityPolicyLoyaltyFacts, PlotBuildingEffect, RecipientLocation, WonderChannel,
-    city_modifiers, city_policy_defense_strength, city_policy_effects,
-    city_policy_effects_with_loyalty_facts, city_policy_ranged_strike_strength,
-    plot_building_effects, plot_modifiers, regional_building_amenities, wonder_great_person_points,
+    CityPolicyEffect, CityPolicyLoyaltyFacts, PlotBuildingEffect, RecipientFacts,
+    RecipientLocation, WonderChannel, city_modifiers, city_policy_defense_strength,
+    city_policy_effects, city_policy_effects_with_loyalty_facts,
+    city_policy_ranged_strike_strength, plot_building_effects, plot_modifiers,
+    regional_building_amenities, wonder_great_person_points,
 };
 pub(crate) use movement::unit_movement_modifier;
 

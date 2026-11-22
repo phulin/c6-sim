@@ -1,4 +1,9 @@
 use super::*;
+use crate::modifier::{
+    Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, Value,
+};
+use std::sync::LazyLock;
+
 impl Governor {
     /// Approximate return delay using this governor's kind and remembered departures.
     /// Unknown governor kinds have no defined delay. Eligibility and neutralization
@@ -315,6 +320,64 @@ impl Promotion {
         }
     }
 }
+
+static LOYALTY_PROMOTION_RULES: LazyLock<[(Promotion, Rule); 2]> = LazyLock::new(|| {
+    use RecipientCondition::{DifferentOwner, OtherCity, SameOwner, WithinRadius};
+    [
+        (
+            Promotion::GarrisonCommander,
+            Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![SameOwner, WithinRadius(9)],
+                operations: vec![Operation::Add(Value::Loyalty(4))],
+            },
+        ),
+        (
+            Promotion::Emissary,
+            Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![DifferentOwner, OtherCity, WithinRadius(9)],
+                operations: vec![Operation::Add(Value::Loyalty(-2))],
+            },
+        ),
+    ]
+});
+
+pub(super) fn governor_loyalty_auras(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(recipient) = RecipientFacts::resolve(rules, game, Recipient::City(city)) else {
+        return 0;
+    };
+    game.players
+        .iter()
+        .filter(|(_, player)| player.alive)
+        .flat_map(|(owner, player)| {
+            LOYALTY_PROMOTION_RULES
+                .iter()
+                .filter_map(move |(promotion, rule)| {
+                    let kind = promotion.kind();
+                    let governor = player.governors.iter().find(|governor| {
+                        governor.kind == kind.key()
+                            && governor.established_turn <= game.turn
+                            && governor.promotions.contains(promotion.key())
+                    })?;
+                    let host = governor.city?;
+                    valid_governor_city(game, owner, kind, host).ok()?;
+                    Some((owner, host, rule))
+                })
+        })
+        .filter_map(|(owner, host, rule)| {
+            recipient.assess(
+                game,
+                Some(host),
+                owner,
+                || game.cities.get(host).map(|city| city.plot),
+                rule,
+            )
+        })
+        .map(|adjustments| adjustments.add.loyalty)
+        .sum()
+}
+
 pub(super) fn valid_governor_city(
     game: &Game,
     actor: PlayerId,

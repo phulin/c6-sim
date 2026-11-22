@@ -28,6 +28,8 @@ A policy appoints, assigns and promotes governors. Assigned governors establish 
 
 Loyalty combines citizen pressure, age and capital weights, governors, occupation, Happiness, starvation, religion and active effects. City yields and growth decline as Loyalty falls. A city at zero can revolt and become a Free City. Pressure can produce a pending offer to join a major civilization, which that civilization's policy accepts or declines. The simulator sets pressure rounding, refusal and garrison rules. [Gathering Storm Loyalty](https://www.civilopedia.net/en-US/gathering-storm/concepts/loyalty_1/)
 
+Once established, Victor's Garrison Commander gives +4 Loyalty per turn to his host and his player's other cities within nine tiles, and Amani's Emissary gives −2 Loyalty per turn to cities within nine tiles outside her player's empire, with her host city excluded even when she serves in a city-state. [Garrison Commander gameplay](https://www.reddit.com/r/civ/comments/qi1wyr/saw_a_discussion_on_here_a_couple_of_days_ago/) · [Emissary gameplay](https://www.reddit.com/r/civ/comments/ejz0n6/amani_emmisary_ability_while_in_city_state/)
+
 ## Espionage
 
 Spies travel, establish networks, conduct offensive missions and counterspy. Installed mission effects cover theft, sabotage, partisans, governor disruption and other ordinary operations. Results depend on mission type, security, promotions, timing and the gameplay RNG. Discovery can require the owner to choose an escape method. Capture can make the spy available in a negotiated exchange. Observations expose one's own agent status and visible or disclosed mission facts. Travel, success rates and rewards follow the simulator's profiles. [Espionage implementation](../src/espionage.rs)
