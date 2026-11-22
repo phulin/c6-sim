@@ -15,7 +15,7 @@ enum Target {
     Civilian(UnitId),
     Outpost(PlotId),
     TribalVillage(PlotId),
-    Infrastructure(InfrastructureDamage),
+    Infrastructure(InfrastructurePillage),
 }
 
 pub(crate) fn prepare(
@@ -82,35 +82,10 @@ pub(super) fn prepare_for_player(
         PillageTarget::TribalVillage if crate::npc::village_available(game, unit, plot) => {
             Target::TribalVillage(plot)
         }
-        PillageTarget::Improvement if pillage::improvement_target_allowed(rules, tile) => {
-            Target::Infrastructure(InfrastructureDamage::on_tile(
-                rules,
-                game,
-                plot,
-                tile,
-                target.clone(),
-            ))
-        }
-        PillageTarget::District | PillageTarget::Building(_) => {
-            let id = tile.district?;
-            let district = game.districts.get(id)?;
-            if !pillage::district_target_allowed(
-                rules,
-                &district.kind,
-                district.construction,
-                district.pillaged,
-                district.buildings.unpillaged().map(String::as_str),
-                target,
-            ) {
-                return None;
-            }
-            Target::Infrastructure(InfrastructureDamage::new(
-                rules,
-                plot,
-                Some(id),
-                target.clone(),
-                &district.kind,
-            ))
+        PillageTarget::Improvement | PillageTarget::District | PillageTarget::Building(_) => {
+            Target::Infrastructure(pillage::prepare_infrastructure_pillage(
+                rules, game, plot, tile, target,
+            )?)
         }
         _ => return None,
     };
@@ -162,8 +137,8 @@ impl Plan {
                 resolve_hostile_civilian_loss(rules, game, target, Some(actor), events);
                 exhaust_raider(game, unit);
             }
-            Target::Infrastructure(damage) => {
-                apply_pillage(rules, game, actor, unit, damage, shared);
+            Target::Infrastructure(pillage) => {
+                apply_pillage(rules, game, actor, unit, pillage, shared);
             }
         }
         if has(game, unit, "loot") {

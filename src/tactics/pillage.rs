@@ -87,31 +87,59 @@ pub fn pillage_reward(
     kind: &str,
     district: bool,
 ) -> Option<(Yields, i32)> {
-    let mut yields = Yields::ZERO;
-    let mut healing = 0;
-    let reward_kind = if district && crate::canals::is_canal(rules, kind) {
-        "canal"
-    } else {
-        kind
-    };
-    let reward = if district {
+    reward_for_kind(rules, kind, district).map(|reward| reward.scale(rules, game, actor, district))
+}
+
+pub(super) struct Reward {
+    plunder: Plunder,
+    chapel_faith: bool,
+}
+
+impl Reward {
+    pub(super) fn scale(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        district: bool,
+    ) -> (Yields, i32) {
+        let mut yields = Yields::ZERO;
+        let mut healing = 0;
+        match self.plunder {
+            Plunder::Gold(n) => yields.gold = scaled_pillage_amount(rules, game, actor, n),
+            Plunder::Faith(n) => yields.faith = scaled_pillage_amount(rules, game, actor, n),
+            Plunder::Science(n) => yields.science = scaled_pillage_amount(rules, game, actor, n),
+            Plunder::Culture(n) => yields.culture = scaled_pillage_amount(rules, game, actor, n),
+            Plunder::Healing(n) => healing = n,
+            Plunder::None => return (Yields::ZERO, 0),
+        }
+        if self.chapel_faith {
+            let faith = crate::ordinary_content::chapel_pillage_faith(rules, game, actor, district);
+            yields.faith += scaled_pillage_amount(rules, game, actor, faith) / 100;
+        }
+        (yields, healing)
+    }
+}
+
+fn reward_for_kind(rules: &Ruleset, kind: &str, district: bool) -> Option<Reward> {
+    let plunder = if district {
+        let reward_kind = if crate::canals::is_canal(rules, kind) {
+            "canal"
+        } else {
+            kind
+        };
         plunder(reward_kind, true)
     } else {
-        improvement_plunder(rules, kind)
-    };
-    match reward? {
-        Plunder::Gold(n) => yields.gold = scaled_pillage_amount(rules, game, actor, n),
-        Plunder::Faith(n) => yields.faith = scaled_pillage_amount(rules, game, actor, n),
-        Plunder::Science(n) => yields.science = scaled_pillage_amount(rules, game, actor, n),
-        Plunder::Culture(n) => yields.culture = scaled_pillage_amount(rules, game, actor, n),
-        Plunder::Healing(n) => healing = n,
-        Plunder::None => return Some((Yields::ZERO, 0)),
-    }
-    if kind != "route" {
-        let faith = crate::ordinary_content::chapel_pillage_faith(rules, game, actor, district);
-        yields.faith += scaled_pillage_amount(rules, game, actor, faith) / 100;
-    }
-    Some((yields, healing))
+        rules
+            .improvements
+            .get(kind)
+            .and_then(|d| d.pillage_reward)
+            .or_else(|| plunder(base_kind(rules, kind), false))
+    }?;
+    Some(Reward {
+        plunder,
+        chapel_faith: kind != "route",
+    })
 }
 
 /// A district can be pillaged only after its intact buildings are gone. A
@@ -121,29 +149,46 @@ pub(crate) fn district_target_allowed<'a>(
     kind: &str,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
-    mut buildings: impl Iterator<Item = &'a str>,
+    buildings: impl Iterator<Item = &'a str>,
     target: &PillageTarget,
 ) -> bool {
-    if !district_can_be_pillaged(rules, kind, construction, pillaged) {
-        return false;
-    }
-    match target {
-        PillageTarget::District => buildings.next().is_none(),
-        PillageTarget::Building(building) => building_is_exposed(rules, kind, buildings, building),
-        _ => false,
-    }
+    district_target_reward(rules, kind, construction, pillaged, buildings, target).is_some()
 }
 
-fn district_can_be_pillaged(
+fn district_target_reward<'a>(
     rules: &Ruleset,
     kind: &str,
     construction: crate::production::ConstructionStatus,
     pillaged: bool,
-) -> bool {
-    construction == crate::production::ConstructionStatus::Complete
-        && !pillaged
-        && kind != "oppidum"
-        && (crate::canals::is_canal(rules, kind) || plunder(base_kind(rules, kind), true).is_some())
+    mut buildings: impl Iterator<Item = &'a str>,
+    target: &PillageTarget,
+) -> Option<Reward> {
+    let reward = district_reward(rules, kind, construction, pillaged)?;
+    let exposed = match target {
+        PillageTarget::District => buildings.next().is_none(),
+        PillageTarget::Building(building) => building_is_exposed(rules, kind, buildings, building),
+        _ => false,
+    };
+    exposed.then_some(reward)
+}
+
+fn district_reward(
+    rules: &Ruleset,
+    kind: &str,
+    construction: crate::production::ConstructionStatus,
+    pillaged: bool,
+) -> Option<Reward> {
+    let family = base_kind(rules, kind);
+    if construction != crate::production::ConstructionStatus::Complete
+        || pillaged
+        || kind == "oppidum"
+        || (!crate::canals::is_canal(rules, kind) && plunder(family, true).is_none())
+    {
+        return None;
+    }
+    // Preserve the family award when it exists. The installed passage can
+    // authorize plunder for a replacement whose family has no award.
+    reward_for_kind(rules, family, true).or_else(|| reward_for_kind(rules, kind, true))
 }
 
 pub(super) fn building_is_exposed<'a>(
@@ -176,42 +221,62 @@ fn base_kind<'a>(rules: &'a Ruleset, kind: &'a str) -> &'a str {
         .unwrap_or(kind)
 }
 
-pub(super) fn world_district_target_allowed(
-    rules: &Ruleset,
-    game: &Game,
-    tile: &Plot,
-    target: &PillageTarget,
-) -> bool {
-    tile.district
-        .and_then(|id| game.districts.get(id))
-        .is_some_and(|d| {
-            district_target_allowed(
-                rules,
-                &d.kind,
-                d.construction,
-                d.pillaged,
-                d.buildings.unpillaged().map(String::as_str),
-                target,
-            )
-        })
-}
-
-fn improvement_plunder(rules: &Ruleset, kind: &str) -> Option<Plunder> {
-    rules
-        .improvements
-        .get(kind)
-        .and_then(|d| d.pillage_reward)
-        .or_else(|| plunder(base_kind(rules, kind), false))
+fn improvement_target_reward(rules: &Ruleset, improvement: &Improvement) -> Option<Reward> {
+    let kind = &improvement.kind;
+    if improvement.pillaged || rules.improvements.get(kind).is_some_and(|d| !d.can_pillage) {
+        return None;
+    }
+    let installed = reward_for_kind(rules, kind, false)?;
+    reward_for_kind(rules, base_kind(rules, kind), false).or(Some(installed))
 }
 
 pub(crate) fn improvement_target_allowed(rules: &Ruleset, tile: &Plot) -> bool {
-    tile.improvement.as_ref().is_some_and(|i| {
-        !i.pillaged
-            && rules
-                .improvements
-                .get(&i.kind)
-                .is_none_or(|d| d.can_pillage)
-            && improvement_plunder(rules, &i.kind).is_some()
+    tile.improvement
+        .as_ref()
+        .is_some_and(|i| improvement_target_reward(rules, i).is_some())
+}
+
+pub(super) fn prepare_infrastructure_pillage(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+    target: &PillageTarget,
+) -> Option<InfrastructurePillage> {
+    let (kind, reward) = match target {
+        PillageTarget::Improvement => {
+            let improvement = tile.improvement.as_ref()?;
+            (
+                improvement.kind.as_str(),
+                improvement_target_reward(rules, improvement)?,
+            )
+        }
+        PillageTarget::District | PillageTarget::Building(_) => {
+            let district = game.districts.get(tile.district?)?;
+            let reward = district_target_reward(
+                rules,
+                &district.kind,
+                district.construction,
+                district.pillaged,
+                district.buildings.unpillaged().map(String::as_str),
+                target,
+            )?;
+            (district.kind.as_str(), reward)
+        }
+        PillageTarget::Route if tile.operational_route().exists() => {
+            let reward =
+                reward_for_kind(rules, base_kind(rules, "route"), false).unwrap_or(Reward {
+                    plunder: Plunder::None,
+                    chapel_faith: false,
+                });
+            ("route", reward)
+        }
+        _ => return None,
+    };
+    Some(InfrastructurePillage {
+        damage: InfrastructureDamage::on_tile(plot, tile, target.clone()),
+        family: base_kind(rules, kind).to_owned(),
+        reward,
     })
 }
 
@@ -243,13 +308,12 @@ pub(crate) fn neutral_engineer_infrastructure(tile: &Plot) -> bool {
 pub(crate) struct Plan {
     actor: PlayerId,
     unit: UnitId,
-    damage: InfrastructureDamage,
     operation: Operation,
 }
 
 enum Operation {
-    Pillage(PillageEffects),
-    Repair,
+    Pillage(InfrastructurePillage, PillageEffects),
+    Repair(InfrastructureDamage),
 }
 
 pub(crate) fn prepare(
@@ -278,41 +342,30 @@ pub(super) fn prepare_for_player(
         return None;
     }
     let tile = game.board.get(u.plot)?;
-    let allowed = if repair {
-        repair_allowed(rules, game, actor, u, tile, target)
-    } else {
-        direct_pillage_allowed(rules, game, actor, u, tile, target)
-    };
-    if !allowed {
-        return None;
-    }
-    let damage = InfrastructureDamage::on_tile(rules, game, u.plot, tile, target.clone());
     let operation = if repair {
-        Operation::Repair
+        if !repair_allowed(rules, game, actor, u, tile, target) {
+            return None;
+        }
+        Operation::Repair(InfrastructureDamage::on_tile(u.plot, tile, target.clone()))
     } else {
-        // Preserve family rewards where defined. A replacement can also have
-        // its own configured award even when the family has no plunder entry.
-        let exact_reward_kind = tile
-            .improvement
-            .as_ref()
-            .filter(|_| {
-                matches!(target, PillageTarget::Improvement)
-                    && improvement_plunder(rules, &damage.kind).is_none()
-            })
-            .map(|i| i.kind.clone());
+        if !direct_pillage_allowed(rules, game, actor, u, tile, target) {
+            return None;
+        }
+        let pillage = prepare_infrastructure_pillage(rules, game, u.plot, tile, target)?;
         let shared = tile
             .owner
             .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, unit, enemy));
-        Operation::Pillage(PillageEffects {
-            movement_cost: pillage_movement_cost(game, unit),
-            shared,
-            exact_reward_kind,
-        })
+        Operation::Pillage(
+            pillage,
+            PillageEffects {
+                movement_cost: pillage_movement_cost(game, unit),
+                shared,
+            },
+        )
     };
     Some(Plan {
         actor,
         unit,
-        damage,
         operation,
     })
 }
@@ -322,15 +375,14 @@ impl Plan {
         let Self {
             actor,
             unit,
-            damage,
             operation,
         } = self;
         match operation {
-            Operation::Pillage(effects) => {
-                set_infrastructure_damage(rules, game, &damage, false);
-                finish_pillage(rules, game, actor, unit, &damage, effects);
+            Operation::Pillage(pillage, effects) => {
+                set_infrastructure_damage(rules, game, &pillage.damage, false);
+                finish_pillage(rules, game, actor, unit, pillage, effects);
             }
-            Operation::Repair => {
+            Operation::Repair(damage) => {
                 set_infrastructure_damage(rules, game, &damage, true);
                 let worker = game.units.get_mut(unit).unwrap();
                 // A charge is required to qualify. Repair consumes movement.
@@ -377,23 +429,12 @@ fn direct_pillage_allowed(
     tile: &Plot,
     target: &PillageTarget,
 ) -> bool {
-    if !direct_pillager(rules, unit)
-        || (!matches!(target, PillageTarget::Route)
-            && !(matches!(target, PillageTarget::Improvement)
+    direct_pillager(rules, unit)
+        && (matches!(target, PillageTarget::Route)
+            || (matches!(target, PillageTarget::Improvement)
                 && neutral_engineer_infrastructure(tile))
-            && !hostile_tile(tile, |owner| crate::systems::is_at_war(game, actor, owner)))
-        || defended(rules, game, actor, unit.plot)
-    {
-        return false;
-    }
-    match target {
-        PillageTarget::Improvement => improvement_target_allowed(rules, tile),
-        PillageTarget::Route => tile.operational_route().exists(),
-        PillageTarget::District | PillageTarget::Building(_) => {
-            world_district_target_allowed(rules, game, tile, target)
-        }
-        _ => false,
-    }
+            || hostile_tile(tile, |owner| crate::systems::is_at_war(game, actor, owner)))
+        && !defended(rules, game, actor, unit.plot)
 }
 
 pub(super) fn observe_buildings(
@@ -446,13 +487,13 @@ pub(super) fn observe_buildings(
                 return None;
             }
             let district = game.districts.get(tile.district?)?;
-            district_can_be_pillaged(
+            district_reward(
                 rules,
                 &district.kind,
                 district.construction,
                 district.pillaged,
             )
-            .then(|| (plot, district.buildings.unpillaged().cloned().collect()))
+            .map(|_| (plot, district.buildings.unpillaged().cloned().collect()))
         })
         .collect()
 }

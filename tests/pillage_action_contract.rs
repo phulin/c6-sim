@@ -20,11 +20,15 @@ const ENEMY: PlayerId = PlayerId(1);
 const ORIGIN: PlotId = PlotId(0);
 
 fn fixture() -> Simulator {
+    fixture_with_players(2)
+}
+
+fn fixture_with_players(major_players: u32) -> Simulator {
     let rules = Arc::new(stock_ruleset());
     let mut game = new_game(
         &rules,
         GameConfig {
-            major_players: 2,
+            major_players,
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
@@ -37,7 +41,9 @@ fn fixture() -> Simulator {
         player.units.clear();
     }
     game.board.cliff_edges.clear();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for tile in &mut game.board.plots {
         *tile = Plot {
             terrain: Terrain::Grassland,
@@ -276,6 +282,94 @@ fn direct_replacement_pillage_uses_exact_award_when_the_family_has_none() {
             .unwrap();
         assert_eq!(improvement.kind, "test_replacement");
         assert!(improvement.pillaged);
+    }
+}
+
+#[test]
+fn direct_and_coastal_pillage_credit_installed_passage_when_the_family_has_no_award() {
+    let ally = PlayerId(2);
+    let replacement = "test_lock";
+    let family = "test_district";
+    for coastal in [false, true] {
+        let mut sim = fixture_with_players(3);
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules.districts.insert(family.into(), Default::default());
+        rules
+            .districts
+            .insert(replacement.into(), rules.districts["canal"].clone());
+        rules.unique_content.insert(
+            replacement.into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::District,
+                civilization: None,
+                leader: None,
+                replaces: Some(family.into()),
+            },
+        );
+        sim.game.players.get_mut(ACTOR).unwrap().leader = "gilgamesh".into();
+        sim.game.diplomacy.relation_mut(ally, ENEMY).at_war = true;
+        let ally_plot = sim
+            .game
+            .board
+            .ids()
+            .find(|&plot| sim.game.board.distance(ORIGIN, plot) == Some(2))
+            .unwrap();
+        add_unit(&mut sim.game, ally, "warrior", ally_plot);
+        let (unit, plot) = if coastal {
+            sim.game.board.get_mut(ORIGIN).unwrap().terrain = Terrain::Coast;
+            (
+                add_unit(&mut sim.game, ACTOR, "privateer", ORIGIN),
+                sim.game.board.neighbors(ORIGIN)[0],
+            )
+        } else {
+            (add_unit(&mut sim.game, ACTOR, "warrior", ORIGIN), ORIGIN)
+        };
+        let district = add_district(&mut sim.game, plot, replacement, &["library"]);
+        refresh_visibility(&sim.rules, &mut sim.game);
+
+        let pillage = |target| {
+            if coastal {
+                Command::CoastalRaid { unit, plot, target }
+            } else {
+                Command::Pillage { unit, target }
+            }
+        };
+        let building = pillage(PillageTarget::Building("library".into()));
+        let bare_district = pillage(PillageTarget::District);
+        let set_passage = |sim: &mut Simulator, passage| {
+            Arc::make_mut(&mut sim.rules)
+                .districts
+                .get_mut(replacement)
+                .unwrap()
+                .naval_passage = passage;
+        };
+
+        set_passage(&mut sim, false);
+        assert!(district_choices(&sim, &observe(&sim)).is_empty());
+        assert!(sim.validate(ACTOR, &tactical(building.clone())).is_err());
+        set_passage(&mut sim, true);
+
+        let before = [ACTOR, ally].map(|id| sim.game.players.get(id).unwrap().gold);
+        for (command, expected_gold) in [(building, 5000), (bare_district, 10000)] {
+            sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::from_whole(4);
+            assert_eq!(
+                district_choices(&sim, &observe(&sim)),
+                std::slice::from_ref(&command)
+            );
+            sim.validate(ACTOR, &tactical(command.clone())).unwrap();
+            sim.execute(ACTOR, tactical(command)).unwrap();
+            for (id, before) in [ACTOR, ally].into_iter().zip(before) {
+                assert_eq!(
+                    sim.game.players.get(id).unwrap().gold,
+                    before + expected_gold
+                );
+            }
+        }
+        let damaged = sim.game.districts.get(district).unwrap();
+        assert_eq!(damaged.kind, replacement);
+        assert!(damaged.pillaged);
+        assert!(damaged.buildings.is_pillaged("library"));
     }
 }
 

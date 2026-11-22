@@ -620,55 +620,22 @@ pub(crate) fn damage_infrastructure(
     target: &PillageTarget,
 ) {
     let tile = game.board.get(plot).unwrap();
-    let damage = InfrastructureDamage::on_tile(rules, game, plot, tile, target.clone());
+    let damage = InfrastructureDamage::on_tile(plot, tile, target.clone());
     set_infrastructure_damage(rules, game, &damage, false);
 }
 struct InfrastructureDamage {
     plot: PlotId,
     district: Option<DistrictId>,
     target: PillageTarget,
-    kind: Key,
 }
+
 impl InfrastructureDamage {
-    fn new(
-        rules: &Ruleset,
-        plot: PlotId,
-        district: Option<DistrictId>,
-        target: PillageTarget,
-        kind: &str,
-    ) -> Self {
-        let kind = rules
-            .unique_content
-            .get(kind)
-            .and_then(|u| u.replaces.as_deref())
-            .unwrap_or(kind)
-            .to_owned();
+    fn on_tile(plot: PlotId, tile: &Plot, target: PillageTarget) -> Self {
         Self {
             plot,
-            district,
+            district: tile.district,
             target,
-            kind,
         }
-    }
-
-    fn on_tile(
-        rules: &Ruleset,
-        game: &Game,
-        plot: PlotId,
-        tile: &Plot,
-        target: PillageTarget,
-    ) -> Self {
-        let kind: &str = match &target {
-            PillageTarget::Improvement => &tile.improvement.as_ref().unwrap().kind,
-            PillageTarget::District | PillageTarget::Building(_) => {
-                &game.districts.get(tile.district.unwrap()).unwrap().kind
-            }
-            PillageTarget::Route => "route",
-            PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => {
-                unreachable!("non-infrastructure coastal target")
-            }
-        };
-        Self::new(rules, plot, tile.district, target, kind)
     }
 
     fn district_target(&self) -> bool {
@@ -733,10 +700,15 @@ fn pillage_movement_cost(game: &Game, unit: UnitId) -> crate::MovementPoints {
     )
 }
 
+struct InfrastructurePillage {
+    damage: InfrastructureDamage,
+    family: Key,
+    reward: pillage::Reward,
+}
+
 struct PillageEffects {
     movement_cost: crate::MovementPoints,
     shared: Option<crate::civilization::enkidu::Recipient>,
-    exact_reward_kind: Option<Key>,
 }
 
 fn apply_pillage(
@@ -744,16 +716,15 @@ fn apply_pillage(
     game: &mut Game,
     actor: PlayerId,
     unit: UnitId,
-    damage: InfrastructureDamage,
+    pillage: InfrastructurePillage,
     shared: Option<crate::civilization::enkidu::Recipient>,
 ) {
-    set_infrastructure_damage(rules, game, &damage, false);
+    set_infrastructure_damage(rules, game, &pillage.damage, false);
     let effects = PillageEffects {
         movement_cost: pillage_movement_cost(game, unit),
         shared,
-        exact_reward_kind: None,
     };
-    finish_pillage(rules, game, actor, unit, &damage, effects);
+    finish_pillage(rules, game, actor, unit, pillage, effects);
 }
 
 fn finish_pillage(
@@ -761,17 +732,17 @@ fn finish_pillage(
     game: &mut Game,
     actor: PlayerId,
     unit: UnitId,
-    damage: &InfrastructureDamage,
+    pillage: InfrastructurePillage,
     effects: PillageEffects,
 ) {
     let u = game.units.get_mut(unit).unwrap();
     u.mark_activity();
     u.movement = u.movement.spend(effects.movement_cost);
-    let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &damage.kind);
-    let reward_kind = effects.exact_reward_kind.as_deref().unwrap_or(&damage.kind);
+    let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &pillage.family);
     let (mut reward, healing) =
-        pillage_reward(rules, game, actor, reward_kind, damage.district_target())
-            .expect("validated plunder type");
+        pillage
+            .reward
+            .scale(rules, game, actor, pillage.damage.district_target());
     reward += bonus;
     crate::civilization::enkidu::share_plunder(rules, game, effects.shared, reward, healing);
     let p = game.players.get_mut(actor).unwrap();
