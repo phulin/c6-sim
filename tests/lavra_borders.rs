@@ -151,10 +151,11 @@ fn recruitment_is_free_of_expansion_and_each_work_charge_expands_once() {
         c6_sim::MovementPoints::from_whole(4),
     );
     let investment = serde_json::to_string(&sim.game.systems.city_economy).unwrap();
-    let rng = sim.game.rng.clone();
     for index in 0..2 {
         culture::refresh_people_movement(&sim.rules, &mut sim.game, actor);
-        let expected = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+        let expected_tile = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+        let mut expected = sim.game.clone();
+        city_economy::grant_border_tiles(&sim.rules, &mut expected, city, 1);
         execute(
             &mut sim,
             Command::Activate {
@@ -172,12 +173,13 @@ fn recruitment_is_free_of_expansion_and_each_work_charge_expands_once() {
                 .get(city)
                 .unwrap()
                 .territory
-                .contains(&expected)
+                .contains(&expected_tile)
         );
         assert_eq!(
             sim.game.cities.get(city).unwrap().territory.len(),
             size + usize::from(index) + 1
         );
+        assert_eq!(sim.game.rng, expected.rng);
     }
     assert_eq!(
         sim.game.systems.culture.people[0].location,
@@ -187,7 +189,6 @@ fn recruitment_is_free_of_expansion_and_each_work_charge_expands_once() {
         serde_json::to_string(&sim.game.systems.city_economy).unwrap(),
         investment
     );
-    assert_eq!(sim.game.rng, rng);
 }
 #[test]
 fn artist_and_musician_charge_paths_and_military_retirement_expand() {
