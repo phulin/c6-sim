@@ -1874,17 +1874,13 @@ fn follower_trade_modifiers_use_authored_rates_and_fall_back_by_channel() {
         ..Default::default()
     });
     game.players.get_mut(neighbor).unwrap().religion = Some(religion);
-    game.cities
-        .get_mut(foreign)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 1);
+    let city = game.cities.get_mut(foreign).unwrap();
+    city.religious_pressure.insert(religion, 2_000);
+    c6_sim::religion::recompute_followers(city);
     assert_eq!(quoted_gold(&rules, &game, foreign), international_base);
-    game.cities
-        .get_mut(origin)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 1);
+    let city = game.cities.get_mut(origin).unwrap();
+    city.religious_pressure.insert(religion, 2_000);
+    c6_sim::religion::recompute_followers(city);
     assert_eq!(
         quoted_gold(&rules, &game, foreign),
         international_base + 600

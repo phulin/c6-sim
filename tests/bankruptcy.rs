@@ -269,20 +269,33 @@ fn installment_debt_is_included_once_at_next_owners_settlement() {
     set_cost(&mut sim, "warrior", 0);
     set_cost(&mut sim, "scout", 0);
     let payment = income(&sim) + 1000;
-    sim.game
-        .systems
-        .diplomacy
-        .treaties
-        .push(c6_sim::diplomacy::Treaty {
+    let last_payment_turn = sim.game.turn + 1;
+    let give = c6_sim::diplomacy::Terms {
+        gold_per_turn: payment,
+        ..Default::default()
+    };
+    let receive = c6_sim::diplomacy::Terms::default();
+    let rival = PlayerId(1);
+    let diplomacy = &mut sim.game.systems.diplomacy;
+    diplomacy.offers.push(c6_sim::diplomacy::Offer {
+        proposer: OWNER,
+        target: rival,
+        give: give.clone(),
+        receive: receive.clone(),
+        duration: 10,
+        expires: last_payment_turn,
+        resolved: true,
+        outcome: Some(c6_sim::diplomacy::OfferOutcome::Accepted),
+    });
+    for (from, to, terms) in [(OWNER, rival, give), (rival, OWNER, receive)] {
+        diplomacy.treaties.push(c6_sim::diplomacy::Treaty {
             agreement: 0,
-            from: OWNER,
-            to: PlayerId(1),
-            until: sim.game.turn + 1,
-            terms: c6_sim::diplomacy::Terms {
-                gold_per_turn: payment,
-                ..Default::default()
-            },
+            from,
+            to,
+            until: last_payment_turn,
+            terms,
         });
+    }
     // The round payment and the owner's incoming budget share this handoff.
     sim.game.players.get_mut(OWNER).unwrap().gold = 0;
     sim.game.active_player = PlayerId(1);
@@ -432,6 +445,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
         ..Default::default()
     });
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, city_state);
+    c6_sim::diplomacy::ensure_city_states(&mut sim.game);
     sim.game
         .players
         .get_mut(OWNER)
