@@ -297,6 +297,7 @@ fn engineer_commands_charge_resources_and_preserve_rng() {
         .extend(["siege_tactics".into(), "steam_power".into()]);
     p.resources.insert("iron".into(), 1);
     p.resources.insert("coal".into(), 1);
+    p.reserved_resources.insert("coal".into(), 1);
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -322,18 +323,23 @@ fn engineer_commands_charge_resources_and_preserve_rng() {
         "fort"
     );
     s.game.units.get_mut(id).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
-    execute(
-        &mut s,
-        Command::Engineer {
-            unit: id,
-            work: EngineerWork::Railroad,
-        },
-    );
+    let rail = Command::Engineer {
+        unit: id,
+        work: EngineerWork::Railroad,
+    };
+    let command = EngineCommand::System(SystemCommand::Tactics(rail.clone()));
+    assert!(s.validate(PlayerId(0), &command).is_err());
+    s.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .resources
+        .insert("coal".into(), 2);
+    execute(&mut s, rail);
     assert_eq!(s.game.units.get(id).unwrap().charges, 1);
-    assert_eq!(
-        s.game.players.get(PlayerId(0)).unwrap().resources["coal"],
-        0
-    );
+    let player = s.game.players.get(PlayerId(0)).unwrap();
+    assert_eq!(player.resources["coal"], 1);
+    assert_eq!(player.reserved_resources["coal"], 1);
     assert_eq!(
         s.game.board.get(plot).unwrap().road,
         c6_sim::RouteTier::Railroad

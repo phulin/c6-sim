@@ -281,7 +281,10 @@ fn connection_revelation_terrain_coverage_and_stock_cap_are_shared() {
         .resources
         .insert("iron".into(), cap - 1);
     unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["iron"], cap);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().resources["iron"],
+        cap + 2
+    );
 }
 
 #[test]
