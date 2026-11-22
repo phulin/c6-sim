@@ -1,5 +1,6 @@
 //! Tourism is stored in hundredths, with independent lifetime pressure per opponent.
 use super::*;
+use crate::ordinary_content::{TourismSource, wonder_tourism_effects};
 
 pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
     let works: Vec<_> = game
@@ -217,6 +218,13 @@ enum TourismScope {
     City(CityId),
 }
 
+#[derive(Clone, Copy, Default)]
+struct CityTourismBonuses {
+    national_parks: i64,
+    improvements: i64,
+    seaside_resorts: i64,
+}
+
 fn tourism_sources_in(
     rules: &Ruleset,
     game: &Game,
@@ -230,9 +238,8 @@ fn tourism_sources_in(
         return TourismSources::default();
     }
     let mut out = TourismSources::default();
-    use crate::ordinary_content::TourismSource::{ArtAndArtifacts, Music};
-    let art_tourism = policy_tourism_percent(rules, game, actor, ArtAndArtifacts);
-    let music_tourism = policy_tourism_percent(rules, game, actor, Music);
+    let art_tourism = policy_tourism_percent(rules, game, actor, TourismSource::ArtAndArtifacts);
+    let music_tourism = policy_tourism_percent(rules, game, actor, TourismSource::Music);
     let included = |city: CityId| !matches!(scope, TourismScope::City(id) if id != city);
     for (index, w) in game.systems.culture.works.iter().enumerate() {
         if game
@@ -295,6 +302,25 @@ fn tourism_sources_in(
                 i64::from((2 + (era_number(p.era) - era_number(unlock_era)).max(0)) * percent);
         }
     }
+    let mut city_bonuses = BTreeMap::<CityId, CityTourismBonuses>::new();
+    let mut empire_seaside_percent = 100;
+    for (city, source, percent) in wonder_tourism_effects(rules, game, actor) {
+        let percent = i64::from(percent);
+        match (city, source) {
+            (Some(city), TourismSource::NationalParks) => {
+                city_bonuses.entry(city).or_default().national_parks += percent;
+            }
+            (Some(city), TourismSource::Improvements) => {
+                city_bonuses.entry(city).or_default().improvements += percent;
+            }
+            (Some(city), TourismSource::SeasideResorts) => {
+                city_bonuses.entry(city).or_default().seaside_resorts += percent;
+            }
+            (None, TourismSource::SeasideResorts) => empire_seaside_percent += percent,
+            _ => {}
+        }
+    }
+    let park_percent = i64::from(crate::environment::park_tourism_percent(game, actor));
     for park in &game.systems.culture.parks {
         if included(park.city) && owned(game, actor, park.city) {
             let n = park
@@ -302,14 +328,8 @@ fn tourism_sources_in(
                 .iter()
                 .map(|p| i64::from(crate::geography::appeal_value(game, *p).max(0)) * 100)
                 .sum::<i64>();
-            out.secular += n * i64::from(
-                crate::environment::park_tourism_percent(game, actor)
-                    + if game.world.wonders.get("golden_gate_bridge") == Some(&park.city) {
-                        100
-                    } else {
-                        0
-                    },
-            ) / 100;
+            let local = city_bonuses.get(&park.city).map_or(0, |b| b.national_parks);
+            out.secular += n * (park_percent + local) / 100;
         }
     }
     // Public ability wording scopes Flight Tourism to cities near the current
@@ -388,7 +408,15 @@ fn tourism_sources_in(
             }
         }
     }
-    out.secular += improvement_tourism(rules, game, actor, p, scope);
+    out.secular += improvement_tourism(
+        rules,
+        game,
+        actor,
+        p,
+        scope,
+        &city_bonuses,
+        empire_seaside_percent,
+    );
     for &city in p.cities.iter().filter(|&&city| included(city)) {
         if owned(game, actor, city) {
             out.secular += i64::from(crate::ordinary_content::building_tourism(rules, game, city));
@@ -410,23 +438,14 @@ fn improvement_tourism(
     actor: PlayerId,
     player: &Player,
     scope: TourismScope,
+    city_bonuses: &BTreeMap<CityId, CityTourismBonuses>,
+    empire_seaside_percent: i64,
 ) -> i64 {
     let scoped_city = match scope {
         TourismScope::Empire => None,
         TourismScope::City(city) => Some(city),
     };
     let has_flight = player.technologies.contains("flight");
-    let golden_gate = game.world.wonders.get("golden_gate_bridge").copied();
-    let seaside_percent = if game
-        .world
-        .wonders
-        .get("cristo_redentor")
-        .is_some_and(|&city| owned(game, actor, city))
-    {
-        200
-    } else {
-        100
-    };
     // Attribute each plot to its first eligible city if territories overlap.
     let mut counted = BTreeSet::new();
     let mut total = 0;
@@ -435,6 +454,9 @@ fn improvement_tourism(
             continue;
         };
         let included = scoped_city.is_none_or(|id| id == city);
+        let bonuses = city_bonuses.get(&city).copied().unwrap_or_default();
+        let seaside_percent = empire_seaside_percent + bonuses.seaside_resorts;
+        let improvement_percent = 100 + bonuses.improvements;
         for &plot in &c.territory {
             let Some(tile) = game.board.get(plot).filter(|t| t.owner == Some(actor)) else {
                 continue;
@@ -467,7 +489,7 @@ fn improvement_tourism(
                 });
             let adjacency = crate::query::improvement_adjacency::effects(rules, game, plot).1;
             let tourism = direct + i64::from(base) + i64::from(flight) + i64::from(adjacency);
-            total += tourism * if golden_gate == Some(city) { 2 } else { 1 };
+            total += tourism * improvement_percent / 100;
         }
         if scoped_city == Some(city) {
             break;

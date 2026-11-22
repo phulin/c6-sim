@@ -1171,6 +1171,25 @@ pub fn appeal_bonus(rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
     })
     .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
+
+/// Recurring wonder Tourism effects. An absent city denotes an empire-wide bonus.
+pub(crate) fn wonder_tourism_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (Option<CityId>, TourismSource, i32)> + 'a {
+    wonder_effects(rules, game, actor).filter_map(|(_, city, effect)| match *effect {
+        WonderEffect::Tourism(source, percent) => Some((Some(city), source, percent)),
+        WonderEffect::ReligiousTourism(percent) => {
+            Some((Some(city), TourismSource::Relics, percent))
+        }
+        WonderEffect::SeasideResortTourism(percent) => {
+            Some((None, TourismSource::SeasideResorts, percent))
+        }
+        _ => None,
+    })
+}
+
 pub fn tourism_percent(
     rules: &Ruleset,
     game: &Game,
@@ -1178,7 +1197,7 @@ pub fn tourism_percent(
     city: CityId,
     source: TourismSource,
 ) -> i32 {
-    let mut n = active_policy_effects(rules, game, actor)
+    let policy = active_policy_effects(rules, game, actor)
         .filter_map(|e| {
             if let PolicyEffect::Tourism(s, n) = e {
                 (*s == source).then_some(n)
@@ -1187,19 +1206,9 @@ pub fn tourism_percent(
             }
         })
         .sum::<i32>();
-    for (_, wcity, e) in wonder_effects(rules, game, actor) {
-        n += match *e {
-            WonderEffect::Tourism(s, n) if s == source && wcity == city => n,
-            WonderEffect::ReligiousTourism(n)
-                if wcity == city && source == TourismSource::Relics =>
-            {
-                n
-            }
-            WonderEffect::SeasideResortTourism(n) if source == TourismSource::SeasideResorts => n,
-            _ => 0,
-        }
-    }
-    n
+    wonder_tourism_effects(rules, game, actor)
+        .filter(|(scope, kind, _)| *kind == source && scope.is_none_or(|id| id == city))
+        .fold(policy, |total, (_, _, percent)| total + percent)
 }
 pub fn no_religious_tourism_penalty(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     wonder_effects(rules, game, actor)

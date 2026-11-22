@@ -443,7 +443,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Coast, Bridge],
             amenities: 3,
-            effects: vec![Tourism(TourismSource::NationalParks, 100)],
+            effects: vec![
+                Tourism(TourismSource::NationalParks, 100),
+                Tourism(TourismSource::Improvements, 100),
+            ],
             modifier_rules: vec![stock_appeal_rule("golden_gate_bridge")],
             grants: vec![],
         },

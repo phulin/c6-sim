@@ -8,9 +8,11 @@ use c6_sim::{
     hex::{Board, Hex},
     ids::*,
     model::*,
+    ordinary_content::{TourismSource, WonderEffect},
     query,
     research::{self, ResearchKind::Civic},
     rock_bands::{self, Command, Promotion},
+    rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
 };
@@ -347,6 +349,162 @@ fn improvement_tourism_follows_the_affiliated_city_radius() {
         g.cities.get_mut(other).unwrap().territory.remove(&fourth);
         g.cities.get_mut(city).unwrap().territory.insert(fourth);
     }
+}
+
+fn golden_gate_tourism_fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
+    let (rules, mut game, host, other) = fixture();
+    let actor = PlayerId(0);
+    transfer_city(&rules, &mut game, other, actor).unwrap();
+    game.board = Board::new(20, 14, true, Plot::default());
+    game.systems.geography.wonders.clear();
+    for id in [host, other] {
+        let city = game.cities.get(id).unwrap();
+        let tile = game.board.get_mut(city.plot).unwrap();
+        tile.owner = Some(actor);
+        tile.city = Some(id);
+    }
+    game.world.wonders.insert("golden_gate_bridge".into(), host);
+    (rules, game, actor, [host, other])
+}
+
+fn secular_tourism(rules: &Ruleset, game: &Game, actor: PlayerId, cities: [CityId; 2]) -> [i64; 3] {
+    [
+        culture::tourism_sources(rules, game, actor).secular,
+        culture::tourism_sources_in_city(rules, game, actor, cities[0]).secular,
+        culture::tourism_sources_in_city(rules, game, actor, cities[1]).secular,
+    ]
+}
+
+#[test]
+fn golden_gate_improvement_tourism_uses_installed_city_effects_after_cristo() {
+    let (mut rules, mut game, actor, cities @ [host, other]) = golden_gate_tourism_fixture();
+    game.world.wonders.insert("cristo_redentor".into(), other);
+    let base = 100;
+    rules
+        .improvements
+        .get_mut("seaside_resort")
+        .unwrap()
+        .tourism = base;
+    let plots = cities.map(|id| {
+        let city = game.cities.get_mut(id).unwrap();
+        let plot = game.board.neighbors(city.plot)[0];
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.appeal = 3;
+        plot
+    });
+    let [inner, outer] = plots.map(|plot| {
+        i64::from(c6_sim::geography::appeal_value(&game, plot)) * 200 + i64::from(base)
+    });
+    let mut improved = game.clone();
+    for plot in plots {
+        improved.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+            kind: "seaside_resort".into(),
+            pillaged: false,
+        });
+    }
+    let check = |rules: &Ruleset, game: &Game, improved: &Game, local_percent| {
+        let before = secular_tourism(rules, game, actor, cities);
+        let after = secular_tourism(rules, improved, actor, cities);
+        let local = inner * local_percent / 100;
+        assert_eq!(
+            after,
+            [
+                before[0] + local + outer,
+                before[1] + local,
+                before[2] + outer
+            ]
+        );
+    };
+    check(&rules, &game, &improved, 200);
+
+    let custom_key = "custom_city_improvement_tourism";
+    let mut custom = rules.wonders["pyramids"].clone();
+    custom.effects = vec![WonderEffect::Tourism(TourismSource::Improvements, 25)];
+    rules.wonders.insert(custom_key.into(), custom);
+    for game in [&mut game, &mut improved] {
+        game.world.wonders.insert(custom_key.into(), host);
+    }
+    check(&rules, &game, &improved, 225);
+
+    rules
+        .wonders
+        .get_mut("golden_gate_bridge")
+        .unwrap()
+        .effects
+        .clear();
+    check(&rules, &game, &improved, 125);
+    rules.wonders.remove(custom_key);
+    check(&rules, &game, &improved, 100);
+}
+
+#[test]
+fn golden_gate_national_park_tourism_uses_installed_city_effects_with_dedication() {
+    use c6_sim::environment::{Age, Dedication};
+
+    let (mut rules, mut game, actor, cities @ [_, other]) = golden_gate_tourism_fixture();
+    let parks = cities.map(|id| {
+        let city = game.cities.get_mut(id).unwrap();
+        let center = game.board.hex(city.plot).unwrap();
+        let plots = [(1, -1), (2, -1), (2, -2), (1, 0)].map(|(q, r)| {
+            let plot = game
+                .board
+                .id_at(Hex {
+                    q: center.q + q,
+                    r: center.r + r,
+                })
+                .unwrap();
+            city.territory.insert(plot);
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(actor);
+            tile.appeal = 3;
+            plot
+        });
+        culture::Park { city: id, plots }
+    });
+    let mut with_parks = game.clone();
+    with_parks.systems.culture.parks.extend(parks.clone());
+    let [inner, outer] = parks.each_ref().map(|park| {
+        park.plots
+            .iter()
+            .map(|&plot| i64::from(c6_sim::geography::appeal_value(&with_parks, plot)) * 100)
+            .sum::<i64>()
+    });
+    let check = |rules: &Ruleset, game: &Game, with_parks: &Game, local, neighbor| {
+        let before = secular_tourism(rules, game, actor, cities);
+        let after = secular_tourism(rules, with_parks, actor, cities);
+        assert_eq!(
+            after,
+            [
+                before[0] + local + neighbor,
+                before[1] + local,
+                before[2] + neighbor
+            ]
+        );
+    };
+    check(&rules, &game, &with_parks, inner * 2, outer);
+
+    for game in [&mut game, &mut with_parks] {
+        let era = game.systems.environment.eras.entry(actor).or_default();
+        era.age = Age::Golden;
+        era.dedications.insert(Dedication::WishYouWereHere);
+    }
+    check(&rules, &game, &with_parks, inner * 3, outer * 2);
+
+    let bridge = rules.wonders.get_mut("golden_gate_bridge").unwrap();
+    let park_effect = WonderEffect::Tourism(TourismSource::NationalParks, 100);
+    bridge.effects.retain(|effect| *effect != park_effect);
+    check(&rules, &game, &with_parks, inner * 2, outer * 2);
+
+    let custom_key = "custom_national_park_tourism";
+    let mut custom = rules.wonders["pyramids"].clone();
+    custom.effects = vec![park_effect];
+    rules.wonders.insert(custom_key.into(), custom);
+    for game in [&mut game, &mut with_parks] {
+        game.world.wonders.insert(custom_key.into(), other);
+    }
+    check(&rules, &game, &with_parks, inner * 2, outer * 3);
 }
 
 #[test]

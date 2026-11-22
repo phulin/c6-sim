@@ -87,6 +87,7 @@ pub enum TourismSource {
     ConcertsAtPeace,
     TradePartners,
     Incoming,
+    Improvements,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyEffect {
