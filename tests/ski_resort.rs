@@ -133,6 +133,61 @@ fn city_adjacent_builder_constructs_effects_and_snapshot_without_rng() {
         snapshot
     );
 }
+
+#[test]
+fn third_ring_ski_resort_generates_tourism_and_fourth_ring_still_provides_amenity() {
+    let (mut sim, actor, city, builder, _) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let hex = sim.game.board.hex(center).unwrap();
+    let amenities = query::amenities(&sim.rules, &sim.game, city);
+    let tourism = culture::tourism_sources(&sim.rules, &sim.game, actor).secular;
+    let city_tourism = culture::tourism_sources_in_city(&sim.rules, &sim.game, actor, city).secular;
+    for (offset, built) in [(3, 1), (-4, 2)] {
+        let plot = sim
+            .game
+            .board
+            .id_at(c6_sim::hex::Hex {
+                q: hex.q + offset,
+                r: hex.r,
+            })
+            .unwrap();
+        assert_eq!(
+            sim.game.board.distance(center, plot),
+            Some(offset.unsigned_abs())
+        );
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Mountain,
+            owner: Some(actor),
+            ..Plot::default()
+        };
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .insert(plot);
+        let unit = sim.game.units.get_mut(builder).unwrap();
+        unit.plot = sim.game.board.neighbors(plot)[0];
+        unit.movement = MovementPoints::from_whole(2);
+        reveal(&mut sim);
+        sim.execute(actor, command(builder, plot)).unwrap();
+
+        assert_eq!(
+            query::amenities(&sim.rules, &sim.game, city),
+            amenities + built
+        );
+        assert_eq!(
+            culture::tourism_sources(&sim.rules, &sim.game, actor).secular,
+            tourism + 400
+        );
+        assert_eq!(
+            culture::tourism_sources_in_city(&sim.rules, &sim.game, actor, city).secular,
+            city_tourism + 400
+        );
+        assert!(!query::workable_plots_with_rules(&sim.rules, &sim.game, city).contains(&plot));
+    }
+}
+
 #[test]
 fn one_remaining_charge_and_fractional_movement_are_enough() {
     let (mut sim, actor, _, builder, target) = fixture();

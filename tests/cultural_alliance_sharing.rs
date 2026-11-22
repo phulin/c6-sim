@@ -278,7 +278,20 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
     let b_city = partner_city(&mut sim.game);
     let other_city = partner_city(&mut sim.game);
     for city in [b_city, other_city] {
-        let plot = neutral_plot(&sim.game);
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let plot = sim
+            .game
+            .board
+            .ids()
+            .find(|&id| {
+                sim.game.board.distance(center, id) == Some(3)
+                    && sim
+                        .game
+                        .board
+                        .get(id)
+                        .is_some_and(|tile| tile.owner.is_none() && tile.wonder.is_none())
+            })
+            .unwrap();
         mine(&mut sim.game, plot);
         sim.game
             .cities
@@ -348,12 +361,15 @@ fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
     let own = i64::from(culture::tourism_with_rules(&sim.rules, &sim.game, A));
     assert_eq!(own, 250);
 
-    // The donor's player-level plot output and accumulated pressure are outside city Tourism.
+    // An unaffiliated tile generates no source Tourism, and lifetime pressure is not shared.
     let unassigned = neutral_plot(&sim.game);
     mine(&mut sim.game, unassigned);
     culture::accrue_tourism(&mut sim.game, B, C, 12345);
     let donor_before = culture::tourism_with_rules(&sim.rules, &sim.game, B);
-    assert!(i64::from(donor_before) > owned.secular + owned.religious + i64::from(kenzo_tourism));
+    assert_eq!(
+        i64::from(donor_before),
+        owned.secular + owned.religious + i64::from(kenzo_tourism)
+    );
     assert_eq!(
         culture::tourism_to_with_rules(&sim.rules, &sim.game, A, C),
         200

@@ -256,6 +256,100 @@ fn wonder_tourism_and_production_use_the_later_research_prerequisite() {
 }
 
 #[test]
+fn improvement_tourism_follows_the_affiliated_city_radius() {
+    let (mut r, mut g, city, foreign) = fixture();
+    let actor = PlayerId(0);
+    let center = g.cities.get(city).unwrap().plot;
+    g.board = Board::new(20, 14, true, Plot::default());
+    g.systems.geography.wonders.clear();
+    let hex = g.board.hex(center).unwrap();
+    let site = |offset| {
+        g.board
+            .id_at(Hex {
+                q: hex.q - offset,
+                r: hex.r,
+            })
+            .unwrap()
+    };
+    let [third, fourth, other_center] = [3, 4, 6].map(site);
+    assert_eq!(g.board.distance(center, third), Some(3));
+    assert_eq!(g.board.distance(center, fourth), Some(4));
+    assert_eq!(g.board.distance(other_center, fourth), Some(2));
+    let other = g.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: other_center,
+        population: 1,
+        territory: [other_center, third].into(),
+        ..City::default()
+    });
+    for id in [city, other, foreign] {
+        let city = g.cities.get(id).unwrap();
+        let tile = g.board.get_mut(city.plot).unwrap();
+        tile.owner = Some(city.owner);
+        tile.city = Some(id);
+    }
+    let player = g.players.get_mut(actor).unwrap();
+    player.civilization = "sweden".into();
+    player.leader = "kristina".into();
+    player.cities.push(other);
+    player.technologies.insert("flight".into());
+    g.cities
+        .get_mut(city)
+        .unwrap()
+        .territory
+        .extend([third, fourth]);
+    for (plot, direction) in [(third, 1), (fourth, 4)] {
+        let tile = g.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.appeal = 4;
+        let neighbor = g.board.neighbors(plot)[direction];
+        g.board.get_mut(neighbor).unwrap().feature = Some(Feature::Woods);
+    }
+
+    let def = r.improvements.get_mut("mine").unwrap();
+    def.tourism = 100;
+    def.yields.culture = 300;
+    def.flight_tourism_source = Some(c6_sim::rules::FlightTourismSource::Culture);
+    def.adjacency_effects
+        .push(c6_sim::rules::ImprovementAdjacencyEffect {
+            source: c6_sim::rules::ImprovementAdjacencySource::Feature(Feature::Woods),
+            yields: Default::default(),
+            tourism: 200,
+        });
+    let tourism = |game: &Game| {
+        [
+            culture::tourism_sources(&r, game, actor).secular,
+            culture::tourism_sources_in_city(&r, game, actor, city).secular,
+            culture::tourism_sources_in_city(&r, game, actor, other).secular,
+        ]
+    };
+
+    for (kind, inner, outer) in [
+        (
+            "seaside_resort",
+            i64::from(c6_sim::geography::appeal_value(&g, third)) * 100,
+            i64::from(c6_sim::geography::appeal_value(&g, fourth)) * 100,
+        ),
+        ("mine", 600, 600),
+        ("open_air_museum", 200, 200),
+    ] {
+        for plot in [third, fourth] {
+            g.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                kind: kind.into(),
+                pillaged: false,
+            });
+        }
+        assert_eq!(tourism(&g), [inner, inner, 0], "{kind}");
+        g.cities.get_mut(city).unwrap().territory.remove(&fourth);
+        g.cities.get_mut(other).unwrap().territory.insert(fourth);
+        assert_eq!(tourism(&g), [inner + outer, inner, outer], "{kind}");
+        g.cities.get_mut(other).unwrap().territory.remove(&fourth);
+        g.cities.get_mut(city).unwrap().territory.insert(fourth);
+    }
+}
+
+#[test]
 fn art_theming_categories_creators_and_cooldown() {
     let (r, mut g, c, _) = fixture();
     let p = PlotId(102);
@@ -441,7 +535,9 @@ fn park_is_vertical_and_amenities_follow_city() {
         g.board.id_at(c6_sim::hex::Hex { q: 5, r: 6 }).unwrap(),
     ];
     let actor = PlayerId(0);
+    let center = g.cities.get(c).unwrap().plot;
     for plot in vertical {
+        assert!(g.board.distance(center, plot).unwrap() > 3);
         g.cities.get_mut(c).unwrap().territory.insert(plot);
         let p = g.board.get_mut(plot).unwrap();
         *p = Plot {
@@ -485,6 +581,10 @@ fn park_is_vertical_and_amenities_follow_city() {
     assert_eq!(modifiers, 1200);
     assert_eq!(current_appeal, 2200);
     assert_eq!(culture::tourism(&r, &g, actor), current_appeal);
+    assert_eq!(
+        culture::tourism_sources_in_city(&r, &g, actor, c).secular,
+        i64::from(current_appeal)
+    );
     assert_eq!(culture::park_amenities(&g, c), 200);
     assert_eq!(query::amenities(&r, &g, c), before + 2);
     assert!(!g.units.contains(unit));

@@ -244,13 +244,20 @@ fn live_effects_count_multiple_foreign_boats_and_reefs_without_flight_or_working
             .production,
         100
     );
-    sim.game.board.get_mut(plot).unwrap().owner = Some(PlayerId(1));
+    let recipient = PlayerId(1);
+    sim.game.board.get_mut(plot).unwrap().owner = Some(recipient);
     assert_eq!(
         culture::tourism_sources(&sim.rules, &sim.game, actor).secular,
         0
     );
     assert_eq!(
-        culture::tourism_sources(&sim.rules, &sim.game, PlayerId(1)).secular,
+        culture::tourism_sources(&sim.rules, &sim.game, recipient).secular,
+        0
+    );
+    sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, recipient).unwrap();
+    assert_eq!(
+        culture::tourism_sources(&sim.rules, &sim.game, recipient).secular,
         200
     );
 }

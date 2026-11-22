@@ -193,21 +193,8 @@ fn era_number(era: Era) -> i32 {
 pub fn tourism_sources(rules: &Ruleset, game: &Game, actor: PlayerId) -> TourismSources {
     let mut sources = tourism_sources_in(rules, game, actor, TourismScope::Empire);
     if let Some(partner) = crate::diplomacy::cultural_alliance_partner(game, actor) {
-        let territory = game
-            .players
-            .get(partner)
-            .into_iter()
-            .flat_map(|p| &p.cities)
-            .filter_map(|&id| game.cities.get(id).filter(|c| c.owner == partner))
-            .flat_map(|c| c.territory.iter().copied())
-            .collect();
         // Start from the ally's own sources so neither partner re-shares Tourism.
-        let ally = tourism_sources_in(
-            rules,
-            game,
-            partner,
-            TourismScope::CityTerritory(&territory),
-        );
+        let ally = tourism_sources_in(rules, game, partner, TourismScope::Empire);
         let secular = ally.secular + adjacency_tourism(rules, game, partner);
         let divisor = i64::from(crate::diplomacy::TOURISM_SHARE_DIVISOR);
         sources.secular += secular.max(0) / divisor;
@@ -225,31 +212,23 @@ pub fn tourism_sources_in_city(
 }
 
 #[derive(Clone, Copy)]
-enum TourismScope<'a> {
+enum TourismScope {
     Empire,
     City(CityId),
-    CityTerritory(&'a BTreeSet<PlotId>),
 }
 
 fn tourism_sources_in(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    scope: TourismScope<'_>,
+    scope: TourismScope,
 ) -> TourismSources {
     let Some(p) = game.players.get(actor) else {
         return TourismSources::default();
     };
-    let territory = match scope {
-        TourismScope::Empire => None,
-        TourismScope::City(city) => {
-            let Some(c) = game.cities.get(city).filter(|c| c.owner == actor) else {
-                return TourismSources::default();
-            };
-            Some(&c.territory)
-        }
-        TourismScope::CityTerritory(plots) => Some(plots),
-    };
+    if matches!(scope, TourismScope::City(city) if !owned(game, actor, city)) {
+        return TourismSources::default();
+    }
     let mut out = TourismSources::default();
     use crate::ordinary_content::TourismSource::{ArtAndArtifacts, Music};
     let art_tourism = policy_tourism_percent(rules, game, actor, ArtAndArtifacts);
@@ -409,54 +388,7 @@ fn tourism_sources_in(
             }
         }
     }
-    out.secular += game
-        .board
-        .ids()
-        .filter(|&id| {
-            game.board.get(id).is_some_and(|t| {
-                t.owner == Some(actor) && territory.is_none_or(|plots| plots.contains(&id))
-            })
-        })
-        .map(|id| {
-            if crate::air::fallout_at(game, id) || crate::environment::flood_at(game, id) {
-                return 0;
-            }
-            let t = game.board.get(id).unwrap();
-            let improvement = t.improvement.as_ref().filter(|i| !i.pillaged);
-            let n = if improvement.is_some_and(|i| i.kind == "seaside_resort") {
-                let christ_the_redeemer = game
-                    .world
-                    .wonders
-                    .get("cristo_redentor")
-                    .is_some_and(|&c| owned(game, actor, c));
-                i64::from(crate::geography::appeal_value(game, id).max(0))
-                    * if christ_the_redeemer { 200 } else { 100 }
-            } else {
-                i64::from(crate::civilization::traits::plot_tourism(game, id))
-            };
-            let base_tourism = improvement
-                .and_then(|i| rules.improvements.get(&i.kind))
-                .map_or(0, |d| d.tourism);
-            let n = n
-                .saturating_add(i64::from(flight_improvement_tourism(rules, game, id)))
-                .saturating_add(i64::from(base_tourism))
-                .saturating_add(i64::from(
-                    crate::query::improvement_adjacency::effects(rules, game, id).1,
-                ));
-            n * if improvement.is_some()
-                && game
-                    .world
-                    .wonders
-                    .get("golden_gate_bridge")
-                    .and_then(|&c| game.cities.get(c))
-                    .is_some_and(|c| c.owner == actor && c.territory.contains(&id))
-            {
-                2
-            } else {
-                1
-            }
-        })
-        .sum::<i64>();
+    out.secular += improvement_tourism(rules, game, actor, p, scope);
     for &city in p.cities.iter().filter(|&&city| included(city)) {
         if owned(game, actor, city) {
             out.secular += i64::from(crate::ordinary_content::building_tourism(rules, game, city));
@@ -471,27 +403,90 @@ fn tourism_sources_in(
     out.religious = out.religious * i64::from(global.max(0)) / 100;
     out
 }
+
+fn improvement_tourism(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    scope: TourismScope,
+) -> i64 {
+    let scoped_city = match scope {
+        TourismScope::Empire => None,
+        TourismScope::City(city) => Some(city),
+    };
+    let has_flight = player.technologies.contains("flight");
+    let golden_gate = game.world.wonders.get("golden_gate_bridge").copied();
+    let seaside_percent = if game
+        .world
+        .wonders
+        .get("cristo_redentor")
+        .is_some_and(|&city| owned(game, actor, city))
+    {
+        200
+    } else {
+        100
+    };
+    // Attribute each plot to its first eligible city if territories overlap.
+    let mut counted = BTreeSet::new();
+    let mut total = 0;
+    for &city in &player.cities {
+        let Some(c) = game.cities.get(city).filter(|c| c.owner == actor) else {
+            continue;
+        };
+        let included = scoped_city.is_none_or(|id| id == city);
+        for &plot in &c.territory {
+            let Some(tile) = game.board.get(plot).filter(|t| t.owner == Some(actor)) else {
+                continue;
+            };
+            let Some(improvement) = tile.improvement.as_ref().filter(|i| !i.pillaged) else {
+                continue;
+            };
+            // The affiliated city's three-tile radius applies even when no
+            // citizen can work the improvement, as with a Ski Resort.
+            if game.board.distance(c.plot, plot).is_none_or(|d| d > 3)
+                || crate::air::fallout_at(game, plot)
+                || crate::environment::flood_at(game, plot)
+                || !counted.insert(plot)
+                || !included
+            {
+                continue;
+            }
+            let direct = if improvement.kind == "seaside_resort" {
+                i64::from(crate::geography::appeal_value(game, plot).max(0)) * seaside_percent
+            } else {
+                i64::from(crate::civilization::traits::plot_tourism(game, plot))
+            };
+            let definition = rules.improvements.get(&improvement.kind);
+            let base = definition.map_or(0, |d| d.tourism);
+            let flight = definition
+                .and_then(|d| d.flight_tourism_source)
+                .filter(|_| has_flight)
+                .map_or(0, |source| {
+                    flight_improvement_tourism(rules, game, city, plot, tile, source)
+                });
+            let adjacency = crate::query::improvement_adjacency::effects(rules, game, plot).1;
+            let tourism = direct + i64::from(base) + i64::from(flight) + i64::from(adjacency);
+            total += tourism * if golden_gate == Some(city) { 2 } else { 1 };
+        }
+        if scoped_city == Some(city) {
+            break;
+        }
+    }
+    total
+}
+
 /// Pure Flight conversion from the same tile composition used by citizen yields.
 /// Does not require a working citizen or continuing access to the construction unlock.
-fn flight_improvement_tourism(rules: &Ruleset, game: &Game, plot: PlotId) -> i32 {
-    use crate::rules::FlightTourismSource;
-    let Some(tile) = game.board.get(plot) else {
-        return 0;
-    };
-    let Some(source) = tile
-        .improvement
-        .as_ref()
-        .filter(|i| !i.pillaged)
-        .and_then(|i| rules.improvements.get(&i.kind))
-        .and_then(|d| d.flight_tourism_source)
-    else {
-        return 0;
-    };
-    let Some(owner) = tile.owner.and_then(|id| game.players.get(id)) else {
-        return 0;
-    };
-    if !owner.technologies.contains("flight")
-        || crate::geography::natural_wonder_at(game, plot).is_some()
+fn flight_improvement_tourism(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    plot: PlotId,
+    tile: &Plot,
+    source: FlightTourismSource,
+) -> i32 {
+    if crate::geography::natural_wonder_at(game, plot).is_some()
         || tile.city.is_some()
         || tile.district.is_some()
         || tile.wonder.is_some()
@@ -499,20 +494,12 @@ fn flight_improvement_tourism(rules: &Ruleset, game: &Game, plot: PlotId) -> i32
     {
         return 0;
     }
-    let Some(city) = owner.cities.iter().copied().find(|&id| {
-        game.cities.get(id).is_some_and(|c| {
-            Some(c.owner) == tile.owner
-                && c.territory.contains(&plot)
-                && game.board.distance(c.plot, plot).is_some_and(|d| d <= 3)
-        })
-    }) else {
-        return 0;
-    };
-    let component = |y: Yields| match source {
-        FlightTourismSource::Culture => y.culture,
-        FlightTourismSource::Faith => y.faith,
-    };
-    component(crate::query::flight_plot_yields(rules, game, city, plot)).max(0)
+    let yields = crate::query::flight_plot_yields(rules, game, city, plot);
+    match source {
+        FlightTourismSource::Culture => yields.culture,
+        FlightTourismSource::Faith => yields.faith,
+    }
+    .max(0)
 }
 
 /// Apply empire bonuses together, once per source, before rival modifiers.
