@@ -373,6 +373,62 @@ fn deterministic_ties_expiry_and_pure_legal_space() {
     assert!(g.systems.congress.session.is_some());
 }
 #[test]
+fn tied_ordinary_ballots_use_percentage_then_pre_refund_favor_then_player_id() {
+    for other_side in [Side::A, Side::B] {
+        for (votes, other_favor, winner) in [
+            (1, 1002, 1), // Equal percentages, player 1 has less Favor left.
+            (2, 1002, 0), // Player 0 spent a higher percentage despite having more Favor left.
+            (1, 1010, 0), // Equal percentages and equal remaining Favor.
+        ] {
+            let (rules, mut game) = fixture();
+            game.players.get_mut(PlayerId(1)).unwrap().diplomatic_favor = other_favor;
+            session(&mut game, Resolution::MercenaryCompanies);
+            let session = game.systems.congress.session.as_mut().unwrap();
+            session.agenda.push(Agenda {
+                resolution: Resolution::MilitaryAdvisory,
+                ballots: BTreeMap::new(),
+            });
+
+            let choices = [
+                (Side::A, Target::UnitClass("melee".into())),
+                (other_side, Target::UnitClass("ranged".into())),
+            ];
+            for (actor, (side, target)) in choices.iter().enumerate() {
+                act(
+                    &rules,
+                    &mut game,
+                    actor as u32,
+                    Command::Vote {
+                        agenda: 1,
+                        side: *side,
+                        target: target.clone(),
+                        votes,
+                    },
+                );
+            }
+            // Player 1 spends another 10 on the first item and receives a full refund.
+            let gold = Target::Currency("gold".into());
+            vote(&rules, &mut game, 1, Side::A, gold.clone(), 2);
+            vote(&rules, &mut game, 2, Side::B, gold, 3);
+            act(&rules, &mut game, 0, Command::Abstain { agenda: 0 });
+
+            let mut replay: Game =
+                serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+            for state in [&mut game, &mut replay] {
+                act(&rules, state, 2, Command::Abstain { agenda: 1 });
+                let history = &state.systems.congress.history;
+                assert_eq!(history.len(), 2);
+                assert_eq!(history[0].side, Side::B);
+                assert_eq!(
+                    (history[1].side, &history[1].target),
+                    (choices[winner].0, &choices[winner].1),
+                    "{other_side:?}, {votes} votes, {other_favor} starting Favor",
+                );
+            }
+        }
+    }
+}
+#[test]
 fn snapshot_replay_preserves_unanswered_ballots() {
     let (r, mut g) = fixture();
     session(&mut g, Resolution::MercenaryCompanies);

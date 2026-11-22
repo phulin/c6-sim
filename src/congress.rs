@@ -319,6 +319,19 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         })
         .collect();
     let s = game.systems.congress.session.take().unwrap();
+    // Use session-close balances for every agenda item, before refunds and effects.
+    let remaining_favor: BTreeMap<_, _> = game
+        .players
+        .iter()
+        .map(|(id, player)| (id, player.diplomatic_favor))
+        .collect();
+    let compare_ballots = |(id, ballot): &(PlayerId, &Ballot),
+                           (other_id, other): &(PlayerId, &Ballot)| {
+        (i64::from(ballot.cost) * i64::from(other.favor_before.max(1)))
+            .cmp(&(i64::from(other.cost) * i64::from(ballot.favor_before.max(1))))
+            .then_with(|| remaining_favor[other_id].cmp(&remaining_favor[id]))
+            .then_with(|| other_id.cmp(id))
+    };
     let mut events = vec![];
     for a in s.agenda {
         let ballots: Vec<_> = a
@@ -329,16 +342,6 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         if ballots.is_empty() {
             continue;
         }
-        // Percentage of available favor breaks ties; remaining ties use stable player IDs.
-        let priority = |b: &Ballot, c: &Ballot| {
-            (i64::from(b.cost) * i64::from(c.favor_before.max(1)))
-                .cmp(&(i64::from(c.cost) * i64::from(b.favor_before.max(1))))
-        };
-        let best = ballots
-            .iter()
-            .max_by(|(p, b), (q, c)| priority(b, c).then_with(|| q.cmp(p)))
-            .unwrap()
-            .1;
         let sum = |side| {
             ballots
                 .iter()
@@ -349,7 +352,15 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let side = match sum(Side::A).cmp(&sum(Side::B)) {
             std::cmp::Ordering::Greater => Side::A,
             std::cmp::Ordering::Less => Side::B,
-            _ => best.side,
+            std::cmp::Ordering::Equal => {
+                ballots
+                    .iter()
+                    .copied()
+                    .max_by(compare_ballots)
+                    .unwrap()
+                    .1
+                    .side
+            }
         };
         let mut totals: BTreeMap<Target, u64> = BTreeMap::new();
         for (_, b) in &ballots {
@@ -361,17 +372,19 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             .into_iter()
             .max_by(|(t, n), (u, m)| {
                 n.cmp(m).then_with(|| {
-                    let tb = ballots
+                    let target_ballot = ballots
                         .iter()
+                        .copied()
                         .filter(|(_, b)| b.side == side && b.target == *t)
-                        .max_by(|(p, b), (q, c)| priority(b, c).then_with(|| q.cmp(p)))
+                        .max_by(compare_ballots)
                         .unwrap();
-                    let ub = ballots
+                    let other_ballot = ballots
                         .iter()
+                        .copied()
                         .filter(|(_, b)| b.side == side && b.target == *u)
-                        .max_by(|(p, b), (q, c)| priority(b, c).then_with(|| q.cmp(p)))
+                        .max_by(compare_ballots)
                         .unwrap();
-                    priority(tb.1, ub.1).then_with(|| ub.0.cmp(&tb.0))
+                    compare_ballots(&target_ballot, &other_ballot)
                 })
             })
             .unwrap()
