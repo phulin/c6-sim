@@ -2142,20 +2142,8 @@ pub(super) fn complete_production(
             crate::diplomacy::settle_wonder_loyalty(rules, game, city);
             crate::government::slots_changed(rules, game, actor, previous_slots);
             crate::religion::wonder_completed(rules, game, city, &kind);
-            let req = &rules.wonders[&kind].requirements;
-            let era = req
-                .technology
-                .as_ref()
-                .and_then(|k| rules.technologies.get(k))
-                .map(|d| d.era)
-                .into_iter()
-                .chain(
-                    req.civic
-                        .as_ref()
-                        .and_then(|k| rules.civics.get(k))
-                        .map(|d| d.era),
-                )
-                .max()
+            let era = rules
+                .wonder_unlock_era(&kind)
                 .unwrap_or(crate::model::Era::Ancient);
             research_boosts::record(game, actor, BoostEvent::WonderCompleted { era });
             events.push(format!("Completed wonder {kind}"));

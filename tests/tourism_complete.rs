@@ -189,6 +189,71 @@ fn tourist_totals_clamp_after_deduction_and_ignore_ineligible_flows() {
     );
 }
 #[test]
+fn wonder_tourism_uses_research_unlock_and_owner_eras() {
+    let (r, mut g, city, _) = fixture();
+    let actor = PlayerId(0);
+    g.world.era = Era::Modern;
+    for (kind, unlock, next) in [
+        ("machu_picchu", Era::Classical, Era::Medieval),
+        ("torre_de_belem", Era::Renaissance, Era::Industrial),
+    ] {
+        g.world.wonders.insert(kind.into(), city);
+        g.players.get_mut(actor).unwrap().era = unlock;
+        assert_eq!(
+            culture::tourism_sources(&r, &g, actor).secular,
+            200,
+            "{kind}"
+        );
+
+        g.players.get_mut(actor).unwrap().era = next;
+        assert_eq!(
+            culture::tourism_sources_in_city(&r, &g, actor, city).secular,
+            300,
+            "{kind}"
+        );
+        g.world.wonders.remove(kind);
+    }
+}
+
+#[test]
+fn wonder_tourism_and_production_use_the_later_research_prerequisite() {
+    use c6_sim::environment::{self, Age, Dedication};
+
+    let (mut r, mut g, city, _) = fixture();
+    let actor = PlayerId(0);
+    let mut wonder = r.wonders["pyramids"].clone();
+    wonder.requirements.technology = Some("engineering".into());
+    wonder.requirements.civic = Some("civil_engineering".into());
+    r.wonders.insert("test_wonder".into(), wonder);
+
+    let player = g.players.get_mut(actor).unwrap();
+    player.era = Era::Modern;
+    player.civics.insert("state_workforce".into());
+    player.policies.insert("corvee".into());
+    let age = g.systems.environment.eras.entry(actor).or_default();
+    age.age = Age::Golden;
+    age.dedications.insert(Dedication::HeartbeatOfSteam);
+
+    g.world.wonders.insert("test_wonder".into(), city);
+    assert_eq!(culture::tourism_sources(&r, &g, actor).secular, 300);
+    g.world.wonders.remove("test_wonder");
+
+    let wonder_order = Production::Wonder {
+        kind: "test_wonder".into(),
+        plot: g.cities.get(city).unwrap().plot,
+        layout: WonderLayout::SinglePlot,
+    };
+    assert_eq!(
+        environment::production_percent(&r, &g, actor, &wonder_order),
+        10
+    );
+    assert_eq!(
+        c6_sim::ordinary_content::production_percent(&r, &g, city, &wonder_order),
+        0
+    );
+}
+
+#[test]
 fn art_theming_categories_creators_and_cooldown() {
     let (r, mut g, c, _) = fixture();
     let p = PlotId(102);

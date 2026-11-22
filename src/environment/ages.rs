@@ -50,7 +50,9 @@ pub fn dark_policy_available(game: &Game, actor: PlayerId) -> bool {
 pub fn production_percent(rules: &Ruleset, game: &Game, actor: PlayerId, item: &Production) -> i32 {
     if golden_dedication(game, actor, Dedication::HeartbeatOfSteam)
         && let Production::Wonder { kind, .. } = item
-        && wonder_era(rules, kind) >= Era::Industrial
+        && rules
+            .wonder_unlock_era(kind)
+            .is_some_and(|era| era >= Era::Industrial)
     {
         10
     } else {
@@ -1469,21 +1471,4 @@ pub(super) fn claim_unit_reward(
         },
     );
     vec![format!("claimed {kind} reward")]
-}
-
-pub(super) fn wonder_era(rules: &Ruleset, key: &str) -> Era {
-    let Some(d) = rules.wonders.get(key) else {
-        return Era::Ancient;
-    };
-    d.requirements
-        .technology
-        .as_ref()
-        .and_then(|t| rules.technologies.get(t))
-        .or_else(|| {
-            d.requirements
-                .civic
-                .as_ref()
-                .and_then(|t| rules.civics.get(t))
-        })
-        .map_or(Era::Ancient, |d| d.era)
 }

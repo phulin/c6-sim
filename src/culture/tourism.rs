@@ -190,50 +190,6 @@ fn era_number(era: Era) -> i32 {
         Era::Future => 8,
     }
 }
-fn wonder_era(key: &str) -> Era {
-    match key {
-        "great_bath" | "hanging_gardens" | "oracle" | "pyramids" | "stonehenge"
-        | "temple_of_artemis" | "etemenanki" => Era::Ancient,
-        "apadana"
-        | "colosseum"
-        | "colossus"
-        | "great_library"
-        | "great_lighthouse"
-        | "jebel_barkal"
-        | "mahabodhi_temple"
-        | "mausoleum_at_halicarnassus"
-        | "petra"
-        | "statue_of_zeus"
-        | "terracotta_army" => Era::Classical,
-        "alhambra"
-        | "angkor_wat"
-        | "chichen_itza"
-        | "hag ia_sophia"
-        | "hagia_sophia"
-        | "huey_teocalli"
-        | "kilwa_kisiwani"
-        | "kotoku_in"
-        | "meenakshi_temple"
-        | "mont_st_michel"
-        | "sankore"
-        | "university_of_sankore" => Era::Medieval,
-        "casa_de_contratacion"
-        | "forbidden_city"
-        | "great_zimbabwe"
-        | "potala_palace"
-        | "st_basils_cathedral"
-        | "taj_mahal"
-        | "venetian_arsenal" => Era::Renaissance,
-        "big_ben" | "bolshoi_theatre" | "hermitage" | "orszaghaz" | "oxford_university"
-        | "panama_canal" | "ruhr_valley" | "statue_of_liberty" => Era::Industrial,
-        "broadway" | "cristo_redentor" | "eiffel_tower" | "golden_gate_bridge" => Era::Modern,
-        "amundsen_scott_research_station"
-        | "biosphere"
-        | "estadio_do_maracana"
-        | "sydney_opera_house" => Era::Atomic,
-        _ => Era::Ancient,
-    }
-}
 pub fn tourism_sources(rules: &Ruleset, game: &Game, actor: PlayerId) -> TourismSources {
     let mut sources = tourism_sources_in(rules, game, actor, TourismScope::Empire);
     if let Some(partner) = crate::diplomacy::cultural_alliance_partner(game, actor) {
@@ -355,8 +311,9 @@ fn tourism_sources_in(
             if matches!(p.civilization.as_str(), "france" | "civilization_france") {
                 percent += 100;
             }
+            let unlock_era = rules.wonder_unlock_era(key).unwrap_or(Era::Ancient);
             out.secular +=
-                i64::from((2 + (era_number(p.era) - era_number(wonder_era(key))).max(0)) * percent);
+                i64::from((2 + (era_number(p.era) - era_number(unlock_era)).max(0)) * percent);
         }
     }
     for park in &game.systems.culture.parks {

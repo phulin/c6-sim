@@ -30,6 +30,25 @@ pub struct Ruleset {
     pub projects: BTreeMap<Key, ProjectDef>,
     pub beliefs: BTreeMap<Key, BeliefDef>,
 }
+
+impl Ruleset {
+    /// The latest era among the wonder's technology and civic prerequisites.
+    pub(crate) fn wonder_unlock_era(&self, kind: &str) -> Option<Era> {
+        let requirements = &self.wonders.get(kind)?.requirements;
+        let technology = requirements
+            .technology
+            .as_ref()
+            .and_then(|key| self.technologies.get(key))
+            .map(|definition| definition.era);
+        let civic = requirements
+            .civic
+            .as_ref()
+            .and_then(|key| self.civics.get(key))
+            .map(|definition| definition.era);
+        technology.max(civic)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Requirements {
     pub technology: Option<Key>,

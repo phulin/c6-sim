@@ -99,23 +99,8 @@ impl ItemProductionSelector {
                 .get(kind)
                 .is_some_and(|district| !district.specialty),
             (Self::Wonders { from, through }, Production::Wonder { kind, .. }) => rules
-                .wonders
-                .get(kind)
-                .and_then(|wonder| {
-                    wonder
-                        .requirements
-                        .technology
-                        .as_ref()
-                        .and_then(|key| rules.technologies.get(key))
-                        .or_else(|| {
-                            wonder
-                                .requirements
-                                .civic
-                                .as_ref()
-                                .and_then(|key| rules.civics.get(key))
-                        })
-                })
-                .is_some_and(|research| (*from..=*through).contains(&research.era)),
+                .wonder_unlock_era(kind)
+                .is_some_and(|era| (*from..=*through).contains(&era)),
             (Self::Projects, Production::Project(_)) => true,
             (Self::NuclearProjects, Production::Project(key)) => matches!(
                 key.as_str(),
