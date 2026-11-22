@@ -1511,6 +1511,227 @@ fn barrier_cost_follows_lowland_count_and_completed_barrier_reclaims_land() {
     assert!(!g.systems.environment.hazards[&plot].flooded);
 }
 #[test]
+fn golden_dedications_copy_boosted_adjacency_for_base_and_unique_districts() {
+    use c6_sim::{
+        modifier::{Condition, Effect, Modifier, Target},
+        query::{city_yields, district_adjacency, starting_district_adjacency},
+    };
+
+    for (kind, civilization, dedication, civic, policy) in [
+        (
+            "commercial_hub",
+            "mali",
+            Dedication::FreeInquiry,
+            "guilds",
+            "town_charters",
+        ),
+        (
+            "suguba",
+            "mali",
+            Dedication::FreeInquiry,
+            "guilds",
+            "town_charters",
+        ),
+        (
+            "harbor",
+            "phoenicia",
+            Dedication::FreeInquiry,
+            "naval_tradition",
+            "naval_infrastructure",
+        ),
+        (
+            "cothon",
+            "phoenicia",
+            Dedication::FreeInquiry,
+            "naval_tradition",
+            "naval_infrastructure",
+        ),
+        (
+            "campus",
+            "korea",
+            Dedication::HeartbeatOfSteam,
+            "recorded_history",
+            "natural_philosophy",
+        ),
+        (
+            "seowon",
+            "korea",
+            Dedication::HeartbeatOfSteam,
+            "recorded_history",
+            "natural_philosophy",
+        ),
+    ] {
+        let (rules, mut game, owner, city, _) = fixture();
+        let plot = PlotId(147);
+        let nearby = game.board.neighbors(plot);
+        for &id in &nearby {
+            *game.board.get_mut(id).unwrap() = Plot::default();
+        }
+        *game.board.get_mut(plot).unwrap() = Plot::default();
+        let district = add_power_test_district(&mut game, city, plot, kind, None);
+        match kind {
+            "commercial_hub" | "suguba" => {
+                assert!(game.board.set_river(plot, nearby[0], true));
+                if kind == "suguba" {
+                    add_power_test_district(&mut game, city, nearby[0], "holy_site", None);
+                }
+            }
+            "harbor" | "cothon" => {
+                game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+                let coast = game.board.get_mut(nearby[0]).unwrap();
+                coast.terrain = Terrain::Coast;
+                coast.resource = Some("fish".into());
+            }
+            _ => game.board.get_mut(nearby[0]).unwrap().terrain = Terrain::Mountain,
+        }
+        let player = game.players.get_mut(owner).unwrap();
+        player.civilization = civilization.into();
+        player
+            .leader
+            .clone_from(&rules.civilizations[civilization].default_leader);
+        player.civics.insert(civic.into());
+        let city_state = game.cities.get_mut(city).unwrap();
+        city_state.amenities_bonus = 3;
+        city_state.loyalty = 100;
+        city_state.modifiers.push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::YieldPercent(Yields {
+                production: 100,
+                science: 100,
+                ..Yields::ZERO
+            }),
+        });
+        game.systems.environment.eras.get_mut(&owner).unwrap().age = Age::Golden;
+        let base = district_adjacency(&rules, &game, plot, kind);
+        assert_ne!(base, Yields::ZERO, "{kind}");
+
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .policies
+            .insert(policy.into());
+        let boosted = district_adjacency(&rules, &game, plot, kind);
+        assert_eq!(boosted, base.scale_percent(200), "{kind}");
+        let before = city_yield_adjustment(&rules, &game, city);
+        let city_before = city_yields(&rules, &game, city);
+        game.systems
+            .environment
+            .eras
+            .get_mut(&owner)
+            .unwrap()
+            .dedications
+            .insert(dedication);
+
+        let bonus = city_yield_adjustment(&rules, &game, city) - before;
+        let expected = if dedication == Dedication::FreeInquiry {
+            Yields {
+                science: boosted.gold,
+                ..Yields::ZERO
+            }
+        } else {
+            Yields {
+                production: boosted.science,
+                ..Yields::ZERO
+            }
+        };
+        assert_ne!(expected, Yields::ZERO, "{kind}");
+        assert_eq!(bonus, expected, "{kind}");
+        assert_eq!(
+            city_yields(&rules, &game, city) - city_before,
+            expected.scale_percent(200),
+            "{kind}"
+        );
+        assert_eq!(
+            district_adjacency(&rules, &game, plot, kind),
+            boosted,
+            "{kind}"
+        );
+        assert_eq!(
+            starting_district_adjacency(&rules, &game, plot, kind),
+            base,
+            "{kind}"
+        );
+
+        game.districts.get_mut(district).unwrap().pillaged = true;
+        assert_eq!(city_yield_adjustment(&rules, &game, city), before, "{kind}");
+        let district = game.districts.get_mut(district).unwrap();
+        district.pillaged = false;
+        district.construction = c6_sim::production::ConstructionStatus::Placed;
+        assert_eq!(city_yield_adjustment(&rules, &game, city), before, "{kind}");
+    }
+}
+
+#[test]
+fn district_dedications_follow_the_city_owners_age_and_district_eligibility() {
+    let (rules, mut game, owner, city, industry) = fixture();
+    game.districts.get_mut(industry).unwrap().buildings = Default::default();
+    let other = game
+        .players
+        .iter()
+        .find_map(|(id, player)| (id != owner && player.kind == PlayerKind::Major).then_some(id))
+        .unwrap();
+    let foreign = game.cities.insert(City {
+        owner: other,
+        plot: PlotId(180),
+        ..City::default()
+    });
+    for (city, plot) in [(city, PlotId(76)), (foreign, PlotId(181))] {
+        add_power_test_district(&mut game, city, plot, "commercial_hub", None);
+        let bank = game.board.neighbors(plot)[0];
+        assert!(game.board.set_river(plot, bank, true));
+    }
+    let placed = add_power_test_district(&mut game, city, PlotId(77), "campus", None);
+    game.districts.get_mut(placed).unwrap().construction =
+        c6_sim::production::ConstructionStatus::Placed;
+    let pillaged = add_power_test_district(&mut game, city, PlotId(78), "holy_site", None);
+    game.districts.get_mut(pillaged).unwrap().pillaged = true;
+    add_power_test_district(&mut game, city, PlotId(79), "city_center", None);
+    let choices = [Dedication::FreeInquiry, Dedication::PenBrushVoice];
+
+    for age in [Age::Normal, Age::Dark, Age::Golden, Age::Heroic] {
+        let active = matches!(age, Age::Golden | Age::Heroic);
+        let era = game.systems.environment.eras.get_mut(&owner).unwrap();
+        era.age = age;
+        era.dedications = [Dedication::Monumentality].into();
+        assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+        game.systems
+            .environment
+            .eras
+            .get_mut(&owner)
+            .unwrap()
+            .dedications = choices.into();
+        let expected = if active {
+            Yields {
+                science: c6_sim::query::district_adjacency(
+                    &rules,
+                    &game,
+                    PlotId(76),
+                    "commercial_hub",
+                )
+                .gold,
+                culture: 300,
+                ..Yields::ZERO
+            }
+        } else {
+            Yields::ZERO
+        };
+        assert_eq!(city_yield_adjustment(&rules, &game, city), expected);
+        assert_eq!(city_yield_adjustment(&rules, &game, foreign), Yields::ZERO);
+    }
+    let era = game.systems.environment.eras.get_mut(&other).unwrap();
+    era.age = Age::Golden;
+    era.dedications = [Dedication::PenBrushVoice].into();
+    assert_eq!(
+        city_yield_adjustment(&rules, &game, foreign),
+        Yields {
+            culture: 100,
+            ..Yields::ZERO
+        }
+    );
+}
+
+#[test]
 fn later_dedication_production_and_trade_benefits_use_actual_targets() {
     let (r, mut g, p, c, _) = fixture();
     let other = g.players.ids().find(|id| *id != p).unwrap();

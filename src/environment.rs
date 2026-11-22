@@ -582,34 +582,7 @@ pub(crate) fn city_yield_adjustment_with_power(
         result.production +=
             crate::query::district_adjacency(rules, game, d.plot, &d.kind).production;
     }
-    if let Some(era) = game.systems.environment.eras.get(&c.owner)
-        && matches!(era.age, Age::Golden | Age::Heroic)
-    {
-        for (_, d) in game
-            .districts
-            .iter()
-            .filter(|(_, d)| d.city == city && !d.pillaged)
-        {
-            if era.dedications.contains(&Dedication::HeartbeatOfSteam) && d.kind == "campus" {
-                result.production +=
-                    crate::query::district_adjacency(rules, game, d.plot, &d.kind).science;
-            }
-            if era.dedications.contains(&Dedication::FreeInquiry)
-                && matches!(d.kind.as_str(), "commercial_hub" | "harbor")
-            {
-                result.science +=
-                    crate::query::district_adjacency(rules, game, d.plot, &d.kind).gold;
-            }
-            if era.dedications.contains(&Dedication::PenBrushVoice)
-                && rules
-                    .districts
-                    .get(&d.kind)
-                    .is_some_and(|def| def.specialty)
-            {
-                result.culture += 100;
-            }
-        }
-    }
+    result += ages::dedication_district_yields(rules, game, c);
     result
 }
 pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {

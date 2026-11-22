@@ -1,5 +1,54 @@
 use super::*;
+use crate::modifier::{
+    DistrictYieldChannel, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
+    Value, city_district_yields,
+};
 use crate::rules::Domain;
+
+const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier); 3] = [
+    (
+        Dedication::FreeInquiry,
+        DistrictYieldModifier {
+            recipient: DistrictYieldRecipient::OperationalFamilies(&["commercial_hub", "harbor"]),
+            operation: DistrictYieldOperation::CopyAdjacency {
+                source: DistrictYieldChannel::Gold,
+                target: DistrictYieldChannel::Science,
+            },
+        },
+    ),
+    (
+        Dedication::HeartbeatOfSteam,
+        DistrictYieldModifier {
+            recipient: DistrictYieldRecipient::OperationalFamilies(&["campus"]),
+            operation: DistrictYieldOperation::CopyAdjacency {
+                source: DistrictYieldChannel::Science,
+                target: DistrictYieldChannel::Production,
+            },
+        },
+    ),
+    (
+        Dedication::PenBrushVoice,
+        DistrictYieldModifier {
+            recipient: DistrictYieldRecipient::UnpillagedSpecialty,
+            operation: DistrictYieldOperation::Add(Value::Culture(100)),
+        },
+    ),
+];
+
+pub(super) fn dedication_district_yields(rules: &Ruleset, game: &Game, city: &City) -> Yields {
+    let Some(era) = game
+        .systems
+        .environment
+        .eras
+        .get(&city.owner)
+        .filter(|era| matches!(era.age, Age::Golden | Age::Heroic))
+    else {
+        return Yields::ZERO;
+    };
+    let active = GOLDEN_DISTRICT_YIELDS
+        .map(|(dedication, modifier)| era.dedications.contains(&dedication).then_some(modifier));
+    city_district_yields(rules, game, city, active.iter().flatten())
+}
 
 pub fn available_dedications(era: Era) -> Vec<Dedication> {
     dedication_choices(era).to_vec()

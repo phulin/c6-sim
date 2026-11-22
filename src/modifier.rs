@@ -9,6 +9,7 @@ mod building_yield;
 mod combat;
 mod conditional;
 mod district_adjacency;
+mod district_yield;
 mod espionage;
 mod founder_yield;
 mod great_person_points;
@@ -48,6 +49,10 @@ pub(crate) use district_adjacency::policy_district_adjacency_percent;
 pub use district_adjacency::{
     AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
     DistrictAdjacencyYieldModifier,
+};
+pub(crate) use district_yield::{
+    DistrictYieldChannel, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
+    city_district_yields,
 };
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
