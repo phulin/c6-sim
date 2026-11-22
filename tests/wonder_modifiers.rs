@@ -2,6 +2,7 @@ use c6_sim::{
     capital::CapitalIdentity,
     city_economy,
     civilization::CivilizationSelection,
+    culture::{self, Class},
     diplomacy,
     engine::{self, GameEvent},
     environment,
@@ -10,7 +11,8 @@ use c6_sim::{
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId},
     model::{
-        City, District, Feature, Game, Improvement, Plot, Production, Terrain, Unit, WonderLayout,
+        City, District, Feature, Game, Governor, Improvement, Plot, Production, Terrain, Unit,
+        WonderLayout,
     },
     modifier::{
         Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind, Rule,
@@ -19,9 +21,10 @@ use c6_sim::{
     ordinary_content::{self, CityCondition, WonderEffect},
     production, query,
     rock_bands::{self, Band},
-    rules::Ruleset,
-    setup::{GameConfig, new_game_with_roster},
+    rules::{Domain, Ruleset},
+    setup::{GameConfig, new_game, new_game_with_roster},
     systems::{self, CaptureDisposition, PendingCapture, SystemCommand},
+    validation::validate_game,
     yields::Yields,
 };
 
@@ -1080,6 +1083,175 @@ fn petra_adds_yields_only_to_the_host_citys_owned_desert_without_floodplains() {
 }
 
 #[test]
+fn stock_wonder_points_use_flat_rules_for_the_host_city() {
+    use Class::*;
+
+    let rules = Ruleset::stock();
+    let expected: &[(&str, &[(Class, i32)])] = &[
+        ("alhambra", &[(General, 200)]),
+        ("amundsen_scott_research_station", &[(Scientist, 500)]),
+        ("big_ben", &[(Merchant, 300)]),
+        ("bolshoi_theatre", &[(Writer, 200), (Musician, 200)]),
+        ("broadway", &[(Writer, 300), (Musician, 300)]),
+        ("casa_de_contratacion", &[(Merchant, 300)]),
+        ("colossus", &[(Admiral, 100)]),
+        ("great_library", &[(Scientist, 100), (Writer, 100)]),
+        ("great_lighthouse", &[(Admiral, 100)]),
+        ("great_zimbabwe", &[(Merchant, 200)]),
+        ("hermitage", &[(Artist, 300)]),
+        ("oxford_university", &[(Scientist, 300)]),
+        ("sydney_opera_house", &[(Musician, 500)]),
+        ("terracotta_army", &[(General, 100)]),
+        ("torre_de_belem", &[(Admiral, 100)]),
+        ("university_of_sankore", &[(Scientist, 200)]),
+        ("venetian_arsenal", &[(Engineer, 200)]),
+    ];
+    for (key, definition) in &rules.wonders {
+        assert!(
+            !definition
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, WonderEffect::GreatPeople { .. })),
+            "{key}"
+        );
+        let actual: Vec<_> = definition
+            .modifier_rules
+            .iter()
+            .flat_map(|rule| {
+                rule.operations.iter().filter_map(|&operation| {
+                    let Operation::Add(Value::GreatPersonPoints { class, amount }) = operation
+                    else {
+                        return None;
+                    };
+                    assert_eq!(rule.recipient, RecipientKind::City);
+                    assert_eq!(rule.conditions, [RecipientCondition::SameCity]);
+                    Some((class, amount))
+                })
+            })
+            .collect();
+        let expected = expected
+            .iter()
+            .find_map(|(wonder, points)| (*wonder == key).then_some(*points))
+            .unwrap_or_default();
+        assert_eq!(actual, expected, "{key}");
+    }
+}
+
+#[test]
+fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
+    let (mut rules, mut game) = fixture();
+    let friendly = city(&mut game, OWNER, 4, 4);
+    let host = city(&mut game, OWNER, 9, 4);
+    let rival = city(&mut game, RIVAL, 11, 0);
+    let theater = plot(&game, 8, 4);
+    district(
+        &mut game,
+        host,
+        theater,
+        "theater_square",
+        &["amphitheater"],
+    );
+    let site = plot(&game, 8, 5);
+    claim(&mut game, host, site);
+    let owner = game.players.get_mut(OWNER).unwrap();
+    owner
+        .civics
+        .extend(["mass_media".into(), "political_philosophy".into()]);
+    owner.government = "classical_republic".into();
+    owner.governors.push(Governor {
+        kind: "pingala".into(),
+        city: Some(host),
+        promotions: ["grants".into()].into(),
+        established_turn: 0,
+        established_departures: Default::default(),
+    });
+    let legacy: WonderEffect =
+        serde_json::from_str(r#"{"GreatPeople":{"class":"Writer","points":137}}"#).unwrap();
+    rules
+        .wonders
+        .get_mut("broadway")
+        .unwrap()
+        .effects
+        .push(legacy);
+
+    let city_points = |game: &Game, city| culture::city_great_people_points(&rules, game, city);
+    let player_points =
+        |game: &Game, player| culture::great_people_points_per_turn(&rules, game, player);
+    select_wonder(&rules, &mut game, host, "broadway", site);
+    assert_eq!(city_points(&game, host)[&Class::Writer], 400);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new(),
+    ));
+    let points = city_points(&game, host);
+    assert_eq!(points[&Class::Writer], (200 + 300 + 137) * 2);
+    assert_eq!(points[&Class::Musician], (100 + 300) * 2);
+    assert_eq!(points[&Class::Artist], 100 * 2);
+    assert_eq!(player_points(&game, OWNER)[&Class::Writer], 1465);
+
+    game.world.wonders.insert("oracle".into(), host);
+    let points = city_points(&game, host);
+    assert_eq!(points[&Class::Writer], (200 + 300 + 137 + 200) * 2);
+    assert_eq!(points[&Class::Musician], (100 + 300 + 200) * 2);
+    assert_eq!(points[&Class::Artist], (100 + 200) * 2);
+    assert_eq!(player_points(&game, OWNER)[&Class::Writer], 1925);
+    assert_eq!(player_points(&game, RIVAL)[&Class::Writer], 0);
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    for other in [friendly, rival] {
+        assert_eq!(city_points(&game, other)[&Class::Writer], 0);
+    }
+    assert_eq!(player_points(&game, OWNER)[&Class::Writer], 0);
+    assert_eq!(player_points(&game, RIVAL)[&Class::Writer], 837);
+}
+
+#[test]
+fn wonder_point_rules_reject_percentages_and_non_city_recipients() {
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let points = Value::GreatPersonPoints {
+        class: Class::Writer,
+        amount: 137,
+    };
+    for (recipient, operation, valid) in [
+        (RecipientKind::City, Operation::Add(points), true),
+        (RecipientKind::City, Operation::AddPercent(points), false),
+        (RecipientKind::Plot, Operation::Add(points), false),
+        (
+            RecipientKind::PlotInCityContext,
+            Operation::Add(points),
+            false,
+        ),
+        (RecipientKind::Unit, Operation::Add(points), false),
+    ] {
+        rules.wonders.get_mut("broadway").unwrap().modifier_rules = vec![Rule {
+            recipient,
+            conditions: if recipient == RecipientKind::Unit {
+                vec![
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::UnitDomain(Domain::Sea),
+                ]
+            } else {
+                vec![RecipientCondition::SameCity]
+            },
+            operations: vec![operation],
+        }];
+        let result = validate_game(&rules, &game);
+        if valid {
+            result.unwrap();
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("wonder") && error.contains("modifier"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn stock_local_percent_rules_keep_scope_and_source_attribution() {
     let (rules, mut game) = fixture();
     let host = city(&mut game, OWNER, 9, 4);
@@ -1099,10 +1271,13 @@ fn stock_local_percent_rules_keep_scope_and_source_attribution() {
                 .iter()
                 .any(|effect| matches!(effect, WonderEffect::CityYieldPercent(..)))
         );
-        let mut city_rules = definition
-            .modifier_rules
-            .iter()
-            .filter(|rule| rule.recipient == RecipientKind::City);
+        let mut city_rules = definition.modifier_rules.iter().filter(|rule| {
+            rule.recipient == RecipientKind::City
+                && rule
+                    .operations
+                    .iter()
+                    .any(|op| matches!(op, Operation::AddPercent(_)))
+        });
         let rule = city_rules.next().unwrap();
         assert!(city_rules.next().is_none());
         assert_eq!(rule.conditions, [RecipientCondition::SameCity]);

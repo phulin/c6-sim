@@ -3164,17 +3164,15 @@ pub fn city_great_people_points(
         return BTreeMap::new();
     };
     let mut points = BTreeMap::<Class, i32>::new();
+    for (class, amount) in crate::modifier::wonder_great_person_points(rules, game, city) {
+        *points.entry(class).or_default() += amount;
+    }
     let mut oracle = 0;
     for (_, id, effect) in crate::ordinary_content::wonder_effects(rules, game, c.owner) {
-        if id != city {
-            continue;
-        }
-        match effect {
-            crate::ordinary_content::WonderEffect::DistrictGreatPeople(n) => oracle += *n,
-            crate::ordinary_content::WonderEffect::GreatPeople { class, points: n } => {
-                *points.entry(*class).or_default() += *n
-            }
-            _ => {}
+        if id == city
+            && let crate::ordinary_content::WonderEffect::DistrictGreatPeople(amount) = effect
+        {
+            oracle += *amount;
         }
     }
     for id in &c.districts {

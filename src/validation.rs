@@ -882,6 +882,7 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
             value.is_yield()
                 || rule.recipient == RecipientKind::City
                     && (matches!(value, Value::Amenities(_) | Value::Loyalty(_))
+                        || matches!(operation, Operation::Add(Value::GreatPersonPoints { .. }))
                         || matches!(operation, Operation::AddPercent(Value::Growth(_)))),
             "wonder modifier value is invalid for its recipient",
         )?;

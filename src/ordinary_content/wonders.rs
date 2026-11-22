@@ -1,6 +1,7 @@
 //! Public Civilopedia GS/NFP wonder facts, with typed placement and effects.
 use super::*;
 use crate::{
+    culture::Class,
     modifier::{
         Condition, Operation,
         Operation::{Add, AddPercent},
@@ -48,6 +49,16 @@ fn local_city_yields(operations: Vec<Operation>) -> Rule {
         operations,
     }
 }
+fn local_great_person_points(points: &[(Class, i32)]) -> Rule {
+    Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::SameCity],
+        operations: points
+            .iter()
+            .map(|&(class, amount)| Add(Value::GreatPersonPoints { class, amount }))
+            .collect(),
+    }
+}
 fn plot_yields_in_city_context(
     scope: RecipientCondition,
     condition: RecipientCondition,
@@ -74,12 +85,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             effects: vec![
                 PolicySlot(crate::rules::PolicySlot::Military),
                 FortDefense(4),
-                GreatPeople {
-                    class: crate::culture::Class::General,
-                    points: 200,
-                },
             ],
-            modifier_rules: Vec::new(),
+            modifier_rules: vec![local_great_person_points(&[(Class::General, 200)])],
             grants: vec![],
         },
         WonderRule {
@@ -95,10 +102,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             ],
             housing: 0,
             amenities: 0,
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Scientist,
-                points: 500,
-            }],
+            effects: vec![],
             modifier_rules: vec![
                 Rule {
                     recipient: RecipientKind::City,
@@ -123,6 +127,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                         AddPercent(Value::Production(10)),
                     ],
                 },
+                local_great_person_points(&[(Class::Scientist, 500)]),
             ],
             grants: vec![],
         },
@@ -169,14 +174,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, River, AdjacentBuilding("bank".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                PolicySlot(crate::rules::PolicySlot::Economic),
-                GreatPeople {
-                    class: crate::culture::Class::Merchant,
-                    points: 300,
-                },
+            effects: vec![PolicySlot(crate::rules::PolicySlot::Economic)],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Gold(600))]),
+                local_great_person_points(&[(Class::Merchant, 300)]),
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(600))])],
             grants: vec![GoldPercent(50)],
         },
         WonderRule {
@@ -205,23 +207,16 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Writer,
-                    points: 200,
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Musician,
-                    points: 200,
-                },
-                GreatWorkSlots {
-                    writing: 1,
-                    art: 0,
-                    music: 1,
-                    any: 0,
-                },
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![GreatWorkSlots {
+                writing: 1,
+                art: 0,
+                music: 1,
+                any: 0,
+            }],
+            modifier_rules: vec![local_great_person_points(&[
+                (Class::Writer, 200),
+                (Class::Musician, 200),
+            ])],
             grants: vec![Civic(2)],
         },
         WonderRule {
@@ -233,23 +228,16 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, Flat, AdjacentDistrict("theater_square".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Writer,
-                    points: 300,
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Musician,
-                    points: 300,
-                },
-                GreatWorkSlots {
-                    writing: 1,
-                    art: 0,
-                    music: 2,
-                    any: 0,
-                },
+            effects: vec![GreatWorkSlots {
+                writing: 1,
+                art: 0,
+                music: 2,
+                any: 0,
+            }],
+            modifier_rules: vec![
+                local_city_yields(vec![AddPercent(Value::Culture(20))]),
+                local_great_person_points(&[(Class::Writer, 300), (Class::Musician, 300)]),
             ],
-            modifier_rules: vec![local_city_yields(vec![AddPercent(Value::Culture(20))])],
             grants: vec![CivicBoost(Era::Atomic)],
         },
         WonderRule {
@@ -261,23 +249,23 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, AdjacentDistrict("government_plaza".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Merchant,
-                points: 300,
-            }],
-            modifier_rules: vec![Rule {
-                recipient: RecipientKind::City,
-                conditions: vec![
-                    RecipientCondition::SameOwner,
-                    RecipientCondition::City(CityCondition::Governor),
-                    RecipientCondition::ForeignContinentFromOriginalCapital,
-                ],
-                operations: vec![
-                    AddPercent(Value::Gold(15)),
-                    AddPercent(Value::Production(15)),
-                    AddPercent(Value::Faith(15)),
-                ],
-            }],
+            effects: vec![],
+            modifier_rules: vec![
+                Rule {
+                    recipient: RecipientKind::City,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::City(CityCondition::Governor),
+                        RecipientCondition::ForeignContinentFromOriginalCapital,
+                    ],
+                    operations: vec![
+                        AddPercent(Value::Gold(15)),
+                        AddPercent(Value::Production(15)),
+                        AddPercent(Value::Faith(15)),
+                    ],
+                },
+                local_great_person_points(&[(Class::Merchant, 300)]),
+            ],
             grants: vec![GovernorTitles(3)],
         },
         WonderRule {
@@ -330,14 +318,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                WonderEffect::TradeCapacity(1),
-                GreatPeople {
-                    class: crate::culture::Class::Admiral,
-                    points: 100,
-                },
+            effects: vec![WonderEffect::TradeCapacity(1)],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Gold(300))]),
+                local_great_person_points(&[(Class::Admiral, 100)]),
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(300))])],
             grants: vec![WonderGrant::Unit("trader".into(), 1)],
         },
         WonderRule {
@@ -467,14 +452,6 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             amenities: 0,
             effects: vec![
                 ForeignScientistBoost,
-                GreatPeople {
-                    class: crate::culture::Class::Scientist,
-                    points: 100,
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Writer,
-                    points: 100,
-                },
                 GreatWorkSlots {
                     writing: 2,
                     art: 0,
@@ -482,7 +459,10 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     any: 0,
                 },
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Science(200))])],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Science(200))]),
+                local_great_person_points(&[(Class::Scientist, 100), (Class::Writer, 100)]),
+            ],
             grants: vec![TechnologyBoosts(Era::Ancient, Era::Classical)],
         },
         WonderRule {
@@ -494,10 +474,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Coast, AdjacentLand, AdjacentBuilding("lighthouse".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Admiral,
-                points: 100,
-            }],
+            effects: vec![],
             modifier_rules: vec![
                 local_city_yields(vec![Add(Value::Gold(300))]),
                 Rule {
@@ -508,6 +485,7 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                     ],
                     operations: vec![Add(Value::Movement(1))],
                 },
+                local_great_person_points(&[(Class::Admiral, 100)]),
             ],
             grants: vec![],
         },
@@ -524,15 +502,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             ],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                WonderEffect::TradeCapacity(1),
-                CityTradeGoldPerBonus(200),
-                GreatPeople {
-                    class: crate::culture::Class::Merchant,
-                    points: 200,
-                },
+            effects: vec![WonderEffect::TradeCapacity(1), CityTradeGoldPerBonus(200)],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Gold(500))]),
+                local_great_person_points(&[(Class::Merchant, 200)]),
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(500))])],
             grants: vec![],
         },
         WonderRule {
@@ -600,19 +574,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, River],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Artist,
-                    points: 300,
-                },
-                GreatWorkSlots {
-                    writing: 0,
-                    art: 4,
-                    music: 0,
-                    any: 0,
-                },
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![GreatWorkSlots {
+                writing: 0,
+                art: 4,
+                music: 0,
+                any: 0,
+            }],
+            modifier_rules: vec![local_great_person_points(&[(Class::Artist, 300)])],
             grants: vec![],
         },
         WonderRule {
@@ -790,19 +758,16 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             ],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Scientist,
-                    points: 300,
-                },
-                GreatWorkSlots {
-                    writing: 2,
-                    art: 0,
-                    music: 0,
-                    any: 0,
-                },
+            effects: vec![GreatWorkSlots {
+                writing: 2,
+                art: 0,
+                music: 0,
+                any: 0,
+            }],
+            modifier_rules: vec![
+                local_city_yields(vec![AddPercent(Value::Science(20))]),
+                local_great_person_points(&[(Class::Scientist, 300)]),
             ],
-            modifier_rules: vec![local_city_yields(vec![AddPercent(Value::Science(20))])],
             grants: vec![Technology(2)],
         },
         WonderRule {
@@ -978,19 +943,16 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Musician,
-                    points: 500,
-                },
-                GreatWorkSlots {
-                    writing: 0,
-                    art: 0,
-                    music: 3,
-                    any: 0,
-                },
+            effects: vec![GreatWorkSlots {
+                writing: 0,
+                art: 0,
+                music: 3,
+                any: 0,
+            }],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Culture(800))]),
+                local_great_person_points(&[(Class::Musician, 500)]),
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(800))])],
             grants: vec![],
         },
         WonderRule {
@@ -1040,14 +1002,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             ],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                ArchaeologistBorders,
-                GreatPeople {
-                    class: crate::culture::Class::General,
-                    points: 100,
-                },
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![ArchaeologistBorders],
+            modifier_rules: vec![local_great_person_points(&[(Class::General, 100)])],
             grants: vec![AllUnitsPromotion],
         },
         WonderRule {
@@ -1059,14 +1015,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Coast, AdjacentDistrict("harbor".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                CityTradeGoldPerDestinationLuxury(200),
-                GreatPeople {
-                    class: crate::culture::Class::Admiral,
-                    points: 100,
-                },
+            effects: vec![CityTradeGoldPerDestinationLuxury(200)],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Gold(500))]),
+                local_great_person_points(&[(Class::Admiral, 100)]),
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(500))])],
             grants: vec![ForeignContinentLowerTierBuildings],
         },
         WonderRule {
@@ -1086,15 +1039,11 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 CityTradeIncomingForeign(y(0, 0, 100, 100, 0, 0)),
                 CityTradeIncoming(y(0, 0, 0, 200, 0, 0)),
                 CityTradeIncomingDomestic(y(0, 0, 0, 0, 0, 100)),
-                GreatPeople {
-                    class: crate::culture::Class::Scientist,
-                    points: 200,
-                },
             ],
-            modifier_rules: vec![local_city_yields(vec![
-                Add(Value::Science(300)),
-                Add(Value::Faith(100)),
-            ])],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Science(300)), Add(Value::Faith(100))]),
+                local_great_person_points(&[(Class::Scientist, 200)]),
+            ],
             grants: vec![],
         },
         WonderRule {
@@ -1106,14 +1055,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Coast, AdjacentDistrict("industrial_zone".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                DuplicateTrainedNaval,
-                GreatPeople {
-                    class: crate::culture::Class::Engineer,
-                    points: 200,
-                },
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![DuplicateTrainedNaval],
+            modifier_rules: vec![local_great_person_points(&[(Class::Engineer, 200)])],
             grants: vec![],
         },
     ]
