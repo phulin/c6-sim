@@ -109,6 +109,60 @@ impl<'a> Decisions<'a> {
             })
     }
 
+    pub(crate) fn scopes(&self) -> Vec<DecisionScope> {
+        let mut scopes: Vec<_> = Class::ALL
+            .into_iter()
+            .filter(|&class| self.may_recruit_or_pass(class))
+            .map(DecisionScope::Recruitment)
+            .collect();
+        scopes.extend(
+            self.person_ids()
+                .filter(|&id| {
+                    self.ready_person_position(&self.game.systems.culture.people[id as usize])
+                        .is_some()
+                })
+                .map(DecisionScope::Person),
+        );
+        scopes.extend(self.work_ids().map(DecisionScope::Work));
+
+        let can_afford_naturalist = self.can_afford_naturalist();
+        let corporations = &self.game.systems.culture.corporations;
+        if can_afford_naturalist
+            || corporations.enabled && !corporations.pending_products.is_empty()
+        {
+            scopes.extend(self.cities().filter_map(|(id, _)| {
+                (can_afford_naturalist
+                    || corporations.enabled
+                        && corporations
+                            .pending_products
+                            .get(&id)
+                            .is_some_and(|&count| count > 0))
+                .then_some(DecisionScope::City(id))
+            }));
+        }
+
+        let mut units: Vec<_> = self
+            .player
+            .units
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.unit(id).is_some_and(|unit| {
+                    unit.charges > 0
+                        && !unit.movement.is_empty()
+                        && (unit.kind == "archaeologist"
+                            || self.park_unit(unit)
+                            || corporations.enabled
+                                && unit.kind == "builder"
+                                && self.player.technologies.contains("currency"))
+                })
+            })
+            .collect();
+        units.sort_unstable();
+        scopes.extend(units.into_iter().map(DecisionScope::Unit));
+        scopes
+    }
+
     fn known_tile(&self, plot: PlotId) -> Option<&'a Plot> {
         self.player.known_plots.get(&plot)
     }
@@ -303,22 +357,42 @@ impl<'a> Decisions<'a> {
         .filter(|(_, movement)| !movement.is_empty())
     }
 
-    fn recruitment_availability(
-        &self,
-        class: Class,
-        payment: Option<&Payment>,
-    ) -> Option<Availability> {
+    fn unpassed_candidate(&self, class: Class) -> Option<&'static PersonDef> {
         let definition = candidate(self.game, class)?;
-        if self
+        (!self
             .game
             .systems
             .culture
             .passed
             .get(&self.actor)
-            .is_some_and(|passed| passed.contains(&definition.id))
-        {
-            return None;
-        }
+            .is_some_and(|passed| passed.contains(&definition.id)))
+        .then_some(definition)
+    }
+
+    fn may_recruit_or_pass(&self, class: Class) -> bool {
+        let Some(definition) = self.unpassed_candidate(class) else {
+            return false;
+        };
+        let quote = RecruitmentQuote::new(self.game, self.actor, definition);
+        quote.balance >= quote.points
+            || !self.player.cities.is_empty()
+                && crate::civilization::complete::can_earn_person(self.rules, self.player, class)
+                && (self.player.gold >= quote.gold(self.game, self.actor)
+                    || self.player.faith >= quote.faith(self.rules, self.game, self.actor))
+    }
+
+    fn can_afford_naturalist(&self) -> bool {
+        self.player.civics.contains("conservation")
+            && self.rules.units.contains_key("naturalist")
+            && self.player.faith >= naturalist_cost(self.rules, self.game, self.actor)
+    }
+
+    fn recruitment_availability(
+        &self,
+        class: Class,
+        payment: Option<&Payment>,
+    ) -> Option<Availability> {
+        let definition = self.unpassed_candidate(class)?;
         let quote = RecruitmentQuote::new(self.game, self.actor, definition);
         let Some(payment) = payment else {
             return (quote.balance >= quote.points).then_some(Availability::Known);
@@ -555,8 +629,7 @@ impl<'a> Decisions<'a> {
                 return self.transfer_person(*person, *city);
             }
             Command::PurchaseNaturalist { city } => {
-                self.player.civics.contains("conservation")
-                    && self.player.faith >= naturalist_cost(self.rules, self.game, self.actor)
+                self.can_afford_naturalist()
                     && self.construction().special_deployment(*city, "naturalist") == Some(false)
             }
             Command::CreateCorporation { person, plot } => {

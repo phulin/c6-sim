@@ -8,6 +8,7 @@ use crate::{
     player_view::{ConstructionCategory, ConstructionMethod, PlayerView},
     religion::DecisionScope as ReligionScope,
     rng::Rng,
+    rock_bands::DecisionScope as RockBandScope,
     systems::SystemCommand,
     tactics::{Command as TacticalCommand, local_actions::TacticalAvailability},
     unit_orders::policy as unit_orders,
@@ -30,6 +31,8 @@ enum OptionalKind {
     Air,
     Religion,
     Diplomacy,
+    Culture,
+    RockBand,
     Compatibility,
 }
 
@@ -94,7 +97,9 @@ impl RandomPolicy {
         let air = view.air_scopes();
         let mut religion_scopes = view.religion_scopes();
         let mut diplomacy_scopes = view.diplomatic_scopes().peekable();
-        let mut kinds = Vec::with_capacity(16);
+        let culture_scopes = view.culture_scopes();
+        let mut rock_band_scopes = view.rock_band_scopes();
+        let mut kinds = Vec::with_capacity(18);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -139,6 +144,12 @@ impl RandomPolicy {
         }
         if diplomacy_scopes.peek().is_some() {
             kinds.push(OptionalKind::Diplomacy);
+        }
+        if !culture_scopes.is_empty() {
+            kinds.push(OptionalKind::Culture);
+        }
+        if !rock_band_scopes.is_empty() {
+            kinds.push(OptionalKind::RockBand);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -262,6 +273,17 @@ impl RandomPolicy {
                 }),
                 OptionalKind::Religion => self.choose_religion(view, &mut religion_scopes),
                 OptionalKind::Diplomacy => self.choose_diplomacy(view, diplomacy_scopes.by_ref()),
+                OptionalKind::Culture => {
+                    self.choose_owned_order(culture_scopes.iter().copied(), |scope| {
+                        view.culture_options(scope)
+                            .into_iter()
+                            .filter(|choice| {
+                                !matches!(choice.availability, Availability::Unconfirmed { .. })
+                            })
+                            .map(|choice| Command::System(SystemCommand::Culture(choice.command)))
+                    })
+                }
+                OptionalKind::RockBand => self.choose_rock_band(view, &mut rock_band_scopes),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -340,6 +362,26 @@ impl RandomPolicy {
         None
     }
 
+    fn choose_rock_band(
+        &mut self,
+        view: &PlayerView<'_>,
+        scopes: &mut Vec<RockBandScope>,
+    ) -> Option<Command> {
+        let allowed = |command: &Command| self.activation.can_choose_optional(command);
+        while let Some(scope) = draw(&mut self.rng, scopes) {
+            let families = view.rock_band_scope_options(scope);
+            if let Some(command) =
+                ActionSpace::sample_families(&mut self.rng, families.iter(), &[], |family, rng| {
+                    let candidates = family.representative_commands(rng);
+                    choose_commands(rng, candidates, allowed)
+                })
+            {
+                return Some(command);
+            }
+        }
+        None
+    }
+
     fn choose_compatibility(&mut self, actions: &ActionSpace) -> Option<Command> {
         let families = actions
             .families
@@ -356,7 +398,11 @@ impl RandomPolicy {
                 | ActionFamily::Religion(_)
                 | ActionFamily::FoundReligion(_)
                 | ActionFamily::Diplomacy(_)
-                | ActionFamily::NegotiatedDeal(_) => false,
+                | ActionFamily::NegotiatedDeal(_)
+                | ActionFamily::Culture(_)
+                | ActionFamily::RockBand(_)
+                | ActionFamily::RockBandName(_)
+                | ActionFamily::RockBandPurchase(_) => false,
                 ActionFamily::Tactics(commands) => {
                     commands.iter().any(|command| !borrowed_tactics(command))
                 }

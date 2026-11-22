@@ -7,6 +7,11 @@ use crate::{
 };
 
 impl PlayerView<'_> {
+    pub(crate) fn culture_scopes(&self) -> Vec<DecisionScope> {
+        self.culture_decisions()
+            .map_or_else(Vec::new, |decisions| decisions.scopes())
+    }
+
     /// Culture decisions for one recruitment class or owned entity.
     pub fn culture_options(&self, scope: DecisionScope) -> Vec<DecisionChoice> {
         self.culture_decisions()
@@ -37,6 +42,20 @@ impl PlayerView<'_> {
         self.rock_band_decisions()
             .into_iter()
             .flat_map(|decisions| decisions.ids())
+    }
+
+    pub(crate) fn rock_band_scopes(&self) -> Vec<rock_bands::DecisionScope> {
+        self.rock_band_decisions()
+            .map_or_else(Vec::new, |decisions| decisions.scopes())
+    }
+
+    pub(crate) fn rock_band_scope_options(&self, scope: rock_bands::DecisionScope) -> Vec<Family> {
+        match scope {
+            rock_bands::DecisionScope::Purchase(city) => {
+                self.rock_band_purchase_options(city).into_iter().collect()
+            }
+            rock_bands::DecisionScope::Band(unit) => self.rock_band_options(unit),
+        }
     }
 
     /// Naming, promotions and concert options for one owned Rock Band.

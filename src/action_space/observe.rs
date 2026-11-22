@@ -123,32 +123,30 @@ pub(crate) fn from_observation_with_indexes(
             "Public Congress decision context was not requested",
         );
     }
-    if o.domains
-        .culture
-        .as_ref()
-        .is_some_and(|v| v.actions.is_some())
-        && o.domains.people.is_some()
-    {
-        out.families
-            .extend(crate::culture::action_options(rules, o));
-    } else {
-        missing(
-            &mut out,
-            ActionDomain::Culture,
-            "Owned culture action context was not requested",
-        );
-    }
-    if o.domains.rock_bands.is_none() {
-        missing(
-            &mut out,
-            ActionDomain::RockBand,
-            "Owned Rock Band state was not requested",
-        );
-    }
     if include_borrowed {
+        if o.domains
+            .culture
+            .as_ref()
+            .is_some_and(|v| v.actions.is_some())
+            && o.domains.people.is_some()
+        {
+            out.families
+                .extend(crate::culture::action_options(rules, o));
+        } else {
+            missing(
+                &mut out,
+                ActionDomain::Culture,
+                "Owned culture action context was not requested",
+            );
+        }
+        if o.domains.rock_bands.is_none() {
+            missing(
+                &mut out,
+                ActionDomain::RockBand,
+                "Owned Rock Band state was not requested",
+            );
+        }
         out.families.extend(crate::air::action_options(rules, o));
-    }
-    if include_borrowed {
         if o.domains.religion.is_some() {
             out.families
                 .extend(crate::religion::action_options(rules, o));

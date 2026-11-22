@@ -10,6 +10,12 @@ use crate::{
 pub(crate) const VENUE_UNCONFIRMED: &str =
     "Foreign venue buildings, parks and Music Censorship may be undisclosed";
 
+#[derive(Clone, Copy)]
+pub(crate) enum DecisionScope {
+    Purchase(CityId),
+    Band(UnitId),
+}
+
 pub(crate) struct Decisions<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
@@ -44,6 +50,28 @@ impl<'a> Decisions<'a> {
         })
     }
 
+    pub(crate) fn scopes(&self) -> Vec<DecisionScope> {
+        let mut scopes = Vec::new();
+        if self.can_afford_purchase() {
+            let mut cities: Vec<_> = self
+                .player
+                .cities
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    self.game
+                        .cities
+                        .get(id)
+                        .is_some_and(|city| city.owner == self.actor)
+                })
+                .collect();
+            cities.sort_unstable();
+            scopes.extend(cities.into_iter().map(DecisionScope::Purchase));
+        }
+        scopes.extend(self.ids().map(DecisionScope::Band));
+        scopes
+    }
+
     fn band(&self, id: UnitId) -> Option<(&Band, &Unit)> {
         let band = state(self.game)
             .bands
@@ -57,9 +85,14 @@ impl<'a> Decisions<'a> {
         Some((band, unit))
     }
 
-    fn can_purchase(&self, city: CityId) -> bool {
+    fn can_afford_purchase(&self) -> bool {
         self.player.civics.contains("cold_war")
+            && self.rules.units.contains_key("rock_band")
             && self.player.faith >= purchase_cost(self.rules, self.game, self.actor)
+    }
+
+    fn can_purchase(&self, city: CityId) -> bool {
+        self.can_afford_purchase()
             && ConstructionView::new(self.rules, self.game, self.actor, None)
                 .expect("known player")
                 .with_published_sightings(self.published_sightings)

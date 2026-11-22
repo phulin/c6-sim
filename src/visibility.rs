@@ -1579,9 +1579,10 @@ pub(crate) fn observe_decision(
             &view,
             indexes.map(|indexes| &indexes.construction),
         ),
-        DecisionInputMode::StockOptional => {
-            optional_construction_facts(rules, game, actor, &air_access)
-        }
+        DecisionInputMode::StockOptional => crate::query::construction::ConstructionFacts {
+            wonder_sites: crate::query::construction::observe_wonder_sites(game, actor),
+            ..Default::default()
+        },
     });
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
     let environment = crate::environment::observation(rules, game, actor);
@@ -1602,9 +1603,12 @@ pub(crate) fn observe_decision(
         &view,
         include_borrowed,
     ));
-    let culture = crate::culture::observation_with_rules(rules, game, actor);
+    let culture =
+        include_borrowed.then(|| crate::culture::observation_with_rules(rules, game, actor));
     let world_rankings = if full_observation {
-        world_rankings::observe(rules, game, actor, &culture)
+        culture
+            .as_ref()
+            .and_then(|culture| world_rankings::observe(rules, game, actor, culture))
     } else {
         None
     };
@@ -1615,14 +1619,14 @@ pub(crate) fn observe_decision(
             Some(graph) => graph.observe(game, &view.player),
             None => crate::research::planning::observe(rules, game, &view.player),
         }),
-        derived_appeal: Some(
+        derived_appeal: include_borrowed.then(|| {
             view.visible
                 .iter()
                 .copied()
                 .filter(|id| game.board.get(*id).is_some_and(|p| p.owner == Some(actor)))
                 .map(|id| (id, crate::geography::appeal_value(game, id)))
-                .collect(),
-        ),
+                .collect()
+        }),
         planting_sites: Some(
             view.units
                 .iter()
@@ -1667,16 +1671,16 @@ pub(crate) fn observe_decision(
         } else {
             crate::npc::observe_movement(game, actor)
         }),
-        culture: Some(culture),
+        culture,
         world_rankings,
-        people: Some(crate::culture::observe_people(game, actor)),
+        people: include_borrowed.then(|| crate::culture::observe_people(game, actor)),
         diplomacy: if include_borrowed {
             Some(crate::diplomacy::observe_with_rules(rules, game, actor))
         } else {
             crate::diplomacy::observe_paradrop_territory(rules, game, &view)
         },
         environment: Some(environment),
-        rock_bands: Some(crate::rock_bands::observation(rules, game, actor)),
+        rock_bands: include_borrowed.then(|| crate::rock_bands::observation(rules, game, actor)),
     };
     view.action_choices = Some(crate::engine::observed_primitive_choices(
         rules,
@@ -1685,49 +1689,6 @@ pub(crate) fn observe_decision(
         include_borrowed,
     ));
     Ok(view)
-}
-
-fn optional_construction_facts(
-    rules: &crate::rules::Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    air_access: &crate::air::BaseAccessIndex<'_>,
-) -> crate::query::construction::ConstructionFacts {
-    use crate::query::construction::{
-        CityConstructionFacts, ConstructionFacts, observe_wonder_sites,
-    };
-
-    let mut facts = ConstructionFacts {
-        wonder_sites: observe_wonder_sites(game, actor),
-        ..Default::default()
-    };
-    // Culture commands can deploy these units outside ordinary acquisition.
-    if ["naturalist", "rock_band"].into_iter().any(|key| {
-        rules
-            .units
-            .get(key)
-            .is_some_and(|unit| unit.domain == crate::rules::Domain::Air)
-    }) {
-        for (city, _) in game.cities.iter().filter(|(_, city)| city.owner == actor) {
-            let air_deployment_plots = crate::air::recruitment_slots(
-                rules,
-                game,
-                city,
-                |base| crate::air::occupancy(game, base),
-                Some(air_access),
-            )
-            .map(|(_, plot)| plot)
-            .collect();
-            facts.cities.insert(
-                city,
-                CityConstructionFacts {
-                    air_deployment_plots,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    facts
 }
 
 /// Sight permitted to a single observer, including that observer's concealment detection.
