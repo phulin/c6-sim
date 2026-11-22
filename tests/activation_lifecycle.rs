@@ -538,7 +538,7 @@ fn incoming_district_completion_grant_counts_in_outgoing_great_person_upkeep() {
 }
 
 #[test]
-fn regional_wonder_output_starts_accruing_at_the_next_settlement() {
+fn regional_wonder_production_reaches_later_cities_before_the_next_civic_income() {
     const WONDER: &str = "regional_workshop";
     const CIVIC: &str = "code_of_laws";
     let mut rules = Ruleset::stock();
@@ -640,11 +640,12 @@ fn regional_wonder_output_starts_accruing_at_the_next_settlement() {
     };
     let (production, culture) = rates(&sim);
     let (initial_work, initial_culture) = investments(&sim);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    let report = sim.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(sim.game.world.wonders.get(WONDER), Some(&host));
-    assert_eq!(
-        investments(&sim),
-        (initial_work + production, initial_culture + culture)
+    assert!(
+        report
+            .events
+            .contains(&format!("Completed wonder {WONDER}"))
     );
 
     let frame = sim.decision_frame().unwrap();
@@ -652,6 +653,10 @@ fn regional_wonder_output_starts_accruing_at_the_next_settlement() {
     let (next_production, next_culture) = rates(&sim);
     assert!(next_production > production);
     assert!(next_culture > culture);
+    assert_eq!(
+        investments(&sim),
+        (initial_work + next_production, initial_culture + culture)
+    );
     sim.execute(
         actor,
         Command::SetProduction {
@@ -664,7 +669,7 @@ fn regional_wonder_output_starts_accruing_at_the_next_settlement() {
     assert_eq!(
         investments(&sim),
         (
-            initial_work + production + next_production,
+            initial_work + 2 * next_production,
             initial_culture + culture + next_culture
         )
     );
