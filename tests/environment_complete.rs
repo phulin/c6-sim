@@ -2286,6 +2286,87 @@ fn river_flood_extent_follows_edges_over_wrap_and_skips_neighboring_rivers() {
 }
 
 #[test]
+fn river_flood_pillages_one_building_by_base_production_cost() {
+    let (rules, mut game, actor, city, _) = fixture();
+    river_board(&mut game);
+    let river = add_river(&mut game, 4, 6, 4);
+    let [campus, holy_site, center_plot, encampment] = river[..] else {
+        unreachable!()
+    };
+    let campus_district = add_power_test_district(&mut game, city, campus, "campus", None);
+    let holy_district = add_power_test_district(&mut game, city, holy_site, "holy_site", None);
+    let center_district = add_power_test_district(
+        &mut game,
+        city,
+        center_plot,
+        "city_center",
+        Some("monument"),
+    );
+    let encampment_district =
+        add_power_test_district(&mut game, city, encampment, "encampment", Some("barracks"));
+    game.cities.get_mut(city).unwrap().plot = center_plot;
+    game.board.get_mut(center_plot).unwrap().city = Some(city);
+    for (district, keys) in [
+        (campus_district, ["research_lab", "library", "university"]),
+        (holy_district, ["temple", "dar_e_mehr", "shrine"]),
+    ] {
+        for key in keys {
+            game.districts
+                .get_mut(district)
+                .unwrap()
+                .buildings
+                .install(key.into());
+        }
+    }
+    let civilization = std::mem::replace(
+        &mut game.players.get_mut(actor).unwrap().civilization,
+        "egypt".into(),
+    );
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, campus, 3);
+    let district = game.districts.get(campus_district).unwrap();
+    assert!(!district.pillaged);
+    assert!(district.buildings.is_unpillaged("research_lab"));
+    game.players.get_mut(actor).unwrap().civilization = civilization;
+
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, campus, 3);
+    let district = game.districts.get(campus_district).unwrap();
+    assert!(district.pillaged);
+    assert!(district.buildings.is_pillaged("research_lab"));
+    assert!(district.buildings.is_unpillaged("university"));
+    assert!(district.buildings.is_unpillaged("library"));
+    assert_eq!(
+        game.districts
+            .get(holy_district)
+            .unwrap()
+            .buildings
+            .pillaged()
+            .count(),
+        0
+    );
+    assert!(
+        game.districts
+            .get(center_district)
+            .unwrap()
+            .buildings
+            .is_unpillaged("monument")
+    );
+    assert!(
+        game.districts
+            .get(encampment_district)
+            .unwrap()
+            .buildings
+            .is_unpillaged("barracks")
+    );
+
+    let mut loaded: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+    resolve_disaster(&rules, &mut loaded, DisasterKind::Flood, campus, 1);
+    let buildings = &loaded.districts.get(campus_district).unwrap().buildings;
+    assert!(buildings.is_pillaged("research_lab"));
+    assert!(buildings.is_pillaged("university"));
+    assert!(buildings.is_unpillaged("library"));
+}
+
+#[test]
 fn great_bath_damage_protection_is_river_wide_and_faith_tracks_current_city() {
     let (rules, mut game, actor, city, _) = fixture();
     river_board(&mut game);

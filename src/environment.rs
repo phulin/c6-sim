@@ -1121,6 +1121,15 @@ fn resolve_disaster_footprint(
         if !infrastructure_immune && !drought && damage_improvement && p.road.exists() {
             p.route_pillaged = true;
         }
+        if kind == DisasterKind::Flood
+            && !infrastructure_immune
+            && p.city.is_none()
+            && let Some(owner) = p.owner
+            && let Some(district) = p.district.and_then(|did| game.districts.get_mut(did))
+            && pillage_flood_building(rules, district)
+        {
+            victims.insert(owner);
+        }
         if district_damage
             && let Some(d) = p.district.and_then(|d| game.districts.get_mut(d))
             && crate::production::district_completed(d)

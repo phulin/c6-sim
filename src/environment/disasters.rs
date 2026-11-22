@@ -779,19 +779,57 @@ pub fn river_corridor(game: &Game, start: PlotId) -> BTreeSet<PlotId> {
 }
 
 fn flood_protection(game: &Game, corridor: &BTreeSet<PlotId>) -> (bool, bool) {
-    let dam = game.districts.iter().any(|(_, d)| {
-        d.kind == "dam" && crate::production::district_operational(d) && corridor.contains(&d.plot)
-    });
-    let bath = corridor.iter().any(|&id| {
-        game.board
-            .get(id)
-            .is_some_and(|p| p.wonder.as_deref() == Some("great_bath"))
-    });
-    (dam, bath)
+    let floodplains = || {
+        corridor
+            .iter()
+            .filter_map(|&id| game.board.get(id).filter(|p| floodplain(p)))
+    };
+    if floodplains().any(|p| {
+        p.district
+            .and_then(|id| game.districts.get(id))
+            .is_some_and(|d| d.kind == "dam" && crate::production::district_operational(d))
+    }) {
+        return (true, false);
+    }
+    (
+        false,
+        floodplains().any(|p| p.wonder.as_deref() == Some("great_bath")),
+    )
 }
 
+/// The defenses actually responsible for mitigating a flood on this river.
 pub fn river_flood_protection(game: &Game, plot: PlotId) -> (bool, bool) {
     flood_protection(game, &river_corridor(game, plot))
+}
+
+pub(super) fn pillage_flood_building(rules: &Ruleset, district: &mut District) -> bool {
+    if matches!(district.kind.as_str(), "city_center" | "wonder")
+        || rules
+            .districts
+            .get(&district.kind)
+            .is_some_and(|definition| definition.defensible)
+    {
+        return false;
+    }
+    let Some(key) = district
+        .buildings
+        .unpillaged()
+        .filter_map(|key| {
+            rules
+                .buildings
+                .get(key)
+                .map(|building| (key, building.cost))
+        })
+        .max_by_key(|&(key, cost)| (cost, std::cmp::Reverse(key)))
+        .map(|(key, _)| key.clone())
+    else {
+        return false;
+    };
+    if matches!(key.as_str(), "flood_barrier" | "dar_e_mehr") {
+        return false;
+    }
+    district.buildings.set_pillaged(&key, true);
+    true
 }
 
 pub(super) fn river_flood(
