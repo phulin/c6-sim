@@ -89,6 +89,8 @@ pub enum TourismSource {
     TradePartners,
     Incoming,
     Improvements,
+    /// Tourism from Relics and Holy Cities.
+    Religious,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PolicyEffect {

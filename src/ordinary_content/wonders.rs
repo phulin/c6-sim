@@ -908,16 +908,22 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: Some("reformed_church"),
             placement: vec![Land, AdjacentDistrict("city_center".into())],
             amenities: 0,
-            effects: vec![ReligiousTourism(100), GreatWorkSlotsRelics(3)],
-            modifier_rules: vec![plot_yields_in_city_context(
-                RecipientCondition::SameCity,
-                RecipientCondition::Fact(Condition::Terrain(crate::model::Terrain::Tundra)),
-                vec![
-                    Add(Value::Food(100)),
-                    Add(Value::Production(100)),
-                    Add(Value::Culture(100)),
-                ],
-            )],
+            effects: vec![GreatWorkSlotsRelics(3)],
+            modifier_rules: vec![
+                plot_yields_in_city_context(
+                    RecipientCondition::SameCity,
+                    RecipientCondition::Fact(Condition::Terrain(crate::model::Terrain::Tundra)),
+                    vec![
+                        Add(Value::Food(100)),
+                        Add(Value::Production(100)),
+                        Add(Value::Culture(100)),
+                    ],
+                ),
+                local_city_modifier(vec![AddPercent(Value::Tourism {
+                    source: TourismSource::Religious,
+                    percent: 100,
+                })]),
+            ],
             grants: vec![],
         },
         WonderRule {

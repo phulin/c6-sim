@@ -251,7 +251,9 @@ impl Rule {
                 (
                     RecipientKind::City,
                     [RecipientCondition::SameCity],
-                    TourismSource::NationalParks | TourismSource::Improvements,
+                    TourismSource::NationalParks
+                    | TourismSource::Improvements
+                    | TourismSource::Religious,
                 )
                 | (
                     RecipientKind::Player,

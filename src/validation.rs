@@ -940,7 +940,7 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
     }) {
         return require(
             rule.wonder_tourism_percent().count() == rule.operations.len(),
-            "wonder Tourism modifier requires percentage operations for National Parks or improvements with City and SameCity, or Seaside Resorts with Player and SameOwner",
+            "wonder Tourism modifier requires percentage operations for National Parks, improvements or Religious Tourism with City and SameCity, or Seaside Resorts with Player and SameOwner",
         );
     }
     if rule.recipient == RecipientKind::Player {

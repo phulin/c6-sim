@@ -1185,7 +1185,7 @@ pub(crate) fn wonder_tourism_effects<'a>(
             .filter_map(move |effect| match *effect {
                 WonderEffect::Tourism(source, percent) => Some((Some(city), source, percent)),
                 WonderEffect::ReligiousTourism(percent) => {
-                    Some((Some(city), TourismSource::Relics, percent))
+                    Some((Some(city), TourismSource::Religious, percent))
                 }
                 WonderEffect::SeasideResortTourism(percent) => {
                     Some((None, TourismSource::SeasideResorts, percent))
@@ -1213,7 +1213,12 @@ pub fn tourism_percent(
         })
         .sum::<i32>();
     wonder_tourism_effects(rules, game, actor)
-        .filter(|(scope, kind, _)| *kind == source && scope.is_none_or(|id| id == city))
+        .filter(|(scope, kind, _)| {
+            // Relics also receive bonuses defined for all Religious Tourism.
+            (*kind == source
+                || (source == TourismSource::Relics && *kind == TourismSource::Religious))
+                && scope.is_none_or(|id| id == city)
+        })
         .fold(policy, |total, (_, _, percent)| total + percent)
 }
 pub fn no_religious_tourism_penalty(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {

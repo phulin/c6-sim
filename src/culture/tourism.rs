@@ -220,6 +220,8 @@ enum TourismScope {
 
 #[derive(Clone, Copy, Default)]
 struct CityTourismBonuses {
+    religious: i64,
+    relics: i64,
     national_parks: i64,
     improvements: i64,
     seaside_resorts: i64,
@@ -241,6 +243,30 @@ fn tourism_sources_in(
     let art_tourism = policy_tourism_percent(rules, game, actor, TourismSource::ArtAndArtifacts);
     let music_tourism = policy_tourism_percent(rules, game, actor, TourismSource::Music);
     let included = |city: CityId| !matches!(scope, TourismScope::City(id) if id != city);
+    let mut city_bonuses = BTreeMap::<CityId, CityTourismBonuses>::new();
+    let mut empire_seaside_percent = 100;
+    for (city, source, percent) in wonder_tourism_effects(rules, game, actor) {
+        let percent = i64::from(percent);
+        match (city, source) {
+            (Some(city), TourismSource::Religious) => {
+                city_bonuses.entry(city).or_default().religious += percent;
+            }
+            (Some(city), TourismSource::Relics) => {
+                city_bonuses.entry(city).or_default().relics += percent;
+            }
+            (Some(city), TourismSource::NationalParks) => {
+                city_bonuses.entry(city).or_default().national_parks += percent;
+            }
+            (Some(city), TourismSource::Improvements) => {
+                city_bonuses.entry(city).or_default().improvements += percent;
+            }
+            (Some(city), TourismSource::SeasideResorts) => {
+                city_bonuses.entry(city).or_default().seaside_resorts += percent;
+            }
+            (None, TourismSource::SeasideResorts) => empire_seaside_percent += percent,
+            _ => {}
+        }
+    }
     for (index, w) in game.systems.culture.works.iter().enumerate() {
         if game
             .systems
@@ -250,37 +276,42 @@ fn tourism_sources_in(
         {
             continue;
         }
-        let Some(slot) = w.location.slot() else { continue; };
+        let Some(slot) = w.location.slot() else {
+            continue;
+        };
         if !included(slot.city)
             || w.location.owner(game) != Some(actor)
             || !building(game, slot.city, &slot.building)
         {
             continue;
         }
-        let mut n = i64::from(effective_work_yields(game, w).1)
+        let base = i64::from(effective_work_yields(game, w).1)
             * if themed(game, slot.city, &slot.building) {
                 2
             } else {
                 1
             };
-        let mut percent =
-            100 + crate::diplomacy::great_work_tourism_percent(game, slot.city, w.kind);
+        let mut percent = 100
+            + i64::from(crate::diplomacy::great_work_tourism_percent(
+                game, slot.city, w.kind,
+            ));
         match w.kind {
-            WorkKind::Art(_) | WorkKind::Artifact => percent += art_tourism,
-            WorkKind::Music => percent += music_tourism,
+            WorkKind::Art(_) | WorkKind::Artifact => percent += i64::from(art_tourism),
+            WorkKind::Music => percent += i64::from(music_tourism),
             WorkKind::Writing if p.technologies.contains("printing") => percent += 100,
             _ => {}
         }
         if w.kind == WorkKind::Artifact {
-            percent += empire_bonus(game, actor, EmpireBonusKind::ArtifactTourism);
+            percent += i64::from(empire_bonus(game, actor, EmpireBonusKind::ArtifactTourism));
         }
         if w.kind == WorkKind::Relic {
-            n *= i64::from(reliquaries(rules, game, slot.city));
-            if game.world.wonders.get("st_basils_cathedral") == Some(&slot.city) {
-                percent += 100;
+            // Reliquaries and local Religious Tourism bonuses both modify the base.
+            percent += i64::from(reliquaries(rules, game, slot.city) - 1) * 100;
+            if let Some(bonuses) = city_bonuses.get(&slot.city) {
+                percent += bonuses.religious + bonuses.relics;
             }
         }
-        n = n * i64::from(percent) / 100;
+        let mut n = base * percent / 100;
         let congress_percent = 100 + crate::congress::work_tourism_percent(game, w.kind);
         n = n.saturating_mul(i64::from(congress_percent.max(0))) / 100;
         if w.kind == WorkKind::Relic {
@@ -300,24 +331,6 @@ fn tourism_sources_in(
             let unlock_era = rules.wonder_unlock_era(key).unwrap_or(Era::Ancient);
             out.secular +=
                 i64::from((2 + (era_number(p.era) - era_number(unlock_era)).max(0)) * percent);
-        }
-    }
-    let mut city_bonuses = BTreeMap::<CityId, CityTourismBonuses>::new();
-    let mut empire_seaside_percent = 100;
-    for (city, source, percent) in wonder_tourism_effects(rules, game, actor) {
-        let percent = i64::from(percent);
-        match (city, source) {
-            (Some(city), TourismSource::NationalParks) => {
-                city_bonuses.entry(city).or_default().national_parks += percent;
-            }
-            (Some(city), TourismSource::Improvements) => {
-                city_bonuses.entry(city).or_default().improvements += percent;
-            }
-            (Some(city), TourismSource::SeasideResorts) => {
-                city_bonuses.entry(city).or_default().seaside_resorts += percent;
-            }
-            (None, TourismSource::SeasideResorts) => empire_seaside_percent += percent,
-            _ => {}
         }
     }
     let park_percent = i64::from(crate::environment::park_tourism_percent(game, actor));
@@ -380,15 +393,12 @@ fn tourism_sources_in(
         }
     }
     for (_, r) in game.world.religions.iter() {
-        if r.holy_city
-            .is_some_and(|c| included(c) && owned(game, actor, c))
+        if let Some(city) = r
+            .holy_city
+            .filter(|&c| included(c) && owned(game, actor, c))
         {
-            out.religious +=
-                if game.world.wonders.get("st_basils_cathedral").copied() == r.holy_city {
-                    1600
-                } else {
-                    800
-                };
+            let local = city_bonuses.get(&city).map_or(0, |b| b.religious);
+            out.religious += 800 * (100 + local) / 100;
         }
     }
     if p.civics.contains("conservation") {

@@ -578,6 +578,149 @@ fn wonder_tourism_percent_is_scoped_to_current_city_and_owner() {
 }
 
 #[test]
+fn st_basils_cathedral_adds_base_relic_tourism_to_reliquaries() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target, WorkType};
+
+    let (rules, mut game, host, neighbor) = fixture();
+    let actor = PlayerId(0);
+    transfer_city(&rules, &mut game, neighbor, actor).unwrap();
+    for (city, plot) in [(host, PlotId(102)), (neighbor, PlotId(112))] {
+        district(&mut game, city, "holy_site", plot, &["temple"]);
+        game.systems
+            .culture
+            .works
+            .push(work(city, "temple", 0, WorkKind::Relic, "relic", actor));
+    }
+    let check = |game: &Game, expected: [i64; 2]| {
+        assert_eq!(
+            [host, neighbor]
+                .map(|city| culture::tourism_sources_in_city(&rules, game, actor, city).religious),
+            expected
+        );
+        assert_eq!(
+            culture::tourism_sources(&rules, game, actor).religious,
+            expected.iter().sum::<i64>()
+        );
+    };
+    let wonder = "st_basils_cathedral";
+    check(&game, [800, 800]);
+    game.world.wonders.insert(wonder.into(), host);
+    check(&game, [1600, 800]);
+    assert_eq!(culture::city_yields(&rules, &game, host).faith, 400);
+    assert_eq!(
+        culture::slots(&game, host)
+            .iter()
+            .filter(|slot| slot.building == wonder)
+            .count(),
+        3
+    );
+
+    let religion = game.world.religions.insert(Religion {
+        founder: actor,
+        holy_city: None,
+        name: "Reliquaries".into(),
+        beliefs: ["reliquaries".into()].into(),
+    });
+    for city in [host, neighbor] {
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .religion_followers
+            .insert(religion, 5);
+    }
+    game.world.wonders.remove(wonder);
+    check(&game, [2400, 2400]);
+    assert_eq!(culture::city_yields(&rules, &game, host).faith, 1200);
+    game.world.wonders.insert(wonder.into(), host);
+    check(&game, [3200, 2400]);
+    assert_eq!(culture::city_yields(&rules, &game, host).faith, 1200);
+
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::HeritageOrganization,
+        side: Side::A,
+        target: Target::Work(WorkType::Relic),
+        expires: game.turn + 1,
+    });
+    check(&game, [6400, 4800]);
+    game.systems.congress.active[0].side = Side::B;
+    check(&game, [0, 0]);
+}
+
+#[test]
+fn st_basils_cathedral_religious_tourism_follows_live_wonder_rules_and_ownership() {
+    let (mut rules, mut game, host, neighbor) = fixture();
+    let [actor, captor] = [PlayerId(0), PlayerId(1)];
+    transfer_city(&rules, &mut game, neighbor, actor).unwrap();
+    for (city, founder) in [(host, actor), (neighbor, captor)] {
+        game.world.religions.insert(Religion {
+            founder,
+            holy_city: Some(city),
+            name: format!("Religion of {founder:?}"),
+            beliefs: Default::default(),
+        });
+    }
+    let local = |rules: &Ruleset, game: &Game, actor, city| {
+        culture::tourism_sources_in_city(rules, game, actor, city).religious
+    };
+    let wonder = "st_basils_cathedral";
+    assert_eq!(local(&rules, &game, actor, host), 800);
+    game.world.wonders.insert(wonder.into(), host);
+    assert_eq!(local(&rules, &game, actor, host), 1600);
+    assert_eq!(local(&rules, &game, actor, neighbor), 800);
+    assert_eq!(
+        tourism_percent(&rules, &game, actor, host, TourismSource::Relics),
+        100
+    );
+
+    let definition = rules.wonders.get_mut(wonder).unwrap();
+    let religious = |percent| {
+        Operation::AddPercent(Value::Tourism {
+            source: TourismSource::Religious,
+            percent,
+        })
+    };
+    let rule_index = definition
+        .modifier_rules
+        .iter()
+        .position(|rule| rule.operations.contains(&religious(100)))
+        .unwrap();
+    definition.modifier_rules[rule_index].operations = vec![religious(50)];
+    assert_eq!(local(&rules, &game, actor, host), 1200);
+    rules
+        .wonders
+        .get_mut(wonder)
+        .unwrap()
+        .modifier_rules
+        .remove(rule_index);
+    assert_eq!(local(&rules, &game, actor, host), 800);
+
+    let definition = rules.wonders.get_mut(wonder).unwrap();
+    definition.effects.extend([
+        WonderEffect::ReligiousTourism(25),
+        WonderEffect::Tourism(TourismSource::Relics, 50),
+    ]);
+    assert_eq!(local(&rules, &game, actor, host), 1000);
+    assert_eq!(
+        tourism_percent(&rules, &game, actor, host, TourismSource::Religious),
+        25
+    );
+    assert_eq!(
+        tourism_percent(&rules, &game, actor, host, TourismSource::Relics),
+        75
+    );
+    game.systems
+        .culture
+        .works
+        .push(work(host, wonder, 0, WorkKind::Relic, "relic", actor));
+    assert_eq!(local(&rules, &game, actor, host), 2400);
+
+    transfer_city(&rules, &mut game, host, captor).unwrap();
+    assert_eq!(local(&rules, &game, actor, host), 0);
+    assert_eq!(local(&rules, &game, actor, neighbor), 800);
+    assert_eq!(local(&rules, &game, captor, host), 2400);
+}
+
+#[test]
 fn wonder_tourism_rules_require_supported_sources_operations_and_recipients() {
     let mut rules = stock_ruleset();
     let game = new_game(&rules, GameConfig::default()).unwrap();
@@ -620,7 +763,10 @@ fn wonder_tourism_rules_require_supported_sources_operations_and_recipients() {
         Rule {
             recipient: RecipientKind::Player,
             conditions: vec![RecipientCondition::SameOwner],
-            ..city
+            operations: vec![Operation::AddPercent(Value::Tourism {
+                source: TourismSource::Religious,
+                percent: 100,
+            })],
         },
     ] {
         rules
