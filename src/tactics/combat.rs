@@ -436,7 +436,8 @@ pub fn amphibious(game: &Game, id: UnitId) -> bool {
 pub fn heals_after_attack(game: &Game, id: UnitId) -> bool {
     has(game, id, "deck_crews") || has(game, id, "tactical_maintenance")
 }
-pub fn heals_neutral_sea(game: &Game, id: UnitId) -> bool {
+/// Territorial permission from a naval promotion. Activity rules apply separately.
+pub fn heals_outside_friendly_sea(game: &Game, id: UnitId) -> bool {
     ["auxiliary_ships", "supply_fleet", "supercarrier"]
         .iter()
         .any(|k| has(game, id, k))

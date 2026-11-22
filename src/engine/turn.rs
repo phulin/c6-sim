@@ -330,8 +330,8 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     {
         return;
     }
-    let territory = game.board.get(unit.plot).and_then(|p| p.owner);
-    if territory != Some(actor)
+    let plot_owner = game.board.get(unit.plot).and_then(|p| p.owner);
+    if plot_owner != Some(actor)
         && crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
             effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
         })
@@ -339,20 +339,22 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
         return;
     }
     let sea = definition.is_some_and(|d| d.domain == crate::rules::Domain::Sea);
-    let geography_bonus = if (sea || unit.embarked)
-        && !crate::territory::from_game(game, actor, territory).is_friendly()
+    let geography_bonus = crate::geography::healing_bonus(game, id);
+    let naval_bonus = if let Some(territory) = (sea || unit.embarked)
+        .then(|| crate::territory::from_game(game, actor, plot_owner))
+        .filter(|territory| !territory.is_friendly())
     {
-        let bonus = crate::geography::healing_bonus(game, id);
-        if bonus < 100
-            && !(sea
-                && (crate::tactics::heals_neutral_sea(game, id)
-                    || crate::civilization::complete::heals_neutral_sea(rules, game, id)))
-        {
+        let promotion = sea && crate::tactics::heals_outside_friendly_sea(game, id);
+        let knarr = sea
+            && territory == crate::territory::Territory::Neutral
+            && crate::civilization::complete::heals_neutral_sea(rules, game, id);
+        if !promotion && !knarr && geography_bonus < 100 {
             return;
         }
-        Some(bonus)
+        // Knarr and Auxiliary Ships each contribute 10 HP in neutral waters.
+        i32::from(knarr && promotion) * 10
     } else {
-        None
+        0
     };
     let hp = if sea && city_naval_full_heal(rules, game, actor, unit.plot) {
         100
@@ -362,10 +364,11 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
         let recovered_hp = [
             unit.hp,
             heal_base,
+            naval_bonus,
             crate::tactics::heal_bonus(rules, game, id),
             crate::religion::healing_bonus(rules, game, unit),
             crate::culture::healing_bonus(rules, game, id),
-            geography_bonus.unwrap_or_else(|| crate::geography::healing_bonus(game, id)),
+            geography_bonus,
             crate::congress::emergency_healing(game, actor, unit.plot),
         ]
         .into_iter()

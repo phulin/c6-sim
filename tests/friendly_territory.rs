@@ -4,7 +4,7 @@ use c6_sim::{
     Command, GameConfig, Simulator,
     diplomacy::{Alliance, AllianceKind},
     ids::{PlayerId, UnitId},
-    model::{Diplomacy, Governor, PlayerKind},
+    model::{Diplomacy, Governor, PlayerKind, Terrain, UnitActivity},
     rules::Ruleset,
     setup::new_game,
     territory::{self, Territory},
@@ -288,6 +288,147 @@ fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
     sim.execute(cs, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, actor);
 }
+
+fn prepare_naval_recovery(
+    sim: &mut Simulator,
+    unit: UnitId,
+    kind: &str,
+    terrain: Terrain,
+    peer: PlayerId,
+    territory: Territory,
+) {
+    let actor = sim.game.units.get(unit).unwrap().owner;
+    let relation = sim.game.diplomacy.relation_mut(actor, peer);
+    relation.open_borders = territory == Territory::Rival;
+    relation.at_war = territory == Territory::Hostile;
+    if territory == Territory::Friendly {
+        alliance(sim, actor, peer);
+    }
+    let owner = match territory {
+        Territory::Home => Some(actor),
+        Territory::Neutral => None,
+        Territory::Friendly | Territory::Rival | Territory::Hostile => Some(peer),
+    };
+    sim.game.systems.geography = Default::default();
+    let ship = sim.game.units.get_mut(unit).unwrap();
+    let plot = sim.game.board.get_mut(ship.plot).unwrap();
+    plot.terrain = terrain;
+    plot.owner = owner;
+    ship.kind = kind.into();
+    ship.hp = 40;
+    let movement = c6_sim::query::unit_stats(&sim.rules, &sim.game, unit)
+        .unwrap()
+        .movement;
+    let ship = sim.game.units.get_mut(unit).unwrap();
+    ship.movement = movement;
+    ship.movement_start = Some(movement);
+}
+
+#[test]
+fn naval_territorial_promotions_grant_ordinary_recovery_in_neutral_and_foreign_waters() {
+    for (unit, promotion) in [
+        ("galley", "auxiliary_ships"),
+        ("quadrireme", "supply_fleet"),
+        ("aircraft_carrier", "supercarrier"),
+    ] {
+        for (territory, expected) in [
+            (Territory::Home, 55),
+            (Territory::Friendly, 55),
+            (Territory::Neutral, 50),
+            (Territory::Rival, 45),
+            (Territory::Hostile, 45),
+        ] {
+            let (mut sim, a, b, cs, u) = fixture();
+            prepare_naval_recovery(&mut sim, u, unit, Terrain::Coast, b, territory);
+            sim.game
+                .units
+                .get_mut(u)
+                .unwrap()
+                .promotions
+                .insert(promotion.into());
+            recover_next_activation(&mut sim, a, cs);
+            assert_eq!(
+                sim.game.units.get(u).unwrap().hp,
+                expected,
+                "{promotion} in {territory:?} waters"
+            );
+        }
+    }
+}
+
+#[test]
+fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships() {
+    use Terrain::{Coast, Ocean};
+    use Territory::{Home, Hostile, Neutral, Rival};
+
+    for (kind, terrain, territory, auxiliary_ships, expected) in [
+        ("viking_longship", Coast, Neutral, false, 50),
+        ("viking_longship", Ocean, Neutral, false, 50),
+        ("viking_longship", Coast, Neutral, true, 60),
+        ("viking_longship", Ocean, Neutral, true, 60),
+        ("viking_longship", Coast, Home, true, 55),
+        ("viking_longship", Coast, Rival, false, 40),
+        ("viking_longship", Coast, Hostile, false, 40),
+        ("viking_longship", Coast, Hostile, true, 45),
+        ("quadrireme", Coast, Neutral, false, 40),
+        ("warrior", Coast, Neutral, false, 40),
+    ] {
+        let (mut sim, a, b, cs, u) = fixture();
+        let player = sim.game.players.get_mut(a).unwrap();
+        player.civilization = "norway".into();
+        player.leader = "harald_hardrada".into();
+        if terrain == Ocean {
+            player.technologies.insert("shipbuilding".into());
+        }
+        prepare_naval_recovery(&mut sim, u, kind, terrain, b, territory);
+        let unit = sim.game.units.get_mut(u).unwrap();
+        unit.embarked = kind == "warrior";
+        if auxiliary_ships {
+            unit.promotions.insert("auxiliary_ships".into());
+        }
+        recover_next_activation(&mut sim, a, cs);
+        assert_eq!(
+            sim.game.units.get(u).unwrap().hp,
+            expected,
+            "{kind} in {territory:?} {terrain:?}, Auxiliary Ships={auxiliary_ships}"
+        );
+    }
+}
+
+#[test]
+fn territorial_recovery_and_healing_after_attacking_require_separate_permissions() {
+    for (activity, promotions, expected) in [
+        (UnitActivity::Active, &["supercarrier"][..], 40),
+        (UnitActivity::Attacked, &["supercarrier"][..], 40),
+        (UnitActivity::Attacked, &["deck_crews"][..], 40),
+        (
+            UnitActivity::Attacked,
+            &["supercarrier", "deck_crews"][..],
+            45,
+        ),
+    ] {
+        let (mut sim, a, b, cs, u) = fixture();
+        prepare_naval_recovery(
+            &mut sim,
+            u,
+            "aircraft_carrier",
+            Terrain::Coast,
+            b,
+            Territory::Hostile,
+        );
+        let ship = sim.game.units.get_mut(u).unwrap();
+        ship.activity = activity;
+        ship.promotions
+            .extend(promotions.iter().map(|promotion| (*promotion).into()));
+        recover_next_activation(&mut sim, a, cs);
+        assert_eq!(
+            sim.game.units.get(u).unwrap().hp,
+            expected,
+            "{activity:?} with {promotions:?}"
+        );
+    }
+}
+
 #[test]
 fn ordinary_naval_recovery_accepts_allied_and_suzerain_water_not_open_borders() {
     for owner_cs in [false, true] {
