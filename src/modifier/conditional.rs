@@ -271,19 +271,23 @@ impl Adjustments {
     fn accumulate<'a>(contributions: impl Iterator<Item = WonderModifier<'a>>) -> Self {
         let mut total = Self::default();
         for contribution in contributions {
-            total.add.accumulate(contribution.adjustments.add);
-            total.percent.accumulate(contribution.adjustments.percent);
+            total.add_adjustments(contribution.adjustments);
         }
         total
     }
+
+    fn add_adjustments(&mut self, other: Self) {
+        self.add.accumulate(other.add);
+        self.percent.accumulate(other.percent);
+    }
 }
 
-/// An applicable rule from a completed wonder, in definition order.
+/// An applicable adjustment from a completed wonder, in definition order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WonderModifier<'a> {
     pub wonder: &'a str,
     pub city: CityId,
-    /// Absent for the legacy flat city yield field.
+    /// Absent for legacy city and plot yield adjustments.
     pub rule_index: Option<usize>,
     pub adjustments: Adjustments,
 }
@@ -544,7 +548,7 @@ impl<'a> RecipientFacts<'a> {
         range_bonus: u32,
         rule: &Rule,
     ) -> bool {
-        self.selects_recipient(rule)
+        self.selects_recipient(rule.recipient)
             && rule.conditions.iter().all(|condition| {
                 self.matches(
                     game,
@@ -557,10 +561,9 @@ impl<'a> RecipientFacts<'a> {
             })
     }
 
-    fn selects_recipient(&self, rule: &Rule) -> bool {
-        rule.recipient == self.kind
-            || (rule.recipient == RecipientKind::PlotInCityContext
-                && self.kind == RecipientKind::Plot)
+    fn selects_recipient(&self, kind: RecipientKind) -> bool {
+        self.kind == kind
+            || (kind == RecipientKind::PlotInCityContext && self.kind == RecipientKind::Plot)
     }
 
     pub(crate) fn assess(
@@ -583,7 +586,7 @@ impl<'a> RecipientFacts<'a> {
         rule: &Rule,
         channel: WonderChannel,
     ) -> bool {
-        self.selects_recipient(rule)
+        self.selects_recipient(rule.recipient)
             && rule.operations.iter().any(|&op| channel.selects(op))
             && self.rule_applies(game, Some(source_city), source_owner, source_plot, 0, rule)
     }
@@ -618,6 +621,74 @@ struct WonderSource<'a> {
 }
 
 impl<'a> WonderSource<'a> {
+    fn legacy_yield_modifier(self, yields: Yields) -> WonderModifier<'a> {
+        WonderModifier {
+            wonder: self.key,
+            city: self.city,
+            rule_index: None,
+            adjustments: Adjustments {
+                add: Values {
+                    yields,
+                    ..Values::default()
+                },
+                ..Adjustments::default()
+            },
+        }
+    }
+
+    fn legacy_plot_yields(
+        self,
+        facts: &RecipientFacts<'a>,
+        game: &'a Game,
+        effect: &WonderEffect,
+    ) -> Option<Yields> {
+        let plot = facts.plot?;
+        let matches =
+            |condition| facts.matches(game, Some(self.city), self.owner, || None, 0, &condition);
+        let same_city = || matches(RecipientCondition::SameCity);
+        let terrain_matches =
+            |terrain| matches(RecipientCondition::Fact(Condition::Terrain(terrain)));
+        match effect {
+            WonderEffect::PlotYields {
+                empire,
+                terrain,
+                feature,
+                improvement,
+                hills,
+                exclude_floodplains,
+                yields,
+            } if (*empire || same_city())
+                && terrain.is_none_or(terrain_matches)
+                && feature
+                    .is_none_or(|feature| matches(RecipientCondition::HasFeature(feature)))
+                && hills.is_none_or(|hills| plot.hills == hills)
+                && (!exclude_floodplains
+                    || matches(RecipientCondition::ExcludesFeature(Feature::Floodplains)))
+                && improvement
+                    .as_deref()
+                    .is_none_or(|kind| operating_improvement(plot) == Some(kind)) =>
+            {
+                Some(*yields)
+            }
+            WonderEffect::MineQuarryProduction(amount)
+                if same_city()
+                    && matches!(operating_improvement(plot), Some("mine" | "quarry")) =>
+            {
+                Some(Yields {
+                    production: *amount,
+                    ..Yields::ZERO
+                })
+            }
+            WonderEffect::TundraYields(yields)
+                if same_city() && terrain_matches(Terrain::Tundra) =>
+            {
+                Some(*yields)
+            }
+            WonderEffect::LakeYields(yields) if matches(RecipientCondition::Lake) => Some(*yields),
+            _ => None,
+        }
+    }
+
     fn matching_rules(
         self,
         facts: Option<RecipientFacts<'a>>,
@@ -663,7 +734,7 @@ fn wonder_sources<'a>(
 }
 
 /// Resolve the city and plot channels represented by [`Adjustments`] from live recipient facts.
-/// Results follow wonder key order, then rule declaration order.
+/// Results follow wonder key order, with legacy adjustments before declared rules.
 pub fn wonder_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -680,25 +751,30 @@ fn wonder_modifiers_in_channel<'a>(
 ) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
     let facts = RecipientFacts::resolve(rules, game, recipient);
     wonder_sources(rules, game).flat_map(move |source| {
-        let legacy = facts
+        let flat_yields = matches!(channel, WonderChannel::All | WonderChannel::FlatYields);
+        let legacy_city = facts
             .as_ref()
             .filter(|facts| {
-                matches!(channel, WonderChannel::All | WonderChannel::FlatYields)
+                flat_yields
                     && facts.kind == RecipientKind::City
                     && facts.city_id == source.city
                     && source.definition.yields != Yields::ZERO
             })
-            .map(|_| WonderModifier {
-                wonder: source.key,
-                city: source.city,
-                rule_index: None,
-                adjustments: Adjustments {
-                    add: Values {
-                        yields: source.definition.yields,
-                        ..Values::default()
-                    },
-                    ..Adjustments::default()
-                },
+            .map(|_| source.legacy_yield_modifier(source.definition.yields));
+        let legacy_plot = facts
+            .as_ref()
+            .filter(|facts| {
+                flat_yields
+                    && facts.selects_recipient(RecipientKind::PlotInCityContext)
+                    && facts.location.same_owner(source.owner)
+            })
+            .cloned()
+            .into_iter()
+            .flat_map(move |facts| {
+                source.definition.effects.iter().filter_map(move |effect| {
+                    let yields = source.legacy_plot_yields(&facts, game, effect)?;
+                    Some(source.legacy_yield_modifier(yields))
+                })
             });
         let matched =
             source
@@ -709,7 +785,7 @@ fn wonder_modifiers_in_channel<'a>(
                     rule_index: Some(index),
                     adjustments: Adjustments::from_operations(&rule.operations),
                 });
-        legacy.into_iter().chain(matched)
+        legacy_city.into_iter().chain(legacy_plot).chain(matched)
     })
 }
 
@@ -1161,17 +1237,23 @@ pub(crate) fn city_modifiers(
     ))
 }
 
+/// Legacy grants extend the running policy yields before infrastructure is added.
 pub(crate) fn plot_modifiers(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     plot: PlotId,
-) -> Adjustments {
-    Adjustments::accumulate(wonder_modifiers(
-        rules,
-        game,
-        Recipient::Plot { city, plot },
-    ))
+    mut policy_and_legacy: Yields,
+) -> (Yields, Adjustments) {
+    let mut declared = Adjustments::default();
+    for grant in wonder_modifiers(rules, game, Recipient::Plot { city, plot }) {
+        if grant.rule_index.is_some() {
+            declared.add_adjustments(grant.adjustments);
+        } else {
+            policy_and_legacy += grant.adjustments.add.yields;
+        }
+    }
+    (policy_and_legacy, declared)
 }
 
 #[cfg(test)]

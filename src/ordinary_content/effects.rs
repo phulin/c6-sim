@@ -652,57 +652,16 @@ pub(crate) fn plot_yields_from_base(
     plot: PlotId,
     base: Yields,
 ) -> Yields {
-    let Some(c) = game.cities.get(city) else {
+    if game.cities.get(city).is_none() || game.board.get(plot).is_none() {
         return Yields::ZERO;
-    };
-    let Some(p) = game.board.get(plot) else {
-        return Yields::ZERO;
-    };
-    let mut out = plot_policy_modifiers(rules, game, city, plot)
+    }
+    let policy = plot_policy_modifiers(rules, game, city, plot)
         .fold(Yields::ZERO, |total, modifier| {
             total + modifier.adjustments.add.yields
         });
-    for (_, source, e) in wonder_effects(rules, game, c.owner) {
-        match *e {
-            WonderEffect::PlotYields {
-                empire,
-                terrain,
-                feature,
-                ref improvement,
-                hills,
-                exclude_floodplains,
-                yields,
-            } if (empire || source == city)
-                && terrain.is_none_or(|t| p.terrain == t)
-                && feature.is_none_or(|f| p.feature == Some(f))
-                && hills.is_none_or(|h| p.hills == h)
-                && (!exclude_floodplains || p.feature != Some(Feature::Floodplains))
-                && improvement.as_ref().is_none_or(|k| {
-                    p.improvement
-                        .as_ref()
-                        .is_some_and(|i| !i.pillaged && i.kind == *k)
-                }) =>
-            {
-                out += yields
-            }
-            WonderEffect::MineQuarryProduction(n)
-                if source == city
-                    && p.improvement.as_ref().is_some_and(|i| {
-                        !i.pillaged && matches!(i.kind.as_str(), "mine" | "quarry")
-                    }) =>
-            {
-                out.production += n
-            }
-            WonderEffect::TundraYields(y) if source == city && p.terrain == Terrain::Tundra => {
-                out += y
-            }
-            WonderEffect::LakeYields(y) if super::wonders::is_lake(game, plot) => out += y,
-            _ => {}
-        }
-    }
+    let (mut out, wonder) = plot_modifiers(rules, game, city, plot, policy);
     out += infrastructure_plot_yields(rules, game, city, plot);
     out += ordinary_building_plot_yields(rules, game, city, plot);
-    let wonder = plot_modifiers(rules, game, city, plot);
     let total = base + out + wonder.add.yields;
     if wonder.percent.yields == Yields::ZERO {
         total

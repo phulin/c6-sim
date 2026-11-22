@@ -18,7 +18,7 @@ use c6_sim::{
         Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind, Rule,
         Target, Value, wonder_modifiers,
     },
-    ordinary_content::{self, CityCondition, WonderEffect},
+    ordinary_content::{self, CityCondition, PolicyEffect, WonderEffect},
     production, query,
     rock_bands::{self, Band},
     rules::{Domain, Ruleset},
@@ -916,6 +916,33 @@ fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
         production: 100,
         ..Yields::ZERO
     };
+    let mut legacy = rules.clone();
+    let definition = legacy.wonders.get_mut("huey_teocalli").unwrap();
+    definition
+        .modifier_rules
+        .retain(|rule| rule.recipient == RecipientKind::Plot);
+    definition
+        .effects
+        .push(WonderEffect::LakeYields(lake_yields));
+    let grant = wonder_modifiers(
+        &legacy,
+        &game,
+        Recipient::Plot {
+            city: host,
+            plot: foreign_adjacent,
+        },
+    )
+    .next()
+    .unwrap();
+    assert_eq!(
+        (grant.wonder, grant.city, grant.rule_index),
+        ("huey_teocalli", host, None)
+    );
+    assert_eq!(grant.adjustments.add.yields, lake_yields);
+    assert_eq!(
+        ordinary_content::plot_yields(&legacy, &game, rival, foreign_adjacent),
+        Yields::ZERO
+    );
     assert_eq!(
         ordinary_content::amenities(&rules, &game, host),
         amenity_baseline + 2
@@ -951,6 +978,10 @@ fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
         Yields::ZERO
     );
 
+    assert_eq!(
+        ordinary_content::plot_yields(&legacy, &game, friendly, friendly_lake),
+        Yields::ZERO
+    );
     engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
     assert_eq!(
         ordinary_content::amenities(&rules, &game, host),
@@ -1006,6 +1037,26 @@ fn ruhr_valley_requires_an_operating_mine_or_quarry_in_its_city_context() {
             query::worked_plot_yields(&legacy, &game, host, tile)
         );
     }
+    game.board
+        .get_mut(tile)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .kind = "mine".into();
+    legacy
+        .wonders
+        .get_mut("ruhr_valley")
+        .unwrap()
+        .effects
+        .extend([
+            WonderEffect::MineQuarryProduction(i32::MAX),
+            WonderEffect::MineQuarryProduction(-23),
+        ]);
+    assert_eq!(
+        ordinary_content::plot_yields(&legacy, &game, host, tile).production,
+        i32::MAX - 23
+    );
 }
 
 #[test]
@@ -1080,6 +1131,150 @@ fn petra_adds_yields_only_to_the_host_citys_owned_desert_without_floodplains() {
         );
     }
     assert_eq!(query::city_yields(&rules, &game, host) - before_city, petra);
+}
+
+#[test]
+fn legacy_wonder_plot_yields_keep_serialized_conditions_and_pipeline_order() {
+    let (mut rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 9, 4);
+    let friendly = city(&mut game, OWNER, 4, 4);
+    let rival = city(&mut game, RIVAL, 17, 4);
+    let tile = plot(&game, 8, 4);
+    let improvement = "custom_mine";
+    rules
+        .improvements
+        .insert(improvement.into(), rules.improvements["mine"].clone());
+    let p = claim(&mut game, host, tile);
+    p.terrain = Terrain::Tundra;
+    p.feature = Some(Feature::Woods);
+    p.hills = true;
+    p.improvement = Some(Improvement {
+        kind: improvement.into(),
+        pillaged: false,
+    });
+    let eligible_plot = p.clone();
+    let campus = plot(&game, 9, 3);
+    district(&mut game, host, campus, "campus", &["library"]);
+
+    let plot_rule = |operations| Rule {
+        recipient: RecipientKind::PlotInCityContext,
+        conditions: vec![RecipientCondition::SameCity],
+        operations,
+    };
+    rules
+        .buildings
+        .get_mut("library")
+        .unwrap()
+        .modifier_rules
+        .push(plot_rule(vec![Operation::Add(Value::Science(200))]));
+    rules.policies.get_mut("urban_planning").unwrap().effects =
+        vec![PolicyEffect::ImprovementYields(
+            improvement.into(),
+            Yields {
+                gold: i32::MAX - 100,
+                ..Yields::ZERO
+            },
+        )];
+    let owner = game.players.get_mut(OWNER).unwrap();
+    owner.civics.insert("code_of_laws".into());
+    owner.policies.insert("urban_planning".into());
+
+    let structured = Yields {
+        food: 50,
+        gold: 200,
+        science: i32::MAX,
+        ..Yields::ZERO
+    };
+    let petra = rules.wonders.get_mut("petra").unwrap();
+    petra.effects = serde_json::from_value(serde_json::json!([{ "PlotYields": {
+        "empire": false, "terrain": "Tundra", "feature": "Woods", "improvement": improvement,
+        "hills": true, "exclude_floodplains": true, "yields": structured
+    }}]))
+    .unwrap();
+    petra.modifier_rules = vec![plot_rule(vec![
+        Operation::Add(Value::Science(-100)),
+        Operation::Add(Value::Food(25)),
+        Operation::AddPercent(Value::Food(-20)),
+    ])];
+    let basil = rules.wonders.get_mut("st_basils_cathedral").unwrap();
+    basil.modifier_rules.clear();
+    basil.effects.push(WonderEffect::TundraYields(Yields {
+        gold: -100,
+        ..Yields::ZERO
+    }));
+    for key in ["st_basils_cathedral", "petra"] {
+        game.world.wonders.insert(key.into(), host);
+    }
+    let grants: Vec<_> = wonder_modifiers(
+        &rules,
+        &game,
+        Recipient::Plot {
+            city: host,
+            plot: tile,
+        },
+    )
+    .collect();
+    assert_eq!(
+        grants
+            .iter()
+            .map(|grant| (grant.wonder, grant.city, grant.rule_index))
+            .collect::<Vec<_>>(),
+        [
+            ("petra", host, None),
+            ("petra", host, Some(0)),
+            ("st_basils_cathedral", host, None)
+        ]
+    );
+    assert_eq!(grants[0].adjustments.add.yields, structured);
+    // The first legacy Gold grant saturates against the active policy.
+    // Library Science is added before the declared wonder adjustment.
+    let expected = Yields {
+        food: 60,
+        gold: i32::MAX - 100,
+        science: i32::MAX - 100,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, host, tile),
+        expected
+    );
+    let base = query::tile_yields(&rules, &game, tile);
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, host, tile).food,
+        (base.food + 75) * 4 / 5
+    );
+
+    let has_structured_grant = |game: &Game, city| {
+        wonder_modifiers(&rules, game, Recipient::Plot { city, plot: tile })
+            .any(|grant| grant.wonder == "petra" && grant.rule_index.is_none())
+    };
+    game.board.get_mut(tile).unwrap().owner = Some(RIVAL);
+    assert!(has_structured_grant(&game, host));
+    assert!(!has_structured_grant(&game, friendly));
+    assert!(!has_structured_grant(&game, rival));
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, host, tile),
+        Yields::ZERO
+    );
+
+    type PlotChange = fn(&mut Plot);
+    let changes: [(&str, PlotChange); 5] = [
+        ("terrain", |p| p.terrain = Terrain::Plains),
+        ("feature", |p| p.feature = Some(Feature::Marsh)),
+        ("hills", |p| p.hills = false),
+        ("improvement key", |p| {
+            p.improvement.as_mut().unwrap().kind = "mine".into()
+        }),
+        ("pillaged", |p| {
+            p.improvement.as_mut().unwrap().pillaged = true
+        }),
+    ];
+    for (field, change) in changes {
+        let p = game.board.get_mut(tile).unwrap();
+        *p = eligible_plot.clone();
+        change(p);
+        assert!(!has_structured_grant(&game, host), "{field}");
+    }
 }
 
 #[test]
