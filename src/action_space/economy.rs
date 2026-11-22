@@ -103,12 +103,11 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
                 );
                 continue;
             };
-            let slots =
-                crate::city_economy::specialist_slots_for_district(rules, d).min(c.population);
-            let old = state
-                .and_then(|s| s.specialists.get(district))
-                .copied()
-                .unwrap_or(0);
+            let slots = crate::city_economy::specialist_slots_for_district(rules, d);
+            if slots == 0 {
+                continue;
+            }
+            let old = state.and_then(|s| s.specialists.get(district)).copied();
             let others = state.map_or(0, |s| {
                 s.locked_tiles.len() as u64
                     + s.specialists
@@ -117,8 +116,8 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
                         .map(|(_, n)| u64::from(*n))
                         .sum::<u64>()
             });
-            for count in 0..=slots {
-                if count != old
+            for count in 0..=slots.min(c.population) {
+                if Some(count) != old
                     && others.saturating_add(u64::from(count)) <= u64::from(c.population)
                 {
                     known.push(C::AssignSpecialists {

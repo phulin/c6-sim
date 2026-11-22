@@ -1,7 +1,26 @@
-//! Once-only stock capability installation, after unique replacements exist.
-//! Runtime specialist calculations read the installed definitions directly.
-use crate::{rules::Ruleset, yields::Yields};
+//! Specialist capabilities from the district and its operating buildings.
+use crate::{model::District, rules::Ruleset, yields::Yields};
 
+pub(super) fn jobs(rules: &Ruleset, district: &District) -> (u32, Yields) {
+    let Some(baseline) = rules
+        .districts
+        .get(&district.kind)
+        .and_then(|d| d.specialist_yields)
+    else {
+        return (0, Yields::ZERO);
+    };
+    district
+        .operating_buildings()
+        .filter_map(|key| rules.buildings.get(key))
+        .fold((0_u32, baseline), |(slots, yields), building| {
+            (
+                slots.saturating_add(building.specialist_slots),
+                yields + building.specialist_yield_bonus,
+            )
+        })
+}
+
+/// Install stock capabilities once, after unique replacements exist.
 pub(crate) fn install(rules: &mut Ruleset) {
     let y = |food, production, gold, science, culture, faith| Yields {
         food,

@@ -1,10 +1,14 @@
 //! Approximate city economy with explicit citizen policy and deterministic borders.
 //! See `docs/city-economy.md` for city rules and approximations.
+mod assignments;
 pub(crate) mod specialists;
 
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) use assignments::add_citizen_yields;
+pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
@@ -17,6 +21,7 @@ pub struct CityState {
     pub culture_tiles: u32,
     pub purchased_tiles: u32,
     pub locked_tiles: BTreeSet<PlotId>,
+    /// Exact district counts, including zero. Districts absent here use the city focus.
     pub specialists: BTreeMap<DistrictId, u32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,15 +381,12 @@ pub(crate) fn prepare(
             count,
         } => {
             let c = owned_city(game, actor, city)?;
-            if !c.districts.contains(&district) || count > specialist_slots(rules, game, district) {
+            let slots = specialist_slots(rules, game, district);
+            if !c.districts.contains(&district) || slots == 0 || count > slots {
                 return Err("invalid district specialist assignment".into());
             }
             let s = city_state(game, city);
-            let old = s
-                .and_then(|s| s.specialists.get(&district))
-                .copied()
-                .unwrap_or(0);
-            if old == count {
+            if s.and_then(|s| s.specialists.get(&district)) == Some(&count) {
                 return Err("specialist assignment unchanged".into());
             }
             let others = s.map_or(0, |s| {
@@ -442,11 +444,7 @@ impl Plan {
             }
             Operation::AssignSpecialists { district, count } => {
                 let s = game.systems.city_economy.cities.entry(city).or_default();
-                if count == 0 {
-                    s.specialists.remove(&district);
-                } else {
-                    s.specialists.insert(district, count);
-                }
+                s.specialists.insert(district, count);
             }
         }
         assign_citizens(rules, game, city);
@@ -531,66 +529,7 @@ pub fn specialist_slots(rules: &Ruleset, game: &Game, district: DistrictId) -> u
 }
 
 pub fn specialist_slots_for_district(rules: &Ruleset, district: &District) -> u32 {
-    if !crate::production::district_operational(district)
-        || rules
-            .districts
-            .get(&district.kind)
-            .and_then(|d| d.specialist_yields)
-            .is_none()
-    {
-        return 0;
-    }
-    district
-        .operating_buildings()
-        .filter_map(|key| rules.buildings.get(key))
-        .fold(0_u32, |slots, building| {
-            slots.saturating_add(building.specialist_slots)
-        })
-}
-fn specialist_yield_per_citizen(rules: &Ruleset, district: &District) -> Yields {
-    if !crate::production::district_operational(district) {
-        return Yields::ZERO;
-    }
-    let Some(baseline) = rules
-        .districts
-        .get(&district.kind)
-        .and_then(|d| d.specialist_yields)
-    else {
-        return Yields::ZERO;
-    };
-    district
-        .operating_buildings()
-        .filter_map(|key| rules.buildings.get(key))
-        .fold(baseline, |yields, building| {
-            yields + building.specialist_yield_bonus
-        })
-}
-fn multiply_specialist_yields(yields: Yields, count: u32) -> Yields {
-    let scale = |value: i32| {
-        (i64::from(value) * i64::from(count)).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-    };
-    Yields {
-        food: scale(yields.food),
-        production: scale(yields.production),
-        gold: scale(yields.gold),
-        science: scale(yields.science),
-        culture: scale(yields.culture),
-        faith: scale(yields.faith),
-    }
-}
-pub fn specialist_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
-    let mut y = Yields::ZERO;
-    if let Some(s) = city_state(game, city) {
-        for (id, n) in &s.specialists {
-            if let Some(d) = game.districts.get(*id) {
-                y += multiply_specialist_yields(
-                    specialist_yield_per_citizen(rules, d),
-                    (*n).min(specialist_slots(rules, game, *id)),
-                );
-            }
-        }
-    }
-    y
+    specialists::jobs(rules, district).0
 }
 
 pub(crate) fn population_yields(population: u32) -> Yields {
@@ -625,126 +564,7 @@ fn focus_score(focus: CitizenFocus, y: Yields) -> i64 {
         CitizenFocus::Faith => i64::from(y.faith) * 10 + food,
     }
 }
-pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
-    let workable = crate::query::workable_plots_with_rules(rules, game, city);
-    citizen_tiles_from_workable(rules, game, city, workable)
-}
-fn citizen_tiles_from_workable(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    workable: Vec<PlotId>,
-) -> Vec<PlotId> {
-    let (mut chosen, ranked) = select_citizen_tiles(rules, game, city, workable, |_| ());
-    chosen.extend(ranked.into_iter().map(|tile| tile.plot));
-    chosen
-}
 
-pub(crate) fn add_citizen_tile_yields(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    total: &mut Yields,
-) {
-    let workable = crate::query::workable_plots_with_rules(rules, game, city);
-    let (locked, ranked) = select_citizen_tiles(rules, game, city, workable, |yields| yields);
-    // Yields saturate, so keep the order in which citizens work their tiles.
-    for plot in locked {
-        *total += crate::query::worked_plot_yields(rules, game, city, plot);
-    }
-    for tile in ranked {
-        *total += tile.yields;
-    }
-}
-
-struct RankedCitizenTile<T> {
-    score: i64,
-    plot: PlotId,
-    yields: T,
-}
-
-fn select_citizen_tiles<T>(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    workable: Vec<PlotId>,
-    retain_yields: impl Fn(Yields) -> T,
-) -> (Vec<PlotId>, Vec<RankedCitizenTile<T>>) {
-    let Some(c) = game.cities.get(city) else {
-        return (Vec::new(), Vec::new());
-    };
-    let s = city_state(game, city);
-    let specialists = s
-        .map_or(0, |s| {
-            s.specialists
-                .iter()
-                .map(|(d, n)| (*n).min(specialist_slots(rules, game, *d)))
-                .sum::<u32>()
-        })
-        .min(c.population);
-    let capacity = c.population.saturating_sub(specialists) as usize;
-    let locked: Vec<_> = s
-        .into_iter()
-        .flat_map(|s| s.locked_tiles.iter())
-        .copied()
-        .filter(|p| *p != c.plot && workable.contains(p))
-        .take(capacity)
-        .collect();
-    let open_slots = capacity - locked.len();
-    if open_slots == 0 {
-        return (locked, Vec::new());
-    }
-    let mut remaining: Vec<_> = workable
-        .into_iter()
-        .filter(|p| *p != c.plot && !locked.contains(p))
-        .map(|plot| {
-            let yields = crate::query::worked_plot_yields(rules, game, city, plot);
-            RankedCitizenTile {
-                score: focus_score(c.focus, yields),
-                plot,
-                yields: retain_yields(yields),
-            }
-        })
-        .collect();
-    remaining.sort_unstable_by_key(|tile| (std::cmp::Reverse(tile.score), tile.plot));
-    remaining.truncate(open_slots);
-    (locked, remaining)
-}
-pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
-    let workable = crate::query::workable_plots_with_rules(rules, game, city);
-    normalize_assignments(rules, game, city, &workable);
-    let tiles = citizen_tiles_from_workable(rules, game, city, workable)
-        .into_iter()
-        .collect();
-    if let Some(c) = game.cities.get_mut(city) {
-        c.worked_plots = tiles;
-    }
-}
-fn normalize_assignments(rules: &Ruleset, game: &mut Game, city: CityId, workable: &[PlotId]) {
-    let Some(c) = game.cities.get(city) else {
-        return;
-    };
-    let population = c.population;
-    let center = c.plot;
-    let slots: BTreeMap<_, _> = c
-        .districts
-        .iter()
-        .map(|d| (*d, specialist_slots(rules, game, *d)))
-        .collect();
-    if let Some(s) = game.systems.city_economy.cities.get_mut(&city) {
-        s.locked_tiles
-            .retain(|p| *p != center && workable.contains(p));
-        while s.locked_tiles.len() > population as usize {
-            s.locked_tiles.pop_last();
-        }
-        let mut free = population - s.locked_tiles.len() as u32;
-        s.specialists.retain(|d, n| {
-            *n = (*n).min(slots.get(d).copied().unwrap_or(0)).min(free);
-            free -= *n;
-            *n > 0
-        });
-    }
-}
 /// Happiness is derived from the city's Amenity balance under Gathering Storm rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HappinessLevel {

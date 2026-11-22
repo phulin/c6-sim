@@ -119,6 +119,127 @@ fn choose_required(sim: &mut Simulator, actor: PlayerId) {
 }
 
 #[test]
+fn automatic_jobs_follow_focus_and_locks_and_explicit_zero_survives_repair() {
+    let (mut sim, actor, city) = fixture();
+    let campus = district(&mut sim, city, "campus", &["library", "university"]);
+    let district_plot = sim.game.districts.get(campus).unwrap().plot;
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let worked: Vec<_> = c6_sim::query::workable_plots_with_rules(&sim.rules, &sim.game, city)
+        .into_iter()
+        .filter(|plot| *plot != center)
+        .take(2)
+        .collect();
+    assert_eq!(worked.len(), 2);
+    let c = sim.game.cities.get_mut(city).unwrap();
+    c.population = 2;
+    c.focus = CitizenFocus::Balanced;
+    let territory = [center, district_plot, worked[0], worked[1]].into();
+    let previous = std::mem::replace(&mut c.territory, territory);
+    for plot in previous.difference(&c.territory) {
+        sim.game.board.get_mut(*plot).unwrap().owner = None;
+    }
+    for &plot in &worked {
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Plains,
+            owner: Some(actor),
+            ..Default::default()
+        };
+    }
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(economy::citizen_tiles(&sim.rules, &sim.game, city), worked);
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city),
+        Yields::ZERO
+    );
+
+    sim.execute(
+        actor,
+        Command::SetCitizenFocus {
+            city,
+            focus: CitizenFocus::Science,
+        },
+    )
+    .unwrap();
+    assert!(sim.game.cities.get(city).unwrap().worked_plots.is_empty());
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        400
+    );
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::CityEconomy(Economy::LockTile {
+            city,
+            plot: worked[1],
+            locked: true,
+        })),
+    )
+    .unwrap();
+    assert_eq!(
+        economy::citizen_tiles(&sim.rules, &sim.game, city),
+        [worked[1]]
+    );
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        200
+    );
+
+    let c = sim.game.cities.get_mut(city).unwrap();
+    c.population = 5;
+    c.amenities_bonus = 0;
+    let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
+    sim.game.cities.get_mut(city).unwrap().amenities_bonus = -amenities;
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    let automatic = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+    assert_eq!(
+        economy::citizen_tiles(&sim.rules, &sim.game, city),
+        [worked[1], worked[0]]
+    );
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city).science,
+        400
+    );
+    let zero = Economy::AssignSpecialists {
+        city,
+        district: campus,
+        count: 0,
+    };
+    let command = Command::System(SystemCommand::CityEconomy(zero.clone()));
+    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(action_space::from_observation(&sim.rules, &observation)
+        .families
+        .iter()
+        .any(|f| matches!(&f.choices, ActionFamily::CityEconomy(commands) if commands.contains(&zero))));
+    assert!(sim.decision().legal_commands.contains(&command));
+    assign(&mut sim, actor, city, campus, 0);
+    assert!(sim.validate(actor, &command).is_err());
+    let explicit = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+    assert_eq!(explicit - automatic, y(0, 0, 200, -400, 0, 0));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    for pillaged in [true, false] {
+        sim.game.districts.get_mut(campus).unwrap().pillaged = pillaged;
+        economy::assign_citizens(&sim.rules, &mut sim.game, city);
+        assert_eq!(
+            sim.game.systems.city_economy.cities[&city]
+                .specialists
+                .get(&campus),
+            Some(&0)
+        );
+    }
+    assert_eq!(
+        c6_sim::query::city_yields(&sim.rules, &sim.game, city),
+        explicit
+    );
+    let food = sim.game.cities.get(city).unwrap().food;
+    economy::advance_growth(&sim.rules, &mut sim.game, city, explicit.food);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().food - food,
+        explicit.food - 5 * 200
+    );
+}
+
+#[test]
 fn seven_chains_execute_all_assigned_counts_and_tier_three_additions() {
     for (kind, chain, base, bonus) in [
         (
@@ -314,11 +435,12 @@ fn worship_alternatives_plants_and_unique_replacements_execute() {
     ] {
         let (mut sim, actor, city) = fixture();
         let d = district(&mut sim, city, kind, &buildings);
+        assign(&mut sim, actor, city, d, 0);
         let before = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
         assign(&mut sim, actor, city, d, 1);
         assert_eq!(
             c6_sim::query::city_yields(&sim.rules, &sim.game, city) - before,
-            expected,
+            expected - y(0, 0, 100, 0, 0, 0),
             "replacement city output {kind} {buildings:?}"
         );
         assert_eq!(
@@ -415,7 +537,7 @@ fn marginal_city_yields_include_displaced_tiles_and_percentage_once() {
         sim.game.cities.get_mut(city).unwrap().amenities_bonus = 0;
         let amenities = c6_sim::query::amenities(&sim.rules, &sim.game, city);
         sim.game.cities.get_mut(city).unwrap().amenities_bonus = -amenities;
-        economy::assign_citizens(&sim.rules, &mut sim.game, city);
+        assign(&mut sim, actor, city, d, 0);
         // City modifiers apply after the specialist component, like worked tiles.
         let before = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
         let plots_before = economy::citizen_tiles(&sim.rules, &sim.game, city);
@@ -689,11 +811,12 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
+    assign(&mut paired, actor, city, d, 0);
     assign(&mut sim, actor, city, d, 1);
     assert_eq!(
         c6_sim::query::city_yields(&sim.rules, &sim.game, city)
             - c6_sim::query::city_yields(&paired.rules, &paired.game, city),
-        y(100, 200, 300, 400, 500, 600)
+        y(100, 200, 200, 400, 500, 600)
     );
     let tech = sim
         .game
@@ -717,7 +840,7 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
     paired.execute(actor, Command::EndTurn).unwrap();
     let a = sim.game.players.get(actor).unwrap();
     let b = paired.game.players.get(actor).unwrap();
-    assert_eq!(a.gold - b.gold, 300);
+    assert_eq!(a.gold - b.gold, 200);
     assert_eq!(a.faith - b.faith, 600);
     assert_eq!(a.research.invested(&tech) - b.research.invested(&tech), 400);
     assert_eq!(

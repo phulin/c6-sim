@@ -505,8 +505,7 @@ fn city_yields_inner<'a>(
             ..Yields::ZERO
         };
     }
-    crate::city_economy::add_citizen_tile_yields(rules, game, id, &mut y);
-    y += crate::city_economy::specialist_yields(rules, game, id);
+    crate::city_economy::add_citizen_yields(rules, game, id, &mut y);
     y += crate::city_economy::population_yields(c.population);
     for id in &c.districts {
         if let Some(d) = game.districts.get(*id)
