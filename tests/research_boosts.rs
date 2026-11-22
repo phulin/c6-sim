@@ -612,6 +612,8 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
         let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &workshop).unwrap();
         production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
         let report = sim.execute(actor, Command::EndTurn).unwrap();
+        assert!(!report.events.iter().any(|event| event == eureka_event));
+        let report = sim.execute(rival, Command::EndTurn).unwrap();
         assert!(
             report
                 .events
@@ -630,8 +632,6 @@ fn public_engine_industrialization_eureka_fires_once_on_second_workshop_completi
                 .count(),
             expected_boosts,
         );
-        let report = sim.execute(rival, Command::EndTurn).unwrap();
-        assert!(!report.events.iter().any(|event| event == eureka_event));
         if city == first {
             sim.execute(
                 actor,

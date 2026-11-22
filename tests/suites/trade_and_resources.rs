@@ -19,6 +19,8 @@ mod monopolies_and_corporations;
 mod ordinary_resources;
 #[path = "../ordinary_trade_capacity.rs"]
 mod ordinary_trade_capacity;
+#[path = "../support/owner_activation.rs"]
+mod owner_activation;
 #[path = "../strategic_resource_game_speed.rs"]
 mod strategic_resource_game_speed;
 #[path = "../sukiennice.rs"]

@@ -213,7 +213,7 @@ fn charges_host_yields_routes_stack_and_live_turn_income() {
             },
         )
         .unwrap();
-        s.execute(PlayerId(0), Command::EndTurn).unwrap();
+        super::owner_activation::next_activation(s, PlayerId(0));
     }
     assert_eq!(
         sim.game.players.get(PlayerId(0)).unwrap().gold

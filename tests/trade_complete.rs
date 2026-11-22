@@ -1,5 +1,6 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use super::owner_activation::next_activation;
 use c6_sim::{
     Command as EngineCommand, Simulator,
     content::stock_ruleset,
@@ -1182,7 +1183,7 @@ fn foreign_trading_posts_pay_gold_in_route_quotes_and_turn_settlement() {
             )
             .unwrap();
         }
-        sim.execute(owner, EngineCommand::EndTurn).unwrap();
+        next_activation(&mut sim, owner);
         sim.game.players.get(owner).unwrap().gold - opening_gold
     };
     let baseline_gold = settle_gold(baseline.clone());
@@ -1792,7 +1793,7 @@ fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
             )
             .unwrap();
         }
-        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        next_activation(&mut sim, actor);
         sim.game.players.get(actor).unwrap().gold - opening_gold
     };
     assert_eq!(
@@ -1924,7 +1925,7 @@ fn follower_trade_modifiers_use_authored_rates_and_fall_back_by_channel() {
             )
             .unwrap();
         }
-        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        next_activation(&mut sim, actor);
         sim.game.players.get(actor).unwrap().gold - opening_gold
     };
     let with_modifier = activate(rules.clone(), game.clone());

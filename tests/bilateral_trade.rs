@@ -393,7 +393,19 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
             )
             .unwrap();
     }
-    let report = sim.execute(PlayerId(1), EngineCommand::EndTurn).unwrap();
+    let settle_destination = |sim: &mut Simulator| {
+        sim.execute(PlayerId(1), EngineCommand::EndTurn).unwrap();
+        sim.execute(
+            PlayerId(0),
+            EngineCommand::SetProduction {
+                city: a,
+                production: Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
+        sim.execute(PlayerId(0), EngineCommand::EndTurn).unwrap()
+    };
+    let report = settle_destination(&mut sim);
     assert_eq!(
         report
             .events
@@ -402,9 +414,7 @@ fn destination_turn_credits_gold_and_culture_research_and_callback() {
             .count(),
         1
     );
-    control
-        .execute(PlayerId(1), EngineCommand::EndTurn)
-        .unwrap();
+    settle_destination(&mut control);
     assert_eq!(
         (sim.game.players.get(PlayerId(1)).unwrap().gold - before)
             - (control.game.players.get(PlayerId(1)).unwrap().gold - control_before),
@@ -517,9 +527,7 @@ fn origin_turn_settles_combined_cree_and_egypt_food() {
                 },
             )
             .unwrap();
-        candidate
-            .execute(PlayerId(0), EngineCommand::EndTurn)
-            .unwrap();
+        super::owner_activation::next_activation(candidate, PlayerId(0));
     }
     assert_eq!(
         sim.game.cities.get(a).unwrap().food - control.game.cities.get(a).unwrap().food,
@@ -642,8 +650,9 @@ fn wisselbanken_recomputes_both_route_endpoints_when_suzerainty_changes() {
         },
     )
     .unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
+    super::owner_activation::next_activation(&mut sim, actor);
     assert!(sim.game.trade_routes.get(id).unwrap().path_index > 0);
+    sim.execute(actor, Command::EndTurn).unwrap();
     sim.execute(rival, envoy.clone()).unwrap();
     assert_eq!(diplomacy::suzerain(&sim.game, city_state), None);
     assert_wisselbanken_endpoint_yields(&sim, id, 0);

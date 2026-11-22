@@ -1,4 +1,5 @@
 //! Approximate public-rule bankruptcy, exercised through real EndTurn settlement.
+use super::owner_activation::next_activation;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
@@ -97,7 +98,7 @@ fn income(sim: &Simulator) -> i32 {
     query::city_yields(&sim.rules, &sim.game, city(sim)).gold
 }
 fn end(sim: &mut Simulator) {
-    sim.execute(OWNER, Command::EndTurn).unwrap();
+    next_activation(sim, OWNER);
 }
 fn set_cost(sim: &mut Simulator, kind: &str, value: i32) {
     Arc::make_mut(&mut sim.rules)
@@ -282,19 +283,14 @@ fn installment_debt_is_included_once_at_next_owners_settlement() {
                 ..Default::default()
             },
         });
-    // Settle the other owner to reach the existing round payment checkpoint.
+    // The round payment and the owner's incoming budget share this handoff.
     sim.game.players.get_mut(OWNER).unwrap().gold = 0;
     sim.game.active_player = PlayerId(1);
-    sim.execute(PlayerId(1), Command::EndTurn).unwrap();
-    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, -payment);
-    assert_eq!(
-        sim.game.systems.bankruptcy.pending_installments[&OWNER],
-        -i64::from(payment)
-    );
     let saved = sim.snapshot_json().unwrap();
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
     for s in [&mut sim, &mut resumed] {
-        end(s);
+        s.execute(PlayerId(1), Command::EndTurn).unwrap();
+        assert_eq!(s.game.active_player, OWNER);
         assert_eq!(s.game.players.get(OWNER).unwrap().gold, -1000);
         assert!(!s.game.units.contains(first));
         assert!(s.game.units.contains(second));
@@ -363,12 +359,9 @@ fn downstream_tithe_income_precedes_bankruptcy() {
         holy_city: Some(city),
     });
     sim.game.players.get_mut(OWNER).unwrap().religion = Some(religion);
-    sim.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 1);
+    let city_state = sim.game.cities.get_mut(city).unwrap();
+    city_state.religious_pressure.insert(religion, 2_000);
+    c6_sim::religion::recompute_followers(city_state);
     let cost = income(&sim) + 1000;
     set_cost(&mut sim, "warrior", cost);
     sim.game.players.get_mut(OWNER).unwrap().gold = 0;
@@ -494,7 +487,7 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
 }
 
 #[test]
-fn losing_last_cityless_major_unit_eliminates_before_next_activation() {
+fn losing_last_cityless_major_unit_eliminates_before_publishing_its_activation() {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
@@ -523,7 +516,20 @@ fn losing_last_cityless_major_unit_eliminates_before_next_activation() {
         .civic_research
         .selected = Some("code_of_laws".into());
     sim.game.players.get_mut(OWNER).unwrap().gold = 0;
-    end(&mut sim);
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert!(sim.game.units.contains(unit));
+    let rival = sim.game.active_player;
+    for command in [
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+        Command::EndTurn,
+    ] {
+        sim.execute(rival, command).unwrap();
+    }
     assert!(!sim.game.units.contains(unit));
     assert!(!sim.game.players.get(OWNER).unwrap().alive);
     assert_ne!(sim.game.active_player, OWNER);
@@ -626,9 +632,9 @@ fn barbarian_camp_gold_budget_is_unmodeled_but_strategic_upkeep_still_pays() {
     set_cost(&mut control, "spearman", 0);
     for turn in 1..=3 {
         sim.game.active_player = owner;
-        sim.execute(owner, Command::EndTurn).unwrap();
+        next_activation(&mut sim, owner);
         control.game.active_player = owner;
-        control.execute(owner, Command::EndTurn).unwrap();
+        next_activation(&mut control, owner);
         assert!(sim.game.units.contains(unit));
         assert_eq!(sim.game.players.get(owner).unwrap().gold, 0);
         assert_eq!(
@@ -686,9 +692,9 @@ fn free_city_defenders_and_buildings_do_not_create_a_sovereign_gold_budget() {
     for _ in 0..3 {
         let before = sim.game.players.get(owner).unwrap().gold;
         sim.game.active_player = owner;
-        sim.execute(owner, Command::EndTurn).unwrap();
+        next_activation(&mut sim, owner);
         control.game.active_player = owner;
-        control.execute(owner, Command::EndTurn).unwrap();
+        next_activation(&mut control, owner);
         assert_eq!(sim.game.players.get(owner).unwrap().gold, before + income);
         assert!(sim.game.units.contains(unit));
         assert_eq!(c6_sim::bankruptcy::amenity_penalty(&sim.game, owner), 0);
@@ -728,7 +734,7 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
             .maintenance = income + 600;
         sim.game.players.get_mut(owner).unwrap().gold = savings;
         sim.game.active_player = owner;
-        sim.execute(owner, Command::EndTurn).unwrap();
+        next_activation(&mut sim, owner);
         assert_eq!(sim.game.players.get(owner).unwrap().gold, savings - 1000);
         assert_eq!(sim.game.units.contains(unit), savings > 0);
         assert_eq!(
