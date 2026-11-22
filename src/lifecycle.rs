@@ -536,6 +536,7 @@ fn gain_city(game: &mut Game, owner: PlayerId, city: CityId) {
 }
 
 fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
+    game.systems.diplomacy.weariness_city_losses.remove(&city);
     let player = game.players.get_mut(owner).unwrap();
     if let Some(index) = player.cities.iter().position(|&id| id == city) {
         // Each gap before the city shifts its physical slot past its live-list index.

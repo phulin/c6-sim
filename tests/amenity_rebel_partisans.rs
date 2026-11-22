@@ -1,6 +1,8 @@
+use super::owner_activation;
 use c6_sim::{
     Command, Simulator,
     city_economy::HappinessLevel,
+    diplomacy,
     engine::{Report, transfer_city},
     environment::DisasterIntensity,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -212,7 +214,14 @@ fn blocked_wave_retries_and_no_barbarians_never_creates_a_faction() {
 fn war_weariness_waves_use_the_round_boundary_and_survive_a_save() {
     let (mut sim, city) = fixture(true, GameSpeed::Quick);
     set_balance(&mut sim, city, -6);
-    sim.game.systems.diplomacy.weariness.insert(OWNER, 2_000);
+    sim.game.players.get_mut(OWNER).unwrap().met.insert(RIVAL);
+    sim.game.players.get_mut(RIVAL).unwrap().met.insert(OWNER);
+    sim.game
+        .systems
+        .diplomacy
+        .weariness_by_war
+        .insert(diplomacy::directed_key(OWNER, RIVAL), 2_000);
+    diplomacy::settle_war_weariness(&mut sim.game, OWNER);
     assert_eq!(
         query::happiness(&sim.rules, &sim.game, city),
         HappinessLevel::Revolt
@@ -257,6 +266,11 @@ fn war_weariness_waves_use_the_round_boundary_and_survive_a_save() {
     let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
     let report = command_end_turn(&mut sim);
     assert_eq!(report.round, 4);
+    assert_eq!(sim.game.active_player, OWNER);
+    assert_eq!(
+        sim.game.systems.diplomacy.weariness_by_war[&diplomacy::directed_key(OWNER, RIVAL)],
+        1_600
+    );
     assert!(
         report
             .events
@@ -270,6 +284,61 @@ fn war_weariness_waves_use_the_round_boundary_and_survive_a_save() {
         resumed.snapshot_json().unwrap(),
         sim.snapshot_json().unwrap()
     );
+}
+
+#[test]
+fn city_production_uses_war_weariness_from_the_current_activation() {
+    let (mut control, city) = fixture(false, GameSpeed::Standard);
+    set_balance(&mut control, city, 0);
+    let order = Production::Building("monument".into());
+    control
+        .execute(
+            OWNER,
+            Command::SetProduction {
+                city,
+                production: order.clone(),
+            },
+        )
+        .unwrap();
+    let mut weary =
+        Simulator::from_snapshot_json(control.rules.clone(), &control.snapshot_json().unwrap())
+            .unwrap();
+    weary.game.players.get_mut(OWNER).unwrap().met.insert(RIVAL);
+    weary.game.players.get_mut(RIVAL).unwrap().met.insert(OWNER);
+    let key = diplomacy::directed_key(OWNER, RIVAL);
+    weary
+        .game
+        .systems
+        .diplomacy
+        .weariness_by_war
+        .insert(key, 600);
+    assert_eq!(
+        diplomacy::war_weariness_city_amenities(&weary.game, city),
+        0
+    );
+    assert_eq!(
+        query::city_yields(&control.rules, &control.game, city).production,
+        query::city_yields(&weary.rules, &weary.game, city).production
+    );
+
+    owner_activation::next_activation(&mut control, OWNER);
+    owner_activation::next_activation(&mut weary, OWNER);
+
+    assert_eq!(weary.game.systems.diplomacy.weariness_by_war[&key], 400);
+    assert_eq!(
+        diplomacy::war_weariness_city_amenities(&weary.game, city),
+        -1
+    );
+    let invested = |sim: &Simulator| {
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&order)
+    };
+    assert!(invested(&weary) > 0);
+    assert!(invested(&weary) < invested(&control));
 }
 
 #[test]
@@ -306,7 +375,13 @@ fn ownership_transfer_resets_elapsed_rounds_and_raze_removes_them() {
         assert!(npc_round(&mut sim).is_empty());
     }
     assert_eq!(elapsed(&sim, city), 3);
+    sim.game
+        .systems
+        .diplomacy
+        .weariness_city_losses
+        .insert(city, 1);
     transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
+    assert_eq!(diplomacy::war_weariness_city_amenities(&sim.game, city), 0);
     assert_eq!(elapsed(&sim, city), 0);
     set_balance(&mut sim, city, -7);
     assert!(npc_round(&mut sim).is_empty());
@@ -320,6 +395,11 @@ fn ownership_transfer_resets_elapsed_rounds_and_raze_removes_them() {
         },
     );
     sim.game.active_player = RIVAL;
+    sim.game
+        .systems
+        .diplomacy
+        .weariness_city_losses
+        .insert(city, 1);
     sim.execute(
         RIVAL,
         Command::System(SystemCommand::ResolveCapturedCity {
@@ -329,6 +409,13 @@ fn ownership_transfer_resets_elapsed_rounds_and_raze_removes_them() {
     )
     .unwrap();
     assert!(!sim.game.cities.contains(city));
+    assert!(
+        !sim.game
+            .systems
+            .diplomacy
+            .weariness_city_losses
+            .contains_key(&city)
+    );
     for _ in 0..4 {
         assert!(npc_round(&mut sim).is_empty());
     }

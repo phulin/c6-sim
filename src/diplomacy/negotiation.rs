@@ -664,7 +664,6 @@ fn record_weariness(
             _ => {}
         }
     }
-    game.systems.diplomacy.battle_turn.insert(actor, game.turn);
     if !foreign && home_immune {
         return;
     }
@@ -704,56 +703,55 @@ fn record_weariness(
                 ))
             .max(0)
             / 100;
-    let old = game
-        .systems
-        .diplomacy
-        .weariness_by_war
-        .iter()
-        .filter(|(key, _)| (**key >> 32) as u32 == actor.0)
-        .map(|(_, v)| *v)
-        .max()
-        .unwrap_or(0);
-    *game
-        .systems
-        .diplomacy
+    if points == 0 {
+        return;
+    }
+    let state = &mut game.systems.diplomacy;
+    let balance = state
         .weariness_by_war
         .entry(directed_key(actor, opponent))
-        .or_default() += points;
-    let new = game
-        .systems
-        .diplomacy
-        .weariness_by_war
-        .iter()
-        .filter(|(key, _)| (**key >> 32) as u32 == actor.0)
-        .map(|(_, v)| *v)
-        .max()
-        .unwrap_or(0);
-    let state = &mut game.systems.diplomacy;
-    *state.weariness.entry(actor).or_default() += new - old;
-    if new > old
-        && let Some(plot) = plot
-    {
+        .or_default();
+    *balance = balance.saturating_add(points);
+    refresh_war_weariness_total(state, actor);
+    if let Some(plot) = plot {
         state.weariness_battle_plots.insert(actor, plot);
     }
 }
-pub fn war_weariness_amenities(game: &Game, actor: PlayerId) -> i32 {
-    -(game
-        .systems
-        .diplomacy
-        .weariness
-        .get(&actor)
-        .copied()
-        .unwrap_or(0)
-        / 400)
+
+fn weariness_balances(
+    state: &State,
+    owner: PlayerId,
+) -> impl Iterator<Item = (PlayerId, i32)> + '_ {
+    state
+        .weariness_by_war
+        .range(directed_key(owner, PlayerId(0))..=directed_key(owner, PlayerId(u32::MAX)))
+        .map(|(&key, &points)| (PlayerId(key as u32), points))
 }
 
-pub(super) fn reduce_war_weariness(game: &mut Game, actor: PlayerId, amount: i32) {
+fn refresh_war_weariness_total(state: &mut State, owner: PlayerId) {
+    let total = weariness_balances(state, owner)
+        .map(|(_, points)| points)
+        .fold(0_i32, i32::saturating_add);
+    state.weariness.insert(owner, total);
+    if total == 0 {
+        state.weariness_battle_plots.remove(&owner);
+    }
+}
+
+pub(super) fn reduce_war_weariness(
+    game: &mut Game,
+    owner: PlayerId,
+    opponent: PlayerId,
+    amount: i32,
+) {
     let state = &mut game.systems.diplomacy;
-    if let Some(points) = state.weariness.get_mut(&actor) {
+    let key = directed_key(owner, opponent);
+    if let Some(points) = state.weariness_by_war.get_mut(&key) {
         *points = points.saturating_sub(amount).max(0);
         if *points == 0 {
-            state.weariness_battle_plots.remove(&actor);
+            state.weariness_by_war.remove(&key);
         }
+        refresh_war_weariness_total(state, owner);
     }
 }
 
@@ -815,41 +813,6 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
             g.remaining -= d;
             *left -= d;
         }
-    }
-    // Only diplomatic wars delay peacetime decay. Barbarians and Free Cities
-    // can be hostile even when there is no diplomatic war.
-    let peace: Vec<_> = game
-        .players
-        .iter()
-        .map(|(id, _)| {
-            (
-                id,
-                !game.players.iter().any(|(other, player)| {
-                    player.alive
-                        && game
-                            .diplomacy
-                            .relation(id, other)
-                            .is_some_and(|relation| relation.at_war)
-                }),
-            )
-        })
-        .collect();
-    game.systems.diplomacy.weariness_by_war.clear();
-    for (p, peace) in peace {
-        let decay = if peace {
-            200
-        } else if game
-            .systems
-            .diplomacy
-            .battle_turn
-            .get(&p)
-            .is_none_or(|&turn| turn.saturating_add(1) < game.turn)
-        {
-            50
-        } else {
-            0
-        };
-        reduce_war_weariness(game, p, decay);
     }
     // Batch the latest resolved troop undertaking per directional pair. Select
     // before checking expiry so expired newer rows never revive older history.
@@ -1064,139 +1027,132 @@ pub fn record_gossip(
         recipients,
     });
 }
-/// The city's share of its current owner's War Weariness penalty.
+/// The city's share of its current owner's last published War Weariness penalty.
 pub fn war_weariness_city_amenities(game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
+    -game
+        .systems
+        .diplomacy
+        .weariness_city_losses
+        .get(&city)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// The last published total Amenity penalty across the actor's cities.
+pub fn war_weariness_amenities(game: &Game, actor: PlayerId) -> i32 {
+    game.players.get(actor).map_or(0, |player| {
+        player
+            .cities
+            .iter()
+            .map(|&city| war_weariness_city_amenities(game, city))
+            .fold(0, i32::saturating_add)
+    })
+}
+
+/// Decay directed balances and publish losses before the owner's cities settle.
+pub fn settle_war_weariness(game: &mut Game, owner: PlayerId) -> bool {
+    let Some(player) = game.players.get(owner).filter(|player| player.alive) else {
+        return false;
     };
-    WarWeariness::new(game, c.owner).map_or(0, |weariness| weariness.for_city(city, c))
-}
-
-/// Shares War Weariness calculations when evaluating competing cities' Amenity balances.
-pub(crate) fn war_weariness_for_cities(
-    game: &Game,
-    owner: PlayerId,
-    city_count: usize,
-) -> impl Fn(CityId, &City) -> i32 + '_ {
-    let weariness = WarWeariness::new(game, owner);
-    let allocation = weariness.as_ref().and_then(|weariness| {
-        // Small groups can evaluate directly without allocating or sorting.
-        const MIN_BATCH_CITIES: usize = 12;
-        (city_count >= MIN_BATCH_CITIES && weariness.player.cities.len() >= MIN_BATCH_CITIES)
-            .then(|| weariness.remaining_by_priority())
-    });
-    move |id, city| {
-        weariness.as_ref().map_or(0, |weariness| {
-            let Some(allocation) = &allocation else {
-                return weariness.for_city(id, city);
-            };
-            let priority = weariness.priority(id, city);
-            let ahead = allocation.partition_point(|&(other, _)| other < priority);
-            let remaining = ahead
-                .checked_sub(1)
-                .map_or(weariness.remaining, |index| allocation[index].1);
-            -remaining.min(war_weariness_cap(city))
-        })
-    }
-}
-
-type WarWearinessPriority = (bool, std::cmp::Reverse<u32>, u32, CityId);
-
-struct WarWeariness<'a> {
-    game: &'a Game,
-    player: &'a Player,
-    owner: PlayerId,
-    battle: Option<PlotId>,
-    remaining: i32,
-}
-
-impl<'a> WarWeariness<'a> {
-    fn new(game: &'a Game, owner: PlayerId) -> Option<Self> {
-        let remaining = -war_weariness_amenities(game, owner);
-        if remaining <= 0 {
-            return None;
+    let mut opponents = BTreeMap::new();
+    let mut decayed = Vec::new();
+    for (opponent, points) in weariness_balances(&game.systems.diplomacy, owner) {
+        if points <= 0
+            || !game
+                .players
+                .get(opponent)
+                .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+        {
+            continue;
         }
-        Some(Self {
-            game,
-            player: game.players.get(owner)?,
-            owner,
-            battle: game
-                .systems
-                .diplomacy
-                .weariness_battle_plots
-                .get(&owner)
-                .copied(),
-            remaining,
-        })
+        let at_war = crate::systems::is_at_war(game, owner, opponent);
+        let points = if player.met.contains(&opponent) {
+            let points = (points - if at_war { 50 } else { 200 }).max(0);
+            decayed.push((directed_key(owner, opponent), points));
+            points
+        } else {
+            points
+        };
+        if points > 0 {
+            opponents.insert(opponent, (points / 400, if at_war { 3 } else { 1 }));
+        }
     }
-
-    fn priority(&self, id: CityId, city: &City) -> WarWearinessPriority {
-        (
-            city.founder == city.owner,
-            std::cmp::Reverse(city.population),
-            self.battle
-                .and_then(|plot| self.game.board.distance(city.plot, plot))
-                .unwrap_or(u32::MAX),
-            id,
-        )
-    }
-
-    fn cities(&self) -> impl Iterator<Item = (CityId, &City)> + '_ {
-        self.player.cities.iter().filter_map(|&id| {
-            let city = self
-                .game
-                .cities
-                .get(id)
-                .filter(|city| city.owner == self.owner)?;
-            Some((id, city))
-        })
-    }
-
-    fn for_city(&self, id: CityId, city: &City) -> i32 {
-        let mut remaining = self.remaining;
-        let priority = self.priority(id, city);
-        for (id, other) in self.cities() {
-            if self.priority(id, other) < priority {
-                remaining -= war_weariness_cap(other);
-                if remaining <= 0 {
-                    return 0;
-                }
+    let state = &mut game.systems.diplomacy;
+    if !decayed.is_empty() {
+        for (key, points) in decayed {
+            if points == 0 {
+                state.weariness_by_war.remove(&key);
+            } else {
+                state.weariness_by_war.insert(key, points);
             }
         }
-        -remaining.min(war_weariness_cap(city))
+        refresh_war_weariness_total(state, owner);
+    }
+    if opponents.is_empty() && state.weariness_city_losses.is_empty() {
+        return false;
     }
 
-    fn remaining_by_priority(&self) -> Vec<(WarWearinessPriority, i32)> {
-        let mut cities: Vec<_> = self
-            .cities()
-            .map(|(id, city)| (self.priority(id, city), war_weariness_cap(city)))
+    let mut allocation = BTreeMap::new();
+    if opponents.values().any(|&(remaining, _)| remaining > 0) {
+        let mut cities: Vec<_> = player
+            .cities
+            .iter()
+            .filter_map(|&id| game.cities.get(id).map(|city| (id, city)))
+            .filter(|(_, city)| city.owner == owner && city.population > 0)
             .collect();
-        cities.sort_unstable_by_key(|&(priority, _)| priority);
-        let mut remaining = self.remaining;
-        let mut used = 0;
-        for (_, cap) in &mut cities {
-            remaining = (remaining - *cap).max(0);
-            *cap = remaining;
-            used += 1;
-            if remaining == 0 {
-                break;
+        // Equal populations follow the owner's live slot order. The native
+        // sort can reorder ties in groups of more than 28 cities.
+        cities.sort_by_key(|&(_, city)| std::cmp::Reverse(city.population));
+
+        for &(id, city) in &cities {
+            if let Some((remaining, extra)) = opponents.get_mut(&city.founder) {
+                allocate_weariness(&mut allocation, id, city.population, *extra, remaining);
             }
         }
-        // A city's penalty depends on the caps strictly ahead of its priority.
-        // Keeping the exhausted entry also handles a queried city absent from the roster.
-        cities.truncate(used);
-        cities
+        let mut pooled = opponents
+            .values()
+            .map(|&(remaining, _)| remaining)
+            .fold(0_i32, i32::saturating_add);
+        for &(id, city) in &cities {
+            if city.founder != owner && !opponents.contains_key(&city.founder) {
+                allocate_weariness(&mut allocation, id, city.population, 1, &mut pooled);
+            }
+        }
+        for &(id, city) in &cities {
+            if city.founder == owner {
+                allocate_weariness(&mut allocation, id, city.population, 0, &mut pooled);
+            }
+        }
+    }
+
+    let published = &mut state.weariness_city_losses;
+    let mut changed = false;
+    for &city in &player.cities {
+        let loss = allocation.remove(&city);
+        let previous = match loss {
+            Some(loss) => published.insert(city, loss),
+            None => published.remove(&city),
+        };
+        changed |= previous != loss;
+    }
+    changed
+}
+
+fn allocate_weariness(
+    allocation: &mut BTreeMap<CityId, i32>,
+    city: CityId,
+    population: u32,
+    extra: i32,
+    remaining: &mut i32,
+) {
+    let capacity = crate::city_economy::amenity_demand(population).saturating_add(extra);
+    let loss = (*remaining).min(capacity);
+    if loss > 0 {
+        allocation.insert(city, loss);
+        *remaining -= loss;
     }
 }
 
-fn war_weariness_cap(city: &City) -> i32 {
-    let demand = crate::city_economy::amenity_demand(city.population);
-    if city.founder == city.owner {
-        demand
-    } else {
-        demand.saturating_mul(4)
-    }
-}
 pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
     let exists = |id| game.players.contains(id);
     let s = &game.systems.diplomacy;
@@ -1267,6 +1223,25 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
             || incident.turn > game.turn
         {
             return Err("invalid diplomatic incident history".into());
+        }
+    }
+    for (&key, &points) in &s.weariness_by_war {
+        let owner = PlayerId((key >> 32) as u32);
+        let opponent = PlayerId(key as u32);
+        if points <= 0
+            || owner == opponent
+            || !exists(owner)
+            || game
+                .players
+                .get(opponent)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+        {
+            return Err("invalid directed war weariness balance".into());
+        }
+    }
+    for (&city, &loss) in &s.weariness_city_losses {
+        if loss <= 0 || !game.cities.contains(city) {
+            return Err("invalid city war weariness loss".into());
         }
     }
     for v in s.weariness.values() {

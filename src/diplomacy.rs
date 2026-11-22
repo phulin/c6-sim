@@ -42,12 +42,16 @@ pub struct State {
     pub occupations: BTreeMap<CityId, Occupation>,
     pub conquests: Vec<Conquest>,
     pub fez_converted: std::collections::BTreeSet<(PlayerId, CityId)>,
+    /// Total raw War Weariness for diplomacy observations.
     pub weariness: BTreeMap<PlayerId, i32>,
+    /// Persistent raw points keyed by the directed owner and opponent pair.
     pub weariness_by_war: BTreeMap<u64, i32>,
+    /// Positive Amenity losses published at the current owner's last activation.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub weariness_city_losses: BTreeMap<CityId, i32>,
     /// The most recent located battle to increase each owner's War Weariness.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub weariness_battle_plots: BTreeMap<PlayerId, PlotId>,
-    pub battle_turn: BTreeMap<PlayerId, u32>,
     pub envoy_influence: BTreeMap<PlayerId, i32>,
     pub nihang_training: BTreeMap<PlayerId, std::collections::BTreeSet<String>>,
     pub nalanda_technology_granted: std::collections::BTreeSet<PlayerId>,

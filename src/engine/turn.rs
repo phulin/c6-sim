@@ -214,8 +214,9 @@ fn settle_owner_economy(
         opening_cities = OwnerIncome::read(rules, game, actor).cities;
     }
     crate::culture::settle_great_people_points(rules, game, actor);
+    let weariness_changed = crate::diplomacy::settle_war_weariness(game, actor);
     crate::unit_economy::settle_resources(rules, game, actor);
-    if city_yields_depend_on_stock(rules, game, actor) {
+    if weariness_changed || city_yields_depend_on_stock(rules, game, actor) {
         opening_cities.opening.clear();
         opening_cities.queries.invalidate_amenities();
     }

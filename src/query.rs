@@ -3079,7 +3079,6 @@ fn allocate_luxuries(
         }
         // Calculate non-luxury balances only when cities compete for a resource.
         if allocation.cities.is_empty() {
-            let weariness = crate::diplomacy::war_weariness_for_cities(game, owner, city_count);
             allocation.cities.reserve_exact(city_count);
             let listed = game
                 .players
@@ -3098,7 +3097,9 @@ fn allocate_luxuries(
                             id,
                             city,
                             CityAmenityInputs {
-                                war_weariness: weariness(id, city),
+                                war_weariness: crate::diplomacy::war_weariness_city_amenities(
+                                    game, id,
+                                ),
                                 regional_buildings: Some(regional.for_city(id, city.plot)),
                             },
                         );
@@ -3238,8 +3239,7 @@ mod tests {
         };
         let cities: Vec<_> = (0..16).map(|i| add_city(&mut game, i, owner)).collect();
         let foreign = add_city(&mut game, 16, rival);
-        // Only current owners count. Repeated IDs still contribute their caps
-        // for lower-priority cities, and an omitted city can be queried directly.
+        // Only current owners count, and an omitted city can be queried directly.
         let player = game.players.get_mut(owner).unwrap();
         player.cities = cities[1..].iter().rev().copied().collect();
         player.cities.extend([foreign, cities[5], CityId(u32::MAX)]);
@@ -3262,47 +3262,37 @@ mod tests {
         );
         let capacity = rules.resources["diamonds"].amenity_cities as usize;
         assert!((1..cities.len()).contains(&capacity));
-        for battle in [None, Some(PlotId(14))] {
-            game.systems.diplomacy.weariness_battle_plots =
-                battle.into_iter().map(|plot| (owner, plot)).collect();
-            for points in [399, 400, 12 * 400, 100 * 400] {
-                game.systems.diplomacy.weariness.insert(owner, points);
-                {
-                    let weariness =
-                        crate::diplomacy::war_weariness_for_cities(&game, owner, cities.len());
-                    for &id in &cities {
-                        assert_eq!(
-                            weariness(id, game.cities.get(id).unwrap()),
-                            crate::diplomacy::war_weariness_city_amenities(&game, id),
-                        );
-                    }
-                }
-                let balances: BTreeMap<_, _> = cities
-                    .iter()
-                    .map(|&id| (id, amenities(&rules, &game, id)))
-                    .collect();
-                let mut recipients: Vec<_> = cities[1..].iter().rev().copied().collect();
-                recipients.push(cities[0]);
-                recipients.sort_by_key(|id| balances[id]);
-                game.players
-                    .get_mut(owner)
-                    .unwrap()
-                    .resources
-                    .insert("diamonds".into(), 1);
-                for (id, facts) in owner_city_yield_facts(&rules, &game, owner, &cities) {
-                    let luxury = i32::from(recipients[..capacity].contains(&id));
-                    let expected = balances[&id] + luxury;
-                    assert_eq!(luxury_amenities(&rules, &game, id), luxury);
-                    assert_eq!(amenities(&rules, &game, id), expected);
-                    assert_eq!(facts.happiness, HappinessLevel::from_amenities(expected));
-                    assert_eq!(facts.yields, city_yields(&rules, &game, id));
-                }
-                game.players
-                    .get_mut(owner)
-                    .unwrap()
-                    .resources
-                    .remove("diamonds");
+        for losses in [
+            &[][..],
+            &[(cities[1], 2), (cities[4], 1)],
+            &[(cities[3], 3), (cities[6], 2)],
+        ] {
+            game.systems.diplomacy.weariness_city_losses = losses.iter().copied().collect();
+            let balances: BTreeMap<_, _> = cities
+                .iter()
+                .map(|&id| (id, amenities(&rules, &game, id)))
+                .collect();
+            let mut recipients: Vec<_> = cities[1..].iter().rev().copied().collect();
+            recipients.push(cities[0]);
+            recipients.sort_by_key(|id| balances[id]);
+            game.players
+                .get_mut(owner)
+                .unwrap()
+                .resources
+                .insert("diamonds".into(), 1);
+            for (id, facts) in owner_city_yield_facts(&rules, &game, owner, &cities) {
+                let luxury = i32::from(recipients[..capacity].contains(&id));
+                let expected = balances[&id] + luxury;
+                assert_eq!(luxury_amenities(&rules, &game, id), luxury);
+                assert_eq!(amenities(&rules, &game, id), expected);
+                assert_eq!(facts.happiness, HappinessLevel::from_amenities(expected));
+                assert_eq!(facts.yields, city_yields(&rules, &game, id));
             }
+            game.players
+                .get_mut(owner)
+                .unwrap()
+                .resources
+                .remove("diamonds");
         }
     }
 

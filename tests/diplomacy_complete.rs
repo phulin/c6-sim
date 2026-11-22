@@ -1450,18 +1450,23 @@ fn installment_affordability_includes_existing_obligations_and_expiry() {
     assert!(d::validate(&r, &g, PlayerId(0), &smaller).is_ok());
 }
 #[test]
-fn fighting_in_the_just_completed_round_prevents_peacetime_weariness_decay() {
+fn fresh_combat_points_decay_at_the_next_owner_activation() {
     let (r, mut g) = fixture();
-    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
-    d::record_combat(&r, &mut g, PlayerId(0), PlayerId(1), true, false);
-    assert_eq!(g.systems.diplomacy.weariness[&PlayerId(0)], 32);
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let key = d::directed_key(a, b);
+    g.diplomacy.relation_mut(a, b).at_war = true;
+    d::record_combat(&r, &mut g, a, b, true, false);
+    assert_eq!(g.systems.diplomacy.weariness_by_war[&key], 32);
     g.turn = 1;
     d::on_round(&r, &mut g);
-    assert_eq!(g.systems.diplomacy.weariness[&PlayerId(0)], 32);
-    g.turn = 2;
-    d::on_round(&r, &mut g);
-    assert_eq!(g.systems.diplomacy.weariness[&PlayerId(0)], 0);
+    assert_eq!(g.systems.diplomacy.weariness_by_war[&key], 32);
+    d::settle_war_weariness(&mut g, b);
+    assert_eq!(g.systems.diplomacy.weariness_by_war[&key], 32);
+    d::settle_war_weariness(&mut g, a);
+    assert!(!g.systems.diplomacy.weariness_by_war.contains_key(&key));
 }
+
 #[test]
 fn accepted_war_obligations_use_complete_war_lifecycle_and_preserve_peace_locks() {
     let (r, mut g) = fixture();

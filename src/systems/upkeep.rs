@@ -11,6 +11,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         events.extend(crate::trade::on_player_turn(rules, game, actor));
         events.extend(crate::congress::on_player_turn(rules, game, actor));
     }
+    crate::diplomacy::settle_war_weariness(game, actor);
     events.extend(settle_closing_systems(
         rules,
         game,

@@ -1407,7 +1407,7 @@ fn nuclear_war_weariness_requires_an_affected_major_war_and_actual_unit_losses()
     assert!(!state.weariness.contains_key(&defender));
 }
 #[test]
-fn nuclear_war_weariness_reuses_the_round_maximum_and_city_amenity_decay() {
+fn nuclear_war_weariness_uses_persistent_directed_balances() {
     let (rules, mut game) = fixture_with_players(3);
     let launcher = PlayerId(0);
     let other_war = PlayerId(1);
@@ -1416,7 +1416,11 @@ fn nuclear_war_weariness_reuses_the_round_maximum_and_city_amenity_decay() {
     stock_silo(&mut game);
     let home = city(&mut game, launcher.0, 1);
     game.board.get_mut(PlotId(3)).unwrap().owner = Some(defender);
-    game.players.get_mut(launcher).unwrap().met.insert(defender);
+    game.players
+        .get_mut(launcher)
+        .unwrap()
+        .met
+        .extend([other_war, defender]);
     let declare_war = diplomacy::Command::DeclareWar {
         target: defender,
         casus_belli: diplomacy::CasusBelli::Surprise,
@@ -1428,25 +1432,31 @@ fn nuclear_war_weariness_reuses_the_round_maximum_and_city_amenity_decay() {
         diplomacy::record_combat(&rules, &mut game, launcher, other_war, true, false);
     }
     diplomacy::record_combat(&rules, &mut game, launcher, defender, true, false);
-    assert_eq!(game.systems.diplomacy.weariness[&launcher], 480);
+    assert_eq!(game.systems.diplomacy.weariness[&launcher], 584);
     act(&rules, &mut game, silo_launch(Device::Nuclear));
     let state = &game.systems.diplomacy;
-    assert_eq!(state.weariness[&launcher], 728);
+    assert_eq!(state.weariness[&launcher], 1_208);
     assert_eq!(
         state.weariness_by_war[&diplomacy::directed_key(launcher, defender)],
         104 + 624,
     );
-    assert_eq!(diplomacy::war_weariness_city_amenities(&game, home), -1);
+    let other_key = diplomacy::directed_key(launcher, other_war);
+    let defender_key = diplomacy::directed_key(launcher, defender);
+    assert_eq!(diplomacy::war_weariness_city_amenities(&game, home), 0);
 
     game.turn += 1;
     diplomacy::on_round(&rules, &mut game);
-    assert!(game.systems.diplomacy.weariness_by_war.is_empty());
-    assert_eq!(game.systems.diplomacy.weariness[&launcher], 728);
-    for _ in 0..7 {
+    assert_eq!(game.systems.diplomacy.weariness_by_war[&other_key], 480);
+    diplomacy::settle_war_weariness(&mut game, launcher);
+    assert_eq!(game.systems.diplomacy.weariness_by_war[&other_key], 430);
+    assert_eq!(game.systems.diplomacy.weariness_by_war[&defender_key], 678);
+    assert_eq!(diplomacy::war_weariness_city_amenities(&game, home), -2);
+    // The two remaining fractions each fall below 400, even though their sum does not.
+    for _ in 0..6 {
         game.turn += 1;
-        diplomacy::on_round(&rules, &mut game);
+        diplomacy::settle_war_weariness(&mut game, launcher);
     }
-    assert_eq!(game.systems.diplomacy.weariness[&launcher], 378);
+    assert_eq!(game.systems.diplomacy.weariness[&launcher], 508);
     assert_eq!(diplomacy::war_weariness_city_amenities(&game, home), 0);
 }
 #[test]

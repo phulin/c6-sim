@@ -636,7 +636,7 @@ pub(super) fn accept_offer(
         }
         if terms.peace {
             record_gossip(game, from, GossipKind::Peace { target: to }, 0);
-            reduce_war_weariness(game, from, 2000);
+            reduce_war_weariness(game, from, to, 2000);
         }
         declared_wars.extend(apply_extended_terms(
             rules,
@@ -710,8 +710,8 @@ pub(super) fn accept_offer(
                     .is_some_and(|suzerain| suzerain != major && partners.contains(&suzerain))
                 && !is_at_war(game, major, city_state)
             {
-                reduce_war_weariness(game, major, 2000);
-                reduce_war_weariness(game, city_state, 2000);
+                reduce_war_weariness(game, major, city_state, 2000);
+                reduce_war_weariness(game, city_state, major, 2000);
             }
         }
         ended_wars.extend([(a, b), (b, a)]);
@@ -2064,9 +2064,8 @@ pub fn peace_after_liberation(game: &mut Game, liberator: PlayerId, recipient: P
     r.peace_until = game.turn.saturating_add(10);
     game.systems.diplomacy.aligned_wars.remove(&key);
     if was_war {
-        for p in [liberator, recipient] {
-            reduce_war_weariness(game, p, 2000);
-        }
+        reduce_war_weariness(game, liberator, recipient, 2000);
+        reduce_war_weariness(game, recipient, liberator, 2000);
         record_gossip(game, liberator, GossipKind::Peace { target: recipient }, 0);
     }
     align_city_state_wars(game);

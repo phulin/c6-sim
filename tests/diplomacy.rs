@@ -507,8 +507,9 @@ fn formal_war_waits_five_turns_and_peace_requires_ten_turns() {
     game.turn = 15;
     game.systems
         .diplomacy
-        .weariness
-        .extend([(a, 2400), (b, 400)]);
+        .weariness_by_war
+        .extend([(d::directed_key(a, b), 2450), (d::directed_key(b, a), 400)]);
+    d::settle_war_weariness(&mut game, a);
     game.systems
         .diplomacy
         .weariness_battle_plots
@@ -550,7 +551,7 @@ fn formal_war_waits_five_turns_and_peace_requires_ten_turns() {
         )
         .is_err()
     );
-    assert_eq!(c6_sim::query::amenities(&rules, &game, home), amenities - 1);
+    assert_eq!(c6_sim::query::amenities(&rules, &game, home), amenities - 2);
     let barbarians = game
         .players
         .iter()
@@ -560,6 +561,8 @@ fn formal_war_waits_five_turns_and_peace_requires_ten_turns() {
     assert!(c6_sim::systems::is_at_war(&game, a, barbarians));
     game.turn += 1;
     d::on_round(&rules, &mut game);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 400);
+    d::settle_war_weariness(&mut game, a);
     assert_eq!(game.systems.diplomacy.weariness[&a], 200);
     assert_eq!(c6_sim::query::amenities(&rules, &game, home), amenities);
 }
@@ -953,10 +956,10 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
     assert_eq!(game.players.get(a).unwrap().envoys[&cs], 2);
     assert_eq!(d::suzerain(&game, cs), Some(b));
     assert_eq!(d::city_yields(&rules, &game, home).science, 0);
-    game.systems
-        .diplomacy
-        .weariness
-        .extend([(a, 5_800), (b, 4_800)]);
+    game.systems.diplomacy.weariness_by_war.extend([
+        (d::directed_key(a, b), 5_800),
+        (d::directed_key(b, a), 4_800),
+    ]);
 
     let mut displaced = game.clone();
     displaced.players.get_mut(a).unwrap().unassigned_envoys = 1;
@@ -968,7 +971,10 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
     );
     assert!(c6_sim::systems::is_at_war(&displaced, a, b));
     assert!(!c6_sim::systems::is_at_war(&displaced, a, cs));
-    assert_eq!(displaced.systems.diplomacy.weariness[&a], 5_800);
+    assert_eq!(
+        displaced.systems.diplomacy.weariness_by_war[&d::directed_key(a, b)],
+        5_800
+    );
 
     game.turn = 10;
     let peace = Terms {
@@ -996,7 +1002,7 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
         },
     );
     assert!(!c6_sim::systems::is_at_war(&game, a, cs));
-    assert_eq!(game.systems.diplomacy.weariness[&a], 1_800);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 3_800);
     assert_eq!(game.systems.diplomacy.weariness[&b], 2_800);
     assert_eq!(game.players.get(a).unwrap().envoys[&cs], 2);
     assert_eq!(d::city_yields(&rules, &game, home).science, 100);
@@ -1007,7 +1013,8 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
     );
     game.turn += 1;
     d::on_round(&rules, &mut game);
-    assert_eq!(game.systems.diplomacy.weariness[&a], 1_600);
+    d::settle_war_weariness(&mut game, a);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 3_600);
 }
 
 #[test]
@@ -1285,7 +1292,6 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
         engine::{AttackMode, AttackTarget, Command as EngineCommand, Simulator},
         query,
     };
-    use std::sync::Arc;
 
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
@@ -1316,8 +1322,7 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
         .filter(|&plot| plot != from && plot != battle && unowned_land(plot))
         .collect();
     city_sites.sort_by_key(|&plot| game.board.distance(plot, battle).unwrap());
-    // Found the farther city first so CityId and proximity favor different cities.
-    let far = city(&mut game, a, *city_sites.last().unwrap(), 3);
+    let far = city(&mut game, a, *city_sites.last().unwrap(), 2);
     let near = city(&mut game, a, city_sites[0], 3);
     let near_city = game.cities.get_mut(near).unwrap();
     near_city.housing_bonus = 20;
@@ -1349,10 +1354,10 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
             casus_belli: CasusBelli::Surprise,
         },
     );
-    for _ in 0..12 {
+    for _ in 0..14 {
         d::record_combat(&rules, &mut game, a, b, true, false);
     }
-    assert_eq!(game.systems.diplomacy.weariness[&a], 384);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 448);
     assert_eq!(query::amenities(&rules, &game, near), 0);
     assert_eq!(
         query::happiness(&rules, &game, near),
@@ -1377,8 +1382,12 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
     )
     .unwrap();
     let (rules, mut game) = (sim.rules, sim.game);
-    assert_eq!(game.systems.diplomacy.weariness[&a], 416);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 480);
     assert_eq!(game.systems.diplomacy.weariness_battle_plots[&a], battle);
+    assert_eq!(d::war_weariness_city_amenities(&game, near), 0);
+
+    d::settle_war_weariness(&mut game, a);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 430);
     assert_eq!(d::war_weariness_city_amenities(&game, near), -1);
     assert_eq!(d::war_weariness_city_amenities(&game, far), 0);
     assert_eq!(query::amenities(&rules, &game, near), -1);
@@ -1413,10 +1422,9 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
 
     game.turn = 1;
     d::on_round(&rules, &mut game);
-    assert_eq!(game.systems.diplomacy.weariness[&a], 416);
-    game.turn = 2;
-    d::on_round(&rules, &mut game);
-    assert_eq!(game.systems.diplomacy.weariness[&a], 366);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 430);
+    d::settle_war_weariness(&mut game, a);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 380);
     assert_eq!(query::amenities(&rules, &game, near), 0);
     assert_eq!(query::city_yields(&rules, &game, near), yields);
     assert_eq!(city_economy::growth_percent(&rules, &game, near), 100);
@@ -1424,32 +1432,92 @@ fn combat_war_weariness_changes_city_amenities_and_happiness_until_decay() {
 }
 
 #[test]
-fn war_weariness_fills_foreign_and_population_caps_then_uses_stable_city_ids() {
-    let (_, mut game) = fixture();
-    let a = PlayerId(0);
-    let b = PlayerId(1);
-    let small = city(&mut game, a, PlotId(1), 1);
-    let large_first = city(&mut game, a, PlotId(2), 5);
-    let large_second = city(&mut game, a, PlotId(3), 5);
-    let foreign = city(&mut game, a, PlotId(4), 1);
-    game.cities.get_mut(foreign).unwrap().founder = b;
-    game.players.get_mut(a).unwrap().cities.reverse();
+fn war_weariness_allocates_opponent_tiers_before_pooling_and_uses_owner_slots() {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 5,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let [a, b, c, d, e] = [0, 1, 2, 3, 4].map(PlayerId);
+    game.players.get_mut(a).unwrap().met.extend([b, c, d, e]);
+    for opponent in [b, d] {
+        game.diplomacy.relation_mut(a, opponent).at_war = true;
+    }
+    let cities = [(b, 5), (c, 3), (d, 10), (e, 1), (a, 4), (a, 4)]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (founder, population))| {
+            let city = city(&mut game, a, PlotId(index as u32 + 1), population);
+            game.cities.get_mut(city).unwrap().founder = founder;
+            city
+        })
+        .collect::<Vec<_>>();
+    // Put the later CityId in the earlier owner slot and place combat near the other city.
+    game.players.get_mut(a).unwrap().cities.swap(4, 5);
+    let balances = [(b, 2850), (c, 2200), (d, 449)];
+    for (opponent, points) in balances {
+        game.systems
+            .diplomacy
+            .weariness_by_war
+            .insert(d::directed_key(a, opponent), points);
+    }
+    game.systems
+        .diplomacy
+        .weariness_battle_plots
+        .insert(a, PlotId(5));
     let penalties = |game: &Game| {
-        [foreign, large_first, large_second, small]
-            .map(|c| d::war_weariness_city_amenities(game, c))
+        cities
+            .iter()
+            .map(|&city| d::war_weariness_city_amenities(game, city))
+            .collect::<Vec<_>>()
     };
-    // With no recorded plot, equal populations use stable IDs even for saves
-    // predating the location field and regardless of the player city list order.
-    game.systems.diplomacy.weariness.insert(a, 7 * 400 + 399);
-    let saved = serde_json::to_vec(&game).unwrap();
-    let restored: Game = serde_json::from_slice(&saved).unwrap();
-    assert_eq!(penalties(&restored), [-4, -3, 0, 0]);
-    game.systems.diplomacy.weariness.insert(a, 8 * 400);
-    assert_eq!(penalties(&game), [-4, -3, -1, 0]);
-    game.systems.diplomacy.weariness.insert(a, 100 * 400);
-    assert_eq!(penalties(&game), [-4, -3, -3, -1]);
-    assert_eq!(d::war_weariness_amenities(&game, a), -100);
+    assert_eq!(penalties(&game), [0; 6]);
 
+    d::settle_war_weariness(&mut game, a);
+    for (opponent, expected) in [(b, 2800), (c, 2000), (d, 399)] {
+        assert_eq!(
+            game.systems.diplomacy.weariness_by_war[&d::directed_key(a, opponent)],
+            expected
+        );
+    }
+    assert_eq!(penalties(&game), [-6, -3, 0, -2, 0, -1]);
+    assert_eq!(d::war_weariness_amenities(&game, a), -12);
+
+    let saved = serde_json::to_vec(&game).unwrap();
+    let mut restored: Game = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(penalties(&restored), [-6, -3, 0, -2, 0, -1]);
+    d::peace_after_liberation(&mut restored, a, b);
+    assert_eq!(
+        restored.systems.diplomacy.weariness_by_war[&d::directed_key(a, b)],
+        800
+    );
+    assert_eq!(
+        restored.systems.diplomacy.weariness_by_war[&d::directed_key(a, c)],
+        2000
+    );
+    assert_eq!(penalties(&restored), [-6, -3, 0, -2, 0, -1]);
+
+    c6_sim::engine::transfer_city(&rules, &mut restored, cities[0], b).unwrap();
+    assert_eq!(penalties(&restored), [0, -3, 0, -2, 0, -1]);
+
+    restored.players.get_mut(a).unwrap().met.remove(&c);
+    restored.players.get_mut(d).unwrap().alive = false;
+    d::settle_war_weariness(&mut restored, a);
+    assert_eq!(
+        restored.systems.diplomacy.weariness_by_war[&d::directed_key(a, c)],
+        2000
+    );
+    assert_eq!(
+        restored.systems.diplomacy.weariness_by_war[&d::directed_key(a, d)],
+        399
+    );
+    assert_eq!(penalties(&restored), [0, -3, -3, 0, 0, 0]);
 }
 
 fn history_count(game: &Game, actor: PlayerId, event: c6_sim::research_boosts::Historical) -> u32 {
