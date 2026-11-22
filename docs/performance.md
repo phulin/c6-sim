@@ -181,6 +181,48 @@ Dense full-decision timings overlapped between builds and include work from
 other action families. The probe measures a synthetic query workload with a
 fully visible board.
 
+## Nearby tactical choices
+
+```sh
+cargo build --locked --release --example query_bench
+taskset -c 6 target/release/examples/query_bench 600 --local-tactics
+```
+
+The probe times the tactical menu from a prebuilt observation of a synthetic
+48×32 board. Each cluster has a co-located Warrior and Builder, an adjacent
+Warrior ready to form a Corps, and a visible enemy Settler. An enemy Slinger
+guards the Settler in half of the clusters. The probe counts all three kinds of
+orders and checks the serialized tactical families and RNG streams across
+queries.
+
+A CPU-clock sample at `0891e94` concentrated in tactical enumeration, including
+string comparisons and hex distance checks. Dense observations now lazily
+index disclosed units by plot for escort, formation and civilian capture
+candidates, including capture blockers. The index returns entries in observation
+order and accounts for distinct public and owned positions on imported views.
+The existing tactical rules evaluate each candidate. Observations with fewer
+than 32 disclosed units use linear scans.
+
+On 2026-11-22, release builds at `0891e94` and with this change ran three
+interleaved trials on vCPU 6 of the AMD EPYC 7642 guest with rustc 1.98.1.
+Each trial timed 600 menus per fixture. Ordered menu checksums and command
+counts matched, and the RNG assertions passed.
+
+| Owned / disclosed units | Escort / formation / capture orders | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- |
+| 6 / 10 | 2 / 4 / 1 | 10.46 (10.45–14.97) | 9.52 (9.29–21.49) |
+| 36 / 60 | 12 / 24 / 6 | 113.28 (111.28–170.05) | 52.29 (50.41–52.95) |
+| 252 / 420 | 84 / 168 / 42 | 3,291.73 (3,240.16–3,580.43) | 484.07 (457.86–484.48) |
+
+Median tactical query time fell 54% at 60 disclosed units and 85% at 420.
+The sparse timing ranges overlap.
+
+For stock self-play seeds 1–3 on a 24×16 board with a 50-round limit, the two
+builds produced byte-identical ordered action spaces, selected commands,
+execution reports and final snapshots across 17,054 actions. The snapshots
+include all RNG streams. Two interleaved CLI benchmark runs per build took
+37.73 and 37.43 seconds at baseline, and 37.46 and 37.44 seconds with the update.
+
 ## Production choice discovery
 
 ```sh
@@ -388,10 +430,10 @@ overlapped that build and measured 258.822–331.796 µs on the sparse board and
 - Legal-command enumeration constructs and validates production, placement,
   purchase, research and policy candidates at every decision. With more unlocks,
   construction still evaluates district and wonder layouts across city territory.
-- Ordinary attack discovery uses a temporary plot index in dense observations.
-  Other tactical families, including escorts and formations, still scan units
-  per owned unit. Measure their contribution separately if dense decisions are
-  a concern.
+- Attack, escort, formation and civilian capture discovery use temporary plot
+  indexes in dense observations. District pillage and Coastal Raid still scan
+  disclosed units for local occupancy. Measure those families separately if
+  dense naval or district combat is a concern.
 - Every accepted command refreshes sight and known tiles for every player,
   including commands that do not change map visibility. With more entities this
   repeats radius sets, tree inserts, terrain clones and entity scans. A narrow

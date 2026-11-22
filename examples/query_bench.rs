@@ -33,6 +33,121 @@ fn micros(iterations: u32, mut operation: impl FnMut()) -> f64 {
     started.elapsed().as_secs_f64() * 1e6 / f64::from(iterations)
 }
 
+fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
+    use tactics::Command::{CaptureCivilian, FormFormation, LinkEscort};
+
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    println!(
+        "fixture,owned_units,disclosed_units,escorts,formations,captures,ordered_checksum,tactics_us"
+    );
+    for (fixture, groups) in [("sparse", 2), ("medium", 12), ("dense", 84)] {
+        let mut game = new_game(
+            rules,
+            GameConfig {
+                seed: 42,
+                width: 48,
+                height: 32,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )?;
+        game.board = Board::new(48, 32, true, Plot::default());
+        game.units = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+        }
+        game.diplomacy.relation_mut(actor, rival).at_war = true;
+        game.players.get_mut(actor).unwrap().met.insert(rival);
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("nationalism".into());
+        for tile in &mut game.board.plots {
+            tile.terrain = Terrain::Grassland;
+        }
+        // Keep clusters separated. In every second cluster an enemy military
+        // unit occupies the Settler's tile, preventing the civilian capture.
+        for group in 0..groups {
+            let center = PlotId((group / 12 * 4 + 2) * 48 + group % 12 * 4);
+            let neighbors = game.board.neighbors(center);
+            let capture = neighbors[3];
+            let guard = if group % 2 == 0 {
+                neighbors[2]
+            } else {
+                capture
+            };
+            for (owner, kind, plot) in [
+                (actor, "warrior", center),
+                (actor, "builder", center),
+                (actor, "warrior", neighbors[0]),
+                (rival, "settler", capture),
+                (rival, "slinger", guard),
+            ] {
+                let unit = game.units.insert(Unit {
+                    owner,
+                    kind: kind.into(),
+                    plot,
+                    hp: 100,
+                    movement: MovementPoints::from_whole(2),
+                    attacks_remaining: 1,
+                    ..Unit::default()
+                });
+                game.players.get_mut(owner).unwrap().units.push(unit);
+            }
+        }
+        let player = game.players.get_mut(actor).unwrap();
+        player.visible = game.board.ids().collect();
+        player.discovered = player.visible.clone();
+        player.known_plots = game
+            .board
+            .ids()
+            .map(|plot| (plot, game.board.get(plot).unwrap().clone()))
+            .collect();
+        let rng = game.rng.clone();
+        let observation = observe_with_rules(rules, &game, actor)?;
+        let menu = || tactics::action_options(rules, &observation);
+        let families = menu();
+        let mut escorts = 0;
+        let mut formations = 0;
+        let mut captures = 0;
+        for family in &families {
+            if let ActionFamily::Tactics(commands) = &family.choices {
+                for command in commands {
+                    match command {
+                        LinkEscort { .. } => escorts += 1,
+                        FormFormation { .. } => formations += 1,
+                        CaptureCivilian { .. } => captures += 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            (escorts, formations, captures),
+            (groups, 2 * groups, groups / 2)
+        );
+        let ordered = serde_json::to_vec(&families)?;
+        let checksum = ordered.iter().fold(0xcbf29ce484222325_u64, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+        let time = micros(iterations, || {
+            black_box(menu());
+        });
+        assert_eq!(ordered, serde_json::to_vec(&menu())?);
+        assert_eq!(game.rng, rng);
+        println!(
+            "{fixture},{},{},{escorts},{formations},{captures},{checksum:016x},{time:.3}",
+            game.players.get(actor).unwrap().units.len(),
+            observation.units.len()
+        );
+    }
+    Ok(())
+}
+
 fn navigation_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::error::Error>> {
     let actor = PlayerId(0);
     let rival = PlayerId(1);
@@ -755,6 +870,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().any(|arg| arg == "--navigation") {
         return navigation_probe(&rules, iterations);
+    }
+    if std::env::args().any(|arg| arg == "--local-tactics") {
+        return local_tactics_probe(&rules, iterations);
     }
     if std::env::args().any(|arg| arg == "--trade") {
         return trade_probe(&rules, iterations);

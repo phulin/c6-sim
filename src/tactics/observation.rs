@@ -4,6 +4,8 @@ use crate::action_space::{ActionFamily, Availability, Family, distance, neighbor
 
 #[path = "attack_discovery.rs"]
 mod attack_discovery;
+#[path = "local_units.rs"]
+mod local_units;
 
 /// A concealment ability; attack-reveal duration belongs to core unit state.
 pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
@@ -140,6 +142,8 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     let mut known = Vec::new();
     let mut uncertain = paradrop::action_options(rules, o);
     let mut attack_targets = attack_discovery::Targets::new(o, s);
+    let units = local_units::LocalUnits::new(&o.units);
+    let mut nearby_ranks = Vec::new();
     for (id, v) in &o.units {
         let Some(u) = v
             .owned
@@ -155,12 +159,13 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
         if linked {
             known.push(Command::UnlinkEscort { unit: *id });
         }
-        if military(rules, u)
+        let is_military = military(rules, u);
+        if is_military
             && escort_group_from(&s.units, *id).is_ok_and(|group| {
                 group.is_none_or(|group| group.anchor == *id && group.companions.len() < 2)
             })
         {
-            for (civilian_id, civilian_view) in &o.units {
+            for (civilian_id, civilian_view) in units.at(u.plot).iter() {
                 if civilian_view.owned.as_ref().is_some_and(|c| {
                     c.owner == o.player_id
                         && c.hp > 0
@@ -293,8 +298,12 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 engineer_options(rules, o, *id, u, tile, &adjacent, &mut uncertain);
             }
         }
-        if military(rules, u) && d.domain != Domain::Air && d.class != UnitClass::GiantDeathRobot {
-            for (other, view) in &o.units {
+        let nearby = is_military.then(|| units.nearby(u.plot, &adjacent, &mut nearby_ranks));
+        if d.domain != Domain::Air
+            && d.class != UnitClass::GiantDeathRobot
+            && let Some(nearby) = &nearby
+        {
+            for (other, view) in nearby.iter() {
                 let Some(v) = view.owned.as_ref() else {
                     continue;
                 };
@@ -315,8 +324,8 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
         }
-        if military(rules, u) && !linked {
-            for (target, enemy) in &o.units {
+        if !linked && let Some(nearby) = &nearby {
+            for (target, enemy) in nearby.iter() {
                 if at_war(o, enemy.owner)
                     && (!crate::bridges::observed_deck(rules, o, enemy.plot)
                         || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
@@ -324,7 +333,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                     && target_civilian(rules, &enemy.kind)
                     && distance(o, u.plot, enemy.plot).is_some_and(|d| d <= 1)
                     && !crate::cliffs::observed_blocked(rules, o, *id, u, enemy.plot)
-                    && !o.units.iter().any(|(other, v)| {
+                    && !units.at(enemy.plot).iter().any(|(other, v)| {
                         *other != *id
                             && v.plot == enemy.plot
                             && (!crate::bridges::observed_deck(rules, o, enemy.plot)
@@ -446,9 +455,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 .collect();
             uncertain.extend(exits.into_iter().map(|to| Command::Jump { unit: *id, to }));
         }
-        if military(rules, u)
-            && let Some(trade) = &o.domains.trade
-        {
+        if is_military && let Some(trade) = &o.domains.trade {
             uncertain.extend(
                 trade
                     .routes
@@ -666,4 +673,176 @@ fn engineer_options(
         work.into_iter()
             .map(|work| Command::Engineer { unit: id, work }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::stock_ruleset,
+        setup::{GameConfig, new_game},
+        visibility::{self, UnitView},
+    };
+
+    const ACTOR: PlayerId = PlayerId(0);
+    const RIVAL: PlayerId = PlayerId(1);
+
+    fn fixture() -> (Ruleset, visibility::Observation) {
+        let rules = stock_ruleset();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+        game.players.get_mut(ACTOR).unwrap().met.insert(RIVAL);
+        let mut o = visibility::observe_with_rules(&rules, &game, ACTOR).unwrap();
+        o.width = 8;
+        o.height = 3;
+        o.wrap_x = true;
+        o.known_tiles = (0..24)
+            .map(|p| {
+                (
+                    PlotId(p),
+                    Plot {
+                        terrain: Terrain::Grassland,
+                        ..Plot::default()
+                    },
+                )
+            })
+            .collect();
+        o.visible = o.known_tiles.keys().copied().collect();
+        o.known_cliff_edges.clear();
+        o.domains = visibility::DomainViews {
+            tactics: Some(Observation::default()),
+            ..Default::default()
+        };
+        o.units = (100..132)
+            .map(|id| entry(PlayerId(2), id, "builder", 23))
+            .collect();
+        (rules, o)
+    }
+
+    fn entry(owner: PlayerId, id: u32, kind: &str, plot: u32) -> (UnitId, UnitView) {
+        (
+            UnitId(id),
+            UnitView::from_unit(
+                &Unit {
+                    owner,
+                    kind: kind.into(),
+                    plot: PlotId(plot),
+                    hp: 100,
+                    ..Unit::default()
+                },
+                ACTOR,
+            ),
+        )
+    }
+
+    fn commands(rules: &Ruleset, o: &visibility::Observation) -> Vec<Command> {
+        action_options(rules, o)
+            .into_iter()
+            .filter_map(|family| match family.choices {
+                ActionFamily::Tactics(commands) => Some(commands),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    #[test]
+    fn indexed_tactical_choices_preserve_imported_unit_positions_and_order() {
+        let (rules, mut o) = fixture();
+        let mut actor = entry(ACTOR, 9, "warrior", 0);
+        actor.1.owned.as_mut().unwrap().movement = crate::MovementPoints::ONE;
+        let mut builder = entry(ACTOR, 7, "builder", 0);
+        builder.1.plot = PlotId(18);
+        // Both projections of this Warrior are nearby, across different edges.
+        let mut across_wrap = entry(ACTOR, 6, "warrior", 7);
+        across_wrap.1.plot = PlotId(1);
+        let other = entry(ACTOR, 2, "warrior", 0);
+        let right = entry(RIVAL, 8, "settler", 8);
+        let left = entry(RIVAL, 1, "settler", 7);
+        o.units.extend([
+            actor,
+            builder.clone(),
+            across_wrap.clone(),
+            right,
+            other,
+            builder,
+            left.clone(),
+            across_wrap,
+            left,
+        ]);
+        o.domains.tactics.as_mut().unwrap().formation_limits =
+            [(UnitId(9), 2), (UnitId(6), 2), (UnitId(2), 2)].into();
+        let o: visibility::Observation =
+            serde_json::from_slice(&serde_json::to_vec(&o).unwrap()).unwrap();
+        let actual: Vec<_> = commands(&rules, &o)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::LinkEscort {
+                    military: UnitId(9),
+                    civilian,
+                } => Some(civilian),
+                Command::FormFormation {
+                    unit: UnitId(9),
+                    other,
+                } => Some(other),
+                Command::CaptureCivilian {
+                    unit: UnitId(9),
+                    target,
+                } => Some(target),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(actual, [7, 7, 6, 2, 6, 8, 1, 1].map(UnitId));
+    }
+
+    #[test]
+    fn indexed_civilian_capture_checks_occupants_on_the_matching_bridge_band() {
+        let (rules, mut o) = fixture();
+        let plot = PlotId(9);
+        let kind = String::from("golden_gate_bridge");
+        let tile = o.known_tiles.get_mut(&plot).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.wonder = Some(kind.clone());
+        o.construction = Some(crate::query::construction::ConstructionFacts {
+            wonder_sites: [(
+                plot,
+                WonderSite {
+                    city: CityId(0),
+                    kind,
+                    layout: WonderLayout::Bridge { axis: 0 },
+                    status: crate::production::ConstructionStatus::Complete,
+                    admitted_feature: None,
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+        let capture = Command::CaptureCivilian {
+            unit: UnitId(9),
+            target: UnitId(1),
+        };
+        for (attacker, embarked, other_band) in
+            [("warrior", false, "galley"), ("galley", true, "warrior")]
+        {
+            let mut actor = entry(ACTOR, 9, attacker, plot.0);
+            actor.1.owned.as_mut().unwrap().movement = crate::MovementPoints::ONE;
+            let mut target = entry(RIVAL, 1, "builder", plot.0);
+            target.1.embarked = embarked;
+            o.units
+                .extend([actor, target, entry(RIVAL, 3, other_band, plot.0)]);
+            assert!(commands(&rules, &o).contains(&capture));
+            o.units.last_mut().unwrap().1.kind = attacker.into();
+            assert!(!commands(&rules, &o).contains(&capture));
+            o.units.truncate(32);
+        }
+    }
 }
