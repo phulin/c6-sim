@@ -607,14 +607,21 @@ pub fn combat_damage(difference: i32, base: u32) -> i32 {
         .round()
         .clamp(1.0, f64::from(i32::MAX)) as i32
 }
-/// Boarding gold is strength-based in this simulator (hundredths gold).
+/// Converts whole Gold at Standard speed to hundredths at the saved speed.
+pub(super) fn scaled_naval_promotion_gold(game: &Game, standard_gold: i32) -> i32 {
+    (i64::from(standard_gold.max(0)) * i64::from(crate::environment::speed_percent(game)))
+        .min(i64::from(i32::MAX)) as i32
+}
+
+/// Boarding uses the naval victim's base melee strength as its Standard Gold reward.
 pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
     if has(game, id, "boarding") {
         let owner = game.units.get(id).unwrap().owner;
+        let gold = scaled_naval_promotion_gold(game, victim_strength);
         game.players
             .get_mut(owner)
             .unwrap()
-            .add_generated_gold(victim_strength.max(0) * 100);
+            .add_generated_gold_saturating(gold);
     }
 }
 
@@ -641,10 +648,11 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
         .is_some_and(|d| d.domain == Domain::Sea)
         && killer.promotions.contains("boarding")
     {
+        let gold = scaled_naval_promotion_gold(game, strength);
         game.players
             .get_mut(killer.owner)
             .unwrap()
-            .add_generated_gold(strength.max(0) * 100);
+            .add_generated_gold_saturating(gold);
     }
     if killer.promotions.contains("trehsool_mukh") {
         game.players

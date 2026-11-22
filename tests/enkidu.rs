@@ -356,31 +356,108 @@ fn actual_city_attack_and_air_encounter_share_without_extra_rng() {
     );
 }
 #[test]
-fn coastal_infrastructure_raid_shares_base_and_loot_once() {
+fn coastal_infrastructure_raid_shares_base_and_scaled_loot_once() {
+    use c6_sim::{engine, systems::SystemCommand};
+    use std::sync::Arc;
+
+    for (saved_speed, loot) in [(0, 5000), (67, 3350), (300, 15000)] {
+        let (mut r, mut g) = fixture();
+        r.policies.retain(|key, _| key == "raid");
+        g.systems.environment.speed_percent = saved_speed;
+        let actor = PlayerId(0);
+        let ally = PlayerId(1);
+        let a = unit(&mut g, 0, 40);
+        unit(&mut g, 1, 42);
+        g.units.get_mut(a).unwrap().kind = "privateer".into();
+        g.units.get_mut(a).unwrap().promotions.insert("loot".into());
+        g.board.get_mut(PlotId(40)).unwrap().terrain = Terrain::Coast;
+        let t = g.board.get_mut(PlotId(41)).unwrap();
+        t.owner = Some(PlayerId(2));
+        t.improvement = Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        });
+
+        let player = g.players.get_mut(actor).unwrap();
+        player.government = "classical_republic".into();
+        player.civics.insert("military_training".into());
+        let baseline = tactics::pillage_reward(&r, &g, actor, "mine", false)
+            .unwrap()
+            .0
+            .gold;
+        let mut sim = engine::Simulator {
+            rules: Arc::new(r),
+            game: g,
+        };
+        sim.execute(
+            actor,
+            engine::Command::SetPolicies {
+                policies: vec!["raid".into()],
+            },
+        )
+        .unwrap();
+        let base_gold = tactics::pillage_reward(&sim.rules, &sim.game, actor, "mine", false)
+            .unwrap()
+            .0
+            .gold;
+        assert!(base_gold > baseline);
+
+        let before = [actor, ally].map(|id| sim.game.players.get(id).unwrap().gold);
+        let c = engine::Command::System(SystemCommand::Tactics(Command::CoastalRaid {
+            unit: a,
+            plot: PlotId(41),
+            target: PillageTarget::Improvement,
+        }));
+        sim.execute(actor, c.clone()).unwrap();
+        assert!(sim.execute(actor, c).is_err());
+        for (id, before) in [actor, ally].into_iter().zip(before) {
+            assert_eq!(
+                sim.game.players.get(id).unwrap().gold - before,
+                base_gold + loot
+            );
+        }
+    }
+}
+
+#[test]
+fn coastal_tribal_village_reward_is_independent_of_loot() {
+    use c6_sim::{engine, systems::SystemCommand};
+    use std::sync::Arc;
+
     let (r, mut g) = fixture();
+    g.systems.environment.speed_percent = 300;
+    let actor = PlayerId(0);
     let a = unit(&mut g, 0, 40);
-    unit(&mut g, 1, 42);
+    let village = PlotId(41);
     g.units.get_mut(a).unwrap().kind = "privateer".into();
-    g.units.get_mut(a).unwrap().promotions.insert("loot".into());
     g.board.get_mut(PlotId(40)).unwrap().terrain = Terrain::Coast;
-    let t = g.board.get_mut(PlotId(41)).unwrap();
-    t.owner = Some(PlayerId(2));
-    t.improvement = Some(Improvement {
-        kind: "mine".into(),
-        pillaged: false,
-    });
-    let before_a = g.players.get(PlayerId(0)).unwrap().gold;
-    let before_b = g.players.get(PlayerId(1)).unwrap().gold;
-    let c = Command::CoastalRaid {
-        unit: a,
-        plot: PlotId(41),
-        target: PillageTarget::Improvement,
+    c6_sim::npc::place_village(&mut g, village).unwrap();
+
+    let rules = Arc::new(r);
+    let mut plain = engine::Simulator {
+        rules: rules.clone(),
+        game: g.clone(),
     };
-    tactics::validate(&r, &g, PlayerId(0), &c).unwrap();
-    tactics::apply(&r, &mut g, PlayerId(0), c);
-    let gain = g.players.get(PlayerId(0)).unwrap().gold - before_a;
-    assert!(gain > 5000);
-    assert_eq!(gain, g.players.get(PlayerId(1)).unwrap().gold - before_b);
+    let mut promoted = engine::Simulator { rules, game: g };
+    promoted
+        .game
+        .units
+        .get_mut(a)
+        .unwrap()
+        .promotions
+        .insert("loot".into());
+    let c = engine::Command::System(SystemCommand::Tactics(Command::CoastalRaid {
+        unit: a,
+        plot: village,
+        target: PillageTarget::TribalVillage,
+    }));
+    plain.execute(actor, c.clone()).unwrap();
+    promoted.execute(actor, c).unwrap();
+    assert!(!promoted.game.systems.npc.villages.contains(&village));
+    assert_eq!(
+        promoted.game.players.get(actor).unwrap().gold,
+        plain.game.players.get(actor).unwrap().gold
+    );
 }
 #[test]
 fn ruleset_trait_removal_and_custom_install_control_all_benefits() {

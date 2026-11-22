@@ -104,16 +104,17 @@ pub(super) fn apply(
         target => apply_pillage(rules, game, actor, id, plot, target, false),
     }
     if has(game, id, "loot") {
+        let gold = combat::scaled_naval_promotion_gold(game, 50);
         game.players
             .get_mut(actor)
             .unwrap()
-            .add_generated_gold(5000);
+            .add_generated_gold_saturating(gold);
         crate::civilization::enkidu::share_plunder(
             rules,
             game,
             shared,
             crate::yields::Yields {
-                gold: 5000,
+                gold,
                 ..crate::yields::Yields::ZERO
             },
             0,

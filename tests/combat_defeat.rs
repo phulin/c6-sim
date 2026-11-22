@@ -422,28 +422,87 @@ fn mutual_death_preserves_mandekalu_owner_rewards_without_resurrection() {
     }
 }
 #[test]
-fn naval_and_religious_promotion_yields_use_shared_defeat_callbacks() {
+fn boarding_rewards_use_saved_speed_and_require_a_naval_victim() {
+    for (saved_speed, victim, terrain, boarding_percent) in [
+        (0, "galley", Terrain::Coast, 100),
+        (67, "galley", Terrain::Coast, 67),
+        (300, "galley", Terrain::Coast, 300),
+        (300, "warrior", Terrain::Grassland, 0),
+    ] {
+        let (r, mut g) = fixture();
+        g.systems.environment.speed_percent = saved_speed;
+        let to = g.board.neighbors(PlotId(0))[0];
+        g.board.get_mut(PlotId(0)).unwrap().terrain = Terrain::Coast;
+        g.board.get_mut(to).unwrap().terrain = terrain;
+        let a = unit(&mut g, 0, "privateer", PlotId(0), 100);
+        let b = unit(&mut g, 1, victim, to, 1);
+        g.units
+            .get_mut(a)
+            .unwrap()
+            .promotions
+            .insert("boarding".into());
+        let before = [gold(&g, 0), gold(&g, 1)];
+        let strength = r.units[victim].melee;
+        let mut s = sim(r, g);
+        let command = attack(&s, a, b);
+        execute(&mut s, command);
+        assert_clean(&s.game, b);
+        assert_eq!(
+            gold(&s.game, 0),
+            before[0] + strength * (100 + boarding_percent)
+        );
+        assert_eq!(gold(&s.game, 1), before[1]);
+    }
+}
+
+#[test]
+fn destroyed_raider_still_gets_boarding_gold_for_simultaneous_defeat() {
     let (r, mut g) = fixture();
+    g.systems.environment.speed_percent = 150;
     let to = g.board.neighbors(PlotId(0))[0];
     for p in [PlotId(0), to] {
         g.board.get_mut(p).unwrap().terrain = Terrain::Coast;
     }
+    let a = unit(&mut g, 0, "galley", PlotId(0), 1);
+    let b = unit(&mut g, 1, "privateer", to, 1);
+    g.units
+        .get_mut(b)
+        .unwrap()
+        .promotions
+        .insert("boarding".into());
+    let before = [gold(&g, 0), gold(&g, 1)];
+    let galley_strength = r.units["galley"].melee;
+    let privateer_strength = r.units["privateer"].melee;
+    let mut s = sim(r, g);
+    let command = attack(&s, a, b);
+    execute(&mut s, command);
+    assert_clean(&s.game, a);
+    assert_clean(&s.game, b);
+    assert_eq!(gold(&s.game, 0), before[0] + privateer_strength * 100);
+    assert_eq!(gold(&s.game, 1), before[1] + galley_strength * 250);
+}
+
+#[test]
+fn boarding_compatibility_callback_scales_and_bounds_treasury_credit() {
+    let (_, mut g) = fixture();
+    g.systems.environment.speed_percent = 67;
     let a = unit(&mut g, 0, "privateer", PlotId(0), 100);
-    let b = unit(&mut g, 1, "galley", to, 1);
     g.units
         .get_mut(a)
         .unwrap()
         .promotions
         .insert("boarding".into());
     let before = gold(&g, 0);
-    let strength = r.units["galley"].melee;
-    let mut s = sim(r, g);
-    {
-        let command = attack(&s, a, b);
-        execute(&mut s, command);
-    }
-    assert_clean(&s.game, b);
-    assert_eq!(gold(&s.game, 0), before + strength * 200);
+    tactics::on_naval_kill(&mut g, a, -1);
+    assert_eq!(gold(&g, 0), before);
+    tactics::on_naval_kill(&mut g, a, 31);
+    assert_eq!(gold(&g, 0), before + 2077);
+    tactics::on_naval_kill(&mut g, a, i32::MAX);
+    assert_eq!(gold(&g, 0), i32::MAX);
+}
+
+#[test]
+fn religious_promotion_yields_use_shared_defeat_callbacks() {
     let (r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
     let a = unit(&mut g, 0, "nihang", PlotId(0), 100);
