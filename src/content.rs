@@ -2525,12 +2525,6 @@ fn add_projects_beliefs(r: &mut Ruleset) {
             Effect::FlatYields(yields(0, 0, 0, 0, 2, 0)),
         ),
         (
-            "feed_the_world",
-            "Feed the World",
-            Target::City,
-            Effect::FlatYields(yields(2, 0, 0, 0, 0, 0)),
-        ),
-        (
             "jesuit_education",
             "Jesuit Education",
             Target::City,
@@ -2599,6 +2593,7 @@ fn add_projects_beliefs(r: &mut Ruleset) {
                     condition,
                     effect,
                 }],
+                ..Default::default()
             },
         );
     }

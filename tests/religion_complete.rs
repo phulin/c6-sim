@@ -1013,6 +1013,186 @@ fn unique_temple_families_preserve_prerequisites_intrinsic_choir_and_feed_the_wo
         assert_eq!(religion::housing(&r, &g, a), 4);
     }
 }
+
+#[test]
+fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
+    use c6_sim::{
+        modifier::{
+            Condition, Effect, Modifier, Operation::Add, RecipientCondition, Target, Value,
+        },
+        ordinary_content::CityCondition,
+        query::{self, housing::HousingSource},
+        rules::BeliefDef,
+        yields::Yields,
+    };
+
+    let (mut rules, mut game, city, _) = fixture();
+    game.cities.get_mut(city).unwrap().loyalty = 100;
+    let faith = found(&rules, &mut game, city);
+    let beliefs = &mut game.world.religions.get_mut(faith).unwrap().beliefs;
+    beliefs.remove("choral_music");
+    beliefs.insert("feed_the_world".into());
+    let housing = |rules: &_, game: &_| {
+        query::housing::breakdown(rules, game, city)
+            .contributions
+            .into_iter()
+            .filter_map(|entry| match entry.source {
+                HousingSource::FollowerBelief {
+                    belief: "feed_the_world",
+                    building,
+                } => Some((building.to_owned(), entry.hundredths)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let assert_effects = |rules: &_, game: &_, food, whole_housing, trace: &[(&str, i64)]| {
+        assert_eq!(religion::city_yields(rules, game, city).food, food);
+        assert_eq!(religion::housing(rules, game, city), whole_housing);
+        assert_eq!(
+            housing(rules, game),
+            trace
+                .iter()
+                .map(|(key, amount)| (key.to_string(), *amount))
+                .collect::<Vec<_>>()
+        );
+    };
+    assert_effects(&rules, &game, 600, 4, &[("shrine", 200), ("temple", 200)]);
+
+    let site = game.cities.get(city).unwrap().districts[0];
+    let district = game.districts.get_mut(site).unwrap();
+    district.buildings.remove("temple");
+    district.buildings.install("prasat".into());
+    district.buildings.set_pillaged("shrine", true);
+    assert_effects(&rules, &game, 300, 2, &[("temple", 200)]);
+    game.districts.get_mut(site).unwrap().pillaged = true;
+    assert_effects(&rules, &game, 0, 0, &[]);
+    game.districts.get_mut(site).unwrap().pillaged = false;
+
+    let installed = rules.beliefs.get_mut("feed_the_world").unwrap();
+    installed.modifier_rules[1].operations = vec![Add(Value::Food(435)), Add(Value::Housing(5))];
+    installed.modifier_rules[1].conditions[0] =
+        RecipientCondition::City(CityCondition::Building("prasat".into()));
+    installed.modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::FlatYields(Yields {
+            food: 75,
+            ..Yields::ZERO
+        }),
+    });
+    let mut old_definition = serde_json::to_value(&*installed).unwrap();
+    old_definition
+        .as_object_mut()
+        .unwrap()
+        .remove("modifier_rules");
+    let older: BeliefDef = serde_json::from_value(old_definition.clone()).unwrap();
+    assert!(older.modifier_rules.is_empty());
+    assert_eq!(serde_json::to_value(&older).unwrap(), old_definition);
+    assert_effects(&rules, &game, 435, 5, &[("prasat", 500)]);
+
+    let mut older_rules = rules.clone();
+    older_rules.beliefs.insert("feed_the_world".into(), older);
+    assert!(religion::follower_belief_active(
+        &older_rules,
+        &game,
+        city,
+        "feed_the_world"
+    ));
+    assert_effects(&older_rules, &game, 0, 0, &[]);
+    assert_eq!(
+        query::city_yields(&rules, &game, city).food
+            - query::city_yields(&older_rules, &game, city).food,
+        435,
+    );
+    older_rules
+        .beliefs
+        .get_mut("feed_the_world")
+        .unwrap()
+        .modifiers
+        .clear();
+    assert_eq!(
+        query::city_yields(&rules, &game, city).food
+            - query::city_yields(&older_rules, &game, city).food,
+        510,
+    );
+
+    let duplicate = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        beliefs: ["feed_the_world".into()].into(),
+        ..Default::default()
+    });
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    game.players.get_mut(PlayerId(1)).unwrap().civilization = "india".into();
+    let captured = game.cities.get_mut(city).unwrap();
+    captured.religion_followers = [(faith, 1), (duplicate, 1)].into();
+    assert_effects(&rules, &game, 0, 0, &[]);
+    game.cities.get_mut(city).unwrap().owner = PlayerId(1);
+    assert_effects(&rules, &game, 435, 5, &[("prasat", 500)]);
+
+    rules.beliefs.remove("feed_the_world");
+    assert_effects(&rules, &game, 0, 0, &[]);
+}
+
+#[test]
+fn follower_modifier_validation_rejects_unsupported_declarations() {
+    use c6_sim::{
+        modifier::{Operation, RecipientKind, Value},
+        rules::Ruleset,
+        validation::validate_game,
+    };
+    let rules = stock_ruleset();
+    let mut partial = Ruleset::default();
+    partial
+        .buildings
+        .insert("shrine".into(), Default::default());
+    religion::install_rules(&mut partial);
+    assert_eq!(
+        partial.beliefs["feed_the_world"].modifier_rules,
+        rules.beliefs["feed_the_world"].modifier_rules[..1],
+    );
+
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    validate_game(&rules, &game).unwrap();
+    let mut wrong_recipient = rules.clone();
+    wrong_recipient
+        .beliefs
+        .get_mut("feed_the_world")
+        .unwrap()
+        .modifier_rules[0]
+        .recipient = RecipientKind::Plot;
+    assert!(
+        validate_game(&wrong_recipient, &game)
+            .unwrap_err()
+            .contains("Building condition")
+    );
+    let mut wrong_operation = rules.clone();
+    wrong_operation
+        .beliefs
+        .get_mut("feed_the_world")
+        .unwrap()
+        .modifier_rules[0]
+        .operations[0] = Operation::AddPercent(Value::Food(50));
+    assert!(
+        validate_game(&wrong_operation, &game)
+            .unwrap_err()
+            .contains("additive yields or Housing")
+    );
+
+    let mut wrong_belief = rules;
+    let follower_rule = wrong_belief.beliefs["feed_the_world"].modifier_rules[0].clone();
+    wrong_belief
+        .beliefs
+        .get_mut("tithe")
+        .unwrap()
+        .modifier_rules
+        .push(follower_rule);
+    assert!(
+        validate_game(&wrong_belief, &game)
+            .unwrap_err()
+            .contains("catalog Follower Belief")
+    );
+}
+
 #[test]
 fn unique_founder_districts_use_their_registered_base_families() {
     let (r, mut g, a, _) = fixture();

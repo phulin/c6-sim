@@ -3,6 +3,11 @@ use crate::civilization::{
     ContentKind, infrastructure,
     traits::{Trait, has as has_trait},
 };
+use crate::modifier::{
+    Adjustments, Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule,
+    Value,
+};
+use crate::ordinary_content::CityCondition;
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Category {
@@ -141,11 +146,30 @@ pub fn install_rules(rules: &mut Ruleset) {
         rules.beliefs.remove(key);
     }
     for b in beliefs() {
+        let modifier_rules = if b.key == "feed_the_world" {
+            ["shrine", "temple"]
+                .into_iter()
+                .filter(|&key| rules.buildings.contains_key(key))
+                .map(|key| Rule {
+                    recipient: RecipientKind::City,
+                    conditions: vec![RecipientCondition::City(CityCondition::Building(
+                        key.into(),
+                    ))],
+                    operations: vec![
+                        Operation::Add(Value::Food(300)),
+                        Operation::Add(Value::Housing(2)),
+                    ],
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         rules.beliefs.insert(
             b.key.into(),
             BeliefDef {
                 name: b.name.into(),
-                modifiers: vec![],
+                modifier_rules,
+                ..Default::default()
             },
         );
     }
@@ -342,10 +366,11 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             .count() as i32
             * 400;
     }
-    if benefits.includes("feed_the_world") {
-        let temples = i32::from(building(rules, game, city, "temple"));
-        let shrines = i32::from(building(rules, game, city, "shrine"));
-        y.food += (shrines + temples) * 300;
+    for (_, _, adjustments) in benefits.building_modifiers(
+        city,
+        |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
+    ) {
+        y += adjustments.add.yields;
     }
     if benefits.includes("choral_music") {
         y.culture += building_faith(rules, game, city, "shrine")
@@ -402,18 +427,14 @@ pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEva
             HousingEffect::Flat(2),
         );
     }
-    if FollowerBenefits::new(rules, game, c).includes("feed_the_world") {
-        for key in ["shrine", "temple"] {
-            if building(rules, game, city, key) {
-                evaluation.add(
-                    HousingSource::FollowerBelief {
-                        belief: "feed_the_world",
-                        building: key,
-                    },
-                    HousingEffect::Flat(2),
-                );
-            }
-        }
+    let benefits = FollowerBenefits::new(rules, game, c);
+    for (belief, building, adjustments) in benefits.building_modifiers(city, |operation| {
+        matches!(operation, Operation::Add(Value::Housing(_)))
+    }) {
+        evaluation.add(
+            HousingSource::FollowerBelief { belief, building },
+            HousingEffect::Flat(adjustments.add.housing),
+        );
     }
 }
 pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
@@ -588,17 +609,60 @@ impl<'a> FollowerBenefits<'a> {
         }
     }
 
+    fn active_religions(&self) -> impl Iterator<Item = &'a Religion> {
+        self.majority.into_iter().chain(
+            self.dharma
+                .then(|| represented_religions(self.game, self.city))
+                .into_iter()
+                .flatten(),
+        )
+    }
+
     fn includes(&self, key: &str) -> bool {
-        let adopted = if self.dharma {
-            represented_religions(self.game, self.city)
-                .any(|religion| religion.beliefs.contains(key))
-        } else {
-            self.majority
-                .is_some_and(|religion| religion.beliefs.contains(key))
-        };
-        adopted
+        self.active_religions()
+            .any(|religion| religion.beliefs.contains(key))
             && self.rules.beliefs.contains_key(key)
             && definition(key).is_some_and(|belief| belief.category == Category::Follower)
+    }
+
+    fn building_modifiers(
+        &self,
+        city: CityId,
+        selects: impl Fn(Operation) -> bool,
+    ) -> impl Iterator<Item = (&'a str, &'a str, Adjustments)> {
+        let facts = std::cell::LazyCell::new(move || {
+            RecipientFacts::resolve(self.rules, self.game, Recipient::City(city))
+        });
+        let mut seen = std::collections::BTreeSet::new();
+        self.active_religions()
+            .flat_map(|religion| &religion.beliefs)
+            .filter(move |&key| !self.dharma || seen.insert(key))
+            .filter_map(|key| {
+                let (key, installed) = self.rules.beliefs.get_key_value(key)?;
+                (!installed.modifier_rules.is_empty()
+                    && definition(key).is_some_and(|belief| belief.category == Category::Follower))
+                .then_some((key.as_str(), installed))
+            })
+            .flat_map(|(key, definition)| {
+                definition
+                    .modifier_rules
+                    .iter()
+                    .map(move |rule| (key, rule))
+            })
+            .filter_map(move |(belief, rule)| {
+                let building = rule.follower_building()?;
+                if !rule.operations.iter().copied().any(&selects) {
+                    return None;
+                }
+                let adjustments = facts.as_ref()?.assess(
+                    self.game,
+                    Some(city),
+                    self.city.owner,
+                    || Some(self.city.plot),
+                    rule,
+                )?;
+                Some((belief, building, adjustments))
+            })
     }
 }
 

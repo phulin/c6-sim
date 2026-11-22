@@ -253,6 +253,16 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// A follower rule's operating building family is also its Housing attribution.
+    pub(crate) fn follower_building(&self) -> Option<&str> {
+        match (self.recipient, self.conditions.as_slice()) {
+            (RecipientKind::City, [RecipientCondition::City(CityCondition::Building(key))]) => {
+                Some(key)
+            }
+            _ => None,
+        }
+    }
+
     /// The caller selects units that can improve and share the wonder owner's identity.
     pub(crate) fn owner_builder_charges(&self) -> impl Iterator<Item = u32> + '_ {
         use RecipientCondition::{SameOwner, UnitCanImprove};

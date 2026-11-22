@@ -950,6 +950,21 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
     validate_additive_city_or_plot_yield_rule(rules, rule)
 }
 
+fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    require(
+        rule.follower_building()
+            .is_some_and(|building| rules.buildings.contains_key(building)),
+        "follower belief modifier requires a city recipient and one known Building condition",
+    )?;
+    require(
+        !rule.operations.is_empty()
+            && rule.operations.iter().all(|operation| {
+                matches!(operation, Operation::Add(value) if value.is_yield() || matches!(value, Value::Housing(_)))
+            }),
+        "follower belief modifier requires additive yields or Housing",
+    )
+}
+
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
     if rule.operations.iter().any(|operation| {
         matches!(
@@ -1457,6 +1472,18 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
     }
     for (key, d) in &rules.beliefs {
         validate_modifiers(rules, &d.modifiers, format_args!("belief {key:?}"))?;
+        if !d.modifier_rules.is_empty() {
+            require(
+                crate::religion::beliefs().iter().any(|belief| {
+                    belief.key == key && belief.category == crate::religion::Category::Follower
+                }),
+                format!("belief {key:?} city modifier rules require a catalog Follower Belief"),
+            )?;
+            for (index, rule) in d.modifier_rules.iter().enumerate() {
+                validate_follower_modifier(rules, rule)
+                    .map_err(|error| format!("belief {key:?} modifier rule [{index}]: {error}"))?;
+            }
+        }
     }
     for (key, c) in &rules.civilizations {
         crate::civilization::validate_selection(

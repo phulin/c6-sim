@@ -42,8 +42,8 @@ pub enum HousingSource<'a> {
     Governor(Promotion),
     Pantheon(&'static str),
     FollowerBelief {
-        belief: &'static str,
-        building: &'static str,
+        belief: &'a str,
+        building: &'a str,
     },
     Government(&'a str),
     GovernmentWall {
