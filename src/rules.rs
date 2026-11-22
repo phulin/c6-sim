@@ -23,6 +23,8 @@ pub struct Ruleset {
     pub units: BTreeMap<Key, UnitDef>,
     pub technologies: BTreeMap<Key, ResearchDef>,
     pub civics: BTreeMap<Key, ResearchDef>,
+    #[serde(default)]
+    pub research_completion_rewards: ResearchCompletionRewards,
     pub districts: BTreeMap<Key, DistrictDef>,
     pub buildings: BTreeMap<Key, BuildingDef>,
     pub improvements: BTreeMap<Key, ImprovementDef>,
@@ -282,6 +284,33 @@ pub struct ResearchDef {
     pub prerequisites: Vec<Key>,
     pub boost_description: String,
 }
+/// Rewards awarded on the first completion of an individual research item.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ResearchCompletionRewards {
+    pub technologies: BTreeMap<Key, ResearchCompletionReward>,
+    pub civics: BTreeMap<Key, ResearchCompletionReward>,
+}
+
+impl ResearchCompletionRewards {
+    pub fn get(
+        &self,
+        kind: crate::research::ResearchKind,
+        key: &str,
+    ) -> Option<&ResearchCompletionReward> {
+        match kind {
+            crate::research::ResearchKind::Technology => self.technologies.get(key),
+            crate::research::ResearchKind::Civic => self.civics.get(key),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchCompletionReward {
+    pub envoys: u32,
+    pub governor_titles: u32,
+    pub diplomatic_victory_points: u32,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DistrictDef {
     #[serde(default)]

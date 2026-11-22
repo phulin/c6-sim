@@ -297,6 +297,16 @@ pub fn grant_research(
             crate::government::open_new_governments(rules, p, key);
         }
     }
+    if changed
+        && p.kind == PlayerKind::Major
+        && let Some(reward) = rules.research_completion_rewards.get(kind, key)
+    {
+        p.unassigned_envoys = p.unassigned_envoys.saturating_add(reward.envoys);
+        p.governor_titles = p.governor_titles.saturating_add(reward.governor_titles);
+        p.diplomatic_victory_points = p
+            .diplomatic_victory_points
+            .saturating_add(reward.diplomatic_victory_points);
+    }
     let previous_road = crate::RouteTier::for_era(p.era);
     p.era = p.era.max(definition.era);
     let road = crate::RouteTier::for_era(p.era);

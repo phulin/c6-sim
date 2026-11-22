@@ -317,6 +317,7 @@ pub fn input_requirements(condition: &Condition) -> Vec<InputRequirement> {
         Condition::Pantheon | Condition::Religion => vec![I::Religion],
         Condition::Alliance => vec![I::Contacts],
         Condition::WonderEraAtLeast(_) => vec![I::Event(Historical::WonderBuilt)],
+        Condition::CompletedSpecialtyDistrict => vec![I::Districts],
         Condition::UniversityByMountain => vec![I::Buildings, I::Districts],
         Condition::BreathtakingNeighborhood => vec![I::Districts, I::Geography],
         Condition::ForeignContinentAirfield => {

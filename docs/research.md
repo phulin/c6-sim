@@ -8,9 +8,13 @@ Choose an immediate item or use `ChooseResearchDestination` to set a destination
 
 The current price combines the base cost, Game Speed and world-era multiplier. Earlier-era items use 80%, current-era items 100% and later-era items 120%. The simulator rounds down after scaling. Existing work remains recorded at its original value. Culture allocated to civic work and Inspiration credit also contribute to domestic Tourism. [June 2019 update](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019)
 
+First completion awards the Envoys and Governor Titles listed in the stock completion catalog. Envoys enter the unassigned pool. Seasteads and Global Warming Mitigation each award one Diplomatic Victory Point. Later-era start profiles supply preset reward balances. A saved game preserves its current balances. The Envoy catalog follows the reward icons in the Gathering Storm Civics Tree. Published references disagree on Capitalism and Nuclear Program, whose nodes show no Envoy reward in the source screenshot. [Gathering Storm Civics Tree screenshot](https://comradekaine.com/wp-content/uploads/2024/10/Civ6_GS_Civics.jpg) · [Gathering Storm manual](https://cdn.2kgames.com/manuals/civilization-vi/gathering_storm/2KGMKT_CIV6_Gathering_Storm_PC_Online_Manual_V7_US.pdf)
+
 ## Eurekas and Inspirations
 
 One-time boosts apply to their named item even when it is paused. The ordinary amount is 40% of the current full price before civilization and dedication bonuses. A boost can finish an eligible item, and some explicit abilities can grant the full discovery. No excess boost credit becomes banked income. Conditions use current map and ownership facts or persistent events such as building, killing, meeting, founding and trading. Installed triggers include ordinary alliance, Casus Belli and Rock Band requirements. Use the [boost catalog](../src/research_boosts/catalog.rs) for the executable conditions. [Boost reference](https://civilization.fandom.com/wiki/Boost_(Civ6))
+
+State Workforce requires a completed specialty district. Eligible districts include the Campus and unique specialty districts such as the Lavra. [State Workforce Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_state_workforce/)
 
 ## Future Era
 

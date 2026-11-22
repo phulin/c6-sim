@@ -478,6 +478,20 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
                     }
             })
         }),
+        Condition::CompletedSpecialtyDistrict => {
+            evaluation.cities().iter().any(|&(city_id, city)| {
+                city.districts.iter().any(|&district_id| {
+                    game.districts.get(district_id).is_some_and(|district| {
+                        district.city == city_id
+                            && crate::production::district_completed(district)
+                            && rules
+                                .districts
+                                .get(&district.kind)
+                                .is_some_and(|definition| definition.specialty)
+                    })
+                })
+            })
+        }
         Condition::UniversityByMountain => evaluation.districts().iter().any(|d| {
             has_building(rules, d, "university")
                 && game.board.neighbors(d.plot).iter().any(|p| {

@@ -1,7 +1,7 @@
 //! Stock Technology and Civics Tree definitions. See `docs/research.md`.
 use crate::{
     model::Era,
-    rules::{ResearchDef, Ruleset},
+    rules::{ResearchCompletionReward, ResearchDef, Ruleset},
 };
 type Row = (
     &'static str,
@@ -184,6 +184,77 @@ pub(super) fn install(rules: &mut Ruleset) {
             second_layer_cost: 10000,
         }),
     };
+    // In-game Gathering Storm Civics Tree reward icons and the expansion manual's
+    // Future Era Technologies and Civics sections. See docs/research.md.
+    let rewards = &mut rules.research_completion_rewards;
+    rewards.technologies.insert(
+        "seasteads".into(),
+        ResearchCompletionReward {
+            diplomatic_victory_points: 1,
+            ..Default::default()
+        },
+    );
+    for (envoys, civics) in [
+        (
+            1,
+            &[
+                "mysticism",
+                "military_training",
+                "theology",
+                "naval_tradition",
+                "mercenaries",
+            ][..],
+        ),
+        (
+            2,
+            &[
+                "colonialism",
+                "opera_and_ballet",
+                "natural_history",
+                "scorched_earth",
+            ],
+        ),
+        (
+            3,
+            &[
+                "conservation",
+                "cultural_heritage",
+                "near_future_governance",
+                "global_warming_mitigation",
+            ],
+        ),
+    ] {
+        for &civic in civics {
+            rewards.civics.entry(civic.into()).or_default().envoys = envoys;
+        }
+    }
+    for civic in [
+        "state_workforce",
+        "early_empire",
+        "defensive_tactics",
+        "recorded_history",
+        "medieval_faires",
+        "guilds",
+        "civil_engineering",
+        "nationalism",
+        "mass_media",
+        "mobilization",
+        "globalization",
+        "social_media",
+        "near_future_governance",
+    ] {
+        rewards
+            .civics
+            .entry(civic.into())
+            .or_default()
+            .governor_titles = 1;
+    }
+    rewards
+        .civics
+        .entry("global_warming_mitigation".into())
+        .or_default()
+        .diplomatic_victory_points = 1;
+
     for (target, rows) in [
         (&mut rules.technologies, TECHNOLOGIES),
         (&mut rules.civics, CIVICS),

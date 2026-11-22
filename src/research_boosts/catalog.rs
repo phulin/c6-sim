@@ -51,6 +51,7 @@ pub enum Condition {
     Religion,
     Alliance,
     WonderEraAtLeast(Era),
+    CompletedSpecialtyDistrict,
     UniversityByMountain,
     BreathtakingNeighborhood,
     /// Historical construction of an Aerodrome or Airstrip on a foreign continent.
@@ -182,7 +183,7 @@ static CIVICS: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         at_least("foreign_trade", Historical(H::ContinentDiscovered), 1),
         at_least("military_tradition", Historical(H::CampCleared), 1),
         ("mysticism", Pantheon),
-        at_least("state_workforce", DistrictsTotal, 1),
+        ("state_workforce", CompletedSpecialtyDistrict),
         at_least(
             "defensive_tactics",
             Historical(H::DeclarationOfWarReceived),
