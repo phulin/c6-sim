@@ -334,10 +334,48 @@ pub fn new_game(rules: &Ruleset, config: GameConfig) -> Result<Game, String> {
     new_game_with_roster(rules, config, &roster)
 }
 
-fn seed_floodplains(game: &mut Game, starts: &[PlotId], major_count: usize) {
+fn floodplain_rank(seed: u64, plot: PlotId) -> u64 {
+    crate::rng::mix_u64(seed ^ 0x9d6c_10b7_fe90_5a3d ^ u64::from(plot.0))
+}
+
+fn seed_start_rivers(board: &mut Board, major_starts: &[PlotId], seed: u64) -> BTreeSet<PlotId> {
+    let geometry = board.geometry();
+    let mut start_banks = BTreeSet::new();
+    for &start in major_starts {
+        // Three edges meeting at a vertex give two first-ring banks with
+        // two sides on the same river. A deposit can occupy one bank without
+        // precluding a Dam on the other.
+        let hex = geometry.hex(start).unwrap();
+        let best = (0..6)
+            .filter_map(|side| {
+                let bank = geometry.id_at(hex.neighbor(side))?;
+                let other = geometry.id_at(hex.neighbor(side + 1))?;
+                Some((bank, other))
+            })
+            .min_by_key(|&(bank, other)| {
+                let missing = u8::from(!board.is_river_crossing(start, bank))
+                    + u8::from(!board.is_river_crossing(bank, other))
+                    + u8::from(!board.is_river_crossing(start, other));
+                (
+                    missing,
+                    floodplain_rank(seed, bank),
+                    floodplain_rank(seed, other),
+                    bank,
+                    other,
+                )
+            });
+        if let Some((bank, other)) = best {
+            board.set_river(start, bank, true);
+            board.set_river(bank, other, true);
+            board.set_river(start, other, true);
+            start_banks.extend([bank, other]);
+        }
+    }
+    start_banks
+}
+
+fn seed_floodplains(game: &mut Game, starts: &[PlotId], start_banks: &BTreeSet<PlotId>) {
     let seed = game.map_seed.unwrap_or(game.seed);
-    let rank = |plot: PlotId| crate::rng::mix_u64(seed ^ 0x9d6c_10b7_fe90_5a3d ^ u64::from(plot.0));
-    let geometry = game.board.geometry();
     let eligible = |game: &Game, plot: PlotId| {
         let tile = game.board.get(plot).unwrap();
         !tile.hills
@@ -348,46 +386,14 @@ fn seed_floodplains(game: &mut Game, starts: &[PlotId], major_count: usize) {
             && tile.feature.is_none()
             && tile.resource.is_none()
             && tile.city.is_none()
+            && tile.district.is_none()
+            && tile.improvement.is_none()
+            && tile.wonder.is_none()
             && !starts.contains(&plot)
             && !game.world.camps.contains_key(&plot)
             && !game.systems.npc.villages.contains(&plot)
             && crate::geography::natural_wonder_at(game, plot).is_none()
     };
-    for &start in &starts[..major_count] {
-        let mut best = None;
-        for bank in geometry
-            .neighbors(start)
-            .into_iter()
-            .filter(|&bank| eligible(game, bank))
-        {
-            for (a, b) in crate::environment::edges_sharing_river_vertex(geometry, (start, bank)) {
-                let other = if a == bank {
-                    b
-                } else if b == bank {
-                    a
-                } else {
-                    continue;
-                };
-                if !crate::query::is_passable_land(game.board.get(other).unwrap()) {
-                    continue;
-                }
-                let missing = u8::from(!game.board.is_river_crossing(start, bank))
-                    + u8::from(!game.board.is_river_crossing(bank, other));
-                let candidate = (missing, rank(bank), rank(other), bank, other);
-                if best.is_none_or(|prior| candidate < prior) {
-                    best = Some(candidate);
-                }
-            }
-        }
-        if let Some((_, _, _, bank, other)) = best {
-            game.board.set_river(start, bank, true);
-            game.board.set_river(bank, other, true);
-            game.board.get_mut(bank).unwrap().feature = Some(Feature::Floodplains);
-            if eligible(game, other) {
-                game.board.get_mut(other).unwrap().feature = Some(Feature::Floodplains);
-            }
-        }
-    }
     let banks: BTreeSet<_> = game
         .board
         .river_edges
@@ -395,7 +401,9 @@ fn seed_floodplains(game: &mut Game, starts: &[PlotId], major_count: usize) {
         .flat_map(|&(a, b)| [a, b])
         .collect();
     for plot in banks {
-        if rank(plot).is_multiple_of(2) && eligible(game, plot) {
+        if (start_banks.contains(&plot) || floodplain_rank(seed, plot).is_multiple_of(2))
+            && eligible(game, plot)
+        {
             game.board.get_mut(plot).unwrap().feature = Some(Feature::Floodplains);
         }
     }
@@ -607,10 +615,18 @@ pub fn new_game_with_roster(
         starts.push(p);
     }
     crate::cliffs::generate(&mut board, &mut rng.map);
+    let major_starts = &starts[..config.major_players as usize];
+    // Start Position can raise hills based on deposits. Install river geometry
+    // on the balanced rings before that enrichment and later site placement.
+    let start_banks = seed_start_rivers(
+        &mut board,
+        major_starts,
+        config.map_seed.unwrap_or(config.seed),
+    );
     config.start_position.enrich(
         &mut board,
         rules,
-        &starts[..config.major_players as usize],
+        major_starts,
         resources.start_deposit_limit(),
     );
     if config.max_religions == Some(0) {
@@ -861,7 +877,7 @@ pub fn new_game_with_roster(
         config.major_players as usize,
         config.tribal_villages,
     );
-    seed_floodplains(&mut game, &starts, config.major_players as usize);
+    seed_floodplains(&mut game, &starts, &start_banks);
     place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
     let movement: Vec<_> = game
         .units

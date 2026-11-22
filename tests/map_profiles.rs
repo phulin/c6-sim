@@ -1470,6 +1470,8 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
         MapProfile::Pangaea,
         MapProfile::IslandPlates,
         MapProfile::Terra,
+        MapProfile::SevenSeas,
+        MapProfile::SmallContinents,
     ] {
         let mut counts = [[0; 3]; 3];
         for seed in [1, 42] {
@@ -1498,7 +1500,14 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
                 assert_eq!(game.board.river_edges, standard.board.river_edges);
                 assert_eq!(game.rng.gameplay, standard.rng.gameplay);
                 assert_eq!(game.rng.policy, standard.rng.policy);
-                for plot in &game.board.plots {
+                for (id, plot) in game.board.ids().zip(&game.board.plots) {
+                    if plot.feature == Some(Feature::Floodplains) {
+                        assert!(game.board.has_river(id));
+                        assert!(!plot.hills && plot.resource.is_none() && plot.city.is_none());
+                        assert!(!game.world.camps.contains_key(&id));
+                        assert!(!game.systems.npc.villages.contains(&id));
+                        assert!(c6_sim::geography::natural_wonder_at(game, id).is_none());
+                    }
                     if let Some(key) = &plot.resource {
                         let resource = &rules.resources[key];
                         assert!(resource.can_generate_on(plot));
