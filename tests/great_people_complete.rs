@@ -1070,6 +1070,96 @@ fn commander_aura_era_range_retirement_and_external_promotion() {
         c6_sim::MovementPoints::from_whole(r.units[&u.kind].movement + 2)
     );
 }
+
+#[test]
+fn commander_auras_follow_owner_domain_era_and_live_position() {
+    let (rules, mut game, _) = fixture();
+    let owner = PlayerId(0);
+    let coast = PlotId(66);
+    game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+    let land = stacking_unit(&mut game, owner, "swordsman", PlotId(65));
+    let sea = stacking_unit(&mut game, owner, "quadrireme", coast);
+    let foreign = stacking_unit(&mut game, PlayerId(1), "swordsman", PlotId(68));
+    let general = person(&mut game, "hannibal_barca", PlotId(67));
+    assert_eq!(game.board.distance(PlotId(65), PlotId(67)), Some(2));
+    assert_eq!(culture::military_aura(&rules, &game, land), (5, 1));
+    assert_eq!(culture::military_aura(&rules, &game, sea), (0, 0));
+    assert_eq!(culture::military_aura(&rules, &game, foreign), (0, 0));
+
+    for (kind, bonus) in [
+        ("knight", (5, 1)),
+        ("warrior", (0, 0)),
+        ("musketman", (0, 0)),
+        ("builder", (0, 0)),
+    ] {
+        game.units.get_mut(land).unwrap().kind = kind.into();
+        assert_eq!(culture::military_aura(&rules, &game, land), bonus, "{kind}");
+    }
+    game.units.get_mut(land).unwrap().kind = "swordsman".into();
+    let second_general = person(&mut game, "boudica", PlotId(64));
+    assert_eq!(culture::military_aura(&rules, &game, land), (5, 1));
+    game.systems.culture.people[second_general as usize].charges = 0;
+    culture::move_person_to(&mut game, general, PlotId(68), c6_sim::MovementPoints::ZERO);
+    assert_eq!(game.board.distance(PlotId(65), PlotId(68)), Some(3));
+    assert_eq!(culture::military_aura(&rules, &game, land), (0, 0));
+
+    let admiral = person(&mut game, "gaius_duilius", coast);
+    assert_eq!(culture::military_aura(&rules, &game, land), (0, 0));
+    assert_eq!(culture::military_aura(&rules, &game, sea), (5, 1));
+    game.systems.culture.people[admiral as usize].location = culture::PersonLocation::Unit(sea);
+    assert_eq!(culture::military_aura(&rules, &game, sea), (0, 0));
+}
+
+#[test]
+fn commander_strength_stacks_with_drone_and_tagma_in_bombardment() {
+    use c6_sim::{
+        engine::{AttackMode, AttackTarget, Command as EngineCommand, Simulator},
+        query::unit_stats,
+        tactics::combat_damage,
+    };
+
+    let (rules, mut game, _) = fixture();
+    let owner = PlayerId(0);
+    let opponent = PlayerId(1);
+    game.diplomacy.relation_mut(owner, opponent).at_war = true;
+    let attacker = stacking_unit(&mut game, owner, "catapult", PlotId(70));
+    let defender = stacking_unit(&mut game, opponent, "warrior", PlotId(71));
+    let baseline = unit_stats(&rules, &game, attacker).unwrap();
+    let defense = unit_stats(&rules, &game, defender).unwrap().melee;
+    person(&mut game, "hannibal_barca", PlotId(69));
+    stacking_unit(&mut game, owner, "tagma", PlotId(69));
+    stacking_unit(&mut game, owner, "drone", PlotId(70));
+
+    let supported = unit_stats(&rules, &game, attacker).unwrap();
+    assert_eq!(supported.range, baseline.range + 1);
+    assert_eq!(supported.bombard, baseline.bombard + 5 + 5);
+    assert_eq!(supported.movement, baseline.movement.with_whole_bonus(1));
+    let catapult = game.units.get_mut(attacker).unwrap();
+    catapult.movement = supported.movement;
+    catapult.movement_start = Some(supported.movement);
+    catapult.attacks_remaining = 1;
+    let mut rng = game.rng.clone();
+    let roll = 24 + rng.gameplay.below(13).unwrap();
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(
+        owner,
+        EngineCommand::Attack {
+            mode: AttackMode::Bombard,
+            attacker,
+            target: AttackTarget::Unit(defender),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.units.get(defender).unwrap().hp,
+        100 - combat_damage(supported.bombard + 4 - defense, roll),
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
 #[test]
 fn merchant_city_and_empire_bonuses_resources_and_governor_are_real() {
     let (r, mut g, c) = fixture();

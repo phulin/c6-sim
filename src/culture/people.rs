@@ -1539,41 +1539,77 @@ impl EffectActivation {
         }
     }
 }
-/// Auras never stack; era/domain eligibility is checked for each nearby commander.
+impl PersonDef {
+    fn commander_recipient_domain(&self) -> Option<Domain> {
+        match self.class {
+            Class::General => Some(Domain::Land),
+            Class::Admiral => Some(Domain::Sea),
+            _ => None,
+        }
+    }
+}
+
+/// Live Strength and Movement from the strongest eligible Great General or Great Admiral.
 pub fn military_aura(rules: &Ruleset, game: &Game, id: UnitId) -> (i32, i32) {
-    let Some(u) = game.units.get(id) else {
+    use crate::{
+        modifier::{Operation, RecipientCondition, RecipientLocation, Value},
+        unit_auras::{UnitAuraRecipient, additive_amounts},
+    };
+
+    let Some(recipient) = UnitAuraRecipient::new(rules, game, id) else {
         return (0, 0);
     };
-    let Some(def) = rules.units.get(&u.kind) else {
-        return (0, 0);
-    };
-    if def.melee == 0 || def.class == UnitClass::GiantDeathRobot {
+    let definition = recipient.definition;
+    if definition.melee == 0
+        || definition.class == UnitClass::GiantDeathRobot
+        || !matches!(definition.domain, Domain::Land | Domain::Sea)
+    {
         return (0, 0);
     }
-    let class = if def.domain == Domain::Sea {
-        Class::Admiral
-    } else if def.domain == Domain::Land {
-        Class::General
-    } else {
-        return (0, 0);
-    };
-    if game.systems.culture.people.iter().any(|p| {
-        p.owner == u.owner
-            && p.charges > 0
-            && p.on_map()
-                .and_then(|(plot, _)| game.board.distance(plot, u.plot))
-                .is_some_and(|d| d <= 2)
-            && roster().iter().any(|d| {
-                d.id == p.definition
-                    && d.class == class
-                    && def.era >= d.era
-                    && (def.era as u32) <= (d.era as u32 + 1)
+
+    let conditions = [
+        RecipientCondition::SameOwner,
+        RecipientCondition::WithinRadius(2),
+    ];
+    let has_commander = game.systems.culture.people.iter().any(|person| {
+        let Some((plot, _)) = person.on_map() else {
+            return false;
+        };
+        let source = RecipientLocation {
+            owner: person.owner,
+            plot,
+        };
+        person.charges > 0
+            && recipient.matches(game, source, None, &conditions)
+            && roster().iter().any(|commander| {
+                commander.id == person.definition
+                    && commander
+                        .commander_recipient_domain()
+                        .is_some_and(|domain| {
+                            recipient.matches_unit_condition(
+                                None,
+                                &RecipientCondition::UnitDomain(domain),
+                            )
+                        })
+                    && definition.era >= commander.era
+                    && definition.era as u32 <= commander.era as u32 + 1
             })
-    }) {
-        (5, 1)
-    } else {
-        (0, 0)
+    });
+    if !has_commander {
+        return (0, 0);
     }
+
+    // All stock commanders grant the same bonuses, so the first match is strongest.
+    let operations = [
+        Operation::Add(Value::CombatStrength(5)),
+        Operation::Add(Value::Movement(1)),
+    ];
+    let [strength, movement] = additive_amounts(&operations, |operation| match operation {
+        Operation::Add(Value::CombatStrength(amount)) => Some([amount, 0]),
+        Operation::Add(Value::Movement(amount)) => Some([0, amount]),
+        _ => None,
+    });
+    (strength, movement)
 }
 pub fn person_city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {

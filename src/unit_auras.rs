@@ -3,13 +3,74 @@ use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::Game,
     modifier::{Operation, RecipientCondition, RecipientKind, RecipientLocation, Rule, Value},
-    rules::Ruleset,
+    rules::{Ruleset, UnitDef},
 };
 use std::collections::BTreeMap;
 
 pub(crate) const STOCK_SIEGE_SUPPORT_RADIUS: u32 = 1;
 pub(crate) const STOCK_SIEGE_SUPPORT_RANGE: i32 = 1;
 pub(crate) const STOCK_DRONE_SIEGE_STRENGTH: i32 = 5;
+
+#[derive(Clone, Copy)]
+pub(crate) struct UnitAuraRecipient<'a> {
+    id: UnitId,
+    location: RecipientLocation,
+    pub(crate) definition: &'a UnitDef,
+}
+
+impl<'a> UnitAuraRecipient<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, game: &Game, id: UnitId) -> Option<Self> {
+        let unit = game.units.get(id)?;
+        Some(Self {
+            id,
+            location: RecipientLocation {
+                owner: unit.owner,
+                plot: unit.plot,
+            },
+            definition: rules.units.get(&unit.kind)?,
+        })
+    }
+
+    pub(crate) fn matches(
+        self,
+        game: &Game,
+        source: RecipientLocation,
+        source_unit: Option<UnitId>,
+        conditions: &[RecipientCondition],
+    ) -> bool {
+        conditions.iter().all(|condition| {
+            self.location
+                .matches_condition(&game.board, source.owner, || Some(source.plot), condition)
+                .unwrap_or_else(|| self.matches_unit_condition(source_unit, condition))
+        })
+    }
+
+    pub(crate) fn matches_unit_condition(
+        self,
+        source_unit: Option<UnitId>,
+        condition: &RecipientCondition,
+    ) -> bool {
+        match condition {
+            RecipientCondition::OtherUnit => source_unit.is_some_and(|source| source != self.id),
+            RecipientCondition::UnitDomain(domain) => *domain == self.definition.domain,
+            RecipientCondition::UnitClass(class) => *class == self.definition.class,
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn additive_amounts<const N: usize>(
+    operations: &[Operation],
+    operation_amounts: impl Fn(Operation) -> Option<[i32; N]>,
+) -> [i32; N] {
+    operations
+        .iter()
+        .copied()
+        .filter_map(operation_amounts)
+        .fold([0_i32; N], |totals, amounts| {
+            std::array::from_fn(|index| totals[index].saturating_add(amounts[index]))
+        })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strength {
@@ -54,18 +115,11 @@ fn strongest_bonuses<const N: usize>(
     id: UnitId,
     operation_amounts: impl Fn(Operation) -> Option<[i32; N]>,
 ) -> [i32; N] {
-    let Some(unit) = game.units.get(id) else {
+    let Some(recipient) = UnitAuraRecipient::new(rules, game, id) else {
         return [0; N];
     };
-    let Some(recipient) = rules.units.get(&unit.kind) else {
+    let Some(owner) = game.players.get(recipient.location.owner) else {
         return [0; N];
-    };
-    let Some(owner) = game.players.get(unit.owner) else {
-        return [0; N];
-    };
-    let location = RecipientLocation {
-        owner: unit.owner,
-        plot: unit.plot,
     };
     let strongest = |left: [i32; N], right: [i32; N]| {
         std::array::from_fn(|index| left[index].max(right[index]))
@@ -76,31 +130,13 @@ fn strongest_bonuses<const N: usize>(
         .filter_map(|source_id| {
             let source = game.units.get(*source_id)?;
             let definition = rules.units.get(&source.kind)?;
+            let location = RecipientLocation {
+                owner: source.owner,
+                plot: source.plot,
+            };
             let assess = |conditions: &[RecipientCondition], operations: &[Operation]| {
-                if conditions.iter().all(|condition| {
-                    location
-                        .matches_condition(
-                            &game.board,
-                            source.owner,
-                            || Some(source.plot),
-                            condition,
-                        )
-                        .unwrap_or_else(|| match condition {
-                            RecipientCondition::OtherUnit => *source_id != id,
-                            RecipientCondition::UnitDomain(domain) => *domain == recipient.domain,
-                            RecipientCondition::UnitClass(class) => *class == recipient.class,
-                            _ => false,
-                        })
-                }) {
-                    operations
-                        .iter()
-                        .copied()
-                        .filter_map(&operation_amounts)
-                        .fold([0_i32; N], |totals, amounts| {
-                            std::array::from_fn(|index| {
-                                totals[index].saturating_add(amounts[index])
-                            })
-                        })
+                if recipient.matches(game, location, Some(*source_id), conditions) {
+                    additive_amounts(operations, &operation_amounts)
                 } else {
                     [0; N]
                 }
