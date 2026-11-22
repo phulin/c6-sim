@@ -48,7 +48,7 @@ pub struct PowerBreakdown {
     pub reactor_age: Option<u32>,
 }
 
-/// Fuel-burning plants ordered by technological advancement.
+/// Fuel-burning plants in stock resource definition order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PowerPlant {
     Coal,
@@ -103,7 +103,8 @@ impl PowerSource {
 pub struct PaidGeneration {
     pub source: PowerSource,
     pub fuel_spent: u32,
-    pub generated: u32,
+    /// Total output, including any spare Power discarded after the last recipient.
+    pub generated: u64,
     /// Power credited to each recipient in this settlement.
     pub deliveries: BTreeMap<CityId, u32>,
 }
@@ -115,10 +116,15 @@ pub struct PowerDispatch {
     pub generation: Vec<PaidGeneration>,
 }
 
-struct PlannedSource {
-    paid: PaidGeneration,
-    conversion: u32,
-    spare: u32,
+fn owner_cities(game: &Game, actor: PlayerId) -> impl Iterator<Item = (CityId, &City)> {
+    game.players
+        .get(actor)
+        .into_iter()
+        .flat_map(|player| &player.cities)
+        .filter_map(move |&id| {
+            let city = game.cities.get(id)?;
+            (city.owner == actor).then_some((id, city))
+        })
 }
 
 /// Estimate a fresh dispatch after recalculating local loads and Free Power
@@ -129,10 +135,7 @@ pub fn preview_power(
     game: &Game,
     actor: PlayerId,
 ) -> (BTreeMap<CityId, Power>, BTreeMap<String, i32>) {
-    let power = game
-        .cities
-        .iter()
-        .filter(|(_, c)| c.owner == actor)
+    let power = owner_cities(game, actor)
         .map(|(id, c)| {
             let power = local_power(rules, game, id, c);
             (id, power.without_temporary(fully_powered_by_project(c)))
@@ -159,97 +162,115 @@ fn plan_dispatch(
         return (power, dispatch);
     }
 
-    let mut stock = player.resources.clone();
-    let mut sources = Vec::new();
-    for (district, d) in game.districts.iter().filter(|(_, d)| {
-        crate::production::district_operational(d)
-            && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-    }) {
-        for plant in PowerPlant::ALL {
-            if d.building_operational(plant.building())
-                && stock.get(plant.resource()).is_some_and(|&n| n > 0)
-            {
-                sources.push(PlannedSource {
-                    paid: PaidGeneration {
-                        source: PowerSource {
-                            district,
-                            city: d.city,
-                            plot: d.plot,
-                            plant,
-                        },
-                        fuel_spent: 0,
-                        generated: 0,
-                        deliveries: BTreeMap::new(),
-                    },
-                    conversion: plant.conversion()
-                        + crate::diplomacy::industrialist_power_per_resource(game, d.city),
-                    spare: 0,
-                });
-            }
-        }
-    }
-
-    let radius = power_radius(game, actor);
+    // On activation, resource income, unit upkeep, and production payments
+    // have already been applied to the stockpile.
+    let mut fuels: Vec<_> = PowerPlant::ALL
+        .into_iter()
+        .filter_map(|plant| {
+            let stock = player.resources.get(plant.resource()).copied().unwrap_or(0);
+            (stock > 0).then_some((plant, stock as u32))
+        })
+        .collect();
     let income =
         std::cell::LazyCell::new(|| crate::unit_economy::resource_income(rules, game, actor));
-    for (&city, load) in &mut power {
-        if load.supplied == load.demand {
-            continue;
-        }
-        let plot = game.cities.get(city).unwrap().plot;
-        let mut eligible: Vec<_> = sources
-            .iter_mut()
-            .filter(|p| p.paid.source.reaches(game, plot, radius))
-            .collect();
-        for plant in &mut eligible {
-            let delivered = supply(load, plant.spare);
-            plant.spare -= delivered;
-            if delivered > 0 {
-                plant.paid.deliveries.insert(city, delivered);
+    fuels.sort_by(|&(a, stock_a), &(b, stock_b)| {
+        (b.conversion(), stock_b)
+            .cmp(&(a.conversion(), stock_a))
+            .then_with(|| {
+                income
+                    .get(b.resource())
+                    .unwrap_or(&0)
+                    .cmp(income.get(a.resource()).unwrap_or(&0))
+            })
+            .then_with(|| b.cmp(&a))
+    });
+
+    let radius = power_radius(game, actor);
+    for (plant, mut stock) in fuels {
+        let sources = owner_cities(game, actor).flat_map(|(city, c)| {
+            c.districts.iter().filter_map(move |&district| {
+                let d = game.districts.get(district)?;
+                (d.city == city
+                    && crate::production::district_operational(d)
+                    && d.building_operational(plant.building()))
+                .then_some(PowerSource {
+                    district,
+                    city,
+                    plot: d.plot,
+                    plant,
+                })
+            })
+        });
+        for source in sources {
+            if stock == 0 {
+                break;
+            }
+            let paid =
+                dispatch_source(game, &player.cities, source, radius, &mut stock, &mut power);
+            if paid.fuel_spent > 0 {
+                dispatch.generation.push(paid);
             }
         }
-        while load.supplied < load.demand {
-            let Some(plant) = eligible
-                .iter_mut()
-                .filter(|p| stock[p.paid.source.plant.resource()] > 0)
-                .max_by(|a, b| {
-                    let x = a.paid.source;
-                    let y = b.paid.source;
-                    let fuel_x = x.plant.resource();
-                    let fuel_y = y.plant.resource();
-                    (a.conversion, stock[fuel_x])
-                        .cmp(&(b.conversion, stock[fuel_y]))
-                        .then_with(|| {
-                            if x.plant == y.plant {
-                                std::cmp::Ordering::Equal
-                            } else {
-                                income
-                                    .get(fuel_x)
-                                    .unwrap_or(&0)
-                                    .cmp(income.get(fuel_y).unwrap_or(&0))
-                            }
-                        })
-                        .then_with(|| x.plant.cmp(&y.plant))
-                        .then_with(|| y.district.cmp(&x.district))
-                })
-            else {
-                break;
-            };
-            let resource = plant.paid.source.plant.resource();
-            *stock.get_mut(resource).unwrap() -= 1;
-            plant.paid.fuel_spent += 1;
-            plant.paid.generated += plant.conversion;
-            let delivered = supply(load, plant.conversion);
-            plant.spare += plant.conversion - delivered;
-            *plant.paid.deliveries.entry(city).or_default() += delivered;
+    }
+    (power, dispatch)
+}
+
+fn dispatch_source(
+    game: &Game,
+    cities: &[CityId],
+    source: PowerSource,
+    radius: u32,
+    stock: &mut u32,
+    power: &mut BTreeMap<CityId, Power>,
+) -> PaidGeneration {
+    const Q8_SCALE: u64 = 1 << 8;
+
+    let mut paid = PaidGeneration {
+        source,
+        fuel_spent: 0,
+        generated: 0,
+        deliveries: BTreeMap::new(),
+    };
+    let mut spare = 0;
+    let recipients = std::iter::once(source.city)
+        .chain(cities.iter().copied().filter(|&city| city != source.city));
+    for city in recipients {
+        if *stock == 0 && spare == 0 {
+            break;
+        }
+        let Some(load) = power.get_mut(&city) else {
+            continue;
+        };
+        if load.supplied == load.demand
+            || (city != source.city
+                && !source.reaches(game, game.cities.get(city).unwrap().plot, radius))
+        {
+            continue;
+        }
+
+        let mut delivered = supply(load, spare);
+        spare -= delivered;
+        if *stock > 0 && load.supplied < load.demand {
+            let rate = source.plant.conversion()
+                + crate::diplomacy::industrialist_power_per_resource(game, city);
+            let need = load.demand - load.supplied;
+            let quantity_q8 = u64::from(need) * Q8_SCALE / u64::from(rate);
+            let spent = quantity_q8.div_ceil(Q8_SCALE).min(u64::from(*stock)) as u32;
+            let generated = u64::from(spent) * u64::from(rate);
+            let used = generated.min(u64::from(need)) as u32;
+            *stock -= spent;
+            paid.fuel_spent += spent;
+            paid.generated += generated;
+            load.supplied += used;
+            delivered += used;
+            // The previous spare is exhausted. Unused fresh Power is less than one unit's output.
+            spare = (generated - u64::from(used)) as u32;
+        }
+        if delivered > 0 {
+            paid.deliveries.insert(city, delivered);
         }
     }
-    dispatch.generation = sources
-        .into_iter()
-        .map(|p| p.paid)
-        .filter(|p| p.fuel_spent > 0)
-        .collect();
-    (power, dispatch)
+    paid
 }
 
 fn fuel_spent(dispatch: &PowerDispatch) -> BTreeMap<String, i32> {
@@ -261,10 +282,7 @@ fn fuel_spent(dispatch: &PowerDispatch) -> BTreeMap<String, i32> {
 }
 
 pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Option<CityId> {
-    let power = game
-        .cities
-        .iter()
-        .filter(|(_, c)| c.owner == actor)
+    let power = owner_cities(game, actor)
         .map(|(id, c)| (id, c.power.without_temporary(fully_powered_by_project(c))))
         .collect();
     let (_, dispatch) = plan_dispatch(rules, game, actor, power);
@@ -303,15 +321,15 @@ pub(super) fn validate_dispatches(game: &Game) -> Result<(), String> {
         }
         let mut sources = BTreeSet::new();
         for p in &dispatch.generation {
-            let base = p.source.plant.conversion();
+            let base = u64::from(p.source.plant.conversion());
+            let spent = u64::from(p.fuel_spent);
             let deliveries = p.deliveries.values().map(|n| u64::from(*n)).sum::<u64>();
             if !sources.insert((p.source.district, p.source.plant))
                 || p.fuel_spent == 0
-                || (p.fuel_spent.checked_mul(base) != Some(p.generated)
-                    && p.fuel_spent.checked_mul(base + 1) != Some(p.generated))
+                || !(spent * base..=spent * (base + 1)).contains(&p.generated)
                 || p.deliveries.is_empty()
                 || p.deliveries.values().any(|&n| n == 0)
-                || deliveries > u64::from(p.generated)
+                || deliveries > p.generated
             {
                 return Err("invalid paid power generation".into());
             }

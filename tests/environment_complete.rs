@@ -964,13 +964,17 @@ fn pillage_conversion_and_capture_preserve_power_credited_to_other_cities() {
         .get_mut(p)
         .unwrap()
         .resources
-        .extend([("coal".into(), 2), ("oil".into(), 1)]);
+        .extend([("coal".into(), 1), ("oil".into(), 2)]);
     g.players
         .get_mut(other)
         .unwrap()
         .resources
         .insert("coal".into(), 9);
     on_player_turn(&r, &mut g, p);
+    let dispatch = &g.systems.environment.power_dispatch[&p].generation;
+    assert_eq!(dispatch.len(), 1);
+    assert_eq!(dispatch[0].source.district, second_plant);
+    assert_eq!(dispatch[0].deliveries, [(c, 5), (neighbor, 2)].into());
     assert_eq!(effective_power(&r, &g, c).supplied, 5);
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
 
@@ -993,7 +997,7 @@ fn pillage_conversion_and_capture_preserve_power_credited_to_other_cities() {
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 0);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 1);
     assert_eq!(g.players.get(other).unwrap().resources["coal"], 9);
-    assert_eq!(g.world.co2, 5240);
+    assert_eq!(g.world.co2, 3920);
 }
 
 #[test]
@@ -1070,8 +1074,8 @@ fn a_new_free_source_leaves_previous_fuel_credits_with_their_recipients() {
 }
 
 #[test]
-fn published_fuel_priority_compares_efficiency_stocks_income_and_technology() {
-    let (r, mut g, p, c, d) = fixture();
+fn fuel_priority_uses_base_conversion_initial_stock_income_and_definition_order() {
+    let (mut r, mut g, p, c, d) = fixture();
     g.districts.get_mut(d).unwrap().buildings = [
         "factory".into(),
         "coal_power_plant".into(),
@@ -1084,15 +1088,15 @@ fn published_fuel_priority_compares_efficiency_stocks_income_and_technology() {
         .unwrap()
         .resources
         .extend([("coal".into(), 2), ("oil".into(), 1)]);
-    let forecast = |g: &Game| preview_power(&r, g, p).1;
-    assert_eq!(forecast(&g), [("coal".into(), 1)].into());
+    let forecast = |r: &Ruleset, g: &Game| preview_power(r, g, p).1;
+    assert_eq!(forecast(&r, &g), [("coal".into(), 1)].into());
 
     g.players
         .get_mut(p)
         .unwrap()
         .resources
         .insert("oil".into(), 2);
-    assert_eq!(forecast(&g), [("oil".into(), 1)].into());
+    assert_eq!(forecast(&r, &g), [("oil".into(), 1)].into());
 
     let plot = g.cities.get(c).unwrap().plot;
     g.board.get_mut(plot).unwrap().resource = Some("coal".into());
@@ -1101,15 +1105,227 @@ fn published_fuel_priority_compares_efficiency_stocks_income_and_technology() {
         .unwrap()
         .technologies
         .insert("industrialization".into());
-    assert_eq!(forecast(&g), [("coal".into(), 1)].into());
+    assert_eq!(forecast(&r, &g), [("coal".into(), 1)].into());
 
     g.players
         .get_mut(p)
         .unwrap()
         .resources
         .insert("uranium".into(), 1);
-    assert_eq!(forecast(&g), [("uranium".into(), 1)].into());
+    assert_eq!(forecast(&r, &g), [("uranium".into(), 1)].into());
+
+    // Coal stays first after burning enough to tie and then trail Oil.
+    r.buildings.get_mut("factory").unwrap().power_load = Some(12);
+    let player = g.players.get_mut(p).unwrap();
+    player.resources.remove("uranium");
+    player.resources.insert("coal".into(), 3);
+    assert_eq!(forecast(&r, &g), [("coal".into(), 3)].into());
 }
+
+fn add_power_test_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+    let city = game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot,
+        territory: [plot].into(),
+        population: 1,
+        hp: 200,
+        loyalty: 100,
+        ..City::default()
+    });
+    let tile = game.board.get_mut(plot).unwrap();
+    assert!(tile.city.is_none());
+    tile.city = Some(city);
+    tile.owner = Some(owner);
+    game.players.get_mut(owner).unwrap().cities.push(city);
+    city
+}
+
+#[test]
+fn nuclear_plant_powers_its_host_before_an_earlier_city_can_use_its_fuel() {
+    let (mut rules, mut game, actor, first, coal_plant) = fixture();
+    rules.buildings.get_mut("factory").unwrap().power_load = Some(1);
+    rules.buildings.get_mut("research_lab").unwrap().power_load = Some(16);
+    game.districts
+        .get_mut(coal_plant)
+        .unwrap()
+        .buildings
+        .remove("research_lab");
+    let nuclear_city = add_power_test_city(&mut game, actor, PlotId(7));
+    let nuclear = add_power_test_district(
+        &mut game,
+        nuclear_city,
+        PlotId(6),
+        "industrial_zone",
+        Some("nuclear_power_plant"),
+    );
+    add_power_test_district(
+        &mut game,
+        nuclear_city,
+        PlotId(8),
+        "campus",
+        Some("research_lab"),
+    );
+    assert_eq!(game.board.distance(PlotId(0), PlotId(6)), Some(6));
+    assert_eq!(game.board.distance(PlotId(0), PlotId(7)), Some(7));
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .extend([("coal".into(), 4), ("uranium".into(), 1)]);
+
+    let (power, spent) = preview_power(&rules, &game, actor);
+    assert_eq!(
+        power[&first],
+        Power {
+            demand: 1,
+            supplied: 1
+        }
+    );
+    assert_eq!(
+        power[&nuclear_city],
+        Power {
+            demand: 16,
+            supplied: 16
+        }
+    );
+    assert_eq!(spent, [("coal".into(), 1), ("uranium".into(), 1)].into());
+
+    on_player_turn(&rules, &mut game, actor);
+    for city in [first, nuclear_city] {
+        assert_eq!(effective_power(&rules, &game, city), power[&city]);
+    }
+    let dispatch = &game.systems.environment.power_dispatch[&actor].generation;
+    assert_eq!(dispatch.len(), 2);
+    assert_eq!(dispatch[0].source.district, nuclear);
+    assert_eq!(dispatch[0].deliveries, [(nuclear_city, 16)].into());
+    assert_eq!(dispatch[1].source.district, coal_plant);
+    assert_eq!(dispatch[1].deliveries, [(first, 1)].into());
+}
+
+#[test]
+fn plant_hosts_and_spare_power_follow_owner_city_slots() {
+    let (mut rules, mut game, actor, oldest, original) = fixture();
+    rules.buildings.get_mut("factory").unwrap().power_load = Some(1);
+    game.districts
+        .get_mut(original)
+        .unwrap()
+        .buildings
+        .remove("factory");
+    let host = add_power_test_city(&mut game, actor, PlotId(2));
+    let first_recipient = add_power_test_city(&mut game, actor, PlotId(4));
+    let plant = add_power_test_district(
+        &mut game,
+        host,
+        PlotId(3),
+        "industrial_zone",
+        Some("coal_power_plant"),
+    );
+    game.districts
+        .get_mut(plant)
+        .unwrap()
+        .buildings
+        .install("factory".into());
+    add_power_test_district(
+        &mut game,
+        first_recipient,
+        PlotId(5),
+        "campus",
+        Some("research_lab"),
+    );
+    let player = game.players.get_mut(actor).unwrap();
+    player.cities = vec![first_recipient, host, oldest];
+    player.resources.insert("coal".into(), 1);
+
+    on_player_turn(&rules, &mut game, actor);
+    let dispatch = &game.systems.environment.power_dispatch[&actor].generation;
+    assert_eq!(dispatch.len(), 1);
+    assert_eq!(dispatch[0].source.district, plant);
+    assert_eq!(dispatch[0].fuel_spent, 1);
+    assert_eq!(
+        dispatch[0].deliveries,
+        [(host, 1), (first_recipient, 3)].into()
+    );
+    assert_eq!(effective_power(&rules, &game, oldest).supplied, 0);
+}
+
+#[test]
+fn industrialist_changes_fresh_fuel_for_its_recipient_and_respects_stock() {
+    let (mut rules, mut game, actor, host, plant) = fixture();
+    rules.buildings.get_mut("factory").unwrap().power_load = Some(3);
+    rules.buildings.get_mut("research_lab").unwrap().power_load = Some(7);
+    game.districts
+        .get_mut(plant)
+        .unwrap()
+        .buildings
+        .remove("research_lab");
+    let magnus_city = add_power_test_city(&mut game, actor, PlotId(2));
+    let last = add_power_test_city(&mut game, actor, PlotId(4));
+    for (city, plot) in [(magnus_city, PlotId(3)), (last, PlotId(5))] {
+        add_power_test_district(&mut game, city, plot, "campus", Some("research_lab"));
+    }
+    game.cities.get_mut(magnus_city).unwrap().governor = Some("magnus".into());
+    let player = game.players.get_mut(actor).unwrap();
+    player.resources.insert("coal".into(), 2);
+    player.governors.push(Governor {
+        kind: "magnus".into(),
+        city: Some(magnus_city),
+        established_turn: game.turn + 1,
+        promotions: ["surplus_logistics".into(), "industrialist".into()].into(),
+        established_departures: Default::default(),
+    });
+    assert_eq!(
+        preview_power(&rules, &game, actor).0[&magnus_city].supplied,
+        5
+    );
+    game.turn += 1;
+    let (power, spent) = preview_power(&rules, &game, actor);
+    assert_eq!(spent, [("coal".into(), 2)].into());
+    assert_eq!(
+        power[&magnus_city],
+        Power {
+            demand: 7,
+            supplied: 6
+        }
+    );
+    assert_eq!(power[&last].supplied, 0);
+
+    on_player_turn(&rules, &mut game, actor);
+    assert_eq!(game.players.get(actor).unwrap().resources["coal"], 0);
+    assert_eq!(
+        effective_power(&rules, &game, magnus_city),
+        power[&magnus_city]
+    );
+    let ledger = &game.systems.environment.power_dispatch[&actor];
+    assert_eq!(ledger.generation.len(), 1);
+    let generation = &ledger.generation[0];
+    assert_eq!(generation.fuel_spent, 2);
+    assert_eq!(generation.generated, 9);
+    assert_eq!(generation.deliveries, [(host, 3), (magnus_city, 6)].into());
+    let restored: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    validate_state(&rules, &restored).unwrap();
+    assert_eq!(&restored.systems.environment.power_dispatch[&actor], ledger);
+}
+
+#[test]
+fn dispatch_ledger_preserves_output_above_the_city_demand_limit() {
+    let (mut rules, mut game, actor, city, _) = fixture();
+    rules.buildings.get_mut("factory").unwrap().power_load = Some(u32::MAX);
+    let coal = (u32::MAX / 4 + 1) as i32;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("coal".into(), coal);
+
+    on_player_turn(&rules, &mut game, actor);
+    let generation = &game.systems.environment.power_dispatch[&actor].generation[0];
+    assert_eq!(generation.fuel_spent, coal as u32);
+    assert_eq!(generation.generated, u64::from(u32::MAX) + 1);
+    assert_eq!(generation.deliveries, [(city, u32::MAX)].into());
+    validate_state(&rules, &game).unwrap();
+}
+
 fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) {
     use c6_sim::{Command, Simulator};
 
