@@ -10,6 +10,7 @@ use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind, Production};
 use crate::npc::ScoutRoutes;
 use crate::player_view::PlayerView;
+use crate::research::ResearchKind;
 use crate::rng::Rng;
 use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,15 @@ impl RandomPolicy {
     fn choose_borrowed_priority(&mut self, view: &PlayerView<'_>) -> ControlFlow<Option<Command>> {
         self.activation.begin(view.turn(), view.player());
         if !view.obligations().is_empty() {
+            if view
+                .obligations()
+                .iter()
+                .all(|need| matches!(need, Obligation::Research | Obligation::Civic))
+                && let Some(command) = self.choose_required_research(view)
+            {
+                self.activation.record(&command);
+                return ControlFlow::Break(Some(command));
+            }
             return ControlFlow::Continue(());
         }
         if self.activation.count >= self.activation.budget {
@@ -122,6 +132,27 @@ impl RandomPolicy {
             return ControlFlow::Break(Some(command));
         }
         ControlFlow::Continue(())
+    }
+
+    fn choose_required_research(&mut self, view: &PlayerView<'_>) -> Option<Command> {
+        if !view.is_alive() {
+            return None;
+        }
+        let obligations = view.obligations();
+        // Each required track has a direct choice, which sets its family order
+        // in the compatibility export. Destination choices follow direct ones.
+        let mut required = [
+            (ResearchKind::Technology, Obligation::Research),
+            (ResearchKind::Civic, Obligation::Civic),
+        ]
+        .into_iter()
+        .filter(|(_, need)| obligations.contains(need));
+        let family = self.rng.below(required.clone().count() as u32)? as usize;
+        let (kind, need) = required.nth(family)?;
+        let mut commands = view.research_options(kind);
+        commands.retain(|command| need.resolves(command));
+        let member = self.rng.below(u32::try_from(commands.len()).ok()?)? as usize;
+        Some(commands.swap_remove(member))
     }
 
     fn choose_remaining(&mut self, space: &ActionSpace) -> Option<Command> {
@@ -481,6 +512,56 @@ impl StockPolicy {
                 policy.choose_available(&observation, &actions, &actions.obligations)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod borrowed_research_tests {
+    use super::*;
+    use crate::{
+        rules::Ruleset,
+        setup::{GameConfig, new_game},
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn stock_policy_resolves_research_without_legacy_inputs() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(
+            &rules,
+            GameConfig {
+                width: 24,
+                height: 16,
+                seed: 37,
+                major_players: 2,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let mut sim = Simulator::new(rules, game).unwrap();
+        let mut session = sim.decision_session();
+        let mut borrowed = StockPolicy::Random(RandomPolicy::new(17));
+        let mut legacy = RandomPolicy::new(17);
+        for remaining in [2, 1] {
+            let frame = session.decision_frame().unwrap();
+            let view = session.player_view().unwrap();
+            assert_eq!(view.obligations().len(), remaining);
+            let command = borrowed
+                .choose_view(&view, || {
+                    panic!("research requested a compatibility export")
+                })
+                .unwrap()
+                .unwrap();
+            assert_eq!(Some(&command), legacy.choose_frame(&frame).as_ref());
+            assert!(view.allows(&command).unwrap());
+            let StockPolicy::Random(borrowed) = &borrowed else {
+                unreachable!()
+            };
+            assert_eq!(borrowed.rng, legacy.rng);
+            assert_eq!(borrowed.activation.used, legacy.activation.used);
+            session.execute(frame.player(), command).unwrap();
+        }
     }
 }
 

@@ -1,7 +1,10 @@
 //! Actor-owned primitive choices. Navigation and compound domains have their own
 //! observation-only families; this adapter never queries target movement legality.
 use super::*;
-use crate::{research::SelectionPlan, visibility::Observation};
+use crate::{
+    research::{ResearchKind, policy::Choices as ResearchChoices},
+    visibility::Observation,
+};
 
 pub(crate) fn observed_primitive_choices(
     rules: &Ruleset,
@@ -12,17 +15,8 @@ pub(crate) fn observed_primitive_choices(
         return Vec::new();
     }
     let actor = view.player_id;
+    let research = ResearchChoices::new(rules, game, actor, &view.pending_obligations, None);
     let mut choices = Vec::new();
-    for technology in rules.technologies.keys() {
-        choices.push(Command::ChooseResearch {
-            technology: technology.clone(),
-        });
-    }
-    for civic in rules.civics.keys() {
-        choices.push(Command::ChooseCivic {
-            civic: civic.clone(),
-        });
-    }
     for government in rules
         .governments
         .keys()
@@ -102,28 +96,19 @@ pub(crate) fn observed_primitive_choices(
         &view.pending_obligations,
         &mut choices,
     );
-    // The projected trees have already resolved prerequisite eligibility.
-    if let Some(trees) = &view.domains.research_trees
-        && !view
-            .pending_obligations
-            .iter()
-            .any(|need| need.priority().blocking_message().is_some())
-    {
-        for kind in crate::research::ResearchKind::ALL {
-            let track = kind.track(&view.player);
-            for destination in trees.track(kind).nodes.keys() {
-                if track.is_new_destination(destination) {
-                    choices.push(Command::ChooseResearchDestination {
-                        kind,
-                        destination: destination.clone(),
-                    });
-                }
-            }
-            if SelectionPlan::cancel_destination(&view.player, kind).is_some() {
-                choices.push(Command::CancelResearchDestination { kind });
-            }
+    let mut ordered: Vec<_> = ResearchKind::ALL
+        .into_iter()
+        .flat_map(|kind| research.direct(kind))
+        .collect();
+    ordered.append(&mut choices);
+    // The projected trees already resolved reachability.
+    if let Some(trees) = &view.domains.research_trees {
+        let research = research.with_projection(trees);
+        for kind in ResearchKind::ALL {
+            ordered.extend(research.destinations(kind));
+            ordered.extend(research.cancel(kind));
         }
     }
-    choices.extend(super::workers::observed_choices(rules, view));
-    choices
+    ordered.extend(super::workers::observed_choices(rules, view));
+    ordered
 }

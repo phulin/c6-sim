@@ -2,6 +2,7 @@
 pub mod layout;
 pub mod membership;
 pub mod planning;
+pub(crate) mod policy;
 mod track;
 
 use track::TrackDomain;
@@ -303,6 +304,17 @@ enum SelectionChange {
 }
 
 impl SelectionPlan {
+    fn can_select_direct(
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        kind: ResearchKind,
+        key: &str,
+    ) -> bool {
+        kind.track(player).selected.as_deref() != Some(key)
+            && kind.available(rules, game, player, key)
+    }
+
     pub(crate) fn direct(
         rules: &Ruleset,
         game: &Game,
@@ -310,16 +322,13 @@ impl SelectionPlan {
         kind: ResearchKind,
         key: &str,
     ) -> Option<Self> {
-        let track = kind.track(player);
-        (track.selected.as_deref() != Some(key) && kind.available(rules, game, player, key)).then(
-            || Self {
-                kind,
-                change: SelectionChange::Select {
-                    key: track.key(key),
-                    destination: None,
-                },
+        Self::can_select_direct(rules, game, player, kind, key).then(|| Self {
+            kind,
+            change: SelectionChange::Select {
+                key: kind.track(player).key(key),
+                destination: None,
             },
-        )
+        })
     }
 
     pub(crate) fn destination(

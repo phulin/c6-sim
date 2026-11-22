@@ -4,6 +4,7 @@ use crate::{
     engine::{Command, Error, Obligation, observed_obligations},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{City, Game, Phase, Player, PlayerKind, Plot, Unit},
+    research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
     visibility::{Observation, observe_with_rules},
 };
@@ -17,6 +18,7 @@ pub struct PlayerView<'g> {
     player: &'g Player,
     actor: PlayerId,
     obligations: OnceLock<Vec<Obligation>>,
+    research: Option<&'g Compiled>,
 }
 
 impl<'g> PlayerView<'g> {
@@ -35,7 +37,13 @@ impl<'g> PlayerView<'g> {
             player,
             actor,
             obligations: OnceLock::new(),
+            research: None,
         })
+    }
+
+    pub(crate) fn with_research(mut self, research: &'g Compiled) -> Self {
+        self.research = Some(research);
+        self
     }
 
     pub fn player(&self) -> PlayerId {
@@ -110,7 +118,6 @@ impl<'g> PlayerView<'g> {
 
     /// Check the order against the player's decision facts. Optional or hidden
     /// infrastructure checks during execution can still reject an admitted order.
-    /// Commands outside the borrowed founding and End Turn paths use the exported mask.
     pub fn allows(&self, command: &Command) -> Result<bool, Error> {
         match command {
             Command::FoundCity { settler, name } => Ok(self.can_offer_founding()
@@ -118,8 +125,34 @@ impl<'g> PlayerView<'g> {
                     self.founder_available(*settler, unit) && city_name_constraint().contains(name)
                 })),
             Command::EndTurn => Ok(self.can_end_turn()),
+            Command::ChooseResearch { .. }
+            | Command::ChooseCivic { .. }
+            | Command::ChooseResearchDestination { .. }
+            | Command::CancelResearchDestination { .. } => {
+                Ok(self.is_alive() && self.research_choices().contains(command) == Some(true))
+            }
             _ => Ok(self.action_space()?.contains(command)),
         }
+    }
+
+    /// Selectable research commands for one tree, in direct, destination and
+    /// cancellation order. Future Era choices follow the actor's disclosures.
+    pub fn research_options(&self, kind: ResearchKind) -> Vec<Command> {
+        if self.is_alive() {
+            self.research_choices().track(kind).collect()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn research_choices(&self) -> ResearchChoices<'_> {
+        ResearchChoices::new(
+            self.rules,
+            self.game,
+            self.actor,
+            self.obligations(),
+            self.research,
+        )
     }
 
     /// End Turn can be offered when the actor has resolved all obligations.

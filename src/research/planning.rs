@@ -352,6 +352,17 @@ impl Compiled {
             ),
         }
     }
+
+    pub(super) fn reachable_destinations(&self, player: &Player, kind: ResearchKind) -> Vec<&str> {
+        match kind {
+            ResearchKind::Technology => self
+                .technologies
+                .reachable_destinations(&player.technologies, &player.boosted_techs),
+            ResearchKind::Civic => self
+                .civics
+                .reachable_destinations(&player.civics, &player.boosted_civics),
+        }
+    }
 }
 
 impl<I: Id> IndexedTrack<I> {
@@ -480,14 +491,11 @@ impl<I: Id> IndexedTrack<I> {
         (remaining == 0).then_some(first)
     }
 
-    fn observe(
+    fn reachability(
         &self,
-        game: &Game,
         completed: &ResearchMembership<I>,
         boosted: &ResearchMembership<I>,
-        track: &super::ResearchTrack,
-        investments: InvestmentLookup<'_, I>,
-    ) -> Graph {
+    ) -> Vec<Option<usize>> {
         let completed = completed.lookup(&self.domain);
         let boosted = boosted.lookup(&self.domain);
         let unfinished = |id: I| !completed.contains(id, || self.key(id));
@@ -522,8 +530,33 @@ impl<I: Id> IndexedTrack<I> {
                 }
             }
         }
+        prerequisites_left
+    }
 
-        let nodes = prerequisites_left
+    fn reachable_destinations(
+        &self,
+        completed: &ResearchMembership<I>,
+        boosted: &ResearchMembership<I>,
+    ) -> Vec<&str> {
+        self.reachability(completed, boosted)
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, count)| count == Some(0))
+            .map(|(index, _)| self.domain.keys()[index].as_str())
+            .collect()
+    }
+
+    fn observe(
+        &self,
+        game: &Game,
+        completed: &ResearchMembership<I>,
+        boosted: &ResearchMembership<I>,
+        track: &super::ResearchTrack,
+        investments: InvestmentLookup<'_, I>,
+    ) -> Graph {
+        let membership = completed.lookup(&self.domain);
+        let nodes = self
+            .reachability(completed, boosted)
             .into_iter()
             .enumerate()
             .filter(|&(_, count)| count == Some(0))
@@ -535,7 +568,7 @@ impl<I: Id> IndexedTrack<I> {
                     .prerequisites
                     .iter()
                     .copied()
-                    .filter(|&parent| unfinished(parent))
+                    .filter(|&parent| !membership.contains(parent, || self.key(parent)))
                     .map(|id| self.key(id).into())
                     .collect();
                 (
@@ -560,57 +593,65 @@ impl<I: Id> IndexedTrack<I> {
 struct DisclosedNode<'a> {
     key: &'a str,
     era: Era,
-    base_cost: i32,
-    prerequisites: Vec<Key>,
+    resolved: layout::Resolved<'a>,
 }
 
-fn observe_track(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKind) -> Graph {
+pub(super) fn reachable_destinations<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    player: &Player,
+    kind: ResearchKind,
+) -> Vec<&'a str> {
+    reachable_nodes(rules, game, player, kind)
+        .map(|node| node.key)
+        .collect()
+}
+
+fn reachable_nodes<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    player: &Player,
+    kind: ResearchKind,
+) -> impl Iterator<Item = DisclosedNode<'a>> + use<'a> {
+    let unfinished = |key: &str| !kind.completed(player, key);
     let disclosed: Vec<_> = kind
         .definitions(rules)
         .iter()
-        .filter(|(key, _)| !kind.completed(player, key))
+        .filter(|(key, _)| unfinished(key))
         .filter_map(|(key, definition)| {
-            let node = layout::resolve_definition(rules, game, kind, key, definition)?;
-            let mut unfinished = node
-                .prerequisites
-                .iter()
-                .filter(|parent| !kind.completed(player, parent));
-            let prerequisites = if node.layer.is_some() && !kind.boosted(player, key) {
-                // An unfinished Future Era node without a boost is revealed
-                // only after all its prerequisites have been completed.
-                if unfinished.next().is_some() {
-                    return None;
-                }
-                Vec::new()
-            } else {
-                unfinished.cloned().collect()
-            };
+            let resolved = layout::resolve_definition(rules, game, kind, key, definition)?;
+            if resolved.layer.is_some()
+                && !kind.boosted(player, key)
+                && resolved
+                    .prerequisites
+                    .iter()
+                    .any(|parent| unfinished(parent))
+            {
+                return None;
+            }
             Some(DisclosedNode {
                 key,
                 era: definition.era,
-                base_cost: node.cost,
-                prerequisites,
+                resolved,
             })
         })
         .collect();
 
     // Observation needs only reachability. Keep the definitions' key order
     // for lookups and let ready nodes satisfy their dependents in any order.
-    let mut prerequisites_left: Vec<_> = disclosed
-        .iter()
-        .map(|node| node.prerequisites.len())
-        .collect();
+    let mut prerequisites_left = vec![0; disclosed.len()];
     let mut dependents = vec![Vec::new(); disclosed.len()];
     let mut ready = Vec::new();
     for (index, node) in disclosed.iter().enumerate() {
-        if node.prerequisites.is_empty() {
-            ready.push(index);
-        }
-        for prerequisite in &node.prerequisites {
+        for prerequisite in node.resolved.prerequisites.iter().filter(|p| unfinished(p)) {
+            prerequisites_left[index] += 1;
             // An unfinished hidden or undefined prerequisite never clears.
             if let Ok(parent) = disclosed.binary_search_by_key(&prerequisite.as_str(), |n| n.key) {
                 dependents[parent].push(index);
             }
+        }
+        if prerequisites_left[index] == 0 {
+            ready.push(index);
         }
     }
     while let Some(index) = ready.pop() {
@@ -622,18 +663,29 @@ fn observe_track(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKi
         }
     }
 
-    let track = kind.track(player);
-    let nodes = disclosed
+    disclosed
         .into_iter()
         .zip(prerequisites_left)
         .filter(|(_, count)| *count == 0)
-        .map(|(node, _)| {
-            let price = price_from_base(game, node.era, node.base_cost);
+        .map(|(node, _)| node)
+}
+
+fn observe_track(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKind) -> Graph {
+    let track = kind.track(player);
+    let nodes = reachable_nodes(rules, game, player, kind)
+        .map(|node| {
+            let price = price_from_base(game, node.era, node.resolved.cost);
             (
                 node.key.into(),
                 Node {
                     remaining_cost: track.unpaid_at_price(node.key, price),
-                    prerequisites: node.prerequisites,
+                    prerequisites: node
+                        .resolved
+                        .prerequisites
+                        .iter()
+                        .filter(|parent| !kind.completed(player, parent))
+                        .cloned()
+                        .collect(),
                 },
             )
         })

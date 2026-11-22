@@ -62,7 +62,8 @@ impl DecisionSession<'_> {
 
     /// Borrow the current actor's knowledge at this decision boundary.
     pub fn player_view(&self) -> Result<crate::player_view::PlayerView<'_>, Error> {
-        crate::player_view::PlayerView::new(self.rules, self.game)
+        Ok(crate::player_view::PlayerView::new(self.rules, self.game)?
+            .with_research(&self.research))
     }
 
     pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {

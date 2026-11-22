@@ -1,0 +1,387 @@
+//! Actor-scoped eligibility and candidates for the Technology and Civics Trees.
+use super::{ResearchKind, SelectionPlan, planning, planning::Compiled};
+use crate::{
+    engine::{Command, Obligation},
+    ids::PlayerId,
+    model::{Game, Phase, Player},
+    rules::Ruleset,
+};
+
+pub(crate) struct Choices<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    player: Option<&'a Player>,
+    compiled: Option<&'a Compiled>,
+    projected: Option<&'a planning::View>,
+}
+
+impl<'a> Choices<'a> {
+    pub(crate) fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        obligations: &[Obligation],
+        compiled: Option<&'a Compiled>,
+    ) -> Self {
+        // Research selections never resolve a blocking obligation.
+        let player = game.players.get(actor).filter(|_| {
+            game.phase != Phase::Finished
+                && !obligations
+                    .iter()
+                    .any(|need| need.priority().blocking_message().is_some())
+        });
+        Self {
+            rules,
+            game,
+            player,
+            compiled,
+            projected: None,
+        }
+    }
+
+    pub(crate) fn with_projection(mut self, trees: &'a planning::View) -> Self {
+        self.projected = Some(trees);
+        self
+    }
+
+    pub(crate) fn contains(&self, command: &Command) -> Option<bool> {
+        let available = match command {
+            Command::ChooseResearch { technology } => {
+                self.can_select_direct(ResearchKind::Technology, technology)
+            }
+            Command::ChooseCivic { civic } => self.can_select_direct(ResearchKind::Civic, civic),
+            Command::ChooseResearchDestination { kind, destination } => self
+                .player
+                .and_then(|player| {
+                    SelectionPlan::destination(
+                        self.rules,
+                        self.game,
+                        player,
+                        *kind,
+                        destination,
+                        self.compiled,
+                    )
+                })
+                .is_some(),
+            Command::CancelResearchDestination { kind } => self
+                .player
+                .and_then(|player| SelectionPlan::cancel_destination(player, *kind))
+                .is_some(),
+            _ => return None,
+        };
+        Some(available)
+    }
+
+    pub(crate) fn track(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
+        self.direct(kind)
+            .chain(self.destinations(kind))
+            .chain(self.cancel(kind))
+    }
+
+    pub(crate) fn destinations(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
+        let projected = self
+            .player
+            .and(self.projected)
+            .map(|trees| trees.track(kind).nodes.keys().map(String::as_str));
+        let computed = if projected.is_some() {
+            Vec::new()
+        } else {
+            self.player
+                .map_or_else(Vec::new, |player| match self.compiled {
+                    Some(graph) => graph.reachable_destinations(player, kind),
+                    None => planning::reachable_destinations(self.rules, self.game, player, kind),
+                })
+        };
+        projected
+            .into_iter()
+            .flatten()
+            .chain(computed)
+            .filter_map(move |key| {
+                self.player
+                    .filter(|player| kind.track(player).is_new_destination(key))
+                    .map(|_| Command::ChooseResearchDestination {
+                        kind,
+                        destination: key.to_owned(),
+                    })
+            })
+    }
+
+    pub(crate) fn cancel(&self, kind: ResearchKind) -> Option<Command> {
+        let command = Command::CancelResearchDestination { kind };
+        (self.contains(&command) == Some(true)).then_some(command)
+    }
+
+    pub(crate) fn direct(&self, kind: ResearchKind) -> impl Iterator<Item = Command> {
+        kind.definitions(self.rules)
+            .keys()
+            .filter(move |key| self.can_select_direct(kind, key))
+            .map(move |key| match kind {
+                ResearchKind::Technology => Command::ChooseResearch {
+                    technology: key.clone(),
+                },
+                ResearchKind::Civic => Command::ChooseCivic { civic: key.clone() },
+            })
+    }
+
+    fn can_select_direct(&self, kind: ResearchKind, key: &str) -> bool {
+        self.player.is_some_and(|player| {
+            SelectionPlan::can_select_direct(self.rules, self.game, player, kind, key)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        action_space::ActionFamily,
+        engine::Simulator,
+        ids::{CityId, Id},
+        player_view::PlayerView,
+        rng::Rng,
+        rules::ResearchDef,
+        setup::{GameConfig, new_game},
+        systems::PendingCapture,
+    };
+    use std::sync::Arc;
+
+    fn authored_simulator() -> Simulator {
+        let mut rules = Ruleset::stock();
+        for (kind, key, prerequisites) in [
+            (ResearchKind::Technology, "a_custom_ready", &[][..]),
+            (
+                ResearchKind::Technology,
+                "a_custom_deep",
+                &["a_custom_ready"],
+            ),
+            (
+                ResearchKind::Technology,
+                "a_custom_future",
+                &["future_tech"],
+            ),
+            (ResearchKind::Civic, "a_custom_civic", &[][..]),
+        ] {
+            let definitions = match kind {
+                ResearchKind::Technology => &mut rules.technologies,
+                ResearchKind::Civic => &mut rules.civics,
+            };
+            definitions.insert(
+                key.into(),
+                ResearchDef {
+                    cost: 100,
+                    prerequisites: prerequisites.iter().map(|&key| key.into()).collect(),
+                    ..ResearchDef::default()
+                },
+            );
+        }
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                seed: 37,
+                width: 24,
+                height: 16,
+                major_players: 2,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.research_layout
+            .technologies
+            .get_mut("future_tech")
+            .unwrap()
+            .prerequisites = vec!["pottery".into()];
+        game.research_layout
+            .civics
+            .get_mut("future_civic")
+            .unwrap()
+            .prerequisites = vec!["code_of_laws".into()];
+        Simulator {
+            rules: Arc::new(rules),
+            game,
+        }
+    }
+
+    fn destination(kind: ResearchKind, key: &str) -> Command {
+        Command::ChooseResearchDestination {
+            kind,
+            destination: key.into(),
+        }
+    }
+
+    fn belongs_to(command: &Command, kind: ResearchKind) -> bool {
+        match command {
+            Command::ChooseResearch { .. } => kind == ResearchKind::Technology,
+            Command::ChooseCivic { .. } => kind == ResearchKind::Civic,
+            Command::ChooseResearchDestination { kind: other, .. }
+            | Command::CancelResearchDestination { kind: other } => *other == kind,
+            _ => false,
+        }
+    }
+
+    fn assert_export_parity(sim: &Simulator) -> Vec<Command> {
+        let frame = sim.decision_frame().unwrap();
+        let exported = frame.observation().action_choices.as_ref().unwrap();
+        let mut bound = sim.game.clone();
+        let compiled = Compiled::new(&sim.rules, &bound);
+        compiled.bind_membership(&mut bound);
+        for (game, graph) in [(&sim.game, None), (&bound, Some(&compiled))] {
+            let view = PlayerView::new(&sim.rules, game).unwrap();
+            let view = if let Some(graph) = graph {
+                view.with_research(graph)
+            } else {
+                view
+            };
+            for kind in ResearchKind::ALL {
+                let advertised: Vec<_> = exported
+                    .iter()
+                    .filter(|command| belongs_to(command, kind))
+                    .cloned()
+                    .collect();
+                assert_eq!(view.research_options(kind), advertised);
+                let keys = kind
+                    .definitions(&sim.rules)
+                    .keys()
+                    .map(String::as_str)
+                    .chain(["_unknown_"]);
+                for command in keys
+                    .flat_map(|key| {
+                        let direct = match kind {
+                            ResearchKind::Technology => Command::ChooseResearch {
+                                technology: key.into(),
+                            },
+                            ResearchKind::Civic => Command::ChooseCivic { civic: key.into() },
+                        };
+                        [direct, destination(kind, key)]
+                    })
+                    .chain([Command::CancelResearchDestination { kind }])
+                {
+                    let expected = advertised.contains(&command);
+                    assert_eq!(view.allows(&command).unwrap(), expected, "{command:?}");
+                    assert_eq!(
+                        frame.action_space().contains(&command),
+                        expected,
+                        "{command:?}"
+                    );
+                    assert_eq!(
+                        sim.validate(frame.player(), &command).is_ok(),
+                        expected,
+                        "{command:?}"
+                    );
+                }
+            }
+        }
+        exported.clone()
+    }
+
+    #[test]
+    fn borrowed_research_choices_preserve_disclosure_and_selected_destinations() {
+        use ResearchKind::{Civic, Technology};
+        let mut sim = authored_simulator();
+        let actor = sim.game.active_player;
+        let future_destination = destination(Technology, "future_tech");
+        let child_destination = destination(Technology, "a_custom_future");
+        let custom_destination = destination(Technology, "a_custom_deep");
+        let custom_direct = Command::ChooseResearch {
+            technology: "a_custom_ready".into(),
+        };
+        let cancel = Command::CancelResearchDestination { kind: Technology };
+
+        let opening = assert_export_parity(&sim);
+        assert!(opening.contains(&custom_destination));
+        assert!(opening.contains(&custom_direct));
+        assert!(!opening.contains(&future_destination));
+        assert!(!opening.contains(&child_destination));
+        assert!(!opening.contains(&destination(Civic, "future_civic")));
+
+        sim.execute(actor, custom_destination.clone()).unwrap();
+        let queued = assert_export_parity(&sim);
+        assert!(!queued.contains(&custom_destination));
+        assert!(!queued.contains(&custom_direct));
+        assert!(queued.contains(&cancel));
+
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.boosted_techs.insert("future_tech".into());
+        let revealed = assert_export_parity(&sim);
+        assert!(revealed.contains(&future_destination));
+        assert!(revealed.contains(&child_destination));
+        let repeat = Command::ChooseResearch {
+            technology: "future_tech".into(),
+        };
+        assert!(!revealed.contains(&repeat));
+
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.technologies.insert("pottery".into());
+        player.technologies.insert("future_tech".into());
+        let completed = assert_export_parity(&sim);
+        assert!(completed.contains(&repeat));
+        assert!(!completed.contains(&future_destination));
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.research.additional_completions = u32::MAX;
+        assert!(!assert_export_parity(&sim).contains(&repeat));
+
+        let other_actor = sim.game.players.ids().find(|&id| id != actor).unwrap();
+        sim.game.systems.pending_captures.insert(
+            CityId::from_index(0),
+            PendingCapture {
+                captor: actor,
+                previous_owner: other_actor,
+            },
+        );
+        assert!(!assert_export_parity(&sim).iter().any(|command| {
+            ResearchKind::ALL
+                .into_iter()
+                .any(|kind| belongs_to(command, kind))
+        }));
+    }
+
+    #[test]
+    fn mandatory_research_groups_preserve_family_and_member_draws() {
+        let sim = authored_simulator();
+        let frame = sim.decision_frame().unwrap();
+        assert_eq!(
+            frame.obligations(),
+            &[Obligation::Research, Obligation::Civic]
+        );
+        let borrowed = Choices::new(
+            &sim.rules,
+            &sim.game,
+            frame.player(),
+            frame.obligations(),
+            None,
+        );
+        let groups: Vec<Vec<_>> = ResearchKind::ALL
+            .into_iter()
+            .zip(frame.obligations())
+            .map(|(kind, need)| {
+                borrowed
+                    .track(kind)
+                    .filter(|command| need.resolves(command))
+                    .collect()
+            })
+            .collect();
+        let legacy: Vec<_> = frame
+            .action_space()
+            .families
+            .iter()
+            .filter_map(|family| {
+                if family.resolves.is_empty() {
+                    return None;
+                }
+                let ActionFamily::Base(commands) = &family.choices else {
+                    panic!("research obligations must resolve through finite base commands");
+                };
+                Some(commands.clone())
+            })
+            .collect();
+        assert_eq!(legacy, groups);
+        for seed in 0..32 {
+            let mut direct_rng = Rng::new(seed);
+            let mut legacy_rng = direct_rng.clone();
+            let family = &groups[direct_rng.below(groups.len() as u32).unwrap() as usize];
+            let command = family[direct_rng.below(family.len() as u32).unwrap() as usize].clone();
+            assert_eq!(frame.action_space().sample(&mut legacy_rng), Some(command));
+            assert_eq!(legacy_rng, direct_rng);
+        }
+    }
+}
