@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 39, matching installed definitions
-and mechanics revision 150. Older contracts reject explicitly. These JSON
+and mechanics revision 151. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -366,6 +366,9 @@ owner ends their turn. Weapon and reactor fallout retain their own lifetimes.
 Schema 39 and revision 150 save the active deadlines of ordinary [volcanoes](environment.md).
 Observers see the activity of visible sites. Each volcanic Natural Wonder can
 produce one natural eruption per round across its entire footprint.
+
+Revision 151 sets [Era Score targets](environment.md) using the World Era and
+[Game Speed](game-speed.md). Targets stay fixed through the current World Era.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
