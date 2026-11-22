@@ -71,7 +71,7 @@ enum Region {
     Landmass(PlotId),
 }
 
-fn landmasses(board: &Board) -> (Vec<Option<PlotId>>, BTreeMap<PlotId, usize>) {
+pub(super) fn landmasses(board: &Board) -> (Vec<Option<PlotId>>, BTreeMap<PlotId, usize>) {
     let mut areas = vec![None; board.plots.len()];
     let mut sizes = BTreeMap::new();
     let geometry = board.geometry();

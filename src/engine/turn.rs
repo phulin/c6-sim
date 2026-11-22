@@ -188,6 +188,7 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         unit.reset_movement(movement);
         unit.attacks_remaining = attacks;
     }
+    crate::npc::advance_captive_escorts(rules, game, actor);
 }
 
 fn settle_owner_economy(

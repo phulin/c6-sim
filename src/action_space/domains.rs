@@ -52,7 +52,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         if let Some(geometry) = geometry {
             let mut neighbor_buffer = [PlotId(0); 6];
             let neighbors = geometry.neighbors_into(u.plot, &mut neighbor_buffer);
-            let destinations: BTreeSet<_> = neighbors
+            let mut destinations: BTreeSet<_> = neighbors
                 .iter()
                 .copied()
                 .chain(neighbors.iter().flat_map(|&plot| {
@@ -75,11 +75,25 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
                         })
                 })
                 .collect();
-            if !destinations.is_empty() {
+            // Keep the operation's endpoint available as a finite choice even
+            // when the compatibility API samples the local route suggestions.
+            let escort = o
+                .domains
+                .npc
+                .as_ref()
+                .and_then(|npc| npc.captive_escort_destinations.get(id))
+                .copied();
+            if let Some(destination) = escort {
+                destinations.remove(&destination);
+            }
+            for destinations in std::iter::once(destinations.into_iter().collect::<Vec<_>>())
+                .chain(escort.map(|destination| vec![destination]))
+                .filter(|destinations| !destinations.is_empty())
+            {
                 out.push(
                     ActionFamily::MoveTo(NavigationOptions {
                         unit: *id,
-                        destinations: destinations.into_iter().collect(),
+                        destinations,
                     }),
                     Availability::Conditional {
                         reason: "Move To may stop if the route is obstructed".into(),

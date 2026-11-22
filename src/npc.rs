@@ -1,6 +1,7 @@
 //! Approximate standard-mode outposts, tribal villages and Amenity rebels.
 mod camp_placement;
 mod camps;
+mod captive_escorts;
 mod partisans;
 mod rewards;
 mod scout_routes;
@@ -15,6 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use camps::{clear_camp, on_unit_enter_at, seed_outposts, seed_villages};
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub use captive_escorts::{CaptiveEscort, EscortTarget};
+pub(crate) use captive_escorts::{advance_captive_escorts, reconcile_captive_escorts};
 pub(crate) use partisans::partisan_kind;
 pub(crate) use rewards::collect_claimed_village;
 pub use rewards::{
@@ -105,6 +108,16 @@ pub struct State {
     /// Captured civilians and the captor's tribe index in camp_history, if assigned.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub captives: BTreeMap<UnitId, Option<u32>>,
+    /// Escort operations started by Barbarian civilian captures.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub captive_escorts: BTreeMap<UnitId, CaptiveEscort>,
+}
+
+impl State {
+    pub(crate) fn remove_escort_participant(&mut self, unit: UnitId) {
+        self.captive_escorts
+            .retain(|&captive, escort| unit != captive && unit != escort.captor);
+    }
 }
 
 pub(crate) fn record_captive(game: &mut Game, captor: UnitId, captive: UnitId) {
@@ -132,6 +145,7 @@ pub(crate) fn record_captive(game: &mut Game, captor: UnitId, captive: UnitId) {
     });
     game.systems.npc.captives.insert(captive, tribe);
     game.units.get_mut(captor).unwrap().movement = crate::MovementPoints::ZERO;
+    captive_escorts::register(game, captor, captive);
 }
 
 pub(crate) fn reconcile(game: &mut crate::model::Game) {
@@ -200,6 +214,7 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
     }) {
         return Err("invalid barbarian captive".into());
     }
+    captive_escorts::validate(game)?;
     if game.systems.npc.villages.iter().any(|plot| {
         !land(*plot)
             || game.world.camps.contains_key(plot)

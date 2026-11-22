@@ -500,6 +500,12 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             .and_then(|(_, unit)| unit.owned.as_ref())
             .is_none_or(|unit| unit.needs_orders())
     };
+    let escorting = |id| {
+        o.domains
+            .npc
+            .as_ref()
+            .is_some_and(|npc| npc.captive_escort_members.contains(&id))
+    };
     let captive = |id| {
         o.domains.npc.as_ref().is_some_and(|npc| {
             matches!(
@@ -509,9 +515,13 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
         })
     };
     match command {
-        Command::DisbandUnit { .. }
-        | Command::MoveTo { .. }
-        | Command::AutomateExploration { .. } => false,
+        Command::DisbandUnit { .. } | Command::AutomateExploration { .. } => false,
+        Command::MoveTo { unit, destination } => {
+            ready(*unit)
+                && o.domains.npc.as_ref().is_some_and(|npc| {
+                    npc.captive_escort_destinations.get(unit) == Some(destination)
+                })
+        }
         Command::MoveUnit { unit, .. }
         | Command::SkipUnit { unit }
         | Command::FortifyUnit { unit }
@@ -531,16 +541,18 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
         | Command::RemoveImprovement { builder } => ready(*builder) && !captive(*builder),
         Command::System(crate::systems::SystemCommand::Tactics(t)) => match t {
             T::LinkEscort { military, civilian } => {
-                ready(*military) && ready(*civilian) && !captive(*civilian)
+                ready(*military) && ready(*civilian) && !captive(*civilian) && !escorting(*military)
             }
-            T::FormFormation { unit, other } => ready(*unit) && ready(*other),
+            T::UnlinkEscort { unit } => ready(*unit) && !escorting(*unit),
+            T::FormFormation { unit, other } => {
+                ready(*unit) && ready(*other) && !escorting(*unit) && !escorting(*other)
+            }
             T::PlunderTradeRoute { unit, .. }
             | T::Jump { unit, .. }
             | T::Paradrop { unit, .. }
             | T::Pillage { unit, .. }
             | T::Repair { unit, .. }
             | T::CaptureCivilian { unit, .. }
-            | T::UnlinkEscort { unit }
             | T::Promote { unit, .. }
             | T::CoastalRaid { unit, .. }
             | T::Engineer { unit, .. } => ready(*unit),
