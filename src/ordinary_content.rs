@@ -221,7 +221,9 @@ pub enum PolicyEffect {
     AllSpyPromotions,
     AllRockBandPromotions,
     BlockForeignRockBands,
+    /// Legacy serialized percentage, with its scope implied by the source.
     Tourism(TourismSource, i32),
+    TourismModifier(crate::modifier::TourismPolicyModifier),
     Favor(i32),
     FavorPerBuilding(Key, i32),
     CongressRefundPercent(i32),

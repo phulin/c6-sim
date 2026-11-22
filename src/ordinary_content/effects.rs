@@ -4,10 +4,11 @@ use crate::{
     diplomacy::CityStateCategory,
     modifier::{
         CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, NationalYieldPercent,
-        RecipientKind, RecipientLocation, SpyOperationRecipient, UnitAcquisitionSource,
-        WonderChannel, city_modifiers, city_policy_effects, live_suzerain_count,
-        national_policy_yield_percent, national_policy_yields, plot_modifiers,
-        plot_policy_modifiers, spy_policy_adjustment, wonder_plot_amenities,
+        RecipientKind, RecipientLocation, SpyOperationRecipient, TourismPolicyScope,
+        UnitAcquisitionSource, WonderChannel, city_modifiers, city_policy_effects,
+        live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
+        plot_policy_modifiers, policy_tourism_percents, spy_policy_adjustment,
+        wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -1152,15 +1153,10 @@ pub fn tourism_percent(
     city: CityId,
     source: TourismSource,
 ) -> i32 {
-    let policy = active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::Tourism(s, n) = e {
-                (*s == source).then_some(n)
-            } else {
-                None
-            }
-        })
-        .sum::<i32>();
+    let policy =
+        policy_tourism_percents(rules, game, actor, TourismPolicyScope::for_source(source))
+            .filter_map(|(kind, percent)| (kind == source).then_some(percent))
+            .sum::<i32>();
     wonder_tourism_effects(rules, game, actor)
         .filter(|(scope, kind, _)| {
             // Relics also receive bonuses defined for all Religious Tourism.

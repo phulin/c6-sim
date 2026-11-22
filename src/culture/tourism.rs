@@ -1,6 +1,7 @@
 //! Tourism is stored in hundredths, with independent lifetime pressure per opponent.
 use super::*;
 use crate::congress::{WorkTourismEffect, work_tourism_effect};
+use crate::modifier::{TourismPolicyScope, policy_tourism_percents};
 use crate::ordinary_content::{
     TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
 };
@@ -316,8 +317,16 @@ fn tourism_sources_in(
         return TourismSources::default();
     }
     let mut out = TourismSources::default();
-    let art_tourism = policy_tourism_percent(rules, game, actor, TourismSource::ArtAndArtifacts);
-    let music_tourism = policy_tourism_percent(rules, game, actor, TourismSource::Music);
+    let (mut art_tourism, mut music_tourism) = (0, 0);
+    for (source, percent) in
+        policy_tourism_percents(rules, game, actor, TourismPolicyScope::SourceOutput)
+    {
+        match source {
+            TourismSource::ArtAndArtifacts => art_tourism += i64::from(percent),
+            TourismSource::Music => music_tourism += i64::from(percent),
+            _ => {}
+        }
+    }
     let included = |city: CityId| !matches!(scope, TourismScope::City(id) if id != city);
     let mut city_bonuses = BTreeMap::<CityId, CityTourismBonuses>::new();
     let mut empire_seaside_percent = 100;
@@ -357,8 +366,8 @@ fn tourism_sources_in(
                 game, slot.city, kind,
             ));
         match kind {
-            WorkKind::Art(_) | WorkKind::Artifact => percent += i64::from(art_tourism),
-            WorkKind::Music => percent += i64::from(music_tourism),
+            WorkKind::Art(_) | WorkKind::Artifact => percent += art_tourism,
+            WorkKind::Music => percent += music_tourism,
             WorkKind::Writing if p.technologies.contains("printing") => percent += 100,
             _ => {}
         }
@@ -668,7 +677,7 @@ pub fn tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     (s.secular + s.religious).clamp(0, i64::from(i32::MAX)) as i32
 }
 /// Recurring Tourism's rival-specific trade modifier.
-fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i32 {
+fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i64 {
     let Some(player) = game.players.get(actor) else {
         return 0;
     };
@@ -699,28 +708,10 @@ fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: 
     if !outgoing {
         return base;
     }
-    base + empire_bonus(game, actor, EmpireBonusKind::TradeTourism)
-        + policy_tourism_percent(
-            rules,
-            game,
-            actor,
-            crate::ordinary_content::TourismSource::TradePartners,
-        )
-}
-fn policy_tourism_percent(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    source: crate::ordinary_content::TourismSource,
-) -> i32 {
-    crate::ordinary_content::active_policy_effects(rules, game, actor)
-        .filter_map(|effect| match effect {
-            crate::ordinary_content::PolicyEffect::Tourism(kind, percent) if *kind == source => {
-                Some(*percent)
-            }
-            _ => None,
-        })
-        .sum()
+    base + i64::from(empire_bonus(game, actor, EmpireBonusKind::TradeTourism))
+        + policy_tourism_percents(rules, game, actor, TourismPolicyScope::OutboundTradeRoute)
+            .map(|(_, percent)| i64::from(percent))
+            .sum::<i64>()
 }
 fn advanced_government(k: &str) -> bool {
     matches!(
@@ -790,13 +781,20 @@ pub(super) fn tourism_pressure(
     if has_enlightenment && !no_religious_tourism_penalty(rules, game, actor) {
         sources.religious /= 2;
     }
-    let mut percent = 100 + government_tourism_percent(&p.government, &q.government);
+    let mut percent = 100 + i64::from(government_tourism_percent(&p.government, &q.government));
     // Permission is directional: the destination must open its borders to the source.
     if crate::diplomacy::has_open_borders(rules, game, target, actor) {
         percent += 25;
     }
     percent += trade_tourism_percent(rules, game, actor, target);
-    let percent = i64::from(percent.max(0));
+    // Space Tourism is a receiving-side adjustment to recurring rival pressure.
+    if !q.policies.is_empty() {
+        percent +=
+            policy_tourism_percents(rules, game, target, TourismPolicyScope::IncomingFromRival)
+                .map(|(_, percent)| i64::from(percent))
+                .sum::<i64>();
+    }
+    let percent = percent.max(0);
     ((sources.secular + sources.religious) * percent / 100).max(0) + adjacency * percent / 100
 }
 pub fn record_culture(game: &mut Game, actor: PlayerId, amount: i32) {

@@ -8,8 +8,11 @@ use c6_sim::{
     hex::{Board, Hex},
     ids::*,
     model::*,
-    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
-    ordinary_content::{TourismSource, WonderEffect, tourism_percent},
+    modifier::{
+        Operation, RecipientCondition, RecipientKind, Rule, TourismPolicyModifier,
+        TourismPolicyScope, Value,
+    },
+    ordinary_content::{PolicyEffect, TourismSource, WonderEffect, tourism_percent},
     query,
     research::{self, ResearchKind::Civic},
     rock_bands::{self, Command, Promotion},
@@ -88,6 +91,208 @@ fn district(g: &mut Game, city: CityId, kind: &str, plot: PlotId, buildings: &[&
     p.owner = Some(owner);
     p.district = Some(id);
 }
+
+#[test]
+fn space_tourism_reduces_recurring_pressure_towards_the_policy_owner() {
+    let (rules, mut game, home, away) = fixture();
+    let [actor, target, third] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    let key = "future_counter_culture";
+    for (player, government) in [(actor, "democracy"), (target, "communism")] {
+        let p = game.players.get_mut(player).unwrap();
+        p.government = government.into();
+        p.government_history = c6_sim::government::initial_history(government);
+        p.last_adopted_government_by_tier =
+            c6_sim::government::initial_tier_history(&rules, government);
+    }
+    game.world.wonders.insert("pyramids".into(), home);
+    game.world.wonders.insert("hanging_gardens".into(), away);
+    let recurring = |rules: &Ruleset, game: &Game, from, to| {
+        culture::tourism_to_with_rules(rules, game, from, to)
+    };
+    let base = i64::from(culture::tourism_with_rules(&rules, &game, actor));
+    let reverse = recurring(&rules, &game, target, actor);
+    let to_third = recurring(&rules, &game, actor, third);
+    assert!(base > 0 && reverse > 0 && to_third > 0);
+    // +25 for open borders and -40 for a different advanced government.
+    assert_eq!(recurring(&rules, &game, actor, target), base * 85 / 100);
+
+    let mut sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(rules),
+        game,
+    };
+    sim.game.active_player = target;
+    let p = sim.game.players.get_mut(target).unwrap();
+    p.civics.insert("exodus_imperative".into());
+    p.free_configuration = true;
+    configuration_fixture::select(&mut sim, target, &[key]);
+    let reduced = base * 65 / 100;
+    assert_eq!(recurring(&sim.rules, &sim.game, actor, target), reduced);
+    assert_eq!(recurring(&sim.rules, &sim.game, target, actor), reverse);
+    assert_eq!(recurring(&sim.rules, &sim.game, actor, third), to_third);
+    assert_eq!(
+        culture::tourism_to(&sim.rules, &sim.game, actor, target),
+        reduced
+    );
+
+    let mut legacy_rules = (*sim.rules).clone();
+    let legacy: PolicyEffect = serde_json::from_str(r#"{"Tourism":["Incoming",-20]}"#).unwrap();
+    legacy_rules.policies.get_mut(key).unwrap().effects = vec![legacy];
+    assert_eq!(recurring(&legacy_rules, &sim.game, actor, target), reduced);
+    let serialized = serde_json::to_string(&*sim.rules).unwrap();
+    let round_trip: Ruleset = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(
+        round_trip.policies[key].effects,
+        sim.rules.policies[key].effects
+    );
+
+    let mut ineligible = sim.game.clone();
+    ineligible
+        .players
+        .get_mut(target)
+        .unwrap()
+        .civics
+        .remove("exodus_imperative");
+    assert_eq!(
+        recurring(&sim.rules, &ineligible, actor, target),
+        base * 85 / 100
+    );
+
+    sim.game.active_player = actor;
+    culture::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert_eq!(
+        sim.game.systems.culture.tourism_by_target[&actor][&target],
+        reduced
+    );
+    assert_eq!(
+        sim.game.systems.culture.tourism_by_target[&actor][&third],
+        to_third
+    );
+}
+
+#[test]
+fn tourism_cards_apply_to_great_work_sources_and_qualifying_outbound_routes() {
+    let (mut rules, mut game, home, away) = fixture();
+    let [actor, target, third] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 3, 0, 0]);
+    district(
+        &mut game,
+        home,
+        "theater_square",
+        PlotId(101),
+        &["amphitheater", "archaeological_museum", "broadcast_center"],
+    );
+    game.world.wonders.insert("hermitage".into(), home);
+    let mut sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    let p = sim.game.players.get_mut(actor).unwrap();
+    p.civics
+        .extend(["cultural_heritage", "space_race", "social_media"].map(str::to_owned));
+    p.free_configuration = true;
+    configuration_fixture::select(
+        &mut sim,
+        actor,
+        &[
+            "heritage_tourism",
+            "satellite_broadcasts",
+            "online_communities",
+        ],
+    );
+    for (building, kind, added) in [
+        ("hermitage", WorkKind::Art(ArtKind::Portrait), 200),
+        ("archaeological_museum", WorkKind::Artifact, 300),
+        ("broadcast_center", WorkKind::Music, 800),
+        ("amphitheater", WorkKind::Writing, 0),
+    ] {
+        let works = vec![work(home, building, 0, kind, "test", actor)];
+        game.systems.culture.works.clone_from(&works);
+        sim.game.systems.culture.works = works;
+        assert_eq!(
+            culture::tourism_sources_in_city(&sim.rules, &sim.game, actor, home).secular,
+            culture::tourism_sources_in_city(&rules, &game, actor, home).secular + added,
+        );
+    }
+    let game = &mut sim.game;
+    let base = i64::from(culture::tourism(&sim.rules, game, actor));
+    assert!(base > 0);
+    let no_route = culture::tourism_to(&sim.rules, game, actor, third);
+    assert_eq!(
+        culture::tourism_to(&sim.rules, game, actor, target),
+        base * 125 / 100
+    );
+    // An incoming route has the standard bonus. The card requires an outgoing route.
+    for (owner, origin, destination, percent) in
+        [(target, away, home, 150), (actor, home, away, 200)]
+    {
+        let plot = game.cities.get(origin).unwrap().plot;
+        let trader = game.units.insert(Unit {
+            owner,
+            kind: "trader".into(),
+            hp: 100,
+            plot,
+            ..Default::default()
+        });
+        game.trade_routes.insert(c6_sim::trade::TradeRoute {
+            owner,
+            origin,
+            destination,
+            trader,
+            path: vec![plot, game.cities.get(destination).unwrap().plot],
+            path_domains: vec![],
+            path_index: 0,
+            returning: false,
+            elapsed_turns: 0,
+        });
+        assert_eq!(
+            culture::tourism_to(&sim.rules, game, actor, target),
+            base * percent / 100
+        );
+        assert_eq!(
+            culture::tourism_to(&sim.rules, game, actor, third),
+            no_route
+        );
+    }
+    game.diplomacy.relation_mut(actor, target).at_war = true;
+    assert_eq!(culture::tourism_to(&sim.rules, game, actor, target), base);
+}
+
+#[test]
+fn tourism_policy_validation_requires_supported_scope_source_and_percentage() {
+    let (mut rules, game, _, _) = fixture();
+    let key = "future_counter_culture";
+    let [PolicyEffect::TourismModifier(stock)] = rules.policies[key].effects.as_slice() else {
+        panic!("expected the installed Space Tourism modifier");
+    };
+    let stock = *stock;
+    for invalid in [
+        TourismPolicyModifier {
+            scope: TourismPolicyScope::SourceOutput,
+            ..stock
+        },
+        TourismPolicyModifier {
+            operation: Operation::Add(Value::Tourism {
+                source: TourismSource::Incoming,
+                percent: -20,
+            }),
+            ..stock
+        },
+        TourismPolicyModifier {
+            operation: Operation::AddPercent(Value::Tourism {
+                source: TourismSource::TradePartners,
+                percent: -20,
+            }),
+            ..stock
+        },
+    ] {
+        rules.policies.get_mut(key).unwrap().effects = vec![PolicyEffect::TourismModifier(invalid)];
+        assert_eq!(
+            c6_sim::validation::validate_game(&rules, &game),
+            Err(format!("invalid policy effect: {key}")),
+        );
+    }
+}
+
 #[test]
 fn per_opponent_floors_initial_count_and_death_are_canonical() {
     let (r, mut g, _, _) = fixture();
@@ -1304,7 +1509,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().base_tourism, 1000);
     assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().level_bonus, 2);
     let host = PlayerId(1);
-    configuration_fixture::neutral_government(&mut r, &mut g, host, [0, 0, 1, 0]);
+    configuration_fixture::neutral_government(&mut r, &mut g, host, [0, 0, 1, 1]);
     g.players
         .get_mut(host)
         .unwrap()
@@ -1401,7 +1606,15 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     );
     let mut wartime = flower.game.clone();
     wartime.diplomacy.relation_mut(actor, other).at_war = true;
-    for variant in [&mut flower.game, &mut wartime] {
+    let mut defended = flower.game.clone();
+    let host_player = defended.players.get_mut(host).unwrap();
+    host_player.civics.insert("exodus_imperative".into());
+    host_player.policies.insert("future_counter_culture".into());
+    assert!(
+        c6_sim::ordinary_content::active_policy_keys(&r, &defended, host)
+            .any(|key| key == "future_counter_culture")
+    );
+    for variant in [&mut flower.game, &mut wartime, &mut defended] {
         rock_bands::validate(&r, variant, actor, &concert).unwrap();
         rock_bands::apply(&r, variant, actor, concert.clone());
     }
@@ -1446,6 +1659,10 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         result.tourism
     );
     assert!(!wartime.systems.culture.tourism_by_target[&actor].contains_key(&other));
+    assert_eq!(
+        defended.systems.culture.tourism_by_target,
+        flower.game.systems.culture.tourism_by_target
+    );
     assert_eq!(flower.game.rng, g.rng);
     assert_eq!(
         g.systems.culture.tourism_by_target[&actor][&PlayerId(1)],

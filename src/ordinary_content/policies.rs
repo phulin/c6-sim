@@ -6,8 +6,9 @@ use crate::{
         CityStateCount, CombatRecipientCondition, Condition, Effect, GreatPersonPointRecipient,
         ItemProductionModifier, ItemProductionSelector, Modifier, NationalYieldModifier, Operation,
         PillageRewardChannel, RecipientCondition, RecipientKind, Rule, SpyOperationRecipient,
-        StrategicResourceSource, Target, TradeRouteCondition, TradeRouteResourceSelector,
-        UnitAcquisitionSource, UpgradeCostChannel, UpgradeCostRecipient, Value,
+        StrategicResourceSource, Target, TourismPolicyModifier, TourismPolicyScope,
+        TradeRouteCondition, TradeRouteResourceSelector, UnitAcquisitionSource,
+        UpgradeCostChannel, UpgradeCostRecipient, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -16,6 +17,7 @@ use CombatCondition::ReligiousFriendly;
 use CombatRecipientCondition::*;
 use Operation::{Add, AddPercent};
 use PolicyEffect::*;
+use TourismPolicyScope::*;
 use TourismSource::*;
 use std::sync::LazyLock;
 const fn y(
@@ -59,6 +61,17 @@ fn upgrade_discount(channel: UpgradeCostChannel, percent: i32) -> PolicyEffect {
     UpgradeCostModifier(crate::modifier::UpgradeCostModifier {
         recipient: UpgradeCostRecipient::OwnedUnitUpgrade,
         operation: AddPercent(Value::UpgradeCostDiscount { channel, percent }),
+    })
+}
+
+fn tourism_modifier(
+    scope: TourismPolicyScope,
+    source: TourismSource,
+    percent: i32,
+) -> PolicyEffect {
+    TourismModifier(TourismPolicyModifier {
+        scope,
+        operation: AddPercent(Value::Tourism { source, percent }),
     })
 }
 
@@ -992,7 +1005,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                Tourism(ConcertsAtPeace, 100),
+                tourism_modifier(PeacefulConcerts, ConcertsAtPeace, 100),
                 UnitProductionCostPercent(100),
             ],
         },
@@ -1080,7 +1093,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Tourism(Incoming, -20)],
+            effects: vec![tourism_modifier(IncomingFromRival, Incoming, -20)],
         },
         PolicyRule {
             key: "future_counter_diplomatic",
@@ -1542,7 +1555,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Tourism(ArtAndArtifacts, 100)],
+            effects: vec![tourism_modifier(SourceOutput, ArtAndArtifacts, 100)],
         },
         PolicyRule {
             key: "ilkum",
@@ -2385,7 +2398,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Tourism(TradePartners, 50)],
+            effects: vec![tourism_modifier(OutboundTradeRoute, TradePartners, 50)],
         },
         PolicyRule {
             key: "popular_front",
@@ -2807,7 +2820,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Tourism(Music, 200)],
+            effects: vec![tourism_modifier(SourceOutput, Music, 200)],
         },
         PolicyRule {
             key: "scripture",

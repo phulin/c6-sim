@@ -285,7 +285,7 @@ pub enum Value {
     TradeCapacity(u32),
     /// Additional whole build charges.
     BuildCharges(u32),
-    /// Percentage points applied to a single recurring Tourism source.
+    /// Percentage points applied to Tourism at the scope specified by the modifier.
     Tourism {
         source: TourismSource,
         percent: i32,
@@ -396,6 +396,13 @@ impl Operation {
     pub(crate) fn great_person_points(self) -> Option<(Class, i32)> {
         match self {
             Self::Add(Value::GreatPersonPoints { class, amount }) => Some((class, amount)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn tourism_percent(self) -> Option<(TourismSource, i32)> {
+        match self {
+            Self::AddPercent(Value::Tourism { source, percent }) => Some((source, percent)),
             _ => None,
         }
     }
@@ -587,9 +594,7 @@ impl Rule {
     /// The caller resolves the wonder's live city and owner.
     pub(crate) fn wonder_tourism_percent(&self) -> impl Iterator<Item = (TourismSource, i32)> + '_ {
         self.operations.iter().filter_map(|operation| {
-            let Operation::AddPercent(Value::Tourism { source, percent }) = *operation else {
-                return None;
-            };
+            let (source, percent) = operation.tourism_percent()?;
             match (self.recipient, self.conditions.as_slice(), source) {
                 (
                     RecipientKind::City,

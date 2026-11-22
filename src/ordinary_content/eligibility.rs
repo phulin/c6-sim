@@ -58,6 +58,7 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::ItemProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::PillageRewardModifier(operation) => operation.pillage_reward().is_some(),
         PolicyEffect::SpyOperationModifier(modifier) => modifier.is_valid(),
+        PolicyEffect::TourismModifier(modifier) => modifier.is_valid(),
         PolicyEffect::NationalYieldModifier(modifier) => modifier.is_valid(),
         PolicyEffect::BuilderAcquisitionModifier(rule) => rule.is_builder_acquisition_rule(),
         PolicyEffect::CityYieldModifier(rule) => {
