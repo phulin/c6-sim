@@ -66,7 +66,8 @@ impl DecisionSession<'_> {
     pub fn player_view(&self) -> Result<crate::player_view::PlayerView<'_>, Error> {
         Ok(crate::player_view::PlayerView::new(self.rules, self.game)?
             .with_research(&self.research)
-            .with_decision_rules(&self.compiled_rules))
+            .with_decision_rules(&self.compiled_rules)
+            .with_published_sightings(self.publication.counts() != (0, 0)))
     }
 
     pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {

@@ -183,10 +183,12 @@ impl NpcPolicy {
         if let Some(captures) = view.captured_city_options() {
             return Some(captures);
         }
-        if obligations.is_empty()
-            || obligations
-                .iter()
-                .any(|need| !matches!(need, Obligation::Research | Obligation::Civic))
+        if obligations.is_empty() {
+            return self.borrowed_defensive_strikes(view);
+        }
+        if obligations
+            .iter()
+            .any(|need| !matches!(need, Obligation::Research | Obligation::Civic))
         {
             return None;
         }
@@ -216,6 +218,29 @@ impl NpcPolicy {
             }
         }
         Some(research)
+    }
+
+    fn borrowed_defensive_strikes(&self, view: &PlayerView<'_>) -> Option<Vec<Command>> {
+        if view.kind() == PlayerKind::Major || !view.has_published_sightings() {
+            return None;
+        }
+        let facts = view.npc_policy_facts();
+        if !facts.has_cities() {
+            return None;
+        }
+        view.entity_knowledge()?.units.current_entries().next()?;
+        if view.npc_living_units().any(|id| unit_ready(&facts, id)) {
+            return None;
+        }
+        // Ordinary NPCs have no Found City choices. With no ready unit, moves,
+        // attacks, and captures are filtered, leaving strikes as the highest
+        // scoring choice everywhere they are available.
+        let current_activation = self.activation.current == Some((view.turn(), view.player()));
+        let choices: Vec<_> = view
+            .npc_selectable_defensive_strikes()
+            .filter(|command| !current_activation || self.activation.unused(command))
+            .collect();
+        (!choices.is_empty()).then_some(choices)
     }
 
     fn choose_available(
@@ -311,23 +336,25 @@ impl Policy for NpcPolicy {
 }
 
 // NPCs alone suppress attention to waiting units. External policies retain all choices.
+fn unit_ready(facts: &PolicyFacts<'_>, id: UnitId) -> bool {
+    let captive = |id| matches!(facts.mission(id), Some(UnitMission::Captive { .. }));
+    !captive(id)
+        && facts.escort_group(id).map_or_else(
+            || facts.owned_unit(id).is_none_or(|unit| unit.needs_orders()),
+            |group| {
+                group.members().all(|member| {
+                    !captive(member)
+                        && facts
+                            .owned_unit(member)
+                            .is_some_and(|unit| unit.needs_orders() && !unit.movement.is_empty())
+                })
+            },
+        )
+}
+
 fn npc_unit_ready(facts: &PolicyFacts<'_>, command: &Command) -> bool {
     use crate::tactics::Command as T;
-    let captive = |id| matches!(facts.mission(id), Some(UnitMission::Captive { .. }));
-    let ready = |id: UnitId| {
-        !captive(id)
-            && facts.escort_group(id).map_or_else(
-                || facts.owned_unit(id).is_none_or(|unit| unit.needs_orders()),
-                |group| {
-                    group.members().all(|member| {
-                        !captive(member)
-                            && facts.owned_unit(member).is_some_and(|unit| {
-                                unit.needs_orders() && !unit.movement.is_empty()
-                            })
-                    })
-                },
-            )
-    };
+    let ready = |id| unit_ready(facts, id);
     match command {
         Command::DisbandUnit { .. }
         | Command::AutomateExploration { .. }

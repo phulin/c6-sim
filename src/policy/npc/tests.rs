@@ -328,3 +328,155 @@ fn shared_scoring_and_readiness_use_own_missions_and_current_sightings() {
     let view = sim.player_view().unwrap();
     assert!(!npc_unit_ready(&view.npc_policy_facts(), &commands[0]));
 }
+
+#[test]
+fn published_stationary_defense_preserves_selectable_strike_ties() {
+    use crate::{model::District, tactics::Command as Tactical};
+
+    let mut sim = fixture();
+    let actor = actor_of(&sim, PlayerKind::CityState);
+    let rival = PlayerId(0);
+    sim.game.active_player = actor;
+    sim.game.board.plots.fill(Default::default());
+    sim.game.board.cliff_edges.clear();
+    sim.game.board.river_edges.clear();
+    sim.game.world.wonder_sites.clear();
+    sim.game.world.camps.clear();
+    sim.game.systems.geography = Default::default();
+    sim.game.units = Default::default();
+    sim.game.cities = Default::default();
+    sim.game.districts = Default::default();
+    sim.game.systems.npc.units.clear();
+    sim.game.systems.tactics.units.clear();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.units.clear();
+        player.cities.clear();
+        player.known_plots.clear();
+        player.visible.clear();
+        player.discovered.clear();
+    }
+    sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
+    let center = PlotId(3 * sim.game.board.width + 3);
+    let neighbors = sim.game.board.neighbors(center);
+    let city = authored_city(&mut sim, actor, center);
+    for (plot, kind, buildings, fortification) in [
+        (
+            center,
+            "city_center",
+            ["ancient_walls".to_string()].into_iter().collect(),
+            None,
+        ),
+        (
+            neighbors[0],
+            "encampment",
+            Default::default(),
+            Some(Default::default()),
+        ),
+    ] {
+        let district = sim.game.districts.insert(District {
+            city,
+            plot,
+            kind: kind.into(),
+            buildings,
+            fortification,
+            ..Default::default()
+        });
+        let state = sim.game.cities.get_mut(city).unwrap();
+        state.districts.push(district);
+        state.territory.insert(plot);
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.district = Some(district);
+        tile.owner = Some(actor);
+    }
+    let mut add_warrior = |owner, plot| {
+        let id = sim.game.units.insert(Unit {
+            owner,
+            plot,
+            kind: "warrior".into(),
+            hp: 100,
+            movement: MovementPoints::ONE,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(owner).unwrap().units.push(id);
+        id
+    };
+    let garrison = add_warrior(actor, center);
+    add_warrior(rival, neighbors[1]);
+    add_warrior(rival, neighbors[2]);
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let is_defensive = |c: &Command| {
+        matches!(
+            c,
+            Command::System(SystemCommand::Tactics(
+                Tactical::CityRangedAttack { .. } | Tactical::DistrictRangedAttack { .. }
+            ))
+        )
+    };
+    sim.game.units.get_mut(garrison).unwrap().standing_order = StandingOrder::Fortify;
+    {
+        let view = sim.player_view().unwrap();
+        assert!(view.npc_selectable_defensive_strikes().next().is_some());
+        assert!(NpcPolicy::new(0).borrowed_choices(&view).is_none());
+    }
+    sim.game.units.get_mut(garrison).unwrap().standing_order = StandingOrder::None;
+
+    let mut session = sim.decision_session();
+    assert!(!session.player_view().unwrap().has_published_sightings());
+    session
+        .execute(actor, Command::FortifyUnit { unit: garrison })
+        .unwrap();
+    let frame = session.decision_frame().unwrap();
+    let expected: Vec<_> = frame
+        .action_space()
+        .representative_commands()
+        .into_iter()
+        .filter(is_defensive)
+        .collect();
+    assert!(matches!(
+        expected.first(),
+        Some(Command::System(SystemCommand::Tactics(
+            Tactical::DistrictRangedAttack { .. }
+        )))
+    ));
+    assert!(matches!(
+        expected.last(),
+        Some(Command::System(SystemCommand::Tactics(
+            Tactical::CityRangedAttack { .. }
+        )))
+    ));
+    {
+        let view = session.player_view().unwrap();
+        assert!(view.has_published_sightings());
+        for seed in 0..16 {
+            let mut legacy = NpcPolicy::new(seed);
+            let mut borrowed = NpcPolicy::new(seed);
+            assert_eq!(borrowed.borrowed_choices(&view), Some(expected.clone()));
+            assert_eq!(
+                borrowed
+                    .choose_stock_view(&view, || panic!("stationary defense built a frame"))
+                    .unwrap(),
+                legacy.choose_frame(&frame),
+            );
+            assert_same_state(&legacy, &borrowed);
+        }
+        let mut used = NpcPolicy::new(1);
+        used.activation.begin(view.turn(), view.player());
+        for command in &expected {
+            used.activation.record(command);
+        }
+        assert!(used.borrowed_choices(&view).is_none());
+        used.activation.current = Some((view.turn().saturating_sub(1), view.player()));
+        assert_eq!(used.borrowed_choices(&view), Some(expected));
+    }
+
+    session
+        .execute(actor, Command::WakeUnit { unit: garrison })
+        .unwrap();
+    let view = session.player_view().unwrap();
+    assert!(view.npc_selectable_defensive_strikes().next().is_some());
+    assert!(NpcPolicy::new(0).borrowed_choices(&view).is_none());
+    drop(session);
+    let view = sim.player_view().unwrap();
+    assert!(!view.has_published_sightings());
+}

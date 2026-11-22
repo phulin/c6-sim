@@ -41,6 +41,7 @@ pub struct PlayerView<'g> {
     actor: PlayerId,
     obligations: OnceLock<Vec<Obligation>>,
     research: Option<&'g Compiled>,
+    published_sightings: bool,
     decision_rules: Option<&'g crate::rules::DecisionRules<'g>>,
 }
 
@@ -61,6 +62,7 @@ impl<'g> PlayerView<'g> {
             actor,
             obligations: OnceLock::new(),
             research: None,
+            published_sightings: false,
             decision_rules: None,
         })
     }
@@ -76,6 +78,17 @@ impl<'g> PlayerView<'g> {
     ) -> Self {
         self.decision_rules = Some(compiled);
         self
+    }
+
+    pub(crate) fn with_published_sightings(mut self, published: bool) -> Self {
+        // The exclusive decision session has published these sightings since
+        // it last allowed callers to edit the underlying game.
+        self.published_sightings = published;
+        self
+    }
+
+    pub(crate) fn has_published_sightings(&self) -> bool {
+        self.published_sightings
     }
 
     pub(crate) fn construction(&self) -> ConstructionView<'g, 'g> {
@@ -195,6 +208,45 @@ impl<'g> PlayerView<'g> {
     pub fn known_players(&self) -> impl Iterator<Item = (PlayerId, KnownPlayer<'g>)> {
         self.player.met.iter().filter_map(move |&id| {
             known_player(self.rules, self.game, self.actor, id).map(|contact| (id, contact))
+        })
+    }
+
+    pub(crate) fn npc_living_units(&self) -> impl Iterator<Item = UnitId> {
+        self.game
+            .units
+            .iter()
+            .filter_map(|(id, unit)| (unit.owner == self.actor && unit.hp > 0).then_some(id))
+    }
+
+    pub(crate) fn npc_selectable_defensive_strikes(&self) -> impl Iterator<Item = Command> + '_ {
+        use crate::systems::SystemCommand;
+        use crate::tactics::Command as Tactical;
+
+        let districts = self.game.districts.iter().filter_map(|(id, district)| {
+            (district.fortification.is_some() && self.owned_city(district.city).is_some())
+                .then_some(FortifiedSiteId::District(id))
+        });
+        let cities = self.game.cities.iter().filter_map(|(id, city)| {
+            (city.owner == self.actor).then_some(FortifiedSiteId::City(id))
+        });
+        // The tactical export appends selectable district strikes first, then
+        // city strikes. Within each site, the targets are in ascending ID order.
+        districts.chain(cities).flat_map(|site| {
+            self.defensive_strike_options(site)
+                .into_iter()
+                .filter_map(move |choice| {
+                    if choice.availability != TacticalAvailability::Conditional {
+                        return None;
+                    }
+                    let target = choice.target;
+                    let order = match site {
+                        FortifiedSiteId::District(district) => {
+                            Tactical::DistrictRangedAttack { district, target }
+                        }
+                        FortifiedSiteId::City(city) => Tactical::CityRangedAttack { city, target },
+                    };
+                    Some(Command::System(SystemCommand::Tactics(order)))
+                })
         })
     }
 
