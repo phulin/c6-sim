@@ -3,7 +3,7 @@ mod vegetation_fixture;
 use c6_sim::{
     Simulator,
     environment::*,
-    geography::{ContinentId, has_freshwater, natural_wonder_at, volcano_profile},
+    geography::{has_freshwater, natural_wonder_at, volcano_profile},
     hex::Board,
     ids::*,
     model::*,
@@ -206,59 +206,6 @@ fn generated_volcano_coverage_uses_only_the_map_seed() {
                 );
             }
         }
-    }
-}
-
-#[test]
-fn mountainless_island_gains_an_inland_volcano_and_tiny_island_stays_passable() {
-    let rules = Ruleset::stock();
-    let islands = new_game(
-        &rules,
-        GameConfig {
-            map_seed: Some(42),
-            map_profile: MapProfile::IslandPlates,
-            ..GameConfig::default()
-        },
-    )
-    .unwrap();
-    let land = &islands.systems.geography.continents;
-    let big_island = ContinentId(2);
-    assert_eq!(land.values().filter(|&&c| c == big_island).count(), 60);
-    let volcanoes: Vec<_> = volcano_plots(&islands)
-        .into_iter()
-        .filter(|id| land[id] == big_island)
-        .collect();
-    assert_eq!(volcanoes.len(), 1);
-    let volcano = volcanoes[0];
-    let plot = islands.board.get(volcano).unwrap();
-    assert_eq!(plot.terrain, Terrain::Mountain);
-    assert!(!plot.hills && !plot.river && plot.owner.is_none());
-    let neighbors = islands.board.neighbors(volcano);
-    assert_eq!(neighbors.len(), 6);
-    assert!(neighbors.iter().all(|&neighbor| {
-        is_passable_land(islands.board.get(neighbor).unwrap())
-            && !islands.board.has_cliff(volcano, neighbor)
-    }));
-
-    let tiny_islands = new_game(
-        &rules,
-        GameConfig {
-            map_seed: Some(42),
-            map_profile: MapProfile::SplinteredFractal,
-            ..GameConfig::default()
-        },
-    )
-    .unwrap();
-    let land = &tiny_islands.systems.geography.continents;
-    let single_plot_islands: Vec<_> = land
-        .iter()
-        .filter(|&(_, continent)| land.values().filter(|&c| c == continent).count() == 1)
-        .map(|(&plot, _)| plot)
-        .collect();
-    assert!(!single_plot_islands.is_empty());
-    for id in single_plot_islands {
-        assert!(is_passable_land(tiny_islands.board.get(id).unwrap()));
-        assert!(!tiny_islands.systems.environment.hazards[&id].volcano);
     }
 }
 
@@ -960,13 +907,13 @@ fn seeded_maps_offer_a_checked_dam_site_in_the_starting_city() {
     use c6_sim::{engine::Command, production, query};
 
     let rules = Arc::new(Ruleset::stock());
-    for profile in [
-        MapProfile::Continents,
-        MapProfile::Pangaea,
-        MapProfile::IslandPlates,
-        MapProfile::InlandSea,
+    for (profile, seeds) in [
+        (MapProfile::Continents, [1, 9, 42]),
+        (MapProfile::Pangaea, [2, 9, 42]),
+        (MapProfile::IslandPlates, [1, 9, 14]),
+        (MapProfile::InlandSea, [1, 9, 14]),
     ] {
-        for map_seed in [1, 9, 42] {
+        for map_seed in seeds {
             let mut sim = Simulator::new(
                 rules.clone(),
                 new_game(

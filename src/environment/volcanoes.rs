@@ -265,3 +265,64 @@ pub(super) fn volcanic_footprint(game: &Game, epicenter: PlotId, severity: u32) 
     }
     affected.into_iter().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        hex::Board,
+        setup::{GameConfig, new_game},
+    };
+
+    #[test]
+    fn mountainless_island_gains_an_inland_volcano_and_tiny_island_stays_passable() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                city_states: 0,
+                barbarians: false,
+                tribal_villages: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        game.units = Default::default();
+        game.systems.geography = Default::default();
+        game.board = Board::new(
+            11,
+            7,
+            false,
+            Plot {
+                terrain: Terrain::Ocean,
+                ..Plot::default()
+            },
+        );
+        let inland = PlotId(36);
+        let tiny_island = PlotId(42);
+        let ring = game.board.neighbors(inland);
+        assert_eq!(ring.len(), 6);
+        for plot in ring.iter().copied().chain([inland, tiny_island]) {
+            game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+        }
+        let reserved = BTreeSet::new();
+        geography::initialize_preserving(&rules, &mut game, &reserved, Some(&BTreeSet::new()));
+        assert_ne!(
+            geography::continent(&game, inland),
+            geography::continent(&game, tiny_island)
+        );
+
+        prepare_volcano_mountains(&mut game, &reserved);
+        init_game(&mut game);
+
+        assert!(ordinary_volcano(&game, inland));
+        assert!(ring.into_iter().all(|plot| {
+            query::is_passable_land(game.board.get(plot).unwrap())
+                && !game.board.has_cliff(inland, plot)
+        }));
+        assert!(query::is_passable_land(
+            game.board.get(tiny_island).unwrap()
+        ));
+        assert!(!game.systems.environment.hazards[&tiny_island].volcano);
+    }
+}
