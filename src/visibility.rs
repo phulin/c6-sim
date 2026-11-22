@@ -99,6 +99,47 @@ pub struct KnownPlayerView {
     pub at_war: bool,
     pub open_borders: bool,
 }
+
+/// Borrowed public facts about a disclosed player and the actor's access.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KnownPlayer<'a> {
+    pub name: &'a str,
+    pub kind: PlayerKind,
+    pub alive: bool,
+    pub at_war: bool,
+    /// Whether the actor can enter this player's territory under Open Borders.
+    pub open_borders: bool,
+}
+
+impl From<KnownPlayer<'_>> for KnownPlayerView {
+    fn from(player: KnownPlayer<'_>) -> Self {
+        Self {
+            name: player.name.to_owned(),
+            kind: player.kind,
+            alive: player.alive,
+            at_war: player.at_war,
+            open_borders: player.open_borders,
+        }
+    }
+}
+
+/// Project one contact after the caller has checked that its identity is disclosed.
+pub(crate) fn known_player<'a>(
+    rules: &crate::rules::Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    id: PlayerId,
+) -> Option<KnownPlayer<'a>> {
+    let player = game.players.get(id)?;
+    Some(KnownPlayer {
+        name: &player.name,
+        kind: player.kind,
+        alive: player.alive,
+        at_war: crate::query::at_war(game, actor, id),
+        open_borders: crate::diplomacy::has_open_borders(rules, game, id, actor),
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Observation {
     #[serde(default)]
@@ -1235,21 +1276,8 @@ fn observe_base(
         known_players: player
             .met
             .iter()
-            .filter_map(|id| {
-                game.players.get(*id).map(|p| {
-                    (
-                        *id,
-                        KnownPlayerView {
-                            name: p.name.clone(),
-                            kind: p.kind,
-                            alive: p.alive,
-                            at_war: crate::query::at_war(game, player_id, *id),
-                            open_borders: crate::diplomacy::has_open_borders(
-                                rules, game, *id, player_id,
-                            ),
-                        },
-                    )
-                })
+            .filter_map(|&id| {
+                known_player(rules, game, player_id, id).map(|contact| (id, contact.into()))
             })
             .collect(),
         known_cliff_edges: player.known_cliff_edges.clone(),
@@ -1429,16 +1457,10 @@ fn populate_movement_facts(
         }
     }
     for id in visible_owners {
-        if let Some(p) = game.players.get(id) {
-            view.known_players
-                .entry(id)
-                .or_insert_with(|| KnownPlayerView {
-                    name: p.name.clone(),
-                    kind: p.kind,
-                    alive: p.alive,
-                    at_war: crate::query::at_war(game, actor, id),
-                    open_borders: crate::diplomacy::has_open_borders(rules, game, id, actor),
-                });
+        if let std::collections::btree_map::Entry::Vacant(entry) = view.known_players.entry(id)
+            && let Some(contact) = known_player(rules, game, actor, id)
+        {
+            entry.insert(contact.into());
         }
     }
 }

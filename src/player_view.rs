@@ -10,20 +10,23 @@ use crate::{
         observed_obligations, workers,
     },
     geography::Sight,
-    ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
+    ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
+    model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
     unit_orders::policy as unit_orders,
-    visibility::{Observation, observe_with_rules},
+    visibility::{
+        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_with_rules,
+    },
 };
 use std::sync::OnceLock;
 
 pub use crate::query::construction::player::{
     ConstructionCategory, ConstructionChoice, ConstructionMethod,
 };
+pub use crate::visibility::KnownPlayer;
 
 /// The active player's own state and observations. A view can be held until the
 /// simulator next needs mutable access. Export an `Observation` to keep a snapshot.
@@ -131,6 +134,45 @@ impl<'g> PlayerView<'g> {
             .cities
             .iter()
             .filter_map(|&id| self.owned_city(id).map(|city| (id, city)))
+    }
+
+    /// Authoritative district state for a district in an owned city's roster.
+    pub fn owned_district(&self, id: DistrictId) -> Option<&District> {
+        let district = self.game.districts.get(id)?;
+        let city = self.owned_city(district.city)?;
+        city.districts.contains(&id).then_some(district)
+    }
+
+    /// Owned districts in city and district roster order.
+    pub fn owned_districts(&self) -> impl Iterator<Item = (DistrictId, &District)> {
+        self.owned_cities().flat_map(move |(city_id, city)| {
+            city.districts.iter().filter_map(move |&id| {
+                let district = self.game.districts.get(id)?;
+                (district.city == city_id).then_some((id, district))
+            })
+        })
+    }
+
+    /// Published foreign entity sightings for this actor. Last-seen facts can
+    /// persist after current detection ends. `None` means no entity knowledge
+    /// has been published for this actor yet.
+    pub fn entity_knowledge(&self) -> Option<&'g PlayerEntityKnowledge> {
+        self.game.systems.entity_knowledge.for_player(self.actor)
+    }
+
+    /// Public metadata and access for a player the actor has met.
+    pub fn known_player(&self, id: PlayerId) -> Option<KnownPlayer<'g>> {
+        if !self.player.met.contains(&id) {
+            return None;
+        }
+        known_player(self.rules, self.game, self.actor, id)
+    }
+
+    /// Met players in player ID order.
+    pub fn known_players(&self) -> impl Iterator<Item = (PlayerId, KnownPlayer<'g>)> {
+        self.player.met.iter().filter_map(move |&id| {
+            known_player(self.rules, self.game, self.actor, id).map(|contact| (id, contact))
+        })
     }
 
     pub fn obligations(&self) -> &[Obligation] {
@@ -460,9 +502,202 @@ mod tests {
         engine::{Simulator, observed_primitive_choices},
         model::StandingOrder,
         setup::{GameConfig, new_game},
-        visibility::observe_movement,
+        visibility::{observe_movement, refresh_visibility},
     };
     use std::sync::Arc;
+
+    mod entity_knowledge {
+        use super::*;
+        use crate::{
+            diplomacy::{Terms, Treaty},
+            hex::Board,
+            lifecycle::insert_city,
+            production::ConstructionStatus,
+            visibility::intelligence::bootstrap,
+        };
+
+        fn add_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+            let city = insert_city(
+                game,
+                City {
+                    owner,
+                    founder: owner,
+                    plot,
+                    name: format!("City {}", owner.0),
+                    population: 3,
+                    hp: 175,
+                    ..Default::default()
+                },
+            );
+            game.board.get_mut(plot).unwrap().city = Some(city);
+            city
+        }
+
+        fn add_district(game: &mut Game, city: CityId, plot: PlotId) -> DistrictId {
+            let district = game.insert_district(District {
+                city,
+                kind: "campus".into(),
+                plot,
+                construction: ConstructionStatus::Placed,
+                construction_cost: 93,
+                ..Default::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(district);
+            game.board.get_mut(plot).unwrap().district = Some(district);
+            district
+        }
+
+        #[test]
+        fn borrowed_public_knowledge_matches_named_export_and_retains_fogged_sightings() {
+            let mut sim = unit_order_fixture();
+            sim.game.board = Board::new(18, 1, false, Plot::default());
+            sim.game.systems.geography = Default::default();
+            for (_, player) in sim.game.players.iter_mut() {
+                player.met.clear();
+                player.discovered.clear();
+                player.known_plots.clear();
+                player.known_cliff_edges.clear();
+                player.civics.insert("early_empire".into());
+            }
+            let actor = sim.game.active_player;
+            let rival = PlayerId(1);
+            let plot = PlotId(4);
+            let district_plot = PlotId(3);
+            let watcher = add_unit(&mut sim.game, actor, PlotId(2), "warrior", 100);
+            let unit = add_unit(&mut sim.game, rival, plot, "warrior", 72);
+            let concealed = add_unit(&mut sim.game, rival, plot, "privateer", 100);
+            let full_attacks = crate::tactics::attacks_per_turn(&sim.game, concealed);
+            sim.game.units.get_mut(concealed).unwrap().attacks_remaining = full_attacks;
+            let city = add_city(&mut sim.game, rival, plot);
+            let district = add_district(&mut sim.game, city, district_plot);
+            let own_city = add_city(&mut sim.game, actor, PlotId(17));
+            let own_district = add_district(&mut sim.game, own_city, PlotId(16));
+            sim.game.systems.diplomacy.treaties.push(Treaty {
+                agreement: 0,
+                from: rival,
+                to: actor,
+                terms: Terms {
+                    open_borders: true,
+                    ..Default::default()
+                },
+                until: sim.game.turn + 10,
+            });
+            refresh_visibility(&sim.rules, &mut sim.game);
+
+            let view = sim.player_view().unwrap();
+            let named = view.export().unwrap();
+            let known = view.entity_knowledge().unwrap();
+            assert_eq!(known.units.current_entries().count(), 1);
+            let (id, public) = known.current_units_at(plot).next().unwrap();
+            assert_eq!(id, unit);
+            assert!(known.units.last_seen(concealed).is_none());
+            assert!(known.units.last_seen(watcher).is_none());
+            let (_, shown) = named.units.iter().find(|(id, _)| *id == unit).unwrap();
+            assert_eq!(public.owner, shown.owner);
+            assert_eq!(public.kind.as_str(), shown.kind);
+            assert_eq!(public.plot, shown.plot);
+            assert_eq!(public.hp, shown.hp);
+            assert_eq!(public.embarked, shown.embarked);
+            assert_eq!(public.patrolling, shown.patrolling);
+            assert_eq!(public.grounded_at_airfield, shown.grounded_at_airfield);
+            let (_, shown) = named.cities.iter().find(|(id, _)| *id == city).unwrap();
+            let (id, public) = known.current_cities_at(plot).next().unwrap();
+            assert_eq!(id, city);
+            assert_eq!(public.owner, shown.owner);
+            assert_eq!(public.founder, shown.founder);
+            assert_eq!(public.name, shown.name);
+            assert_eq!(public.plot, shown.plot);
+            assert_eq!(public.population, shown.population);
+            assert_eq!(public.hp, shown.hp);
+            assert_eq!(public.walls, shown.walls);
+            assert_eq!(public.capital, shown.capital);
+            assert_eq!(public.protected_capital, shown.protected_capital);
+            let (id, public) = known.current_districts_at(district_plot).next().unwrap();
+            assert_eq!(id, district);
+            assert_eq!(named.known_tiles[&district_plot].district, Some(id));
+            assert_eq!(public.owner, rival);
+            assert_eq!(public.plot, district_plot);
+            assert_eq!(public.kind.as_str(), "campus");
+            assert_eq!(public.construction, ConstructionStatus::Placed);
+            assert!(known.districts.last_seen(own_district).is_none());
+            assert!(view.owned_district(district).is_none());
+            let (id, own) = view.owned_districts().next().unwrap();
+            assert_eq!(view.owned_districts().count(), 1);
+            assert_eq!(id, own_district);
+            assert!(std::ptr::eq(own, view.owned_district(id).unwrap()));
+            assert_eq!(named.owned_districts[0].0, id);
+            assert_eq!(
+                named.owned_districts[0].1.construction_cost,
+                own.construction_cost
+            );
+
+            let (id, contact) = view.known_players().next().unwrap();
+            assert_eq!(view.known_players().count(), 1);
+            assert_eq!(id, rival);
+            assert_eq!(view.known_player(id), Some(contact));
+            let player = &named.known_players[&id];
+            assert_eq!(contact.name, player.name);
+            assert_eq!(contact.kind, player.kind);
+            assert_eq!(contact.alive, player.alive);
+            assert_eq!(contact.at_war, player.at_war);
+            assert_eq!(contact.open_borders, player.open_borders);
+            assert!(contact.open_borders);
+            sim.game.active_player = rival;
+            let reverse = sim.player_view().unwrap().known_player(actor).unwrap();
+            assert!(!reverse.open_borders);
+            sim.game.active_player = actor;
+
+            sim.game.units.get_mut(watcher).unwrap().plot = PlotId(12);
+            let hidden = PlotId(6);
+            let moved = sim.game.units.get_mut(unit).unwrap();
+            moved.plot = hidden;
+            moved.hp = 8;
+            sim.game.cities.get_mut(city).unwrap().population = 5;
+            sim.game.districts.get_mut(district).unwrap().pillaged = true;
+            refresh_visibility(&sim.rules, &mut sim.game);
+
+            let view = sim.player_view().unwrap();
+            let known = view.entity_knowledge().unwrap();
+            assert!(!view.is_visible(plot));
+            assert!(!view.is_visible(hidden));
+            assert!(known.current_units_at(plot).next().is_none());
+            assert!(known.current_units_at(hidden).next().is_none());
+            assert!(known.current_cities_at(plot).next().is_none());
+            assert!(known.current_districts_at(district_plot).next().is_none());
+            assert!(known.units.current(unit).is_none());
+            assert!(known.cities.current(city).is_none());
+            assert!(known.districts.current(district).is_none());
+            assert_eq!(known.units.last_seen(unit).unwrap().plot, plot);
+            assert_eq!(known.units.last_seen(unit).unwrap().hp, 72);
+            assert_eq!(known.cities.last_seen(city).unwrap().population, 3);
+            assert!(!known.districts.last_seen(district).unwrap().pillaged);
+            assert!(known.units.last_seen(concealed).is_none());
+        }
+
+        #[test]
+        fn borrowed_public_knowledge_respects_publication_and_met_roster() {
+            let mut sim = unit_order_fixture();
+            let actor = sim.game.active_player;
+            let rival = PlayerId(1);
+            let plot = PlotId(4);
+            let unit = add_unit(&mut sim.game, rival, plot, "warrior", 100);
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.met.clear();
+            player.visible.insert(plot);
+
+            let view = sim.player_view().unwrap();
+            assert!(view.entity_knowledge().is_none());
+            assert!(view.known_player(rival).is_none());
+
+            bootstrap(&sim.rules, &mut sim.game);
+            let view = sim.player_view().unwrap();
+            let known = view.entity_knowledge().unwrap();
+            assert!(known.units.current(unit).is_some());
+            assert_eq!(known.current_units_at(plot).next().unwrap().0, unit);
+            assert!(view.known_player(rival).is_none());
+            assert_eq!(view.known_players().count(), 0);
+        }
+    }
 
     fn unit_order_fixture() -> Simulator {
         let rules = Arc::new(Ruleset::stock());
