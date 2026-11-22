@@ -1,5 +1,8 @@
 //! Public-documentation-inspired air encounters. No policies are selected here.
-use super::*;
+use super::{
+    decision::{Facts, ObservedUnit},
+    *,
+};
 use crate::tactics::{AttackMethod, CombatContext, Experience};
 use crate::visibility::Observation;
 
@@ -44,13 +47,13 @@ pub fn ranged_target_allowed(rules: &Ruleset, game: &Game, target: UnitId) -> bo
     };
     !crate::fortifications::protects(game, v.owner, v.plot)
         && (rules.units[v.kind.as_str()].domain != Domain::Air
-        || (game
-            .systems
-            .air
-            .aircraft
-            .get(&target)
-            .is_some_and(|a| a.patrol.is_some())
-            && !protected_patrol(game, v.plot)))
+            || (game
+                .systems
+                .air
+                .aircraft
+                .get(&target)
+                .is_some_and(|a| a.patrol.is_some())
+                && !protected_patrol(game, v.plot)))
 }
 
 pub(super) fn strike_target_allowed(
@@ -90,31 +93,132 @@ pub(super) fn strike_target_allowed(
                 && crate::visibility::unit_visible(rules, game, actor, *id)
         })
 }
-pub(super) fn strike_target_allowed_observed(
-    rules: &Ruleset,
-    o: &Observation,
-    attacker: UnitId,
-    target: UnitId,
-) -> bool {
-    let Some((_, v)) = o.units.iter().find(|(id, _)| *id == target) else {
-        return false;
-    };
-    if crate::fortifications::observed_protects(o, v.owner, v.plot) {
-        return false;
+/// Disclosed strike admission for one owned aircraft, shared by exported and borrowed choices.
+pub(super) struct StrikeQuery<'a, 'r> {
+    rules: &'r Ruleset,
+    facts: Facts<'a>,
+    attacker: &'a Unit,
+    range: u32,
+    fighter: bool,
+}
+
+impl<'a, 'r> StrikeQuery<'a, 'r> {
+    pub fn new(rules: &'r Ruleset, facts: Facts<'a>, id: UnitId) -> Option<Self> {
+        let attacker = facts.owned_unit(id)?;
+        let definition = rules.units.get(attacker.kind.as_str())?;
+        (attacker.hp > 0
+            && !attacker.movement.is_empty()
+            && attacker.attacks_remaining > 0
+            && facts.aircraft(id).is_some())
+        .then(|| Self {
+            rules,
+            facts,
+            attacker,
+            range: facts.range(rules, id, definition.range),
+            fighter: definition.class == UnitClass::AirFighter,
+        })
     }
-    let fighter = o
-        .units
-        .iter()
-        .find(|(id, _)| *id == attacker)
-        .is_some_and(|(_, u)| rules.units[&u.kind].class == UnitClass::AirFighter);
-    if rules.units[&v.kind].domain == Domain::Air {
-        return fighter && v.patrolling && !protected_patrol_observed(o, v.plot);
+
+    pub fn allows(&self, target: Target) -> bool {
+        match target {
+            Target::Unit(id) => self
+                .facts
+                .observed_unit(self.rules, id)
+                .is_some_and(|unit| {
+                    self.reaches_enemy(unit.owner, unit.plot) && self.unit_allowed(unit)
+                }),
+            Target::City(id) => self
+                .facts
+                .visible_city(id)
+                .is_some_and(|(owner, plot)| self.reaches_enemy(owner, plot)),
+            Target::District(id) => self
+                .facts
+                .visible_fortified_site(id)
+                .is_some_and(|(owner, plot)| self.reaches_enemy(owner, plot)),
+        }
     }
-    !fighter
-        || !o
-            .units
-            .iter()
-            .any(|(_, u)| u.owner == v.owner && u.plot == v.plot && u.patrolling)
+
+    pub fn commands(&self, unit: UnitId) -> impl Iterator<Item = Command> + '_ {
+        let (start, end) = self.facts.range_rows(self.attacker.plot, self.range);
+        self.facts
+            .foreign_targets(start, end)
+            .into_iter()
+            .filter_map(move |target| {
+                self.allows(target)
+                    .then_some(Command::Strike { unit, target })
+            })
+    }
+
+    fn reaches_enemy(&self, owner: PlayerId, plot: PlotId) -> bool {
+        self.facts.at_war(owner)
+            && self
+                .facts
+                .distance(self.attacker.plot, plot)
+                .is_some_and(|d| d <= self.range)
+    }
+
+    fn unit_allowed(&self, target: ObservedUnit<'_>) -> bool {
+        let Some(definition) = self.rules.units.get(target.kind) else {
+            return false;
+        };
+        if matches!(definition.class, UnitClass::Civilian | UnitClass::Religious)
+            || self.protected(target.owner, target.plot)
+            || definition.class == UnitClass::Support && !self.support_allowed(target)
+        {
+            return false;
+        }
+        if definition.domain == Domain::Air {
+            self.fighter
+                && target.patrolling
+                && !self.facts.any_unit_at(self.rules, target.plot, |_, other| {
+                    self.protected(other.owner, target.plot)
+                })
+        } else {
+            !self.fighter
+                || !self.facts.any_unit_at(self.rules, target.plot, |_, other| {
+                    other.owner == target.owner && other.patrolling
+                })
+        }
+    }
+
+    fn protected(&self, owner: PlayerId, plot: PlotId) -> bool {
+        match self.facts {
+            Facts::Snapshot(o) => crate::fortifications::observed_protects(o, owner, plot),
+            Facts::Borrowed { game, player, .. } => {
+                player.visible.contains(&plot) && crate::fortifications::protects(game, owner, plot)
+            }
+        }
+    }
+
+    fn support_allowed(&self, target: ObservedUnit<'_>) -> bool {
+        if matches!(
+            self.rules.units[self.attacker.kind.as_str()].class,
+            UnitClass::AirFighter | UnitClass::AirBomber
+        ) {
+            return true;
+        }
+        let mut guards = Vec::new();
+        self.facts.any_unit_at(self.rules, target.plot, |_, guard| {
+            if guard.owner == target.owner {
+                guards.push((guard.kind, guard.embarked));
+            }
+            false
+        });
+        crate::tactics::support_attack_allowed_disclosed(
+            self.rules,
+            self.attacker,
+            (target.kind, target.embarked),
+            || match self.facts {
+                Facts::Snapshot(o) => crate::bridges::observed_deck(self.rules, o, target.plot),
+                Facts::Borrowed { game, .. } => crate::bridges::disclosed_deck(
+                    self.rules,
+                    self.facts.visible_tile(target.plot),
+                    game.world.wonder_sites.get(&target.plot),
+                ),
+            },
+            guards.into_iter(),
+        )
+    }
 }
 /// AA strength shared by direct strike defense and automatic interception.
 fn aa_base(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {

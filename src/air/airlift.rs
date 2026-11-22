@@ -1,10 +1,10 @@
-use super::*;
+use super::{decision::Facts, *};
 use crate::{
     MovementPoints, geography,
     hex::HexGeometry,
     query::{self, OccupancyLayer},
     tactics,
-    visibility::{self, Observation},
+    visibility::Observation,
 };
 use std::collections::BTreeSet;
 
@@ -62,7 +62,7 @@ impl Airport {
 }
 
 enum View<'a> {
-    Game(&'a Game),
+    Game(&'a Game, Facts<'a>),
     Observation(&'a Observation),
 }
 
@@ -74,22 +74,46 @@ struct Network<'a> {
 
 impl<'a> Network<'a> {
     fn from_game(game: &'a Game, actor: PlayerId) -> Option<Self> {
-        let player = game.players.get(actor)?;
+        Self::from_facts(Facts::borrowed(game, actor, false)?)
+    }
+
+    fn from_facts(facts: Facts<'a>) -> Option<Self> {
+        let Facts::Borrowed {
+            game,
+            actor,
+            player,
+            ..
+        } = facts
+        else {
+            return None;
+        };
         if !player.alive || !player.civics.contains("rapid_deployment") {
             return None;
         }
         let geometry = game.board.geometry();
         Some(Self {
             actor,
-            airports: game
-                .districts
+            airports: player
+                .cities
                 .iter()
-                .filter_map(|(id, d)| {
-                    let city = game.cities.get(d.city).filter(|c| c.owner == actor)?;
-                    Airport::operational(d, city.plot, geometry).map(|airport| (id, airport))
+                .filter_map(|&id| {
+                    game.cities
+                        .get(id)
+                        .filter(|city| city.owner == actor)
+                        .map(|city| (id, city))
+                })
+                .flat_map(|(city_id, city)| {
+                    city.districts.iter().filter_map(move |&id| {
+                        let district = game
+                            .districts
+                            .get(id)
+                            .filter(|district| district.city == city_id)?;
+                        Airport::operational(district, city.plot, geometry)
+                            .map(|airport| (id, airport))
+                    })
                 })
                 .collect(),
-            view: View::Game(game),
+            view: View::Game(game, facts),
         })
     }
 
@@ -117,7 +141,7 @@ impl<'a> Network<'a> {
 
     fn own_unit(&self, id: UnitId) -> Option<&Unit> {
         match self.view {
-            View::Game(game) => game.units.get(id),
+            View::Game(game, _) => game.units.get(id),
             View::Observation(o) => o
                 .units
                 .iter()
@@ -131,19 +155,12 @@ impl<'a> Network<'a> {
 
     fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<&Unit> {
         let unit = self.own_unit(id)?;
-        let def = rules.units.get(unit.kind.as_str())?;
-        (unit.hp > 0
-            && !unit.movement.is_empty()
-            && unit.kind != "great_prophet"
-            && !def.can_trade
-            && crate::unit_orders::has_route_domain(rules, unit)
-            && def.domain == Domain::Land)
-            .then_some(unit)
+        land_unit_ready(rules, unit).then_some(unit)
     }
 
     fn landing_known(&self, plot: PlotId) -> Option<&Plot> {
         let (visible, known, blocked_wonder) = match self.view {
-            View::Game(game) => {
+            View::Game(game, _) => {
                 let player = game.players.get(self.actor).expect("known airlift actor");
                 let blocked_wonder =
                     geography::natural_wonder_at(game, plot).is_some_and(|(id, kind)| {
@@ -182,7 +199,9 @@ impl<'a> Network<'a> {
         tile: &Plot,
     ) -> Result<(), &'static str> {
         let open = match self.view {
-            View::Game(game) => game_site_open(rules, game, id, unit, tile, LandingCheck::Preview),
+            View::Game(game, _) => {
+                game_site_open(rules, game, id, unit, tile, LandingCheck::Preview)
+            }
             View::Observation(o) => {
                 query::movement::observed_territorial_entry_allowed(rules, o, id, unit, tile.owner)
                     && o.domains
@@ -199,7 +218,20 @@ impl<'a> Network<'a> {
 
     fn occupied(&self, rules: &Ruleset, id: UnitId, plot: PlotId, layer: OccupancyLayer) -> bool {
         match self.view {
-            View::Game(game) => game_occupied(rules, game, self.actor, id, plot, layer, true),
+            View::Game(game, facts) => {
+                facts.any_unit_at(rules, plot, |other, unit| {
+                    other != id
+                        && unit_blocks(
+                            rules,
+                            layer,
+                            unit.kind,
+                            unit.embarked,
+                            unit.owner == self.actor,
+                        )
+                }) || layer != OccupancyLayer::Religious
+                    && query::great_person_occupants(game, |at| plot == at)
+                        .any(|person| person.blocks(layer, self.actor, None))
+            }
             View::Observation(o) => {
                 o.units.iter().any(|(other, unit)| {
                     *other != id
@@ -248,7 +280,7 @@ impl<'a> Network<'a> {
             )?;
         self.check_site(rules, unit, mover, plot, landing)?;
         let units = match self.view {
-            View::Game(game) => &game.systems.tactics.units,
+            View::Game(game, _) => &game.systems.tactics.units,
             View::Observation(o) => {
                 &o.domains
                     .tactics
@@ -309,6 +341,17 @@ impl<'a> Network<'a> {
         }
         commands
     }
+}
+
+pub(super) fn land_unit_ready(rules: &Ruleset, unit: &Unit) -> bool {
+    unit.hp > 0
+        && !unit.movement.is_empty()
+        && unit.kind != "great_prophet"
+        && rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+            def.domain == Domain::Land
+                && !def.can_trade
+                && crate::unit_orders::has_route_domain(rules, unit)
+        })
 }
 
 fn game_site_open(
@@ -405,23 +448,14 @@ fn game_occupied(
     mover: UnitId,
     plot: PlotId,
     layer: OccupancyLayer,
-    known_only: bool,
 ) -> bool {
     game.units.iter().any(|(id, unit)| {
         id != mover
             && unit.plot == plot
             && unit_blocks(rules, layer, &unit.kind, unit.embarked, unit.owner == actor)
-            && (!known_only || visibility::unit_visible(rules, game, actor, id))
     }) || layer != OccupancyLayer::Religious
-        && query::great_person_occupants(game, |person_plot| {
-            person_plot == plot
-                && (!known_only
-                    || game
-                        .players
-                        .get(actor)
-                        .is_some_and(|p| p.visible.contains(&plot)))
-        })
-        .any(|person| person.blocks(layer, actor, None))
+        && query::great_person_occupants(game, |person_plot| person_plot == plot)
+            .any(|person| person.blocks(layer, actor, None))
 }
 
 /// Single-use airlift payload prepared against the current game.
@@ -461,6 +495,35 @@ pub(super) fn validate(
     plot: PlotId,
 ) -> Result<(), String> {
     prepare(rules, game, actor, unit, airport, plot).map(|_| ())
+}
+
+pub(super) fn allows(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    unit: UnitId,
+    airport: DistrictId,
+    plot: PlotId,
+) -> bool {
+    if !facts
+        .owned_unit(unit)
+        .is_some_and(|unit| land_unit_ready(rules, unit))
+    {
+        return false;
+    }
+    Network::from_facts(facts)
+        .is_some_and(|network| network.assess(rules, unit, airport, plot).is_ok())
+}
+
+pub(super) fn for_unit(rules: &Ruleset, facts: Facts<'_>, unit: UnitId) -> Vec<Command> {
+    if !facts
+        .owned_unit(unit)
+        .is_some_and(|unit| land_unit_ready(rules, unit))
+    {
+        return Vec::new();
+    }
+    Network::from_facts(facts).map_or_else(Vec::new, |network| {
+        network.commands(rules, std::iter::once(unit))
+    })
 }
 
 pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
@@ -503,7 +566,7 @@ fn execution_landing_open(rules: &Ruleset, game: &Game, plan: &Plan, id: UnitId)
             query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
         })
         && game_site_open(rules, game, id, unit, tile, LandingCheck::Execution)
-        && !game_occupied(rules, game, plan.actor, id, plan.plot, layer, false)
+        && !game_occupied(rules, game, plan.actor, id, plan.plot, layer)
 }
 
 pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {

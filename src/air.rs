@@ -7,6 +7,9 @@ pub(crate) use airlift::{
 };
 mod combat;
 mod decision;
+mod orders;
+pub use orders::DecisionScope;
+pub(crate) use orders::Orders;
 mod pillage;
 pub use pillage::BombingTarget;
 pub(crate) use pillage::{
@@ -1128,17 +1131,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .retain(|_, until| *until > game.turn);
     reconcile(rules, game)
 }
-pub(crate) fn allows_bombing(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    published: bool,
-    unit: UnitId,
-    target: &BombingTarget,
-) -> bool {
-    decision::Facts::borrowed(game, actor, published)
-        .is_some_and(|facts| pillage::assess(rules, facts, unit, target).is_ok())
-}
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let Some(p) = game.players.get(actor) else {
         return vec![];
@@ -1396,7 +1388,8 @@ pub fn action_options(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
 ) -> Vec<crate::action_space::Family> {
-    use crate::action_space::{ActionFamily, Availability, Family, distance};
+    use crate::action_space::distance;
+    use orders::Offer;
     if !o.player.alive {
         return Vec::new();
     }
@@ -1456,60 +1449,10 @@ pub fn action_options(
                     );
                 }
                 if u.attacks_remaining > 0 {
-                    let range = o.owned_unit_stats.get(id).map_or(d.range, |s| s.range);
-                    conditional.extend(
-                        o.units
-                            .iter()
-                            .filter(|(target, v)| {
-                                o.known_players.get(&v.owner).is_some_and(|p| p.at_war)
-                                    && crate::tactics::support_attack_allowed_observed(
-                                        rules, o, *id, *target,
-                                    )
-                                    && rules.units.get(&v.kind).is_some_and(|d| {
-                                        !matches!(
-                                            d.class,
-                                            UnitClass::Civilian | UnitClass::Religious
-                                        ) && combat::strike_target_allowed_observed(
-                                            rules, o, *id, *target,
-                                        )
-                                    })
-                                    && distance(o, u.plot, v.plot).is_some_and(|n| n <= range)
-                            })
-                            .map(|(target, _)| Command::Strike {
-                                unit: *id,
-                                target: Target::Unit(*target),
-                            }),
-                    );
-                    conditional.extend(
-                        o.cities
-                            .iter()
-                            .filter(|(_, c)| {
-                                o.known_players.get(&c.owner).is_some_and(|p| p.at_war)
-                                    && distance(o, u.plot, c.plot).is_some_and(|n| n <= range)
-                            })
-                            .map(|(target, _)| Command::Strike {
-                                unit: *id,
-                                target: Target::City(*target),
-                            }),
-                    );
-                    if let Some(tactics) = &o.domains.tactics {
-                        conditional.extend(
-                            tactics
-                                .fortified_sites
-                                .iter()
-                                .filter(|(_, site)| {
-                                    site.inner_hp > 0
-                                        && o.known_players
-                                            .get(&site.owner)
-                                            .is_some_and(|p| p.at_war)
-                                        && distance(o, u.plot, site.plot)
-                                            .is_some_and(|n| n <= range)
-                                })
-                                .map(|(target, _)| Command::Strike {
-                                    unit: *id,
-                                    target: Target::District(*target),
-                                }),
-                        );
+                    if let Some(strikes) =
+                        combat::StrikeQuery::new(rules, decision::Facts::Snapshot(o), *id)
+                    {
+                        conditional.extend(strikes.commands(*id));
                     }
                     if d.class == UnitClass::AirBomber {
                         launchers.push((Launcher::Bomber(*id), u.plot, d.range));
@@ -1567,47 +1510,15 @@ pub fn action_options(
             }
         }
     }
-    let mut out = Vec::new();
-    if !known.is_empty() {
-        out.push(Family {
-            availability: Availability::Known,
-            resolves: Vec::new(),
-            choices: ActionFamily::Air(known),
-        });
-    }
-    if !conditional.is_empty() {
-        out.push(Family {
-            availability: Availability::Conditional {
-                reason:
-                    "Airbase capacity, interception or diplomatic protection may prevent the order"
-                        .into(),
-            },
-            resolves: Vec::new(),
-            choices: ActionFamily::Air(conditional),
-        });
-    }
-    let bombing = pillage::action_options(rules, o);
-    if !bombing.is_empty() {
-        out.push(Family {
-            availability: Availability::Conditional {
-                reason: "Concealed occupants or interception may abort strategic bombing".into(),
-            },
-            resolves: Vec::new(),
-            choices: ActionFamily::Air(bombing),
-        });
-    }
-    let airlifts = airlift::action_options(rules, o);
-    if !airlifts.is_empty() {
-        out.push(Family {
-            availability: Availability::Conditional {
-                reason: "Airlift can spend movement even when a defended landing or concealed obstruction prevents relocation"
-                    .into(),
-            },
-            resolves: Vec::new(),
-            choices: ActionFamily::Air(airlifts),
-        });
-    }
-    out
+    [
+        Offer::Known.family(known),
+        Offer::Combat.family(conditional),
+        Offer::Bombing.family(pillage::action_options(rules, o)),
+        Offer::Airlift.family(airlift::action_options(rules, o)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Record the base plots before captured infrastructure can change or disappear.

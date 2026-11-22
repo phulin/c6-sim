@@ -1123,6 +1123,7 @@ fn nuclear_launch_preserves_direct_and_defensive_peace_locks() {
             .any(|(id, _)| *id == protected_unit)
     );
     assert_eq!(sim.decision().legal_commands, offered);
+    assert!(sim.player_view().unwrap().allows(&command).unwrap());
     let before = sim.snapshot_json().unwrap();
     assert_eq!(
         sim.execute(actor, command.clone()).unwrap_err(),
@@ -3507,4 +3508,159 @@ fn embarked_land_unit_can_airlift_from_an_airport_neighborhood() {
     assert_eq!(builder.plot, PlotId(9));
     assert!(!builder.embarked);
     assert!(builder.movement.is_empty());
+}
+
+#[test]
+fn borrowed_air_scopes_match_exported_orders_and_availability() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+    use c6_sim::air::{BombingTarget, DecisionScope};
+
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let source = airport(&mut game, actor.0, 0, 1);
+    let destination = airport(&mut game, actor.0, 6, 7);
+    let enemy = city(&mut game, 1, 4);
+    let bomber = unit(&mut game, actor.0, "bomber", 1);
+    let fighter = unit(&mut game, actor.0, "fighter", 0);
+    let soldier = unit(&mut game, actor.0, "warrior", 0);
+    let cleanup = unit(&mut game, actor.0, "builder", 1);
+    let ranger = unit(&mut game, 1, "ranger", 3);
+    game.units
+        .get_mut(ranger)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    let mine = game.board.get_mut(PlotId(3)).unwrap();
+    mine.owner = Some(PlayerId(1));
+    mine.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    stock_silo(&mut game);
+    game.systems
+        .environment
+        .hazards
+        .entry(PlotId(1))
+        .or_default()
+        .fallout_until = game.turn + 5;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    air::reconcile(&rules, &mut game);
+    assert_eq!(
+        game.systems.air.aircraft[&bomber].base,
+        Base::Aerodrome(source)
+    );
+    assert!(!c6_sim::visibility::unit_visible(
+        &rules, &game, actor, ranger
+    ));
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .met
+        .remove(&PlayerId(1));
+
+    let sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    let observation = view.export().unwrap();
+    assert!(view.known_player(PlayerId(1)).is_none());
+    assert!(observation.known_players[&PlayerId(1)].at_war);
+    let space = c6_sim::action_space::from_observation(&sim.rules, &observation);
+    let orders = |families: &[c6_sim::action_space::Family]| {
+        families
+            .iter()
+            .flat_map(|family| {
+                let commands = match &family.choices {
+                    ActionFamily::Air(commands) => commands.as_slice(),
+                    _ => &[],
+                };
+                commands
+                    .iter()
+                    .map(|command| (command.clone(), family.availability.clone()))
+            })
+            .collect::<Vec<(Command, Availability)>>()
+    };
+    let exported = orders(&space.families);
+    let scopes = view.air_scopes();
+    for scope in scopes {
+        let expected = |command: &Command| match (scope, command) {
+            (
+                DecisionScope::Unit(id),
+                Command::Airlift { unit, .. }
+                | Command::Rebase { unit, .. }
+                | Command::Patrol { unit, .. }
+                | Command::ReturnToBase { unit }
+                | Command::Pillage { unit, .. }
+                | Command::Strike { unit, .. }
+                | Command::CleanFallout { unit },
+            ) => id == *unit,
+            (
+                DecisionScope::Unit(id),
+                Command::Launch {
+                    launcher: Launcher::Bomber(unit) | Launcher::NuclearSubmarine(unit),
+                    ..
+                },
+            ) => id == *unit,
+            (
+                DecisionScope::MissileSilo(id),
+                Command::Launch {
+                    launcher: Launcher::MissileSilo(plot),
+                    ..
+                },
+            ) => id == *plot,
+            _ => false,
+        };
+        let actual = orders(&view.air_scope_options(scope));
+        assert_eq!(
+            actual,
+            exported
+                .iter()
+                .filter(|(command, _)| expected(command))
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        for (command, _) in actual {
+            assert!(
+                view.allows(&Core::System(SystemCommand::Air(command)))
+                    .unwrap()
+            );
+        }
+    }
+    let bomb = Command::Pillage {
+        unit: bomber,
+        target: BombingTarget::Improvement(PlotId(3)),
+    };
+    let strike = Command::Strike {
+        unit: fighter,
+        target: Target::City(enemy),
+    };
+    let lift = airlift_order(soldier, destination, 5);
+    let rebase = Command::Rebase {
+        unit: fighter,
+        base: Base::Aerodrome(destination),
+    };
+    let cleanup = Command::CleanFallout { unit: cleanup };
+    let launch = silo_launch(Device::Nuclear);
+    for command in [bomb, strike, lift, rebase, cleanup, launch] {
+        assert!(
+            view.allows(&Core::System(SystemCommand::Air(command.clone())))
+                .unwrap(),
+            "{command:?}"
+        );
+    }
+    assert!(
+        !view
+            .allows(&Core::System(SystemCommand::Air(Command::Strike {
+                unit: fighter,
+                target: Target::Unit(ranger),
+            })))
+            .unwrap()
+    );
 }

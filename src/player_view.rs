@@ -1,4 +1,5 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
+mod air;
 mod espionage;
 mod required_systems;
 use crate::{
@@ -355,16 +356,8 @@ impl<'g> PlayerView<'g> {
                 .city_economy_choices(command.city())
                 .is_some_and(|choices| choices.allows(command))),
             Command::System(SystemCommand::Espionage(order)) => Ok(self.allows_espionage(order)),
-            Command::System(SystemCommand::Air(crate::air::Command::Pillage { unit, target })) => {
-                Ok(self.can_offer_unit_orders()
-                    && crate::air::allows_bombing(
-                        self.rules,
-                        self.game,
-                        self.actor,
-                        self.has_published_sightings(),
-                        *unit,
-                        target,
-                    ))
+            Command::System(SystemCommand::Air(order)) => {
+                Ok(self.air_orders().is_some_and(|orders| orders.allows(order)))
             }
             Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
                 && self.can_offer_unit_orders()

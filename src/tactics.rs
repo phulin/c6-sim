@@ -1859,7 +1859,7 @@ fn support_attack_allowed_view(
     )
 }
 
-fn support_attack_allowed_disclosed<'a>(
+pub(crate) fn support_attack_allowed_disclosed<'a>(
     rules: &Ruleset,
     attacker: &Unit,
     target: (&str, bool),

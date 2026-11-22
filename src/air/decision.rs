@@ -15,7 +15,52 @@ pub(super) enum Facts<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct ObservedUnit<'a> {
+    pub owner: PlayerId,
     pub kind: &'a str,
+    pub plot: PlotId,
+    pub hp: i32,
+    pub embarked: bool,
+    pub patrolling: bool,
+}
+
+impl<'a> ObservedUnit<'a> {
+    fn live(game: &Game, id: UnitId, unit: &'a Unit) -> Self {
+        Self {
+            owner: unit.owner,
+            kind: &unit.kind,
+            plot: unit.plot,
+            hp: unit.hp,
+            embarked: unit.embarked,
+            patrolling: game
+                .systems
+                .air
+                .aircraft
+                .get(&id)
+                .is_some_and(|aircraft| aircraft.patrol.is_some()),
+        }
+    }
+
+    fn snapshot(unit: &'a visibility::UnitView) -> Self {
+        Self {
+            owner: unit.owner,
+            kind: &unit.kind,
+            plot: unit.plot,
+            hp: unit.hp,
+            embarked: unit.embarked,
+            patrolling: unit.patrolling,
+        }
+    }
+
+    fn sighting(unit: &'a visibility::intelligence::PublicUnit) -> Self {
+        Self {
+            owner: unit.owner,
+            kind: &unit.kind,
+            plot: unit.plot,
+            hp: unit.hp,
+            embarked: unit.embarked,
+            patrolling: unit.patrolling,
+        }
+    }
 }
 
 pub(super) struct VisibleDistrict<'a> {
@@ -130,6 +175,8 @@ impl<'a> Facts<'a> {
             .then_some(district)
     }
 
+    // Call with an owner disclosed by a visible plot or entity. Full observations
+    // add those owners to known_players even before a diplomatic introduction.
     pub fn at_war(self, owner: PlayerId) -> bool {
         match self {
             Self::Snapshot(o) => o.known_players.get(&owner).is_some_and(|p| p.at_war),
@@ -158,17 +205,49 @@ impl<'a> Facts<'a> {
         }
     }
 
+    pub fn observed_unit(self, rules: &Ruleset, id: UnitId) -> Option<ObservedUnit<'a>> {
+        match self {
+            Self::Snapshot(o) => {
+                let index = o
+                    .units
+                    .binary_search_by_key(&id, |(other, _)| *other)
+                    .ok()?;
+                Some(ObservedUnit::snapshot(&o.units[index].1))
+            }
+            Self::Borrowed {
+                game,
+                actor,
+                sightings,
+                ..
+            } => {
+                if let Some(sightings) = sightings {
+                    if let Some(unit) = sightings.units.current(id) {
+                        return self
+                            .visible_plots()
+                            .contains(&unit.plot)
+                            .then(|| ObservedUnit::sighting(unit));
+                    }
+                    return self
+                        .owned_unit(id)
+                        .map(|unit| ObservedUnit::live(game, id, unit));
+                }
+                let unit = game.units.get(id)?;
+                visibility::unit_visible(rules, game, actor, id)
+                    .then(|| ObservedUnit::live(game, id, unit))
+            }
+        }
+    }
+
     pub fn any_unit_at(
         self,
         rules: &Ruleset,
         plot: PlotId,
-        mut predicate: impl FnMut(ObservedUnit<'a>) -> bool,
+        mut predicate: impl FnMut(UnitId, ObservedUnit<'a>) -> bool,
     ) -> bool {
         match self {
-            Self::Snapshot(o) => o
-                .units
-                .iter()
-                .any(|(_, unit)| unit.plot == plot && predicate(ObservedUnit { kind: &unit.kind })),
+            Self::Snapshot(o) => o.units.iter().any(|(id, unit)| {
+                unit.plot == plot && predicate(*id, ObservedUnit::snapshot(unit))
+            }),
             Self::Borrowed {
                 game,
                 actor,
@@ -179,11 +258,12 @@ impl<'a> Facts<'a> {
                     game.units.get(id).is_some_and(|unit| {
                         unit.owner == actor
                             && unit.plot == plot
-                            && predicate(ObservedUnit { kind: &unit.kind })
+                            && predicate(id, ObservedUnit::live(game, id, unit))
                     })
-                }) || sightings
-                    .current_units_at(plot)
-                    .any(|(_, unit)| predicate(ObservedUnit { kind: &unit.kind }))
+                }) || player.visible.contains(&plot)
+                    && sightings
+                        .current_units_at(plot)
+                        .any(|(id, unit)| predicate(id, ObservedUnit::sighting(unit)))
             }
             Self::Borrowed {
                 game,
@@ -192,9 +272,181 @@ impl<'a> Facts<'a> {
                 ..
             } => game.units.iter().any(|(id, unit)| {
                 unit.plot == plot
-                    && predicate(ObservedUnit { kind: &unit.kind })
                     && visibility::unit_visible(rules, game, actor, id)
+                    && predicate(id, ObservedUnit::live(game, id, unit))
             }),
         }
+    }
+
+    pub fn visible_city(self, id: CityId) -> Option<(PlayerId, PlotId)> {
+        match self {
+            Self::Snapshot(o) => o
+                .cities
+                .iter()
+                .find(|(city, _)| *city == id)
+                .map(|(_, city)| (city.owner, city.plot)),
+            Self::Borrowed {
+                game,
+                actor,
+                sightings,
+                ..
+            } => {
+                if let Some(sightings) = sightings
+                    && let Some(city) = sightings.cities.current(id)
+                {
+                    return self
+                        .visible_plots()
+                        .contains(&city.plot)
+                        .then_some((city.owner, city.plot));
+                }
+                let city = game.cities.get(id)?;
+                (city.owner == actor
+                    || sightings.is_none() && self.visible_plots().contains(&city.plot))
+                .then_some((city.owner, city.plot))
+            }
+        }
+    }
+
+    pub fn visible_fortified_site(self, id: DistrictId) -> Option<(PlayerId, PlotId)> {
+        match self {
+            Self::Snapshot(o) => o
+                .domains
+                .tactics
+                .as_ref()?
+                .fortified_sites
+                .get(&id)
+                .filter(|site| site.inner_hp > 0)
+                .map(|site| (site.owner, site.plot)),
+            Self::Borrowed { game, .. } => {
+                let visible = self.visible_district(id)?;
+                let district = game.districts.get(id)?;
+                if !district
+                    .fortification
+                    .as_ref()
+                    .is_some_and(|fort| fort.inner_hp > 0)
+                {
+                    return None;
+                }
+                Some((game.cities.get(district.city)?.owner, visible.plot))
+            }
+        }
+    }
+
+    pub fn foreign_targets(self, start: PlotId, end: PlotId) -> Vec<Target> {
+        let mut targets = Vec::new();
+        match self {
+            Self::Snapshot(o) => {
+                targets.extend(
+                    o.units
+                        .iter()
+                        .filter(|(_, unit)| {
+                            unit.owner != o.player_id && (start..=end).contains(&unit.plot)
+                        })
+                        .map(|(id, _)| Target::Unit(*id)),
+                );
+                targets.extend(
+                    o.cities
+                        .iter()
+                        .filter(|(_, city)| {
+                            city.owner != o.player_id && (start..=end).contains(&city.plot)
+                        })
+                        .map(|(id, _)| Target::City(*id)),
+                );
+                if let Some(tactics) = &o.domains.tactics {
+                    targets.extend(
+                        tactics
+                            .fortified_sites
+                            .iter()
+                            .filter(|(_, site)| {
+                                site.owner != o.player_id && (start..=end).contains(&site.plot)
+                            })
+                            .map(|(id, _)| Target::District(*id)),
+                    );
+                }
+            }
+            Self::Borrowed {
+                sightings: Some(sightings),
+                ..
+            } => {
+                targets.extend(
+                    sightings
+                        .units
+                        .current_in_plots(start, end)
+                        .map(|(id, _)| Target::Unit(id)),
+                );
+                targets.extend(
+                    sightings
+                        .cities
+                        .current_in_plots(start, end)
+                        .map(|(id, _)| Target::City(id)),
+                );
+                targets.extend(
+                    sightings
+                        .districts
+                        .current_in_plots(start, end)
+                        .map(|(id, _)| Target::District(id)),
+                );
+                targets.sort_unstable_by_key(|target| match *target {
+                    Target::Unit(id) => (0, id.0),
+                    Target::City(id) => (1, id.0),
+                    Target::District(id) => (2, id.0),
+                });
+            }
+            Self::Borrowed {
+                game,
+                actor,
+                player,
+                sightings: None,
+            } => {
+                let within = |plot| (start..=end).contains(&plot) && player.visible.contains(&plot);
+                targets.extend(
+                    game.units
+                        .iter()
+                        .filter(|(_, unit)| unit.owner != actor && within(unit.plot))
+                        .map(|(id, _)| Target::Unit(id)),
+                );
+                targets.extend(
+                    game.cities
+                        .iter()
+                        .filter(|(_, city)| city.owner != actor && within(city.plot))
+                        .map(|(id, _)| Target::City(id)),
+                );
+                targets.extend(
+                    game.districts
+                        .iter()
+                        .filter(|(_, district)| {
+                            within(district.plot) && district.fortification.is_some()
+                        })
+                        .map(|(id, _)| Target::District(id)),
+                );
+            }
+        }
+        targets
+    }
+
+    pub fn range_rows(self, from: PlotId, range: u32) -> (PlotId, PlotId) {
+        let width = match self {
+            Self::Snapshot(o) => o.width,
+            Self::Borrowed { game, .. } => game.board.width,
+        }
+        .max(1);
+        let row = from.0 / width;
+        let start = row.saturating_sub(range).saturating_mul(width);
+        let end = row
+            .saturating_add(range)
+            .saturating_mul(width)
+            .saturating_add(width - 1);
+        (PlotId(start), PlotId(end))
+    }
+
+    pub fn visible_within(self, from: PlotId, range: u32) -> impl Iterator<Item = PlotId> + 'a {
+        let (start, end) = self.range_rows(from, range);
+        self.visible_plots()
+            .range(start..=end)
+            .copied()
+            .filter(move |&plot| {
+                self.distance(from, plot)
+                    .is_some_and(|distance| distance <= range)
+            })
     }
 }

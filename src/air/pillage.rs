@@ -65,7 +65,7 @@ impl<'a> TargetPlot<'a> {
     fn new(rules: &Ruleset, facts: Facts<'a>, unit: UnitId, plot: PlotId) -> Option<Self> {
         let tile = facts.visible_tile(plot)?;
         if !tile.owner.is_some_and(|owner| facts.at_war(owner))
-            || facts.any_unit_at(rules, plot, |unit| is_land(rules, unit.kind))
+            || facts.any_unit_at(rules, plot, |_, unit| is_land(rules, unit.kind))
         {
             return None;
         }
@@ -186,10 +186,7 @@ pub(super) fn for_unit(rules: &Ruleset, facts: Facts<'_>, unit: UnitId) -> Vec<C
         return Vec::new();
     };
     let mut commands = Vec::new();
-    for &plot in facts.visible_plots() {
-        if !bomber.reaches(facts, plot) {
-            continue;
-        }
+    for plot in facts.visible_within(bomber.from, bomber.range) {
         let Some(site) = TargetPlot::new(rules, facts, unit, plot) else {
             continue;
         };

@@ -1,0 +1,403 @@
+//! Scoped choices and membership for the active player's Air orders.
+use super::{decision::Facts, *};
+use crate::action_space::{ActionFamily, Availability, Family};
+
+/// A single owned unit or missile silo whose Air options can be queried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecisionScope {
+    Unit(UnitId),
+    MissileSilo(PlotId),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Offer {
+    Known,
+    Combat,
+    Bombing,
+    Airlift,
+}
+
+impl Offer {
+    pub(super) fn family(self, commands: Vec<Command>) -> Option<Family> {
+        if commands.is_empty() {
+            return None;
+        }
+        let reason = match self {
+            Self::Known => None,
+            Self::Combat => Some(
+                "Airbase capacity, interception or diplomatic protection may prevent the order",
+            ),
+            Self::Bombing => {
+                Some("Concealed occupants or interception may abort strategic bombing")
+            }
+            Self::Airlift => Some(
+                "Airlift can spend movement even when a defended landing or concealed obstruction prevents relocation",
+            ),
+        };
+        Some(Family {
+            availability: reason.map_or(Availability::Known, |reason| Availability::Conditional {
+                reason: reason.into(),
+            }),
+            resolves: Vec::new(),
+            choices: ActionFamily::Air(commands),
+        })
+    }
+}
+
+pub(crate) struct Orders<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    player: &'a Player,
+    facts: Facts<'a>,
+}
+
+impl<'a> Orders<'a> {
+    pub(crate) fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        published: bool,
+    ) -> Option<Self> {
+        let player = game.players.get(actor).filter(|player| player.alive)?;
+        Some(Self {
+            rules,
+            game,
+            actor,
+            player,
+            facts: Facts::borrowed(game, actor, published)?,
+        })
+    }
+
+    pub(crate) fn scopes(&self) -> Vec<DecisionScope> {
+        let has_arsenal = self.arsenal().is_some();
+        let has_airlift = self.player.civics.contains("rapid_deployment");
+        let mut units: Vec<_> = self
+            .player
+            .units
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let Some(unit) = self.facts.owned_unit(id).filter(|unit| unit.hp > 0) else {
+                    return false;
+                };
+                let aircraft = self.facts.aircraft(id);
+                if unit.movement.is_empty() {
+                    return aircraft.is_some_and(|aircraft| aircraft.patrol.is_some());
+                }
+                aircraft.is_some()
+                    || has_arsenal && unit.kind == "nuclear_submarine" && unit.attacks_remaining > 0
+                    || self.can_clean_fallout(id)
+                    || has_airlift && airlift::land_unit_ready(self.rules, unit)
+            })
+            .collect();
+        units.sort_unstable();
+        let mut scopes: Vec<_> = units.into_iter().map(DecisionScope::Unit).collect();
+        if has_arsenal {
+            scopes.extend(self.player.known_plots.iter().filter_map(|(&plot, tile)| {
+                self.silo_known(tile)
+                    .then_some(DecisionScope::MissileSilo(plot))
+            }));
+        }
+        scopes
+    }
+
+    pub(crate) fn allows(&self, command: &Command) -> bool {
+        match *command {
+            Command::Airlift {
+                unit,
+                airport,
+                plot,
+            } => airlift::allows(self.rules, self.facts, unit, airport, plot),
+            Command::Rebase { base, .. } => {
+                self.known_base_plot(base).is_some()
+                    && prepare_flight(self.rules, self.game, self.actor, command).is_ok()
+            }
+            Command::Patrol { unit, plot } => {
+                self.ready_patrol(unit).is_some_and(|(home, range)| {
+                    self.patrol_destination(plot) && self.in_range(home, plot, range)
+                })
+            }
+            Command::ReturnToBase { unit } => self.can_recall(unit),
+            Command::Pillage { unit, ref target } => {
+                pillage::assess(self.rules, self.facts, unit, target).is_ok()
+            }
+            Command::Strike { unit, target } => {
+                combat::StrikeQuery::new(self.rules, self.facts, unit)
+                    .is_some_and(|strikes| strikes.allows(target))
+            }
+            Command::Launch {
+                launcher,
+                device,
+                plot,
+            } => self.launch_origin(launcher).is_some_and(|(from, range)| {
+                self.device_available(device)
+                    && self.player.visible.contains(&plot)
+                    && plot != from
+                    && self.in_range(from, plot, range)
+            }),
+            Command::CleanFallout { unit } => self.can_clean_fallout(unit),
+        }
+    }
+
+    pub(crate) fn unit_options(&self, id: UnitId) -> Vec<Family> {
+        let Some(unit) = self.facts.owned_unit(id).filter(|unit| unit.hp > 0) else {
+            return Vec::new();
+        };
+        let mut known = Vec::new();
+        let mut combat = Vec::new();
+        if self.can_recall(id) {
+            known.push(Command::ReturnToBase { unit: id });
+        }
+        if self.facts.aircraft(id).is_some() && !unit.movement.is_empty() {
+            self.rebase_options(id, &mut known);
+            if let Some((home, range)) = self.ready_patrol(id) {
+                known.extend(self.facts.visible_within(home, range).filter_map(|plot| {
+                    self.patrol_destination(plot)
+                        .then_some(Command::Patrol { unit: id, plot })
+                }));
+            }
+            if let Some(strikes) = combat::StrikeQuery::new(self.rules, self.facts, id) {
+                combat.extend(strikes.commands(id));
+            }
+            self.launch_commands(Launcher::Bomber(id), &mut combat);
+        } else if unit.kind == "nuclear_submarine" {
+            self.launch_commands(Launcher::NuclearSubmarine(id), &mut combat);
+        }
+        if self.can_clean_fallout(id) {
+            known.push(Command::CleanFallout { unit: id });
+        }
+        [
+            Offer::Known.family(known),
+            Offer::Combat.family(combat),
+            Offer::Bombing.family(pillage::for_unit(self.rules, self.facts, id)),
+            Offer::Airlift.family(airlift::for_unit(self.rules, self.facts, id)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    pub(crate) fn launch_options(&self, launcher: Launcher) -> Vec<Family> {
+        let mut commands = Vec::new();
+        self.launch_commands(launcher, &mut commands);
+        Offer::Combat.family(commands).into_iter().collect()
+    }
+
+    fn known_base_plot(&self, base: Base) -> Option<PlotId> {
+        match base {
+            Base::City(id) => self
+                .game
+                .cities
+                .get(id)
+                .filter(|city| city.owner == self.actor)
+                .map(|city| city.plot),
+            Base::Aerodrome(id) => {
+                let district = self.game.districts.get(id).filter(|district| {
+                    district.kind == "aerodrome"
+                        && crate::production::district_operational(district)
+                })?;
+                self.game
+                    .cities
+                    .get(district.city)
+                    .filter(|city| city.owner == self.actor && city.districts.contains(&id))?;
+                Some(district.plot)
+            }
+            Base::Airstrip(plot) => self
+                .player
+                .known_plots
+                .get(&plot)
+                .filter(|tile| known_airstrip_site(tile, self.actor))
+                .map(|_| plot),
+            Base::Carrier(id) => self
+                .facts
+                .owned_unit(id)
+                .filter(|unit| {
+                    self.rules
+                        .units
+                        .get(unit.kind.as_str())
+                        .is_some_and(|def| def.class == UnitClass::NavalCarrier)
+                })
+                .map(|unit| unit.plot),
+        }
+    }
+
+    fn rebase_options(&self, id: UnitId, commands: &mut Vec<Command>) {
+        let access = BaseAccessIndex::new(self.rules, self.game, self.actor);
+        let Ok((unit, current_base, _)) =
+            ready_with_access(self.rules, self.game, self.actor, id, |base| {
+                let (owner, plot, _) = base_info(self.rules, self.game, base)?;
+                access.allows(base, owner, plot).then_some(plot)
+            })
+        else {
+            return;
+        };
+        let range = self.rules.units[unit.kind.as_str()].movement.max(0) as u32 * 2;
+        let mut occupied = BTreeMap::<Base, usize>::new();
+        for aircraft in self.game.systems.air.aircraft.values() {
+            *occupied.entry(aircraft.base).or_default() += 1;
+        }
+        let mut bases = Vec::new();
+        for &id in &self.player.cities {
+            let Some(city) = self
+                .game
+                .cities
+                .get(id)
+                .filter(|city| city.owner == self.actor)
+            else {
+                continue;
+            };
+            bases.push(Base::City(id));
+            bases.extend(city.districts.iter().copied().map(Base::Aerodrome));
+        }
+        let (start, end) = self.facts.range_rows(unit.plot, range);
+        bases.extend(
+            self.player
+                .known_plots
+                .range(start..=end)
+                .filter_map(|(&plot, tile)| {
+                    known_airstrip_site(tile, self.actor).then_some(Base::Airstrip(plot))
+                }),
+        );
+        bases.extend(self.player.units.iter().copied().map(Base::Carrier));
+        bases.sort_unstable();
+        commands.extend(bases.into_iter().filter_map(|base| {
+            let known = self.known_base_plot(base)?;
+            if base == current_base || !self.in_range(unit.plot, known, range) {
+                return None;
+            }
+            let (owner, plot, capacity) = base_info(self.rules, self.game, base)?;
+            (occupied.get(&base).copied().unwrap_or(0) < capacity
+                && access.allows(base, owner, plot)
+                && self.in_range(unit.plot, plot, range))
+            .then_some(Command::Rebase { unit: id, base })
+        }));
+    }
+
+    fn can_recall(&self, id: UnitId) -> bool {
+        self.facts.owned_unit(id).is_some_and(|unit| unit.hp > 0)
+            && self
+                .facts
+                .aircraft(id)
+                .is_some_and(|plane| plane.patrol.is_some())
+    }
+
+    fn ready_patrol(&self, id: UnitId) -> Option<(PlotId, u32)> {
+        let unit = self.facts.owned_unit(id)?;
+        let definition = self.rules.units.get(unit.kind.as_str())?;
+        if unit.hp <= 0 || unit.movement.is_empty() || definition.class != UnitClass::AirFighter {
+            return None;
+        }
+        let base = self.facts.aircraft(id)?.base;
+        let home = self.known_base_plot(base)?;
+        let neutral =
+            matches!(base, Base::Airstrip(plot) if self.player.known_plots[&plot].owner.is_none());
+        (!fixed_airfield(base)
+            || !self.facts.any_unit_at(self.rules, home, |_, unit| {
+                unit.hp > 0
+                    && (neutral || !unit.embarked)
+                    && blocking_surface_unit(self.rules, unit.kind)
+                    && self.facts.at_war(unit.owner)
+            }))
+        .then_some((home, definition.movement.max(0) as u32))
+    }
+
+    fn patrol_destination(&self, plot: PlotId) -> bool {
+        self.facts.visible_tile(plot).is_some_and(|tile| {
+            tile.owner.is_none_or(|owner| {
+                owner == self.actor
+                    || crate::diplomacy::alliance(self.game, self.actor, owner).is_some()
+            })
+        })
+    }
+
+    fn arsenal(&self) -> Option<&Arsenal> {
+        self.game
+            .systems
+            .air
+            .arsenals
+            .get(&self.actor)
+            .filter(|arsenal| arsenal.nuclear > 0 || arsenal.thermonuclear > 0)
+    }
+
+    fn device_available(&self, device: Device) -> bool {
+        self.arsenal().is_some_and(|arsenal| match device {
+            Device::Nuclear => arsenal.nuclear > 0,
+            Device::Thermonuclear => arsenal.thermonuclear > 0,
+        })
+    }
+
+    fn silo_known(&self, tile: &Plot) -> bool {
+        tile.owner == Some(self.actor)
+            && tile.improvement.as_ref().is_some_and(|improvement| {
+                improvement.kind == "missile_silo" && !improvement.pillaged
+            })
+    }
+
+    fn launch_origin(&self, launcher: Launcher) -> Option<(PlotId, u32)> {
+        self.arsenal()?;
+        match launcher {
+            Launcher::MissileSilo(plot) => self
+                .player
+                .known_plots
+                .get(&plot)
+                .filter(|tile| self.silo_known(tile))
+                .map(|_| (plot, 12)),
+            Launcher::Bomber(id) | Launcher::NuclearSubmarine(id) => {
+                let unit = self.facts.owned_unit(id).filter(|unit| {
+                    unit.hp > 0 && !unit.movement.is_empty() && unit.attacks_remaining > 0
+                })?;
+                match launcher {
+                    Launcher::Bomber(_) => {
+                        let def = self.rules.units.get(unit.kind.as_str())?;
+                        (def.class == UnitClass::AirBomber && self.facts.aircraft(id).is_some())
+                            .then_some((unit.plot, def.range))
+                    }
+                    Launcher::NuclearSubmarine(_) => {
+                        (unit.kind == "nuclear_submarine").then_some((unit.plot, 12))
+                    }
+                    Launcher::MissileSilo(_) => unreachable!("unit launcher"),
+                }
+            }
+        }
+    }
+
+    fn launch_commands(&self, launcher: Launcher, commands: &mut Vec<Command>) {
+        let Some((from, range)) = self.launch_origin(launcher) else {
+            return;
+        };
+        for device in [Device::Nuclear, Device::Thermonuclear] {
+            if self.device_available(device) {
+                commands.extend(self.facts.visible_within(from, range).filter_map(|plot| {
+                    (plot != from).then_some(Command::Launch {
+                        launcher,
+                        device,
+                        plot,
+                    })
+                }));
+            }
+        }
+    }
+
+    fn can_clean_fallout(&self, id: UnitId) -> bool {
+        self.facts.owned_unit(id).is_some_and(|unit| {
+            unit.hp > 0
+                && !unit.movement.is_empty()
+                && unit.charges > 0
+                && (self.game.systems.air.fallout.contains_key(&unit.plot)
+                    || crate::environment::has_fallout(self.game, unit.plot))
+                && crate::engine::workers::capabilities(self.rules, unit).clean_fallout
+                && !crate::trade::is_active_trader(self.game, id)
+                && self
+                    .facts
+                    .visible_tile(unit.plot)
+                    .is_some_and(|tile| tile.owner == Some(self.actor))
+        })
+    }
+
+    fn in_range(&self, from: PlotId, to: PlotId, range: u32) -> bool {
+        self.facts
+            .distance(from, to)
+            .is_some_and(|distance| distance <= range)
+    }
+}
