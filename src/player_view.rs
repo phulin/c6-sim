@@ -19,7 +19,9 @@ use crate::{
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
+    systems::SystemCommand,
     tactics::{Command as TacticalCommand, local_actions::Borrowed as LocalTactics},
+    trade,
     unit_orders::policy as unit_orders,
     visibility::{
         Observation, intelligence::PlayerEntityKnowledge, known_player, observe_decision,
@@ -333,6 +335,9 @@ impl<'g> PlayerView<'g> {
             Command::System(crate::systems::SystemCommand::CityEconomy(command)) => Ok(self
                 .city_economy_choices(command.city())
                 .is_some_and(|choices| choices.allows(command))),
+            Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
+                && self.can_offer_unit_orders()
+                && trade::allows_order(self.rules, self.game, self.actor, order)),
             _ => Ok(self.action_space()?.contains(command)),
         }
     }
@@ -350,6 +355,15 @@ impl<'g> PlayerView<'g> {
                 .next()
                 .is_none())
         .then_some(choices)
+    }
+
+    /// Selectable trade orders for one owned Trader, in advertisement order.
+    pub fn trade_options(&self, trader: UnitId) -> Vec<trade::Command> {
+        if self.is_alive() && self.can_offer_unit_orders() {
+            trade::orders_for_trader(self.rules, self.game, self.actor, trader)
+        } else {
+            Vec::new()
+        }
     }
 
     /// Selectable research commands for one tree, in direct, destination and
@@ -901,6 +915,304 @@ mod tests {
         });
         game.players.get_mut(owner).unwrap().units.push(id);
         id
+    }
+
+    mod trade_selection {
+        use super::*;
+        use crate::{hex::Board, modifier, trade::Command as Order};
+
+        struct TradeFixture {
+            sim: Simulator,
+            actor: PlayerId,
+            rival: PlayerId,
+            origin: CityId,
+            destination: CityId,
+            alternate: CityId,
+            trader: UnitId,
+        }
+
+        impl TradeFixture {
+            fn new() -> Self {
+                let mut sim = unit_order_fixture();
+                sim.game.board = Board::new(12, 1, false, Plot::default());
+                sim.game.systems.geography = Default::default();
+                let actor = sim.game.active_player;
+                let rival = PlayerId(1);
+                for (_, player) in sim.game.players.iter_mut() {
+                    player.known_plots.clear();
+                    player.known_cliff_edges.clear();
+                    player.discovered = sim.game.board.ids().collect();
+                    player.met.clear();
+                }
+                let player = sim.game.players.get_mut(actor).unwrap();
+                player
+                    .civics
+                    .extend(["code_of_laws".into(), "foreign_trade".into()]);
+                player.policies.insert("discipline".into());
+                player.policies.insert("god_king".into());
+                let mut add_city = |owner, plot: PlotId| {
+                    let city = crate::lifecycle::insert_city(
+                        &mut sim.game,
+                        City {
+                            owner,
+                            founder: owner,
+                            name: format!("City {}", plot.0),
+                            plot,
+                            hp: 200,
+                            population: 1,
+                            territory: [plot].into_iter().collect(),
+                            ..Default::default()
+                        },
+                    );
+                    sim.game.board.get_mut(plot).unwrap().city = Some(city);
+                    city
+                };
+                let origin = add_city(actor, PlotId(0));
+                let destination = add_city(rival, PlotId(5));
+                let alternate = add_city(actor, PlotId(11));
+                let trader = add_unit(&mut sim.game, actor, PlotId(0), "trader", 100);
+                Self {
+                    sim,
+                    actor,
+                    rival,
+                    origin,
+                    destination,
+                    alternate,
+                    trader,
+                }
+            }
+
+            fn establish(&self, trader: UnitId) -> Order {
+                Order::Establish {
+                    trader,
+                    destination: self.destination,
+                }
+            }
+
+            fn change_origin(&self, trader: UnitId) -> Order {
+                Order::ChangeOrigin {
+                    trader,
+                    city: self.alternate,
+                }
+            }
+
+            fn remember_destination(&mut self) {
+                let game = &mut self.sim.game;
+                let plot = game.cities.get(self.destination).unwrap().plot;
+                let player = game.players.get_mut(self.actor).unwrap();
+                player.met.insert(self.rival);
+                player
+                    .known_plots
+                    .insert(plot, game.board.get(plot).unwrap().clone());
+            }
+
+            fn check(&self, trader: UnitId, order: Order, expected: bool) {
+                let view = self.sim.player_view().unwrap();
+                let choices = view.trade_options(trader);
+                let named = view.export().unwrap();
+                let exported_orders = named
+                    .domains
+                    .trade
+                    .as_ref()
+                    .unwrap()
+                    .available_orders
+                    .as_ref()
+                    .unwrap();
+                let space = view.action_space_for(&named);
+                assert_eq!(
+                    choices,
+                    exported_orders
+                        .iter()
+                        .filter(|order| match **order {
+                            Order::Establish {
+                                trader: subject, ..
+                            }
+                            | Order::ChangeOrigin {
+                                trader: subject, ..
+                            } => subject == trader,
+                        })
+                        .filter(|&order| space
+                            .contains(&Command::System(SystemCommand::Trade(order.clone()))))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(choices.contains(&order), expected);
+                let command = Command::System(SystemCommand::Trade(order));
+                assert_eq!(view.allows(&command).unwrap(), expected);
+                assert_eq!(space.contains(&command), expected);
+            }
+        }
+
+        #[test]
+        fn borrowed_trade_orders_require_exact_charted_city_and_contact() {
+            let mut f = TradeFixture::new();
+            let order = f.establish(f.trader);
+            let plot = f.sim.game.cities.get(f.destination).unwrap().plot;
+            f.check(f.trader, order.clone(), false);
+
+            let watcher = add_unit(&mut f.sim.game, f.actor, PlotId(4), "warrior", 100);
+            refresh_visibility(&f.sim.rules, &mut f.sim.game);
+            assert!(f.sim.player_view().unwrap().is_visible(plot));
+            f.check(f.trader, order.clone(), true);
+
+            f.sim.game.units.get_mut(watcher).unwrap().plot = PlotId(0);
+            refresh_visibility(&f.sim.rules, &mut f.sim.game);
+            let view = f.sim.player_view().unwrap();
+            assert!(!view.is_visible(plot));
+            assert!(
+                view.entity_knowledge()
+                    .unwrap()
+                    .cities
+                    .last_seen(f.destination)
+                    .is_some()
+            );
+            f.check(f.trader, order.clone(), true);
+
+            f.sim.game.systems.entity_knowledge = Default::default();
+            f.check(f.trader, order.clone(), true);
+            f.sim
+                .game
+                .players
+                .get_mut(f.actor)
+                .unwrap()
+                .met
+                .remove(&f.rival);
+            f.check(f.trader, order.clone(), false);
+            f.remember_destination();
+
+            f.sim.game.cities.remove(f.destination);
+            let replacement = f.sim.game.cities.insert(City {
+                owner: f.rival,
+                founder: f.rival,
+                plot,
+                ..Default::default()
+            });
+            f.sim.game.board.get_mut(plot).unwrap().city = Some(replacement);
+            assert_eq!(
+                f.sim.player_view().unwrap().known_plot(plot).unwrap().city,
+                Some(f.destination)
+            );
+            f.check(f.trader, order, false);
+            for destination in [replacement, CityId(u32::MAX)] {
+                f.check(
+                    f.trader,
+                    Order::Establish {
+                        trader: f.trader,
+                        destination,
+                    },
+                    false,
+                );
+            }
+        }
+
+        #[test]
+        fn borrowed_trade_orders_enforce_trader_transfer_and_route_constraints() {
+            let mut f = TradeFixture::new();
+            f.remember_destination();
+            let order = f.establish(f.trader);
+            let transfer = f.change_origin(f.trader);
+            f.check(f.trader, order.clone(), true);
+            f.check(f.trader, transfer.clone(), true);
+            for city in [f.origin, f.destination, CityId(u32::MAX)] {
+                f.check(
+                    f.trader,
+                    Order::ChangeOrigin {
+                        trader: f.trader,
+                        city,
+                    },
+                    false,
+                );
+            }
+            let foreign = add_unit(&mut f.sim.game, f.rival, PlotId(0), "trader", 100);
+            let warrior = add_unit(&mut f.sim.game, f.actor, PlotId(0), "warrior", 100);
+            let stranded = add_unit(&mut f.sim.game, f.actor, PlotId(1), "trader", 100);
+            let other = add_unit(&mut f.sim.game, f.actor, PlotId(0), "trader", 100);
+            f.sim
+                .game
+                .players
+                .get_mut(f.actor)
+                .unwrap()
+                .units
+                .push(foreign);
+            for trader in [foreign, warrior, UnitId(u32::MAX)] {
+                f.check(trader, f.establish(trader), false);
+                f.check(trader, f.change_origin(trader), false);
+            }
+            f.check(stranded, f.establish(stranded), false);
+            f.check(stranded, f.change_origin(stranded), true);
+            f.sim.game.units.get_mut(f.trader).unwrap().movement = MovementPoints::ZERO;
+            f.check(f.trader, order.clone(), false);
+            f.check(f.trader, transfer.clone(), false);
+            f.sim.game.units.get_mut(f.trader).unwrap().movement = MovementPoints::ONE;
+
+            let blocker = f.sim.game.board.get_mut(PlotId(2)).unwrap();
+            let terrain = std::mem::replace(&mut blocker.terrain, crate::model::Terrain::Mountain);
+            f.check(f.trader, order.clone(), false);
+            f.sim.game.board.get_mut(PlotId(2)).unwrap().terrain = terrain;
+            trade::apply(
+                &f.sim.rules,
+                &mut f.sim.game,
+                f.actor,
+                Order::Establish {
+                    trader: other,
+                    destination: f.destination,
+                },
+            );
+            f.sim.game.units.get_mut(other).unwrap().movement = MovementPoints::ONE;
+            f.check(other, f.change_origin(other), false);
+            let different = Order::Establish {
+                trader: f.trader,
+                destination: f.alternate,
+            };
+            f.check(f.trader, different.clone(), false);
+            f.check(f.trader, transfer, true);
+            f.sim
+                .game
+                .players
+                .get_mut(f.actor)
+                .unwrap()
+                .modifiers
+                .push(modifier::Modifier {
+                    target: modifier::Target::Player,
+                    condition: modifier::Condition::Always,
+                    effect: modifier::Effect::TradeCapacity(1),
+                });
+            f.check(f.trader, different, true);
+            f.check(f.trader, order, false);
+            f.sim.game.systems.pending_captures.insert(
+                f.origin,
+                crate::systems::PendingCapture {
+                    captor: f.actor,
+                    previous_owner: f.rival,
+                },
+            );
+            f.check(f.trader, f.change_origin(f.trader), false);
+        }
+
+        #[test]
+        fn borrowed_trade_orders_apply_the_policy_barrier_without_export() {
+            let mut f = TradeFixture::new();
+            f.remember_destination();
+            f.sim.game.players.get_mut(f.actor).unwrap().government = "unknown_government".into();
+            let view = f.sim.player_view().unwrap();
+            assert!(
+                matches!(view.export(), Err(Error::Invalid(message)) if message == "unknown government")
+            );
+            for order in [f.establish(f.trader), f.change_origin(f.trader)] {
+                assert!(trade::allows_order(
+                    &f.sim.rules,
+                    &f.sim.game,
+                    f.actor,
+                    &order
+                ));
+                assert!(view.trade_options(f.trader).is_empty());
+                assert!(
+                    !view
+                        .allows(&Command::System(SystemCommand::Trade(order)))
+                        .unwrap()
+                );
+            }
+        }
     }
 
     fn add_worker(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
