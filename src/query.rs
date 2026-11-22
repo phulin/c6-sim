@@ -1154,6 +1154,25 @@ pub(crate) fn unit_defensive_strength(rules: &Ruleset, game: &Game, id: UnitId) 
     unescorted_stats(rules, game, id, true).map(|stats| stats.melee)
 }
 
+pub(crate) fn unit_injury_penalty(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> i32 {
+    if crate::tactics::ignores_wounded_penalty(game, id) {
+        return 0;
+    }
+    let wound_reduction: i32 =
+        crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
+            .filter_map(|effect| {
+                if let crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) =
+                    effect
+                {
+                    Some(percent)
+                } else {
+                    None
+                }
+            })
+            .sum();
+    apply_percent((100 - unit.hp).max(0) / 10, -wound_reduction.clamp(0, 100))
+}
+
 fn unescorted_stats(
     rules: &Ruleset,
     game: &Game,
@@ -1179,23 +1198,7 @@ fn unescorted_stats(
     } else {
         crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(d.melee)
     };
-    let wound_reduction: i32 =
-        crate::ordinary_content::active_policy_effects(rules, game, unit.owner)
-            .filter_map(|effect| {
-                if let crate::ordinary_content::PolicyEffect::InjuryPenaltyReduction(percent) =
-                    effect
-                {
-                    Some(percent)
-                } else {
-                    None
-                }
-            })
-            .sum();
-    let wounded = if crate::tactics::ignores_wounded_penalty(game, id) {
-        0
-    } else {
-        apply_percent((100 - unit.hp).max(0) / 10, -wound_reduction.clamp(0, 100))
-    };
+    let wounded = unit_injury_penalty(rules, game, id, unit);
     let (aura_strength, aura_movement) = crate::culture::military_aura(rules, game, id);
     let (retired_strength, retired_movement, _) =
         crate::culture::unit_retirement_bonuses(rules, game, id);

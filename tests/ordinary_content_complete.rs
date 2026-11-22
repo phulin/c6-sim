@@ -517,6 +517,7 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
     completion(&mut g, &r, c, "statue_of_zeus", PlotId(2));
     let pending = ordinary::pending_unit_grants(&g, PlayerId(0));
     assert_eq!(pending.iter().map(|p| p.remaining).sum::<u32>(), 7);
+    assert_eq!(g.systems.tactics.strongest_melee[&PlayerId(0)], 20);
     let snapshot = serde_json::to_string(&g).unwrap();
     let mut restored: Game = serde_json::from_str(&snapshot).unwrap();
     assert_eq!(
@@ -535,6 +536,14 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
     );
     assert!(ordinary::pending_unit_grants(&restored, PlayerId(0)).is_empty());
     assert_eq!(
+        restored.systems.tactics.strongest_melee[&PlayerId(0)],
+        r.units["spearman"].melee,
+    );
+    assert_eq!(
+        restored.systems.tactics.strongest_ranged[&PlayerId(0)],
+        r.units["archer"].ranged,
+    );
+    assert_eq!(
         restored
             .units
             .iter()
@@ -543,6 +552,46 @@ fn completion_grants_are_one_shot_and_pending_rewards_survive_snapshot() {
         7
     );
 }
+
+#[test]
+fn hippodrome_district_and_building_grants_record_training_strength() {
+    let (rules, mut opening, city) = fixture();
+    let actor = PlayerId(0);
+    let player = opening.players.get_mut(actor).unwrap();
+    player.civilization = "byzantium".into();
+    player.leader = "basil_ii".into();
+    player.technologies.insert("wheel".into());
+    let plot = PlotId(66);
+    district(&mut opening, city, "hippodrome", plot, &["arena"]);
+
+    for item in [
+        Production::District {
+            kind: "hippodrome".into(),
+            plot,
+            layout: Default::default(),
+        },
+        Production::Building("arena".into()),
+    ] {
+        let mut game = opening.clone();
+        c6_sim::civilization::complete::on_event(
+            &rules,
+            &mut game,
+            GameEvent::ProductionCompleted {
+                actor,
+                city,
+                item,
+                source: ProductionSource::Production,
+            },
+        );
+        let (_, unit) = game.units.iter().next().unwrap();
+        assert_eq!(unit.kind, "heavy_chariot");
+        assert_eq!(
+            game.systems.tactics.strongest_melee[&actor],
+            rules.units["heavy_chariot"].melee,
+        );
+    }
+}
+
 #[test]
 fn government_chain_unlocks_and_completion_titles_and_legacy_are_explicit() {
     let (mut r, mut g, c) = fixture();

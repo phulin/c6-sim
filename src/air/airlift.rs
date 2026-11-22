@@ -349,15 +349,16 @@ fn landing_restriction(
             crate::production::district_operational(district),
         )
     };
-    let owner = game.cities.get(city)?.owner;
+    let city = game.cities.get(city)?;
+    let owner = city.owner;
     if owner == actor {
         return None;
     }
     if crate::systems::is_at_war(game, actor, owner) {
         return operational.then_some(LandingRestriction::DefendedAtWar);
     }
-    // The peacetime placement check uses militia strength, regardless of damage.
-    (tactics::empire_melee_baseline(rules, game, owner) > 10)
+    // Peacetime placement uses the district's historical base strength at any damage level.
+    (tactics::historical_district_base_strength(game, city) > 0)
         .then_some(LandingRestriction::DefendedAtPeace)
 }
 

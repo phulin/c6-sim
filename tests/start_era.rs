@@ -63,7 +63,7 @@ fn configure_policies(sim: &mut Simulator) {
 #[test]
 fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_rewards() {
     let rules = Arc::new(Ruleset::stock());
-    for (start, turn, gold, faith, envoys, points, units, settlers) in [
+    let openings = [
         (StartEra::Ancient, 1, 10, 0, 0, 0, 2, 1),
         (StartEra::Classical, 76, 110, 10, 1, 0, 4, 1),
         (StartEra::Medieval, 136, 210, 20, 3, 0, 4, 2),
@@ -72,7 +72,20 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         (StartEra::Modern, 316, 485, 800, 13, 6, 8, 3),
         (StartEra::Atomic, 366, 550, 1600, 16, 10, 9, 3),
         (StartEra::Information, 416, 710, 2400, 19, 14, 10, 4),
-    ] {
+    ];
+    let starting_strengths = [
+        (20, 0),
+        (35, 0),
+        (35, 25),
+        (50, 40),
+        (50, 40),
+        (50, 60),
+        (70, 60),
+        (70, 75),
+    ];
+    for ((start, turn, gold, faith, envoys, points, units, settlers), (melee, ranged)) in
+        openings.into_iter().zip(starting_strengths)
+    {
         // Isolate the era's historical grants from live opening discoveries.
         let config = GameConfig {
             start_era: start,
@@ -81,6 +94,12 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         };
         let game = fixture(&rules, config.clone(), ("rome", "trajan")).unwrap();
         let player = game.players.get(ACTOR).unwrap();
+        let history = &game.systems.tactics;
+        assert_eq!(history.strongest_melee[&ACTOR], melee);
+        assert_eq!(
+            history.strongest_ranged.get(&ACTOR).copied().unwrap_or(0),
+            ranged
+        );
         assert_eq!(
             (game.turn, game.world.era, player.era),
             (turn, start.era(), start.era())
@@ -146,6 +165,36 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
                     .unwrap()
         );
     }
+}
+
+#[test]
+fn opening_combat_history_is_independent_of_the_units_on_the_map() {
+    let rules = Ruleset::stock();
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            major_players: 1,
+            city_states: 1,
+            barbarians: false,
+            tribal_villages: false,
+            ..GameConfig::default()
+        },
+        &[CivilizationSelection {
+            civilization: "aztec".into(),
+            leader: "montezuma".into(),
+        }],
+    )
+    .unwrap();
+    let player = game.players.get(ACTOR).unwrap();
+    assert!(
+        player
+            .units
+            .iter()
+            .any(|&id| game.units.get(id).unwrap().kind == "eagle_warrior")
+    );
+    assert!(rules.units["eagle_warrior"].melee > 20);
+    assert_eq!(game.systems.tactics.strongest_melee[&ACTOR], 20);
+    assert_eq!(game.systems.tactics.strongest_melee[&PlayerId(1)], 25);
 }
 
 #[test]

@@ -856,6 +856,10 @@ fn turn_completion_and_upgrade_keep_order_identity() {
     let id = s.game.units.ids().find(|id| !ids.contains(id)).unwrap();
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
     assert_eq!(
+        s.game.systems.tactics.strongest_melee[&a],
+        s.rules.units["warrior"].melee + 10
+    );
+    assert_eq!(
         s.game.units.get(id).unwrap().training_experience_percent,
         75
     );
@@ -889,7 +893,12 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         .insert("iron".into(), 100);
     s.execute(a, Command::UpgradeUnit { unit: id }).unwrap();
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
-    assert_ne!(s.game.units.get(id).unwrap().kind, "warrior");
+    let upgraded_kind = &s.game.units.get(id).unwrap().kind;
+    assert_ne!(upgraded_kind, "warrior");
+    assert_eq!(
+        s.game.systems.tactics.strongest_melee[&a],
+        s.rules.units[upgraded_kind].melee + 10
+    );
     assert_eq!(
         s.game.units.get(id).unwrap().training_experience_percent,
         experience
@@ -933,6 +942,10 @@ fn purchased_corps_merges_with_single_into_army() {
     .unwrap();
     assert_eq!(c6_sim::tactics::formation(&s.game, corps), 3);
     assert!(s.game.units.get(single).is_none());
+    assert_eq!(
+        s.game.systems.tactics.strongest_melee[&a],
+        s.rules.units["warrior"].melee + 10
+    );
 }
 #[test]
 fn inland_seaport_deployment_and_pending_duplicate_keep_full_order() {

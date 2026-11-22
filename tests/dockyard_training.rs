@@ -487,6 +487,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
 #[test]
 fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
     let (mut sim, city, _) = fixture();
+    let history = sim.game.systems.tactics.strongest_melee.clone();
     let mut rules = (*sim.rules).clone();
     rules.wonders.insert(
         "naval_grant".into(),
@@ -518,6 +519,7 @@ fn ordinary_free_grants_receive_no_instruction_and_queries_are_pure() {
         .find(|(_, u)| u.kind == "galley")
         .unwrap();
     assert_eq!(unit.training_movement_bonus, 0);
+    assert_eq!(sim.game.systems.tactics.strongest_melee, history);
     let before = sim.snapshot_json().unwrap();
     assert_eq!(
         tactics::training_movement_bonus(&sim.rules, &sim.game, city, "warrior"),
@@ -541,6 +543,10 @@ fn victoria_district_completion_grant_has_movement_but_no_city_experience() {
         .expect("Dockyard completion grants Victoria a naval unit");
     assert_eq!(unit.training_movement_bonus, 1);
     assert_eq!(unit.training_experience_percent, 0);
+    assert_eq!(
+        sim.game.systems.tactics.strongest_melee[&PlayerId(0)],
+        sim.rules.units["galley"].melee,
+    );
     assert_eq!(unit.plot, sim.game.districts.get(district).unwrap().plot);
     assert_eq!(unit.movement, movement(&sim, id));
     assert_eq!(sim.game.cities.get(city).unwrap().production, None);

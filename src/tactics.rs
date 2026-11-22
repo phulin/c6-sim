@@ -25,6 +25,7 @@ pub struct TacticsState {
     pub city_attack_counts: BTreeMap<CityId, u32>,
     #[serde(default)]
     pub strongest_ranged: BTreeMap<PlayerId, i32>,
+    /// Start Era seed and strongest eligible melee strength recorded on acquisition or upgrade.
     #[serde(default)]
     pub strongest_melee: BTreeMap<PlayerId, i32>,
 }
@@ -933,8 +934,8 @@ pub(crate) use paradrop::{
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
 mod cities;
-pub(crate) use cities::empire_melee_baseline;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
+pub(crate) use cities::{garrisoned_district_base_strength, historical_district_base_strength};
 mod experience;
 pub use experience::{
     Experience, experience_gain, inherited_experience_percent, shared_experience_gain,
@@ -1531,7 +1532,7 @@ fn experience_required_at_speed(already_selected: usize, speed_percent: u32) -> 
     u32::try_from(scaled.max(1)).unwrap_or(u32::MAX)
 }
 
-/// Record trained ranged strength so city bombardment does not weaken when a unit is lost.
+/// Keep the strongest eligible unit stats from production, purchase and upgrades.
 pub fn on_unit_created(rules: &Ruleset, game: &mut Game, id: UnitId) {
     cities::record_unit_strength(rules, game, id);
 }
@@ -1705,7 +1706,6 @@ pub fn grant_formation(
         return Err("formation grant is unavailable for this unit".into());
     }
     game.systems.tactics.units.entry(id).or_default().formation = value.size();
-    cities::record_unit_strength(rules, game, id);
     Ok(())
 }
 /// Clear one unguarded outpost. Entry and coastal raids share the same callbacks.

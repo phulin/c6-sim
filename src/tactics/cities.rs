@@ -33,19 +33,47 @@ fn owned_non_air_units<'a>(
         })
 }
 
-pub(crate) fn empire_melee_baseline(rules: &Ruleset, game: &Game, owner: PlayerId) -> i32 {
-    owned_non_air_units(rules, game, owner)
-        .map(|(id, u, d)| base_melee(game, id, u, d))
-        .max()
+pub(crate) fn historical_district_base_strength(game: &Game, city: &City) -> i32 {
+    let owner = if game
+        .players
+        .get(city.owner)
+        .is_some_and(|p| p.kind == PlayerKind::FreeCities)
+    {
+        city.founder
+    } else {
+        city.owner
+    };
+    game.systems
+        .tactics
+        .strongest_melee
+        .get(&owner)
+        .copied()
         .unwrap_or(0)
-        .max(
-            game.systems
-                .tactics
-                .strongest_melee
-                .get(&owner)
-                .copied()
-                .unwrap_or(0),
-        )
+        .saturating_sub(10)
+}
+
+pub(crate) fn garrisoned_district_base_strength(
+    rules: &Ruleset,
+    game: &Game,
+    city: &City,
+    plot: PlotId,
+) -> i32 {
+    let garrison = owned_non_air_units(rules, game, city.owner)
+        .filter(|(_, unit, _)| {
+            unit.plot == plot && unit.hp > 0 && !unit.embarked && military(rules, unit)
+        })
+        .map(|(id, unit, def)| (id, unit, base_melee(game, id, unit, def)))
+        .reduce(|best, candidate| {
+            if candidate.2 > best.2 {
+                candidate
+            } else {
+                best
+            }
+        })
+        .map_or(0, |(id, unit, strength)| {
+            strength - crate::query::unit_injury_penalty(rules, game, id, unit)
+        });
+    historical_district_base_strength(game, city).max(garrison)
 }
 
 fn city_damage_penalty(hp: i32) -> i32 {
@@ -60,22 +88,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
     let Some(p) = game.players.get(c.owner) else {
         return 0;
     };
-    let (mut current, mut garrison) = (0, 0);
-    for (id, u, d) in owned_non_air_units(rules, game, c.owner) {
-        let strength = base_melee(game, id, u, d);
-        current = current.max(strength);
-        if u.plot == c.plot && !u.embarked {
-            garrison = garrison.max(strength);
-        }
-    }
-    let strongest = current.max(
-        game.systems
-            .tactics
-            .strongest_melee
-            .get(&c.owner)
-            .copied()
-            .unwrap_or(0),
-    );
+    let baseline = garrisoned_district_base_strength(rules, game, c, c.plot);
     let districts = c
         .districts
         .iter()
@@ -120,7 +133,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
         0
     };
     let policy = crate::modifier::city_policy_defense_strength(rules, game, city);
-    ((strongest - 10).max(garrison)
+    (baseline
         + wall_bonus
         + 2 * districts
         + 3 * i32::from(game.board.get(c.plot).is_some_and(|t| t.hills))
@@ -166,7 +179,7 @@ pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(d) = rules.units.get(&u.kind) else {
         return;
     };
-    if d.domain == Domain::Air {
+    if !crate::formation_production::eligible(d) {
         return;
     }
     let owner = u.owner;

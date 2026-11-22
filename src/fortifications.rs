@@ -647,11 +647,10 @@ pub fn district_defense(rules: &Ruleset, game: &Game, district: DistrictId) -> i
     let Some(s) = site(rules, game, FortifiedSiteId::District(district)) else {
         return 0;
     };
-    // Bounded district profile: historical empire baseline, wall levels, policies,
-    // diplomacy and district terrain; no center garrison or Palace substitution.
-    let baseline = crate::tactics::empire_melee_baseline(rules, game, s.owner);
+    let city = game.cities.get(s.city).expect("fortified site's city");
+    let baseline = crate::tactics::garrisoned_district_base_strength(rules, game, city, d.plot);
     let policy = crate::modifier::city_policy_defense_strength(rules, game, s.city);
-    ((baseline - 10).max(0)
+    (baseline
         + 3 * i32::from(game.board.get(d.plot).is_some_and(|t| t.hills))
         + if s.remaining > 0 {
             3 * i32::from(crate::tactics::wall_level(game, s.city).min(3))

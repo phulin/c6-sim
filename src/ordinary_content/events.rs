@@ -8,6 +8,7 @@ pub enum UnitGrantSource {
     #[default]
     Other,
     AncestralHall,
+    StatueOfZeus,
 }
 
 impl UnitGrantSource {
@@ -78,7 +79,7 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
     };
     let Some(plot) = plot else { return false };
     let source = match grant.source {
-        UnitGrantSource::Other => UnitAcquisitionSource::Grant,
+        UnitGrantSource::Other | UnitGrantSource::StatueOfZeus => UnitAcquisitionSource::Grant,
         UnitGrantSource::AncestralHall => UnitAcquisitionSource::AncestralHall,
     };
     let id = crate::engine::create_unit_in_city_with_origin(
@@ -91,6 +92,9 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
         source,
     );
     crate::formation_production::grant(rules, game, id, key);
+    if grant.source == UnitGrantSource::StatueOfZeus {
+        crate::tactics::on_unit_created(rules, game, id);
+    }
     true
 }
 pub(crate) fn grant_units(
@@ -217,6 +221,17 @@ fn complete_wonder(
                     grant_units(rules, game, actor, city, key, count)
                 }
             }
+            WonderGrant::Unit(ref kind, count) if key == "statue_of_zeus" => deploy_grant(
+                rules,
+                game,
+                PendingUnitGrant {
+                    actor,
+                    city,
+                    order: kind.as_str().into(),
+                    remaining: count,
+                    source: UnitGrantSource::StatueOfZeus,
+                },
+            ),
             WonderGrant::Unit(ref k, count) => grant_units(rules, game, actor, city, k, count),
             WonderGrant::Envoys(n) => game.players.get_mut(actor).unwrap().unassigned_envoys += n,
             WonderGrant::GovernorTitles(n) => {

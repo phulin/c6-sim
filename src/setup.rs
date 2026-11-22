@@ -703,6 +703,13 @@ pub fn new_game_with_roster(
             ),
             ..Player::default()
         });
+        let (melee, ranged) = config
+            .start_era
+            .starting_combat_history(kind == PlayerKind::CityState);
+        game.systems.tactics.strongest_melee.insert(owner, melee);
+        if ranged > 0 {
+            game.systems.tactics.strongest_ranged.insert(owner, ranged);
+        }
         if kind == PlayerKind::Major {
             if game_difficulty::opponent_level(&game, owner) == Some(GameDifficulty::King) {
                 let (builder, def) = start_era::resolve_roster_unit(

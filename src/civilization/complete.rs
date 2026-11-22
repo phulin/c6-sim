@@ -332,6 +332,7 @@ fn free_cavalry(r: &Ruleset, g: &mut Game, actor: PlayerId, plot: PlotId) {
             .entry(id)
             .or_default()
             .resource_exempt = true;
+        crate::tactics::on_unit_created(r, g, id);
     }
 }
 fn road_path(g: &mut Game, mut from: PlotId, to: PlotId, actor: PlayerId) {

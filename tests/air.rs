@@ -2717,7 +2717,8 @@ fn airlift_lands_on_foreign_land_with_directional_open_borders() {
     let band = unit(&mut game, actor.0, "rock_band", 0);
     let builder = unit(&mut game, actor.0, "builder", 2);
     let missionary = unit(&mut game, actor.0, "missionary", 2);
-    game.systems.tactics.strongest_melee.insert(rival, 20);
+    game.systems.tactics.strongest_melee.remove(&rival);
+    unit(&mut game, rival.0, "warrior", 14);
     for (_, player) in game.players.iter_mut() {
         player.civics.insert("early_empire".into());
     }
@@ -2771,6 +2772,10 @@ fn airlift_lands_on_foreign_land_with_directional_open_borders() {
     (treaty.from, treaty.to) = (rival, actor);
     assert_admission(&sim, &order, true);
     assert_admission(&sim, &foreign_order, false);
+    assert_admission(&sim, &city_order, true);
+    sim.game.systems.tactics.strongest_melee.insert(rival, 10);
+    assert_admission(&sim, &city_order, true);
+    sim.game.systems.tactics.strongest_melee.insert(rival, 11);
     assert_admission(&sim, &city_order, false);
     let mut peaceful = Simulator {
         rules: sim.rules.clone(),

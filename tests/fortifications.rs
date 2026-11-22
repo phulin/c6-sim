@@ -276,7 +276,7 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     let owner = PlayerId(1);
     let plot = s.game.cities.get(city).unwrap().plot;
     let guard = unit(&mut s, owner.0, "archer", plot);
-    unit(&mut s, owner.0, "fighter", PlotId(150));
+    unit(&mut s, owner.0, "fighter", plot);
     unit(&mut s, 0, "giant_death_robot", PlotId(0));
     s.game.systems.tactics.strongest_melee.remove(&owner);
     s.game.systems.tactics.strongest_ranged.remove(&owner);
@@ -293,10 +293,21 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     let ranged = archer.ranged + 10;
     assert_eq!(city_defense(&s), melee + 4);
     assert_eq!(city_ranged(&s), ranged);
-    assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 10);
+    assert_eq!(f::district_defense(&s.rules, &s.game, district), 1);
+
+    let galley = unit(&mut s, owner.0, "galley", plot);
+    s.game.units.get_mut(galley).unwrap().hp = 20;
+    assert_eq!(city_defense(&s), s.rules.units["galley"].melee - 8 + 4);
+    s.game.units.get_mut(galley).unwrap().plot = PlotId(150);
+
+    s.game.units.get_mut(guard).unwrap().hp = 50;
+    assert_eq!(city_defense(&s), melee + 4 - 5);
+    s.game.units.get_mut(guard).unwrap().plot = s.game.districts.get(district).unwrap().plot;
+    assert_eq!(city_defense(&s), 4);
+    assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 5);
 
     s.game.units.get_mut(guard).unwrap().embarked = true;
-    assert_eq!(city_defense(&s), melee - 10 + 4);
+    assert_eq!(f::district_defense(&s.rules, &s.game, district), 1);
     tactics::on_unit_created(&s.rules, &mut s.game, guard);
     s.game.units.remove(guard);
     s.game.systems.tactics.units.remove(&guard);
@@ -309,6 +320,75 @@ fn city_and_district_strength_use_eligible_owned_units_and_keep_history() {
     assert_eq!(city_defense(&s), melee - 10 + 4);
     assert_eq!(city_ranged(&s), ranged);
     assert_eq!(f::district_defense(&s.rules, &s.game, district), melee - 10);
+}
+
+#[test]
+fn purchased_and_upgraded_unit_strength_outlives_the_unit_and_snapshot() {
+    let (mut sim, _, city, district, _) = fixture();
+    let owner = PlayerId(1);
+    activate(&mut sim, owner);
+    let player = sim.game.players.get_mut(owner).unwrap();
+    player.technologies.insert("bronze_working".into());
+    player.gold = 100_000;
+
+    sim.execute(
+        owner,
+        Command::Purchase {
+            city,
+            item: Production::Unit("spearman".into()),
+            currency: c6_sim::engine::Currency::Gold,
+        },
+    )
+    .unwrap();
+    let spearman = sim.game.players.get(owner).unwrap().units[0];
+    let strength = sim.rules.units["spearman"].melee;
+    let district_defense = |sim: &Simulator| f::district_defense(&sim.rules, &sim.game, district);
+    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
+    assert_eq!(district_defense(&sim), strength);
+    sim.game.units.get_mut(spearman).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
+    assert_eq!(district_defense(&sim), strength - 10);
+
+    tactics::grant_formation(
+        &sim.rules,
+        &mut sim.game,
+        spearman,
+        tactics::Formation::CorpsOrFleet,
+    )
+    .unwrap();
+    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
+    sim.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("military_tactics".into());
+    sim.execute(owner, Command::UpgradeUnit { unit: spearman })
+        .unwrap();
+    let strength = sim.rules.units["pikeman"].melee + 10;
+    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
+
+    sim.execute(owner, Command::DisbandUnit { unit: spearman })
+        .unwrap();
+    assert!(!sim.game.units.contains(spearman));
+    let apostle = unit(&mut sim, owner.0, "apostle", PlotId(150));
+    tactics::on_unit_created(&sim.rules, &mut sim.game, apostle);
+    assert_eq!(sim.game.systems.tactics.strongest_melee[&owner], strength);
+    let saved = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    assert_eq!(district_defense(&restored), strength - 10);
+}
+
+#[test]
+fn free_city_district_uses_its_founders_training_history() {
+    let (mut sim, _, city, district, _) = fixture();
+    let founder = PlayerId(0);
+    let current = PlayerId(1);
+    sim.game.cities.get_mut(city).unwrap().founder = founder;
+    sim.game.systems.tactics.strongest_melee.insert(founder, 40);
+    sim.game.systems.tactics.strongest_melee.insert(current, 25);
+    assert_eq!(f::district_defense(&sim.rules, &sim.game, district), 15);
+    sim.game.players.get_mut(current).unwrap().kind = c6_sim::model::PlayerKind::FreeCities;
+    assert_eq!(f::district_defense(&sim.rules, &sim.game, district), 30);
 }
 
 #[test]

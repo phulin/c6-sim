@@ -1772,7 +1772,9 @@ pub(super) fn spawn_unit_with_origin(
     if key == "spy" {
         crate::espionage::initialize(game, id, actor);
     }
-    crate::tactics::on_unit_created(rules, game, id);
+    if source == UnitAcquisitionSource::DistrictGrant {
+        crate::tactics::on_unit_created(rules, game, id);
+    }
     let production_source = match source {
         UnitAcquisitionSource::Production => ProductionSource::Production,
         UnitAcquisitionSource::Purchase => ProductionSource::Purchase,
@@ -2410,6 +2412,12 @@ pub(super) fn complete_production(
                     .insert(unit, crate::air::Aircraft { base, patrol: None });
             }
             crate::formation_production::grant(rules, game, unit, &k);
+            if matches!(
+                source,
+                ProductionSource::Production | ProductionSource::Purchase
+            ) {
+                crate::tactics::on_unit_created(rules, game, unit);
+            }
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::Building(k) => {

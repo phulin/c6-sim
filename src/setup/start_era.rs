@@ -85,6 +85,21 @@ impl StartEra {
         self.profile().traders
     }
 
+    /// Initial (melee, ranged) training history for this Start Era.
+    pub(super) const fn starting_combat_history(self, city_state: bool) -> (i32, i32) {
+        match (self, city_state) {
+            (Self::Ancient, false) => (20, 0),
+            (Self::Ancient, true) => (25, 0),
+            (Self::Classical, false) => (35, 0),
+            (Self::Classical, true) => (40, 0),
+            (Self::Medieval, _) => (35, 25),
+            (Self::Renaissance | Self::Industrial, _) => (50, 40),
+            (Self::Modern, _) => (50, 60),
+            (Self::Atomic, _) => (70, 60),
+            (Self::Information, _) => (70, 75),
+        }
+    }
+
     /// Ancient wonders expire in Medieval starts, Classical in Renaissance, and so on.
     pub(crate) fn allows_wonder(self, rules: &Ruleset, def: &crate::rules::WonderDef) -> bool {
         let start = self.era() as u8;

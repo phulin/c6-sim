@@ -33,7 +33,9 @@ fn scenario(naval: bool, size: u8, civics: &[&str]) -> (Simulator, UnitId, CityI
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;
@@ -193,7 +195,7 @@ fn installed_traits_control_award_and_land_unlocks() {
     }
 }
 #[test]
-fn reward_preserves_captor_and_only_changes_formation_and_strength_history() {
+fn reward_preserves_captor_and_does_not_raise_training_history() {
     let (mut awarded, id, city) = scenario(false, 1, &["mercenaries"]);
     let mut control_rules = (*awarded.rules).clone();
     control_rules
@@ -219,16 +221,9 @@ fn reward_preserves_captor_and_only_changes_formation_and_strength_history() {
     assert_eq!(awarded.game.units.get(id).unwrap().promotions.len(), 1);
     assert!(awarded.game.units.get(id).unwrap().experience > 17);
     assert_eq!(tactics::formation(&awarded.game, id), 2);
-    assert!(
-        awarded.game.systems.tactics.strongest_melee[&PlayerId(0)]
-            > control
-                .game
-                .systems
-                .tactics
-                .strongest_melee
-                .get(&PlayerId(0))
-                .copied()
-                .unwrap_or(0)
+    assert_eq!(
+        awarded.game.systems.tactics.strongest_melee,
+        control.game.systems.tactics.strongest_melee
     );
     let o =
         c6_sim::visibility::observe_with_rules(&awarded.rules, &awarded.game, PlayerId(0)).unwrap();
