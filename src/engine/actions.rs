@@ -1891,7 +1891,6 @@ fn combat(
         + crate::diplomacy::visibility_combat_bonus(game, attacker.owner, owner)
         + crate::diplomacy::alliance_combat_bonus(game, attacker.owner, owner)
         + crate::civilization::enkidu::strength(rules, game, attacker.owner, owner)
-        + crate::religion::military_strength_bonus(game, &attacker, plot)
         + crate::civilization::complete::strength(rules, game, id, opponent, true, plot)
         + crate::geography::combat_bonus_at(game, id, plot);
     let defense = match &target {
@@ -1908,7 +1907,6 @@ fn combat(
                 + crate::diplomacy::alliance_combat_bonus(game, u.owner, attacker.owner)
                 + crate::civilization::enkidu::strength(rules, game, u.owner, attacker.owner)
                 + crate::diplomacy::defensive_unit_bonus(game, u.owner, u.plot)
-                + crate::religion::military_strength_bonus(game, u, attacker.plot)
                 + crate::civilization::complete::strength(
                     rules,
                     game,

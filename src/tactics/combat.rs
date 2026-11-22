@@ -249,6 +249,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             crate::congress::emergency_combat_bonus(game, u.owner, owner)
         });
     bonus
+        + crate::religion::military_strength_bonus(rules, game, u)
         + policy_combat_modifier(rules, game, id, ctx)
         + emergency
         + crate::setup::game_difficulty::modifiers(game, u.owner).combat

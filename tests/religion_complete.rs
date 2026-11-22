@@ -479,8 +479,16 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
             .any(|(_, u)| u.kind == "warrior_monk" && u.religion == Some(faith))
     );
     religion::force_majority(&mut g, b, faith);
+    let foreign_center = g.cities.get(b).unwrap().plot;
+    g.cities
+        .get_mut(b)
+        .unwrap()
+        .territory
+        .insert(foreign_center);
+    g.board.get_mut(foreign_center).unwrap().owner = Some(PlayerId(1));
+    let military = add_unit(&mut g, PlayerId(0), foreign_center, "warrior", None, 0);
     assert_eq!(
-        religion::military_strength_bonus(&g, g.units.get(id).unwrap(), PlotId(11)),
+        religion::military_strength_bonus(&r, &g, g.units.get(military).unwrap()),
         10
     );
     let c = g.cities.insert(City {
@@ -495,6 +503,222 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
     assert_eq!(religion::majority(g.cities.get(c).unwrap()), Some(faith));
     assert_eq!(religion::loyalty_bonus(&g, a), 3);
 }
+#[test]
+fn territorial_beliefs_follow_the_current_city_assignment_owner_and_majority() {
+    let (rules, mut game, home, foreign) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let faith = found(&rules, &mut game, home);
+    game.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("crusade".into());
+    religion::force_majority(&mut game, foreign, faith);
+    let foreign_center = game.cities.get(foreign).unwrap().plot;
+    let plot = game
+        .board
+        .neighbors(foreign_center)
+        .into_iter()
+        .find(|&plot| plot != game.cities.get(home).unwrap().plot)
+        .unwrap();
+    let warrior = add_unit(&mut game, actor, plot, "warrior", None, 0);
+    let bonus = |game: &Game| {
+        religion::military_strength_bonus(&rules, game, game.units.get(warrior).unwrap())
+    };
+
+    game.board.get_mut(plot).unwrap().owner = None;
+    assert_eq!(bonus(&game), 0, "unclaimed tile inside the old radius");
+    game.board.get_mut(plot).unwrap().owner = Some(rival);
+    assert_eq!(bonus(&game), 0, "ownership alone does not assign a city");
+
+    let unconverted = game.cities.insert(City {
+        owner: rival,
+        founder: rival,
+        population: 4,
+        territory: [plot].into(),
+        ..Default::default()
+    });
+    game.players
+        .get_mut(rival)
+        .unwrap()
+        .cities
+        .push(unconverted);
+    assert_eq!(bonus(&game), 0, "nearby converted city has no effect");
+
+    let district = game.districts.insert(District {
+        city: unconverted,
+        plot,
+        kind: "holy_site".into(),
+        ..Default::default()
+    });
+    game.board.get_mut(plot).unwrap().district = Some(district);
+    game.cities.get_mut(foreign).unwrap().territory.insert(plot);
+    assert_eq!(
+        bonus(&game),
+        0,
+        "the district link resolves overlapping claims"
+    );
+
+    game.board.get_mut(plot).unwrap().district = None;
+    game.districts.remove(district);
+    game.cities
+        .get_mut(unconverted)
+        .unwrap()
+        .territory
+        .remove(&plot);
+    assert_eq!(bonus(&game), 10);
+
+    let apostle = add_unit(&mut game, actor, plot, "apostle", Some(faith), 3);
+    assert_eq!(
+        religion::military_strength_bonus(&rules, &game, game.units.get(apostle).unwrap()),
+        0
+    );
+    let city = game.cities.get_mut(foreign).unwrap();
+    city.religion_followers.insert(faith, 2);
+    assert_eq!(bonus(&game), 0, "exactly half is below a majority");
+    game.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .insert(faith, 3);
+    assert_eq!(bonus(&game), 10);
+
+    let set_enhancer = |game: &mut Game, previous: &str, next: &str| {
+        let beliefs = &mut game.world.religions.get_mut(faith).unwrap().beliefs;
+        beliefs.remove(previous);
+        beliefs.insert(next.into());
+    };
+    set_enhancer(&mut game, "crusade", "defender_of_the_faith");
+    assert_eq!(
+        bonus(&game),
+        0,
+        "a foreign rival's city is outside friendly territory"
+    );
+    let alliance = c6_sim::diplomacy::Alliance {
+        a: actor,
+        b: rival,
+        kind: c6_sim::diplomacy::AllianceKind::Military,
+        experience: 0,
+        until: game.turn + 1,
+        boost_elapsed: 0,
+    };
+    game.systems
+        .diplomacy
+        .alliances
+        .insert(Diplomacy::key(actor, rival), alliance);
+    assert_eq!(bonus(&game), 5, "an ally's converted city is friendly");
+    game.turn += 1;
+    assert_eq!(bonus(&game), 0, "the alliance is no longer active");
+    set_enhancer(&mut game, "defender_of_the_faith", "crusade");
+
+    c6_sim::engine::transfer_city(&rules, &mut game, foreign, actor).unwrap();
+    assert_eq!(bonus(&game), 0, "Crusade ends when the city changes hands");
+    set_enhancer(&mut game, "crusade", "defender_of_the_faith");
+    assert_eq!(bonus(&game), 5, "the city is now friendly");
+}
+
+#[test]
+fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
+    use c6_sim::{
+        engine::{AttackMode, AttackTarget, Command as EngineCommand, Simulator},
+        tactics::combat_damage,
+    };
+    use std::sync::Arc;
+
+    let (mut rules, mut game, home, foreign) = fixture();
+    for civilization in rules.civilizations.values_mut() {
+        civilization.abilities.clear();
+    }
+    for leader in rules.leaders.values_mut() {
+        leader.abilities.clear();
+    }
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    game.units = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+    }
+    game.diplomacy.relation_mut(actor, rival).at_war = true;
+    let target_plot = game.cities.get(foreign).unwrap().plot;
+    let origin = game
+        .board
+        .neighbors(target_plot)
+        .into_iter()
+        .find(|&plot| plot != game.cities.get(home).unwrap().plot)
+        .unwrap();
+    for plot in [origin, target_plot] {
+        *game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+    }
+    game.board.get_mut(target_plot).unwrap().owner = Some(rival);
+    game.cities
+        .get_mut(foreign)
+        .unwrap()
+        .territory
+        .insert(target_plot);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(target_plot);
+
+    let attacker = add_unit(&mut game, actor, origin, "archer", None, 0);
+    let defender = add_unit(&mut game, rival, target_plot, "warrior", None, 0);
+    let command = EngineCommand::Attack {
+        mode: AttackMode::Ranged,
+        attacker,
+        target: AttackTarget::Unit(defender),
+    };
+    let rules = Arc::new(rules);
+    let damage = |game: Game| {
+        let mut sim = Simulator {
+            rules: rules.clone(),
+            game,
+        };
+        sim.execute(actor, command.clone()).unwrap();
+        100 - sim.game.units.get(defender).unwrap().hp
+    };
+    let roll = 24 + game.rng.gameplay.clone().below(13).unwrap();
+    let baseline = rules.units["archer"].ranged - rules.units["warrior"].melee;
+    assert_eq!(damage(game.clone()), combat_damage(baseline, roll));
+
+    let crusade = found(&rules, &mut game, home);
+    game.world
+        .religions
+        .get_mut(crusade)
+        .unwrap()
+        .beliefs
+        .insert("crusade".into());
+    religion::force_majority(&mut game, foreign, crusade);
+    assert_eq!(
+        damage(game.clone()),
+        combat_damage(baseline, roll),
+        "the attacker remains outside the converted border"
+    );
+    let mut crusading = game.clone();
+    crusading.board.get_mut(origin).unwrap().owner = Some(rival);
+    crusading
+        .cities
+        .get_mut(foreign)
+        .unwrap()
+        .territory
+        .insert(origin);
+    assert_eq!(damage(crusading), combat_damage(baseline + 10, roll));
+
+    let defender_faith = game.world.religions.insert(Religion {
+        founder: rival,
+        beliefs: ["defender_of_the_faith".into()].into(),
+        ..Default::default()
+    });
+    game.players.get_mut(rival).unwrap().religion = Some(defender_faith);
+    game.cities.get_mut(foreign).unwrap().religion_followers = [(defender_faith, 4)].into();
+    assert_eq!(damage(game), combat_damage(baseline - 5, roll));
+}
+
 #[test]
 fn observations_redact_hidden_city_pressure_and_promotion_offers() {
     let (r, mut g, a, b) = fixture();

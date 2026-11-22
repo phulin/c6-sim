@@ -67,28 +67,62 @@ pub fn production_bonus(
         Some(Era::Ancient),
     )
 }
-pub fn military_strength_bonus(game: &Game, unit: &Unit, opponent_plot: PlotId) -> i32 {
-    if !game.players.contains(unit.owner) {
+/// Territorial beliefs use the military unit's current plot, including an aircraft's
+/// base or patrol position. Defender of the Faith uses ordinary friendly territory.
+pub fn military_strength_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
+    use crate::rules::UnitClass;
+
+    if !rules.units.get(&unit.kind).is_some_and(|def| {
+        !matches!(
+            def.class,
+            UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+        )
+    }) {
         return 0;
     }
-    let mut bonus = 0;
-    if let Some(r) = effective_religion(game, unit.owner) {
-        for (_, c) in game
-            .cities
-            .iter()
-            .filter(|(_, c)| majority(c) == Some(r) && near(game, c.plot, opponent_plot, 6))
-        {
-            if c.owner != unit.owner && has(game, r, "crusade") {
-                bonus += 10;
-                break;
-            }
-            if c.owner == unit.owner && has(game, r, "defender_of_the_faith") {
-                bonus += 5;
-                break;
-            }
-        }
+    let Some(religion) = effective_religion(game, unit.owner) else {
+        return 0;
+    };
+    let Some(plot) = game.board.get(unit.plot) else {
+        return 0;
+    };
+    let Some(owner) = plot.owner else {
+        return 0;
+    };
+    let strength = if owner != unit.owner && has(game, religion, "crusade") {
+        10
+    } else if has(game, religion, "defender_of_the_faith")
+        && crate::territory::from_game(game, unit.owner, Some(owner)).is_friendly()
+    {
+        5
+    } else {
+        return 0;
+    };
+    let qualifies = |id| {
+        game.cities.get(id).is_some_and(|city| {
+            city.owner == owner
+                && city.territory.contains(&unit.plot)
+                && majority(city) == Some(religion)
+        })
+    };
+    // Older territory can overlap. Explicit site links identify which city owns the site.
+    let linked_city = plot.city.or_else(|| {
+        plot.district
+            .and_then(|id| game.districts.get(id))
+            .map(|district| district.city)
+    });
+    if linked_city.map_or_else(
+        || {
+            game.players
+                .get(owner)
+                .is_some_and(|player| player.cities.iter().copied().any(qualifies))
+        },
+        qualifies,
+    ) {
+        strength
+    } else {
+        0
     }
-    bonus
 }
 pub fn movement_ignores_terrain(game: &Game, unit: &Unit) -> bool {
     unit.religion.is_some_and(|r| {
