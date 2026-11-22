@@ -1071,23 +1071,28 @@ pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId)
 }
 
 pub(crate) fn settle_arsenal_maintenance(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    if let Some(a) = game.systems.air.arsenals.get(&actor) {
-        let discount: i32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
-            .filter_map(|effect| match effect {
-                crate::ordinary_content::PolicyEffect::NuclearMaintenanceDiscount(percent) => {
-                    Some(percent)
-                }
-                _ => None,
-            })
-            .sum();
-        let maintenance = (i64::from(a.nuclear) * 1400 + i64::from(a.thermonuclear) * 1600)
-            * i64::from(100 - discount.clamp(0, 100))
-            / 100;
-        if let Some(p) = game.players.get_mut(actor) {
-            p.gold = (i64::from(p.gold) - maintenance)
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        }
+    let maintenance = arsenal_gold_maintenance(rules, game, actor);
+    if let Some(p) = game.players.get_mut(actor) {
+        p.gold = (i64::from(p.gold) - maintenance).clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+            as i32;
     }
+}
+
+pub(crate) fn arsenal_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    let Some(arsenal) = game.systems.air.arsenals.get(&actor) else {
+        return 0;
+    };
+    let discount: i32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
+        .filter_map(|effect| match effect {
+            crate::ordinary_content::PolicyEffect::NuclearMaintenanceDiscount(percent) => {
+                Some(percent)
+            }
+            _ => None,
+        })
+        .sum();
+    (i64::from(arsenal.nuclear) * 1400 + i64::from(arsenal.thermonuclear) * 1600)
+        * i64::from(100 - discount.clamp(0, 100))
+        / 100
 }
 
 pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

@@ -5,7 +5,8 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     if active_major(game, actor) {
         events.extend(crate::trade::on_player_turn(rules, game, actor));
         crate::religion::settle_recurring_income(rules, game, actor);
-        events.extend(settle_special_budgets(rules, game, actor));
+        crate::air::settle_arsenal_maintenance(rules, game, actor);
+        events.extend(crate::congress::on_player_turn(rules, game, actor));
     }
     events.extend(settle_closing_systems(
         rules,
@@ -57,7 +58,7 @@ pub(crate) fn settle_post_city_economy(
         return vec![];
     }
     let mut events = crate::trade::on_player_turn(rules, game, actor);
-    events.extend(settle_special_budgets(rules, game, actor));
+    events.extend(crate::congress::on_player_turn(rules, game, actor));
     events
 }
 
@@ -65,11 +66,6 @@ fn active_major(game: &Game, actor: PlayerId) -> bool {
     game.players
         .get(actor)
         .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
-}
-
-fn settle_special_budgets(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    crate::air::settle_arsenal_maintenance(rules, game, actor);
-    crate::congress::on_player_turn(rules, game, actor)
 }
 
 fn settle_diplomatic_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

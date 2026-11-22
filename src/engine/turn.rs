@@ -199,8 +199,6 @@ fn settle_owner_economy(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
-    let opening_gold = game.players.get(actor).unwrap().gold;
-
     // Power uses the stockpile after strategic resource income and unit upkeep.
     crate::unit_economy::settle_resources(rules, game, actor);
     if !game.players.get(actor).unwrap().cities.is_empty() {
@@ -215,8 +213,6 @@ fn settle_owner_economy(
     settle_semantic_effects(rules, game, events);
     events.extend(crate::systems::settle_post_city_economy(rules, game, actor));
     settle_semantic_effects(rules, game, events);
-    // Bankruptcy sees recurring income, upkeep and their completion effects.
-    events.extend(crate::bankruptcy::settle(rules, game, actor, opening_gold));
     crate::government::finish_settlement(game, actor);
 }
 
@@ -293,17 +289,24 @@ impl OwnerIncome {
                 city.yields.gold,
             ))
         });
-        let maintenance = query::owner_gold_maintenance(rules, game, actor);
+        let maintenance = i64::from(query::owner_gold_maintenance(rules, game, actor))
+            + crate::air::arsenal_gold_maintenance(rules, game, actor);
         let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
+        let (deal_income, deal_maintenance) = crate::diplomacy::installment_gold(game, actor);
+        let gross = i64::from(self.city_gold)
+            .saturating_add(i64::from(self.policy.gold))
+            .saturating_add(deal_income);
+        let income = crate::setup::game_difficulty::recurring_income(gross, percent);
         let p = game.players.get_mut(actor).unwrap();
-        let treasury = crate::setup::game_difficulty::add_recurring_income(
-            p.gold,
-            self.city_gold,
-            self.policy.gold,
-            percent,
-        )
-        .saturating_sub(maintenance);
-        p.gold = i64::from(treasury)
+        let opening_gold = if p.kind.uses_gold_budget() {
+            p.gold.max(0)
+        } else {
+            p.gold
+        };
+        p.gold = i64::from(opening_gold)
+            .saturating_add(income)
+            .saturating_sub(maintenance)
+            .saturating_sub(deal_maintenance)
             .saturating_sub(siphon_losses)
             .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         if p.kind == PlayerKind::Major {
@@ -339,7 +342,21 @@ fn settle_owner_income(
     if income.settle_research(rules, game, actor, ResearchKind::Technology, events) {
         income = OwnerIncome::read(rules, game, actor);
     }
+    let old_penalty = crate::bankruptcy::amenity_penalty(game, actor);
     income.settle_treasury(rules, game, actor);
+    let bankruptcy = crate::bankruptcy::settle(rules, game, actor);
+    let refresh =
+        !bankruptcy.is_empty() || old_penalty != crate::bankruptcy::amenity_penalty(game, actor);
+    events.extend(bankruptcy);
+    if game.players.get(actor).unwrap().kind != PlayerKind::Barbarian {
+        crate::diplomacy::finish_installments(game, events);
+    }
+    if !game.players.get(actor).unwrap().alive {
+        return Vec::new();
+    }
+    if refresh {
+        income = OwnerIncome::read(rules, game, actor);
+    }
     if income.settle_research(rules, game, actor, ResearchKind::Civic, events) {
         income = OwnerIncome::read(rules, game, actor);
     }

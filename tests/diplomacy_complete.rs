@@ -1945,7 +1945,7 @@ fn negotiated_ranges_and_representative_commands_use_saved_speed() {
 }
 
 #[test]
-fn epic_deal_round_trips_and_pays_exactly_the_accepted_rounds() {
+fn epic_deal_round_trips_and_expires_after_the_first_tax() {
     use c6_sim::action_space::ActionFamily;
 
     let (r, mut g) = fixture_at_speed(GameSpeed::Epic);
@@ -2003,20 +2003,64 @@ fn epic_deal_round_trips_and_pays_exactly_the_accepted_rounds() {
             .all(|treaty| treaty.until == 49)
     );
 
-    advance_diplomacy(&mut sim, 48);
+    while sim.game.turn < 48 {
+        super::owner_activation::next_activation(&mut sim, sender);
+    }
     assert_eq!(sim.game.players.get(sender).unwrap().gold, 100);
     assert!(d::has_open_borders(&sim.rules, &sim.game, sender, receiver));
     round_trip(&mut sim);
-    advance_diplomacy(&mut sim, 49);
+    super::owner_activation::next_activation(&mut sim, sender);
     assert_eq!(sim.game.players.get(sender).unwrap().gold, 0);
     assert!(!d::has_open_borders(
         &sim.rules, &sim.game, sender, receiver
     ));
-    advance_diplomacy(&mut sim, 50);
+    super::owner_activation::next_activation(&mut sim, sender);
     assert_eq!(
         sim.game.players.get(receiver).unwrap().gold,
         initial_receiver_gold + 4_500
     );
+}
+
+#[test]
+fn unrelated_player_can_expire_gold_before_the_participants_tax() {
+    let (rules, mut game) = fixture();
+    game.turn = 1;
+    let first = PlayerId(0);
+    let payer = PlayerId(1);
+    let recipient = PlayerId(2);
+    act(
+        &rules,
+        &mut game,
+        payer.0,
+        Command::Propose {
+            target: recipient,
+            give: Terms {
+                gold_per_turn: 100,
+                ..Terms::default()
+            },
+            receive: Terms::default(),
+            duration: 10,
+        },
+    );
+    act(
+        &rules,
+        &mut game,
+        recipient.0,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    while sim.game.turn < 11 {
+        super::owner_activation::next_activation(&mut sim, first);
+    }
+    assert!(sim.game.systems.diplomacy.treaties.is_empty());
+    assert_eq!(sim.game.players.get(payer).unwrap().gold, 99_000);
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 101_000);
+    super::owner_activation::next_activation(&mut sim, first);
+    assert_eq!(sim.game.players.get(payer).unwrap().gold, 99_000);
+    assert_eq!(sim.game.players.get(recipient).unwrap().gold, 101_000);
 }
 
 #[test]
@@ -2216,17 +2260,34 @@ fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
 #[path = "support/government.rs"]
 mod government_fixture;
 #[test]
-fn existing_asset_deals_and_foreign_round_receipts_conserve_gold_during_anarchy() {
+fn installment_receipts_are_taxed_at_the_recipients_activation_during_anarchy() {
     let (r, mut g) = fixture();
+    g.turn = 1;
     government_fixture::enter(&r, &mut g, PlayerId(1));
     let before_a = g.players.get(PlayerId(0)).unwrap().gold;
     let before_b = g.players.get(PlayerId(1)).unwrap().gold;
-    deal(&r, &mut g, Terms { gold: 1000, gold_per_turn: 100, ..Default::default() }, Terms::default(), 10);
+    deal(
+        &r,
+        &mut g,
+        Terms {
+            gold: 1000,
+            gold_per_turn: 100,
+            ..Default::default()
+        },
+        Terms::default(),
+        10,
+    );
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, before_a - 1000);
     assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, before_b + 1000);
-    g.turn += 1;
-    d::on_round(&r, &mut g);
-    assert_eq!(g.players.get(PlayerId(0)).unwrap().gold, before_a - 1100);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold, before_b + 1100);
-    assert!(g.players.get(PlayerId(1)).unwrap().in_anarchy());
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    super::owner_activation::next_activation(&mut sim, PlayerId(0));
+    assert_eq!(
+        sim.game.players.get(PlayerId(0)).unwrap().gold,
+        before_a - 1100
+    );
+    assert_eq!(
+        sim.game.players.get(PlayerId(1)).unwrap().gold,
+        before_b + 1100
+    );
+    assert!(sim.game.players.get(PlayerId(1)).unwrap().in_anarchy());
 }

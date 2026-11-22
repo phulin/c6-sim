@@ -128,13 +128,39 @@ fn adjusted_gold_maintenance(
 }
 
 pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    let Some(player) = game.players.get(actor) else {
-        return 0;
-    };
-    if !player.kind.uses_gold_budget() {
-        return 0;
-    }
-    let trait_discount = crate::civilization::complete::maintenance_discount(rules, player);
+    owner_unit_maintenance(rules, game, actor)
+        .map(|(id, def, discount, surcharge)| {
+            adjusted_gold_maintenance(
+                def,
+                crate::tactics::maintenance_percent(game, id),
+                discount,
+                surcharge,
+            )
+        })
+        .fold(0, i32::saturating_add)
+}
+
+pub(crate) fn bankruptcy_candidates<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = UnitId> + 'a {
+    owner_unit_maintenance(rules, game, actor)
+        .filter_map(|(id, def, discount, _)| (def.maintenance > discount).then_some(id))
+}
+
+fn owner_unit_maintenance<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (UnitId, &'a UnitDef, i32, i32)> + 'a {
+    let player = game
+        .players
+        .get(actor)
+        .filter(|p| p.kind.uses_gold_budget());
+    let trait_discount = player.map_or(0, |player| {
+        crate::civilization::complete::maintenance_discount(rules, player)
+    });
     let policy_effects: Vec<_> = ordinary_content::active_policy_effects(rules, game, actor)
         .filter(|effect| {
             matches!(
@@ -146,9 +172,9 @@ pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
         })
         .collect();
     player
-        .units
-        .iter()
-        .filter_map(|&id| {
+        .into_iter()
+        .flat_map(|player| &player.units)
+        .filter_map(move |&id| {
             let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
             let def = rules.units.get(&unit.kind)?;
             let mut discount = trait_discount;
@@ -167,14 +193,8 @@ pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
                     _ => {}
                 }
             }
-            Some(adjusted_gold_maintenance(
-                def,
-                crate::tactics::maintenance_percent(game, id),
-                discount,
-                surcharge,
-            ))
+            Some((id, def, discount, surcharge))
         })
-        .fold(0, i32::saturating_add)
 }
 
 fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

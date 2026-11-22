@@ -19,6 +19,7 @@ mod upkeep;
 pub use observation::observed_upgrades;
 pub use resources::resource_income;
 pub(crate) use resources::{scale_resource_cost, scale_standard_amount};
+pub(crate) use upkeep::bankruptcy_candidates;
 pub use upkeep::{
     State, UpkeepFact, can_heal, gold_maintenance, settle_resources, shortage_strength,
     total_gold_maintenance, validate,

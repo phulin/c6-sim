@@ -2,6 +2,7 @@ use c6_sim::{
     action_space::from_observation,
     content::stock_ruleset,
     diplomacy::{self as d, CasusBelli, Command, GovernorKind, Promotion, Terms},
+    engine::Simulator,
     environment::{Event as EnvironmentEvent, HistoricMoment},
     ids::*,
     model::*,
@@ -9,6 +10,11 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     yields::Yields,
 };
+use std::sync::Arc;
+
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
+
 fn fixture() -> (Ruleset, Game) {
     fixture_with_barbarians(false)
 }
@@ -76,6 +82,7 @@ fn moments(game: &Game, actor: PlayerId) -> Vec<(HistoricMoment, i32)> {
 #[test]
 fn offers_require_acceptance_have_directional_access_and_ten_installments() {
     let (rules, mut game) = fixture();
+    game.turn = 1;
     let a = PlayerId(0);
     let b = PlayerId(1);
     // Both sides must unlock border agreements; the assertions exercise a grant,
@@ -117,16 +124,15 @@ fn offers_require_acceptance_have_directional_access_and_ten_installments() {
     assert_eq!(game.players.get(a).unwrap().gold, 9000);
     assert!(d::has_open_borders(&rules, &game, a, b));
     assert!(!d::has_open_borders(&rules, &game, b, a));
-    for turn in 1..=10 {
-        game.turn = turn;
-        d::on_round(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for _ in 0..10 {
+        owner_activation::next_activation(&mut sim, a);
     }
-    assert_eq!(game.players.get(a).unwrap().gold, 8000);
-    assert_eq!(game.players.get(b).unwrap().gold, 12000);
-    assert!(!d::has_open_borders(&rules, &game, a, b));
-    game.turn = 11;
-    d::on_round(&rules, &mut game);
-    assert_eq!(game.players.get(a).unwrap().gold, 8000);
+    assert_eq!(sim.game.players.get(a).unwrap().gold, 8000);
+    assert_eq!(sim.game.players.get(b).unwrap().gold, 12000);
+    assert!(!d::has_open_borders(&sim.rules, &sim.game, a, b));
+    owner_activation::next_activation(&mut sim, a);
+    assert_eq!(sim.game.players.get(a).unwrap().gold, 8000);
 }
 #[test]
 fn acceptance_rechecks_resource_and_cash_affordability() {
@@ -759,11 +765,11 @@ fn envoy_tiers_are_local_and_geneva_modifies_recurring_empire_science() {
         0
     );
     assert_eq!(
+
         c6_sim::query::player_recurring_science(&rules, &game, a),
         c6_sim::query::city_yields(&rules, &game, capital).science
     );
 }
-
 
 #[test]
 fn training_and_harvest_hooks_follow_establishment_and_promotions() {
@@ -1443,11 +1449,11 @@ fn history_count(game: &Game, actor: PlayerId, event: c6_sim::research_boosts::H
         .research_boosts
         .players
         .get(&actor)
+
         .and_then(|h| h.counters.get(&event))
         .copied()
         .unwrap_or(0)
 }
-
 
 #[test]
 fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume() {

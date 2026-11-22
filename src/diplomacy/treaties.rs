@@ -1069,7 +1069,7 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     r.friendship = false;
     r.alliance = false;
 }
-pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+pub(super) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
     let mut expired_access = BTreeSet::new();
     game.systems
@@ -1077,6 +1077,13 @@ pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .denouncements
         .retain(|_, d| d.is_active(game.turn));
     let treaties = std::mem::take(&mut game.systems.diplomacy.treaties);
+    // Deal upkeep runs after tax. Keep the expiring registrations until
+    // the first player to reach that stage this turn.
+    let due_gold_agreements: BTreeSet<_> = treaties
+        .iter()
+        .filter(|t| t.until == game.turn && t.terms.gold_per_turn > 0)
+        .map(|t| t.agreement)
+        .collect();
     for treaty in treaties {
         let living_parties = game.players.get(treaty.from).is_some_and(|p| p.alive)
             && game.players.get(treaty.to).is_some_and(|p| p.alive);
@@ -1088,45 +1095,22 @@ pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 expired_access.insert((treaty.to, treaty.from));
             }
         }
-        if living_parties && treaty.until >= game.turn {
-            let payment = treaty.terms.gold_per_turn;
-            if payment > 0 {
-                let p = game.players.get_mut(treaty.from).unwrap();
-                // Debt is retained rather than silently dropping contractual installments.
-                let before = p.gold;
-                p.gold = p.gold.saturating_sub(payment);
-                let outgoing = i64::from(p.gold) - i64::from(before);
-                let p = game.players.get_mut(treaty.to).unwrap();
-                let before = p.gold;
-                p.gold = p.gold.saturating_add(payment);
-                let incoming = i64::from(p.gold) - i64::from(before);
-                crate::bankruptcy::record_installment(game, treaty.from, outgoing);
-                crate::bankruptcy::record_installment(game, treaty.to, incoming);
-            }
-            if treaty.until > game.turn {
-                game.systems.diplomacy.treaties.push(treaty);
-            } else {
-                // Lease availability follows the active commitment.
-                events.push("Diplomatic agreement expired".into());
-            }
+        if living_parties
+            && (treaty.until > game.turn
+                || treaty.until == game.turn && due_gold_agreements.contains(&treaty.agreement))
+        {
+            game.systems.diplomacy.treaties.push(treaty);
         } else {
-            // Lease availability follows the active commitment.
             events.push("Diplomatic agreement expired".into());
         }
     }
     for (&key, r) in &mut game.diplomacy.relations {
-        r.friendship = game
-            .systems
-            .diplomacy
-            .treaties
-            .iter()
-            .any(|t| Diplomacy::key(t.from, t.to) == key && t.terms.friendship);
-        r.alliance = game
-            .systems
-            .diplomacy
-            .treaties
-            .iter()
-            .any(|t| Diplomacy::key(t.from, t.to) == key && t.terms.alliance.is_some());
+        r.friendship = game.systems.diplomacy.treaties.iter().any(|t| {
+            t.until > game.turn && Diplomacy::key(t.from, t.to) == key && t.terms.friendship
+        });
+        r.alliance = game.systems.diplomacy.treaties.iter().any(|t| {
+            t.until > game.turn && Diplomacy::key(t.from, t.to) == key && t.terms.alliance.is_some()
+        });
         // Directional grievance history is authoritative; legacy aggregate is empty.
         r.grievances = 0;
     }
@@ -1137,6 +1121,16 @@ pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         &mut events,
     );
     events
+}
+
+pub(crate) fn finish_installments(game: &mut Game, events: &mut Vec<String>) {
+    game.systems.diplomacy.treaties.retain(|t| {
+        if t.until > game.turn {
+            return true;
+        }
+        events.push("Diplomatic agreement expired".into());
+        false
+    });
 }
 pub(super) fn align_city_state_wars(game: &mut Game) -> BTreeSet<(PlayerId, PlayerId)> {
     let stale: Vec<_> = game
@@ -1792,6 +1786,44 @@ pub fn record_city_liberation(game: &mut Game, liberator: PlayerId, city: CityId
         }
     }
 }
+fn installment_commitments(
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = InstallmentCommitment> + '_ {
+    game.systems
+        .diplomacy
+        .treaties
+        .iter()
+        .filter(move |t| {
+            t.terms.gold_per_turn > 0
+                && t.until >= game.turn
+                && (t.from == actor || t.to == actor)
+                && [t.from, t.to]
+                    .into_iter()
+                    .all(|party| game.players.get(party).is_some_and(|p| p.alive))
+        })
+        .map(move |t| InstallmentCommitment {
+            gold_per_turn: if t.from == actor {
+                t.terms.gold_per_turn
+            } else {
+                -t.terms.gold_per_turn
+            },
+            until: t.until,
+        })
+}
+
+/// Each participant includes the full installment in their own income or maintenance.
+pub(crate) fn installment_gold(game: &Game, actor: PlayerId) -> (i64, i64) {
+    installment_commitments(game, actor).fold((0i64, 0i64), |(income, maintenance), installment| {
+        let gold = i64::from(installment.gold_per_turn);
+        if gold < 0 {
+            (income.saturating_sub(gold), maintenance)
+        } else {
+            (income, maintenance.saturating_add(gold))
+        }
+    })
+}
+
 pub(super) fn project_terms_budget(
     rules: &Ruleset,
     game: &Game,
@@ -1807,25 +1839,14 @@ pub(super) fn project_terms_budget(
         city_gold.saturating_add(i64::from(policy_gold)),
         difficulty.production_gold,
     );
-    let maintenance = crate::query::owner_gold_maintenance(rules, game, actor);
+    let maintenance = i64::from(crate::query::owner_gold_maintenance(rules, game, actor))
+        + crate::air::arsenal_gold_maintenance(rules, game, actor);
     Some(TermsBudget {
         treasury: p.gold,
-        net_income: income.saturating_sub(i64::from(maintenance)),
+        net_income: income.saturating_sub(maintenance),
         turn: game.turn,
-        installments: game
-            .systems
-            .diplomacy
-            .treaties
-            .iter()
-            .filter(|t| (t.from == actor || t.to == actor) && t.until > game.turn)
-            .map(|t| InstallmentCommitment {
-                gold_per_turn: if t.from == actor {
-                    t.terms.gold_per_turn
-                } else {
-                    t.terms.gold_per_turn.saturating_neg()
-                },
-                until: t.until,
-            })
+        installments: installment_commitments(game, actor)
+            .filter(|installment| installment.until > game.turn)
             .collect(),
     })
 }

@@ -812,8 +812,10 @@ fn policy_income_changes_actual_bankruptcy_threshold_without_special_casing() {
     select(&mut without, &[]);
     next_activation(&mut s, A);
     next_activation(&mut without, A);
-    assert_eq!(s.game.players.get(A).unwrap().gold, -500);
-    assert_eq!(without.game.players.get(A).unwrap().gold, -1000);
+    assert_eq!(s.game.players.get(A).unwrap().gold, 0);
+    assert_eq!(without.game.players.get(A).unwrap().gold, 0);
+    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&s.game, A), 1);
+    assert_eq!(c6_sim::bankruptcy::amenity_penalty(&without.game, A), 2);
     assert!(s.game.units.contains(warrior));
     assert!(!without.game.units.contains(warrior));
 }

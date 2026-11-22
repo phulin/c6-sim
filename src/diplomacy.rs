@@ -1188,7 +1188,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile_train_unit_quests(rules, game, None);
     reconcile_great_person_quests(rules, game);
     let mut events = reconcile_luxury_leases(rules, game);
-    events.extend(expire_and_pay(rules, game));
+    events.extend(expire_agreements(rules, game));
     advance_alliances(rules, game);
     advance_negotiation(rules, game);
     advance_levies(rules, game);
