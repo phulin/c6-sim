@@ -115,10 +115,11 @@ fn origins_share_one_evaluator_with_additive_stack_and_one_rounding() {
         melee: 10,
         ..Default::default()
     };
+    let eligible_policies = player.policies.iter().cloned().collect();
     let mut context = ProductionContext {
         rules: &rules,
         player: &player,
-        eligible_policies: &player.policies,
+        eligible_policies: &eligible_policies,
         city: &city,
         unit_key: "anything",
         unit: &unit,
@@ -406,10 +407,11 @@ fn selectors_respect_class_era_and_city_source_scope() {
         city_plot: PlotId(4),
         quantity: 1,
     }];
+    let eligible_policies = player.policies.iter().cloned().collect();
     let mut context = ProductionContext {
         rules: &rules,
         player: &player,
-        eligible_policies: &player.policies,
+        eligible_policies: &eligible_policies,
         city: &city,
         unit_key: "warrior",
         unit: &unit,

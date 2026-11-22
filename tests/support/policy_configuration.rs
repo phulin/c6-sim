@@ -68,24 +68,27 @@ pub fn select(s: &mut Simulator, actor: PlayerId, requested: &[&str]) {
         let used = if i == 3 { wildcard_used } else { counts[i] };
         for n in used..slots[i] {
             let key = format!("fixture_neutral_{}_{i}_{n}", actor.0);
-            std::sync::Arc::make_mut(&mut s.rules)
-                .policies
-                .entry(key.clone())
-                .or_insert_with(|| PolicyDef {
-                    slot: kinds[i],
-                    requirements: c6_sim::rules::Requirements {
-                        civic: Some(marker.clone()),
+            let catalog = &mut std::sync::Arc::make_mut(&mut s.rules).policies;
+            if !catalog.contains_key(&key) {
+                catalog.insert(
+                    key.clone(),
+                    PolicyDef {
+                        slot: kinds[i],
+                        requirements: c6_sim::rules::Requirements {
+                            civic: Some(marker.clone()),
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
-                    ..Default::default()
-                });
+                );
+            }
             target.push(key);
         }
     }
     if target
         .iter()
         .cloned()
-        .collect::<std::collections::BTreeSet<_>>()
+        .collect::<c6_sim::model::InstalledPolicies>()
         != s.game.players.get(actor).unwrap().policies
     {
         s.execute(actor, Command::SetPolicies { policies: target })

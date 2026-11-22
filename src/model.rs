@@ -1,5 +1,7 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
-pub use crate::rules::{compiled_districts::DistrictKind, compiled_units::UnitKind};
+pub use crate::rules::{
+    InstalledPolicies, compiled_districts::DistrictKind, compiled_units::UnitKind,
+};
 use crate::{
     hex::Board,
     ids::*,
@@ -226,7 +228,7 @@ pub struct Player {
     /// Last confirmed policy loadout turn for paid policy pricing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_policy_change_turn: Option<u32>,
-    pub policies: BTreeSet<Key>,
+    pub policies: InstalledPolicies,
     pub era: Era,
     pub era_score: i32,
     /// Live cities in ascending owner-local slot order. An authored list with
@@ -1299,6 +1301,12 @@ pub struct Game {
 }
 
 impl Game {
+    pub(crate) fn bind_policy_types(&mut self, rules: &Ruleset) {
+        for (_, player) in self.players.iter_mut() {
+            player.policies.bind(&rules.policies);
+        }
+    }
+
     pub(crate) fn bind_building_types(&mut self, rules: &Ruleset) -> Arc<BuildingNames> {
         let names = match &self.systems.building_names {
             Some(names) if names.matches(rules) => Arc::clone(names),

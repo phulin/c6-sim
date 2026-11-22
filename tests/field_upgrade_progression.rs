@@ -781,13 +781,19 @@ fn endpoint_resources_and_formation_discounts_are_applied_once() {
             .extend(["professional_army".into(), "retinues".into()]);
         let facts = unit_economy::adapter::upgrade_facts(&sim.game, unit);
         let (_, quote) = plan(&sim, actor, unit).unwrap();
+        let installed = sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .policies
+            .iter()
+            .cloned()
+            .collect();
         let expected = unit_economy::upgrade_quote(
             &sim.rules.units["warrior"],
             &sim.rules.units["musketman"],
-            unit_economy::policy_upgrade_discount(
-                &sim.rules,
-                &sim.game.players.get(actor).unwrap().policies,
-            ),
+            unit_economy::policy_upgrade_discount(&sim.rules, &installed),
             facts,
         );
         assert_eq!(quote, expected);

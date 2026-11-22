@@ -157,7 +157,7 @@ pub(super) enum PreparedAction<'r, C> {
 
 pub(super) enum ConfigurationTarget {
     Government(String),
-    Policies(Vec<String>),
+    Policies(crate::model::InstalledPolicies),
 }
 
 pub(super) struct MovementAttempt {
@@ -578,7 +578,10 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 "insufficient Gold for political configuration",
             )?;
             return Ok(PreparedAction::Configuration {
-                target: ConfigurationTarget::Policies(policies.clone()),
+                target: ConfigurationTarget::Policies(crate::model::InstalledPolicies::from_keys(
+                    &rules.policies,
+                    policies,
+                )),
                 gold_cost: quote.gold_cost,
             });
         }
@@ -1142,7 +1145,7 @@ pub(super) fn apply(
                     }
                     let previously_blocked_bands =
                         crate::ordinary_content::blocks_foreign_rock_bands(rules, game, actor);
-                    game.players.get_mut(actor).unwrap().policies = policies.into_iter().collect();
+                    game.players.get_mut(actor).unwrap().policies = policies;
                     if !previously_blocked_bands
                         && crate::ordinary_content::blocks_foreign_rock_bands(rules, game, actor)
                     {

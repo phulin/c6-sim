@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 pub(crate) mod compiled_buildings;
 pub(crate) mod compiled_construction;
 pub(crate) mod compiled_districts;
+mod compiled_policies;
 pub(crate) mod compiled_units;
+pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
 
 /// Immutable installed definitions compiled for managed decisions.
 pub(crate) struct DecisionRules<'r> {
@@ -72,7 +74,7 @@ pub struct Ruleset {
     pub improvements: BTreeMap<Key, ImprovementDef>,
     pub resources: BTreeMap<Key, ResourceDef>,
     pub governments: BTreeMap<Key, GovernmentDef>,
-    pub policies: BTreeMap<Key, PolicyDef>,
+    pub policies: PolicyCatalog,
     pub wonders: BTreeMap<Key, WonderDef>,
     pub projects: BTreeMap<Key, ProjectDef>,
     pub beliefs: BTreeMap<Key, BeliefDef>,

@@ -521,6 +521,7 @@ impl Simulator {
         game.bind_unit_types(&rules);
         game.bind_resource_types(&rules);
         game.bind_building_types(&rules);
+        game.bind_policy_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
@@ -588,6 +589,7 @@ impl Simulator {
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.bind_resource_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
+        self.game.bind_policy_types(&self.rules);
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,

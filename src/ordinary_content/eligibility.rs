@@ -403,15 +403,15 @@ pub fn policy_loadout(
                     .iter()
                     .all(|c| &c.key != k || c.unavailable_reason.is_some())
             })
-            || !policies_fit(rules, &p.policies, slots));
+            || !installed_policies_fit(rules, p, slots));
     Ok(PolicyLoadoutView {
         slots,
-        current: p.policies.clone(),
+        current: p.policies.iter().cloned().collect(),
         cards,
         maximum_cards,
         repair_required,
         effects_enabled: !p.in_anarchy()
-            && (p.kind != PlayerKind::Major || policies_fit(rules, &p.policies, slots)),
+            && (p.kind != PlayerKind::Major || installed_policies_fit(rules, p, slots)),
         policy_quote: crate::government::quote_with_repair(
             rules,
             game,
@@ -467,7 +467,7 @@ pub fn policy_loadout_allowed(
     if unique.len() != keys.len() {
         return Err("duplicate policy".into());
     }
-    if &unique == current {
+    if unique.len() == current.len() && unique.iter().eq(current) {
         return Err("policies unchanged".into());
     }
     let mut assessment = PolicyAssessment::new(rules, game, actor, player);
@@ -476,11 +476,16 @@ pub fn policy_loadout_allowed(
             .assess(key, rules.policies.get(key))
             .map_err(PolicyRejection::into_string)?;
     }
-    if !policies_fit(rules, keys, policy_slots(rules, game, actor)?) {
+    let slots = policy_slots(rules, game, actor)?;
+    if !policies_fit(
+        keys.iter().filter_map(|key| rules.policies.get(key)),
+        keys.len(),
+        slots,
+    ) {
         return Err("government has no matching policy slot".into());
     }
     let maximum = maximum_policy_cards(
-        policy_slots(rules, game, actor)?,
+        slots,
         rules
             .policies
             .iter()
@@ -504,10 +509,10 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
         return false;
     };
     let mut assessment = PolicyAssessment::new(rules, game, actor, p);
-    if !policies_fit(rules, &p.policies, slots)
+    if !installed_policies_fit(rules, p, slots)
         || p.policies
-            .iter()
-            .any(|key| assessment.assess(key, rules.policies.get(key)).is_err())
+            .definitions(&rules.policies)
+            .any(|(key, definition)| assessment.assess(key, Some(definition)).is_err())
     {
         return false;
     }
@@ -530,30 +535,27 @@ pub(crate) fn policy_loadout_ready(rules: &Ruleset, game: &Game, actor: PlayerId
     current == maximum_policy_count(slots, eligible)
 }
 
+fn installed_policies_fit(rules: &Ruleset, player: &Player, slots: [u32; 4]) -> bool {
+    policies_fit(
+        player
+            .policies
+            .definitions(&rules.policies)
+            .map(|(_, definition)| definition),
+        player.policies.len(),
+        slots,
+    )
+}
+
 fn policies_fit<'a>(
-    rules: &Ruleset,
-    keys: impl IntoIterator<Item = &'a Key>,
+    definitions: impl Iterator<Item = &'a PolicyDef>,
+    installed: usize,
     slots: [u32; 4],
 ) -> bool {
-    let mut used = [0u32; 4];
-    for key in keys {
-        let Some(policy) = rules.policies.get(key) else {
-            return false;
-        };
-        let i = match policy.slot {
-            PolicySlot::Military => 0,
-            PolicySlot::Economic => 1,
-            PolicySlot::Diplomatic => 2,
-            PolicySlot::Wildcard => 3,
-        };
-        used[i] += 1;
+    let mut counts = [0; 4];
+    for policy in definitions {
+        counts[policy_slot_index(policy.slot)] += 1;
     }
-    let overflow = used[3].saturating_add(
-        (0..3)
-            .map(|i| used[i].saturating_sub(slots[i]))
-            .sum::<u32>(),
-    );
-    overflow <= slots[3]
+    maximum_policy_count(slots, counts) == installed
 }
 
 /// No hidden-state fallback: missing policy context does not grant card effects.
@@ -576,7 +578,7 @@ pub fn policy_effects_enabled(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
             && (p.policies.is_empty()
                 || p.kind != PlayerKind::Major
                 || policy_slots(rules, game, actor)
-                    .is_ok_and(|slots| policies_fit(rules, &p.policies, slots)))
+                    .is_ok_and(|slots| installed_policies_fit(rules, p, slots)))
     })
 }
 pub fn active_policy_keys<'a>(
@@ -584,11 +586,23 @@ pub fn active_policy_keys<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = &'a Key> + 'a {
+    eligible_policy_definitions(rules, game, actor).map(|(key, _)| key)
+}
+
+pub(super) fn eligible_policy_definitions<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (&'a Key, &'a PolicyDef)> + 'a {
     let enabled = policy_effects_enabled(rules, game, actor);
-    game.players.get(actor).into_iter().flat_map(move |p| {
-        let mut assessment = PolicyAssessment::new(rules, game, actor, p);
-        p.policies
-            .iter()
-            .filter(move |key| enabled && assessment.assess(key, rules.policies.get(*key)).is_ok())
-    })
+    game.players
+        .get(actor)
+        .filter(|_| enabled)
+        .into_iter()
+        .flat_map(move |p| {
+            let mut assessment = PolicyAssessment::new(rules, game, actor, p);
+            p.policies
+                .definitions(&rules.policies)
+                .filter(move |(key, definition)| assessment.assess(key, Some(definition)).is_ok())
+        })
 }

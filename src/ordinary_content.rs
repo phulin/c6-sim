@@ -469,8 +469,8 @@ pub(crate) fn active_policy_definitions<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = (&'a str, &'a PolicyDef)> + 'a {
-    active_policy_keys(rules, game, actor)
-        .filter_map(|key| rules.policies.get(key).map(|policy| (key.as_str(), policy)))
+    eligibility::eligible_policy_definitions(rules, game, actor)
+        .map(|(key, policy)| (key.as_str(), policy))
 }
 
 /// Trusted Player-only evaluator: callers must prevalidate world-dependent eligibility.
@@ -478,12 +478,11 @@ pub(crate) fn player_policy_effects<'a>(
     rules: &'a Ruleset,
     player: &'a Player,
 ) -> impl Iterator<Item = &'a PolicyEffect> + 'a {
-    player
-        .policies
-        .iter()
-        .filter(|_| !player.in_anarchy())
-        .filter_map(|key| rules.policies.get(key))
-        .flat_map(|policy| policy.effects.iter())
+    (!player.in_anarchy())
+        .then(|| player.policies.definitions(&rules.policies))
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, policy)| policy.effects.iter())
 }
 
 pub(crate) use wonders::is_lake;
