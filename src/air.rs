@@ -422,12 +422,70 @@ fn patrol_territory_allowed(game: &Game, actor: PlayerId, plot: PlotId) -> bool 
         })
     })
 }
+
+pub(crate) struct RebasePlan {
+    unit: UnitId,
+    base: Base,
+    plot: PlotId,
+}
+
+pub(crate) fn prepare_rebase(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    base: Base,
+) -> Result<RebasePlan, String> {
+    let player = game
+        .players
+        .get(actor)
+        .filter(|p| p.alive)
+        .ok_or("unknown or eliminated player")?;
+    let u = ready(rules, game, actor, unit)?;
+    if let Base::Airstrip(plot) = base
+        && !player.visible.contains(&plot)
+        && !player
+            .known_plots
+            .get(&plot)
+            .is_some_and(|tile| known_airstrip_site(tile, actor))
+    {
+        return Err("airstrip is not known as an available base".into());
+    }
+    let (owner, plot, capacity) = base_info(rules, game, base).ok_or("invalid air base")?;
+    if !has_base_access(rules, game, actor, base, owner, plot)
+        || occupancy(game, base) >= capacity
+        || game.systems.air.aircraft[&unit].base == base
+        || !game
+            .board
+            .distance(u.plot, plot)
+            .is_some_and(|distance| distance <= rules.units[&u.kind].movement.max(0) as u32 * 2)
+    {
+        return Err("rebase capacity, access or range failed".into());
+    }
+    Ok(RebasePlan { unit, base, plot })
+}
+
+pub(crate) fn apply_rebase(rules: &Ruleset, game: &mut Game, plan: RebasePlan) -> Vec<String> {
+    let RebasePlan { unit, base, plot } = plan;
+    let u = game.units.get_mut(unit).unwrap();
+    u.mark_activity();
+    u.plot = plot;
+    u.movement = crate::MovementPoints::ZERO;
+    let a = game.systems.air.aircraft.get_mut(&unit).unwrap();
+    a.base = base;
+    a.patrol = None;
+    complete_operation(rules, game, Vec::new())
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
+    if let Command::Rebase { unit, base } = cmd {
+        return prepare_rebase(rules, game, actor, *unit, *base).map(|_| ());
+    }
     let player = game
         .players
         .get(actor)
@@ -468,29 +526,7 @@ pub fn validate(
             }
             return Err("cleanup requires charged capable worker on owned fallout".into());
         }
-        Command::Rebase { unit, base } => {
-            let u = ready(rules, game, actor, *unit)?;
-            if let Base::Airstrip(plot) = base
-                && !player.visible.contains(plot)
-                && !player
-                    .known_plots
-                    .get(plot)
-                    .is_some_and(|tile| known_airstrip_site(tile, actor))
-            {
-                return Err("airstrip is not known as an available base".into());
-            }
-            let (_, plot, cap) = base_info(rules, game, *base).ok_or("invalid air base")?;
-            if !base_access(rules, game, actor, *base)
-                || occupancy(game, *base) >= cap
-                || game.systems.air.aircraft[unit].base == *base
-                || !game
-                    .board
-                    .distance(u.plot, plot)
-                    .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32 * 2)
-            {
-                return Err("rebase capacity, access or range failed".into());
-            }
-        }
+        Command::Rebase { .. } => unreachable!("rebase has a prepared operation"),
         Command::Patrol { unit, plot } => {
             let u = ready(rules, game, actor, *unit)?;
             let (_, home, _) = base_info(rules, game, game.systems.air.aircraft[unit].base)
@@ -559,6 +595,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if let Command::Rebase { unit, base } = cmd {
+        return match prepare_rebase(rules, game, actor, unit, base) {
+            Ok(plan) => apply_rebase(rules, game, plan),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
@@ -566,16 +608,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     match cmd {
         Command::Pillage { .. } => unreachable!("pillage has a prepared operation"),
         Command::Airlift { .. } => unreachable!("airlift has a prepared operation"),
-        Command::Rebase { unit, base } => {
-            let plot = base_info(rules, game, base).unwrap().1;
-            let u = game.units.get_mut(unit).unwrap();
-            u.mark_activity();
-            u.plot = plot;
-            u.movement = crate::MovementPoints::ZERO;
-            let a = game.systems.air.aircraft.get_mut(&unit).unwrap();
-            a.base = base;
-            a.patrol = None;
-        }
+        Command::Rebase { .. } => unreachable!("rebase has a prepared operation"),
         Command::Patrol { unit, plot } => {
             game.units.get_mut(unit).unwrap().mark_activity();
             game.units.get_mut(unit).unwrap().plot = plot;
@@ -789,10 +822,13 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             crate::engine::workers::consume_charge(rules, game, unit);
         }
     }
-    let mut e = combat_events;
-    e.extend(reconcile(rules, game));
-    e.push("air operation completed (approximate rules)".into());
-    e
+    complete_operation(rules, game, combat_events)
+}
+
+fn complete_operation(rules: &Ruleset, game: &mut Game, mut events: Vec<String>) -> Vec<String> {
+    events.extend(reconcile(rules, game));
+    events.push("air operation completed (approximate rules)".into());
+    events
 }
 fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
     match u.kind.as_str() {

@@ -174,6 +174,166 @@ fn capacity_rebase_carrier_transport_capture_and_snapshot() {
     assert!(!g.units.contains(plane));
     assert!(!g.systems.air.aircraft.contains_key(&plane));
 }
+
+#[test]
+fn rebase_from_patrol_spends_movement_and_publishes_carrier_arrival() {
+    let (mut sim, home, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let destination = PlotId(2);
+    sim.game.board.get_mut(destination).unwrap().terrain = Terrain::Coast;
+    let carrier = unit(&mut sim.game, actor.0, "aircraft_carrier", destination.0);
+    let base = Base::Carrier(carrier);
+    let plane = unit(&mut sim.game, actor.0, "fighter", 0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    let patrol = PlotId(1);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        Command::Patrol {
+            unit: plane,
+            plot: patrol,
+        },
+    );
+    assert_eq!(sim.game.systems.air.aircraft[&plane].base, Base::City(home));
+    assert_eq!(sim.game.systems.air.aircraft[&plane].patrol, Some(patrol));
+    let aircraft = sim.game.units.get_mut(plane).unwrap();
+    aircraft.movement = c6_sim::MovementPoints::ONE;
+    aircraft.activity = UnitActivity::Idle;
+    aircraft.standing_order = StandingOrder::Sleep;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&destination);
+
+    let order = Core::System(SystemCommand::Air(Command::Rebase { unit: plane, base }));
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&order));
+    assert!(!frame.observation().visible.contains(&destination));
+    sim.validate(actor, &order).unwrap();
+    let rng = sim.game.rng.clone();
+    let report = sim.execute(actor, order).unwrap();
+    assert_eq!(report.next_player, Some(actor));
+    assert!(report.movement.is_none());
+    assert_eq!(
+        report
+            .events
+            .iter()
+            .filter(|event| event.as_str() == "air operation completed (approximate rules)")
+            .count(),
+        1
+    );
+    assert_eq!(
+        sim.game.systems.air.aircraft[&plane],
+        air::Aircraft { base, patrol: None }
+    );
+    let aircraft = sim.game.units.get(plane).unwrap();
+    assert_eq!(aircraft.plot, destination);
+    assert!(aircraft.movement.is_empty());
+    assert_eq!(aircraft.activity, UnitActivity::Active);
+    assert_eq!(aircraft.standing_order, StandingOrder::None);
+    assert_eq!(aircraft.attacks_remaining, 1);
+    assert_eq!(sim.game.rng, rng);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .observation()
+            .visible
+            .contains(&destination)
+    );
+    air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn rebase_rechecks_remembered_airfields_before_committing_an_order() {
+    let (mut sim, _, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let foreign = PlayerId(1);
+    let destination = PlotId(3);
+    let tile = sim.game.board.get_mut(destination).unwrap();
+    tile.improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let remembered = tile.clone();
+    let plane = unit(&mut sim.game, actor.0, "fighter", 0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.visible.remove(&destination);
+    player.known_plots.remove(&destination);
+    let rebase = Command::Rebase {
+        unit: plane,
+        base: Base::Airstrip(destination),
+    };
+    let order = Core::System(SystemCommand::Air(rebase.clone()));
+    let rejected = |sim: &mut Simulator, message: &str| {
+        let before = serde_json::to_vec(&sim.game).unwrap();
+        assert!(
+            !sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&order)
+        );
+        assert_eq!(
+            air::validate(&sim.rules, &sim.game, actor, &rebase),
+            Err(message.into())
+        );
+        let error = c6_sim::engine::Error::Invalid(message.into());
+        assert_eq!(sim.validate(actor, &order), Err(error.clone()));
+        assert_eq!(sim.execute(actor, order.clone()).unwrap_err(), error);
+        assert_eq!(
+            air::apply(&sim.rules, &mut sim.game, actor, rebase.clone()),
+            [message]
+        );
+        assert!(
+            serde_json::to_vec(&sim.game).unwrap() == before,
+            "rejected Rebase changed game state"
+        );
+    };
+
+    rejected(&mut sim, "airstrip is not known as an available base");
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(destination, remembered.clone());
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    sim.validate(actor, &order).unwrap();
+
+    sim.game.board.get_mut(destination).unwrap().improvement = None;
+    rejected(&mut sim, "invalid air base");
+    *sim.game.board.get_mut(destination).unwrap() = remembered;
+
+    let blocker = unit(&mut sim.game, foreign.0, "warrior", destination.0);
+    assert!(!c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, blocker
+    ));
+    rejected(&mut sim, "rebase capacity, access or range failed");
+
+    sim.game.diplomacy.relation_mut(actor, foreign).at_war = false;
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    for _ in 0..3 {
+        let occupant = unit(&mut sim.game, foreign.0, "biplane", destination.0);
+        assert!(!c6_sim::visibility::unit_visible(
+            &sim.rules, &sim.game, actor, occupant
+        ));
+    }
+    air::reconcile(&sim.rules, &mut sim.game);
+    rejected(&mut sim, "rebase capacity, access or range failed");
+}
+
 #[test]
 fn patrol_intercepts_and_queries_preserve_rng() {
     let (r, mut g) = fixture();
