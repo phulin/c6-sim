@@ -483,6 +483,12 @@ fn mary_uses_any_valid_city_slot_and_work_move_changes_options_immediately() {
     assert!(options(&sim).is_empty());
     rejected(&mut sim, Target::District(district));
     sim.game.systems.culture.destroyed_works.remove(&0);
+    // Keep the match active after transferring the second capital so the Great Work can move.
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
+    );
     let other = sim.game.players.get(HOST).unwrap().cities[0];
     c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, other, ACTOR).unwrap();
     let other_plot = sim
