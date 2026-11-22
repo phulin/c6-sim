@@ -147,11 +147,6 @@ fn unit_for(
     } else {
         None
     };
-    // Ordinary mounted outposts keep the specialist in their ranged wave slots.
-    // Editable catalogs without the specialists use the ordinary unit pools.
-    if ranged && let Some(key) = mounted_baseline {
-        return Some(key.into());
-    }
     let (classes, baseline, fallback): (&[_], &str, Option<&str>) = match (kind, role, ranged) {
         (_, Role::Guardian, _) => (&[AntiCavalry], "spearman", Some("warrior")),
         (CampKind::Naval, Role::Scout { .. }, _) => (&[NavalMelee], "galley", None),
@@ -165,6 +160,9 @@ fn unit_for(
             mounted_baseline.unwrap_or("heavy_chariot"),
             Some("warrior"),
         ),
+        (CampKind::Horse, Role::Raider { .. }, true) if mounted_baseline.is_some() => {
+            (&[Recon], BARBARIAN_HORSE_ARCHER, None)
+        }
         (_, Role::Raider { .. }, true) => (&[Ranged], "slinger", None),
         (_, Role::Raider { .. }, false) => (&[Melee], "warrior", None),
     };
@@ -184,12 +182,18 @@ fn unit_for(
     } else {
         majors.len().div_ceil(2).max(1)
     };
+    let mobile_ranged = baseline == BARBARIAN_HORSE_ARCHER;
     rules
         .units
         .iter()
         .filter(|(key, d)| {
-            classes.contains(&d.class)
-                && (mounted_baseline == Some(key.as_str()) || ordinary_unit(key, d))
+            let specialist = mounted_baseline == Some(key.as_str());
+            // The mobile ranged slot starts with the Horse Archer and admits
+            // ranged Recon units such as Skirmishers as their techs unlock.
+            (classes.contains(&d.class) || (mobile_ranged && specialist))
+                && (!mobile_ranged
+                    || (d.domain == Domain::Land && d.attack_modes.contains(&AttackMode::Ranged)))
+                && (specialist || ordinary_unit(key, d))
                 && (key.as_str() == baseline
                     || (d.requirements.technology.as_ref().is_none_or(|tech| {
                         majors

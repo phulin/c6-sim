@@ -973,6 +973,72 @@ fn outpost_type_uses_passable_horse_land_in_range_and_gives_coast_priority() {
 }
 
 #[test]
+fn reported_mounted_raid_uses_skirmishers_after_machinery_unlocks() {
+    let (mut sim, target) = reported_raid(CampKind::Horse, GameDifficulty::Deity, 0);
+    let report_turn = sim.game.turn;
+    let rng = sim.game.rng.clone();
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("archery".into());
+    for offset in 1..=3 {
+        sim.game.turn = report_turn + offset;
+        npc::on_round(&sim.rules, &mut sim.game);
+    }
+    assert_eq!(
+        raid_kinds(&sim, target),
+        [
+            "barbarian_horseman",
+            "barbarian_horse_archer",
+            "barbarian_horseman"
+        ]
+    );
+
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("machinery".into());
+    sim.game.turn = report_turn + 4;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        raid_kinds(&sim, target),
+        [
+            "barbarian_horseman",
+            "barbarian_horse_archer",
+            "barbarian_horseman",
+            "skirmisher"
+        ]
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn mounted_raid_uses_ordinary_ranged_pool_without_a_horse_archer() {
+    let (mut sim, target) = reported_raid(CampKind::Horse, GameDifficulty::Prince, 0);
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .remove("barbarian_horse_archer");
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .insert("machinery".into());
+    sim.game.turn += 1;
+    npc::on_round(&sim.rules, &mut sim.game);
+    sim.game.turn += 2;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(
+        raid_kinds(&sim, target),
+        ["barbarian_horseman", "crossbowman"]
+    );
+}
+
+#[test]
 fn mounted_wave_uses_generated_raiders_and_progresses_as_majors_research() {
     let mut sim = blank();
     let actor = PlayerId(0);
