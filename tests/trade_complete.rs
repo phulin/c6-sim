@@ -404,6 +404,180 @@ fn plunder_uses_current_trader_position_and_destroys_that_unit() {
         c6_sim::MovementPoints::from_whole(0)
     );
 }
+
+fn plunder_order(unit: UnitId, route: TradeRouteId) -> EngineCommand {
+    EngineCommand::System(SystemCommand::Tactics(
+        c6_sim::tactics::Command::PlunderTradeRoute { unit, route },
+    ))
+}
+
+#[test]
+fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
+    let owner = PlayerId(0);
+    let actor = PlayerId(1);
+    let plot = PlotId(1);
+    for (sea, guard_kind, raider_kind) in [
+        (false, "mandekalu_cavalry", "warrior"),
+        (true, "bireme", "galley"),
+    ] {
+        let (rules, mut game, _, destination, trader) = fixture(8);
+        if sea {
+            game.players
+                .get_mut(owner)
+                .unwrap()
+                .technologies
+                .insert("celestial_navigation".into());
+            for i in 1..7 {
+                game.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
+            }
+        }
+        let route = start(&rules, &mut game, trader, destination);
+        trade::on_player_turn(&rules, &mut game, owner);
+        assert_eq!(game.units.get(trader).unwrap().plot, plot);
+        assert_eq!(game.units.get(trader).unwrap().embarked, sea);
+        let raider = add_unit(&mut game, actor, raider_kind, plot);
+        let guard = add_unit(&mut game, owner, guard_kind, PlotId(5));
+        game.diplomacy.relation_mut(owner, actor).at_war = true;
+        game.active_player = actor;
+        game.players.get_mut(actor).unwrap().visible = [plot].into();
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let order = plunder_order(raider, route);
+        let before = sim.game.players.get(actor).unwrap().gold;
+        let frame = sim.decision_frame().unwrap();
+        assert!(matches!(
+            frame.action_space().availability(&order),
+            Some(c6_sim::action_space::Availability::Conditional { .. })
+        ));
+        assert!(!frame.observation().units.iter().any(|(id, _)| *id == guard));
+        assert!(sim.execute(actor, order.clone()).is_err());
+        assert!(sim.game.trade_routes.contains(route));
+        assert!(sim.game.units.contains(trader));
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, before);
+        assert_eq!(
+            sim.game.units.get(raider).unwrap().movement,
+            c6_sim::MovementPoints::from_whole(2)
+        );
+
+        sim.game.units.get_mut(guard).unwrap().plot = PlotId(6);
+        add_unit(&mut sim.game, actor, guard_kind, PlotId(5));
+        let report = sim.execute(actor, order).unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "Trade route plundered for 100 Gold")
+        );
+        assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_000);
+        assert!(!sim.game.trade_routes.contains(route));
+        assert!(!sim.game.units.contains(trader));
+    }
+}
+
+#[test]
+fn land_trader_on_a_golden_gate_deck_uses_land_protection() {
+    let owner = PlayerId(0);
+    let actor = PlayerId(1);
+    let (rules, mut game, origin, destination, trader) = fixture(7);
+    let plot = PlotId(3);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.wonder = Some("golden_gate_bridge".into());
+    game.world
+        .wonders
+        .insert("golden_gate_bridge".into(), origin);
+    game.world.wonder_sites.insert(
+        plot,
+        WonderSite {
+            city: origin,
+            kind: "golden_gate_bridge".into(),
+            layout: WonderLayout::Bridge { axis: 0 },
+            status: c6_sim::production::ConstructionStatus::Complete,
+            admitted_feature: None,
+        },
+    );
+    assert!(c6_sim::bridges::deck(&rules, &game, plot));
+    let route = start(&rules, &mut game, trader, destination);
+    for _ in 0..3 {
+        trade::on_player_turn(&rules, &mut game, owner);
+    }
+    assert_eq!(game.units.get(trader).unwrap().plot, plot);
+    assert_eq!(
+        game.trade_routes.get(route).unwrap().domain_at(&game, 3),
+        trade::RouteDomain::Land
+    );
+    let raider = add_unit(&mut game, actor, "warrior", plot);
+    let ship = add_unit(&mut game, actor, "privateer", plot);
+    add_unit(&mut game, owner, "bireme", plot);
+    game.diplomacy.relation_mut(owner, actor).at_war = true;
+    assert!(!c6_sim::civilization::complete::trader_protected(
+        &rules, &game, trader
+    ));
+    trade::validate_plunder(&rules, &game, actor, raider, route).unwrap();
+    assert!(trade::validate_plunder(&rules, &game, actor, ship, route).is_err());
+
+    add_unit(&mut game, owner, "mandekalu_cavalry", PlotId(1));
+    assert!(c6_sim::civilization::complete::trader_protected(
+        &rules, &game, trader
+    ));
+    assert!(trade::validate_plunder(&rules, &game, actor, raider, route).is_err());
+}
+
+#[test]
+fn plunder_offers_require_surface_units_and_reachable_trader_legs() {
+    let owner = PlayerId(0);
+    let actor = PlayerId(1);
+    let (rules, mut game, _, destination, trader) = fixture(6);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("celestial_navigation".into());
+    for i in 1..5 {
+        game.board.get_mut(PlotId(i)).unwrap().terrain = Terrain::Coast;
+    }
+    let route = start(&rules, &mut game, trader, destination);
+    assert_eq!(game.units.get(trader).unwrap().plot, PlotId(0));
+    let raider = add_unit(&mut game, actor, "privateer", PlotId(1));
+    let aircraft = add_unit(&mut game, actor, "fighter", PlotId(0));
+    let embarked = add_unit(&mut game, actor, "warrior", PlotId(1));
+    game.units.get_mut(embarked).unwrap().embarked = true;
+    game.diplomacy.relation_mut(owner, actor).at_war = true;
+    game.active_player = actor;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let shore = sim.decision_frame().unwrap();
+    assert!(shore.action_space().contains(&plunder_order(raider, route)));
+    assert!(sim.validate(actor, &plunder_order(raider, route)).is_ok());
+    let order = plunder_order(aircraft, route);
+    assert!(!shore.action_space().contains(&order));
+    assert!(sim.execute(actor, order).is_err());
+
+    trade::on_player_turn(&sim.rules, &mut sim.game, owner);
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(1));
+    sim.game.units.get_mut(raider).unwrap().plot = PlotId(2);
+    let sea = sim.decision_frame().unwrap();
+    for unit in [raider, embarked] {
+        let order = plunder_order(unit, route);
+        assert!(!sea.action_space().contains(&order));
+        assert!(sim.execute(actor, order).is_err());
+    }
+    sim.game.units.get_mut(raider).unwrap().plot = PlotId(1);
+    let order = plunder_order(raider, route);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    sim.execute(actor, order).unwrap();
+    assert!(!sim.game.units.contains(trader));
+}
+
 #[test]
 fn world_era_extends_running_route() {
     let (r, mut g, _, b, u) = fixture(5);

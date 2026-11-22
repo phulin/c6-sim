@@ -4,7 +4,7 @@ mod yields;
 use crate::{
     ids::*,
     model::*,
-    rules::{Ruleset, UnitClass},
+    rules::{Domain, Ruleset, UnitClass},
 };
 pub use path::{find_itinerary, find_path};
 use serde::{Deserialize, Serialize};
@@ -631,6 +631,35 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
     }
     Ok(())
 }
+pub(crate) fn can_plunder_with(rules: &Ruleset, actor: PlayerId, unit: &Unit) -> bool {
+    unit.owner == actor
+        && unit.hp > 0
+        && !unit.movement.is_empty()
+        && !unit.embarked
+        && rules.units.get(&unit.kind).is_some_and(|d| {
+            d.domain != Domain::Air
+                && d.melee > 0
+                && !matches!(
+                    d.class,
+                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                )
+        })
+}
+
+pub(crate) fn plunder_reaches(
+    rules: &Ruleset,
+    unit: &Unit,
+    trader_plot: PlotId,
+    leg: RouteDomain,
+    bridge_deck: bool,
+    adjacent_coastal_raider: bool,
+) -> bool {
+    let same_surface = !bridge_deck
+        || crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
+            == (leg == RouteDomain::Land);
+    unit.plot == trader_plot && same_surface || adjacent_coastal_raider && leg == RouteDomain::Land
+}
+
 pub fn validate_plunder(
     rules: &Ruleset,
     game: &Game,
@@ -641,34 +670,33 @@ pub fn validate_plunder(
     let r = game.trade_routes.get(route).ok_or("unknown route")?;
     let trader = game.units.get(r.trader).ok_or("missing Trader")?;
     let u = game.units.get(unit).ok_or("unknown plundering unit")?;
-    let d = rules.units.get(&u.kind).ok_or("unknown unit type")?;
-    if u.owner != actor
-        || u.movement.is_empty()
-        || u.embarked
-        || d.melee <= 0
+    if !can_plunder_with(rules, actor, u)
         || !crate::systems::is_at_war(game, actor, r.owner)
-        || !game
-            .players
-            .get(actor)
-            .is_some_and(|p| p.visible.contains(&trader.plot))
-        || crate::ordinary_content::active_policy_effects(rules, game, r.owner)
-            .any(|e| e == &crate::ordinary_content::PolicyEffect::TraderImmune)
-        || crate::environment::trader_plunder_immune(game, r.owner)
-        || (r.domain_at(game, r.path_index) == RouteDomain::Sea
-            && crate::diplomacy::citystate_trade_pillage_immune(game, r.owner))
+        || !crate::visibility::unit_visible(rules, game, actor, r.trader)
     {
         return Err("cannot plunder this route".into());
     }
-    let same = u.plot == trader.plot
-        && (!crate::bridges::deck(rules, game, u.plot)
-            || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
-                == (r.domain_at(game, r.path_index) == RouteDomain::Land));
-    let coastal = r.domain_at(game, r.path_index) != RouteDomain::Sea
-        && (d.class == UnitClass::NavalRaider
-            || crate::civilization::complete::can_coastal_raid(rules, game, unit))
-        && game.board.neighbors(u.plot).contains(&trader.plot);
-    if !same && !coastal {
+    let leg = r.domain_at(game, r.path_index);
+    let coastal = game.board.distance(u.plot, trader.plot) == Some(1)
+        && crate::civilization::complete::can_coastal_raid(rules, game, unit);
+    if !plunder_reaches(
+        rules,
+        u,
+        trader.plot,
+        leg,
+        u.plot == trader.plot && crate::bridges::deck(rules, game, trader.plot),
+        coastal,
+    ) {
         return Err("plundering unit must reach the Trader".into());
+    }
+    let sea = leg == RouteDomain::Sea;
+    if crate::ordinary_content::active_policy_effects(rules, game, r.owner)
+        .any(|e| e == &crate::ordinary_content::PolicyEffect::TraderImmune)
+        || crate::environment::trader_plunder_immune(game, r.owner)
+        || (sea && crate::diplomacy::citystate_trade_pillage_immune(game, r.owner))
+        || crate::civilization::complete::trader_protected_on_leg(game, trader, sea)
+    {
+        return Err("cannot plunder this route".into());
     }
     Ok(())
 }
@@ -744,14 +772,14 @@ pub struct OwnedRouteView {
     pub yields: crate::yields::Yields,
 }
 pub fn visible_routes(rules: &Ruleset, game: &Game, viewer: PlayerId) -> Vec<RouteView> {
-    let Some(p) = game.players.get(viewer) else {
+    if !game.players.contains(viewer) {
         return Vec::new();
-    };
+    }
     game.trade_routes
         .iter()
         .filter_map(|(id, r)| {
             let unit = game.units.get(r.trader)?;
-            if r.owner != viewer && !p.visible.contains(&unit.plot) {
+            if !crate::visibility::unit_visible(rules, game, viewer, r.trader) {
                 return None;
             }
             Some(RouteView {

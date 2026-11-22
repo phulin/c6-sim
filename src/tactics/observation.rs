@@ -459,26 +459,34 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 .collect();
             uncertain.extend(exits.into_iter().map(|to| Command::Jump { unit: *id, to }));
         }
-        if is_military && let Some(trade) = &o.domains.trade {
+        if let Some(trade) = &o.domains.trade
+            && !trade.routes.is_empty()
+            && crate::trade::can_plunder_with(rules, o.player_id, u)
+        {
             uncertain.extend(
                 trade
                     .routes
                     .iter()
                     .filter(|r| {
-                        at_war(o, r.owner)
-                            && (r.plot == u.plot
-                                && (!crate::bridges::observed_deck(rules, o, r.plot)
-                                    || o.units.iter().find(|(id, _)| *id == r.trader).is_none_or(
-                                        |(_, trader)| {
-                                            crate::bridges::deck_unit(rules, &u.kind, u.embarked)
-                                                == crate::bridges::deck_unit(
-                                                    rules,
-                                                    &trader.kind,
-                                                    trader.embarked,
-                                                )
-                                        },
-                                    ))
-                                || s.coastal_raiders.contains(id) && adjacent.contains(&r.plot))
+                        let coastal = s.coastal_raiders.contains(id) && adjacent.contains(&r.plot);
+                        if !at_war(o, r.owner)
+                            || !o.visible.contains(&r.plot)
+                            || (u.plot != r.plot && !coastal)
+                        {
+                            return false;
+                        }
+                        units.at(r.plot).iter().any(|(trader_id, trader)| {
+                            *trader_id == r.trader
+                                && trader.plot == r.plot
+                                && crate::trade::plunder_reaches(
+                                    rules,
+                                    u,
+                                    r.plot,
+                                    crate::trade::RouteDomain::from_sea(trader.embarked),
+                                    crate::bridges::observed_deck(rules, o, r.plot),
+                                    coastal,
+                                )
+                        })
                     })
                     .map(|r| Command::PlunderTradeRoute {
                         unit: *id,
