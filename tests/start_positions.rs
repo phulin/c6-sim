@@ -2,7 +2,7 @@ use c6_sim::{
     Simulator,
     civilization::CivilizationSelection,
     ids::PlotId,
-    model::{Game, PlayerKind, Terrain},
+    model::{Feature, Game, PlayerKind, Terrain},
     rules::{ResourceClass, Ruleset},
     setup::{
         GameConfig, MapProfile, Resources, StartEra, StartPosition, new_game, new_game_with_roster,
@@ -21,10 +21,15 @@ fn major_starts(game: &Game) -> Vec<PlotId> {
 fn ring_quality(rules: &Ruleset, game: &Game, start: PlotId) -> (usize, usize) {
     let mut food = 0;
     let mut production = 0;
-    for plot in game.board.neighbors(start) {
-        let plot = game.board.get(plot).unwrap();
+    for id in game.board.neighbors(start) {
+        let plot = game.board.get(id).unwrap();
         assert_eq!(plot.terrain, Terrain::Grassland);
-        assert!(plot.feature.is_none());
+        if plot.feature == Some(Feature::Floodplains) {
+            assert!(game.board.has_river(id));
+            assert!(!plot.hills && plot.resource.is_none());
+        } else {
+            assert!(plot.feature.is_none());
+        }
         let bonus = plot
             .resource
             .as_ref()
