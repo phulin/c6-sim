@@ -1,0 +1,24 @@
+#[path = "../dockyard_training.rs"]
+mod dockyard_training;
+#[path = "../domrey.rs"]
+mod domrey;
+#[path = "../formation_production.rs"]
+mod formation_production;
+#[path = "../ordu_training.rs"]
+mod ordu_training;
+#[path = "../production_complete.rs"]
+mod production_complete;
+#[path = "../production_game_speed.rs"]
+mod production_game_speed;
+#[path = "../production_queue.rs"]
+mod production_queue;
+#[path = "../production_rules.rs"]
+mod production_rules;
+#[path = "../purchase_game_speed.rs"]
+mod purchase_game_speed;
+#[path = "../unit_availability.rs"]
+mod unit_availability;
+#[path = "../unit_economy_complete.rs"]
+mod unit_economy_complete;
+#[path = "../winged_hussar.rs"]
+mod winged_hussar;

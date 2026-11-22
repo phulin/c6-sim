@@ -36,7 +36,14 @@ cargo clippy --locked --all-targets -- -D warnings
 
 Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) for the test command used by [CI](../.github/workflows/ci.yml). Cargo runs doctests separately. The test profile uses optimization level 1 and line-table debug information. Reuse the checkout's target directory for incremental builds and format individual files with `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`.
 
-For focused work, pass `--test NAME` to nextest. [Invariants](../tests/invariants.rs) cover generated decisions, state consistency and rejection. [Scenarios](../tests/scenarios.rs) exercise progression, explicit command replay and seeded games. Domain test targets exercise their public command paths and can construct precise fixture state for lifecycle checks.
+Integration test targets are declared in [Cargo.toml](../Cargo.toml). Domain targets in [`tests/suites/`](../tests/suites/) register case files from `tests/` as modules. Add a new case file to the matching domain harness. For focused work, select the target with `--test` and filter to the case file's module when needed.
+
+```sh
+cargo nextest run --locked --test game_setup -E 'test(/^natural_wonder_picker::/)'
+cargo test --locked --test game_setup natural_wonder_picker::
+```
+
+The standalone [invariants](../tests/invariants.rs) target covers generated decisions, state consistency and rejection. The standalone [scenarios](../tests/scenarios.rs) target exercises progression, explicit command replay and seeded games.
 
 ## Benchmark
 

@@ -1,0 +1,20 @@
+#[path = "../alcazar_fortification.rs"]
+mod alcazar_fortification;
+#[path = "../captured_infrastructure.rs"]
+mod captured_infrastructure;
+#[path = "../eleanor.rs"]
+mod eleanor;
+#[path = "../fortifications.rs"]
+mod fortifications;
+#[path = "../free_city_defenders.rs"]
+mod free_city_defenders;
+#[path = "../military_capture.rs"]
+mod military_capture;
+#[path = "../military_capture_consequences.rs"]
+mod military_capture_consequences;
+#[path = "../ottoman_conquest.rs"]
+mod ottoman_conquest;
+#[path = "../sea_dog_capture.rs"]
+mod sea_dog_capture;
+#[path = "../zulu_capture.rs"]
+mod zulu_capture;

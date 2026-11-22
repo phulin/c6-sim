@@ -1,0 +1,20 @@
+#[path = "../alliance_progression.rs"]
+mod alliance_progression;
+#[path = "../cultural_alliance_sharing.rs"]
+mod cultural_alliance_sharing;
+#[path = "../cyrus_war_penalties.rs"]
+mod cyrus_war_penalties;
+#[path = "../diplomacy_complete.rs"]
+mod diplomacy_complete;
+#[path = "../diplomatic_favor_sources.rs"]
+mod diplomatic_favor_sources;
+#[path = "../grievance_favor_penalty.rs"]
+mod grievance_favor_penalty;
+#[path = "../joint_war_action_contract.rs"]
+mod joint_war_action_contract;
+#[path = "../military_alliance.rs"]
+mod military_alliance;
+#[path = "../military_alliance_visibility.rs"]
+mod military_alliance_visibility;
+#[path = "../peace_border_access.rs"]
+mod peace_border_access;

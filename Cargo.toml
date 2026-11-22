@@ -2,12 +2,155 @@
 name = "c6-sim"
 version = "0.1.0"
 edition = "2024"
+autotests = false
 license = "MIT"
 description = "A standalone, approximate Civilization-inspired strategy simulator"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Domain harnesses load the existing integration case files.
+[[test]]
+name = "action_contracts"
+path = "tests/suites/action_contracts.rs"
+
+[[test]]
+name = "air_operations"
+path = "tests/suites/air_operations.rs"
+
+[[test]]
+name = "city_development"
+path = "tests/suites/city_development.rs"
+
+[[test]]
+name = "city_states"
+path = "tests/suites/city_states.rs"
+
+[[test]]
+name = "civilization_content"
+path = "tests/suites/civilization_content.rs"
+
+[[test]]
+name = "combat"
+path = "tests/suites/combat.rs"
+
+[[test]]
+name = "conquest"
+path = "tests/suites/conquest.rs"
+
+[[test]]
+name = "culture_and_tourism"
+path = "tests/suites/culture_and_tourism.rs"
+
+[[test]]
+name = "diplomatic_relations"
+path = "tests/suites/diplomatic_relations.rs"
+
+[[test]]
+name = "disasters"
+path = "tests/suites/disasters.rs"
+
+[[test]]
+name = "espionage_operations"
+path = "tests/suites/espionage_operations.rs"
+
+[[test]]
+name = "game_setup"
+path = "tests/suites/game_setup.rs"
+
+[[test]]
+name = "government_and_policies"
+path = "tests/suites/government_and_policies.rs"
+
+[[test]]
+name = "historic_moments"
+path = "tests/suites/historic_moments.rs"
+
+[[test]]
+name = "improvements"
+path = "tests/suites/improvements.rs"
+
+[[test]]
+name = "movement"
+path = "tests/suites/movement.rs"
+
+[[test]]
+name = "production"
+path = "tests/suites/production.rs"
+
+[[test]]
+name = "religious_play"
+path = "tests/suites/religious_play.rs"
+
+[[test]]
+name = "research"
+path = "tests/suites/research.rs"
+
+[[test]]
+name = "simulation"
+path = "tests/suites/simulation.rs"
+
+[[test]]
+name = "trade_and_resources"
+path = "tests/suites/trade_and_resources.rs"
+
+[[test]]
+name = "victories"
+path = "tests/suites/victories.rs"
+
+[[test]]
+name = "wonders"
+path = "tests/suites/wonders.rs"
+
+[[test]]
+name = "world_congress"
+path = "tests/suites/world_congress.rs"
+
+# Standalone targets for large or frequently selected suites.
+[[test]]
+name = "air"
+path = "tests/air.rs"
+
+[[test]]
+name = "city_economy"
+path = "tests/city_economy.rs"
+
+[[test]]
+name = "diplomacy"
+path = "tests/diplomacy.rs"
+
+[[test]]
+name = "environment_complete"
+path = "tests/environment_complete.rs"
+
+[[test]]
+name = "geography"
+path = "tests/geography.rs"
+
+[[test]]
+name = "great_people_complete"
+path = "tests/great_people_complete.rs"
+
+[[test]]
+name = "invariants"
+path = "tests/invariants.rs"
+
+[[test]]
+name = "map_profiles"
+path = "tests/map_profiles.rs"
+
+[[test]]
+name = "religion"
+path = "tests/religion.rs"
+
+[[test]]
+name = "scenarios"
+path = "tests/scenarios.rs"
+
+[[test]]
+name = "unit_orders"
+path = "tests/unit_orders.rs"
 
 [profile.test]
 opt-level = 1

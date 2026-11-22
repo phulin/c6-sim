@@ -1,0 +1,10 @@
+#[path = "../ordinary_boost_consumers.rs"]
+mod ordinary_boost_consumers;
+#[path = "../research_boosts.rs"]
+mod research_boosts;
+#[path = "../research_progress.rs"]
+mod research_progress;
+#[path = "../scientist_activation_sites.rs"]
+mod scientist_activation_sites;
+#[path = "../space_race.rs"]
+mod space_race;
