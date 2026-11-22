@@ -203,6 +203,9 @@ pub fn empire_majority(game: &Game, actor: PlayerId) -> Option<ReligionId> {
 fn near(game: &Game, a: PlotId, b: PlotId, radius: u32) -> bool {
     game.board.distance(a, b).is_some_and(|n| n <= radius)
 }
+fn city_center_in_reach(actor: PlayerId, city_owner: PlayerId, distance: Option<u32>) -> bool {
+    distance == Some(1) || (distance == Some(0) && city_owner == actor)
+}
 fn district_is(rules: &Ruleset, key: &str, base: &str) -> bool {
     crate::civilization::is_kind(rules, crate::civilization::ContentKind::District, key, base)
 }
@@ -355,10 +358,10 @@ pub(crate) fn prepare_spread(
             allowed
                 && u.charges > 0
                 && !u.movement.is_empty()
-                && near(game, u.plot, c.plot, 1)
                 && p.visible.contains(&c.plot)
+                && city_center_in_reach(actor, c.owner, game.board.distance(u.plot, c.plot))
         })
-        .ok_or("visible adjacent city and religious charge required")?;
+        .ok_or("visible city in reach and religious charge required")?;
     Ok(SpreadPlan {
         unit: unit_id,
         city,
@@ -1398,7 +1401,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 .iter()
                 .filter(|(_, c)| p.visible.contains(&c.plot))
             {
-                if near(game, u.plot, c.plot, 1) {
+                if city_center_in_reach(actor, c.owner, game.board.distance(u.plot, c.plot)) {
                     if u.kind == "inquisitor" {
                         out.push(Command::RemoveHeresy { unit: id, city });
                     } else {

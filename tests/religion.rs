@@ -154,7 +154,7 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
     let legacy_cmd = EngineCommand::System(SystemCommand::SpreadReligion { unit, city: b });
     let initial = serde_json::to_value(&typed.game).unwrap();
     let expected_error =
-        Error::Invalid("visible adjacent city and religious charge required".into());
+        Error::Invalid("visible city in reach and religious charge required".into());
     let [typed_report, legacy_report] =
         [(&mut typed, typed_cmd), (&mut legacy, legacy_cmd)].map(|(sim, command)| {
             assert_eq!(sim.validate(actor, &command), Err(expected_error.clone()));
@@ -188,6 +188,77 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
     assert!(!typed.game.players.get(actor).unwrap().units.contains(&unit));
     assert!(typed.game.cities.get(b).unwrap().religion_followers[&faith] >= 2);
 }
+
+#[test]
+fn spread_from_a_city_center_requires_current_ownership() {
+    use c6_sim::{
+        Command as EngineCommand, Simulator,
+        action_space::{ActionFamily, Availability},
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    assert!(game.board.wrap_x);
+    let center = PlotId(game.board.width);
+    let adjacent = PlotId(2 * game.board.width - 1);
+    let distant = PlotId(adjacent.0 - 1);
+    assert_eq!(game.board.distance(adjacent, center), Some(1));
+    assert_eq!(game.board.distance(distant, center), Some(2));
+
+    let home = game.cities.get_mut(city).unwrap();
+    home.plot = center;
+    home.territory.insert(center);
+    game.districts.get_mut(home.districts[0]).unwrap().plot = center;
+    let tile = game.board.get_mut(center).unwrap();
+    tile.city = Some(city);
+    tile.owner = Some(actor);
+    game.players.get_mut(actor).unwrap().visible.insert(center);
+    let faith = found(&rules, &mut game, city);
+    let unit = add_unit(&mut game, actor, center, "missionary", Some(faith), 3);
+    let command = Command::Spread { unit, city };
+    let typed = EngineCommand::System(SystemCommand::Religion(command.clone()));
+    let legacy = EngineCommand::System(SystemCommand::SpreadReligion { unit, city });
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let check = |sim: &Simulator, expected: bool| {
+        assert_eq!(sim.validate(actor, &typed).is_ok(), expected);
+        assert_eq!(sim.validate(actor, &legacy).is_ok(), expected);
+        assert_eq!(
+            religion::legal_commands(&sim.rules, &sim.game, actor).contains(&command),
+            expected,
+        );
+        let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        assert_eq!(
+            religion::action_options(&sim.rules, &view)
+                .iter()
+                .find(|option| {
+                    matches!(&option.choices, ActionFamily::Religion(commands) if commands.contains(&command))
+                })
+                .map(|option| &option.availability),
+            expected.then_some(&Availability::Known),
+        );
+    };
+    check(&sim, true);
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, rival).unwrap();
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, center);
+    check(&sim, false);
+    let before = serde_json::to_value(&sim.game).unwrap();
+    for command in [&typed, &legacy] {
+        assert!(sim.execute(actor, command.clone()).is_err());
+        assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+    }
+
+    sim.game.units.get_mut(unit).unwrap().plot = adjacent;
+    check(&sim, true);
+    sim.game.units.get_mut(unit).unwrap().plot = distant;
+    check(&sim, false);
+}
+
 #[test]
 fn apostle_decision_does_not_auto_select_and_unlocks_inquisition() {
     let (r, mut g, a, _) = fixture();

@@ -311,7 +311,8 @@ pub fn action_options(
             }
         }
     }
-    let near = |a, b| crate::action_space::distance(o, a, b).is_some_and(|n| n <= 1);
+    let distance = |a, b| crate::action_space::distance(o, a, b);
+    let near = |a, b| distance(a, b).is_some_and(|n| n <= 1);
     let inquisition_charges = if o
         .player
         .policies
@@ -417,7 +418,9 @@ pub fn action_options(
         }
         if u.religion.is_some() && u.charges > 0 && !u.movement.is_empty() {
             for (city, c) in &o.cities {
-                if o.visible.contains(&c.plot) && near(u.plot, c.plot) {
+                if o.visible.contains(&c.plot)
+                    && city_center_in_reach(o.player_id, c.owner, distance(u.plot, c.plot))
+                {
                     if matches!(u.kind.as_str(), "missionary" | "apostle") {
                         add(
                             Command::Spread {
