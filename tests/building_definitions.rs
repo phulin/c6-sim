@@ -637,14 +637,57 @@ fn regional_building_modifiers_require_supported_city_amenity_operations() {
 }
 
 #[test]
+fn powered_building_modifiers_require_supported_city_amenity_operations() {
+    use RecipientCondition::{SameCity, SourceCityPowered};
+
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let local = Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![SourceCityPowered, SameCity],
+        operations: vec![Operation::Add(Value::Amenities(3))],
+    };
+    let mut regional = regional_rule(6, 3);
+    regional.conditions.insert(1, SourceCityPowered);
+    for rule in [local.clone(), regional.clone()] {
+        rules.buildings.get_mut("zoo").unwrap().modifier_rules = vec![rule];
+        assert!(Simulator::new(Arc::new(rules.clone()), game.clone()).is_ok());
+    }
+    for rule in [
+        Rule {
+            conditions: vec![SourceCityPowered],
+            ..local.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::Food(100))],
+            ..local.clone()
+        },
+        Rule {
+            conditions: vec![SameCity, SourceCityPowered, SourceCityPowered],
+            ..local.clone()
+        },
+        Rule {
+            recipient: RecipientKind::Plot,
+            ..regional
+        },
+    ] {
+        rules.buildings.get_mut("zoo").unwrap().modifier_rules = vec![rule];
+        let error = Simulator::new(Arc::new(rules.clone()), game.clone())
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("invalid building modifier: zoo"));
+    }
+}
+
+#[test]
 fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
     let (rules, mut game, source, source_center) = fixture();
-    for (key, radius) in [
-        ("zoo", 6),
-        ("thermal_bath", 6),
-        ("stadium", 6),
-        ("aquarium", 9),
-        ("aquatic_center", 9),
+    for (key, radius, powered) in [
+        ("zoo", 6, false),
+        ("thermal_bath", 6, false),
+        ("stadium", 6, true),
+        ("aquarium", 9, false),
+        ("aquatic_center", 9, true),
     ] {
         let definition = &rules.buildings[key];
         assert!(
@@ -661,8 +704,13 @@ fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
                     .iter()
                     .any(|operation| { matches!(operation, Operation::Add(Value::Amenities(_))) }))
                 .count(),
-            1,
+            1 + usize::from(powered),
         );
+        if powered {
+            let mut rule = regional_rule(radius, 2);
+            rule.conditions.push(RecipientCondition::SourceCityPowered);
+            assert!(definition.modifier_rules.contains(&rule));
+        }
         assert!(
             !definition
                 .effects

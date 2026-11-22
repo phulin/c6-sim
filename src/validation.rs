@@ -784,6 +784,9 @@ fn validate_city_or_plot_condition(
             recipient == RecipientKind::District,
             "modifier Appeal threshold requires a district recipient",
         ),
+        RecipientCondition::SourceCityPowered => {
+            Err("source city Power condition requires a supported building Amenity modifier".into())
+        }
         RecipientCondition::OtherUnit
         | RecipientCondition::UnitDomain(_)
         | RecipientCondition::UnitClass(_)
@@ -934,8 +937,8 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
         )
     }) {
         return require(
-            rule.regional_building_value().is_some(),
-            "regional building modifier requires a city, SameOwner and WithinRadius conditions, and one additive Amenities operation",
+            rule.regional_building_value().is_some() || rule.powered_building_value().is_some(),
+            "building Amenity modifier requires a city and one additive Amenities operation, with SameOwner and WithinRadius (optionally SourceCityPowered), or SameCity and SourceCityPowered",
         );
     }
     require(

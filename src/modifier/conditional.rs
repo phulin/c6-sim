@@ -7,8 +7,8 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Feature, Game, Key, Plot, Terrain},
     ordinary_content::{
-        BuildingEffect, CityCondition, PolicyEffect, TourismSource, WonderEffect,
-        active_policy_definitions, city_condition, operating_building_definitions,
+        BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS, PolicyEffect, TourismSource,
+        WonderEffect, active_policy_definitions, city_condition, operating_building_definitions,
         public_transportation_yield_rules,
     },
     rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, UnitDef, WonderDef},
@@ -52,6 +52,8 @@ pub enum RecipientCondition {
     SameCity,
     /// A source city must exist and differ from the recipient's city.
     OtherCity,
+    /// The operating building's city must meet its full live Power demand.
+    SourceCityPowered,
     WithinRadius(u32),
     OtherUnit,
     UnitDomain(Domain),
@@ -404,6 +406,42 @@ impl Rule {
         Some((radius, *amount))
     }
 
+    pub(crate) fn powered_building_amenities(radius: Option<u32>, amount: i32) -> Self {
+        let mut rule = radius.map_or_else(
+            || Self {
+                recipient: RecipientKind::City,
+                conditions: vec![RecipientCondition::SameCity],
+                operations: vec![Operation::Add(Value::Amenities(amount))],
+            },
+            |radius| Self::regional_building_amenities(radius, amount),
+        );
+        rule.conditions.push(RecipientCondition::SourceCityPowered);
+        rule
+    }
+
+    pub(crate) fn powered_building_value(&self) -> Option<(Option<u32>, i32)> {
+        use RecipientCondition::{SameCity, SameOwner, SourceCityPowered, WithinRadius};
+
+        let [Operation::Add(Value::Amenities(amount))] = self.operations.as_slice() else {
+            return None;
+        };
+        if self.recipient != RecipientKind::City || !self.conditions.contains(&SourceCityPowered) {
+            return None;
+        }
+        match self.conditions.len() {
+            2 if self.conditions.contains(&SameCity) => Some((None, *amount)),
+            3 if self.conditions.contains(&SameOwner) => {
+                self.conditions
+                    .iter()
+                    .find_map(|condition| match condition {
+                        WithinRadius(radius) => Some((Some(*radius), *amount)),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn unit_start_movement_bonus(&self) -> Option<u8> {
         use RecipientCondition::{SameOwner, WithinRadius};
         if self.recipient != RecipientKind::Unit
@@ -585,9 +623,21 @@ impl RecipientLocation {
     }
 
     pub(crate) fn within_radius(self, board: &Board, source_plot: PlotId, radius: u32) -> bool {
+        self.within_radius_with_bonus(board, source_plot, radius, || 0)
+    }
+
+    fn within_radius_with_bonus(
+        self,
+        board: &Board,
+        source_plot: PlotId,
+        radius: u32,
+        range_bonus: impl FnOnce() -> u32,
+    ) -> bool {
         board
             .distance(source_plot, self.plot)
-            .is_some_and(|distance| distance <= radius)
+            .is_some_and(|distance| {
+                distance <= radius || distance <= radius.saturating_add(range_bonus())
+            })
     }
 
     /// Leaves conditions outside ownership and range to the recipient evaluator.
@@ -767,15 +817,14 @@ impl<'a> RecipientFacts<'a> {
                         >= *minimum
                 });
             }
+            RecipientCondition::WithinRadius(radius) => {
+                return source_plot().is_some_and(|plot| {
+                    self.location
+                        .within_radius_with_bonus(&game.board, plot, *radius, || range_bonus)
+                });
+            }
             _ => {}
         }
-        let expanded_range;
-        let condition = if let RecipientCondition::WithinRadius(radius) = condition {
-            expanded_range = RecipientCondition::WithinRadius(radius.saturating_add(range_bonus));
-            &expanded_range
-        } else {
-            condition
-        };
         if let Some(matches) = self
             .location
             .matches_condition(&game.board, source_owner, source_plot, condition)
@@ -1641,7 +1690,7 @@ pub fn city_building_modifiers<'a>(
                 .map(move |(index, rule)| (district, plot, building, index, rule))
         })
         .filter_map(move |(district, plot, building, rule_index, rule)| {
-            if rule.regional_building_value().is_some() {
+            if rule.regional_building_value().is_some() || rule.powered_building_value().is_some() {
                 return None;
             }
             let facts = facts.as_ref()?;
@@ -1796,6 +1845,95 @@ pub(crate) fn regional_building_amenities(rules: &Ruleset, game: &Game, city: Ci
         .flat_map(BTreeMap::into_values)
         .filter_map(|coverage| coverage.declared.then_some(coverage.extended).flatten())
         .fold(0, i32::saturating_add)
+}
+
+struct PoweredAmenityBuilding<'a> {
+    family: &'a str,
+    grants: Vec<(Option<u32>, i32)>,
+}
+
+fn powered_amenity_building<'a>(
+    rules: &'a Ruleset,
+    key: &'a str,
+) -> Option<PoweredAmenityBuilding<'a>> {
+    let definition = rules.buildings.get(key)?;
+    let mut grants: Vec<_> = definition
+        .modifier_rules
+        .iter()
+        .filter_map(Rule::powered_building_value)
+        .collect();
+    if grants.is_empty() {
+        // Old definitions used implicit grants for these exact keys. A
+        // declaration (even a zero grant) takes precedence over that default.
+        let &(_, radius, amount) = POWERED_AMENITY_BUILDINGS
+            .iter()
+            .find(|(building, _, _)| *building == key)?;
+        grants.extend(Rule::powered_building_amenities(radius, amount).powered_building_value());
+    }
+    let family = infrastructure::root(rules, ContentKind::Building, key).ok()?;
+    Some(PoweredAmenityBuilding { family, grants })
+}
+
+/// Apply the strongest powered Amenity grant per building family. The recipient's
+/// own city can receive its regional grant as well as its ordinary base Amenities.
+pub(crate) fn powered_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(recipient) = game.cities.get(city) else {
+        return 0;
+    };
+    let location = RecipientLocation {
+        owner: recipient.owner,
+        plot: recipient.plot,
+    };
+    let power = crate::environment::actor_power_lookup(rules, game, location.owner);
+    let range_bonus =
+        LazyCell::new(|| crate::diplomacy::citystate_regional_range(game, location.owner));
+    let mut power_by_city = BTreeMap::new();
+    let mut buildings = BTreeMap::new();
+    let mut families = BTreeMap::<&str, i32>::new();
+    for (_, district) in game.districts.iter() {
+        if district.buildings.is_empty() {
+            continue;
+        }
+        for key in district.operating_buildings() {
+            let Some(building) = buildings
+                .entry(key.as_str())
+                .or_insert_with(|| powered_amenity_building(rules, key))
+            else {
+                continue;
+            };
+            let current = families.get(building.family).copied();
+            let amount = building
+                .grants
+                .iter()
+                .copied()
+                .filter(|&(radius, amount)| {
+                    current.is_none_or(|current| amount > current)
+                        && match radius {
+                            None => district.city == city,
+                            Some(radius) => location.within_radius_with_bonus(
+                                &game.board,
+                                district.plot,
+                                radius,
+                                || *range_bonus,
+                            ),
+                        }
+                })
+                .map(|(_, amount)| amount)
+                .max();
+            if let Some(amount) = amount
+                && game
+                    .cities
+                    .get(district.city)
+                    .is_some_and(|source| location.same_owner(source.owner))
+                && *power_by_city
+                    .entry(district.city)
+                    .or_insert_with(|| power(district.city).is_powered())
+            {
+                families.insert(building.family, amount);
+            }
+        }
+    }
+    families.into_values().fold(0, i32::saturating_add)
 }
 
 pub(crate) enum PlotBuildingEffect {

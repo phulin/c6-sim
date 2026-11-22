@@ -125,8 +125,13 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
         effects: &[OnePerCity],
     },
 ];
+pub(crate) const POWERED_AMENITY_BUILDINGS: [(&str, Option<u32>, i32); 3] = [
+    ("shopping_mall", None, 1),
+    ("stadium", Some(6), 2),
+    ("aquatic_center", Some(9), 2),
+];
+
 /// Populate stock declarations once, after all replacement definitions exist.
-/// Runtime queries never infer effects from a key or its replacement family.
 pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     for ability in BUILDING_ABILITIES {
         if let Some(def) = rules.buildings.get_mut(ability.key) {
@@ -157,6 +162,14 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             let rule = Rule::regional_building_amenities(radius, 1);
             if !def.modifier_rules.contains(&rule) {
                 def.modifier_rules.push(rule);
+            }
+        }
+    }
+    for (key, radius, amount) in POWERED_AMENITY_BUILDINGS {
+        if let Some(definition) = rules.buildings.get_mut(key) {
+            let rule = Rule::powered_building_amenities(radius, amount);
+            if !definition.modifier_rules.contains(&rule) {
+                definition.modifier_rules.push(rule);
             }
         }
     }

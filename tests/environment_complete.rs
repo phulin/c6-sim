@@ -209,6 +209,133 @@ fn powered_regional_amenities_use_district_range_and_do_not_stack_by_type() {
 }
 
 #[test]
+fn historical_powered_amenity_rules_fall_back_and_allow_explicit_overrides() {
+    use c6_sim::modifier::{Operation, RecipientCondition::SourceCityPowered, Value};
+
+    let (rules, mut game, _, city, _) = fixture();
+    game.cities.get_mut(city).unwrap().production =
+        Some(Production::Project("industrial_zone_logistics".into()));
+    for (plot, district, building) in [
+        (1, "neighborhood", "shopping_mall"),
+        (2, "entertainment_complex", "stadium"),
+        (3, "water_park", "aquatic_center"),
+    ] {
+        add_power_test_district(&mut game, city, PlotId(plot), district, Some(building));
+    }
+    assert_eq!(city_amenities(&rules, &game, city), 5);
+
+    let mut legacy = rules.clone();
+    for key in ["shopping_mall", "stadium", "aquatic_center"] {
+        legacy
+            .buildings
+            .get_mut(key)
+            .unwrap()
+            .modifier_rules
+            .retain(|rule| !rule.conditions.contains(&SourceCityPowered));
+    }
+    let legacy = serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
+    assert_eq!(city_amenities(&legacy, &game, city), 5);
+
+    let mut overridden = rules.clone();
+    for (key, amount) in [("shopping_mall", 0), ("stadium", 4)] {
+        overridden
+            .buildings
+            .get_mut(key)
+            .unwrap()
+            .modifier_rules
+            .iter_mut()
+            .find(|rule| rule.conditions.contains(&SourceCityPowered))
+            .unwrap()
+            .operations = vec![Operation::Add(Value::Amenities(amount))];
+    }
+    assert_eq!(city_amenities(&overridden, &game, city), 6);
+    let amenities = |rules| c6_sim::query::amenities(rules, &game, city);
+    assert_eq!(amenities(&rules), amenities(&legacy));
+    assert_eq!(amenities(&overridden), amenities(&rules) + 1);
+}
+
+#[test]
+fn custom_powered_amenity_buildings_require_declarations_and_share_family_coverage() {
+    use c6_sim::{
+        civilization::{ContentKind, UniqueContent},
+        hex::Board,
+        modifier::{Operation, RecipientCondition::SourceCityPowered, Value},
+    };
+
+    let (mut rules, mut game, actor, target, _) = fixture();
+    game.board = Board::new(16, 8, false, Plot::default());
+    let mut replacement = rules.buildings["stadium"].clone();
+    let mut rule = replacement.modifier_rules.remove(
+        replacement
+            .modifier_rules
+            .iter()
+            .position(|rule| rule.conditions.contains(&SourceCityPowered))
+            .unwrap(),
+    );
+    rules.buildings.insert("custom_arena".into(), replacement);
+    rules.unique_content.insert(
+        "custom_arena".into(),
+        UniqueContent {
+            constructible: true,
+            kind: ContentKind::Building,
+            civilization: Some("rome".into()),
+            leader: None,
+            replaces: Some("stadium".into()),
+        },
+    );
+    let logistics = || Some(Production::Project("industrial_zone_logistics".into()));
+    let custom_source = game.cities.insert(City {
+        owner: actor,
+        plot: PlotId(1),
+        production: logistics(),
+        ..City::default()
+    });
+    add_power_test_district(
+        &mut game,
+        custom_source,
+        PlotId(2),
+        "entertainment_complex",
+        Some("custom_arena"),
+    );
+    add_power_test_district(
+        &mut game,
+        custom_source,
+        PlotId(3),
+        "industrial_zone",
+        Some("research_lab"),
+    );
+    assert!(effective_power(&rules, &game, custom_source).is_powered());
+    assert_eq!(city_amenities(&rules, &game, target), 0);
+
+    rule.operations = vec![Operation::Add(Value::Amenities(7))];
+    rules
+        .buildings
+        .get_mut("custom_arena")
+        .unwrap()
+        .modifier_rules
+        .push(rule);
+    assert_eq!(city_amenities(&rules, &game, target), 7);
+
+    let stock_source = game.cities.insert(City {
+        owner: actor,
+        plot: PlotId(4),
+        production: logistics(),
+        ..City::default()
+    });
+    add_power_test_district(
+        &mut game,
+        stock_source,
+        PlotId(5),
+        "entertainment_complex",
+        Some("stadium"),
+    );
+    add_power_test_district(&mut game, stock_source, PlotId(6), "industrial_zone", None);
+    assert_eq!(city_amenities(&rules, &game, target), 7);
+    game.cities.get_mut(custom_source).unwrap().production = None;
+    assert_eq!(city_amenities(&rules, &game, target), 2);
+}
+
+#[test]
 fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
     let (r, mut g, p, c, d) = fixture();
     g.players
