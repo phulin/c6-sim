@@ -424,6 +424,7 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         .unwrap()
         .territory
         .extend([PlotId(0), PlotId(1)]);
+    assert!(g.board.set_river(PlotId(1), PlotId(2), true));
     let item = Production::District {
         kind: "bath".into(),
         plot: PlotId(1),

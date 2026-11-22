@@ -1204,6 +1204,279 @@ fn construction_commands(
 }
 
 #[test]
+fn aqueduct_needs_a_distinct_water_source_and_keeps_its_placed_site() {
+    use c6_sim::{Command, Simulator, action_space::Availability};
+    use std::sync::Arc;
+
+    let (rules, mut game, actor, city) = construction_fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let site = game.board.neighbors(center)[0];
+    let source = game
+        .board
+        .neighbors(site)
+        .into_iter()
+        .find(|&plot| game.board.distance(center, plot) == Some(2))
+        .unwrap();
+    game.cities.get_mut(city).unwrap().territory.insert(source);
+    game.board.get_mut(source).unwrap().owner = Some(actor);
+    let can_place =
+        |game: &Game, plot| query::can_place_district(&rules, game, city, plot, "aqueduct");
+    assert!(
+        can_place(&game, source)
+            .unwrap_err()
+            .contains("City Center")
+    );
+    assert!(game.board.set_river(site, center, true));
+    assert!(can_place(&game, site).unwrap_err().contains("river edge"));
+    game.board.get_mut(source).unwrap().terrain = Terrain::Ocean;
+    assert!(can_place(&game, site).is_err());
+    for (terrain, feature) in [
+        (Terrain::Coast, None),
+        (Terrain::Desert, Some(Feature::Oasis)),
+        (Terrain::Mountain, None),
+    ] {
+        let tile = game.board.get_mut(source).unwrap();
+        tile.terrain = terrain;
+        tile.feature = feature;
+        assert!(can_place(&game, site).is_ok());
+    }
+    let sea = game
+        .board
+        .neighbors(source)
+        .into_iter()
+        .find(|&plot| !game.board.neighbors(site).contains(&plot) && plot != site)
+        .unwrap();
+    game.board.get_mut(source).unwrap().terrain = Terrain::Coast;
+    game.board.get_mut(sea).unwrap().terrain = Terrain::Ocean;
+    assert!(can_place(&game, site).is_err());
+    game.board.get_mut(source).unwrap().terrain = Terrain::Grassland;
+    assert!(game.board.set_river(site, source, true));
+    assert!(can_place(&game, site).is_ok());
+
+    game.active_player = actor;
+    reveal_construction_fixture(&mut game, actor);
+    let player = game.players.get_mut(actor).unwrap();
+    player.visible.remove(&source);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let selection = Command::SetProduction {
+        city,
+        production: Production::District {
+            kind: "aqueduct".into(),
+            plot: site,
+            layout: Default::default(),
+        },
+    };
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&selection)
+    );
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.discovered.remove(&source);
+    player.known_plots.remove(&source);
+    for has_river in [true, false] {
+        assert!(sim.game.board.set_river(site, source, has_river));
+        assert!(matches!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .availability(&selection),
+            Some(Availability::Unconfirmed { .. })
+        ));
+        assert!(
+            sim.validate(actor, &selection)
+                .unwrap_err()
+                .to_string()
+                .contains("construction placement unconfirmed")
+        );
+    }
+    assert!(sim.game.board.set_river(site, source, true));
+    reveal_construction_fixture(&mut sim.game, actor);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&selection)
+    );
+    sim.execute(actor, selection.clone()).unwrap();
+    let reservation = sim.game.board.get(site).unwrap().district.unwrap();
+    assert!(sim.game.board.set_river(site, source, false));
+    sim.game.cities.get_mut(city).unwrap().production = None;
+    reveal_construction_fixture(&mut sim.game, actor);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&selection)
+    );
+    sim.execute(actor, selection).unwrap();
+    assert_eq!(
+        sim.game.board.get(site).unwrap().district,
+        Some(reservation)
+    );
+}
+
+#[test]
+fn land_and_water_districts_respect_their_family_placement_rules() {
+    let (rules, mut game, actor, city) = construction_fixture();
+    let center = game.cities.get(city).unwrap().plot;
+    let adjacent = game.board.neighbors(center)[0];
+    let outer = game
+        .board
+        .neighbors(adjacent)
+        .into_iter()
+        .find(|&plot| game.board.distance(center, plot) == Some(2))
+        .unwrap();
+    game.cities.get_mut(city).unwrap().territory.insert(outer);
+    game.board.get_mut(outer).unwrap().owner = Some(actor);
+    for (civilization, kind) in [
+        ("", "encampment"),
+        ("zulu", "ikanda"),
+        ("vietnam", "thanh"),
+        ("", "preserve"),
+    ] {
+        game.players.get_mut(actor).unwrap().civilization = civilization.into();
+        assert!(
+            query::can_place_district(&rules, &game, city, adjacent, kind)
+                .unwrap_err()
+                .contains("cannot adjoin a City Center")
+        );
+        assert!(query::can_place_district(&rules, &game, city, outer, kind).is_ok());
+    }
+    game.players.get_mut(actor).unwrap().civilization.clear();
+    assert!(
+        query::can_place_district(&rules, &game, city, adjacent, "aerodrome")
+            .unwrap_err()
+            .contains("flat land")
+    );
+    assert!(query::can_place_district(&rules, &game, city, outer, "aerodrome").is_ok());
+
+    let shore = game.board.neighbors(outer);
+    for (civilization, kind) in [
+        ("", "harbor"),
+        ("england", "royal_navy_dockyard"),
+        ("phoenicia", "cothon"),
+        ("", "water_park"),
+        ("brazil", "copacabana"),
+    ] {
+        game.players.get_mut(actor).unwrap().civilization = civilization.into();
+        for plot in &shore {
+            game.board.get_mut(*plot).unwrap().terrain = Terrain::Coast;
+        }
+        game.board.get_mut(outer).unwrap().terrain = Terrain::Ocean;
+        assert!(query::can_place_district(&rules, &game, city, outer, kind).is_err());
+        game.board.get_mut(outer).unwrap().terrain = Terrain::Coast;
+        assert!(query::can_place_district(&rules, &game, city, outer, kind).is_err());
+        game.board.get_mut(adjacent).unwrap().terrain = Terrain::Grassland;
+        assert!(query::can_place_district(&rules, &game, city, outer, kind).is_ok());
+        game.board.get_mut(outer).unwrap().feature = Some(Feature::Reef);
+        assert!(query::can_place_district(&rules, &game, city, outer, kind).is_err());
+        game.board.get_mut(outer).unwrap().feature = None;
+    }
+    let other_center = shore
+        .into_iter()
+        .find(|&plot| game.board.distance(center, plot) == Some(3))
+        .unwrap();
+    let opponent = game.players.ids().find(|&p| p != actor).unwrap();
+    game.board.get_mut(other_center).unwrap().terrain = Terrain::Grassland;
+    self::city(&mut game, opponent, other_center);
+    game.board.get_mut(outer).unwrap().terrain = Terrain::Grassland;
+    for kind in ["encampment", "preserve"] {
+        assert!(
+            query::can_place_district(&rules, &game, city, outer, kind)
+                .unwrap_err()
+                .contains("cannot adjoin a City Center")
+        );
+    }
+}
+
+#[test]
+fn entertainment_district_reservations_block_production_and_purchase_in_both_directions() {
+    use c6_sim::{Command, Simulator, engine::Currency};
+    use std::sync::Arc;
+
+    for (active, blocked) in [
+        ("street_carnival", "copacabana"),
+        ("copacabana", "street_carnival"),
+    ] {
+        let (rules, mut game, actor, city) = construction_fixture();
+        let center = game.cities.get(city).unwrap().plot;
+        let sites = game.board.neighbors(center);
+        let item = |kind: &str| Production::District {
+            kind: kind.into(),
+            plot: if kind == "copacabana" {
+                sites[0]
+            } else {
+                sites[1]
+            },
+            layout: Default::default(),
+        };
+        game.board.get_mut(sites[0]).unwrap().terrain = Terrain::Coast;
+        game.board.get_mut(sites[0]).unwrap().hills = false;
+        game.active_player = actor;
+        let player = game.players.get_mut(actor).unwrap();
+        player.civilization = "brazil".into();
+        player.governors.push(Governor {
+            kind: "reyna".into(),
+            city: Some(city),
+            promotions: [
+                "harbormaster".into(),
+                "tax_collector".into(),
+                "contractor".into(),
+            ]
+            .into(),
+            established_turn: game.turn,
+            established_departures: Default::default(),
+        });
+        game.cities.get_mut(city).unwrap().governor = Some("reyna".into());
+        reveal_construction_fixture(&mut game, actor);
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let select = |kind| Command::SetProduction {
+            city,
+            production: item(kind),
+        };
+        let selection = select(blocked);
+        let purchase = Command::Purchase {
+            city,
+            item: item(blocked),
+            currency: Currency::Gold,
+        };
+        for command in [&selection, &purchase] {
+            assert!(
+                sim.decision_frame()
+                    .unwrap()
+                    .action_space()
+                    .contains(command)
+            );
+            sim.validate(actor, command).unwrap();
+        }
+        sim.execute(actor, select(active)).unwrap();
+        for command in [selection, purchase] {
+            assert_eq!(
+                sim.decision_frame()
+                    .unwrap()
+                    .action_space()
+                    .availability(&command),
+                None
+            );
+            assert!(
+                sim.execute(actor, command)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("city already has")
+            );
+        }
+    }
+}
+
+#[test]
 fn observed_construction_has_spatial_production_and_unit_purchases_with_known_matching() {
     use c6_sim::{Command, Simulator};
     let (rules, mut game, actor, city) = construction_fixture();

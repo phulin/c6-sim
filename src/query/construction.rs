@@ -707,6 +707,15 @@ impl<'a> PlacementMap<'a> {
     fn check(&self, id: PlotId, predicate: impl FnOnce(&Plot) -> bool) -> Check {
         check_tile(self.tile(id), predicate)
     }
+    fn river_edge(&self, a: PlotId, b: PlotId) -> Check {
+        // The observation charts an edge only after both of its banks are known.
+        if let Tiles::Known { plots, .. } = self.tiles
+            && (!plots.contains_key(&a) || !plots.contains_key(&b))
+        {
+            return Check::Unknown;
+        }
+        Check::from(self.river_edges.contains(&(a.min(b), a.max(b))))
+    }
     fn dam(
         &self,
         plot: PlotId,
@@ -1201,6 +1210,80 @@ fn district_unlock(
     unlocked.then_some(()).ok_or("district prerequisites unmet")
 }
 
+fn ordinary_district_site(
+    map: &PlacementMap<'_>,
+    plot: PlotId,
+    center: PlotId,
+    family: &str,
+    uncertain: &mut Option<String>,
+) -> Result<(), String> {
+    match family {
+        "aqueduct" => {
+            if map.geometry.distance(plot, center) != Some(1) {
+                return Err("Aqueduct requires an adjacent City Center".into());
+            }
+            let sources = map
+                .geometry
+                .neighbors(plot)
+                .into_iter()
+                .filter(|&p| p != center);
+            require(
+                map.any(sources, |p| {
+                    let river = map.river_edge(plot, p);
+                    let spring = map.check(p, |tile| {
+                        tile.terrain == TileTerrain::Mountain
+                            || tile.feature == Some(Feature::Oasis)
+                    });
+                    if river == Check::Yes || spring == Check::Yes {
+                        Check::Yes
+                    } else {
+                        river.or(spring).or(map.lake(p))
+                    }
+                }),
+                "Aqueduct requires an adjacent Mountain, Oasis, Lake, or river edge away from the City Center",
+                uncertain,
+            )
+        }
+        "encampment" | "preserve" => {
+            let adjacent_center =
+                Check::from(map.geometry.distance(plot, center) == Some(1))
+                    .or(map.any(map.geometry.neighbors(plot), |p| {
+                        map.check(p, |tile| tile.city.is_some())
+                    }));
+            let message = if family == "encampment" {
+                "Encampment cannot adjoin a City Center"
+            } else {
+                "Preserve cannot adjoin a City Center"
+            };
+            require(adjacent_center.not(), message, uncertain)
+        }
+        "aerodrome" => require(
+            map.check(plot, |p| !p.hills),
+            "Aerodrome requires flat land",
+            uncertain,
+        ),
+        "harbor" | "water_park" => {
+            let message = if family == "harbor" {
+                "Harbor requires Coast or Lake next to land and cannot be built on Reef"
+            } else {
+                "Water Park requires Coast or Lake next to land and cannot be built on Reef"
+            };
+            require(
+                map.check(plot, |p| {
+                    // Lakes also use Coast terrain in the board model.
+                    p.terrain == TileTerrain::Coast && p.feature != Some(Feature::Reef)
+                })
+                .and(map.any(map.geometry.neighbors(plot), |p| {
+                    map.check(p, |tile| !super::is_water(tile))
+                })),
+                message,
+                uncertain,
+            )
+        }
+        _ => Ok(()),
+    }
+}
+
 fn district_placement<'a>(
     context: &ConstructionContext<'a>,
     plot: PlotId,
@@ -1261,6 +1344,21 @@ fn district_placement<'a>(
         }) { return Err("Canal site belongs to a wonder commitment".into()); }
         return Ok((Some(id), def));
     }
+    let family = disclosed.map_or_else(
+        || civilization::infrastructure::root(rules, ContentKind::District, kind).ok(),
+        |d| d.family,
+    );
+    let has_family = |family| {
+        district_discovery.map_or_else(
+            || {
+                existing().any(|(_, d)| {
+                    civilization::infrastructure::root(rules, ContentKind::District, d.kind).ok()
+                        == Some(family)
+                })
+            },
+            |d| d.present_families.contains(family),
+        )
+    };
     if crate::ordinary_content::government_plaza_district(rules, kind)
         && map.districts.values().any(|d| {
             player.cities.contains(&d.city)
@@ -1272,27 +1370,18 @@ fn district_placement<'a>(
     if facts.wonder_sites.contains_key(&plot) {
         return Err("wonder construction site reserves district plot".into());
     }
-    if !bonus
-        && !def.naval_passage
-        && kind != "dam"
-        && district_discovery.zip(disclosed).map_or_else(
-            || {
-                existing().any(|(_, d)| {
-                    civilization::infrastructure::same_family(
-                        rules,
-                        ContentKind::District,
-                        d.kind,
-                        kind,
-                    )
-                })
-            },
-            |(d, kind)| {
-                kind.family
-                    .is_some_and(|family| d.present_families.contains(family))
-            },
-        )
-    {
+    if !bonus && !def.naval_passage && kind != "dam" && family.is_some_and(has_family) {
         return Err("district already present".into());
+    }
+    let exclusion = match family {
+        Some("entertainment_complex") => Some(("water_park", "Water Park")),
+        Some("water_park") => Some(("entertainment_complex", "Entertainment Complex")),
+        _ => None,
+    };
+    if let Some((other_family, other_name)) = exclusion
+        && has_family(other_family)
+    {
+        return Err(format!("city already has a {other_name}"));
     }
     if def.specialty
         && district_discovery.map_or_else(
@@ -1377,6 +1466,9 @@ fn district_placement<'a>(
         "district land/coast placement mismatch",
         uncertain,
     )?;
+    if let Some(family) = family {
+        ordinary_district_site(map, plot, c.plot, family, uncertain)?;
+    }
     if preserve_feature && def.specialty && !def.coastal && kind != "thanh" {
         require(
             check_tile(tile, |p| {

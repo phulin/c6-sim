@@ -1063,6 +1063,31 @@ fn preserve_contributes_and_thanh_does_not_during_executed_completion() {
     game.districts.get_mut(id).unwrap().kind = "thanh".into();
     complete(&rules, &mut game, cities[0], "holy_site");
     complete(&rules, &mut game, cities[1], "campus");
+    let center = game.cities.get(cities[1]).unwrap().plot;
+    let outer = game
+        .board
+        .ids()
+        .find(|&plot| {
+            game.board.distance(center, plot) == Some(2)
+                && game.board.get(plot).unwrap().owner.is_none()
+                && query::is_passable_land(game.board.get(plot).unwrap())
+                && game
+                    .board
+                    .neighbors(plot)
+                    .into_iter()
+                    .all(|neighbor| game.board.get(neighbor).unwrap().city.is_none())
+        })
+        .unwrap();
+    let tile = game.board.get_mut(outer).unwrap();
+    tile.owner = Some(actor);
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    tile.resource = None;
+    game.cities
+        .get_mut(cities[1])
+        .unwrap()
+        .territory
+        .insert(outer);
     complete(&rules, &mut game, cities[1], "preserve");
     pricing::refresh(&rules, &mut game, actor);
     let context = pricing::context(&rules, &game, actor).unwrap();

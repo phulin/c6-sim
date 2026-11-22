@@ -96,6 +96,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     p.discovered.extend((0..144).map(PlotId));
     c6_sim::visibility::refresh_visibility(&rules, &mut g);
     let mut sim = Simulator::new(Arc::new(rules), g).unwrap();
+    let visible = &sim.game.players.get(actor).unwrap().visible;
     let site = sim
         .game
         .cities
@@ -105,7 +106,13 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
         .iter()
         .copied()
         .find(|p| {
-            sim.game.players.get(actor).unwrap().visible.contains(p)
+            visible.contains(p)
+                && sim
+                    .game
+                    .board
+                    .neighbors(*p)
+                    .iter()
+                    .all(|p| visible.contains(p))
                 && query::can_place_district(&sim.rules, &sim.game, city, *p, "encampment").is_ok()
         })
         .unwrap();
