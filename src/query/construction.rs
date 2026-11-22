@@ -29,6 +29,8 @@ use std::sync::Arc;
 
 pub(crate) mod player;
 
+const DAM_RIVER_UNCONFIRMED: &str = "Dam river availability depends on unexplored or fogged banks";
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PurchaseItem {
     Unit(UnitOrder),
@@ -424,7 +426,7 @@ fn city_facts<'a>(
             air_training: || crate::air::check_training(quotes.rules, quotes.game, city),
             has_lowlands: || crate::environment::coastal_lowland_count(quotes.game, city) > 0,
             has_river: |plot| quotes.game.board.get(plot).is_some_and(|p| p.river),
-            power_project_available: |key| {
+            power_project_available: |key: &str| {
                 crate::environment::project_allowed(quotes.game, city, key)
             },
         },
@@ -3998,8 +4000,7 @@ pub(crate) fn observed_production_options_with_catalog(
                         Some(reason) if spatial => Availability::Unconfirmed { reason },
                         Some(reason) => Availability::Conditional { reason },
                         None if assessment.dam_river_unconfirmed => Availability::Conditional {
-                            reason: "Dam river availability depends on unexplored or fogged banks"
-                                .into(),
+                            reason: DAM_RIVER_UNCONFIRMED.into(),
                         },
                         None => Availability::Known,
                     },

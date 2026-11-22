@@ -136,6 +136,12 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             let choice = local.assess_order(&self.content_for(item), item, method)?;
             return match choice.availability {
                 Availability::Known => Ok(choice),
+                Availability::Conditional { ref reason } if reason == DAM_RIVER_UNCONFIRMED => {
+                    Ok(ConstructionChoice {
+                        availability: Availability::Known,
+                        purchase_cost: None,
+                    })
+                }
                 Availability::Conditional { reason } | Availability::Unconfirmed { reason } => {
                     Err(reason)
                 }
@@ -611,7 +617,7 @@ impl CityConstruction<'_, '_, '_> {
                         |tile| tile.river,
                     )
                 },
-                power_project_available: |key| {
+                power_project_available: |key: &str| {
                     let known = crate::environment::project_allowed_with_fallout(
                         game,
                         self.id,
@@ -735,7 +741,7 @@ impl CityConstruction<'_, '_, '_> {
             Some(reason) if spatial_site(item).is_some() => Availability::Unconfirmed { reason },
             Some(reason) => Availability::Conditional { reason },
             None if assessment.dam_river_unconfirmed => Availability::Conditional {
-                reason: "Dam river availability depends on unexplored or fogged banks".into(),
+                reason: DAM_RIVER_UNCONFIRMED.into(),
             },
             None => Availability::Known,
         };
