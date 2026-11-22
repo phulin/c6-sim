@@ -38,43 +38,34 @@ pub fn production_bonus(
     city: CityId,
     production: &Production,
 ) -> i32 {
-    let Some(c) = game.cities.get(city) else {
+    let Some(key) = game
+        .cities
+        .get(city)
+        .and_then(|city| game.players.get(city.owner))
+        .and_then(|player| player.pantheon.as_deref())
+    else {
         return 0;
     };
-    let p = game.players.get(c.owner).unwrap();
-    match production {
-        Production::District { .. }
-            if p.pantheon.as_deref() == Some("city_patron_goddess")
-                && !c.districts.iter().any(|id| {
-                    game.districts.get(*id).is_some_and(|d| {
-                        crate::production::district_completed(d)
-                            && rules.districts.get(&d.kind).is_some_and(|v| v.specialty)
-                    })
-                }) =>
-        {
-            25
-        }
-        Production::Wonder { kind, .. }
-            if p.pantheon.as_deref() == Some("monument_to_the_gods")
-                && rules.wonders.get(kind).is_some_and(|w| {
-                    w.requirements
-                        .technology
-                        .as_ref()
-                        .and_then(|k| rules.technologies.get(k))
-                        .map_or(Era::Ancient, |t| t.era)
-                        <= Era::Classical
-                        && w.requirements
-                            .civic
-                            .as_ref()
-                            .and_then(|k| rules.civics.get(k))
-                            .map_or(Era::Ancient, |t| t.era)
-                            <= Era::Classical
-                }) =>
-        {
-            15
-        }
-        _ => 0,
-    }
+    let installed = rules.beliefs.get(key).map_or(&[][..], |belief| {
+        belief.item_production_modifiers.as_slice()
+    });
+    let modifiers = if installed.is_empty() {
+        let Some(stock) = beliefs::stock_pantheon_production_modifier(key) else {
+            return 0;
+        };
+        std::slice::from_ref(stock)
+    } else {
+        installed
+    };
+    // Pantheon production historically assigns Ancient to installed wonders without research prerequisites.
+    crate::modifier::city_item_production_percent(
+        rules,
+        game,
+        city,
+        production,
+        modifiers,
+        Some(Era::Ancient),
+    )
 }
 pub fn military_strength_bonus(game: &Game, unit: &Unit, opponent_plot: PlotId) -> i32 {
     if !game.players.contains(unit.owner) {

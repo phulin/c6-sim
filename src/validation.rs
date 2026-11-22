@@ -3,8 +3,8 @@ use crate::{
     ids::*,
     model::*,
     modifier::{
-        Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
-        TradeRouteCondition, TradeRouteEndpoint, Value,
+        CityItemProductionModifier, Condition, Effect, Modifier, Operation, RecipientCondition,
+        RecipientKind, Rule, Target, TradeRouteCondition, TradeRouteEndpoint, Value,
     },
     rules::{Domain, Requirements, Ruleset},
     yields::Yields,
@@ -813,6 +813,10 @@ fn validate_city_or_plot_condition(
                 && crate::ordinary_content::city_condition_references_valid(rules, condition),
             "modifier condition requires a city recipient and known district and building keys",
         ),
+        RecipientCondition::NoCompletedSpecialtyDistrict => require(
+            recipient == RecipientKind::City,
+            "specialty district condition requires a city recipient",
+        ),
         RecipientCondition::CityTerritoryTerrain { minimum, .. } => require(
             recipient == RecipientKind::City && *minimum > 0,
             "modifier territory terrain condition requires a city recipient and a positive minimum",
@@ -1039,6 +1043,40 @@ fn validate_pantheon_plot_condition(
         | Fact(Condition::Terrain(_)) => Ok(()),
         _ => Err("unsupported Pantheon plot condition".into()),
     }
+}
+
+fn validate_pantheon_item_production_modifier(
+    rules: &Ruleset,
+    modifier: &CityItemProductionModifier,
+) -> Result<(), String> {
+    require(
+        modifier.item.is_valid(rules),
+        "Pantheon item production modifier requires a valid item selector and a Production percentage",
+    )?;
+    for condition in &modifier.conditions {
+        require(
+            matches!(
+                condition,
+                RecipientCondition::City(_)
+                    | RecipientCondition::NoCompletedSpecialtyDistrict
+                    | RecipientCondition::LoyaltyAtLeast(_)
+                    | RecipientCondition::ForeignContinentFromOriginalCapital
+                    | RecipientCondition::CityTerritoryTerrain { .. }
+                    | RecipientCondition::Fact(
+                        Condition::Always
+                            | Condition::Terrain(_)
+                            | Condition::HasTechnology(_)
+                            | Condition::HasCivic(_)
+                            | Condition::AtWar
+                            | Condition::Capital
+                            | Condition::PopulationAtLeast(_)
+                    )
+            ),
+            "unsupported Pantheon item production city condition",
+        )?;
+        validate_city_or_plot_condition(rules, RecipientKind::City, condition)?;
+    }
+    Ok(())
 }
 
 fn validate_pantheon_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
@@ -1703,6 +1741,19 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             for (index, rule) in d.modifier_rules.iter().enumerate() {
                 validate_modifier(rules, rule)
                     .map_err(|error| format!("belief {key:?} modifier rule [{index}]: {error}"))?;
+            }
+        }
+        if !d.item_production_modifiers.is_empty() {
+            require(
+                catalog_beliefs.iter().any(|belief| {
+                    belief.key == key && belief.category == crate::religion::Category::Pantheon
+                }),
+                format!("belief {key:?} item production modifiers require a catalog Pantheon"),
+            )?;
+            for (index, modifier) in d.item_production_modifiers.iter().enumerate() {
+                validate_pantheon_item_production_modifier(rules, modifier).map_err(|error| {
+                    format!("belief {key:?} item production modifier [{index}]: {error}")
+                })?;
             }
         }
     }

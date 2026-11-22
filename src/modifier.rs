@@ -34,8 +34,9 @@ pub use conditional::{
 pub(crate) use conditional::{
     CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties, PlotBuildingEffect, RecipientFacts,
     RecipientLocation, RegionalBuildingAmenities, TradeRouteContext, WonderChannel,
-    building_training_experience_percent, city_building_modifiers_without_power, city_modifiers,
-    city_policy_defense_strength, city_policy_effects, city_policy_effects_with_loyalty_facts,
+    building_training_experience_percent, city_building_modifiers_without_power,
+    city_item_production_percent, city_modifiers, city_policy_defense_strength,
+    city_policy_effects, city_policy_effects_with_loyalty_facts,
     city_policy_ranged_strike_strength, installed_wonder_plot_appeal, plot_building_effects,
     plot_modifiers, powered_building_amenities, regional_building_amenities,
     stock_wonder_plot_appeal, wonder_great_person_points, wonder_modifiers_in_channel,
@@ -64,6 +65,7 @@ pub use upgrade_cost::{UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecip
 pub enum ItemProductionSelector {
     Buildings(Vec<Key>),
     DefensiveBuildings,
+    AllDistricts,
     Districts(Vec<Key>),
     DistrictsAndBuildings(Vec<Key>),
     NonSpecialtyDistricts,
@@ -77,6 +79,15 @@ pub enum ItemProductionSelector {
 pub struct ItemProductionModifier {
     pub selector: ItemProductionSelector,
     pub operation: Operation,
+}
+
+/// City conditions and an item adjustment evaluated only at the order production stage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CityItemProductionModifier {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<RecipientCondition>,
+    pub item: ItemProductionModifier,
 }
 
 impl ItemProductionModifier {
@@ -103,6 +114,7 @@ impl ItemProductionSelector {
             }
             Self::Wonders { from, through } => from <= through,
             Self::DefensiveBuildings
+            | Self::AllDistricts
             | Self::NonSpecialtyDistricts
             | Self::Projects
             | Self::NuclearProjects => true,
@@ -113,6 +125,15 @@ impl ItemProductionSelector {
         &self,
         rules: &crate::rules::Ruleset,
         item: &crate::model::Production,
+    ) -> bool {
+        self.matches_with_wonder_era_default(rules, item, None)
+    }
+
+    pub(crate) fn matches_with_wonder_era_default(
+        &self,
+        rules: &crate::rules::Ruleset,
+        item: &crate::model::Production,
+        prerequisite_free_wonder_era: Option<Era>,
     ) -> bool {
         use crate::{
             civilization::{ContentKind, is_kind},
@@ -126,6 +147,7 @@ impl ItemProductionSelector {
                 .buildings
                 .get(kind)
                 .is_some_and(|building| building.defense > 0),
+            (Self::AllDistricts, Production::District { .. }) => true,
             (Self::Districts(keys), _) => Self::districts_match(rules, item, keys, false),
             (Self::DistrictsAndBuildings(keys), _) => {
                 Self::districts_match(rules, item, keys, true)
@@ -136,6 +158,9 @@ impl ItemProductionSelector {
                 .is_some_and(|district| !district.specialty),
             (Self::Wonders { from, through }, Production::Wonder { kind, .. }) => rules
                 .wonder_unlock_era(kind)
+                .or_else(|| {
+                    prerequisite_free_wonder_era.filter(|_| rules.wonders.contains_key(kind))
+                })
                 .is_some_and(|era| (*from..=*through).contains(&era)),
             (Self::Projects, Production::Project(_)) => true,
             (Self::NuclearProjects, Production::Project(key)) => matches!(

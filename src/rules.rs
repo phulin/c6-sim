@@ -1,6 +1,6 @@
 use crate::{
     model::{Era, Feature, Key, Plot, Terrain},
-    modifier::{Modifier, Rule},
+    modifier::{CityItemProductionModifier, Modifier, Rule},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -812,4 +812,8 @@ pub struct BeliefDef {
     /// Older definitions may use stock effects for omitted city channels or an empty plot rule list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifier_rules: Vec<Rule>,
+    /// Order-scoped Production percentages for a catalog Pantheon.
+    /// An empty list retains the stock order rules for older definitions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_production_modifiers: Vec<CityItemProductionModifier>,
 }

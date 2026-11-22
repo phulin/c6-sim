@@ -1021,6 +1021,274 @@ fn wonder_order(kind: &str, plot: PlotId) -> Production {
 }
 
 #[test]
+fn city_patron_goddess_targets_all_district_orders_until_a_specialty_district_completes() {
+    use c6_sim::{production::ConstructionStatus, religion, rules::BeliefDef};
+
+    let (rules, mut game, city) = fixture(Ruleset::stock());
+    let actor = game.active_player;
+    let plot = game.cities.get(city).unwrap().plot;
+    let district_order = |kind: &str| Production::District {
+        kind: kind.into(),
+        plot,
+        layout: DistrictLayout::SinglePlot,
+    };
+    game.cities.get_mut(city).unwrap().production = Some(district_order("campus"));
+    assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
+    let displayed = query::city_yields(&rules, &game, city).production;
+    game.players.get_mut(actor).unwrap().faith = 100_000;
+    religion::apply(
+        &rules,
+        &mut game,
+        actor,
+        religion::Command::SelectPantheon {
+            belief: "city_patron_goddess".into(),
+        },
+    );
+
+    let mut legacy = rules.clone();
+    let unrelated = &rules.beliefs["god_of_the_sea"].modifier_rules;
+    let old_definition: BeliefDef = serde_json::from_value(serde_json::json!({
+        "name": "City Patron Goddess",
+        "modifiers": [],
+        "modifier_rules": unrelated,
+    }))
+    .unwrap();
+    legacy
+        .beliefs
+        .insert("city_patron_goddess".into(), old_definition);
+    for (item, expected) in [
+        (district_order("campus"), 130),
+        (district_order("aqueduct"), 130),
+        (Production::Building("monument".into()), 104),
+        (Production::Unit("warrior".into()), 104),
+        (wonder_order("pyramids", plot), 104),
+        (Production::Project("campus_research_grants".into()), 104),
+    ] {
+        game.cities.get_mut(city).unwrap().production = Some(item);
+        for definition in [&rules, &legacy] {
+            assert_eq!(
+                query::production_yield(definition, &game, city, 104),
+                expected
+            );
+        }
+    }
+    assert_eq!(
+        query::city_yields(&rules, &game, city).production,
+        displayed
+    );
+
+    let specialty = game.districts.insert(District {
+        city,
+        kind: "campus".into(),
+        plot,
+        construction: ConstructionStatus::Placed,
+        ..Default::default()
+    });
+    let c = game.cities.get_mut(city).unwrap();
+    c.districts.push(specialty);
+    c.production = Some(district_order("campus"));
+    assert_eq!(query::production_yield(&rules, &game, city, 104), 130);
+    game.districts.get_mut(specialty).unwrap().construction = ConstructionStatus::Complete;
+    game.cities.get_mut(city).unwrap().production = Some(district_order("aqueduct"));
+    assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
+    game.districts.get_mut(specialty).unwrap().pillaged = true;
+    assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
+}
+
+#[test]
+fn monument_to_the_gods_uses_the_wonders_latest_prerequisite_era() {
+    let (mut rules, mut game, city) = fixture(Ruleset::stock());
+    let actor = game.active_player;
+    let plot = game.cities.get(city).unwrap().plot;
+    let displayed = query::city_yields(&rules, &game, city).production;
+    let mut prerequisite_free = rules.wonders["pyramids"].clone();
+    prerequisite_free.requirements = Default::default();
+    rules
+        .wonders
+        .insert("prerequisite_free".into(), prerequisite_free);
+    let mut mixed_eras = rules.wonders["pyramids"].clone();
+    mixed_eras.requirements.civic = Some("divine_right".into());
+    rules.wonders.insert("mixed_eras".into(), mixed_eras);
+    let player = game.players.get_mut(actor).unwrap();
+    player.pantheon = Some("monument_to_the_gods".into());
+    player.civics.insert("state_workforce".into());
+    player.policies.insert("corvee".into());
+    let mut legacy = rules.clone();
+    legacy
+        .beliefs
+        .get_mut("monument_to_the_gods")
+        .unwrap()
+        .item_production_modifiers
+        .clear();
+
+    for (kind, expected) in [
+        ("pyramids", 135),
+        ("apadana", 135),
+        ("forbidden_city", 104),
+        ("mixed_eras", 104),
+        ("prerequisite_free", 119),
+    ] {
+        game.cities.get_mut(city).unwrap().production = Some(wonder_order(kind, plot));
+        for definition in [&rules, &legacy] {
+            assert_eq!(
+                query::production_yield(definition, &game, city, 104),
+                expected,
+                "{kind}",
+            );
+        }
+    }
+    legacy.beliefs.remove("monument_to_the_gods");
+    assert_eq!(query::production_yield(&legacy, &game, city, 104), 119);
+
+    game.cities.get_mut(city).unwrap().production = Some(Production::Building("monument".into()));
+    assert_eq!(query::production_yield(&rules, &game, city, 104), 104);
+    assert_eq!(
+        query::city_yields(&rules, &game, city).production,
+        displayed
+    );
+}
+
+#[test]
+fn authored_pantheon_production_uses_live_city_conditions_and_accrues_on_turn_end() {
+    use c6_sim::{
+        modifier::{CityItemProductionModifier, RecipientCondition},
+        ordinary_content::CityCondition,
+        religion,
+        systems::SystemCommand,
+    };
+
+    let (mut rules, mut game, city) = fixture(Ruleset::stock());
+    let actor = game.active_player;
+    let plot = game.cities.get(city).unwrap().plot;
+    let displayed = query::city_yields(&rules, &game, city).production;
+    let rule = CityItemProductionModifier {
+        conditions: vec![RecipientCondition::City(CityCondition::PopulationAtMost(1))],
+        item: ItemProductionModifier {
+            selector: ItemProductionSelector::Buildings(vec!["monument".into()]),
+            operation: Operation::AddPercent(Value::Production(35)),
+        },
+    };
+    rules
+        .beliefs
+        .get_mut("city_patron_goddess")
+        .unwrap()
+        .item_production_modifiers = vec![rule];
+    let rules = serde_json::from_str(&serde_json::to_string(&rules).unwrap()).unwrap();
+    game.players.get_mut(actor).unwrap().faith = 100_000;
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    if let Some(command) = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, Command::SetPolicies { .. }))
+    {
+        sim.execute(actor, command).unwrap();
+    }
+    for command in [
+        Command::System(SystemCommand::Religion(religion::Command::SelectPantheon {
+            belief: "city_patron_goddess".into(),
+        })),
+        Command::SetProduction {
+            city,
+            production: Production::Building("monument".into()),
+        },
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    ] {
+        sim.execute(actor, command).unwrap();
+    }
+
+    let rate = |sim: &Simulator| query::production_yield(&sim.rules, &sim.game, city, 104);
+    assert_eq!(rate(&sim), 140);
+    sim.game.cities.get_mut(city).unwrap().population = 2;
+    assert_eq!(rate(&sim), 104);
+    let c = sim.game.cities.get_mut(city).unwrap();
+    c.population = 1;
+    let order = c.production.replace(Production::District {
+        kind: "campus".into(),
+        plot,
+        layout: DistrictLayout::SinglePlot,
+    });
+    assert_eq!(rate(&sim), 104);
+    sim.game.cities.get_mut(city).unwrap().production = order;
+
+    let base = query::city_yields(&sim.rules, &sim.game, city).production;
+    assert_eq!(base, displayed);
+    assert!(base > 0);
+    let before = c6_sim::production::progress(&sim.game, city);
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(
+        c6_sim::production::progress(&sim.game, city) - before,
+        base * 135 / 100,
+    );
+}
+
+#[test]
+fn pantheon_item_production_validation_rejects_unsupported_operations_and_conditions() {
+    use c6_sim::{
+        modifier::RecipientCondition, ordinary_content::CityCondition, validation::validate_game,
+    };
+
+    let (rules, game, _) = fixture(Ruleset::stock());
+    let stock = &rules.beliefs["city_patron_goddess"].item_production_modifiers[0];
+    for (selector, operation, conditions, expected_error) in [
+        (
+            ItemProductionSelector::Districts(vec!["missing_district".into()]),
+            stock.item.operation,
+            stock.conditions.clone(),
+            "valid item selector",
+        ),
+        (
+            stock.item.selector.clone(),
+            Operation::AddPercent(Value::Gold(25)),
+            stock.conditions.clone(),
+            "Production percentage",
+        ),
+        (
+            stock.item.selector.clone(),
+            stock.item.operation,
+            vec![RecipientCondition::NoImprovement],
+            "unsupported Pantheon item production city condition",
+        ),
+        (
+            stock.item.selector.clone(),
+            stock.item.operation,
+            vec![RecipientCondition::City(CityCondition::Building(
+                "missing_building".into(),
+            ))],
+            "known district and building keys",
+        ),
+    ] {
+        let mut invalid = rules.clone();
+        let modifier = &mut invalid
+            .beliefs
+            .get_mut("city_patron_goddess")
+            .unwrap()
+            .item_production_modifiers[0];
+        modifier.item.selector = selector;
+        modifier.item.operation = operation;
+        modifier.conditions = conditions;
+        let error = validate_game(&invalid, &game).unwrap_err();
+        assert!(error.contains(expected_error), "{error}");
+    }
+    let mut invalid = rules.clone();
+    invalid
+        .beliefs
+        .get_mut("feed_the_world")
+        .unwrap()
+        .item_production_modifiers = vec![stock.clone()];
+    assert!(
+        validate_game(&invalid, &game)
+            .unwrap_err()
+            .contains("item production modifiers require a catalog Pantheon")
+    );
+}
+
+#[test]
 fn stock_wonder_policies_apply_only_in_their_eras_and_while_active() {
     let (mut rules, mut game, city) = fixture(Ruleset::stock());
     let actor = game.active_player;

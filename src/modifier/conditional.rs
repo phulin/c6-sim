@@ -1,5 +1,8 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
-use super::{Condition, Context, PillageRewardChannel, UnitAcquisitionSource, UpgradeCostChannel};
+use super::{
+    CityItemProductionModifier, Condition, Context, PillageRewardChannel, UnitAcquisitionSource,
+    UpgradeCostChannel,
+};
 use crate::{
     civilization::{ContentKind, infrastructure},
     culture::Class,
@@ -7,7 +10,7 @@ use crate::{
     environment::ActorPowerLookup,
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, District, Feature, Game, Key, PlayerKind, Plot, Terrain},
+    model::{City, District, Era, Feature, Game, Key, PlayerKind, Plot, Production, Terrain},
     ordinary_content::{
         BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS, PolicyEffect, TourismSource,
         WonderEffect, active_policy_definitions, city_condition, operating_building_definitions,
@@ -176,6 +179,8 @@ pub enum RecipientCondition {
     Fact(Condition),
     /// A condition on the recipient city itself, including its operating infrastructure.
     City(CityCondition),
+    /// Unfinished districts are excluded. A completed, pillaged specialty district counts.
+    NoCompletedSpecialtyDistrict,
     /// Counts terrain in the recipient city's territory within radius of its center.
     CityTerritoryTerrain {
         terrain: Terrain,
@@ -1311,6 +1316,41 @@ pub(crate) fn pantheon_plot_yields(
     total.yields
 }
 
+pub(crate) fn city_item_production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+    modifiers: &[CityItemProductionModifier],
+    prerequisite_free_wonder_era: Option<Era>,
+) -> i32 {
+    let facts = LazyCell::new(|| RecipientFacts::resolve(rules, game, Recipient::City(city)));
+    modifiers
+        .iter()
+        .filter_map(|modifier| {
+            let percent = modifier.item.percent()?;
+            if !modifier.item.selector.matches_with_wonder_era_default(
+                rules,
+                item,
+                prerequisite_free_wonder_era,
+            ) {
+                return None;
+            }
+            modifier
+                .conditions
+                .iter()
+                .all(|condition| {
+                    facts.as_ref().is_some_and(|facts| {
+                        facts.matches(game, None, facts.city.owner, || None, 0, condition)
+                    })
+                })
+                .then_some(percent)
+        })
+        .map(i64::from)
+        .sum::<i64>()
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 #[derive(Clone)]
 pub(crate) struct RecipientFacts<'a> {
     rules: Option<&'a Ruleset>,
@@ -1498,6 +1538,23 @@ impl<'a> RecipientFacts<'a> {
                             .take(minimum)
                             .count()
                             == minimum
+                    })
+            }
+            RecipientCondition::NoCompletedSpecialtyDistrict => {
+                self.kind == RecipientKind::City
+                    && self.rules.is_some_and(|rules| {
+                        !self
+                            .city
+                            .districts
+                            .iter()
+                            .filter_map(|&id| game.districts.get(id))
+                            .any(|district| {
+                                crate::production::district_completed(district)
+                                    && rules
+                                        .districts
+                                        .get(&district.kind)
+                                        .is_some_and(|definition| definition.specialty)
+                            })
                     })
             }
             RecipientCondition::CityTerritoryTerrain {

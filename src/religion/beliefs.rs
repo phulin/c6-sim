@@ -5,8 +5,8 @@ use crate::civilization::{
 };
 use crate::culture::Class;
 use crate::modifier::{
-    Adjustments, Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule,
-    Value,
+    Adjustments, CityItemProductionModifier, ItemProductionModifier, ItemProductionSelector,
+    Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, Value,
 };
 use crate::ordinary_content::CityCondition;
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
@@ -266,6 +266,35 @@ fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
     }
 }
 
+pub(super) fn stock_pantheon_production_modifier(
+    key: &str,
+) -> Option<&'static CityItemProductionModifier> {
+    static CITY_PATRON_GODDESS: LazyLock<CityItemProductionModifier> =
+        LazyLock::new(|| CityItemProductionModifier {
+            conditions: vec![RecipientCondition::NoCompletedSpecialtyDistrict],
+            item: ItemProductionModifier {
+                selector: ItemProductionSelector::AllDistricts,
+                operation: Operation::AddPercent(Value::Production(25)),
+            },
+        });
+    static MONUMENT_TO_THE_GODS: LazyLock<CityItemProductionModifier> =
+        LazyLock::new(|| CityItemProductionModifier {
+            conditions: vec![],
+            item: ItemProductionModifier {
+                selector: ItemProductionSelector::Wonders {
+                    from: Era::Ancient,
+                    through: Era::Classical,
+                },
+                operation: Operation::AddPercent(Value::Production(15)),
+            },
+        });
+    match key {
+        "city_patron_goddess" => Some(&CITY_PATRON_GODDESS),
+        "monument_to_the_gods" => Some(&MONUMENT_TO_THE_GODS),
+        _ => None,
+    }
+}
+
 pub fn install_rules(rules: &mut Ruleset) {
     // Remove legacy placeholder effects for choices this implementation rejects.
     for belief in unsupported_beliefs() {
@@ -324,6 +353,10 @@ pub fn install_rules(rules: &mut Ruleset) {
             BeliefDef {
                 name: b.name.into(),
                 modifier_rules,
+                item_production_modifiers: stock_pantheon_production_modifier(b.key)
+                    .cloned()
+                    .into_iter()
+                    .collect(),
                 ..Default::default()
             },
         );
