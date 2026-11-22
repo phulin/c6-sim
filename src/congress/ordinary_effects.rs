@@ -66,10 +66,48 @@ pub(crate) fn government_wildcard_delta_at_turn(game: &Game, government: &str, t
         .map(|e| if e.side == Side::A { 1 } else { -1 })
         .sum()
 }
-pub fn work_tourism_percent(game: &Game, kind: crate::culture::WorkKind) -> i32 {
+fn work_tourism_laws(
+    game: &Game,
+    kind: crate::culture::WorkKind,
+) -> impl Iterator<Item = Side> + '_ {
     laws(game, Resolution::HeritageOrganization)
-        .filter(|e| matches!(e.target,Target::Work(w) if w.matches(kind)))
-        .map(|e| if e.side == Side::A { 100 } else { -100 })
+        .filter(move |e| matches!(e.target, Target::Work(w) if w.matches(kind)))
+        .map(|e| e.side)
+}
+
+pub(crate) enum WorkTourismEffect {
+    BasePercent(i32),
+    OutputPercent(i32),
+    Prohibited,
+}
+
+pub(crate) fn work_tourism_effect(
+    game: &Game,
+    kind: crate::culture::WorkKind,
+) -> Option<WorkTourismEffect> {
+    let mut bonus = 0;
+    for side in work_tourism_laws(game, kind) {
+        match side {
+            Side::A => bonus += 100,
+            Side::B => return Some(WorkTourismEffect::Prohibited),
+        }
+    }
+    if bonus == 0 {
+        return None;
+    }
+    // Public measurements show a flat base bonus for Relics, including themed ones.
+    // The simulator uses the manual's output doubling for other Great Works.
+    Some(if kind == crate::culture::WorkKind::Relic {
+        WorkTourismEffect::BasePercent(bonus)
+    } else {
+        WorkTourismEffect::OutputPercent(bonus)
+    })
+}
+
+/// Signed percentage of the selected resolution sides for existing callers.
+pub fn work_tourism_percent(game: &Game, kind: crate::culture::WorkKind) -> i32 {
+    work_tourism_laws(game, kind)
+        .map(|side| if side == Side::A { 100 } else { -100 })
         .sum()
 }
 pub fn religious_combat_modifier(game: &Game, religion: ReligionId) -> i32 {

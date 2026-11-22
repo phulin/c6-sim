@@ -641,9 +641,52 @@ fn st_basils_cathedral_adds_base_relic_tourism_to_reliquaries() {
         target: Target::Work(WorkType::Relic),
         expires: game.turn + 1,
     });
-    check(&game, [6400, 4800]);
-    game.systems.congress.active[0].side = Side::B;
-    check(&game, [0, 0]);
+    check(&game, [4000, 3200]);
+    assert_eq!(culture::city_yields(&rules, &game, host).faith, 1200);
+
+    game.world.religions.get_mut(religion).unwrap().holy_city = Some(host);
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::HeritageOrganization,
+        side: Side::B,
+        target: Target::Work(WorkType::Writing),
+        expires: game.turn + 1,
+    });
+    check(&game, [5600, 3200]);
+    game.systems.congress.active[1].target = Target::Work(WorkType::Relic);
+    check(&game, [1600, 0]);
+    assert_eq!(culture::city_yields(&rules, &game, host).faith, 1200);
+
+    game.turn += 1;
+    check(&game, [4800, 2400]);
+}
+
+#[test]
+fn heritage_organization_adds_unthemed_base_to_themed_relics() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target, WorkType};
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    game.players.get_mut(actor).unwrap().leader = "kristina".into();
+    let wonder = "st_basils_cathedral";
+    game.world.wonders.insert(wonder.into(), city);
+    for index in 0..3 {
+        game.systems
+            .culture
+            .works
+            .push(work(city, wonder, index, WorkKind::Relic, "relic", actor));
+    }
+    assert!(culture::themed(&game, city, wonder));
+    let before = culture::tourism_sources(&rules, &game, actor).religious;
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::HeritageOrganization,
+        side: Side::A,
+        target: Target::Work(WorkType::Relic),
+        expires: game.turn + 1,
+    });
+    assert_eq!(
+        culture::tourism_sources(&rules, &game, actor).religious,
+        before + 3 * 800
+    );
 }
 
 #[test]
@@ -932,6 +975,34 @@ fn researched_enlightenment_halves_religious_tourism_until_cristo_redentor() {
     set_target_religion(&mut g, other);
     assert_eq!(
         culture::tourism_to(&r, &g, actor, target),
+        secular_with_cristo + 1600
+    );
+
+    let mut custom_wonder_rules = r.clone();
+    let definition = custom_wonder_rules.wonders[cristo].clone();
+    custom_wonder_rules
+        .wonders
+        .get_mut(cristo)
+        .unwrap()
+        .effects
+        .retain(|effect| *effect != WonderEffect::NoReligiousTourismPenalty);
+    assert_eq!(
+        culture::tourism_to(&custom_wonder_rules, &g, actor, target),
+        secular_with_cristo + 800
+    );
+
+    let custom_wonder = "custom_religious_tourism_wonder";
+    custom_wonder_rules
+        .wonders
+        .insert(custom_wonder.into(), definition);
+    let mut custom_game = g.clone();
+    custom_game.world.wonders.remove(cristo);
+    custom_game
+        .world
+        .wonders
+        .insert(custom_wonder.into(), cristo_city);
+    assert_eq!(
+        culture::tourism_to(&custom_wonder_rules, &custom_game, actor, target),
         secular_with_cristo + 1600
     );
 

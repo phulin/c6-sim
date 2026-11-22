@@ -281,7 +281,7 @@ fn governor_appointment_and_promotion_award_favor_and_neutralization_removes_ass
 }
 
 #[test]
-fn heritage_multiplies_and_suppresses_live_tourism_with_other_modifiers() {
+fn heritage_selects_and_expires_great_work_tourism_with_printing() {
     let (rules, mut game) = fixture();
     let id = city(&mut game, ACTOR, PlotId(0));
     district(
@@ -289,7 +289,7 @@ fn heritage_multiplies_and_suppresses_live_tourism_with_other_modifiers() {
         id,
         PlotId(0),
         "theater_square",
-        &["amphitheater"],
+        &["amphitheater", "broadcast_center"],
     );
     game.players
         .get_mut(ACTOR)
@@ -306,10 +306,24 @@ fn heritage_multiplies_and_suppresses_live_tourism_with_other_modifiers() {
             city: id,
             building: "amphitheater".into(),
             index: 0,
-        }.into(),
+        }
+        .into(),
+    });
+    game.systems.culture.works.push(Work {
+        name: "song".into(),
+        origin: ACTOR,
+        kind: WorkKind::Music,
+        creator: "musician".into(),
+        era: Era::Classical,
+        location: Slot {
+            city: id,
+            building: "broadcast_center".into(),
+            index: 0,
+        }
+        .into(),
     });
     let before = culture::tourism(&rules, &game, ACTOR);
-    assert!(before > 0);
+    assert_eq!(before, 800);
     enact(
         &rules,
         &mut game,
@@ -317,7 +331,12 @@ fn heritage_multiplies_and_suppresses_live_tourism_with_other_modifiers() {
         Target::Work(WorkType::Writing),
         Side::A,
     );
-    assert_eq!(culture::tourism(&rules, &game, ACTOR), before * 2);
+    assert_eq!(
+        congress::work_tourism_percent(&game, WorkKind::Writing),
+        100
+    );
+    assert_eq!(congress::work_tourism_percent(&game, WorkKind::Music), 0);
+    assert_eq!(culture::tourism(&rules, &game, ACTOR), 1200);
     enact(
         &rules,
         &mut game,
@@ -325,7 +344,11 @@ fn heritage_multiplies_and_suppresses_live_tourism_with_other_modifiers() {
         Target::Work(WorkType::Writing),
         Side::B,
     );
-    assert_eq!(culture::tourism(&rules, &game, ACTOR), 0);
+    assert_eq!(
+        congress::work_tourism_percent(&game, WorkKind::Writing),
+        -100
+    );
+    assert_eq!(culture::tourism(&rules, &game, ACTOR), 400);
     expire(&mut game);
     assert_eq!(culture::tourism(&rules, &game, ACTOR), before);
 }

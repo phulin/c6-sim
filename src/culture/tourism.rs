@@ -1,6 +1,9 @@
 //! Tourism is stored in hundredths, with independent lifetime pressure per opponent.
 use super::*;
-use crate::ordinary_content::{TourismSource, wonder_tourism_effects};
+use crate::congress::{WorkTourismEffect, work_tourism_effect};
+use crate::ordinary_content::{
+    TourismSource, no_religious_tourism_penalty, wonder_tourism_effects,
+};
 
 pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
     let works: Vec<_> = game
@@ -285,12 +288,12 @@ fn tourism_sources_in(
         {
             continue;
         }
-        let base = i64::from(effective_work_yields(game, w).1)
-            * if themed(game, slot.city, &slot.building) {
-                2
-            } else {
-                1
-            };
+        let base = i64::from(effective_work_yields(game, w).1);
+        let theming = if themed(game, slot.city, &slot.building) {
+            2
+        } else {
+            1
+        };
         let mut percent = 100
             + i64::from(crate::diplomacy::great_work_tourism_percent(
                 game, slot.city, w.kind,
@@ -311,9 +314,15 @@ fn tourism_sources_in(
                 percent += bonuses.religious + bonuses.relics;
             }
         }
-        let mut n = base * percent / 100;
-        let congress_percent = 100 + crate::congress::work_tourism_percent(game, w.kind);
-        n = n.saturating_mul(i64::from(congress_percent.max(0))) / 100;
+        let local = base * theming * percent / 100;
+        let n = match work_tourism_effect(game, w.kind) {
+            Some(WorkTourismEffect::BasePercent(bonus)) => local + base * i64::from(bonus) / 100,
+            Some(WorkTourismEffect::OutputPercent(bonus)) => {
+                local.saturating_mul(100 + i64::from(bonus)) / 100
+            }
+            Some(WorkTourismEffect::Prohibited) => continue,
+            None => local,
+        };
         if w.kind == WorkKind::Relic {
             out.religious += n;
         } else {
@@ -710,13 +719,7 @@ pub(super) fn tourism_pressure(
     let has_enlightenment = q.civics.contains("enlightenment")
         || (q.civics.contains("the_enlightenment")
             && rules.civics.contains_key("the_enlightenment"));
-    if has_enlightenment
-        && !game
-            .world
-            .wonders
-            .get("cristo_redentor")
-            .is_some_and(|&c| owned(game, actor, c))
-    {
+    if has_enlightenment && !no_religious_tourism_penalty(rules, game, actor) {
         sources.religious /= 2;
     }
     let mut percent = 100 + government_tourism_percent(&p.government, &q.government);
