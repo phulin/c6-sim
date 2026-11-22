@@ -229,6 +229,57 @@ fn district_order(s: &mut Simulator, actor: PlayerId, kind: &str) -> (CityId, Pr
 }
 
 #[test]
+fn holy_site_offer_respects_mvembas_construction_ban() {
+    let mut s = fixture();
+    for (actor, leader) in [(A, "mvemba_a_nzinga"), (B, "nzinga_mbande")] {
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.civilization = "kongo".into();
+        player.leader = leader.into();
+        assert!(!player.technologies.contains("astrology"));
+    }
+    let request = |target| {
+        Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
+            target,
+            quest: Quest::ConstructDistrict("holy_site".into()),
+        }))
+    };
+    let frame = s.decision_frame().unwrap();
+    assert!(!frame.action_space().contains(&request(A)));
+    assert!(frame.action_space().contains(&request(B)));
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(CS, request(A)).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    s.execute(CS, request(B)).unwrap();
+    assert_eq!(
+        pending(&s, B),
+        Some(&Quest::ConstructDistrict("holy_site".into()))
+    );
+
+    found_capital(&mut s, A);
+    engine::grant_research(&s.rules, &mut s.game, A, "astrology", false).unwrap();
+    let city = s.game.players.get(A).unwrap().cities[0];
+    let capital = s.game.cities.get(city).unwrap();
+    let plot = *capital
+        .territory
+        .iter()
+        .find(|&&plot| plot != capital.plot)
+        .unwrap();
+    let order = Command::SetProduction {
+        city,
+        production: Production::District {
+            kind: "holy_site".into(),
+            plot,
+            layout: Default::default(),
+        },
+    };
+    let result = s.execute(A, order);
+    assert!(
+        matches!(result, Err(engine::Error::Invalid(ref reason)) if reason.contains("Mvemba cannot construct Holy Sites")),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
     let mut s = fixture();
     let player = s.game.players.get_mut(A).unwrap();
@@ -851,6 +902,182 @@ fn compatibility_poll_resolves_boost_success_before_impossibility() {
         assert!(!resolution(&s, A, !boosted));
     }
 }
+
+#[test]
+fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied() {
+    let mut s = fixture();
+    for actor in [A, B] {
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.civilization = "america".into();
+        player.leader = "teddy_roosevelt".into();
+        found_capital(&mut s, actor);
+    }
+    let quest = Quest::TrainUnit("scout".into());
+    let scout = Production::Unit("scout".into());
+    let city = s.game.players.get(A).unwrap().cities[0];
+    let skirmisher = Production::Unit("skirmisher".into());
+    let train_scout = Command::SetProduction {
+        city,
+        production: scout.clone(),
+    };
+    assert!(offers_quest(&s, B, &quest));
+    s.game.active_player = A;
+    s.execute(A, train_scout.clone()).unwrap();
+    for actor in [A, B] {
+        engine::grant_research(&s.rules, &mut s.game, actor, "machinery", false).unwrap();
+    }
+    let city_b = s.game.players.get(B).unwrap().cities[0];
+    s.game.active_player = B;
+    let fresh = s.execute(
+        B,
+        Command::SetProduction {
+            city: city_b,
+            production: scout.clone(),
+        },
+    );
+    assert!(
+        matches!(fresh, Err(engine::Error::Invalid(ref reason)) if reason.contains("superseded")),
+        "{fresh:?}"
+    );
+    s.execute(
+        B,
+        Command::SetProduction {
+            city: city_b,
+            production: skirmisher.clone(),
+        },
+    )
+    .unwrap();
+    // A funded Skirmisher prevents the active Scout investment from migrating.
+    s.game.active_player = A;
+    s.execute(
+        A,
+        Command::SetProduction {
+            city,
+            production: skirmisher,
+        },
+    )
+    .unwrap();
+    s.execute(A, train_scout).unwrap();
+
+    s.game.active_player = CS;
+    let request = Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
+        target: B,
+        quest: quest.clone(),
+    }));
+    assert!(
+        !s.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&request)
+    );
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(CS, request).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    assert!(offers_quest(&s, A, &quest));
+    issue(&mut s, A, quest.clone());
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert_eq!(pending(&s, A), Some(&quest));
+
+    s.execute(
+        A,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        A,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    let center = s.game.cities.get(city).unwrap().plot;
+    let deployment = s
+        .game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|&plot| {
+            let tile = s.game.board.get(plot).unwrap();
+            tile.owner.is_none_or(|owner| owner == A)
+                && !s.game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap();
+    s.game.board.get_mut(deployment).unwrap().terrain = Terrain::Grassland;
+    let cost = c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &scout).unwrap();
+    c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    let report = s.execute(A, Command::EndTurn).unwrap();
+    assert!(pending(&s, A).is_none(), "{:?}", report.events);
+    assert!(resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 1);
+
+    let (_, city_state_unit) = s
+        .game
+        .units
+        .iter_mut()
+        .find(|(_, unit)| unit.owner == CS)
+        .unwrap();
+    city_state_unit.kind = "scout".into();
+    assert!(offers_quest(&s, B, &quest));
+    issue(&mut s, B, quest);
+    d::grant_envoys(&s.rules, &mut s.game, B, CS, 3);
+    s.game.players.get_mut(B).unwrap().gold = d::levy_price(&s.rules, &s.game, B, CS);
+    s.game.active_player = B;
+    s.execute(
+        B,
+        Command::System(SystemCommand::Diplomacy(d::Command::LevyArmy {
+            city_state: CS,
+        })),
+    )
+    .unwrap();
+    assert!(pending(&s, B).is_none());
+    assert!(resolution(&s, B, true));
+    assert_eq!(envoys(&s, B), 4);
+}
+
+#[test]
+fn strategic_stock_changes_offers_without_cancelling_an_active_quest() {
+    let mut s = fixture();
+    for actor in [A, B] {
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.civilization = "america".into();
+        player.leader = "teddy_roosevelt".into();
+        found_capital(&mut s, actor);
+    }
+    let swordsman = Quest::TrainUnit("swordsman".into());
+    let man_at_arms = Quest::TrainUnit("man_at_arms".into());
+    for actor in [A, B] {
+        engine::grant_research(&s.rules, &mut s.game, actor, "iron_working", false).unwrap();
+    }
+    issue(&mut s, A, swordsman.clone());
+    for actor in [A, B] {
+        engine::grant_research(&s.rules, &mut s.game, actor, "apprenticeship", false).unwrap();
+        s.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("iron".into(), 20);
+    }
+    assert!(!offers_quest(&s, B, &swordsman));
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert_eq!(pending(&s, A), Some(&swordsman));
+    assert!(!resolution(&s, A, false));
+
+    for actor in [A, B] {
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.resources.clear();
+        player.gold = 0;
+    }
+    s.game.active_player = CS;
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert_eq!(pending(&s, A), Some(&swordsman));
+    assert!(!resolution(&s, A, false));
+    assert!(offers_quest(&s, B, &swordsman));
+    assert!(offers_quest(&s, B, &man_at_arms));
+}
+
 #[test]
 fn war_cancels_in_both_directions_and_keeps_unrelated_requests() {
     for actor in [A, CS] {

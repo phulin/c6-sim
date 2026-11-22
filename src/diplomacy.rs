@@ -339,10 +339,7 @@ fn eligible_quest_kind(
             crate::culture::race_is_open(game, *class)
                 && crate::culture::eligible_to_earn_person(rules, game, *target, *class)
         }
-        Quest::TrainUnit(k) => game.players.get(*target).is_some_and(|player| {
-            crate::unit_economy::availability(rules, player, k)
-                .is_some_and(|available| available.can_train())
-        }),
+        Quest::TrainUnit(k) => eligible_train_unit_quest(rules, game, *target, k),
         Quest::ConvertReligion => game
             .players
             .get(*target)
@@ -362,8 +359,15 @@ fn eligible_quest_kind(
                     .is_some_and(|p| !p.technologies.contains(k))
         }
         Quest::ConstructDistrict(k) => game.players.get(*target).is_some_and(|player| {
+            use civilization::traits::{Trait, has};
             k != "city_center"
                 && civilization::content_available(rules, player, ContentKind::District, k)
+                && civilization::complete::validate_new_district_owner(
+                    rules,
+                    k,
+                    has(rules, player, Trait::ReligiousConvert),
+                )
+                .is_ok()
                 && !owns_completed_district(rules, game, *target, k)
         }),
         Quest::TradeRoute => !has_active_route_to(game, *target, actor),

@@ -652,6 +652,20 @@ pub(crate) fn city_purchase_percent(game: &Game, city: CityId) -> i32 {
     }
 }
 
+/// Civilization restrictions that apply before choosing a plot or meeting prerequisites.
+pub(crate) fn validate_new_district_owner(
+    rules: &Ruleset,
+    kind: &str,
+    religious_convert: bool,
+) -> Result<(), &'static str> {
+    if religious_convert
+        && crate::civilization::is_kind(rules, ContentKind::District, kind, "holy_site")
+    {
+        return Err("Mvemba cannot construct Holy Sites");
+    }
+    Ok(())
+}
+
 pub fn validate_district(
     r: &Ruleset,
     g: &Game,
@@ -662,7 +676,6 @@ pub fn validate_district(
     let c = g.cities.get(city).ok_or("unknown city")?;
     let p = g.players.get(c.owner).ok_or("unknown owner")?;
     let t = g.board.get(plot).ok_or("unknown tile")?;
-    let fam = family(r, kind);
     if has(r, p, Trait::Hallstatt)
         && r.districts.get(kind).is_some_and(|d| d.specialty)
         && g.board.distance(c.plot, plot) == Some(1)
@@ -684,10 +697,7 @@ pub fn validate_district(
     if (kind == "seowon" || kind == "acropolis") && !t.hills {
         return Err("unique district requires hills".into());
     }
-    if has(r, p, Trait::ReligiousConvert) && fam == "holy_site" {
-        return Err("Mvemba cannot construct Holy Sites".into());
-    }
-    Ok(())
+    validate_new_district_owner(r, kind, has(r, p, Trait::ReligiousConvert)).map_err(str::to_owned)
 }
 
 pub fn district_adjacency(r: &Ruleset, g: &Game, plot: PlotId, kind: &str, base: Yields) -> Yields {

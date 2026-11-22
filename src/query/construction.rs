@@ -1209,13 +1209,14 @@ fn district_placement<'a>(
     {
         return Err("Gaul specialty districts cannot adjoin a City Center".into());
     }
-    if district_discovery.map_or_else(
-        || has(rules, player, Trait::ReligiousConvert),
-        |d| d.religious_convert,
-    ) && civilization::is_kind(rules, ContentKind::District, kind, "holy_site")
-    {
-        return Err("Mvemba cannot construct Holy Sites".into());
-    }
+    civilization::complete::validate_new_district_owner(
+        rules,
+        kind,
+        district_discovery.map_or_else(
+            || has(rules, player, Trait::ReligiousConvert),
+            |d| d.religious_convert,
+        ),
+    )?;
     let preserve_feature = district_discovery.map_or_else(
         || has(rules, player, Trait::NineDragonRiverDelta),
         |d| d.preserve_feature,
@@ -1706,17 +1707,13 @@ pub(crate) struct AcquisitionAssessment {
 /// Additional recruitment gates for a successor of the same domain and rank.
 /// Its predecessors already share the same coast and harbor requirement.
 fn can_recruit_successor(
-    context: &ConstructionContext<'_>,
+    content: &ContentAccess<'_>,
+    city: &City,
+    city_facts: &CityConstructionFacts,
+    facts: &ConstructionFacts,
     order: &UnitOrder,
     method: AcquisitionMethod,
 ) -> bool {
-    let ConstructionContext {
-        content,
-        city,
-        city_facts,
-        facts,
-        ..
-    } = *context;
     let (rules, player) = (content.rules, content.player);
     let def = &rules.units[order.as_str()];
     if matches!(
@@ -1744,6 +1741,78 @@ fn can_recruit_successor(
             .is_some_and(|price| if faith { price.faith } else { price.gold }.is_some()),
         _ => true,
     }
+}
+
+/// Check unit order supersession for a quest offer. Missing facilities, funds
+/// or a deployment slot for the requested unit can be remedied after issuance.
+pub(crate) fn has_unit_order_for_quest(
+    content: &ContentAccess<'_>,
+    game: &Game,
+    actor: PlayerId,
+    kind: &str,
+) -> bool {
+    let (rules, player) = (content.rules, content.player);
+    let speed = crate::environment::speed_percent(game);
+    let mut cities = player
+        .cities
+        .iter()
+        .filter_map(|&id| {
+            game.cities
+                .get(id)
+                .filter(|c| c.owner == actor)
+                .map(|c| (id, c))
+        })
+        .peekable();
+    let quotes = super::PurchaseQuotes::new(rules, game, actor);
+    cities.peek().is_none()
+        || cities.any(|(id, city)| {
+            if city.production_bank.investments.iter().any(
+                |entry| matches!(&entry.item, Production::Unit(order) if order.as_str() == kind),
+            ) {
+                return true;
+            }
+            let retained = unit_economy::adapter::acquisition_retained_percent(game, id);
+            crate::formation_production::orders(kind).any(|order| {
+                if crate::formation_production::gate(rules, game, id, &order).is_err() {
+                    return false;
+                }
+                let successors =
+                    unit_economy::fundable_successors(content, &order, retained, speed);
+                if successors.is_empty() {
+                    return true;
+                }
+                let item = Production::Unit(order);
+                let successor_items: Vec<_> = successors
+                    .iter()
+                    .cloned()
+                    .map(Production::Unit)
+                    .filter(|item| crate::congress::production_allowed(rules, game, item))
+                    .collect();
+                let Some(cf) = city_facts(&quotes, id, &successor_items, false) else {
+                    return false;
+                };
+                let facts = ConstructionFacts {
+                    trader_capacity_available: successors
+                        .iter()
+                        .any(|next| rules.units[next.as_str()].can_trade)
+                        .then(|| {
+                            super::owned_trader_count(rules, game, actor)
+                                < super::trade_capacity(rules, game, actor)
+                        }),
+                    ..Default::default()
+                };
+                let superseded = |method| {
+                    successors
+                        .iter()
+                        .any(|next| can_recruit_successor(content, city, &cf, &facts, next, method))
+                };
+                !superseded(AcquisitionMethod::Selection)
+                    || [false, true].into_iter().any(|faith| {
+                        quotes.cost(id, &item, faith).is_some()
+                            && !superseded(AcquisitionMethod::Purchase { faith })
+                    })
+            })
+        })
 }
 
 fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
@@ -1877,10 +1946,9 @@ fn eligibility(
                     );
                     &derived
                 };
-                if successors
-                    .iter()
-                    .any(|successor| can_recruit_successor(context, successor, method))
-                {
+                if successors.iter().any(|successor| {
+                    can_recruit_successor(content, c, cf, facts, successor, method)
+                }) {
                     return Err("unit superseded by a strategically affordable successor".into());
                 }
                 if !matches!(method, AcquisitionMethod::Queue) {

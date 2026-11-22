@@ -2185,8 +2185,30 @@ pub(crate) fn invalidate_outpost_quests(game: &mut Game, plot: PlotId, clearer: 
         fail_quest(game, cs, recipient, &quest);
     }
 }
+pub(super) fn eligible_train_unit_quest(
+    rules: &Ruleset,
+    game: &Game,
+    recipient: PlayerId,
+    kind: &str,
+) -> bool {
+    let Some(player) = game.players.get(recipient) else {
+        return false;
+    };
+    let content = crate::civilization::ContentAccess::new(rules, player);
+    crate::unit_economy::availability_with_content(&content, kind)
+        .is_some_and(|available| available.can_train())
+        && (crate::query::construction::has_unit_order_for_quest(&content, game, recipient, kind)
+            || player.met.iter().any(|&city_state| {
+                quest_issuer(game, city_state).is_some()
+                    && !crate::systems::is_at_war(game, recipient, city_state)
+                    && levy_units(rules, game, city_state)
+                        .any(|(id, _)| game.units.get(id).is_some_and(|unit| unit.kind == kind))
+            }))
+}
+
 /// Only identity exclusion and explicit hard cutoffs prove irreversible failure.
-/// Missing unlocks and current acquisition affordability never cancel a quest.
+/// An outstanding quest can benefit from retained orders or later acquisitions,
+/// including when current stock or facilities make a successor available.
 pub(super) fn reconcile_train_unit_quests(
     rules: &Ruleset,
     game: &mut Game,
