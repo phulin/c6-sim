@@ -3863,6 +3863,7 @@ mod tests {
     use crate::{
         engine::Simulator,
         research::membership::Domains,
+        resources::ResourceTypeNames,
         rules::{DecisionRules, compiled_buildings::BuildingNames, compiled_units::UnitTypeNames},
         setup::{GameConfig, StartEra, new_game},
     };

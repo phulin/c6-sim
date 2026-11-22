@@ -648,7 +648,6 @@ pub fn new_game_with_roster(
         players: Store::new(),
         cities: Store::new(),
         districts: Store::new(),
-        building_names: None,
         units: crate::model::UnitStore::new(),
         board,
         diplomacy: Diplomacy::default(),

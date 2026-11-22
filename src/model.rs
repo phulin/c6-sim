@@ -1258,8 +1258,6 @@ pub struct Game {
     pub players: Store<PlayerId, Player>,
     pub cities: Store<CityId, City>,
     pub districts: Store<DistrictId, District>,
-    #[serde(skip)]
-    pub(crate) building_names: Option<Arc<BuildingNames>>,
     pub units: UnitStore,
     pub board: Board,
     pub diplomacy: Diplomacy,
@@ -1271,11 +1269,11 @@ pub struct Game {
 
 impl Game {
     pub(crate) fn bind_building_types(&mut self, rules: &Ruleset) -> Arc<BuildingNames> {
-        let names = match &self.building_names {
+        let names = match &self.systems.building_names {
             Some(names) if names.matches(rules) => Arc::clone(names),
             _ => {
                 let names = BuildingNames::new(rules);
-                self.building_names = Some(Arc::clone(&names));
+                self.systems.building_names = Some(Arc::clone(&names));
                 names
             }
         };
@@ -1286,14 +1284,14 @@ impl Game {
     }
 
     pub(crate) fn unbind_building_types(&mut self) {
-        self.building_names = None;
+        self.systems.building_names = None;
         for (_, district) in self.districts.iter_mut() {
             district.buildings.unbind();
         }
     }
 
     pub(crate) fn insert_district(&mut self, mut district: District) -> DistrictId {
-        if let Some(names) = &self.building_names {
+        if let Some(names) = &self.systems.building_names {
             district.buildings.bind(names);
         }
         self.districts.insert(district)
