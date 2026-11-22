@@ -174,36 +174,27 @@ pub(super) fn route_yields_for_viewer(
         .iter()
         .skip(1)
         .filter_map(|plot| game.board.get(*plot)?.city)
-        .filter(|city| {
-            game.systems
-                .trade
-                .trading_posts
-                .get(city)
-                .is_some_and(|owners| owners.contains(&route.owner))
-        })
+        .filter(|&city| has_post(game, city, route.owner))
         .collect();
-    out.gold += posts.len() as i32
-        * if crate::civilization::traits::has(
-            rules,
-            p,
-            crate::civilization::traits::Trait::RoadsRome,
-        ) {
-            200
-        } else {
-            100
-        };
-    if crate::diplomacy::has_suzerain_ability(
+    out.gold += 100 * posts.len() as i32;
+    let roads_to_rome =
+        crate::civilization::traits::has(rules, p, crate::civilization::traits::Trait::RoadsRome);
+    let bandar_brunei = crate::diplomacy::has_suzerain_ability(
         game,
         route.owner,
         crate::diplomacy::SuzerainAbility::BandarBrunei,
-    ) {
+    );
+    if roads_to_rome || bandar_brunei {
         out.gold += 100
             * posts
                 .iter()
+                .filter_map(|&city| game.cities.get(city))
                 .filter(|city| {
-                    game.cities
-                        .get(**city)
-                        .is_some_and(|c| c.owner != route.owner)
+                    if city.owner == route.owner {
+                        roads_to_rome
+                    } else {
+                        bandar_brunei
+                    }
                 })
                 .count() as i32;
     }

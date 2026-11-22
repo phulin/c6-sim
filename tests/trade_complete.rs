@@ -900,6 +900,44 @@ fn citystate_route_bonuses_use_actual_traversal_and_foreign_posts() {
     assert_eq!(with - without, 200);
 }
 #[test]
+fn rome_earns_extra_gold_from_posts_in_its_own_cities() {
+    let (rules, mut game, origin, destination, trader) = fixture(7);
+    let (owner, other) = (PlayerId(0), PlayerId(1));
+    let domestic = city(&mut game, owner, PlotId(2));
+    let foreign = city(&mut game, other, PlotId(4));
+    let preview_gold = |game: &Game| {
+        trade::preview(&rules, game, owner, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    let base_gold = preview_gold(&game);
+    for post in [origin, domestic, foreign, destination] {
+        assert!(trade::establish_post(&rules, &mut game, post, owner));
+    }
+    assert_eq!(preview_gold(&game) - base_gold, 300);
+
+    let player = game.players.get_mut(owner).unwrap();
+    player.civilization = "rome".into();
+    player.leader = "trajan".into();
+    let roman_gold = base_gold + 500;
+    assert_eq!(preview_gold(&game), roman_gold);
+
+    let before = c6_sim::query::city_yields(&rules, &game, origin).gold;
+    let route = start(&rules, &mut game, trader, destination);
+    let active_gold =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap()).gold;
+    assert_eq!(active_gold(&game), roman_gold);
+    assert_eq!(
+        c6_sim::query::city_yields(&rules, &game, origin).gold - before,
+        roman_gold
+    );
+
+    c6_sim::engine::transfer_city(&rules, &mut game, domestic, other).unwrap();
+    assert!(trade::has_post(&game, domestic, owner));
+    assert_eq!(active_gold(&game), roman_gold - 100);
+}
+#[test]
 fn city_economy_collects_current_route_income_once() {
     let (r, mut g, a, b, u) = fixture(5);
     let before = c6_sim::query::city_yields(&r, &g, a);
