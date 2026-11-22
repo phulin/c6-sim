@@ -10,7 +10,7 @@ use c6_sim::{
     engine::{self, GameEvent},
     ids::{CityId, PlayerId, PlotId, ReligionId},
     model::{Era, PlayerKind, Production, Religion, Terrain, Unit},
-    religion,
+    production, query, religion,
     research::{self, ResearchKind},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -903,36 +903,44 @@ fn compatibility_poll_resolves_boost_success_before_impossibility() {
     }
 }
 
+fn american_capital(s: &mut Simulator, actor: PlayerId) -> CityId {
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.civilization = "america".into();
+    player.leader = "teddy_roosevelt".into();
+    found_capital(s, actor);
+    s.game.players.get(actor).unwrap().cities[0]
+}
+
+fn open_land_unit_deployment(s: &mut Simulator, city: CityId) {
+    let city = s.game.cities.get(city).unwrap();
+    let deployment = s
+        .game
+        .board
+        .neighbors(city.plot)
+        .into_iter()
+        .find(|&plot| {
+            let tile = s.game.board.get(plot).unwrap();
+            tile.owner.is_none_or(|owner| owner == city.owner)
+                && !s.game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap();
+    s.game.board.get_mut(deployment).unwrap().terrain = Terrain::Grassland;
+}
+
 #[test]
-fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied() {
+fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_levied() {
     let mut s = fixture();
-    for actor in [A, B] {
-        let player = s.game.players.get_mut(actor).unwrap();
-        player.civilization = "america".into();
-        player.leader = "teddy_roosevelt".into();
-        found_capital(&mut s, actor);
-    }
-    let quest = Quest::TrainUnit("scout".into());
-    let scout = Production::Unit("scout".into());
-    let city = s.game.players.get(A).unwrap().cities[0];
-    let skirmisher = Production::Unit("skirmisher".into());
-    let train_scout = Command::SetProduction {
-        city,
-        production: scout.clone(),
-    };
-    assert!(offers_quest(&s, B, &quest));
-    s.game.active_player = A;
-    s.execute(A, train_scout.clone()).unwrap();
-    for actor in [A, B] {
-        engine::grant_research(&s.rules, &mut s.game, actor, "machinery", false).unwrap();
-    }
-    let city_b = s.game.players.get(B).unwrap().cities[0];
-    s.game.active_player = B;
+    let [city, city_b] = [A, B].map(|actor| american_capital(&mut s, actor));
+    let scout_quest = Quest::TrainUnit("scout".into());
+    let archer_quest = Quest::TrainUnit("archer".into());
+    let archer = Production::Unit("archer".into());
+    assert!(!offers_quest(&s, B, &scout_quest));
+    engine::grant_research(&s.rules, &mut s.game, B, "machinery", false).unwrap();
     let fresh = s.execute(
         B,
         Command::SetProduction {
             city: city_b,
-            production: scout.clone(),
+            production: Production::Unit("scout".into()),
         },
     );
     assert!(
@@ -943,26 +951,15 @@ fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied
         B,
         Command::SetProduction {
             city: city_b,
-            production: skirmisher.clone(),
+            production: Production::Unit("skirmisher".into()),
         },
     )
     .unwrap();
-    // A funded Skirmisher prevents the active Scout investment from migrating.
-    s.game.active_player = A;
-    s.execute(
-        A,
-        Command::SetProduction {
-            city,
-            production: skirmisher,
-        },
-    )
-    .unwrap();
-    s.execute(A, train_scout).unwrap();
 
     s.game.active_player = CS;
     let request = Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
         target: B,
-        quest: quest.clone(),
+        quest: scout_quest.clone(),
     }));
     assert!(
         !s.decision_frame()
@@ -973,54 +970,60 @@ fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(CS, request).is_err());
     assert_eq!(s.snapshot_json().unwrap(), before);
-    assert!(offers_quest(&s, A, &quest));
-    issue(&mut s, A, quest.clone());
+    assert!(
+        !s.game
+            .players
+            .get(A)
+            .unwrap()
+            .technologies
+            .contains("archery")
+    );
+    assert!(offers_quest(&s, A, &archer_quest));
+    issue(&mut s, A, archer_quest.clone());
     s.execute(CS, Command::EndTurn).unwrap();
-    assert_eq!(pending(&s, A), Some(&quest));
+    assert_eq!(pending(&s, A), Some(&archer_quest));
 
+    engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
     s.execute(
         A,
-        Command::ChooseResearch {
-            technology: "pottery".into(),
+        Command::SetProduction {
+            city,
+            production: archer.clone(),
         },
     )
     .unwrap();
-    s.execute(
-        A,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    let center = s.game.cities.get(city).unwrap().plot;
-    let deployment = s
-        .game
-        .board
-        .neighbors(center)
-        .into_iter()
-        .find(|&plot| {
-            let tile = s.game.board.get(plot).unwrap();
-            tile.owner.is_none_or(|owner| owner == A)
-                && !s.game.units.iter().any(|(_, unit)| unit.plot == plot)
-        })
-        .unwrap();
-    s.game.board.get_mut(deployment).unwrap().terrain = Terrain::Grassland;
-    let cost = c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &scout).unwrap();
-    c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    open_land_unit_deployment(&mut s, city);
+    let cost = query::production_cost_in_city(&s.rules, &s.game, city, &archer).unwrap();
+    production::add(&s.rules, &mut s.game, city, cost).unwrap();
     next_activation(&mut s, A);
+    assert!(
+        s.game
+            .units
+            .iter()
+            .any(|(_, unit)| unit.owner == A && unit.kind == "archer")
+    );
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, true));
+    assert!(!resolution(&s, A, false));
     assert_eq!(envoys(&s, A), 1);
 
-    let (_, city_state_unit) = s
+    let (levied_scout, city_state_unit) = s
         .game
         .units
         .iter_mut()
         .find(|(_, unit)| unit.owner == CS)
         .unwrap();
     city_state_unit.kind = "scout".into();
-    assert!(offers_quest(&s, B, &quest));
-    issue(&mut s, B, quest);
+    assert!(!offers_quest(&s, B, &scout_quest));
+    // An imported Scout quest exercises the levy callback independently of issuance.
+    s.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&CS)
+        .unwrap()
+        .quests
+        .insert(B, scout_quest);
     d::grant_envoys(&s.rules, &mut s.game, B, CS, 3);
     let player = s.game.players.get_mut(B).unwrap();
     player.civilization = "hungary".into();
@@ -1034,13 +1037,85 @@ fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied
         })),
     )
     .unwrap();
+    assert_eq!(s.game.units.get(levied_scout).unwrap().owner, B);
     assert!(pending(&s, B).is_none());
     assert!(resolution(&s, B, true));
     assert_eq!(envoys(&s, B), 6);
 }
 
 #[test]
-fn strategic_stock_changes_offers_without_cancelling_an_active_quest() {
+fn scout_quest_fails_before_retained_production_rolls_over_to_skirmisher() {
+    let mut s = fixture();
+    let city = american_capital(&mut s, A);
+    let quest = Quest::TrainUnit("scout".into());
+    let scout = Production::Unit("scout".into());
+    let skirmisher = Production::Unit("skirmisher".into());
+    let select = |production: &Production| Command::SetProduction {
+        city,
+        production: production.clone(),
+    };
+
+    s.execute(A, select(&scout)).unwrap();
+    let scout_work = 500;
+    production::add(&s.rules, &mut s.game, city, scout_work).unwrap();
+    s.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&CS)
+        .unwrap()
+        .quests
+        .insert(A, quest);
+    engine::grant_research(&s.rules, &mut s.game, A, "machinery", false).unwrap();
+    s.execute(A, select(&skirmisher)).unwrap();
+    let skirmisher_cost =
+        query::production_cost_in_city(&s.rules, &s.game, city, &skirmisher).unwrap();
+    let banked_work = skirmisher_cost / 2;
+    production::add(&s.rules, &mut s.game, city, banked_work).unwrap();
+    s.execute(A, select(&scout)).unwrap();
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.owner, A);
+    assert_eq!(c.production.as_ref(), Some(&scout));
+    assert_eq!(c.production_bank.invested(&scout), scout_work);
+    assert_eq!(c.production_bank.invested(&skirmisher), banked_work);
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, false));
+    open_land_unit_deployment(&mut s, city);
+
+    next_activation(&mut s, A);
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.production.as_ref(), Some(&skirmisher));
+    let rolled_work = c.production_bank.invested(&skirmisher);
+    assert!(rolled_work > scout_work && rolled_work < banked_work);
+    let old = c.production_bank.investment(&scout).unwrap();
+    assert_eq!(old.invested, scout_work - rolled_work);
+    assert!(pending(&s, A).is_none());
+
+    production::add(&s.rules, &mut s.game, city, skirmisher_cost - rolled_work).unwrap();
+    next_activation(&mut s, A);
+    let c = s.game.cities.get(city).unwrap();
+    assert!(c.production.is_none());
+    assert!(c.production_bank.investment(&skirmisher).is_none());
+    assert!(
+        s.game
+            .units
+            .iter()
+            .any(|(_, unit)| unit.owner == A && unit.kind == "skirmisher")
+    );
+    assert!(
+        !s.game
+            .units
+            .iter()
+            .any(|(_, unit)| unit.owner == A && unit.kind == "scout")
+    );
+    assert!(pending(&s, A).is_none());
+    assert!(!resolution(&s, A, true));
+    assert!(resolution(&s, A, false));
+    assert_eq!(envoys(&s, A), 0);
+}
+
+#[test]
+fn researched_successor_blocks_and_cancels_quests_without_strategic_stock() {
     let mut s = fixture();
     for actor in [A, B] {
         let player = s.game.players.get_mut(actor).unwrap();
@@ -1054,39 +1129,62 @@ fn strategic_stock_changes_offers_without_cancelling_an_active_quest() {
         engine::grant_research(&s.rules, &mut s.game, actor, "iron_working", false).unwrap();
     }
     issue(&mut s, A, swordsman.clone());
-    for actor in [A, B] {
-        engine::grant_research(&s.rules, &mut s.game, actor, "apprenticeship", false).unwrap();
-        s.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .resources
-            .insert("iron".into(), 20);
-    }
+    engine::grant_research(&s.rules, &mut s.game, A, "apprenticeship", false).unwrap();
+    let b = s.game.players.get_mut(B).unwrap();
+    b.technologies.insert("apprenticeship".into());
+    b.resources.clear();
+    s.game.players.get_mut(A).unwrap().resources.clear();
+    // Keep B in the source era to check the successor gate independently.
     assert!(!offers_quest(&s, B, &swordsman));
     s.execute(CS, Command::EndTurn).unwrap();
-    assert_eq!(pending(&s, A), Some(&swordsman));
-    assert!(!resolution(&s, A, false));
-
-    for actor in [A, B] {
-        let player = s.game.players.get_mut(actor).unwrap();
-        player.resources.clear();
-        player.gold = 0;
-    }
-    s.game.active_player = CS;
-    s.execute(CS, Command::EndTurn).unwrap();
-    assert_eq!(pending(&s, A), Some(&swordsman));
-    assert!(!resolution(&s, A, false));
-    assert!(offers_quest(&s, B, &swordsman));
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, false));
+    assert!(!resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 0);
+    assert!(!offers_quest(&s, B, &swordsman));
+    s.game.players.get_mut(B).unwrap().era = Era::Medieval;
     assert!(offers_quest(&s, B, &man_at_arms));
+}
+
+#[test]
+fn civic_cancels_only_when_the_exact_direct_upgrade_is_available() {
+    let mut s = fixture();
+    american_capital(&mut s, A);
+    let b = s.game.players.get_mut(B).unwrap();
+    b.civilization = "china".into();
+    b.leader = "qin_shi_huang".into();
+    let rules = std::sync::Arc::make_mut(&mut s.rules);
+    rules
+        .unique_content
+        .get_mut("crouching_tiger")
+        .unwrap()
+        .replaces = Some("crossbowman".into());
+    let crossbowman = rules.units.get_mut("crossbowman").unwrap();
+    crossbowman.requirements.technology = None;
+    crossbowman.requirements.civic = Some("craftsmanship".into());
+    let quest = Quest::TrainUnit("archer".into());
+    for actor in [A, B] {
+        issue(&mut s, actor, quest.clone());
+    }
+
+    engine::grant_research(&s.rules, &mut s.game, B, "machinery", false).unwrap();
+    engine::grant_research(&s.rules, &mut s.game, A, "craftsmanship", true).unwrap();
+    engine::grant_research(&s.rules, &mut s.game, B, "craftsmanship", true).unwrap();
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, false));
+    assert_eq!(pending(&s, B), Some(&quest));
+    assert!(!resolution(&s, B, false));
+    assert_eq!(envoys(&s, A), 0);
+    assert_eq!(envoys(&s, B), 0);
 }
 
 #[test]
 fn war_cancels_in_both_directions_and_keeps_unrelated_requests() {
     for actor in [A, CS] {
         let mut s = fixture();
-        issue(&mut s, A, Quest::TrainUnit("warrior".into()));
-        issue(&mut s, B, Quest::TrainUnit("warrior".into()));
+        issue(&mut s, A, Quest::TrainUnit("archer".into()));
+        issue(&mut s, B, Quest::TrainUnit("archer".into()));
         let rng = serde_json::to_string(&s.game.rng).unwrap();
         if actor == CS {
             // City-states use explicit rules-mandated war obligations, not major commands.
@@ -1104,7 +1202,7 @@ fn war_cancels_in_both_directions_and_keeps_unrelated_requests() {
                 .quest_war_suspended
                 .contains(&(CS, A))
         );
-        d::on_unit_acquired(&s.rules, &mut s.game, A, "warrior");
+        d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
         assert_eq!(envoys(&s, A), 0);
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
     }
@@ -1112,7 +1210,7 @@ fn war_cancels_in_both_directions_and_keeps_unrelated_requests() {
 #[test]
 fn peace_requires_next_peaceful_world_era_and_persists_in_snapshot() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("warrior".into()));
+    issue(&mut s, A, Quest::TrainUnit("archer".into()));
     war(&mut s, A, CS);
     next_world_era(&mut s);
     assert!(!offers(&s, A));
@@ -1125,7 +1223,7 @@ fn peace_requires_next_peaceful_world_era_and_persists_in_snapshot() {
     let rng = serde_json::to_string(&restored.game.rng).unwrap();
     let stale = Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest {
         target: A,
-        quest: Quest::TrainUnit("warrior".into()),
+        quest: Quest::TrainUnit("archer".into()),
     }));
     restored.game.active_player = CS;
     let before = restored.snapshot_json().unwrap();
@@ -1147,10 +1245,10 @@ fn peace_requires_next_peaceful_world_era_and_persists_in_snapshot() {
 #[test]
 fn pending_requests_carry_over_world_eras_and_personal_eras_do_not_renew() {
     let mut s = fixture();
-    let quest = Quest::TrainUnit("warrior".into());
+    let quest = Quest::TrainUnit("archer".into());
     issue(&mut s, A, quest.clone());
     issue(&mut s, B, quest.clone());
-    d::on_unit_acquired(&s.rules, &mut s.game, B, "warrior");
+    d::on_unit_acquired(&s.rules, &mut s.game, B, "archer");
     s.game.players.get_mut(B).unwrap().era = Era::Future;
     event(
         &mut s,
@@ -1170,7 +1268,7 @@ fn pending_requests_carry_over_world_eras_and_personal_eras_do_not_renew() {
 #[test]
 fn aligned_war_cancels_but_peaceful_suzerain_change_keeps_request() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("warrior".into()));
+    issue(&mut s, A, Quest::TrainUnit("archer".into()));
     d::grant_envoys(&s.rules, &mut s.game, B, CS, 3);
     assert_eq!(d::suzerain(&s.game, CS), Some(B));
     assert!(pending(&s, A).is_some());
@@ -1204,7 +1302,7 @@ fn suspension_validates_references_and_retains_historical_dead_issuers() {
 #[test]
 fn late_outpost_event_cannot_reward_a_different_new_objective() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("warrior".into()));
+    issue(&mut s, A, Quest::TrainUnit("archer".into()));
     // A stale semantic event must match both recipient and pending objective.
     event(
         &mut s,
@@ -1215,7 +1313,7 @@ fn late_outpost_event_cannot_reward_a_different_new_objective() {
             unit: c6_sim::ids::UnitId(0),
         },
     );
-    assert_eq!(pending(&s, A), Some(&Quest::TrainUnit("warrior".into())));
+    assert_eq!(pending(&s, A), Some(&Quest::TrainUnit("archer".into())));
     assert_eq!(envoys(&s, A), 0);
 }
 #[test]
@@ -1361,8 +1459,8 @@ fn war_before_queued_outpost_clear_cannot_reward_or_resurrect() {
 #[test]
 fn elimination_discards_pending_without_reward_and_liberation_retains_barrier() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("warrior".into()));
-    issue(&mut s, B, Quest::TrainUnit("warrior".into()));
+    issue(&mut s, A, Quest::TrainUnit("archer".into()));
+    issue(&mut s, B, Quest::TrainUnit("archer".into()));
     let first = s.game.players.get(CS).unwrap().cities[0];
     let extra = s.game.cities.insert(c6_sim::model::City {
         owner: CS,
@@ -1461,11 +1559,11 @@ fn war_without_request_blocks_same_era_peace_without_inventing_failed_history() 
 #[test]
 fn completed_request_stays_successful_after_war_without_a_second_reward() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("warrior".into()));
-    d::on_unit_acquired(&s.rules, &mut s.game, A, "warrior");
+    issue(&mut s, A, Quest::TrainUnit("archer".into()));
+    d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
     assert_eq!(envoys(&s, A), 1);
     war(&mut s, A, CS);
-    d::on_unit_acquired(&s.rules, &mut s.game, A, "warrior");
+    d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
     assert_eq!(envoys(&s, A), 0);
     assert!(resolution(&s, A, true));
     assert!(!resolution(&s, A, false));
@@ -1507,7 +1605,7 @@ fn contact_exposes_only_issuer_owned_choices_without_selecting_a_request() {
 fn dead_or_wrong_kind_participants_cannot_receive_queued_quest_success() {
     for (participant, dead) in [(CS, true), (CS, false), (A, true), (A, false)] {
         let mut s = fixture();
-        issue(&mut s, A, Quest::TrainUnit("warrior".into()));
+        issue(&mut s, A, Quest::TrainUnit("archer".into()));
         let p = s.game.players.get_mut(participant).unwrap();
         if dead {
             p.alive = false;
@@ -1519,7 +1617,7 @@ fn dead_or_wrong_kind_participants_cannot_receive_queued_quest_success() {
             };
         }
         let rng = serde_json::to_string(&s.game.rng).unwrap();
-        d::on_unit_acquired(&s.rules, &mut s.game, A, "warrior");
+        d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
         assert_eq!(envoys(&s, A), 0);
         assert!(!resolution(&s, A, true));
         assert!(!resolution(&s, A, false));
@@ -1572,15 +1670,15 @@ fn structural_final_city_loss_discards_before_earlier_queued_research_callbacks(
 #[test]
 fn cityless_issuer_cannot_advertise_issue_or_resolve_pending_objectives() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("warrior".into()));
+    issue(&mut s, A, Quest::TrainUnit("archer".into()));
     s.game.players.get_mut(CS).unwrap().cities.clear();
     assert!(!offers(&s, B));
     let stale = d::Command::IssueQuest {
         target: B,
-        quest: Quest::TrainUnit("warrior".into()),
+        quest: Quest::TrainUnit("archer".into()),
     };
     assert!(d::validate(&s.rules, &s.game, CS, &stale).is_err());
-    d::on_unit_acquired(&s.rules, &mut s.game, A, "warrior");
+    d::on_unit_acquired(&s.rules, &mut s.game, A, "archer");
     assert_eq!(envoys(&s, A), 0);
     assert!(!resolution(&s, A, true));
     assert!(!resolution(&s, A, false));
@@ -1614,7 +1712,7 @@ fn failure_requires_living_major_recipient_and_does_not_invent_history() {
 #[test]
 fn razing_final_nonoriginal_city_uses_same_immediate_discard_boundary() {
     let mut s = fixture();
-    issue(&mut s, A, Quest::TrainUnit("warrior".into()));
+    issue(&mut s, A, Quest::TrainUnit("archer".into()));
     let original = s.game.players.get(CS).unwrap().cities[0];
     let extra = s.game.cities.insert(c6_sim::model::City {
         owner: CS,

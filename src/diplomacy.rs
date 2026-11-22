@@ -1197,7 +1197,6 @@ pub fn on_player_turn(_rules: &Ruleset, _game: &mut Game, _actor: PlayerId) -> V
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
-    reconcile_train_unit_quests(rules, game, None);
     reconcile_great_person_quests(rules, game);
     let mut events = reconcile_luxury_leases(rules, game);
     events.extend(expire_agreements(rules, game));

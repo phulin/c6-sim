@@ -2239,53 +2239,60 @@ pub(super) fn eligible_train_unit_quest(
     let Some(player) = game.players.get(recipient) else {
         return false;
     };
-    let content = crate::civilization::ContentAccess::new(rules, player);
-    crate::unit_economy::availability_with_content(&content, kind)
-        .is_some_and(|available| available.can_train())
-        && (crate::query::construction::has_unit_order_for_quest(&content, game, recipient, kind)
-            || player.met.iter().any(|&city_state| {
-                quest_issuer(game, city_state).is_some()
-                    && !crate::systems::is_at_war(game, recipient, city_state)
-                    && levy_units(rules, game, city_state)
-                        .any(|(id, _)| game.units.get(id).is_some_and(|unit| unit.kind == kind))
-            }))
+    let Some(unit) = rules.units.get(kind) else {
+        return false;
+    };
+    let technology_era = unit
+        .requirements
+        .technology
+        .as_ref()
+        .and_then(|key| rules.technologies.get(key))
+        .map(|research| research.era);
+    let civic_era = unit
+        .requirements
+        .civic
+        .as_ref()
+        .and_then(|key| rules.civics.get(key))
+        .map(|research| research.era);
+    let content = civilization::ContentAccess::new(rules, player);
+    (unit.melee > 0 || unit.ranged > 0 || unit.bombard > 0)
+        && unit.acquisition == crate::rules::UnitAcquisition::Trainable
+        && technology_era.max(civic_era) == Some(player.era)
+        && content.available(ContentKind::Unit, kind)
+        && !train_unit_upgrade_available(&content, unit)
 }
 
-/// Only identity exclusion and explicit hard cutoffs prove irreversible failure.
-/// An outstanding quest can benefit from retained orders or later acquisitions,
-/// including when current stock or facilities make a successor available.
-pub(super) fn reconcile_train_unit_quests(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: Option<PlayerId>,
-) {
+fn train_unit_upgrade_available(
+    content: &civilization::ContentAccess<'_>,
+    unit: &crate::rules::UnitDef,
+) -> bool {
+    unit.upgrades_to.as_deref().is_some_and(|upgrade| {
+        crate::unit_economy::availability_with_content(content, upgrade)
+            .is_some_and(|available| available.owned_identity && available.unlocked)
+    })
+}
+
+/// Research rechecks the direct upgrade for the recipient who completed it.
+fn reconcile_train_unit_quests(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    let content = civilization::ContentAccess::new(rules, player);
     let failed: Vec<_> = game
         .systems
         .diplomacy
         .city_states
         .iter()
-        .flat_map(|(&cs, state)| {
-            state
-                .quests
-                .iter()
-                .filter_map(|(&recipient, quest)| {
-                    let Quest::TrainUnit(kind) = quest else {
-                        return None;
-                    };
-                    if actor.is_some_and(|actor| actor != recipient) {
-                        return None;
-                    }
-                    game.players
-                        .get(recipient)
-                        .and_then(|player| crate::unit_economy::availability(rules, player, kind))
-                        .is_some_and(|available| available.permanently_unavailable())
-                        .then(|| (cs, recipient, quest.clone()))
-                })
-                .collect::<Vec<_>>()
+        .filter_map(|(&cs, state)| {
+            let quest @ Quest::TrainUnit(kind) = state.quests.get(&actor)? else {
+                return None;
+            };
+            let unit = rules.units.get(kind)?;
+            train_unit_upgrade_available(&content, unit).then(|| (cs, quest.clone()))
         })
         .collect();
-    for (cs, recipient, quest) in failed {
-        fail_quest(game, cs, recipient, &quest);
+    for (cs, quest) in failed {
+        fail_quest(game, cs, actor, &quest);
     }
 }
 
@@ -2297,7 +2304,7 @@ fn complete_event_quests(
 ) {
     use crate::engine::GameEvent;
     if let GameEvent::ResearchCompleted { actor, key, civic } = event {
-        reconcile_train_unit_quests(rules, game, Some(*actor));
+        reconcile_train_unit_quests(rules, game, *actor);
         let quest = if *civic {
             Quest::BoostCivic(key.clone())
         } else {

@@ -86,7 +86,7 @@ fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
             d::validate(&sim.rules, &sim.game, ISSUER, q).unwrap();
         }
     }
-    let command = issue(MAJOR, Quest::TrainUnit("warrior".into()));
+    let command = issue(MAJOR, Quest::TrainUnit("archer".into()));
     assert!(
         sim.decision_frame()
             .unwrap()
@@ -101,7 +101,7 @@ fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
 #[test]
 fn stale_offer_cannot_replace_a_pending_quest() {
     let mut sim = fixture();
-    let pending = Quest::TrainUnit("warrior".into());
+    let pending = Quest::TrainUnit("archer".into());
     let stale = issue(MAJOR, Quest::BoostTechnology("pottery".into()));
     assert!(
         sim.decision_frame()
@@ -158,7 +158,7 @@ fn quest_issue_backfills_the_issuer_at_its_roster_position() {
         sim.game.systems.diplomacy.city_states.remove(&actor);
     }
     sim.game.active_player = issuer;
-    let quest = Quest::TrainUnit("warrior".into());
+    let quest = Quest::TrainUnit("archer".into());
     sim.execute(issuer, issue(MAJOR, quest.clone())).unwrap();
 
     let roster_entry = &d::CITY_STATE_ROSTER[1];
@@ -280,20 +280,20 @@ fn same_kind_can_be_reissued_next_era_but_not_after_completion_in_current_era() 
     let mut sim = fixture();
     let command = d::Command::IssueQuest {
         target: MAJOR,
-        quest: Quest::TrainUnit("warrior".into()),
+        quest: Quest::TrainUnit("archer".into()),
     };
     let rng = serde_json::to_string(&sim.game.rng).unwrap();
     for era in [Era::Ancient, Era::Classical] {
         sim.game.world.era = era;
-        assert!(space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("warrior".into()))));
+        assert!(space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("archer".into()))));
         d::apply_checked(&sim.rules, &mut sim.game, ISSUER, command.clone()).unwrap();
-        d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "warrior");
+        d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "archer");
         let expected = if era == Era::Ancient { 1 } else { 2 };
         assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), expected);
-        d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "warrior");
+        d::on_unit_acquired(&sim.rules, &mut sim.game, MAJOR, "archer");
         assert_eq!(d::effective_envoys(&sim.game, MAJOR, ISSUER), expected);
         assert!(d::validate(&sim.rules, &sim.game, ISSUER, &command).is_err());
-        assert!(!space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("warrior".into()))));
+        assert!(!space(&sim).contains(&issue(MAJOR, Quest::TrainUnit("archer".into()))));
     }
     assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
 }
@@ -330,6 +330,6 @@ fn major_observations_do_not_receive_issuer_grants_or_other_recipients_quests() 
     observation.domains.diplomacy = Some(serde_json::from_value(historical).unwrap());
     assert!(
         !action_space::from_observation(&sim.rules, &observation)
-            .contains(&issue(MAJOR, Quest::TrainUnit("warrior".into())))
+            .contains(&issue(MAJOR, Quest::TrainUnit("archer".into())))
     );
 }

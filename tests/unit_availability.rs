@@ -10,7 +10,7 @@ use c6_sim::{
     diplomacy::{self as d, Quest},
     engine::{self, Currency, GameEvent},
     ids::{CityId, PlayerId},
-    model::{District, Production, UnitFormation, UnitOrder},
+    model::{District, Era, Production, UnitFormation, UnitOrder},
     production::{self, QueueEdit},
     query,
     rules::{Ruleset, UnitAcquisition},
@@ -86,6 +86,16 @@ fn issue(s: &mut Simulator, actor: PlayerId, cs: PlayerId, kind: &str) {
     )
     .unwrap();
     s.game.active_player = actor;
+}
+fn import_train_unit_quest(s: &mut Simulator, actor: PlayerId, cs: PlayerId, kind: &str) {
+    s.game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&cs)
+        .unwrap()
+        .quests
+        .insert(actor, Quest::TrainUnit(kind.into()));
 }
 fn observed(s: &Simulator, actor: PlayerId, command: &Command) -> bool {
     let view = observe_with_rules(&s.rules, &s.game, actor).unwrap();
@@ -315,7 +325,7 @@ fn stale_recruitment_keeps_unknown_local_gates_for_available_replacements() {
 }
 
 #[test]
-fn quest_offers_use_actual_identity_unlock_and_trainability_without_affordability() {
+fn quest_offers_use_exact_identity_trainability_and_the_prerequisite_era() {
     let (mut s, actor, city, cs) = fixture();
     let rules = Arc::make_mut(&mut s.rules);
     let mut replacement = rules.units["swordsman"].clone();
@@ -334,12 +344,9 @@ fn quest_offers_use_actual_identity_unlock_and_trainability_without_affordabilit
             replaces: Some("swordsman".into()),
         },
     );
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .technologies
-        .insert("iron_working".into());
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("iron_working".into());
+    player.era = Era::Classical;
     assert!(!available(&s, actor, "swordsman").owned_identity);
     assert!(!available(&s, actor, "custom_replacement").unlocked);
     let offers = d::observe(&s.rules, &s.game, cs).eligibility.quest_offers;
@@ -355,17 +362,12 @@ fn quest_offers_use_actual_identity_unlock_and_trainability_without_affordabilit
             "{kind}"
         );
     }
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .civics
-        .insert("feudalism".into());
+    s.game.players.get_mut(actor).unwrap().era = Era::Medieval;
     assert!(
         d::observe(&s.rules, &s.game, cs).eligibility.quest_offers[&actor]
             .contains(&Quest::TrainUnit("custom_replacement".into()))
     );
-    assert!(available(&s, actor, "custom_replacement").can_train());
+    assert!(!available(&s, actor, "custom_replacement").unlocked);
     assert!(
         d::validate(
             &s.rules,
@@ -401,14 +403,8 @@ fn quest_offers_use_actual_identity_unlock_and_trainability_without_affordabilit
 }
 
 #[test]
-fn hard_stop_cancels_once_without_envoys_or_same_era_reissue() {
-    for kind in [
-        "warrior",
-        "heavy_chariot",
-        "archer",
-        "battering_ram",
-        "siege_tower",
-    ] {
+fn hard_training_cutoff_alone_leaves_an_existing_quest_pending() {
+    for kind in ["heavy_chariot", "archer"] {
         let (mut s, actor, _, cs) = fixture();
         unlock(&mut s, actor, kind);
         issue(&mut s, actor, cs, kind);
@@ -417,18 +413,15 @@ fn hard_stop_cancels_once_without_envoys_or_same_era_reissue() {
         emit(&mut s, actor, key.clone(), civic);
         emit(&mut s, actor, key, civic);
         d::on_round(&s.rules, &mut s.game);
-        assert!(
-            !s.game.systems.diplomacy.city_states[&cs]
-                .quests
-                .contains_key(&actor)
+        assert_eq!(
+            s.game.systems.diplomacy.city_states[&cs].quests.get(&actor),
+            Some(&Quest::TrainUnit(kind.into()))
         );
-        assert!(
-            s.game
-                .systems
-                .diplomacy
-                .quest_failed_era
-                .contains(&(cs, actor, s.game.world.era))
-        );
+        assert!(!s.game.systems.diplomacy.quest_failed_era.contains(&(
+            cs,
+            actor,
+            s.game.world.era
+        )));
         assert!(!s.game.systems.diplomacy.quest_completed_era.contains(&(
             cs,
             actor,
@@ -445,7 +438,6 @@ fn hard_stop_cancels_once_without_envoys_or_same_era_reissue() {
                 .unwrap_or(0),
             0
         );
-        assert!(d::validate(&s.rules, &s.game, cs, &quest_command(actor, "scout")).is_err());
         assert_eq!(serde_json::to_string(&s.game.rng).unwrap(), rng);
     }
 }
@@ -453,10 +445,9 @@ fn hard_stop_cancels_once_without_envoys_or_same_era_reissue() {
 #[test]
 fn missing_unlock_stock_funds_and_spawn_never_prove_permanent_quest_failure() {
     let (mut s, actor, city, cs) = fixture();
-    unlock(&mut s, actor, "swordsman");
+    s.game.players.get_mut(actor).unwrap().era = Era::Classical;
     issue(&mut s, actor, cs, "swordsman");
     let player = s.game.players.get_mut(actor).unwrap();
-    player.technologies.remove("iron_working");
     player.resources.clear();
     player.gold = 0;
     let center = s.game.cities.get(city).unwrap().plot;
@@ -473,32 +464,27 @@ fn missing_unlock_stock_funds_and_spawn_never_prove_permanent_quest_failure() {
 }
 
 #[test]
-fn imported_hidden_identity_quests_fail_on_reconciliation() {
+fn imported_hidden_identity_quests_are_untouched_by_round_reconciliation() {
     for kind in ["legion", "comandante_general"] {
         let (mut s, actor, _, cs) = fixture();
-        s.game
-            .systems
-            .diplomacy
-            .city_states
-            .get_mut(&cs)
-            .unwrap()
-            .quests
-            .insert(actor, Quest::TrainUnit(kind.into()));
+        import_train_unit_quest(&mut s, actor, cs, kind);
         d::on_round(&s.rules, &mut s.game);
-        assert!(
-            s.game
-                .systems
-                .diplomacy
-                .quest_failed_era
-                .contains(&(cs, actor, s.game.world.era))
+        assert_eq!(
+            s.game.systems.diplomacy.city_states[&cs].quests.get(&actor),
+            Some(&Quest::TrainUnit(kind.into()))
         );
+        assert!(!s.game.systems.diplomacy.quest_failed_era.contains(&(
+            cs,
+            actor,
+            s.game.world.era
+        )));
     }
 }
 
 #[test]
-fn strategic_stock_switches_new_selection_and_purchase_without_cancelling_quest() {
+fn strategic_stock_switches_production_and_purchase_but_is_irrelevant_to_quest_cancellation() {
     let (mut s, actor, city, cs) = fixture();
-    issue(&mut s, actor, cs, "warrior");
+    import_train_unit_quest(&mut s, actor, cs, "warrior");
     unlock(&mut s, actor, "swordsman");
     let warrior = Production::Unit("warrior".into());
     let swordsman = Production::Unit("swordsman".into());
@@ -539,9 +525,17 @@ fn strategic_stock_switches_new_selection_and_purchase_without_cancelling_quest(
             }
         }
         emit(&mut s, actor, "iron_working".into(), false);
-        assert_eq!(
-            s.game.systems.diplomacy.city_states[&cs].quests.get(&actor),
-            Some(&Quest::TrainUnit("warrior".into()))
+        assert!(
+            !s.game.systems.diplomacy.city_states[&cs]
+                .quests
+                .contains_key(&actor)
+        );
+        assert!(
+            s.game
+                .systems
+                .diplomacy
+                .quest_failed_era
+                .contains(&(cs, actor, s.game.world.era))
         );
     }
     s.execute(
@@ -1241,9 +1235,9 @@ fn existing_obsolete_field_unit_survives_and_upgrades_normally() {
 }
 
 #[test]
-fn research_event_reconciles_quest_and_stale_active_order_waits_for_production_credit() {
+fn warrior_cutoff_leaves_quest_pending_while_stale_order_waits_for_production_credit() {
     let (mut s, actor, city, cs) = fixture();
-    issue(&mut s, actor, cs, "warrior");
+    import_train_unit_quest(&mut s, actor, cs, "warrior");
     production::select(
         &s.rules,
         &mut s.game,
@@ -1270,10 +1264,9 @@ fn research_event_reconciles_quest_and_stale_active_order_waits_for_production_c
             .invested(&Production::Unit("warrior".into())),
         123
     );
-    assert!(
-        !s.game.systems.diplomacy.city_states[&cs]
-            .quests
-            .contains_key(&actor)
+    assert_eq!(
+        s.game.systems.diplomacy.city_states[&cs].quests.get(&actor),
+        Some(&Quest::TrainUnit("warrior".into()))
     );
 }
 
@@ -1344,6 +1337,17 @@ fn specialized_acquisition_modes_do_not_leak_into_train_unit_offers() {
             "{kind}"
         );
     }
+    s.game.players.get_mut(actor).unwrap().era = Era::Ancient;
+    assert!(available(&s, actor, "battering_ram").owned_identity);
+    assert!(
+        d::validate(
+            &s.rules,
+            &s.game,
+            cs,
+            &quest_command(actor, "battering_ram")
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -1380,14 +1384,7 @@ fn specialized_purchase_uses_domain_action_and_existing_exact_kind_quest_complet
         assert_eq!(s.snapshot_json().unwrap(), before);
     }
     // Historical/imported requests may predate the corrected offer filter.
-    s.game
-        .systems
-        .diplomacy
-        .city_states
-        .get_mut(&cs)
-        .unwrap()
-        .quests
-        .insert(actor, Quest::TrainUnit("rock_band".into()));
+    import_train_unit_quest(&mut s, actor, cs, "rock_band");
     let command = c6_sim::rock_bands::Command::Purchase {
         city,
         name: "The Policies".into(),
@@ -1414,9 +1411,10 @@ fn actual_production_purchase_and_upgrade_fulfill_exact_kind_once() {
         let kind = if method == "upgrade" {
             "swordsman"
         } else {
-            "scout"
+            "archer"
         };
         unlock(&mut s, actor, kind);
+        s.game.players.get_mut(actor).unwrap().era = s.rules.units[kind].era;
         issue(&mut s, actor, cs, kind);
         let item = Production::Unit(kind.into());
         match method {
@@ -1476,9 +1474,9 @@ fn actual_production_purchase_and_upgrade_fulfill_exact_kind_once() {
 }
 
 #[test]
-fn round_reconciles_imported_quest_and_leaves_unavailable_production_until_credit() {
+fn round_leaves_imported_quest_and_unavailable_production_until_credit() {
     let (mut s, actor, city, cs) = fixture();
-    issue(&mut s, actor, cs, "warrior");
+    import_train_unit_quest(&mut s, actor, cs, "warrior");
     let item = Production::Unit("warrior".into());
     production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
@@ -1499,12 +1497,9 @@ fn round_reconciles_imported_quest_and_leaves_unavailable_production_until_credi
             .invested(&item),
         123
     );
-    assert!(
-        s.game
-            .systems
-            .diplomacy
-            .quest_failed_era
-            .contains(&(cs, actor, s.game.world.era))
+    assert_eq!(
+        s.game.systems.diplomacy.city_states[&cs].quests.get(&actor),
+        Some(&Quest::TrainUnit("warrior".into()))
     );
 }
 
