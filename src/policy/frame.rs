@@ -3,6 +3,7 @@ use crate::{
     engine::{Decision, Error, Obligation, Simulator},
     ids::PlayerId,
     model::{Game, Phase},
+    player_view::PlayerView,
     research::planning::Compiled,
     rules::{
         DecisionRules, Ruleset, compiled_construction::ConstructionCatalog,
@@ -19,6 +20,15 @@ pub struct DecisionFrame {
 }
 
 impl DecisionFrame {
+    pub(super) fn from_view(view: &PlayerView<'_>) -> Result<Self, Error> {
+        let observation = view.export()?;
+        let action_space = view.action_space_for(&observation);
+        Ok(Self {
+            observation,
+            action_space,
+        })
+    }
+
     pub fn player(&self) -> PlayerId {
         self.observation.player_id
     }
@@ -61,6 +71,11 @@ impl From<DecisionFrame> for Decision {
 }
 
 impl Simulator {
+    /// Borrow the current actor's knowledge at this decision boundary.
+    pub fn player_view(&self) -> Result<PlayerView<'_>, Error> {
+        PlayerView::new(&self.rules, &self.game)
+    }
+
     /// Build a decision for the active player from a single rules-aware observation.
     ///
     /// Returns `Error::GameOver` when play has ended and `Error::Invalid`
@@ -146,6 +161,8 @@ mod tests {
     use super::super::{Policy, StockPolicy, run_self_play_with_action_budget};
     use super::*;
     use crate::{
+        action_space::ActionFamily,
+        engine::Command,
         model::PlayerKind,
         setup::{GameConfig, new_game},
     };
@@ -188,11 +205,44 @@ mod tests {
             );
             saw_obligation |= !full.obligations().is_empty();
 
+            let view = session.player_view().unwrap();
+            assert_eq!(view.obligations(), full.obligations());
+            assert_eq!(view.can_end_turn(), actions.contains(&Command::EndTurn));
+            assert_eq!(
+                view.allows(&Command::EndTurn).unwrap(),
+                actions.contains(&Command::EndTurn)
+            );
+            let expected_founders = actions.families.iter().filter_map(|family| {
+                let ActionFamily::FoundCity(options) = &family.choices else {
+                    return None;
+                };
+                let command = Command::FoundCity {
+                    settler: options.settler,
+                    name: options.suggested_name.clone(),
+                };
+                assert_eq!(view.allows(&command).unwrap(), actions.contains(&command));
+                actions.contains(&command).then_some(options)
+            });
+            assert_eq!(
+                serde_json::to_vec(&view.founding_options().collect::<Vec<_>>()).unwrap(),
+                serde_json::to_vec(&expected_founders.collect::<Vec<_>>()).unwrap(),
+                "founding families changed at decision {step}"
+            );
+
             let boundary = (full.turn(), full.player());
             if policies
                 .as_ref()
                 .is_none_or(|(previous, _, _)| *previous != boundary)
             {
+                assert_eq!(
+                    serde_json::to_vec(&view.export().unwrap()).unwrap(),
+                    serde_json::to_vec(full.observation()).unwrap(),
+                    "borrowed export changed at activation {boundary:?}"
+                );
+                assert_eq!(
+                    serde_json::to_vec(&view.action_space().unwrap()).unwrap(),
+                    encoded_actions
+                );
                 let mut projected = full.observation().clone();
                 let kind = projected.player.kind;
                 assert!(projected.domains.research_layout.take().is_some());
@@ -234,7 +284,11 @@ mod tests {
                 StockPolicy::Random(policy) => (policy.choose_frame(&full), policy.rng.state),
                 StockPolicy::Npc(policy) => (policy.choose_frame(&full), policy.rng.state),
             };
-            let actual = selective_policy.choose(&observation, &actions);
+            let actual = selective_policy
+                .choose_view(&session.player_view().unwrap(), || {
+                    Ok((observation, actions))
+                })
+                .unwrap();
             let actual_rng = match selective_policy {
                 StockPolicy::Random(policy) => policy.rng.state,
                 StockPolicy::Npc(policy) => policy.rng.state,
@@ -252,5 +306,60 @@ mod tests {
         assert_eq!(summary.actions, BUDGET);
         assert_eq!(oracle.game.rng, selective.game.rng);
         assert!(oracle.snapshot_json().unwrap() == selective.snapshot_json().unwrap());
+    }
+
+    #[test]
+    fn stock_founding_and_budget_end_turn_skip_legacy_inputs() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut sim = Simulator::new(rules, game).unwrap();
+        let mut session = sim.decision_session();
+        for _ in 0..8 {
+            if session.player_view().unwrap().obligations().is_empty() {
+                break;
+            }
+            let frame = session.decision_frame().unwrap();
+            let command = frame
+                .action_space()
+                .sample(&mut crate::rng::Rng::new(17))
+                .unwrap();
+            session.execute(frame.player(), command).unwrap();
+        }
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        let founders: Vec<_> = view.founding_options().collect();
+        assert_eq!(founders.len(), 1);
+        let frame = session.decision_frame().unwrap();
+        for name in [" ".into(), "é".repeat(65), "é".repeat(64)] {
+            let command = Command::FoundCity {
+                settler: founders[0].settler,
+                name,
+            };
+            assert_eq!(
+                view.allows(&command).unwrap(),
+                frame.action_space().contains(&command)
+            );
+        }
+
+        let seed = 42;
+        let mut oracle = super::super::RandomPolicy::with_budget(seed, 1);
+        let mut stock = StockPolicy::Random(super::super::RandomPolicy::with_budget(seed, 1));
+        let expected = oracle.choose_frame(&frame);
+        assert!(matches!(expected, Some(Command::FoundCity { .. })));
+        let no_export = || panic!("stock policy requested eager decision inputs");
+        assert_eq!(stock.choose_view(&view, no_export).unwrap(), expected);
+        let StockPolicy::Random(policy) = &stock else {
+            unreachable!();
+        };
+        assert_ne!(policy.rng.state, seed);
+        assert_eq!(policy.rng, oracle.rng);
+
+        let expected = oracle.choose_frame(&frame);
+        assert_eq!(expected, Some(Command::EndTurn));
+        assert_eq!(stock.choose_view(&view, no_export).unwrap(), expected);
+        let StockPolicy::Random(policy) = &stock else {
+            unreachable!();
+        };
+        assert_eq!(policy.rng, oracle.rng);
     }
 }

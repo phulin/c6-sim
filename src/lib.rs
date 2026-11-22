@@ -16,6 +16,7 @@ pub mod movement;
 pub use movement::{MovementPoints, RouteTier};
 pub mod modifier;
 pub mod npc;
+pub mod player_view;
 pub mod policy;
 pub mod query;
 pub mod rng;

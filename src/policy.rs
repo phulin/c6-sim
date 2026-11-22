@@ -9,13 +9,20 @@ use crate::engine::{AttackTarget, Command, Decision, Error, Obligation, Simulato
 use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind, Production};
 use crate::npc::ScoutRoutes;
+use crate::player_view::PlayerView;
 use crate::rng::Rng;
 use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 pub trait Policy {
+    /// Select an action from the current actor's borrowed knowledge.
+    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+        Ok(self.choose_frame(&DecisionFrame::from_view(view)?))
+    }
+
     /// Select from the structured action space using only actor knowledge.
     fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
         self.choose(frame.observation(), &frame.to_legacy())
@@ -91,6 +98,34 @@ impl RandomPolicy {
                 return Some(command);
             }
         }
+        self.choose_remaining(space)
+    }
+
+    fn choose_borrowed_priority(&mut self, view: &PlayerView<'_>) -> ControlFlow<Option<Command>> {
+        self.activation.begin(view.turn(), view.player());
+        if !view.obligations().is_empty() {
+            return ControlFlow::Continue(());
+        }
+        if self.activation.count >= self.activation.budget {
+            return ControlFlow::Break(view.end_turn_option());
+        }
+        let founders = view.eligible_founders();
+        if let Ok(count) = u32::try_from(founders.len())
+            && let Some(index) = self.rng.below(count)
+        {
+            let settler = founders[index as usize];
+            let command = Command::FoundCity {
+                settler,
+                name: view.founding_option(settler).suggested_name,
+            };
+            self.activation.record(&command);
+            return ControlFlow::Break(Some(command));
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn choose_remaining(&mut self, space: &ActionSpace) -> Option<Command> {
+        let mandatory = !space.obligations.is_empty();
         let sample = |family: &ActionFamily, rng: &mut Rng| {
             if mandatory {
                 family.sample(rng)
@@ -133,6 +168,13 @@ impl RandomPolicy {
     }
 }
 impl Policy for RandomPolicy {
+    fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+        match self.choose_borrowed_priority(view) {
+            ControlFlow::Break(command) => Ok(command),
+            ControlFlow::Continue(()) => Ok(self.choose_remaining(&view.action_space()?)),
+        }
+    }
+
     fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
         self.activation.begin(frame.turn(), frame.player());
         self.choose_available(frame.action_space())
@@ -421,18 +463,24 @@ impl StockPolicy {
         }
     }
 
-    fn choose(&mut self, observation: &Observation, actions: &ActionSpace) -> Option<Command> {
-        let (turn, player) = (observation.turn, observation.player_id);
-        match self {
-            Self::Random(policy) => {
-                policy.activation.begin(turn, player);
-                policy.choose_available(actions)
-            }
-            Self::Npc(policy) => {
-                policy.activation.begin(turn, player);
-                policy.choose_available(observation, actions, &actions.obligations)
-            }
+    fn choose_view(
+        &mut self,
+        view: &PlayerView<'_>,
+        legacy_inputs: impl FnOnce() -> Result<(Observation, ActionSpace), Error>,
+    ) -> Result<Option<Command>, Error> {
+        if let Self::Random(policy) = self
+            && let ControlFlow::Break(command) = policy.choose_borrowed_priority(view)
+        {
+            return Ok(command);
         }
+        let (observation, actions) = legacy_inputs()?;
+        Ok(match self {
+            Self::Random(policy) => policy.choose_remaining(&actions),
+            Self::Npc(policy) => {
+                policy.activation.begin(view.turn(), view.player());
+                policy.choose_available(&observation, &actions, &actions.obligations)
+            }
+        })
     }
 }
 
@@ -447,7 +495,7 @@ pub struct ArenaSummary {
     pub cities: usize,
     pub units: usize,
 }
-/// Self-play orchestration may inspect public game state; policy objects receive only observations.
+/// Stock policies receive the active player's borrowed knowledge at each decision.
 /// Seeds come from the persisted policy stream at each activation; activation-boundary resumes reproduce.
 /// Mid-activation snapshots preserve gameplay, but not an external policy's private history.
 pub fn run_self_play(sim: &mut Simulator) -> Result<ArenaSummary, String> {
@@ -477,27 +525,30 @@ fn run_self_play_inner(
     let mut actions = 0u64;
     let mut session = sim.decision_session();
     while action_budget.is_none_or(|budget| actions < budget) {
-        let (observation, action_space) = match session.self_play_inputs() {
-            Ok(frame) => frame,
+        let view = match session.player_view() {
+            Ok(view) => view,
             Err(Error::GameOver) => break,
             Err(error) => return Err(error.to_string()),
         };
-        let (turn, player) = (observation.turn, observation.player_id);
-        if activation != Some((turn, player)) {
-            // Only the persisted policy stream advances; gameplay and map streams stay independent.
-            let seed = session.next_policy_seed();
-            policies.insert(player, StockPolicy::new(observation.player.kind, seed));
-            activation = Some((turn, player));
+        let (turn, player) = (view.turn(), view.player());
+        let starts_activation = activation != Some((turn, player));
+        if starts_activation {
+            // Commit the draw after discovery succeeds, as with an exported decision.
+            let seed = session.game().rng.policy.clone().next_u64();
+            policies.insert(player, StockPolicy::new(view.kind(), seed));
         }
         let command = policies
             .get_mut(&player)
             .unwrap()
-            .choose(&observation, &action_space)
-            .ok_or_else(|| {
-                format!("policy has no legal action at turn {turn} player {player:?}")
-            })?;
-        // Release this decision's snapshots before updating the game.
-        drop((observation, action_space));
+            .choose_view(&view, || session.self_play_inputs())
+            .map_err(|error| error.to_string())?;
+        if starts_activation {
+            session.next_policy_seed();
+            activation = Some((turn, player));
+        }
+        let command = command.ok_or_else(|| {
+            format!("policy has no legal action at turn {turn} player {player:?}")
+        })?;
         session
             .execute(player, command)
             .map_err(|e| e.to_string())?;

@@ -60,6 +60,11 @@ impl DecisionSession<'_> {
         crate::policy::managed_decision_frame(self.game, &self.compiled_rules, &self.research)
     }
 
+    /// Borrow the current actor's knowledge at this decision boundary.
+    pub fn player_view(&self) -> Result<crate::player_view::PlayerView<'_>, Error> {
+        crate::player_view::PlayerView::new(self.rules, self.game)
+    }
+
     pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {
         crate::policy::self_play_inputs(self.game, &self.compiled_rules, &self.research)
     }
