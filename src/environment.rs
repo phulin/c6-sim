@@ -212,6 +212,9 @@ pub struct State {
     /// 100 is Standard. This independent timing/threshold scale is public.
     pub speed_percent: u32,
     pub hazards: BTreeMap<PlotId, HazardMetadata>,
+    /// Cumulative flood events for each Floodplains tile's first mapped river.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub river_flood_history: Option<BTreeMap<PlotId, u32>>,
     /// Exclusive end turn of an ordinary volcano's active period.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub volcano_active_until: BTreeMap<PlotId, u32>,
@@ -617,12 +620,16 @@ pub(crate) fn city_yield_adjustment_with_power(
     result += ages::dedication_district_yields(rules, game, c);
     result
 }
-pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
-    let Some(h) = game.systems.environment.hazards.get(&plot) else {
-        return Yields::ZERO;
-    };
-    let mut y = h.fertility;
-    if h.river_floods > 0
+fn great_bath_faith(game: &Game, plot: PlotId) -> i32 {
+    let count = game
+        .systems
+        .environment
+        .river_flood_history
+        .as_ref()
+        .and_then(|history| history.get(&plot))
+        .copied()
+        .unwrap_or(0);
+    if count > 0
         && game.board.get(plot).is_some_and(floodplain)
         && game
             .world
@@ -631,11 +638,21 @@ pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
             .and_then(|&city| game.cities.get(city))
             .is_some_and(|c| c.territory.contains(&plot))
     {
-        let faith = i32::try_from(h.river_floods)
-            .unwrap_or(i32::MAX)
-            .saturating_mul(100);
-        y.faith = y.faith.saturating_add(faith);
+        return i32::try_from(count).unwrap_or(i32::MAX).saturating_mul(100);
     }
+    0
+}
+
+pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
+    let faith = great_bath_faith(game, plot);
+    let Some(h) = game.systems.environment.hazards.get(&plot) else {
+        return Yields {
+            faith,
+            ..Yields::ZERO
+        };
+    };
+    let mut y = h.fertility;
+    y.faith = y.faith.saturating_add(faith);
     if h.drought_active(game.turn) && !drought_food_protected(game, plot) {
         y.food -= 100;
     }
@@ -976,7 +993,12 @@ pub fn resolve_disaster(
         return;
     }
     let (affected, flood_protection) = if kind == DisasterKind::Flood {
-        river_flood(game, epicenter, severity)
+        let flood = river_flood(game, epicenter, severity);
+        if flood.affected.is_empty() {
+            return;
+        }
+        record_river_flood(game, flood.floodplains);
+        (flood.affected, flood.protection)
     } else if let Some(storm) = kind.storm_profile(severity) {
         (storm.footprint(game, epicenter), (false, false))
     } else if kind == DisasterKind::Volcano {
@@ -987,9 +1009,6 @@ pub fn resolve_disaster(
     } else {
         (disaster_footprint(game, kind, epicenter), (false, false))
     };
-    if kind == DisasterKind::Flood && affected.is_empty() {
-        return;
-    }
     resolve_disaster_footprint(
         rules,
         game,
@@ -1329,6 +1348,9 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             h.fertility = Yields::ZERO;
             h.desertifiable_fertility = Yields::ZERO;
             h.river_floods = 0;
+            if let Some(history) = &mut game.systems.environment.river_flood_history {
+                history.remove(&id);
+            }
             h.volcanic_soil = false;
             h.drought_until = 0;
             h.fire_until = 0;
@@ -1519,6 +1541,14 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     let state = &game.systems.environment;
+    if state
+        .river_flood_history
+        .iter()
+        .flatten()
+        .any(|(&plot, &count)| game.board.get(plot).is_none() || count == 0)
+    {
+        return Err("invalid river flood history".into());
+    }
     if state
         .eras
         .values()

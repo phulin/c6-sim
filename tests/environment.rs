@@ -1007,3 +1007,100 @@ fn seeded_maps_offer_a_checked_dam_site_in_the_starting_city() {
         }
     }
 }
+
+#[test]
+fn great_bath_rebuilds_missing_river_history_and_replays_future_floods() {
+    use c6_sim::{engine::Command, production, query};
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(
+        &rules,
+        GameConfig {
+            map_seed: Some(2),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|cmd| matches!(cmd, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("pottery".into());
+    let city = player.cities[0];
+    let host = sim.game.cities.get(city).unwrap();
+    let center = host.plot;
+    let site = host
+        .territory
+        .iter()
+        .copied()
+        .filter(|&plot| plot != center)
+        .find(|&plot| {
+            let p = sim.game.board.get(plot).unwrap();
+            matches!(
+                p.terrain,
+                Terrain::Grassland | Terrain::Plains | Terrain::Desert
+            ) && !p.hills
+                && matches!(p.feature, None | Some(Feature::Floodplains))
+                && p.resource.is_none()
+                && sim.game.board.distance(center, plot) == Some(1)
+        })
+        .expect("flat land next to the city");
+    assert!(sim.game.board.set_river(center, site, true));
+    sim.game.board.get_mut(site).unwrap().feature = Some(Feature::Floodplains);
+    c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+    resolve_disaster(&rules, &mut sim.game, DisasterKind::Flood, site, 1);
+    assert_eq!(plot_yield_adjustment(&sim.game, site).faith, 0);
+
+    let saved = sim.snapshot_json().unwrap();
+    let mut without_index: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert!(
+        without_index["game"]["systems"]["environment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("river_flood_history")
+            .is_some()
+    );
+    let mut resumed = Simulator::from_snapshot_json(
+        Arc::clone(&rules),
+        &serde_json::to_string(&without_index).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(resumed.snapshot_json().unwrap(), saved);
+    for state in [&mut sim, &mut resumed] {
+        let bath = Production::Wonder {
+            kind: "great_bath".into(),
+            plot: site,
+            layout: Default::default(),
+        };
+        state
+            .execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: bath.clone(),
+                },
+            )
+            .unwrap();
+        let cost = query::production_cost_in_city(&rules, &state.game, city, &bath).unwrap();
+        production::add(&rules, &mut state.game, city, cost).unwrap();
+        assert!(c6_sim::engine::complete_city_production(
+            &rules,
+            &mut state.game,
+            city,
+            &mut vec![],
+        ));
+        assert_eq!(plot_yield_adjustment(&state.game, site).faith, 100);
+        resolve_disaster(&rules, &mut state.game, DisasterKind::Flood, site, 1);
+        assert_eq!(plot_yield_adjustment(&state.game, site).faith, 200);
+    }
+    assert_eq!(
+        resumed.snapshot_json().unwrap(),
+        sim.snapshot_json().unwrap()
+    );
+}

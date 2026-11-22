@@ -884,15 +884,18 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Environment
         .into_iter()
         .flat_map(|player| player.visible.iter())
         .filter_map(|&plot| {
-            let mut visible = game.systems.environment.hazards.get(&plot)?.clone();
+            let hazard = game.systems.environment.hazards.get(&plot);
+            let faith = great_bath_faith(game, plot);
+            if hazard.is_none() && faith == 0 {
+                return None;
+            }
+            let mut visible = hazard.cloned().unwrap_or_default();
             if visible.coastal_flooded() {
                 visible.flooded = flood_at(game, plot);
             }
             visible.desertifiable_fertility = Yields::ZERO;
-            if visible.river_floods > 0 {
-                visible.fertility.faith = plot_yield_adjustment(game, plot).faith;
-                visible.river_floods = 0;
-            }
+            visible.fertility.faith = visible.fertility.faith.saturating_add(faith);
+            visible.river_floods = 0;
             Some((plot, visible))
         })
         .collect();

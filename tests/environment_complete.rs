@@ -2442,22 +2442,35 @@ fn river_flood_pillages_one_building_by_base_production_cost() {
 }
 
 #[test]
-fn great_bath_damage_protection_is_river_wide_and_faith_tracks_current_city() {
+fn great_bath_faith_counts_all_floods_on_each_city_tiles_river() {
     let (rules, mut game, actor, city, _) = fixture();
     river_board(&mut game);
-    let main = add_river(&mut game, 4, 6, 3);
+    let main = add_river(&mut game, 4, 6, 7);
     let other = add_river(&mut game, 4, 8, 2);
-    let [bath, outside_city, another_city_plot] = main[..] else {
+    let [bath, outside_city, near_city_plot] = main[..3] else {
         unreachable!()
     };
+    let far_city_plot = main[6];
     let other_river_city_plot = other[0];
     let coarse = at(&game, 6, 9);
     game.board.get_mut(coarse).unwrap().river = true;
-    for plot in [bath, another_city_plot, other_river_city_plot, coarse] {
+    for plot in [
+        bath,
+        near_city_plot,
+        far_city_plot,
+        other_river_city_plot,
+        coarse,
+    ] {
         game.cities.get_mut(city).unwrap().territory.insert(plot);
         game.board.get_mut(plot).unwrap().owner = Some(actor);
     }
+    let civilization = std::mem::replace(
+        &mut game.players.get_mut(actor).unwrap().civilization,
+        "egypt".into(),
+    );
+    assert_eq!(river_flood_protection(&game, bath), (false, false));
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, bath, 2);
+    game.players.get_mut(actor).unwrap().civilization = civilization;
     resolve_disaster(
         &rules,
         &mut game,
@@ -2466,19 +2479,35 @@ fn great_bath_damage_protection_is_river_wide_and_faith_tracks_current_city() {
         2,
     );
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, coarse, 2);
-    assert_eq!(plot_yield_adjustment(&game, other_river_city_plot).faith, 0);
 
     game.board.get_mut(bath).unwrap().wonder = Some("great_bath".into());
     game.world.wonders.insert("great_bath".into(), city);
+    assert_eq!(plot_yield_adjustment(&game, bath).faith, 100);
+    assert_eq!(plot_yield_adjustment(&game, far_city_plot).faith, 100);
     assert_eq!(
         plot_yield_adjustment(&game, other_river_city_plot).faith,
         100
     );
     assert_eq!(game.systems.environment.hazards[&coarse].river_floods, 1);
     assert_eq!(plot_yield_adjustment(&game, coarse).faith, 0);
+    let campus =
+        add_power_test_district(&mut game, city, near_city_plot, "campus", Some("library"));
     farm(&mut game, outside_city);
     farm(&mut game, other_river_city_plot);
+    let mut unindexed = game.clone();
+    unindexed.systems.environment.river_flood_history = None;
+    resolve_disaster(&rules, &mut unindexed, DisasterKind::Flood, bath, 2);
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, bath, 2);
+    assert_eq!(
+        unindexed.systems.environment.river_flood_history,
+        game.systems.environment.river_flood_history
+    );
+    assert!(
+        game.districts
+            .get(campus)
+            .unwrap()
+            .building_operational("library")
+    );
     resolve_disaster(
         &rules,
         &mut game,
@@ -2505,23 +2534,47 @@ fn great_bath_damage_protection_is_river_wide_and_faith_tracks_current_city() {
         plot_yield_adjustment(&game, other_river_city_plot).faith,
         200
     );
+    assert_eq!(plot_yield_adjustment(&game, near_city_plot).faith, 200);
+    assert_eq!(plot_yield_adjustment(&game, far_city_plot).faith, 200);
+    assert_eq!(
+        game.systems.environment.hazards[&near_city_plot].river_floods,
+        2
+    );
+    assert!(
+        !game
+            .systems
+            .environment
+            .hazards
+            .contains_key(&far_city_plot)
+    );
+
+    let dam = add_power_test_district(&mut game, city, main[5], "dam", None);
+    assert_eq!(river_flood_protection(&game, bath), (true, false));
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, bath, 2);
+    assert_eq!(plot_yield_adjustment(&game, near_city_plot).faith, 300);
+    assert_eq!(plot_yield_adjustment(&game, far_city_plot).faith, 300);
+    game.districts.get_mut(dam).unwrap().pillaged = true;
+
+    assert_eq!(river_flood_protection(&game, bath), (false, true));
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, bath, 3);
+    assert_eq!(plot_yield_adjustment(&game, near_city_plot).faith, 400);
     game.players.get_mut(actor).unwrap().visible.extend([
         coarse,
+        far_city_plot,
         outside_city,
         other_river_city_plot,
     ]);
     let view = observation(&rules, &game, actor);
+    assert_eq!(view.known_hazards[&far_city_plot].fertility.faith, 400);
     assert_eq!(
         view.known_hazards[&other_river_city_plot].fertility.faith,
         200
     );
     assert_eq!(view.known_hazards[&outside_city].fertility.faith, 0);
     assert_eq!(view.known_hazards[&coarse].fertility.faith, 0);
-    assert!(
-        !serde_json::to_string(&view)
-            .unwrap()
-            .contains("river_floods")
-    );
+    let view = serde_json::to_string(&view).unwrap();
+    assert!(!view.contains("river_floods"));
+    assert!(!view.contains("river_flood_history"));
     game.cities
         .get_mut(city)
         .unwrap()
@@ -2529,7 +2582,38 @@ fn great_bath_damage_protection_is_river_wide_and_faith_tracks_current_city() {
         .insert(outside_city);
     game.board.get_mut(outside_city).unwrap().owner = Some(actor);
     let loaded: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
-    assert_eq!(plot_yield_adjustment(&loaded, outside_city).faith, 200);
+    assert_eq!(plot_yield_adjustment(&loaded, outside_city).faith, 400);
+    assert_eq!(plot_yield_adjustment(&loaded, far_city_plot).faith, 400);
+}
+
+#[test]
+fn great_bath_uses_only_the_first_river_at_an_overlapping_floodplain() {
+    let (rules, mut game, actor, city, _) = fixture();
+    river_board(&mut game);
+    let shared = at(&game, 4, 9);
+    let first = at(&game, 5, 8);
+    let second = at(&game, 3, 9);
+    let second_bank = at(&game, 3, 10);
+    assert!(game.board.set_river(shared, first, true));
+    assert!(game.board.set_river(shared, second, true));
+    assert!(game.board.set_river(shared, second_bank, true));
+    for plot in [shared, first, second, second_bank] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.feature = Some(Feature::Floodplains);
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+    }
+    game.board.get_mut(first).unwrap().wonder = Some("great_bath".into());
+    game.world.wonders.insert("great_bath".into(), city);
+
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, second, 1);
+    assert_eq!(plot_yield_adjustment(&game, second).faith, 100);
+    assert_eq!(plot_yield_adjustment(&game, shared).faith, 0);
+    assert_eq!(game.systems.environment.hazards[&shared].river_floods, 1);
+    resolve_disaster(&rules, &mut game, DisasterKind::Flood, first, 1);
+    assert_eq!(plot_yield_adjustment(&game, first).faith, 100);
+    assert_eq!(plot_yield_adjustment(&game, shared).faith, 100);
+    assert_eq!(game.systems.environment.hazards[&shared].river_floods, 1);
 }
 
 #[test]
