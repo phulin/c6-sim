@@ -381,7 +381,9 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         | Command::AlertUnit { unit }
         | Command::WakeUnit { unit }
         | Command::DisbandUnit { unit }
-        | Command::FortifyUnit { unit } => {
+        | Command::FortifyUnit { unit }
+        | Command::FortifyUntilHealed { unit }
+        | Command::RestAndRepair { unit } => {
             own_unit(game, actor, *unit)?;
             crate::unit_orders::validate(rules, game, *unit, cmd)
         }
@@ -1522,7 +1524,9 @@ fn apply_legacy(
         | Command::AlertUnit { unit }
         | Command::WakeUnit { unit }
         | Command::DisbandUnit { unit }
-        | Command::FortifyUnit { unit } => {
+        | Command::FortifyUnit { unit }
+        | Command::FortifyUntilHealed { unit }
+        | Command::RestAndRepair { unit } => {
             crate::unit_orders::apply(rules, game, unit, &cmd);
             if matches!(cmd, Command::DisbandUnit { .. }) {
                 let player = game.players.get_mut(actor).unwrap();

@@ -57,6 +57,12 @@ pub enum Command {
     FortifyUnit {
         unit: UnitId,
     },
+    FortifyUntilHealed {
+        unit: UnitId,
+    },
+    RestAndRepair {
+        unit: UnitId,
+    },
     PromoteUnit {
         unit: UnitId,
     },

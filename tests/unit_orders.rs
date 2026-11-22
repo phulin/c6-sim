@@ -159,6 +159,191 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
         assert!(sim.game.units.get(id).unwrap().movement.is_empty());
     }
 }
+
+#[test]
+fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let unit = add(&mut sim, OWNER, "warrior", plot);
+    sim.game.units.get_mut(unit).unwrap().hp = 55;
+    let order = Command::FortifyUntilHealed { unit };
+    assert!(sim.decision().legal_commands.contains(&order));
+    sim.execute(OWNER, order.clone()).unwrap();
+
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(state.standing_order, StandingOrder::HealUntilFull);
+    assert!(state.fortified);
+    assert_eq!(state.hp, 55);
+    assert_eq!(state.activity, UnitActivity::Idle);
+    assert!(state.movement.is_empty());
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+
+    for (hp, fortified_turns) in [(75, 1), (95, 2)] {
+        activate(&mut sim);
+        let state = sim.game.units.get(unit).unwrap();
+        assert_eq!(state.hp, hp);
+        assert_eq!(state.fortified_turns, fortified_turns);
+        assert_eq!(state.standing_order, StandingOrder::HealUntilFull);
+        assert!(!state.needs_orders());
+        assert!(!state.movement.is_empty());
+        assert!(
+            sim.decision()
+                .legal_commands
+                .contains(&Command::WakeUnit { unit })
+        );
+    }
+
+    activate(&mut sim);
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(state.hp, 100);
+    assert_eq!(state.fortified_turns, 2);
+    assert!(state.needs_orders());
+    assert!(!state.movement.is_empty());
+    let choices = sim.decision().legal_commands;
+    assert!(choices.contains(&Command::FortifyUnit { unit }));
+    assert!(!choices.contains(&Command::WakeUnit { unit }));
+    assert!(!choices.contains(&order));
+    assert!(sim.execute(OWNER, order).is_err());
+}
+
+#[test]
+fn recovery_orders_require_damage_and_the_corresponding_unit_ability() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let warrior = add(&mut sim, OWNER, "warrior", plot);
+    let ship = add(&mut sim, OWNER, "galley", plot);
+    let builder = add(&mut sim, OWNER, "builder", plot);
+    let fighter = add(&mut sim, OWNER, "fighter", plot);
+    let enemy = add(&mut sim, PlayerId(1), "warrior", plot);
+    for unit in [builder, fighter, enemy] {
+        sim.game.units.get_mut(unit).unwrap().hp = 75;
+    }
+
+    let choices = sim.decision().legal_commands;
+    let snapshot = sim.snapshot_json().unwrap();
+    for rejected in [
+        Command::FortifyUntilHealed { unit: warrior },
+        Command::RestAndRepair { unit: ship },
+        Command::FortifyUntilHealed { unit: builder },
+        Command::RestAndRepair { unit: builder },
+        Command::FortifyUntilHealed { unit: fighter },
+        Command::RestAndRepair { unit: fighter },
+        Command::FortifyUntilHealed { unit: enemy },
+    ] {
+        assert!(!choices.contains(&rejected));
+        assert!(sim.execute(OWNER, rejected).is_err());
+    }
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+
+    sim.game.units.get_mut(warrior).unwrap().hp = 75;
+    sim.game.units.get_mut(ship).unwrap().hp = 75;
+    sim.game.units.get_mut(warrior).unwrap().embarked = true;
+    let choices = sim.decision().legal_commands;
+    for rejected in [
+        Command::FortifyUntilHealed { unit: ship },
+        Command::FortifyUntilHealed { unit: warrior },
+        Command::RestAndRepair { unit: warrior },
+    ] {
+        assert!(!choices.contains(&rejected));
+        assert!(sim.execute(OWNER, rejected).is_err());
+    }
+}
+
+#[test]
+fn naval_rest_and_repair_waits_when_recovery_is_blocked_and_allows_manual_wake() {
+    let mut sim = fixture();
+    let home = center(&sim);
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = sim.game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && tile.terrain == Terrain::Coast
+                && sim.game.board.distance(home, plot).unwrap() > 3
+        })
+        .unwrap();
+    let unit = add(&mut sim, OWNER, "galley", plot);
+    sim.game.units.get_mut(unit).unwrap().hp = 85;
+    let order = Command::RestAndRepair { unit };
+    assert!(sim.decision().legal_commands.contains(&order));
+    sim.execute(OWNER, order.clone()).unwrap();
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(state.hp, 85);
+    assert!(state.movement.is_empty());
+    assert!(!state.fortified);
+
+    activate(&mut sim);
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(state.hp, 85);
+    assert_eq!(state.standing_order, StandingOrder::HealUntilFull);
+    let movement = state.movement;
+    assert!(!movement.is_empty());
+    sim.execute(OWNER, Command::WakeUnit { unit }).unwrap();
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(state.hp, 85);
+    assert_eq!(state.movement, movement);
+    assert!(state.needs_orders());
+
+    sim.game.board.get_mut(plot).unwrap().owner = Some(OWNER);
+    sim.execute(OWNER, order).unwrap();
+    activate(&mut sim);
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(state.hp, 100);
+    assert!(state.needs_orders());
+    assert!(!state.fortified);
+    assert_eq!(state.fortified_turns, 0);
+}
+
+#[test]
+fn religious_rest_and_repair_wakes_when_a_guru_completes_recovery() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let religion = sim.game.world.religions.insert(c6_sim::model::Religion {
+        founder: OWNER,
+        name: "Test Faith".into(),
+        ..Default::default()
+    });
+    let guru = add(&mut sim, OWNER, "guru", plot);
+    let apostle = add(&mut sim, OWNER, "apostle", plot);
+    let missionary = add(&mut sim, OWNER, "missionary", plot);
+    for (id, hp) in [(guru, 100), (apostle, 60), (missionary, 50)] {
+        let unit = sim.game.units.get_mut(id).unwrap();
+        unit.religion = Some(religion);
+        unit.hp = hp;
+        unit.charges = 2;
+        sim.game.systems.religion.initialized_units.insert(id);
+    }
+
+    for unit in [apostle, missionary] {
+        let order = Command::RestAndRepair { unit };
+        let choices = sim.decision().legal_commands;
+        assert!(choices.contains(&order));
+        assert!(!choices.contains(&Command::FortifyUntilHealed { unit }));
+        sim.execute(OWNER, order).unwrap();
+    }
+    let turn = sim.game.turn;
+    sim.execute(
+        OWNER,
+        Command::System(SystemCommand::Religion(c6_sim::religion::Command::Heal {
+            guru,
+        })),
+    )
+    .unwrap();
+    assert_eq!(sim.game.turn, turn);
+    let choices = sim.decision().legal_commands;
+    for (id, hp) in [(apostle, 100), (missionary, 90)] {
+        let state = sim.game.units.get(id).unwrap();
+        assert_eq!(state.hp, hp);
+        assert_eq!(state.needs_orders(), hp == 100);
+        assert_eq!(choices.contains(&Command::WakeUnit { unit: id }), hp < 100);
+        assert!(state.movement.is_empty());
+        assert!(!state.fortified);
+    }
+}
+
 #[test]
 fn direct_move_overrides_waiting_and_invalid_disband_is_atomic() {
     let mut sim = fixture();

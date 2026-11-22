@@ -39,6 +39,8 @@ pub(crate) fn observed_primitive_choices(
         choices.extend([
             Command::SkipUnit { unit: *id },
             Command::FortifyUnit { unit: *id },
+            Command::FortifyUntilHealed { unit: *id },
+            Command::RestAndRepair { unit: *id },
             Command::SleepUnit { unit: *id },
             Command::AlertUnit { unit: *id },
             Command::WakeUnit { unit: *id },

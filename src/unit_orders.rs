@@ -3,7 +3,7 @@ use crate::{
     engine::Command,
     ids::{PlotId, UnitId},
     model::{Game, StandingOrder, Unit},
-    rules::{Domain, Ruleset},
+    rules::{Domain, Ruleset, UnitClass},
     visibility,
 };
 
@@ -116,8 +116,25 @@ pub(crate) fn validate(
                 return Err("cannot disband levied units".into());
             }
         }
-        Command::FortifyUnit { .. } if !definition.can_fortify || unit.embarked => {
+        Command::FortifyUnit { .. } | Command::FortifyUntilHealed { .. }
+            if !definition.can_fortify || unit.embarked =>
+        {
             return Err("unit cannot fortify here".into());
+        }
+        Command::FortifyUntilHealed { .. }
+            if definition.domain != Domain::Land || definition.class == UnitClass::Religious =>
+        {
+            return Err("Fortify Until Healed requires a fortifying land unit".into());
+        }
+        Command::RestAndRepair { .. }
+            if definition.domain != Domain::Sea
+                && !(definition.domain == Domain::Land
+                    && definition.class == UnitClass::Religious) =>
+        {
+            return Err("Rest and Repair requires a naval or religious unit".into());
+        }
+        Command::FortifyUntilHealed { .. } | Command::RestAndRepair { .. } if unit.hp >= 100 => {
+            return Err("unit is already at full health".into());
         }
         Command::AlertUnit { .. }
             if !definition.can_alert
@@ -144,13 +161,18 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, id: UnitId, command: &Comm
         Command::SleepUnit { .. } => StandingOrder::Sleep,
         Command::AlertUnit { .. } => StandingOrder::Alert,
         Command::FortifyUnit { .. } => StandingOrder::Fortify,
+        Command::FortifyUntilHealed { .. } | Command::RestAndRepair { .. } => {
+            StandingOrder::HealUntilFull
+        }
         Command::WakeUnit { .. } => StandingOrder::None,
         _ => unreachable!(),
     };
     if !matches!(command, Command::WakeUnit { .. }) {
         if matches!(
             command,
-            Command::FortifyUnit { .. } | Command::AlertUnit { .. }
+            Command::FortifyUnit { .. }
+                | Command::FortifyUntilHealed { .. }
+                | Command::AlertUnit { .. }
         ) && rules.units[&unit.kind].can_fortify
             && !unit.embarked
         {
@@ -212,6 +234,7 @@ pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<Strin
         .iter()
         .filter_map(|(id, unit)| match unit.standing_order {
             StandingOrder::Alert if alert_spots_hostile(rules, game, id, unit) => Some((id, None)),
+            StandingOrder::HealUntilFull if unit.hp >= 100 => Some((id, None)),
             StandingOrder::AutomateExploration => {
                 exploration_stop_reason(rules, game, id, unit).map(|reason| (id, Some(reason)))
             }

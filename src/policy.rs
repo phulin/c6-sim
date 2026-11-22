@@ -306,7 +306,10 @@ impl NpcPolicy {
             }
             Command::DisbandUnit { .. } | Command::WakeUnit { .. } => -10000,
             Command::SleepUnit { .. } => -10,
-            Command::AlertUnit { .. } | Command::FortifyUnit { .. } => {
+            Command::AlertUnit { .. }
+            | Command::FortifyUnit { .. }
+            | Command::FortifyUntilHealed { .. }
+            | Command::RestAndRepair { .. } => {
                 if matches!(
                     o.player.kind,
                     PlayerKind::CityState | PlayerKind::FreeCities
@@ -504,6 +507,8 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
         Command::MoveUnit { unit, .. }
         | Command::SkipUnit { unit }
         | Command::FortifyUnit { unit }
+        | Command::FortifyUntilHealed { unit }
+        | Command::RestAndRepair { unit }
         | Command::SleepUnit { unit }
         | Command::AlertUnit { unit }
         | Command::WakeUnit { unit }

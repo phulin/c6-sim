@@ -552,6 +552,7 @@ pub enum StandingOrder {
     Sleep,
     Alert,
     Fortify,
+    HealUntilFull,
     MoveTo {
         destination: PlotId,
     },
