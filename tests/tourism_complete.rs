@@ -8,11 +8,12 @@ use c6_sim::{
     hex::{Board, Hex},
     ids::*,
     model::*,
-    ordinary_content::{TourismSource, WonderEffect},
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+    ordinary_content::{TourismSource, WonderEffect, tourism_percent},
     query,
     research::{self, ResearchKind::Civic},
     rock_bands::{self, Command, Promotion},
-    rules::Ruleset,
+    rules::{FlightTourismSource, Ruleset},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
 };
@@ -376,15 +377,20 @@ fn secular_tourism(rules: &Ruleset, game: &Game, actor: PlayerId, cities: [CityI
 }
 
 #[test]
-fn golden_gate_improvement_tourism_uses_installed_city_effects_after_cristo() {
+fn golden_gate_improvement_tourism_applies_after_cristo_and_flight() {
     let (mut rules, mut game, actor, cities @ [host, other]) = golden_gate_tourism_fixture();
     game.world.wonders.insert("cristo_redentor".into(), other);
-    let base = 100;
-    rules
-        .improvements
-        .get_mut("seaside_resort")
+    game.players
+        .get_mut(actor)
         .unwrap()
-        .tourism = base;
+        .technologies
+        .insert("flight".into());
+    let base = 100;
+    let flight = 300;
+    let resort = rules.improvements.get_mut("seaside_resort").unwrap();
+    resort.tourism = base;
+    resort.yields.culture = flight;
+    resort.flight_tourism_source = Some(FlightTourismSource::Culture);
     let plots = cities.map(|id| {
         let city = game.cities.get_mut(id).unwrap();
         let plot = game.board.neighbors(city.plot)[0];
@@ -394,9 +400,7 @@ fn golden_gate_improvement_tourism_uses_installed_city_effects_after_cristo() {
         tile.appeal = 3;
         plot
     });
-    let [inner, outer] = plots.map(|plot| {
-        i64::from(c6_sim::geography::appeal_value(&game, plot)) * 200 + i64::from(base)
-    });
+    let appeal = plots.map(|plot| i64::from(c6_sim::geography::appeal_value(&game, plot)));
     let mut improved = game.clone();
     for plot in plots {
         improved.board.get_mut(plot).unwrap().improvement = Some(Improvement {
@@ -404,9 +408,11 @@ fn golden_gate_improvement_tourism_uses_installed_city_effects_after_cristo() {
             pillaged: false,
         });
     }
-    let check = |rules: &Ruleset, game: &Game, improved: &Game, local_percent| {
+    let check = |rules: &Ruleset, game: &Game, improved: &Game, local_percent, resort_percent| {
         let before = secular_tourism(rules, game, actor, cities);
         let after = secular_tourism(rules, improved, actor, cities);
+        let [inner, outer] =
+            appeal.map(|appeal| appeal * resort_percent + i64::from(base + flight));
         let local = inner * local_percent / 100;
         assert_eq!(
             after,
@@ -417,7 +423,7 @@ fn golden_gate_improvement_tourism_uses_installed_city_effects_after_cristo() {
             ]
         );
     };
-    check(&rules, &game, &improved, 200);
+    check(&rules, &game, &improved, 200, 200);
 
     let custom_key = "custom_city_improvement_tourism";
     let mut custom = rules.wonders["pyramids"].clone();
@@ -426,17 +432,47 @@ fn golden_gate_improvement_tourism_uses_installed_city_effects_after_cristo() {
     for game in [&mut game, &mut improved] {
         game.world.wonders.insert(custom_key.into(), host);
     }
-    check(&rules, &game, &improved, 225);
+    check(&rules, &game, &improved, 225, 200);
 
+    let bridge = rules.wonders.get_mut("golden_gate_bridge").unwrap();
+    let improvement_operation = Operation::AddPercent(Value::Tourism {
+        source: TourismSource::Improvements,
+        percent: 100,
+    });
+    for rule in &mut bridge.modifier_rules {
+        rule.operations
+            .retain(|operation| *operation != improvement_operation);
+    }
+    check(&rules, &game, &improved, 125, 200);
+    rules.wonders.remove(custom_key);
+    check(&rules, &game, &improved, 100, 200);
+
+    let player_rule = rules
+        .wonders
+        .get_mut("cristo_redentor")
+        .unwrap()
+        .modifier_rules
+        .iter_mut()
+        .find(|rule| rule.recipient == RecipientKind::Player)
+        .unwrap();
+    player_rule.operations[0] = Operation::AddPercent(Value::Tourism {
+        source: TourismSource::SeasideResorts,
+        percent: 50,
+    });
+    check(&rules, &game, &improved, 100, 150);
+
+    let cristo = rules.wonders.get_mut("cristo_redentor").unwrap();
+    cristo
+        .modifier_rules
+        .retain(|rule| rule.recipient != RecipientKind::Player);
+    check(&rules, &game, &improved, 100, 100);
     rules
         .wonders
-        .get_mut("golden_gate_bridge")
+        .get_mut("cristo_redentor")
         .unwrap()
         .effects
-        .clear();
-    check(&rules, &game, &improved, 125);
-    rules.wonders.remove(custom_key);
-    check(&rules, &game, &improved, 100);
+        .push(WonderEffect::SeasideResortTourism(40));
+    check(&rules, &game, &improved, 100, 140);
 }
 
 #[test]
@@ -493,18 +529,108 @@ fn golden_gate_national_park_tourism_uses_installed_city_effects_with_dedication
     check(&rules, &game, &with_parks, inner * 3, outer * 2);
 
     let bridge = rules.wonders.get_mut("golden_gate_bridge").unwrap();
-    let park_effect = WonderEffect::Tourism(TourismSource::NationalParks, 100);
-    bridge.effects.retain(|effect| *effect != park_effect);
+    let park_operation = Operation::AddPercent(Value::Tourism {
+        source: TourismSource::NationalParks,
+        percent: 100,
+    });
+    for rule in &mut bridge.modifier_rules {
+        rule.operations
+            .retain(|operation| *operation != park_operation);
+    }
     check(&rules, &game, &with_parks, inner * 2, outer * 2);
 
     let custom_key = "custom_national_park_tourism";
     let mut custom = rules.wonders["pyramids"].clone();
-    custom.effects = vec![park_effect];
+    custom.effects = vec![WonderEffect::Tourism(TourismSource::NationalParks, 100)];
     rules.wonders.insert(custom_key.into(), custom);
     for game in [&mut game, &mut with_parks] {
         game.world.wonders.insert(custom_key.into(), other);
     }
     check(&rules, &game, &with_parks, inner * 2, outer * 3);
+}
+
+#[test]
+fn wonder_tourism_percent_is_scoped_to_current_city_and_owner() {
+    let (rules, mut game, actor, [host, other]) = golden_gate_tourism_fixture();
+    let captor = PlayerId(1);
+    game.world.wonders.insert("cristo_redentor".into(), other);
+    let local_sources = [TourismSource::NationalParks, TourismSource::Improvements];
+    for source in local_sources {
+        assert_eq!(tourism_percent(&rules, &game, actor, host, source), 100);
+        assert_eq!(tourism_percent(&rules, &game, actor, other, source), 0);
+    }
+    let resort = TourismSource::SeasideResorts;
+    assert_eq!(tourism_percent(&rules, &game, actor, host, resort), 100);
+    assert_eq!(tourism_percent(&rules, &game, actor, other, resort), 100);
+    assert_eq!(tourism_percent(&rules, &game, captor, other, resort), 0);
+
+    transfer_city(&rules, &mut game, other, captor).unwrap();
+    assert_eq!(tourism_percent(&rules, &game, actor, host, resort), 0);
+    assert_eq!(tourism_percent(&rules, &game, captor, other, resort), 100);
+
+    transfer_city(&rules, &mut game, host, captor).unwrap();
+    for source in local_sources {
+        assert_eq!(tourism_percent(&rules, &game, actor, host, source), 0);
+        assert_eq!(tourism_percent(&rules, &game, captor, host, source), 100);
+        assert_eq!(tourism_percent(&rules, &game, captor, other, source), 0);
+    }
+    assert_eq!(tourism_percent(&rules, &game, captor, host, resort), 100);
+}
+
+#[test]
+fn wonder_tourism_rules_require_supported_sources_operations_and_recipients() {
+    let mut rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let value = Value::Tourism {
+        source: TourismSource::NationalParks,
+        percent: 100,
+    };
+    let city = Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::SameCity],
+        operations: vec![Operation::AddPercent(value)],
+    };
+    for invalid in [
+        Rule {
+            recipient: RecipientKind::Plot,
+            ..city.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::SameCity, RecipientCondition::SameOwner],
+            ..city.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(value)],
+            ..city.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Tourism {
+                source: TourismSource::Relics,
+                percent: 100,
+            })],
+            ..city.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Tourism {
+                source: TourismSource::SeasideResorts,
+                percent: 100,
+            })],
+            ..city.clone()
+        },
+        Rule {
+            recipient: RecipientKind::Player,
+            conditions: vec![RecipientCondition::SameOwner],
+            ..city
+        },
+    ] {
+        rules
+            .wonders
+            .get_mut("golden_gate_bridge")
+            .unwrap()
+            .modifier_rules = vec![invalid];
+        let error = c6_sim::validation::validate_game(&rules, &game).unwrap_err();
+        assert!(error.contains("wonder Tourism modifier"), "{error}");
+    }
 }
 
 #[test]

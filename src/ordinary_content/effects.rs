@@ -1,8 +1,8 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
 use crate::modifier::{
-    CityPolicyEffect, RecipientLocation, WonderChannel, city_modifiers, city_policy_effects,
-    plot_modifiers, plot_policy_modifiers, wonder_plot_amenities,
+    CityPolicyEffect, RecipientKind, RecipientLocation, WonderChannel, city_modifiers,
+    city_policy_effects, plot_modifiers, plot_policy_modifiers, wonder_plot_amenities,
 };
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
@@ -1166,21 +1166,33 @@ pub fn appeal_bonus(rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
     .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 
-/// Recurring wonder Tourism effects. An absent city denotes an empire-wide bonus.
+/// Recurring Tourism percentages from installed wonder definitions. An absent city denotes
+/// an empire-wide bonus.
 pub(crate) fn wonder_tourism_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = (Option<CityId>, TourismSource, i32)> + 'a {
-    wonder_effects(rules, game, actor).filter_map(|(_, city, effect)| match *effect {
-        WonderEffect::Tourism(source, percent) => Some((Some(city), source, percent)),
-        WonderEffect::ReligiousTourism(percent) => {
-            Some((Some(city), TourismSource::Relics, percent))
-        }
-        WonderEffect::SeasideResortTourism(percent) => {
-            Some((None, TourismSource::SeasideResorts, percent))
-        }
-        _ => None,
+    owned_wonder_definitions(rules, game, actor).flat_map(|(_, city, wonder)| {
+        let typed = wonder.modifier_rules.iter().flat_map(move |rule| {
+            let scope = (rule.recipient == RecipientKind::City).then_some(city);
+            rule.wonder_tourism_percent()
+                .map(move |(source, percent)| (scope, source, percent))
+        });
+        let legacy = wonder
+            .effects
+            .iter()
+            .filter_map(move |effect| match *effect {
+                WonderEffect::Tourism(source, percent) => Some((Some(city), source, percent)),
+                WonderEffect::ReligiousTourism(percent) => {
+                    Some((Some(city), TourismSource::Relics, percent))
+                }
+                WonderEffect::SeasideResortTourism(percent) => {
+                    Some((None, TourismSource::SeasideResorts, percent))
+                }
+                _ => None,
+            });
+        typed.chain(legacy)
     })
 }
 

@@ -363,8 +363,18 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: Some("mass_media"),
             placement: vec![Land, Hills],
             amenities: 0,
-            effects: vec![NoReligiousTourismPenalty, SeasideResortTourism(100)],
-            modifier_rules: vec![local_city_modifier(vec![Add(Value::Culture(400))])],
+            effects: vec![NoReligiousTourismPenalty],
+            modifier_rules: vec![
+                local_city_modifier(vec![Add(Value::Culture(400))]),
+                Rule {
+                    recipient: RecipientKind::Player,
+                    conditions: vec![RecipientCondition::SameOwner],
+                    operations: vec![AddPercent(Value::Tourism {
+                        source: TourismSource::SeasideResorts,
+                        percent: 100,
+                    })],
+                },
+            ],
             grants: vec![],
         },
         WonderRule {
@@ -448,11 +458,20 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Coast, Bridge],
             amenities: 3,
-            effects: vec![
-                Tourism(TourismSource::NationalParks, 100),
-                Tourism(TourismSource::Improvements, 100),
+            effects: vec![],
+            modifier_rules: vec![
+                stock_appeal_rule("golden_gate_bridge"),
+                local_city_modifier(vec![
+                    AddPercent(Value::Tourism {
+                        source: TourismSource::NationalParks,
+                        percent: 100,
+                    }),
+                    AddPercent(Value::Tourism {
+                        source: TourismSource::Improvements,
+                        percent: 100,
+                    }),
+                ]),
             ],
-            modifier_rules: vec![stock_appeal_rule("golden_gate_bridge")],
             grants: vec![],
         },
         WonderRule {

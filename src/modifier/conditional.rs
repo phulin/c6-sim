@@ -7,8 +7,9 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Feature, Game, Key, Plot, Terrain},
     ordinary_content::{
-        BuildingEffect, CityCondition, PolicyEffect, WonderEffect, active_policy_definitions,
-        city_condition, operating_building_definitions, public_transportation_yield_rules,
+        BuildingEffect, CityCondition, PolicyEffect, TourismSource, WonderEffect,
+        active_policy_definitions, city_condition, operating_building_definitions,
+        public_transportation_yield_rules,
     },
     rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass, WonderDef},
     yields::Yields,
@@ -120,6 +121,11 @@ pub enum Value {
     TradeCapacity(u32),
     /// Additional whole build charges.
     BuildCharges(u32),
+    /// Percentage points applied to a single recurring Tourism source.
+    Tourism {
+        source: TourismSource,
+        percent: i32,
+    },
 }
 
 impl Value {
@@ -179,7 +185,10 @@ impl WonderChannel {
         match self {
             Self::All => !matches!(
                 value,
-                Value::GreatPersonPoints { .. } | Value::TradeCapacity(_) | Value::BuildCharges(_)
+                Value::GreatPersonPoints { .. }
+                    | Value::TradeCapacity(_)
+                    | Value::BuildCharges(_)
+                    | Value::Tourism { .. }
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -230,6 +239,28 @@ impl Rule {
                 Operation::Add(Value::TradeCapacity(amount)) if targets_owner => Some(*amount),
                 _ => None,
             })
+    }
+
+    /// The caller resolves the wonder's live city and owner.
+    pub(crate) fn wonder_tourism_percent(&self) -> impl Iterator<Item = (TourismSource, i32)> + '_ {
+        self.operations.iter().filter_map(|operation| {
+            let Operation::AddPercent(Value::Tourism { source, percent }) = *operation else {
+                return None;
+            };
+            match (self.recipient, self.conditions.as_slice(), source) {
+                (
+                    RecipientKind::City,
+                    [RecipientCondition::SameCity],
+                    TourismSource::NationalParks | TourismSource::Improvements,
+                )
+                | (
+                    RecipientKind::Player,
+                    [RecipientCondition::SameOwner],
+                    TourismSource::SeasideResorts,
+                ) => Some((source, percent)),
+                _ => None,
+            }
+        })
     }
 
     pub(crate) fn regional_plot_amenities(kind: &str, radius: u32, amount: i32) -> Self {
@@ -343,7 +374,8 @@ impl Values {
             | Value::StartMovement(_)
             | Value::GreatPersonPoints { .. }
             | Value::TradeCapacity(_)
-            | Value::BuildCharges(_) => return,
+            | Value::BuildCharges(_)
+            | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);
     }

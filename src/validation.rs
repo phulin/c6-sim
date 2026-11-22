@@ -932,6 +932,17 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if rule.operations.iter().any(|operation| {
+        matches!(
+            operation,
+            Operation::Add(Value::Tourism { .. }) | Operation::AddPercent(Value::Tourism { .. })
+        )
+    }) {
+        return require(
+            rule.wonder_tourism_percent().count() == rule.operations.len(),
+            "wonder Tourism modifier requires percentage operations for National Parks or improvements with City and SameCity, or Seaside Resorts with Player and SameOwner",
+        );
+    }
     if rule.recipient == RecipientKind::Player {
         return require(
             !rule.operations.is_empty()
