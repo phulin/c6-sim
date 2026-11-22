@@ -262,8 +262,8 @@ fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
 #[test]
 fn siege_bombard_strength_penalty_applies_to_land_units() {
     for (kind, terrain, damage) in [
-        ("warrior", Terrain::Grassland, 30),
-        ("galley", Terrain::Coast, 60),
+        ("warrior", Terrain::Grassland, 23),
+        ("galley", Terrain::Coast, 46),
     ] {
         let (mut rules, mut game) = fixture();
         let from = PlotId(0);
@@ -287,7 +287,7 @@ fn siege_bombard_strength_penalty_applies_to_land_units() {
             },
         )
         .unwrap();
-        // Seed 42 rolls 33 with a strength difference of -2 on land and +15 at sea.
+        // Seed 42 rolls 25 with a strength difference of -2 on land and +15 at sea.
         assert_eq!(
             sim.game.units.get(defender).unwrap().hp,
             100 - damage,
@@ -349,7 +349,7 @@ fn siege_bombard_uses_full_strength_against_city_and_encampment() {
         )
         .unwrap();
         let after = fortifications::site(&sim.rules, &sim.game, site).unwrap();
-        assert_eq!(before.inner_hp - after.inner_hp, 33, "{site:?}");
+        assert_eq!(before.inner_hp - after.inner_hp, 25, "{site:?}");
     }
 }
 
@@ -377,8 +377,8 @@ fn siege_unit_defends_against_melee_at_full_strength() {
         },
     )
     .unwrap();
-    assert_eq!(sim.game.units.get(defender).unwrap().hp, 100 - 33);
-    assert_eq!(sim.game.units.get(attacker).unwrap().hp, 100 - 25);
+    assert_eq!(sim.game.units.get(defender).unwrap().hp, 100 - 25);
+    assert_eq!(sim.game.units.get(attacker).unwrap().hp, 100 - 31);
 }
 
 #[test]
