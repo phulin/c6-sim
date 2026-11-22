@@ -1,6 +1,6 @@
 //! Government identity, adoption history and anarchy.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Zero remaining settlements still suppresses effects until the next own activation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,8 +100,22 @@ pub(crate) fn begin_activation(game: &mut Game, actor: PlayerId) {
     }
 }
 pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player) -> Result<(), String> {
-    if p.kind != crate::model::PlayerKind::Major && p.free_configuration {
+    if p.kind != crate::model::PlayerKind::Major
+        && (p.free_configuration || !p.free_government_destinations.is_empty())
+    {
         return Err("nonmajor has political configuration opportunity".into());
+    }
+    if p.free_government_destinations.iter().any(|key| {
+        key == &p.government
+            || rules.governments.get(key).is_none_or(|government| {
+                government
+                    .requirements
+                    .civic
+                    .as_ref()
+                    .is_none_or(|civic| !p.civics.contains(civic))
+            })
+    }) {
+        return Err("invalid newly unlocked government destination".into());
     }
     if p.government.is_empty()
         && matches!(
@@ -156,7 +170,7 @@ pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player) -> Result<(), 
 }
 use crate::{
     ids::{CityId, PlayerId},
-    model::Game,
+    model::{Game, Key},
     rules::{GovernmentAbilities, Ruleset},
 };
 
@@ -308,6 +322,8 @@ pub fn paid_configuration_cost(
     i32::try_from(amount.div_ceil(100))
         .map_err(|_| "political configuration price exceeds supported treasury".into())
 }
+/// General price for a government or policy change. Use `government_configuration_quote`
+/// for a destination that may have a free adoption on its unlock turn.
 pub fn configuration_quote(
     rules: &Ruleset,
     game: &Game,
@@ -316,6 +332,34 @@ pub fn configuration_quote(
 ) -> Result<ConfigurationQuote, String> {
     let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
     quote_with_repair(rules, game, actor, kind, repair)
+}
+/// Quote for adopting a particular eligible government.
+pub fn government_configuration_quote(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    destination: &str,
+) -> Result<ConfigurationQuote, String> {
+    let p = game
+        .players
+        .get(actor)
+        .ok_or("unknown configuration player")?;
+    let government = rules
+        .governments
+        .get(destination)
+        .ok_or("unknown government")?;
+    if p.in_anarchy() || !destination_available(p, destination, government) {
+        return Err("government unavailable".into());
+    }
+    let repair = !crate::ordinary_content::policy_loadout_ready(rules, game, actor);
+    configuration_price(
+        rules,
+        game,
+        p,
+        p.free_government_destinations.contains(destination),
+        false,
+        repair,
+    )
 }
 pub(crate) fn quote_with_repair(
     rules: &Ruleset,
@@ -328,10 +372,28 @@ pub(crate) fn quote_with_repair(
         .players
         .get(actor)
         .ok_or("unknown configuration player")?;
+    configuration_price(
+        rules,
+        game,
+        p,
+        false,
+        kind == ConfigurationKind::Policies,
+        repair,
+    )
+}
+fn configuration_price(
+    rules: &Ruleset,
+    game: &Game,
+    p: &crate::model::Player,
+    free_adoption: bool,
+    policies: bool,
+    repair: bool,
+) -> Result<ConfigurationQuote, String> {
     if p.kind != crate::model::PlayerKind::Major || p.in_anarchy() {
         return Err("political configuration unavailable".into());
     }
-    let gold_cost = if p.free_configuration || kind == ConfigurationKind::Policies && repair {
+    let free_opportunity = p.free_configuration || free_adoption;
+    let gold_cost = if free_opportunity || policies && repair {
         0
     } else {
         paid_configuration_cost(
@@ -343,9 +405,45 @@ pub(crate) fn quote_with_repair(
     Ok(ConfigurationQuote {
         gold_cost,
         affordable: gold_cost == 0 || p.gold >= gold_cost,
-        free_opportunity: p.free_configuration,
+        free_opportunity,
         repair_required: repair,
     })
+}
+fn destination_available(
+    player: &crate::model::Player,
+    key: &str,
+    government: &crate::rules::GovernmentDef,
+) -> bool {
+    player.government != key && crate::query::requirements_met(player, &government.requirements)
+}
+pub(crate) fn unlocked_government_destinations(
+    rules: &Ruleset,
+    player: &crate::model::Player,
+) -> BTreeSet<Key> {
+    player
+        .free_government_destinations
+        .iter()
+        .filter(|key| {
+            !player.in_anarchy()
+                && rules
+                    .governments
+                    .get(*key)
+                    .is_some_and(|government| destination_available(player, key, government))
+        })
+        .cloned()
+        .collect()
+}
+pub(crate) fn open_new_governments(rules: &Ruleset, p: &mut crate::model::Player, civic: &str) {
+    let destinations = rules
+        .governments
+        .iter()
+        .filter(|(key, government)| {
+            government.requirements.civic.as_deref() == Some(civic)
+                && destination_available(p, key, government)
+        })
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    p.free_government_destinations.extend(destinations);
 }
 pub(crate) fn open_configuration(game: &mut Game, actor: PlayerId) {
     if let Some(p) = game.players.get_mut(actor)

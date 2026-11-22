@@ -195,6 +195,9 @@ pub struct Player {
     pub government_phase: crate::government::GovernmentPhase,
     /// Unconsumed political configuration opportunity; expires at own EndTurn entry.
     pub free_configuration: bool,
+    /// Newly unlocked government destinations available for one free adoption this activation.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub free_government_destinations: BTreeSet<Key>,
     pub policies: BTreeSet<Key>,
     pub era: Era,
     pub era_score: i32,

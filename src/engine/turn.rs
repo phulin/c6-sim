@@ -9,7 +9,9 @@ pub(super) fn end_turn(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
-    game.players.get_mut(actor).unwrap().free_configuration = false;
+    let player = game.players.get_mut(actor).unwrap();
+    player.free_configuration = false;
+    player.free_government_destinations.clear();
     settle_activation(rules, game, actor, events);
     advance_after_activation(rules, game, actor, events);
 }

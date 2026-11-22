@@ -8,21 +8,11 @@ use crate::{
     query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
     rock_bands,
-    rules::{Domain, Requirements, Ruleset},
+    rules::{Domain, Ruleset},
     systems::SystemCommand,
 };
 use std::{borrow::Borrow, collections::BTreeSet};
 
-pub(super) fn requirements(game: &Game, actor: PlayerId, r: &Requirements) -> bool {
-    let p = game.players.get(actor).unwrap();
-    r.technology
-        .as_ref()
-        .is_none_or(|k| p.technologies.contains(k))
-        && r.civic.as_ref().is_none_or(|k| p.civics.contains(k))
-        && r.resource
-            .as_ref()
-            .is_none_or(|k| p.resources.get(k).copied().unwrap_or(0) > 0)
-}
 fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
         .get(id)
@@ -548,22 +538,8 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 p.kind == PlayerKind::Major,
                 "government requires a major player",
             )?;
-            let d = rules
-                .governments
-                .get(government)
-                .ok_or("unknown government")?;
-            require(
-                !p.in_anarchy()
-                    && p.government != *government
-                    && requirements(game, actor, &d.requirements),
-                "government unavailable",
-            )?;
-            let quote = crate::government::configuration_quote(
-                rules,
-                game,
-                actor,
-                crate::government::ConfigurationKind::Government,
-            )?;
+            let quote =
+                crate::government::government_configuration_quote(rules, game, actor, government)?;
             require(
                 quote.affordable,
                 "insufficient Gold for political configuration",
@@ -1156,6 +1132,7 @@ pub(super) fn apply(
             p.free_configuration = false;
             match target {
                 ConfigurationTarget::Government(destination) => {
+                    p.free_government_destinations.clear();
                     crate::government::adopt(rules, game, actor, destination)
                 }
                 ConfigurationTarget::Policies(policies) => {

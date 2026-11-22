@@ -156,6 +156,76 @@ fn government_quote_ignores_repair_and_accompanying_cards_are_free() {
     assert!(s.game.players.get(A).unwrap().policies.is_empty());
 }
 #[test]
+fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
+    let mut r = rules();
+    let mut land_surveyors = Ruleset::stock().policies["land_surveyors"].clone();
+    land_surveyors.eligibility.obsolete_by.clear();
+    r.policies.insert("land_surveyors".into(), land_surveyors);
+    let mut s = fixture(r);
+    grant(&mut s, "code_of_laws", true);
+    set(&mut s, &["m1", "e1"]);
+    let old_snapshot = s.snapshot_json().unwrap();
+    assert!(!old_snapshot.contains("free_government_destinations"));
+    let mut s = Simulator::from_snapshot_json(s.rules.clone(), &old_snapshot).unwrap();
+    assert_eq!(old_snapshot, s.snapshot_json().unwrap());
+    grant(&mut s, "early_empire", true);
+    grant(&mut s, "political_philosophy", true);
+    set(&mut s, &["m1", "land_surveyors"]);
+    s.game.players.get_mut(A).unwrap().gold = 1234;
+
+    let change = Command::SetGovernment {
+        government: "classical_republic".into(),
+    };
+    let older = Command::SetGovernment {
+        government: "gov_a".into(),
+    };
+    let snapshot = s.snapshot_json().unwrap();
+    assert!(snapshot.contains("free_government_destinations"));
+    let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(snapshot, s.snapshot_json().unwrap());
+    assert_eq!(quote(&s, Kind::Government).gold_cost, 11_500);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_500);
+    let view = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
+    assert_eq!(view.government_quote, Some(quote(&s, Kind::Government)));
+    assert_eq!(
+        view.free_government_destinations,
+        BTreeSet::from([
+            "autocracy".into(),
+            "classical_republic".into(),
+            "oligarchy".into(),
+        ]),
+    );
+    let waived =
+        government::government_configuration_quote(&s.rules, &s.game, A, "classical_republic")
+            .unwrap();
+    assert!(waived.free_opportunity && waived.affordable);
+    assert_eq!(waived.gold_cost, 0);
+    let decision = s.decision();
+    assert!(decision.legal_commands.contains(&change));
+    assert!(!decision.legal_commands.contains(&older));
+    reject_pure(&mut s, older);
+    s.execute(A, change).unwrap();
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
+    assert_eq!(quote(&s, Kind::Government).gold_cost, 11_500);
+    assert!(
+        ordinary_content::policy_loadout(&s.rules, &s.game, A)
+            .unwrap()
+            .free_government_destinations
+            .is_empty()
+    );
+    // The stock American civilization converts its diplomatic slot to a second wildcard.
+    set(&mut s, &["e1", "e2", "m1", "m2"]);
+    assert_eq!(s.game.players.get(A).unwrap().gold, 1234);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_500);
+    assert!(!grant(&mut s, "political_philosophy", true));
+    assert_eq!(
+        government::government_configuration_quote(&s.rules, &s.game, A, "autocracy")
+            .unwrap()
+            .gold_cost,
+        11_500
+    );
+}
+#[test]
 fn provisional_curve_speed_rounding_zero_and_overflow() {
     let p = ConfigurationPricing::default();
     for (speed, expected) in [
@@ -507,7 +577,10 @@ fn observed_primitives_follow_authoritative_obligation_priorities() {
 
 #[test]
 fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives() {
-    let mut s = fixture(rules());
+    let mut r = rules();
+    r.governments.get_mut("gov_a").unwrap().requirements.civic = Some("foreign_trade".into());
+    r.governments.get_mut("gov_b").unwrap().requirements.civic = Some("craftsmanship".into());
+    let mut s = fixture(r);
     let found = s
         .decision()
         .legal_commands
@@ -522,8 +595,24 @@ fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives()
     ready_end(&mut s, PlayerId(1));
     // One full own activation without a new trigger expires the old bit.
     assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(
+        s.game
+            .players
+            .get(A)
+            .unwrap()
+            .free_government_destinations
+            .contains("gov_a")
+    );
     s.execute(A, Command::EndTurn).unwrap();
     assert!(!s.game.players.get(A).unwrap().free_configuration);
+    assert!(
+        s.game
+            .players
+            .get(A)
+            .unwrap()
+            .free_government_destinations
+            .is_empty()
+    );
     let other = s.game.active_player;
     s.execute(other, Command::EndTurn).unwrap();
     assert_eq!(s.game.active_player, A);
@@ -556,6 +645,15 @@ fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives()
     s.execute(other, Command::EndTurn).unwrap();
     assert_eq!(s.game.active_player, A);
     assert!(s.game.players.get(A).unwrap().free_configuration);
+    set(&mut s, &["m2", "e1"]);
+    for (destination, price) in [("gov_a", 11_500), ("gov_b", 0)] {
+        assert_eq!(
+            government::government_configuration_quote(&s.rules, &s.game, A, destination)
+                .unwrap()
+                .gold_cost,
+            price
+        );
+    }
 }
 #[test]
 fn instant_selected_civic_publishes_free_opportunity_without_advancing_activation() {

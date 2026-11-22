@@ -312,7 +312,11 @@ pub struct PolicyLoadoutView {
     pub repair_required: bool,
     pub effects_enabled: bool,
     pub policy_quote: Option<crate::government::ConfigurationQuote>,
+    /// General government quote, before any destination-specific waiver.
     pub government_quote: Option<crate::government::ConfigurationQuote>,
+    /// Eligible destinations with their own free adoption on the civic unlock activation.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub free_government_destinations: BTreeSet<Key>,
 }
 pub fn policy_slots(rules: &Ruleset, game: &Game, actor: PlayerId) -> Result<[u32; 4], String> {
     policy_slots_at_turn(rules, game, actor, game.turn)
@@ -424,6 +428,7 @@ pub fn policy_loadout(
             repair_required,
         )
         .ok(),
+        free_government_destinations: crate::government::unlocked_government_destinations(rules, p),
     })
 }
 /// Four-bin maximum matching: typed capacity first, wildcard capacity from the remainder.
