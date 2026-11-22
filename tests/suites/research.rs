@@ -7,6 +7,8 @@
 mod ordinary_boost_consumers;
 #[path = "../research_boosts.rs"]
 mod research_boosts;
+#[path = "../research_catch_up.rs"]
+mod research_catch_up;
 #[path = "../research_completion_rewards.rs"]
 mod research_completion_rewards;
 #[path = "../research_progress.rs"]

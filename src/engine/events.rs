@@ -171,10 +171,15 @@ pub(super) fn dispatch_event(
     event: GameEvent,
     trace: &mut Vec<String>,
 ) {
-    if let GameEvent::ResearchCompleted { actor, .. } = &event {
+    let research_actor = if let GameEvent::ResearchCompleted { actor, key, civic } = &event {
         crate::production::reconcile_unit_availability(rules, game, Some(*actor));
-    }
-    let research_actor = if let GameEvent::ResearchCompleted { actor, .. } = &event {
+        crate::research::catch_up_minor_research(
+            rules,
+            game,
+            *actor,
+            crate::research::ResearchKind::from_civic(*civic),
+            key,
+        );
         Some(*actor)
     } else {
         None

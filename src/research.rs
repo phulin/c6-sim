@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ids::PlayerId,
-    model::{Era, Game, Key, Player},
+    model::{Era, Game, Key, Player, PlayerKind},
     rules::{ResearchDef, Ruleset},
 };
 
@@ -145,6 +145,59 @@ fn price_from_base(game: &Game, era: Era, base_cost: i32) -> i32 {
     let speed_percent = i64::from(crate::environment::speed_percent(game));
     let scaled = (i64::from(base_cost) * era_percent).saturating_mul(speed_percent) / 10_000;
     scaled.clamp(1, i64::from(i32::MAX)) as i32
+}
+
+/// Update unfinished research after its discovery spreads among major civilizations.
+pub(crate) fn catch_up_minor_research(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    key: &str,
+) {
+    if !game
+        .players
+        .get(actor)
+        .is_some_and(|p| p.kind == PlayerKind::Major)
+    {
+        return;
+    }
+    let mut major_count = 0usize;
+    let mut completed_count = 0;
+    for (_, major) in game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+    {
+        major_count += 1;
+        completed_count += usize::from(kind.completed(major, key));
+    }
+    if completed_count < major_count.div_ceil(2).max(1) {
+        return;
+    }
+    let Some(price) = full_cost(rules, game, kind, key) else {
+        return;
+    };
+    // Research uses hundredths, so leave one whole point of ordinary work unpaid.
+    let progress = (price - 100).max(0);
+    let mut culture_credits = Vec::new();
+    for (recipient, player) in game.players.iter_mut().filter(|(_, p)| {
+        !matches!(p.kind, PlayerKind::Major | PlayerKind::Barbarian) && !kind.completed(p, key)
+    }) {
+        let investments = &mut kind.track_mut(player).investments;
+        let previous = if progress > 0 {
+            investments.insert(key.into(), progress)
+        } else {
+            investments.remove(key)
+        }
+        .unwrap_or_default();
+        if kind.is_civic() && progress > previous {
+            culture_credits.push((recipient, progress - previous));
+        }
+    }
+    for (recipient, credit) in culture_credits {
+        crate::culture::record_culture(game, recipient, credit);
+    }
 }
 
 /// Current full price minus investment already committed to this item.
