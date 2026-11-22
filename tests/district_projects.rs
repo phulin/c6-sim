@@ -69,7 +69,7 @@ fn install_project_district(
     let district = sim.game.districts.insert(District {
         city,
         plot,
-        kind: def.district.clone().unwrap(),
+        kind: def.district.as_ref().unwrap().into(),
         ..Default::default()
     });
     c.districts.push(district);

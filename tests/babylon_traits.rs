@@ -119,7 +119,7 @@ fn completion(s: &mut Simulator, city: CityId, d: DistrictId, source: Production
         actor: PlayerId(0),
         city,
         item: Production::District {
-            kind: district.kind.clone(),
+            kind: district.kind.to_string(),
             plot: district.plot,
             layout: district.layout.clone(),
         },
