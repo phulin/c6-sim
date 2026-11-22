@@ -901,6 +901,7 @@ pub(crate) use paradrop::{
     Plan as ParadropPlan, apply_prepared as apply_paradrop, prepare as prepare_paradrop,
 };
 pub(crate) mod borrowed;
+mod engineer_scopes;
 pub(crate) mod local_actions;
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
@@ -1379,23 +1380,7 @@ pub(crate) fn observe_with_borrowed_orders(
                     .units
                     .get(u.kind.as_str())
                     .is_some_and(|d| d.domain == Domain::Sea);
-                let limit =
-                    if player.kind == PlayerKind::CityState
-                        || crate::diplomacy::is_levied_unit(game, id)
-                    {
-                        1
-                    } else if player.civics.contains(
-                        crate::civilization::complete::formation_civic(rules, player, naval, 3),
-                    ) {
-                        3
-                    } else if player.civics.contains(
-                        crate::civilization::complete::formation_civic(rules, player, naval, 2),
-                    ) {
-                        2
-                    } else {
-                        1
-                    };
-                (id, limit)
+                (id, formation_limit(rules, game, player, id, naval))
             })
             .collect(),
         coastal_raiders: game
@@ -1445,6 +1430,39 @@ pub(crate) fn observe_with_borrowed_orders(
         ..observe_movement(rules, game, actor)
     }
 }
+fn formation_limit(rules: &Ruleset, game: &Game, player: &Player, unit: UnitId, naval: bool) -> u8 {
+    if player.kind == PlayerKind::CityState || crate::diplomacy::is_levied_unit(game, unit) {
+        return 1;
+    }
+    [3, 2]
+        .into_iter()
+        .find(|&size| {
+            player
+                .civics
+                .contains(crate::civilization::complete::formation_civic(
+                    rules, player, naval, size,
+                ))
+        })
+        .unwrap_or(1)
+}
+
+fn jump_targets<'a>(
+    geometry: crate::hex::HexGeometry,
+    from: PlotId,
+    known_tile: impl Fn(PlotId) -> Option<&'a Plot>,
+) -> BTreeSet<PlotId> {
+    geometry
+        .neighbors(from)
+        .into_iter()
+        .filter(|&plot| known_tile(plot).is_some_and(|tile| tile.terrain == Terrain::Mountain))
+        .flat_map(|plot| geometry.neighbors(plot))
+        .filter(|&plot| {
+            geometry.distance(from, plot) == Some(2)
+                && known_tile(plot).is_some_and(|tile| tile.terrain != Terrain::Mountain)
+        })
+        .collect()
+}
+
 /// Standard speed cumulative XP thresholds for successive choices (15, 45, 90, 150, ...).
 pub fn experience_required(already_selected: usize) -> u32 {
     let n = (already_selected as u32).saturating_add(1);

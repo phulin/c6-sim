@@ -368,13 +368,9 @@ impl<'g> PlayerView<'g> {
                 Ok(self.rock_band_availability(order).is_some())
             }
             Command::System(SystemCommand::Espionage(order)) => Ok(self.allows_espionage(order)),
-            Command::System(SystemCommand::Tactics(order)) => {
-                if let Some(available) = self.residual_tactics().allows(order) {
-                    Ok(available && self.is_alive() && self.can_offer_unit_orders())
-                } else {
-                    Ok(self.action_space()?.contains(command))
-                }
-            }
+            Command::System(SystemCommand::Tactics(order)) => Ok(self
+                .tactical_orders()
+                .is_some_and(|orders| orders.allows(order))),
             Command::System(SystemCommand::Air(order)) => {
                 Ok(self.air_orders().is_some_and(|orders| orders.allows(order)))
             }
@@ -1756,7 +1752,14 @@ mod tests {
             TacticalCommand::Pillage { unit: id, .. }
             | TacticalCommand::Repair { unit: id, .. }
             | TacticalCommand::CoastalRaid { unit: id, .. }
-            | TacticalCommand::PlunderTradeRoute { unit: id, .. } => *id == unit,
+            | TacticalCommand::PlunderTradeRoute { unit: id, .. }
+            | TacticalCommand::Engineer { unit: id, .. }
+            | TacticalCommand::FormFormation { unit: id, .. }
+            | TacticalCommand::LinkEscortFrom { unit: id, .. }
+            | TacticalCommand::UnlinkEscort { unit: id }
+            | TacticalCommand::Jump { unit: id, .. }
+            | TacticalCommand::Paradrop { unit: id, .. } => *id == unit,
+            TacticalCommand::LinkEscort { military, .. } => *military == unit,
             _ => false,
         };
         for published in [false, true] {
@@ -1795,6 +1798,7 @@ mod tests {
         options
             .known
             .into_iter()
+            .chain(options.paradrop)
             .chain(options.before_capture)
             .chain(options.after_capture)
             .collect()
@@ -1934,6 +1938,131 @@ mod tests {
             !view
                 .allows(&tactical(raid(PillageTarget::Civilian(civilian))))
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn borrowed_engineer_formation_escort_and_jump_use_owned_and_charted_state() {
+        use crate::{model::Terrain, tactics::EngineerWork};
+        let mut sim = local_tactics_fixture();
+        let actor = sim.game.active_player;
+        let origin = PlotId(27);
+        let mountain = PlotId(28);
+        let exit = PlotId(29);
+        let army = PlotId(39);
+        let unit = add_unit(&mut sim.game, actor, origin, "giant_death_robot", 100);
+        let worker = add_worker(&mut sim, actor, origin, "military_engineer");
+        let pair = add_unit(&mut sim.game, actor, army, "warrior", 100);
+        let second = add_unit(&mut sim.game, actor, army, "warrior", 100);
+        let civilian = add_worker(&mut sim, actor, army, "builder");
+        work_tile(&mut sim, origin);
+        work_tile(&mut sim, mountain).terrain = Terrain::Mountain;
+        work_tile(&mut sim, exit);
+        work_tile(&mut sim, army);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civics.insert("nationalism".into());
+        player.technologies.extend(
+            [
+                "steam_power",
+                "siege_tactics",
+                "rocketry",
+                "flight",
+                "chemistry",
+                "cybernetics",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        player.resources.insert("iron".into(), 10);
+        player.resources.insert("coal".into(), 10);
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        remember_work_plot(&mut sim, exit);
+
+        let loadout = sim
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|command| matches!(command, Command::SetPolicies { .. }))
+            .expect("Nationalism opens a policy change");
+        sim.execute(actor, loadout).unwrap();
+
+        let engineer = |work| TacticalCommand::Engineer { unit: worker, work };
+        let orders = assert_residual_tactics(&sim, worker);
+        for work in [
+            EngineerWork::Road,
+            EngineerWork::Railroad,
+            EngineerWork::Fort,
+            EngineerWork::MissileSilo,
+            EngineerWork::Airstrip,
+            EngineerWork::MountainTunnel { plot: mountain },
+        ] {
+            assert!(orders.contains(&engineer(work)));
+        }
+        let orders = assert_residual_tactics(&sim, pair);
+        assert!(orders.contains(&TacticalCommand::LinkEscort {
+            military: pair,
+            civilian
+        }));
+        assert!(orders.contains(&TacticalCommand::FormFormation {
+            unit: pair,
+            other: second
+        }));
+        let jump = TacticalCommand::Jump { unit, to: exit };
+        assert!(assert_residual_tactics(&sim, unit).contains(&jump));
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .known_plots
+            .remove(&exit);
+        assert!(!sim.player_view().unwrap().allows(&tactical(jump)).unwrap());
+    }
+
+    #[test]
+    fn borrowed_paradrop_uses_charted_landing_and_disclosed_occupancy() {
+        let mut sim = local_tactics_fixture();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let origin = PlotId(27);
+        let destination = PlotId(29);
+        let unit = add_unit(&mut sim.game, actor, origin, "spec_ops", 100);
+        work_tile(&mut sim, origin);
+        work_tile(&mut sim, destination).owner = None;
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let drop = TacticalCommand::Paradrop {
+            unit,
+            to: destination,
+        };
+        assert!(assert_residual_tactics(&sim, unit).contains(&drop));
+
+        let occupant = add_unit(&mut sim.game, rival, destination, "warrior", 100);
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert!(!assert_residual_tactics(&sim, unit).contains(&drop));
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .allows(&tactical(drop.clone()))
+                .unwrap()
+        );
+        sim.game
+            .units
+            .get_mut(occupant)
+            .unwrap()
+            .promotions
+            .insert("camouflage".into());
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert!(assert_residual_tactics(&sim, unit).contains(&drop));
+        let action = tactical(drop);
+        assert!(sim.player_view().unwrap().allows(&action).unwrap());
+        let outcome = sim.execute(actor, action).unwrap();
+        assert!(
+            outcome
+                .events
+                .iter()
+                .any(|event| event.contains("Paradrop aborted"))
         );
     }
 

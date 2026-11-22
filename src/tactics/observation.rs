@@ -60,9 +60,6 @@ fn owned(o: &crate::visibility::Observation, id: UnitId) -> Option<&Unit> {
 fn at_war(o: &crate::visibility::Observation, actor: PlayerId) -> bool {
     o.known_players.get(&actor).is_some_and(|p| p.at_war)
 }
-fn water(t: &Plot) -> bool {
-    matches!(t.terrain, Terrain::Coast | Terrain::Ocean)
-}
 fn district_targets(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
@@ -369,21 +366,10 @@ pub(crate) fn action_options_with_borrowed_orders(
             }
         }
         if d.class == UnitClass::GiantDeathRobot && o.player.technologies.contains("cybernetics") {
-            let exits: BTreeSet<_> = adjacent
-                .iter()
-                .filter(|p| {
-                    o.known_tiles
-                        .get(p)
-                        .is_some_and(|t| t.terrain == Terrain::Mountain)
-                })
-                .flat_map(|p| neighbors(o, *p))
-                .filter(|p| {
-                    distance(o, u.plot, *p) == Some(2)
-                        && o.known_tiles
-                            .get(p)
-                            .is_some_and(|t| t.terrain != Terrain::Mountain)
-                })
-                .collect();
+            let exits = crate::hex::HexGeometry::new(o.width, o.height, o.wrap_x)
+                .map_or_else(BTreeSet::new, |geometry| {
+                    jump_targets(geometry, u.plot, |plot| o.known_tiles.get(&plot))
+                });
             uncertain.extend(exits.into_iter().map(|to| Command::Jump { unit: *id, to }));
         }
         if let Some(trade) = &o.domains.trade
@@ -496,54 +482,19 @@ fn engineer_options(
     adjacent: &[PlotId],
     out: &mut Vec<Command>,
 ) {
-    let mut work = Vec::new();
-    if !water(t) && t.terrain != Terrain::Mountain && t.owner.is_none_or(|p| p == o.player_id) {
-        if u.charges > 0 && !t.road.exists() {
-            work.push(EngineerWork::Road);
-        }
-        if t.road != crate::RouteTier::Railroad
-            && o.player.technologies.contains("steam_power")
-            && o.player.available_resource("iron") > 0
-            && o.player.available_resource("coal") > 0
-        {
-            work.push(EngineerWork::Railroad);
-        }
-        if u.charges > 0 && t.city.is_none() && t.district.is_none() && t.improvement.is_none() {
-            if t.feature.is_none() && o.player.technologies.contains("siege_tactics") {
-                work.push(EngineerWork::Fort);
-            }
-            if t.owner == Some(o.player_id)
-                && !t.hills
-                && o.player.technologies.contains("rocketry")
-            {
-                work.push(EngineerWork::MissileSilo);
-            }
-        }
-    }
-    if u.charges > 0 {
-        if u.hp > 0
-            && o.player.technologies.contains("flight")
-            && engineers::airstrip_site(t, o.player_id)
-            && o.worker.as_ref().is_some_and(|facts| {
+    let mut work = engineer_scopes::site_work(
+        &o.player,
+        u,
+        t,
+        adjacent,
+        |plot| o.known_tiles.get(&plot),
+        || {
+            o.worker.as_ref().is_some_and(|facts| {
                 facts.ready_units.contains(&id) && facts.unrestricted_sites.contains(&u.plot)
             })
-        {
-            work.push(EngineerWork::Airstrip);
-        }
-        if o.player.technologies.contains("chemistry") {
-            work.extend(
-                adjacent
-                    .iter()
-                    .filter(|p| {
-                        o.known_tiles.get(p).is_some_and(|t| {
-                            t.terrain == Terrain::Mountain
-                                && t.owner == Some(o.player_id)
-                                && t.improvement.is_none()
-                        })
-                    })
-                    .map(|plot| EngineerWork::MountainTunnel { plot: *plot }),
-            );
-        }
+        },
+    );
+    if u.charges > 0 {
         work.extend(o.cities.iter().filter_map(|(id, view)| {
             let city = view.owned.as_ref().filter(|c| c.owner == o.player_id)?;
             let production = city.production.as_ref()?;
@@ -551,7 +502,22 @@ fn engineer_options(
                 && engineers::contribution_site(rules, production, |plot| {
                     distance(o, u.plot, plot)
                 })
-                && !contribution_already_funded(o, *id, city, production))
+                && !engineer_scopes::contribution_already_funded(
+                    *id,
+                    city,
+                    production,
+                    o.game_speed_percent.unwrap_or(100),
+                    |plot| {
+                        if !o.visible.contains(&plot) {
+                            return None;
+                        }
+                        let id = o.known_tiles.get(&plot)?.district?;
+                        o.owned_districts
+                            .iter()
+                            .find(|(observed, _)| *observed == id)
+                            .map(|(_, district)| district)
+                    },
+                ))
             .then_some(EngineerWork::Contribute { city: *id })
         }));
     }
@@ -559,43 +525,6 @@ fn engineer_options(
         work.into_iter()
             .map(|work| Command::Engineer { unit: id, work }),
     );
-}
-
-fn contribution_already_funded(
-    o: &crate::visibility::Observation,
-    city_id: CityId,
-    city: &City,
-    production: &Production,
-) -> bool {
-    let Production::District { kind, plot, .. } = production else {
-        return false;
-    };
-    // A visible placement and the owner's record can establish the locked cost.
-    // Other prices can depend on facts outside this observation.
-    if !o.visible.contains(plot) {
-        return false;
-    }
-    let Some(id) = o.known_tiles.get(plot).and_then(|tile| tile.district) else {
-        return false;
-    };
-    let Some((_, district)) = o.owned_districts.iter().find(|(observed, district)| {
-        *observed == id
-            && district.city == city_id
-            && district.kind == *kind
-            && district.plot == *plot
-            && !crate::production::district_completed(district)
-    }) else {
-        return false;
-    };
-    let cost = if district.construction_cost_is_fixed {
-        district.construction_cost
-    } else {
-        crate::query::scale_production_cost(
-            district.construction_cost,
-            o.game_speed_percent.unwrap_or(100),
-        )
-    };
-    cost <= city.production_bank.invested(production)
 }
 
 #[cfg(test)]

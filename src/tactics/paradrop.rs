@@ -8,7 +8,7 @@ use crate::{
     query::{self, GreatPersonOccupant, OccupancyLayer, movement},
     rules::{Domain, Ruleset},
     territory,
-    visibility::{self, Observation},
+    visibility::{self, Observation, intelligence::PlayerEntityKnowledge},
 };
 use std::collections::BTreeSet;
 
@@ -17,8 +17,16 @@ const AIRFIELD_RANGE: u32 = 12;
 
 #[derive(Clone, Copy)]
 enum View<'a> {
-    KnownGame { game: &'a Game, player: &'a Player },
+    KnownGame {
+        game: &'a Game,
+        player: &'a Player,
+    },
     Observation(&'a Observation),
+    Borrowed {
+        game: &'a Game,
+        player: &'a Player,
+        sightings: Option<&'a PlayerEntityKnowledge>,
+    },
 }
 
 struct Assessment<'a> {
@@ -48,9 +56,28 @@ impl<'a> Assessment<'a> {
         })
     }
 
+    fn borrowed(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        player: &'a Player,
+        sightings: Option<&'a PlayerEntityKnowledge>,
+    ) -> Self {
+        Self {
+            rules,
+            actor,
+            geometry: game.board.geometry(),
+            view: View::Borrowed {
+                game,
+                player,
+                sightings,
+            },
+        }
+    }
+
     fn visible(&self) -> &BTreeSet<PlotId> {
         match self.view {
-            View::KnownGame { player, .. } => &player.visible,
+            View::KnownGame { player, .. } | View::Borrowed { player, .. } => &player.visible,
             View::Observation(o) => &o.visible,
         }
     }
@@ -60,7 +87,9 @@ impl<'a> Assessment<'a> {
             return None;
         }
         match self.view {
-            View::KnownGame { player, .. } => player.known_plots.get(&plot),
+            View::KnownGame { player, .. } | View::Borrowed { player, .. } => {
+                player.known_plots.get(&plot)
+            }
             View::Observation(o) => o.known_tiles.get(&plot),
         }
     }
@@ -75,6 +104,17 @@ impl<'a> Assessment<'a> {
                     air::base_info(self.rules, game, air::Base::Aerodrome(district)).is_some_and(
                         |(owner, base_plot, _)| owner == Some(self.actor) && base_plot == plot,
                     )
+                }
+                View::Borrowed { game, player, .. } => {
+                    game.districts.get(district).is_some_and(|site| {
+                        site.plot == plot
+                            && site.kind == "aerodrome"
+                            && crate::production::district_operational(site)
+                            && player.cities.contains(&site.city)
+                            && game.cities.get(site.city).is_some_and(|city| {
+                                city.owner == self.actor && city.districts.contains(&district)
+                            })
+                    })
                 }
                 View::Observation(o) => o.owned_districts.iter().any(|(id, d)| {
                     *id == district
@@ -91,19 +131,36 @@ impl<'a> Assessment<'a> {
         }
         let shared = tile.district.is_none() && tile.owner.is_none();
         match self.view {
-            View::KnownGame { game, .. } => !game.units.iter().any(|(id, u)| {
-                u.plot == plot
-                    && query::at_war(game, self.actor, u.owner)
+            View::Borrowed {
+                game,
+                sightings: Some(sightings),
+                ..
+            } => !sightings.current_units_at(plot).any(|(_, unit)| {
+                query::at_war(game, self.actor, unit.owner)
                     && airfield_blocker(
                         self.rules,
-                        u.hp,
-                        &u.kind,
-                        u.embarked,
-                        air_patrol(game, id, plot),
+                        unit.hp,
+                        &unit.kind,
+                        unit.embarked,
+                        unit.patrolling,
                         shared,
                     )
-                    && visibility::unit_visible(self.rules, game, self.actor, id)
             }),
+            View::KnownGame { game, .. } | View::Borrowed { game, .. } => {
+                !game.units.iter().any(|(id, u)| {
+                    u.plot == plot
+                        && query::at_war(game, self.actor, u.owner)
+                        && airfield_blocker(
+                            self.rules,
+                            u.hp,
+                            &u.kind,
+                            u.embarked,
+                            air_patrol(game, id, plot),
+                            shared,
+                        )
+                        && visibility::unit_visible(self.rules, game, self.actor, id)
+                })
+            }
             View::Observation(o) => !o.units.iter().any(|(_, u)| {
                 u.plot == plot
                     && o.known_players.get(&u.owner).is_some_and(|p| p.at_war)
@@ -142,6 +199,25 @@ impl<'a> Assessment<'a> {
                     return None;
                 }
                 territory::from_game(game, self.actor, origin.owner).is_friendly()
+            }
+            View::Borrowed {
+                game,
+                player,
+                sightings,
+            } => {
+                if is_escorted(game, id)
+                    || movement::borrowed_land_zone_of_control(
+                        self.rules,
+                        game,
+                        self.actor,
+                        player,
+                        u.plot,
+                        sightings.is_some(),
+                    )
+                {
+                    return None;
+                }
+                territory::from_visible_border(game, self.actor, player, origin.owner).is_friendly()
             }
             View::Observation(o) => {
                 if o.domains
@@ -200,6 +276,35 @@ impl<'a> Assessment<'a> {
                     && !crate::fortifications::blocks_entry(game, self.actor, to)
                     && movement::territorial_entry_allowed(self.rules, game, id, tile.owner)
             }
+            View::Borrowed { game, .. } => {
+                let wonder_blocked =
+                    geography::natural_wonder_at(game, to).is_some_and(|(id, kind)| {
+                        !definition(kind).passable
+                            && game
+                                .systems
+                                .geography
+                                .knowledge
+                                .get(&self.actor)
+                                .is_some_and(|known| known.wonders.contains(&id))
+                    });
+                let fortified = tile
+                    .district
+                    .and_then(|id| game.districts.get(id))
+                    .is_some_and(|site| {
+                        site.plot == to
+                            && site
+                                .fortification
+                                .as_ref()
+                                .is_some_and(|defense| defense.inner_hp > 0)
+                            && game
+                                .cities
+                                .get(site.city)
+                                .is_some_and(|city| city.owner != self.actor)
+                    });
+                !wonder_blocked
+                    && !fortified
+                    && movement::territorial_entry_allowed(self.rules, game, id, tile.owner)
+            }
             View::Observation(o) => {
                 let wonder_blocked =
                     o.geography.wonders.values().any(|wonder| {
@@ -222,7 +327,38 @@ impl<'a> Assessment<'a> {
             person.blocks(OccupancyLayer::LandCombat, self.actor, None)
         };
         match self.view {
-            View::KnownGame { game, player } => game
+            View::Borrowed {
+                game,
+                player,
+                sightings: Some(sightings),
+            } => player
+                .units
+                .iter()
+                .filter_map(|&id| {
+                    let unit = game.units.get(id).filter(|unit| unit.owner == self.actor)?;
+                    game_landing_blocker(self.rules, game, self.actor, id, unit)
+                        .then_some(unit.plot)
+                })
+                .chain(sightings.units.current_entries().filter_map(|(_, unit)| {
+                    (player.visible.contains(&unit.plot)
+                        && unit.hp > 0
+                        && landing_blocker(
+                            self.rules,
+                            &unit.kind,
+                            unit.embarked,
+                            false,
+                            query::at_war(game, self.actor, unit.owner),
+                            unit.patrolling,
+                        ))
+                    .then_some(unit.plot)
+                }))
+                .chain(
+                    query::great_person_occupants(game, |plot| player.visible.contains(&plot))
+                        .filter(person_blocks)
+                        .map(|person| person.plot),
+                )
+                .collect(),
+            View::KnownGame { game, player } | View::Borrowed { game, player, .. } => game
                 .units
                 .iter()
                 .filter_map(|(id, u)| {
@@ -260,6 +396,38 @@ impl<'a> Assessment<'a> {
                 )
                 .collect(),
         }
+    }
+
+    fn borrowed_landing_blocked(&self, to: PlotId) -> bool {
+        let View::Borrowed {
+            game,
+            player,
+            sightings,
+        } = self.view
+        else {
+            unreachable!("borrowed landing uses actor knowledge");
+        };
+        let Some(sightings) = sightings else {
+            return game_landing_blocked(self.rules, game, self.actor, to, true);
+        };
+        player.units.iter().any(|&id| {
+            game.units.get(id).is_some_and(|unit| {
+                unit.owner == self.actor
+                    && unit.plot == to
+                    && game_landing_blocker(self.rules, game, self.actor, id, unit)
+            })
+        }) || sightings.current_units_at(to).any(|(_, unit)| {
+            unit.hp > 0
+                && landing_blocker(
+                    self.rules,
+                    &unit.kind,
+                    unit.embarked,
+                    false,
+                    query::at_war(game, self.actor, unit.owner),
+                    unit.patrolling,
+                )
+        }) || query::great_person_occupants(game, |plot| plot == to)
+            .any(|person| person.blocks(OccupancyLayer::LandCombat, self.actor, None))
     }
 
     fn commands(&self, units: impl IntoIterator<Item = (UnitId, &'a Unit)>) -> Vec<Command> {
@@ -437,6 +605,36 @@ pub(crate) fn prepare(
         to,
         unit: id,
         blocked,
+    })
+}
+
+pub(super) fn borrowed_options(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    sightings: Option<&PlayerEntityKnowledge>,
+    id: UnitId,
+    unit: &Unit,
+) -> Vec<Command> {
+    Assessment::borrowed(rules, game, actor, player, sightings).commands([(id, unit)])
+}
+
+pub(super) fn borrowed_allows(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    sightings: Option<&PlayerEntityKnowledge>,
+    id: UnitId,
+    to: PlotId,
+) -> bool {
+    let Some(unit) = game.units.get(id) else {
+        return false;
+    };
+    let assessment = Assessment::borrowed(rules, game, actor, player, sightings);
+    assessment.launch_range(id, unit).is_some_and(|range| {
+        assessment.known_landing(id, unit, to, range) && !assessment.borrowed_landing_blocked(to)
     })
 }
 

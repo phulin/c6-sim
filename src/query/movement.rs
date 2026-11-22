@@ -834,6 +834,68 @@ fn fact_zone_of_control(
     to: PlotId,
     target: ZoneOfControlTarget,
 ) -> bool {
+    zone_of_control_on_disclosed_edges(rules, facts, geometry, to, target, |from| {
+        facts.units_at(rules, from, |occupant| {
+            occupant.owner != facts.actor()
+                && occupant.hp > 0
+                && rules
+                    .units
+                    .get(occupant.kind)
+                    .is_some_and(|definition| facts.projects_zoc(occupant, definition, target))
+        })
+    })
+}
+
+/// Land Zone of Control as seen by the actor considering a Paradrop launch.
+pub(crate) fn borrowed_land_zone_of_control(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &crate::model::Player,
+    plot: PlotId,
+    published: bool,
+) -> bool {
+    let geometry = game.board.geometry();
+    let facts = Facts::Borrowed {
+        game,
+        actor,
+        player,
+    };
+    let target = ZoneOfControlTarget::Military(Domain::Land);
+    if published {
+        return fact_zone_of_control(rules, facts, geometry, plot, target);
+    }
+    // With a directly authored Game, sightings may predate the current board.
+    zone_of_control_on_disclosed_edges(rules, facts, geometry, plot, target, |from| {
+        game.units.iter().any(|(id, unit)| {
+            unit.plot == from
+                && unit.owner != actor
+                && unit.hp > 0
+                && crate::visibility::unit_visible(rules, game, actor, id)
+                && rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_some_and(|definition| {
+                        target.source_projects(
+                            definition,
+                            unit.promotions.contains("suppression"),
+                            unit.embarked,
+                            || crate::query::at_war(game, actor, unit.owner),
+                            |_| false,
+                        )
+                    })
+        })
+    })
+}
+
+fn zone_of_control_on_disclosed_edges(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    geometry: HexGeometry,
+    to: PlotId,
+    target: ZoneOfControlTarget,
+    mut projects_from: impl FnMut(PlotId) -> bool,
+) -> bool {
     if facts.tile(to).is_none() {
         return false;
     }
@@ -852,13 +914,7 @@ fn fact_zone_of_control(
                     },
                     || facts.naval_edge(from, to),
                 )
-                && facts.units_at(rules, from, |occupant| {
-                    occupant.owner != facts.actor()
-                        && occupant.hp > 0
-                        && rules.units.get(occupant.kind).is_some_and(|definition| {
-                            facts.projects_zoc(occupant, definition, target)
-                        })
-                })
+                && projects_from(from)
         })
 }
 

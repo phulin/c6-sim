@@ -112,18 +112,22 @@ impl NpcPolicy {
                 .iter()
                 .flat_map(|&(unit, state)| attack_orders(view, unit, state)),
         );
+        let mut paradrops = Vec::new();
         let mut conditional = Vec::new();
+        let tactics = view.tactical_orders()?;
         let has_captures = view.has_civilian_capture_contacts();
         for &(unit, state) in &units {
             commands.extend(promotions(view, unit, state));
-            let options = view.residual_tactical_options(unit);
+            let options = tactics.options(unit);
             commands.extend(options.known.into_iter().map(tactical));
+            paradrops.extend(options.paradrop.into_iter().map(tactical));
             conditional.extend(options.before_capture.into_iter().map(tactical));
             if has_captures {
                 conditional.extend(captures(view, unit, state));
             }
             conditional.extend(options.after_capture.into_iter().map(tactical));
         }
+        commands.extend(paradrops);
         commands.extend(conditional);
         if view.has_defensive_strike_contacts() {
             commands.extend(
@@ -152,7 +156,7 @@ impl NpcPolicy {
         }
         // Score-zero primitives and compound representatives can still win
         // after actions are exhausted. Keep their exact legacy candidate set.
-        if highest <= unported_ceiling(view, &units) {
+        if highest <= unported_ceiling(view) {
             return None;
         }
         commands.retain(|command| Self::score(&facts, command, &routes) == highest);
@@ -306,40 +310,9 @@ fn max_score(facts: &PolicyFacts<'_>, routes: &ScoutRoutes, commands: &[Command]
         .unwrap_or(i64::MIN)
 }
 
-fn unported_ceiling(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> i64 {
-    if units.iter().any(|&(_, unit)| {
-        unit.kind == "military_engineer" && !unit.embarked && !unit.movement.is_empty()
-    }) {
-        return 6000;
-    }
-    let geometry = view.npc_policy_facts().geometry();
-    if units.iter().any(|&(id, unit)| {
-        view.npc_may_form(id, unit)
-            && units.iter().any(|&(other, peer)| {
-                id != other
-                    && unit.kind == peer.kind
-                    && geometry
-                        .and_then(|geometry| geometry.distance(unit.plot, peer.plot))
-                        .is_some_and(|distance| distance <= 1)
-            })
-    }) {
-        return 5500;
-    }
-    if units
-        .iter()
-        .any(|&(_, unit)| view.npc_may_jump_or_paradrop(unit))
-    {
-        return 4000;
-    }
+fn unported_ceiling(view: &PlayerView<'_>) -> i64 {
     if view.npc_may_issue_quests() {
         return 2000;
-    }
-    if units.iter().enumerate().any(|(i, &(_, unit))| {
-        units[i + 1..]
-            .iter()
-            .any(|&(_, other)| unit.plot == other.plot)
-    }) {
-        return 1500;
     }
     0
 }

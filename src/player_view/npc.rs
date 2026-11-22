@@ -1,5 +1,4 @@
 use super::*;
-use crate::rules::{Domain, UnitClass};
 
 impl PlayerView<'_> {
     pub(crate) fn npc_production_orders(
@@ -72,41 +71,6 @@ impl PlayerView<'_> {
             })
             || crate::query::great_person_occupants(self.game, |plot| self.is_visible(plot))
                 .any(|person| person.owner == owner)
-    }
-
-    pub(crate) fn npc_may_form(&self, id: UnitId, unit: &Unit) -> bool {
-        let Some(definition) = self.rules.units.get(unit.kind.as_str()) else {
-            return false;
-        };
-        if self.kind() == PlayerKind::CityState
-            || unit.movement.is_empty()
-            || definition.domain == Domain::Air
-            || definition.class == UnitClass::GiantDeathRobot
-            || !crate::tactics::military_kind(self.rules, unit.kind.as_str())
-            || crate::diplomacy::is_levied_unit(self.game, id)
-        {
-            return false;
-        }
-        let naval = definition.domain == Domain::Sea;
-        [2, 3].into_iter().any(|size| {
-            self.player
-                .civics
-                .contains(crate::civilization::complete::formation_civic(
-                    self.rules,
-                    self.player,
-                    naval,
-                    size,
-                ))
-        })
-    }
-
-    pub(crate) fn npc_may_jump_or_paradrop(&self, unit: &Unit) -> bool {
-        !unit.movement.is_empty()
-            && self.rules.units.get(unit.kind.as_str()).is_some_and(|def| {
-                def.can_paradrop && def.domain == Domain::Land && !unit.embarked
-                    || def.class == UnitClass::GiantDeathRobot
-                        && self.player.technologies.contains("cybernetics")
-            })
     }
 
     pub(crate) fn npc_may_issue_quests(&self) -> bool {
