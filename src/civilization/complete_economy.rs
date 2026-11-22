@@ -594,26 +594,55 @@ pub fn final_city_yields(r: &Ruleset, g: &Game, id: CityId, base: Yields) -> Yie
 }
 
 pub fn faith_purchase_allowed(r: &Ruleset, g: &Game, actor: PlayerId, item: &Production) -> bool {
-    let Some(p) = g.players.get(actor) else {
-        return false;
-    };
+    let abilities = PurchaseAbilities::new(r, g.players.get(actor));
     match item {
-        Production::Building(k) => {
-            has(r, p, Trait::SongsOfJeli)
-                && r.buildings
-                    .get(k)
-                    .is_some_and(|d| d.district == "commercial_hub")
-                || has(r, p, Trait::AksumiteLegacy) && k == "archaeological_museum"
-        }
-        Production::Unit(k) => {
-            has(r, p, Trait::ExaltedGoddess)
-                && r.units
-                    .get(k.as_str())
-                    .is_some_and(|d| d.domain == Domain::Sea)
-                || has(r, p, Trait::AksumiteLegacy) && k.kind == "archaeologist"
-                || has(r, p, Trait::Entrapment) && k.kind == "spy"
-        }
+        Production::Building(k) => abilities.allows_faith_building(k, r.buildings.get(k)),
+        Production::Unit(k) => abilities.allows_faith_unit(k.as_str(), r.units.get(k.as_str())),
         _ => false,
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PurchaseAbilities {
+    songs_of_jeli: bool,
+    aksumite_legacy: bool,
+    exalted_goddess: bool,
+    entrapment: bool,
+    righteousness: bool,
+}
+
+impl PurchaseAbilities {
+    pub(crate) fn new(rules: &Ruleset, player: Option<&Player>) -> Self {
+        let mut terms = Self::default();
+        for ability in player
+            .into_iter()
+            .flat_map(|p| super::super::abilities(rules, p))
+        {
+            match ability {
+                Ability::Rule(Trait::SongsOfJeli) => terms.songs_of_jeli = true,
+                Ability::Rule(Trait::AksumiteLegacy) => terms.aksumite_legacy = true,
+                Ability::Rule(Trait::ExaltedGoddess) => terms.exalted_goddess = true,
+                Ability::Rule(Trait::Entrapment) => terms.entrapment = true,
+                Ability::Rule(Trait::Righteousness) => terms.righteousness = true,
+                _ => {}
+            }
+        }
+        terms
+    }
+
+    pub(crate) fn allows_faith_building(&self, key: &str, building: Option<&BuildingDef>) -> bool {
+        (self.songs_of_jeli && building.is_some_and(|d| d.district == "commercial_hub"))
+            || (self.aksumite_legacy && key == "archaeological_museum")
+    }
+
+    pub(crate) fn allows_faith_unit(&self, key: &str, unit: Option<&UnitDef>) -> bool {
+        (self.exalted_goddess && unit.is_some_and(|d| d.domain == Domain::Sea))
+            || (self.aksumite_legacy && key == "archaeologist")
+            || (self.entrapment && key == "spy")
+    }
+
+    pub(crate) fn worship_purchase_percent(&self, building: &str) -> Option<i32> {
+        (self.righteousness && is_worship(building)).then_some(10)
     }
 }
 
@@ -631,10 +660,10 @@ pub fn purchase_percent(
         return 100;
     };
     if faith
-        && has(r, p, Trait::Righteousness)
-        && matches!(item,Production::Building(k) if is_worship(k))
+        && let Production::Building(k) = item
+        && let Some(percent) = PurchaseAbilities::new(r, Some(p)).worship_purchase_percent(k)
     {
-        return 10;
+        return percent;
     }
     city_purchase_percent(g, city)
 }

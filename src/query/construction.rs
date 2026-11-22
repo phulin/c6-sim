@@ -286,6 +286,7 @@ fn city_facts<'a>(
 ) -> Option<CityConstructionFacts> {
     let (rules, game) = (quotes.rules, quotes.game);
     game.cities.get(city)?;
+    let city_quotes = quotes.for_city(city);
     let mut facts = CityConstructionFacts {
         resource_retained_percent: Some(unit_economy::adapter::acquisition_retained_percent(
             game, city,
@@ -332,8 +333,12 @@ fn city_facts<'a>(
             facts.prices.insert(
                 key,
                 PurchasePrices {
-                    gold: quotes.cost(city, item, false),
-                    faith: quotes.cost(city, item, true),
+                    gold: city_quotes
+                        .as_ref()
+                        .and_then(|quotes| quotes.cost(item, false)),
+                    faith: city_quotes
+                        .as_ref()
+                        .and_then(|quotes| quotes.cost(item, true)),
                 },
             );
         }

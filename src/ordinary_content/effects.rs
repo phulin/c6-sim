@@ -964,9 +964,25 @@ pub fn faith_purchase_allowed(
     actor: PlayerId,
     item: &Production,
 ) -> bool {
-    faith_purchase_allowed_with(rules, game, actor, item, || {
-        has_land_faith_purchase(rules, game, actor)
-    })
+    match item {
+        Production::Unit(key) => rules.units.get(key.as_str()).is_some_and(|unit| {
+            faith_unit_purchase_allowed(
+                unit,
+                || {
+                    active_policy_effects(rules, game, actor)
+                        .any(|effect| *effect == PolicyEffect::FaithCivilianPurchase)
+                },
+                || has_land_faith_purchase(rules, game, actor),
+            )
+        }),
+        Production::Building(key) => rules.buildings.get(key).is_some_and(|building| {
+            faith_building_purchase_allowed(building, || {
+                active_policy_effects(rules, game, actor)
+                    .any(|effect| *effect == PolicyEffect::FaithEntertainmentPurchase)
+            })
+        }),
+        _ => false,
+    }
 }
 
 pub(crate) fn has_land_faith_purchase(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
@@ -974,36 +990,63 @@ pub(crate) fn has_land_faith_purchase(rules: &Ruleset, game: &Game, actor: Playe
         .any(|(_, effect)| effect == InfrastructureEffect::FaithLandPurchase)
 }
 
-pub(crate) fn faith_purchase_allowed_with(
-    rules: &Ruleset,
-    game: &Game,
-    actor: PlayerId,
-    item: &Production,
+pub(crate) fn faith_unit_purchase_allowed(
+    unit: &UnitDef,
+    civilian_faith_purchase: impl FnOnce() -> bool,
     land_faith_purchase: impl FnOnce() -> bool,
 ) -> bool {
-    match item {
-        Production::Unit(key) => rules.units.get(key.as_str()).is_some_and(|unit| {
-            if unit.class == UnitClass::Civilian
-                && active_policy_effects(rules, game, actor)
-                    .any(|effect| *effect == PolicyEffect::FaithCivilianPurchase)
-            {
-                return true;
+    (unit.class == UnitClass::Civilian && civilian_faith_purchase())
+        || (unit.domain == Domain::Land
+            && unit.class != UnitClass::Religious
+            && unit.melee.max(unit.ranged).max(unit.bombard) > 0
+            && land_faith_purchase())
+}
+
+pub(crate) fn faith_building_purchase_allowed(
+    building: &BuildingDef,
+    entertainment_faith_purchase: impl FnOnce() -> bool,
+) -> bool {
+    matches!(
+        building.district.as_str(),
+        "entertainment_complex" | "water_park"
+    ) && entertainment_faith_purchase()
+}
+
+#[derive(Default)]
+pub(crate) struct PurchasePolicyEffects {
+    builder_percent: i64,
+    land_unit_percent: i64,
+    pub(crate) faith_civilian: bool,
+    pub(crate) faith_entertainment: bool,
+}
+
+impl PurchasePolicyEffects {
+    pub(crate) fn collect(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
+        let mut effects = Self::default();
+        for effect in active_policy_effects(rules, game, actor) {
+            match *effect {
+                PolicyEffect::BuilderPurchaseDiscount(percent) => {
+                    effects.builder_percent -= i64::from(percent);
+                }
+                PolicyEffect::UnitProductionCostPercent(percent) => {
+                    effects.land_unit_percent += i64::from(percent);
+                }
+                PolicyEffect::FaithCivilianPurchase => effects.faith_civilian = true,
+                PolicyEffect::FaithEntertainmentPurchase => effects.faith_entertainment = true,
+                _ => {}
             }
-            unit.domain == Domain::Land
-                && unit.class != UnitClass::Religious
-                && unit.melee.max(unit.ranged).max(unit.bombard) > 0
-                && land_faith_purchase()
-        }),
-        Production::Building(key) => {
-            rules.buildings.get(key).is_some_and(|building| {
-                matches!(
-                    building.district.as_str(),
-                    "entertainment_complex" | "water_park"
-                )
-            }) && active_policy_effects(rules, game, actor)
-                .any(|effect| *effect == PolicyEffect::FaithEntertainmentPurchase)
         }
-        _ => false,
+        effects
+    }
+
+    // A permission or unrelated price may need the policy facts even when a
+    // custom card's numeric modifiers do not fit in a single i32 total.
+    pub(crate) fn builder_percent(&self) -> i32 {
+        self.builder_percent as i32
+    }
+
+    pub(crate) fn land_unit_percent(&self) -> i32 {
+        self.land_unit_percent as i32
     }
 }
 
@@ -1383,16 +1426,15 @@ pub fn unit_production_cost_percent(
     actor: PlayerId,
     key: &str,
 ) -> i32 {
-    if key != "rock_band"
-        && rules
-            .units
-            .get(key)
-            .is_some_and(|u| u.domain == Domain::Land)
-    {
+    if land_unit_cost_applies(key, rules.units.get(key)) {
         land_unit_cost_increase(rules, game, actor)
     } else {
         0
     }
+}
+
+pub(crate) fn land_unit_cost_applies(key: &str, unit: Option<&UnitDef>) -> bool {
+    key != "rock_band" && unit.is_some_and(|u| u.domain == Domain::Land)
 }
 
 pub(crate) fn land_unit_cost_increase(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {

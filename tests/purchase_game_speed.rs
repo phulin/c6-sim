@@ -13,6 +13,10 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Simulator, PlayerId, CityId) {
+    fixture_with_city_states(0)
+}
+
+fn fixture_with_city_states(city_states: u32) -> (Simulator, PlayerId, CityId) {
     let mut rules = Ruleset::stock();
     rules.units.get_mut("scout").unwrap().gold_cost = 6_001;
     rules.units.get_mut("scout").unwrap().faith_cost = 3_001;
@@ -24,7 +28,7 @@ fn fixture() -> (Simulator, PlayerId, CityId) {
             width: 20,
             height: 14,
             major_players: 2,
-            city_states: 0,
+            city_states,
             barbarians: false,
             tribal_villages: false,
             ..Default::default()
@@ -290,6 +294,197 @@ fn policy_modifiers_keep_their_order_with_congress_formations_and_speed() {
     );
     assert_eq!(quoted(&sim, actor, city, &corps, false), Some(4_824));
     assert_eq!(quoted(&sim, actor, city, &corps, true), Some(2_412));
+}
+
+#[test]
+fn published_quotes_share_owner_terms_and_keep_each_city_discount() {
+    use c6_sim::{
+        congress::{Enactment, Resolution, Side, Target},
+        diplomacy::{CityStateIdentity, city_state_definition},
+        government::GovernmentPhase,
+        ordinary_content::PolicyEffect,
+        query::construction::PurchaseItem,
+    };
+    let (mut sim, actor, city) = fixture_with_city_states(1);
+    let (settler, previous) = sim
+        .game
+        .units
+        .iter()
+        .find(|(_, unit)| unit.kind == "settler" && unit.owner != actor)
+        .map(|(id, unit)| (id, unit.owner))
+        .unwrap();
+    sim.game
+        .players
+        .get_mut(previous)
+        .unwrap()
+        .units
+        .retain(|id| *id != settler);
+    sim.game.players.get_mut(actor).unwrap().units.push(settler);
+    sim.game.units.get_mut(settler).unwrap().owner = actor;
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Second city".into(),
+        },
+    )
+    .unwrap();
+    let second = sim.game.players.get(actor).unwrap().cities[1];
+
+    let city_state = *sim
+        .game
+        .systems
+        .diplomacy
+        .city_states
+        .keys()
+        .next()
+        .unwrap();
+    let definition = city_state_definition("ngazargamu").unwrap();
+    let state = sim
+        .game
+        .systems
+        .diplomacy
+        .city_states
+        .get_mut(&city_state)
+        .unwrap();
+    state.identity = CityStateIdentity::Other(definition.key.into());
+    state.category = definition.category;
+    let plot = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| sim.game.board.get(*plot).unwrap().district.is_none())
+        .unwrap();
+    let mut encampment = District {
+        city,
+        plot,
+        kind: "encampment".into(),
+        ..Default::default()
+    };
+    encampment.buildings.install("barracks".into());
+    let district = sim.game.districts.insert(encampment);
+    sim.game.board.get_mut(plot).unwrap().district = Some(district);
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+
+    let rules = Arc::make_mut(&mut sim.rules);
+    let government = &mut rules.governments.get_mut("chiefdom").unwrap().abilities;
+    government.gold_purchase_discount = 15;
+    government.faith_purchase_discount = 25;
+    rules.policies.get_mut("god_king").unwrap().effects.extend([
+        PolicyEffect::BuilderPurchaseDiscount(30),
+        PolicyEffect::UnitProductionCostPercent(50),
+        PolicyEffect::FaithCivilianPurchase,
+    ]);
+    let warrior = rules.units.get_mut("warrior").unwrap();
+    warrior.gold_cost = 6_001;
+    warrior.faith_cost = 3_001;
+    let builder = rules.units.get_mut("builder").unwrap();
+    builder.gold_cost = 6_001;
+    builder.faith_cost = 0;
+    builder.cost = 3_001;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.envoys.insert(city_state, 3);
+    player.civics.insert("code_of_laws".into());
+    player.policies.insert("god_king".into());
+    sim.game.systems.environment.speed_percent = 67;
+    for currency in ["gold", "faith"] {
+        sim.game.systems.congress.active.push(Enactment {
+            resolution: Resolution::MercenaryCompanies,
+            side: Side::B,
+            target: Target::Currency(currency.into()),
+            expires: 100,
+        });
+    }
+
+    let warrior = UnitOrder::from("warrior");
+    let builder = UnitOrder::from("builder");
+    let cases = [
+        (
+            PurchaseItem::Unit(warrior.clone()),
+            Production::Unit(warrior),
+            [
+                (Some(1346), Some(522)),
+                (Some(2552), Some(1125)),
+                (Some(1206), Some(603)),
+                (Some(2010), Some(1005)),
+            ],
+        ),
+        (
+            PurchaseItem::Unit(builder.clone()),
+            Production::Unit(builder),
+            [
+                (Some(2090), Some(1487)),
+                (Some(3296), Some(2694)),
+                (Some(3216), None),
+                (Some(4020), None),
+            ],
+        ),
+        (
+            PurchaseItem::Building("market".into()),
+            Production::Building("market".into()),
+            [
+                (Some(5226), Some(3685)),
+                (Some(6834), Some(5025)),
+                (Some(6432), Some(5360)),
+                (Some(8040), Some(6701)),
+            ],
+        ),
+    ];
+    for (phase, anarchy) in [false, true].into_iter().enumerate() {
+        if anarchy {
+            sim.game.players.get_mut(actor).unwrap().government_phase = GovernmentPhase::Anarchy {
+                remaining_owner_settlements: 1,
+            };
+        }
+        let observation =
+            c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        let facts = observation.construction.unwrap();
+        for (location, city) in [city, second].into_iter().enumerate() {
+            for (key, item, expected) in &cases {
+                let raw = &facts.cities[&city].prices[key];
+                assert_eq!(
+                    (raw.gold, raw.faith),
+                    expected[phase * 2 + location],
+                    "{city:?} {item:?} {anarchy}"
+                );
+                assert_eq!(raw.gold, quoted(&sim, actor, city, item, false));
+                assert_eq!(raw.faith, quoted(&sim, actor, city, item, true));
+            }
+        }
+    }
+}
+
+#[test]
+fn faith_building_permission_ignores_unrelated_custom_policy_amounts() {
+    use c6_sim::ordinary_content::PolicyEffect;
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.policies.get_mut("god_king").unwrap().effects.extend([
+        PolicyEffect::BuilderPurchaseDiscount(i32::MIN),
+        PolicyEffect::UnitProductionCostPercent(i32::MAX),
+        PolicyEffect::UnitProductionCostPercent(1),
+        PolicyEffect::FaithEntertainmentPurchase,
+    ]);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("code_of_laws".into());
+    player.policies.insert("god_king".into());
+    let arena = Production::Building("arena".into());
+    assert!(query::faith_purchase_allowed(
+        &sim.rules, &sim.game, actor, &arena
+    ));
+    assert_eq!(
+        quoted(&sim, actor, city, &arena, true),
+        Some(sim.rules.buildings["arena"].cost * 2 * 80 / 100)
+    );
 }
 
 #[test]
