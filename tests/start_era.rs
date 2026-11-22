@@ -278,6 +278,17 @@ fn custom_score_limit_counts_from_the_opening_turn() {
         },
     )
     .unwrap();
+    let session = sim.game.systems.congress.session.as_ref().unwrap();
+    assert_eq!(session.opened, 196);
+    for agenda in 0..session.agenda.len() {
+        sim.execute(
+            ACTOR,
+            Command::System(c6_sim::systems::SystemCommand::Congress(
+                c6_sim::congress::Command::Abstain { agenda },
+            )),
+        )
+        .unwrap();
+    }
     sim.execute(ACTOR, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, 197);
     assert_eq!(sim.game.world.era, StartEra::Renaissance.era());
