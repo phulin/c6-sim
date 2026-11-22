@@ -386,19 +386,18 @@ fn check_feature_clearing(
     player: &Player,
     preserve_feature: bool,
     facts: &ConstructionFacts,
-    map: &PlacementMap<'_>,
-    plot: PlotId,
+    tile: Option<&Plot>,
     uncertain: &mut Option<String>,
 ) -> Result<(), String> {
     require(
-        map.check(plot, |tile| {
+        check_tile(tile, |tile| {
             !tile.feature.is_some_and(Feature::is_fire_affected)
         }),
         "wait for vegetation to regrow before construction",
         uncertain,
     )?;
     require(
-        map.check(plot, |tile| {
+        check_tile(tile, |tile| {
             preserve_feature
                 || tile.feature.is_none_or(|feature| {
                     (crate::feature_removal::definition(feature).is_none()
@@ -575,17 +574,28 @@ impl Check {
     }
 }
 fn require(check: Check, message: &str, uncertain: &mut Option<String>) -> Result<(), String> {
+    require_with(check, || message.into(), uncertain)
+}
+
+fn require_with(
+    check: Check,
+    message: impl FnOnce() -> String,
+    uncertain: &mut Option<String>,
+) -> Result<(), String> {
     match check {
         Check::Yes => Ok(()),
-        Check::No => Err(message.into()),
+        Check::No => Err(message()),
         Check::Unknown => {
-            if uncertain.is_none() {
-                *uncertain = Some(message.into());
-            }
+            uncertain.get_or_insert_with(message);
             Ok(())
         }
     }
 }
+
+fn check_tile(tile: Option<&Plot>, predicate: impl FnOnce(&Plot) -> bool) -> Check {
+    tile.map_or(Check::Unknown, |p| Check::from(predicate(p)))
+}
+
 fn gate(gate: Option<&Result<(), String>>, uncertain: &mut Option<String>) -> Result<(), String> {
     match gate {
         Some(result) => result.clone(),
@@ -656,8 +666,7 @@ impl<'a> PlacementMap<'a> {
         self.continents.get(&id)
     }
     fn check(&self, id: PlotId, predicate: impl FnOnce(&Plot) -> bool) -> Check {
-        self.tile(id)
-            .map_or(Check::Unknown, |p| Check::from(predicate(p)))
+        check_tile(self.tile(id), predicate)
     }
     fn dam(
         &self,
@@ -1015,6 +1024,7 @@ pub(crate) fn confirm_spatial_acquisition(
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
+        district_discovery: None,
     };
     let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
         AcquisitionMethod::Purchase {
@@ -1040,6 +1050,37 @@ struct ConstructionContext<'a> {
     speed_percent: u32,
     /// Admission only projects facts for the requested order and these candidates.
     fundable_successors: Option<&'a [UnitOrder]>,
+    district_discovery: Option<&'a DistrictDiscovery<'a>>,
+}
+
+struct DistrictDiscovery<'a> {
+    unlocked: BTreeMap<&'a str, &'a DistrictDef>,
+    hallstatt: bool,
+    religious_convert: bool,
+    preserve_feature: bool,
+    specialty_capacity_bonus: usize,
+}
+
+impl<'a> DistrictDiscovery<'a> {
+    fn new(content: &ContentAccess<'a>) -> Self {
+        use civilization::traits::{Trait, has, specialty_district_capacity_bonus};
+        let (rules, player) = (content.rules, content.player);
+        Self {
+            unlocked: rules
+                .districts
+                .iter()
+                .filter(|(kind, def)| {
+                    kind.as_str() != "city_center"
+                        && district_unlock(content, kind, &def.requirements).is_ok()
+                })
+                .map(|(kind, def)| (kind.as_str(), def))
+                .collect(),
+            hallstatt: has(rules, player, Trait::Hallstatt),
+            religious_convert: has(rules, player, Trait::ReligiousConvert),
+            preserve_feature: has(rules, player, Trait::NineDragonRiverDelta),
+            specialty_capacity_bonus: specialty_district_capacity_bonus(rules, player) as usize,
+        }
+    }
 }
 
 fn district_unlock(
@@ -1072,23 +1113,14 @@ fn district_unlock(
     unlocked.then_some(()).ok_or("district prerequisites unmet")
 }
 
-fn district_placement(
-    context: &ConstructionContext<'_>,
-    plot: PlotId,
-    kind: &str,
-    uncertain: &mut Option<String>,
-) -> Result<Option<DistrictId>, String> {
-    district_placement_inner(context, plot, kind, uncertain, None, false)
-}
-
-fn district_placement_inner(
-    context: &ConstructionContext<'_>,
+fn district_placement<'a>(
+    context: &ConstructionContext<'a>,
     plot: PlotId,
     kind: &str,
     uncertain: &mut Option<String>,
     virtual_water: Option<PlotId>,
     bonus: bool,
-) -> Result<Option<DistrictId>, String> {
+) -> Result<(Option<DistrictId>, &'a DistrictDef), String> {
     let ConstructionContext {
         content,
         city_id: city,
@@ -1096,15 +1128,19 @@ fn district_placement_inner(
         city_facts,
         facts,
         map,
+        district_discovery,
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let def = rules.districts.get(kind).ok_or("unknown district")?;
-    district_unlock(content, kind, &def.requirements)?;
-    if kind == "city_center"
-        || !c.territory.contains(&plot)
-        || map.geometry.distance(c.plot, plot).is_none_or(|d| d > 3)
-    {
+    let def = if let Some(def) = district_discovery.and_then(|d| d.unlocked.get(kind)) {
+        *def
+    } else {
+        let def = rules.districts.get(kind).ok_or("unknown district")?;
+        district_unlock(content, kind, &def.requirements)?;
+        def
+    };
+    let distance = map.geometry.distance(c.plot, plot);
+    if kind == "city_center" || !c.territory.contains(&plot) || distance.is_none_or(|d| d > 3) {
         return Err("invalid district plot".into());
     }
     if facts.protected_plots.contains(&plot) {
@@ -1125,7 +1161,7 @@ fn district_placement_inner(
         if !bonus && c.production_bank.investments.iter().any(|entry| {
             matches!(&entry.item, Production::Wonder{layout: WonderLayout::Canal(plan),..} if plan.districts.iter().any(|d| d.plot==plot))
         }) { return Err("Canal site belongs to a wonder commitment".into()); }
-        return Ok(Some(*id));
+        return Ok((Some(*id), def));
     }
     if crate::ordinary_content::government_plaza_district(rules, kind)
         && map.districts.values().any(|d| {
@@ -1152,8 +1188,13 @@ fn district_placement_inner(
             .filter(|(_, d)| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
             .count()
             >= crate::city_economy::specialty_district_cap(c.population)
-                + crate::civilization::traits::specialty_district_capacity_bonus(rules, player)
-                    as usize
+                + district_discovery.map_or_else(
+                    || {
+                        civilization::traits::specialty_district_capacity_bonus(rules, player)
+                            as usize
+                    },
+                    |d| d.specialty_capacity_bonus,
+                )
                 + city_facts.extra_specialty_districts as usize
     {
         return Err("specialty district population limit".into());
@@ -1162,27 +1203,27 @@ fn district_placement_inner(
         return Err("district population requirement unmet".into());
     }
     use crate::civilization::traits::{Trait, has};
-    if has(rules, player, Trait::Hallstatt)
-        && def.specialty
-        && map.geometry.distance(c.plot, plot) == Some(1)
+    if def.specialty
+        && distance == Some(1)
+        && district_discovery.map_or_else(|| has(rules, player, Trait::Hallstatt), |d| d.hallstatt)
     {
         return Err("Gaul specialty districts cannot adjoin a City Center".into());
     }
-    if has(rules, player, Trait::ReligiousConvert)
-        && civilization::is_kind(rules, ContentKind::District, kind, "holy_site")
+    if district_discovery.map_or_else(
+        || has(rules, player, Trait::ReligiousConvert),
+        |d| d.religious_convert,
+    ) && civilization::is_kind(rules, ContentKind::District, kind, "holy_site")
     {
         return Err("Mvemba cannot construct Holy Sites".into());
     }
-    check_feature_clearing(
-        player,
-        has(rules, player, Trait::NineDragonRiverDelta),
-        facts,
-        map,
-        plot,
-        uncertain,
-    )?;
+    let preserve_feature = district_discovery.map_or_else(
+        || has(rules, player, Trait::NineDragonRiverDelta),
+        |d| d.preserve_feature,
+    );
+    let tile = map.tile(plot);
+    check_feature_clearing(player, preserve_feature, facts, tile, uncertain)?;
     require(
-        map.check(plot, |tile| {
+        check_tile(tile, |tile| {
             tile.resource.as_ref().is_none_or(|key| {
                 rules.resources.get(key).is_none_or(|resource| {
                     resource.class != ResourceClass::Bonus
@@ -1197,7 +1238,7 @@ fn district_placement_inner(
         uncertain,
     )?;
     require(
-        map.check(plot, |p| {
+        check_tile(tile, |p| {
             p.owner == Some(c.owner)
                 && p.city.is_none()
                 && p.district.is_none()
@@ -1218,17 +1259,13 @@ fn district_placement_inner(
         uncertain,
     )?;
     require(
-        map.check(plot, |p| def.coastal == super::is_water(p)),
+        check_tile(tile, |p| def.coastal == super::is_water(p)),
         "district land/coast placement mismatch",
         uncertain,
     )?;
-    if has(rules, player, Trait::NineDragonRiverDelta)
-        && def.specialty
-        && !def.coastal
-        && kind != "thanh"
-    {
+    if preserve_feature && def.specialty && !def.coastal && kind != "thanh" {
         require(
-            map.check(plot, |p| {
+            check_tile(tile, |p| {
                 matches!(
                     p.feature,
                     Some(Feature::Woods | Feature::Rainforest | Feature::Marsh)
@@ -1245,7 +1282,7 @@ fn district_placement_inner(
         crate::space_race::SPACEPORT,
     ) {
         require(
-            map.check(plot, |p| !p.hills),
+            check_tile(tile, |p| !p.hills),
             "Spaceport requires flat land",
             uncertain,
         )?;
@@ -1268,12 +1305,12 @@ fn district_placement_inner(
     }
     if matches!(kind, "seowon" | "acropolis") {
         require(
-            map.check(plot, |p| p.hills),
+            check_tile(tile, |p| p.hills),
             "unique district requires hills",
             uncertain,
         )?;
     }
-    Ok(None)
+    Ok((None, def))
 }
 
 fn assess_district_purchase(
@@ -1362,9 +1399,7 @@ fn canal_plans(
                 continue;
             }
             let mut uncertain = None;
-            if district_placement_inner(context, side, kind, &mut uncertain, Some(plot), true)
-                .is_err()
-            {
+            if district_placement(context, side, kind, &mut uncertain, Some(plot), true).is_err() {
                 combinations.clear();
                 break;
             }
@@ -1476,9 +1511,10 @@ fn wonder_placement(
     }
     // Keep the existing wonder clearing-technology admission profile even for
     // the two explicitly vegetation-retaining wonders.
-    check_feature_clearing(player, false, facts, map, plot, uncertain)?;
+    let tile = map.tile(plot);
+    check_feature_clearing(player, false, facts, tile, uncertain)?;
     require(
-        map.check(plot, |p| {
+        check_tile(tile, |p| {
             p.resource.as_ref().is_none_or(|key| {
                 rules.resources.get(key).is_some_and(|r| match r.class {
                     ResourceClass::Bonus => r
@@ -1501,7 +1537,7 @@ fn wonder_placement(
 
     let mountain = def.placement.contains(&WonderPlacement::Mountain);
     require(
-        map.check(plot, |p| {
+        check_tile(tile, |p| {
             p.owner == Some(c.owner)
                 && p.city.is_none()
                 && p.district.is_none()
@@ -1517,24 +1553,24 @@ fn wonder_placement(
         use WonderPlacement::*;
         let check = match placement {
             FoundedReligion => Check::from(player.religion.is_some()),
-            Land => map.check(plot, |p| {
+            Land => check_tile(tile, |p| {
                 !super::is_water(p) && p.terrain != TileTerrain::Mountain
             }),
-            Flat => map.check(plot, |p| !p.hills),
-            Hills => map.check(plot, |p| p.hills),
-            Water => map.check(plot, super::is_water),
-            Coast => map
-                .check(plot, |p| p.terrain == TileTerrain::Coast)
-                .and(map.lake(plot).not()),
+            Flat => check_tile(tile, |p| !p.hills),
+            Hills => check_tile(tile, |p| p.hills),
+            Water => check_tile(tile, super::is_water),
+            Coast => {
+                check_tile(tile, |p| p.terrain == TileTerrain::Coast).and(map.lake(plot).not())
+            }
             Lake => map.lake(plot),
-            Mountain => map.check(plot, |p| p.terrain == TileTerrain::Mountain),
+            Mountain => check_tile(tile, |p| p.terrain == TileTerrain::Mountain),
             AdjacentLand => map.any(adjacent.iter().copied(), |id| {
                 map.check(id, |p| !super::is_water(p))
             }),
             AdjacentCoast => map.any(adjacent.iter().copied(), |id| {
                 map.check(id, super::is_water).and(map.lake(id).not())
             }),
-            River | AdjacentRiver => map.check(plot, |p| p.river),
+            River | AdjacentRiver => check_tile(tile, |p| p.river),
             AdjacentMountain => map.any(adjacent.iter().copied(), |id| {
                 map.check(id, |p| p.terrain == TileTerrain::Mountain)
             }),
@@ -1582,18 +1618,18 @@ fn wonder_placement(
                         .is_some_and(|i| i.kind == *k && !i.pillaged)
                 })
             }),
-            Feature(f) => map.check(plot, |p| p.feature == Some(*f)),
+            Feature(f) => check_tile(tile, |p| p.feature == Some(*f)),
             FeatureEither(a, b) => {
-                map.check(plot, |p| p.feature == Some(*a) || p.feature == Some(*b))
+                check_tile(tile, |p| p.feature == Some(*a) || p.feature == Some(*b))
             }
-            Terrain(t) => map.check(plot, |p| p.terrain == *t),
-            GrasslandOrPlains => map.check(plot, |p| {
+            Terrain(t) => check_tile(tile, |p| p.terrain == *t),
+            GrasslandOrPlains => check_tile(tile, |p| {
                 matches!(p.terrain, TileTerrain::Grassland | TileTerrain::Plains)
             }),
-            TundraOrSnow => map.check(plot, |p| {
+            TundraOrSnow => check_tile(tile, |p| {
                 matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
             }),
-            NotTundraSnow => map.check(plot, |p| {
+            NotTundraSnow => check_tile(tile, |p| {
                 !matches!(p.terrain, TileTerrain::Tundra | TileTerrain::Snow)
             }),
             ContinentDifferent => match (map.continent(plot), facts.original_capital_continent) {
@@ -1639,9 +1675,9 @@ fn wonder_placement(
                 None => Check::Unknown,
             },
         };
-        require(
+        require_with(
             check,
-            &format!("wonder {kind} placement requirement {placement:?} unmet"),
+            || format!("wonder {kind} placement requirement {placement:?} unmet"),
             uncertain,
         )?;
     }
@@ -1950,7 +1986,7 @@ fn eligibility(
             &d.requirements
         }
         Production::District { kind, plot, layout } => {
-            let placed = district_placement(context, *plot, kind, unknown)?;
+            let (placed, def) = district_placement(context, *plot, kind, unknown, None, false)?;
             if kind == "dam" {
                 assessment.dam_river_unconfirmed = map.dam(*plot, placed.is_some(), unknown)?;
             }
@@ -1959,7 +1995,7 @@ fn eligibility(
             {
                 return Err("malformed Canal ports".into());
             }
-            let expected = if rules.districts[kind].naval_passage {
+            let expected = if def.naval_passage {
                 placed
                     .and_then(|id| map.districts.get(&id).map(|d| vec![d.layout.clone()]))
                     .or_else(|| {
@@ -2571,6 +2607,7 @@ fn truth_acquisition_assessment(
         expedition_destination: expedition_destination(game),
         speed_percent,
         fundable_successors: Some(&successors),
+        district_discovery: None,
     };
     let assessment = eligibility(&context, item, method)?;
     if let Some(reason) = assessment.uncertain {
@@ -2624,6 +2661,7 @@ pub fn canal_wonder_plans(
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
+        district_discovery: None,
     };
     canal_plans(&context, plot).0
 }
@@ -2654,6 +2692,7 @@ pub(crate) fn truth_wonder_placement(
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
+        district_discovery: None,
     };
     let mut uncertain = None;
     wonder_placement(&context, plot, kind, &mut uncertain)?;
@@ -2888,16 +2927,14 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         .collect();
     // These gates apply to new sites and to existing commitments. Apply them
     // once per observation before expanding each catalog key across territory.
-    let districts: Vec<_> = rules
-        .districts
-        .iter()
-        .filter(|(kind, def)| district_unlock(&content, kind, &def.requirements).is_ok())
-        .collect();
+    let district_discovery = DistrictDiscovery::new(&content);
     let wonders: Vec<_> = rules
         .wonders
         .iter()
         .filter(|(kind, def)| {
-            !facts.completed_wonders.contains(*kind) && prerequisites_met(&def.requirements)
+            !facts.completed_wonders.contains(*kind)
+                && prerequisites_met(&def.requirements)
+                && facts.start_era.allows_wonder(rules, def)
         })
         .map(|(kind, _)| {
             (
@@ -2923,13 +2960,14 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             expedition_destination,
             speed_percent: o.game_speed_percent.unwrap_or(100),
             fundable_successors: None,
+            district_discovery: Some(&district_discovery),
         };
         let mut items = Vec::new();
         for &plot in &c.territory {
-            for &(kind, def) in &districts {
+            for (&kind, &def) in &district_discovery.unlocked {
                 if !def.naval_passage {
                     items.push(Production::District {
-                        kind: kind.clone(),
+                        kind: kind.into(),
                         plot,
                         layout: DistrictLayout::SinglePlot,
                     });
@@ -2939,7 +2977,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                     .find(|d| d.plot == plot && d.city == *city && d.kind == kind)
                 {
                     items.push(Production::District {
-                        kind: kind.clone(),
+                        kind: kind.into(),
                         plot,
                         layout: d.layout.clone(),
                     });
@@ -2949,7 +2987,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                     })
                 {
                     items.extend(pairs.into_iter().map(|ports| Production::District {
-                        kind: kind.clone(),
+                        kind: kind.into(),
                         plot,
                         layout: DistrictLayout::NavalPassage { ports },
                     }));

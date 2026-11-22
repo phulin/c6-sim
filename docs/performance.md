@@ -259,6 +259,45 @@ Median elapsed time fell by 60–90% across these fixtures. Other development
 builds were running on the host, which widened timing ranges. Observation
 construction and the rest of decision enumeration were outside the timed region.
 
+## District and wonder placement discovery
+
+```sh
+cargo build --locked --release --bin c6-sim --example query_bench
+taskset -c 5 target/release/examples/query_bench 350 --construction
+taskset -c 5 target/release/c6-sim --seed 1 --turns 212 --width 32 --height 20 --players 3 --city-states 1 --barbarians false --start-era renaissance --games 2 --benchmark --json
+```
+
+A CPU-clock sample of the construction probe at `9a15f12` found district
+unlock checks, civilization placement traits, and eager formatting of wonder
+requirements on 8%, 8%, and 6% of recorded stacks, respectively. Renaissance
+self-play spent about 11% of its sampled stacks in production choice discovery.
+
+Discovery reuses the owner's district unlocks and placement traits across
+cities and applies Start Era wonder restrictions before generating layouts.
+Each placement reuses its target tile, and wonder checks format detailed
+reasons on rejection or when recording the first uncertainty.
+
+On 2026-11-22, default release builds at `9a15f12` and with this change ran
+three interleaved trials each on vCPU 5 of the AMD EPYC 7642 guest with
+rustc 1.98.1. For the supplemental Renaissance row, the four-city query probe
+installs technologies and civics through the Renaissance in place of the full
+catalog. Family counts and ordered checksums matched in every trial.
+
+| Cities | Research | Families | Ordered checksum | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Starting | 5 | `38d539d4d597ebcf` | 106.0 (95.2–161.6) | 91.6 (90.4–93.6) |
+| 4 | Starting | 24 | `7a3ebec06f85fa35` | 325.6 (323.9–325.7) | 272.7 (267.6–274.8) |
+| 4 | Through Renaissance | 1,433 | `370c41b86d62e20e` | 11,738 (11,717–12,053) | 7,620 (7,465–7,621) |
+| 4 | All | 1,740 | `ef3b4d6ce6b45e64` | 17,497 (17,402–18,906) | 11,167 (11,021–11,519) |
+
+The four-city queries took 16–36% less time at the median. The two-seed
+Renaissance self-play run completed 2,398 actions and took 6.58 seconds
+(6.54–6.65) at baseline and 6.44 seconds (6.35–6.56) with the update. The
+end-to-end timing ranges overlap. Across both Renaissance seeds and a 24×16
+Ancient start through round 35, replay checksums matched for ordered construction
+facts, action spaces, selected commands, execution reports, and final snapshots
+including all RNG streams, covering 6,487 actions.
+
 ## Trade order discovery
 
 ```sh
