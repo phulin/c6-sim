@@ -503,6 +503,15 @@ pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
 /// A free-civic prize finishes the externally selected civic. With no selection,
 /// its credit waits for the ordinary ChooseCivic command; no new modal policy.
 pub fn on_civic_selected(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
+    on_civic_selected_with_planning(rules, game, actor, None)
+}
+
+pub(crate) fn on_civic_selected_with_planning(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    compiled: Option<&crate::research::planning::Compiled>,
+) -> bool {
     if game
         .systems
         .congress
@@ -519,7 +528,9 @@ pub fn on_civic_selected(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> b
     else {
         return false;
     };
-    if crate::engine::grant_research(rules, game, actor, &key, true) == Ok(true) {
+    if crate::engine::grant_research_with_planning(rules, game, actor, &key, true, compiled)
+        == Ok(true)
+    {
         game.systems
             .congress
             .prize_credits

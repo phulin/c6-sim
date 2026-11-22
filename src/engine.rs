@@ -26,6 +26,7 @@ use crate::{
     ids::*,
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
     modifier::UnitAcquisitionSource,
+    research::planning::Compiled,
     rules::Ruleset,
     visibility::Observation,
 };
@@ -45,6 +46,7 @@ pub struct DecisionSession<'a> {
     simulator: &'a mut Simulator,
     publication: events::PublicationState,
     verify: bool,
+    research: Compiled,
 }
 
 impl DecisionSession<'_> {
@@ -53,11 +55,16 @@ impl DecisionSession<'_> {
     }
 
     pub fn decision_frame(&self) -> Result<crate::policy::DecisionFrame, Error> {
-        self.simulator.decision_frame()
+        self.simulator
+            .decision_frame_with_planning(Some(&self.research))
     }
 
     pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {
-        crate::policy::self_play_inputs(&self.simulator.rules, &self.simulator.game)
+        crate::policy::self_play_inputs(
+            &self.simulator.rules,
+            &self.simulator.game,
+            &self.research,
+        )
     }
 
     pub(crate) fn next_policy_seed(&mut self) -> u64 {
@@ -66,9 +73,12 @@ impl DecisionSession<'_> {
 
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         if !self.verify {
-            return self
-                .simulator
-                .execute_with_publication(actor, command, &mut self.publication);
+            return self.simulator.execute_with_publication(
+                actor,
+                command,
+                &mut self.publication,
+                Some(&self.research),
+            );
         }
         let mut oracle = Simulator {
             rules: Arc::clone(&self.simulator.rules),
@@ -77,9 +87,12 @@ impl DecisionSession<'_> {
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
-        let actual = self
-            .simulator
-            .execute_with_publication(actor, command, &mut self.publication);
+        let actual = self.simulator.execute_with_publication(
+            actor,
+            command,
+            &mut self.publication,
+            Some(&self.research),
+        );
         assert_eq!(
             serde_json::to_value(&actual).expect("command result is serializable"),
             serde_json::to_value(&expected).expect("command result is serializable"),
@@ -255,15 +268,22 @@ impl Simulator {
     /// or `C6_FULL_PUBLICATION=1` to use only the full publisher.
     pub fn decision_session(&mut self) -> DecisionSession<'_> {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
+        let research = Compiled::new(&self.rules, &self.game);
         DecisionSession {
             simulator: self,
             publication: events::PublicationState::managed(!force_full),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
+            research,
         }
     }
 
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
-        self.execute_with_publication(actor, command, &mut events::PublicationState::default())
+        self.execute_with_publication(
+            actor,
+            command,
+            &mut events::PublicationState::default(),
+            None,
+        )
     }
 
     fn execute_with_publication(
@@ -271,12 +291,13 @@ impl Simulator {
         actor: PlayerId,
         command: Command,
         publication: &mut events::PublicationState,
+        compiled: Option<&Compiled>,
     ) -> Result<Report, Error> {
         self.validate_actor(actor)?;
         let opening_turn = self.game.turn;
         let changes = publication.command(&self.rules, &self.game, actor, &command);
-        let action =
-            actions::prepare(&self.rules, &self.game, actor, command).map_err(Error::Invalid)?;
+        let action = actions::prepare(&self.rules, &self.game, actor, command, compiled)
+            .map_err(Error::Invalid)?;
         let routed_unit = match &action {
             actions::PreparedAction::UnitOrder(plan) => plan.routed_unit(),
             _ => None,
@@ -286,7 +307,7 @@ impl Simulator {
         let actions::AppliedAction {
             mut events,
             movement,
-        } = actions::apply(&self.rules, &mut self.game, actor, action);
+        } = actions::apply(&self.rules, &mut self.game, actor, action, compiled);
         if let Some(unit) = routed_unit {
             routes::advance(&self.rules, &mut self.game, unit, &mut events, publication);
         }
@@ -447,6 +468,17 @@ pub fn grant_research(
     key: &str,
     civic: bool,
 ) -> Result<bool, String> {
+    grant_research_with_planning(rules, game, actor, key, civic, None)
+}
+
+pub(crate) fn grant_research_with_planning(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    civic: bool,
+    compiled: Option<&Compiled>,
+) -> Result<bool, String> {
     let definition = if civic {
         rules.civics.get(key)
     } else {
@@ -502,7 +534,7 @@ pub fn grant_research(
             }
         }
     }
-    crate::research::share_completion_boost(rules, game, actor, key, kind);
+    crate::research::share_completion_boost(rules, game, actor, key, kind, compiled);
     emit_game_event(
         game,
         GameEvent::ResearchCompleted {
@@ -511,7 +543,7 @@ pub fn grant_research(
             civic,
         },
     );
-    crate::research::advance_destination(rules, game, actor, kind);
+    crate::research::advance_destination(rules, game, actor, kind, compiled);
     Ok(true)
 }
 

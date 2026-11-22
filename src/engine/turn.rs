@@ -8,6 +8,7 @@ pub(super) fn end_turn(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
 ) {
     let player = game.players.get_mut(actor).unwrap();
     player.free_configuration = false;
@@ -17,7 +18,7 @@ pub(super) fn end_turn(
     settle_fortification(rules, game, actor);
     events.extend(crate::systems::settle_end_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
-    advance_after_activation(rules, game, actor, events);
+    advance_after_activation(rules, game, actor, events, compiled);
 }
 
 /// Sequence the next activation after upkeep or voluntary removal of the actor.
@@ -26,6 +27,7 @@ pub(super) fn advance_after_activation(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
 ) {
     let mut previous = actor;
     while !finish_if_no_surviving_majors(game, events) {
@@ -42,7 +44,7 @@ pub(super) fn advance_after_activation(
         } else {
             next
         };
-        if begin_activation(rules, game, next, round, events) {
+        if begin_activation(rules, game, next, round, events, compiled) {
             if game.phase != Phase::Finished {
                 events.push(format!("Turn {} player {}", game.turn, next.0));
             }
@@ -117,9 +119,9 @@ pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     let mut trace = Vec::new();
     let actor = game.active_player;
     if !finish_if_no_surviving_majors(game, &mut trace)
-        && !begin_activation(rules, game, actor, true, &mut trace)
+        && !begin_activation(rules, game, actor, true, &mut trace, None)
     {
-        advance_after_activation(rules, game, actor, &mut trace);
+        advance_after_activation(rules, game, actor, &mut trace, None);
     }
     publish_decisions(rules, game, &mut trace);
 }
@@ -131,6 +133,7 @@ fn begin_activation(
     actor: PlayerId,
     starts_round: bool,
     events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
 ) -> bool {
     if finish_at_activation(rules, game, actor, starts_round, events) {
         return true;
@@ -145,7 +148,7 @@ fn begin_activation(
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
-    settle_owner_economy(rules, game, actor, events);
+    settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.
     crate::government::begin_activation(game, actor);
     if finish_if_no_surviving_majors(game, events)
@@ -207,10 +210,11 @@ fn settle_owner_economy(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
 ) {
     // Capture travel speed before production can launch or accelerate an expedition.
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
-    let mut opening_cities = settle_owner_income(rules, game, actor, events);
+    let mut opening_cities = settle_owner_income(rules, game, actor, events, compiled);
     if crate::religion::settle_passive_spread(rules, game, actor) {
         settle_semantic_effects(rules, game, events);
         opening_cities = OwnerIncome::read(rules, game, actor).cities;
@@ -317,6 +321,7 @@ impl OwnerIncome {
         actor: PlayerId,
         kind: ResearchKind,
         events: &mut Vec<String>,
+        compiled: Option<&Compiled>,
     ) -> bool {
         let city_total = match kind {
             ResearchKind::Technology => self.city_science,
@@ -325,7 +330,7 @@ impl OwnerIncome {
         let amount =
             query::RecurringResearchIncome::new(rules, game, actor, self.policy, self.founder)
                 .with_city_total(kind, city_total);
-        crate::research::credit_income(rules, game, actor, kind, amount)
+        crate::research::credit_income_with_planning(rules, game, actor, kind, amount, compiled)
             .expect("valid research track");
         if game.flow.pending_events.is_empty() {
             return false;
@@ -389,11 +394,19 @@ fn settle_owner_income(
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
 ) -> CitySettlements {
     // Credits and payments alone leave the income sources intact. A completed
     // Technology or Civic can change those sources before the next stage.
     let mut income = OwnerIncome::read(rules, game, actor);
-    if income.settle_research(rules, game, actor, ResearchKind::Technology, events) {
+    if income.settle_research(
+        rules,
+        game,
+        actor,
+        ResearchKind::Technology,
+        events,
+        compiled,
+    ) {
         income = OwnerIncome::read(rules, game, actor);
     }
     let old_penalty = crate::bankruptcy::amenity_penalty(game, actor);
@@ -414,7 +427,7 @@ fn settle_owner_income(
     if refresh {
         income = OwnerIncome::read(rules, game, actor);
     }
-    if income.settle_research(rules, game, actor, ResearchKind::Civic, events) {
+    if income.settle_research(rules, game, actor, ResearchKind::Civic, events, compiled) {
         income = OwnerIncome::read(rules, game, actor);
     }
     income.settle_faith(game, actor);

@@ -3,8 +3,9 @@ use crate::{
     engine::{Decision, Error, Obligation, Simulator},
     ids::PlayerId,
     model::{Game, Phase},
+    research::planning::Compiled,
     rules::Ruleset,
-    visibility::{Observation, observe_self_play, observe_with_rules},
+    visibility::{Observation, observe_decision},
 };
 
 /// The active player's observation and choices at one decision boundary.
@@ -62,8 +63,14 @@ impl Simulator {
     /// Returns `Error::GameOver` when play has ended and `Error::Invalid`
     /// if the active player's observation cannot be constructed.
     pub fn decision_frame(&self) -> Result<DecisionFrame, Error> {
-        let (observation, action_space) =
-            decision_inputs(&self.rules, &self.game, observe_with_rules)?;
+        self.decision_frame_with_planning(None)
+    }
+
+    pub(crate) fn decision_frame_with_planning(
+        &self,
+        compiled: Option<&Compiled>,
+    ) -> Result<DecisionFrame, Error> {
+        let (observation, action_space) = decision_inputs(&self.rules, &self.game, true, compiled)?;
         Ok(DecisionFrame {
             observation,
             action_space,
@@ -74,19 +81,28 @@ impl Simulator {
 pub(crate) fn self_play_inputs(
     rules: &Ruleset,
     game: &Game,
+    compiled: &Compiled,
 ) -> Result<(Observation, ActionSpace), Error> {
-    decision_inputs(rules, game, observe_self_play)
+    decision_inputs(rules, game, false, Some(compiled))
 }
 
 fn decision_inputs(
     rules: &Ruleset,
     game: &Game,
-    observe: fn(&Ruleset, &Game, PlayerId) -> Result<Observation, String>,
+    include_display_fields: bool,
+    compiled: Option<&Compiled>,
 ) -> Result<(Observation, ActionSpace), Error> {
     if game.phase == Phase::Finished || game.world.winner.is_some() {
         return Err(Error::GameOver);
     }
-    let observation = observe(rules, game, game.active_player).map_err(Error::Invalid)?;
+    let observation = observe_decision(
+        rules,
+        game,
+        game.active_player,
+        include_display_fields,
+        compiled,
+    )
+    .map_err(Error::Invalid)?;
     let action_space = from_observation(rules, &observation);
     Ok((observation, action_space))
 }

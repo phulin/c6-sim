@@ -221,7 +221,7 @@ pub(super) fn validate(
         validate_action_actor(rules, game, actor, cmd)?;
         return crate::systems::validate(rules, game, actor, system);
     }
-    prepare(rules, game, actor, cmd).map(|_| ())
+    prepare(rules, game, actor, cmd, None).map(|_| ())
 }
 
 fn highest_blocking_priority(
@@ -268,7 +268,16 @@ pub(super) fn retain_observed_primitives(
             observed_obligations
                 .iter()
                 .any(|need| priority.resolved_by(need, cmd))
-        }) && prepare_admitted(rules, game, actor, player, cmd, Some(observed_obligations)).is_ok()
+        }) && prepare_admitted(
+            rules,
+            game,
+            actor,
+            player,
+            cmd,
+            Some(observed_obligations),
+            None,
+        )
+        .is_ok()
     });
 }
 
@@ -277,9 +286,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
     game: &Game,
     actor: PlayerId,
     command: C,
+    compiled: Option<&Compiled>,
 ) -> Result<PreparedAction<'r, C>, String> {
     let player = validate_action_actor(rules, game, actor, command.borrow())?;
-    prepare_admitted(rules, game, actor, player, command, None)
+    prepare_admitted(rules, game, actor, player, command, None, compiled)
 }
 
 fn prepare_admitted<'r, C: Borrow<Command>>(
@@ -289,6 +299,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
     p: &Player,
     command: C,
     observed_obligations: Option<&[Obligation]>,
+    compiled: Option<&Compiled>,
 ) -> Result<PreparedAction<'r, C>, String> {
     let cmd = command.borrow();
     match cmd {
@@ -516,8 +527,9 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return Ok(PreparedAction::SelectResearch(plan));
         }
         Command::ChooseResearchDestination { kind, destination } => {
-            let plan = research::SelectionPlan::destination(rules, game, p, *kind, destination)
-                .ok_or("research destination unavailable")?;
+            let plan =
+                research::SelectionPlan::destination(rules, game, p, *kind, destination, compiled)
+                    .ok_or("research destination unavailable")?;
             return Ok(PreparedAction::SelectResearch(plan));
         }
         Command::CancelResearchDestination { kind } => {
@@ -1125,6 +1137,7 @@ pub(super) fn apply(
     game: &mut Game,
     actor: PlayerId,
     action: PreparedAction<'_, Command>,
+    compiled: Option<&Compiled>,
 ) -> AppliedAction {
     let mut events = Vec::new();
     let mut movement = None;
@@ -1196,7 +1209,13 @@ pub(super) fn apply(
                     .iter()
                     .any(|(_, player)| player.alive && player.kind == PlayerKind::Major)
                 {
-                    super::turn::advance_after_activation(rules, game, owner, &mut events);
+                    super::turn::advance_after_activation(
+                        rules,
+                        game,
+                        owner,
+                        &mut events,
+                        compiled,
+                    );
                 }
             }
         }
@@ -1270,7 +1289,7 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::SelectResearch(plan) => {
-            plan.apply(rules, game, actor)
+            plan.apply(rules, game, actor, compiled)
                 .expect("validated research selection");
         }
         PreparedAction::SelectProduction(plan) => {
@@ -1397,7 +1416,7 @@ pub(super) fn apply(
         PreparedAction::DefectionResponse(plan) => {
             events.extend(plan.apply(rules, game));
             if game.players.get(actor).is_some_and(|player| !player.alive) {
-                super::turn::advance_after_activation(rules, game, actor, &mut events);
+                super::turn::advance_after_activation(rules, game, actor, &mut events, compiled);
             }
         }
         PreparedAction::LevyArmy(plan) => {
@@ -1434,7 +1453,9 @@ pub(super) fn apply(
         PreparedAction::RockBand(plan) => {
             events.extend(rock_bands::apply_plan(rules, game, plan));
         }
-        PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
+        PreparedAction::Legacy(command) => {
+            apply_legacy(rules, game, actor, command, &mut events, compiled)
+        }
     }
     AppliedAction { events, movement }
 }
@@ -1560,6 +1581,7 @@ fn apply_legacy(
     actor: PlayerId,
     cmd: Command,
     events: &mut Vec<String>,
+    compiled: Option<&Compiled>,
 ) {
     match cmd {
         Command::Attack { .. } => unreachable!("attacks carry a prepared method"),
@@ -1617,7 +1639,7 @@ fn apply_legacy(
         Command::System(command) => {
             events.extend(crate::systems::apply(rules, game, actor, command))
         }
-        Command::EndTurn => super::turn::end_turn(rules, game, actor, events),
+        Command::EndTurn => super::turn::end_turn(rules, game, actor, events, compiled),
         Command::MoveUnit { .. }
         | Command::FoundCity { .. }
         | Command::SetProduction { .. }

@@ -4,6 +4,7 @@ pub mod planning;
 
 use std::{cmp::Ordering, collections::BTreeMap};
 
+use planning::Compiled;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -237,7 +238,7 @@ pub fn select(
     let player = game.players.get(actor).ok_or("unknown player")?;
     SelectionPlan::direct(rules, game, player, kind, &key)
         .ok_or("research unavailable")?
-        .apply(rules, game, actor)
+        .apply(rules, game, actor, None)
 }
 
 /// A checked change to a research track, applied immediately to the same game.
@@ -276,11 +277,12 @@ impl SelectionPlan {
         player: &Player,
         kind: ResearchKind,
         destination: &str,
+        compiled: Option<&Compiled>,
     ) -> Option<Self> {
         if !kind.track(player).is_new_destination(destination) {
             return None;
         }
-        let key = planning::next_item(rules, game, player, kind, destination)?;
+        let key = next_destination(rules, game, player, kind, destination, compiled)?;
         Some(Self {
             kind,
             change: SelectionChange::Select {
@@ -302,6 +304,7 @@ impl SelectionPlan {
         rules: &Ruleset,
         game: &mut Game,
         actor: PlayerId,
+        compiled: Option<&Compiled>,
     ) -> Result<(), String> {
         let track = self.kind.track_mut(game.players.get_mut(actor).unwrap());
         match self.change {
@@ -309,16 +312,34 @@ impl SelectionPlan {
                 let available = i64::from(track.overflow);
                 track.destination = destination;
                 track.selected = Some(key.clone());
-                if self.kind.is_civic() && crate::congress::on_civic_selected(rules, game, actor) {
+                if self.kind.is_civic()
+                    && crate::congress::on_civic_selected_with_planning(
+                        rules, game, actor, compiled,
+                    )
+                {
                     return Ok(());
                 }
-                spend_income(rules, game, actor, self.kind, &key, available)
+                spend_income(rules, game, actor, self.kind, &key, available, compiled)
             }
             SelectionChange::CancelDestination => {
                 track.destination = None;
                 Ok(())
             }
         }
+    }
+}
+
+fn next_destination<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    player: &Player,
+    kind: ResearchKind,
+    destination: &'a str,
+    compiled: Option<&'a Compiled>,
+) -> Option<&'a str> {
+    match compiled {
+        Some(graph) => graph.next_item(player, kind, destination),
+        None => planning::next_item(rules, game, player, kind, destination),
     }
 }
 
@@ -329,12 +350,13 @@ pub(crate) fn advance_destination(
     game: &mut Game,
     actor: PlayerId,
     kind: ResearchKind,
+    compiled: Option<&Compiled>,
 ) {
     let player = game.players.get(actor).unwrap();
     let Some(destination) = kind.track(player).destination.as_deref() else {
         return;
     };
-    let next = planning::next_item(rules, game, player, kind, destination).map(Key::from);
+    let next = next_destination(rules, game, player, kind, destination, compiled).map(Key::from);
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
     track.selected = next;
     if track.selected.is_none() {
@@ -349,6 +371,17 @@ pub fn credit_income(
     actor: PlayerId,
     kind: ResearchKind,
     amount: i32,
+) -> Result<(), String> {
+    credit_income_with_planning(rules, game, actor, kind, amount, None)
+}
+
+pub(crate) fn credit_income_with_planning(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    amount: i32,
+    compiled: Option<&Compiled>,
 ) -> Result<(), String> {
     if amount < 0 {
         return Err("negative research income".into());
@@ -367,13 +400,13 @@ pub fn credit_income(
     }
     if kind.is_civic()
         && track.destination.is_some()
-        && crate::congress::on_civic_selected(rules, game, actor)
+        && crate::congress::on_civic_selected_with_planning(rules, game, actor, compiled)
     {
         kind.track_mut(game.players.get_mut(actor).unwrap())
             .overflow = available.min(i64::from(i32::MAX)) as i32;
         return Ok(());
     }
-    spend_income(rules, game, actor, kind, &key, available)
+    spend_income(rules, game, actor, kind, &key, available, compiled)
 }
 
 fn spend_income(
@@ -383,6 +416,7 @@ fn spend_income(
     kind: ResearchKind,
     key: &str,
     available: i64,
+    compiled: Option<&Compiled>,
 ) -> Result<(), String> {
     let price = full_cost(rules, game, kind, key).expect("known research");
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
@@ -396,7 +430,14 @@ fn spend_income(
         }
     }
     if spent == remaining {
-        crate::engine::grant_research(rules, game, actor, key, kind.is_civic())?;
+        crate::engine::grant_research_with_planning(
+            rules,
+            game,
+            actor,
+            key,
+            kind.is_civic(),
+            compiled,
+        )?;
     }
     Ok(())
 }
@@ -422,6 +463,7 @@ pub(crate) fn share_completion_boost(
     actor: PlayerId,
     key: &str,
     kind: ResearchKind,
+    compiled: Option<&Compiled>,
 ) {
     let Some(team) = game.players.get(actor).and_then(|p| p.team) else {
         return;
@@ -446,15 +488,15 @@ pub(crate) fn share_completion_boost(
             key,
             kind,
             price,
-            BoostSource::Team(row_percent),
+            BoostSource::Team(row_percent, compiled),
         );
     }
 }
 
 #[derive(Clone, Copy)]
-enum BoostSource {
+enum BoostSource<'a> {
     Explicit(Option<i32>),
-    Team(Option<i32>),
+    Team(Option<i32>, Option<&'a Compiled>),
 }
 
 /// Credit an item's one-time Eureka or Inspiration. Credit is capped by the
@@ -487,12 +529,12 @@ fn grant_boost_at_price(
     key: &str,
     kind: ResearchKind,
     price: i32,
-    source: BoostSource,
+    source: BoostSource<'_>,
 ) -> bool {
     let player = game.players.get(actor).unwrap();
     let eligible = match source {
         BoostSource::Explicit(_) => kind.can_receive_boost(player, key),
-        BoostSource::Team(_) => !kind.completed(player, key) && !kind.boosted(player, key),
+        BoostSource::Team(..) => !kind.completed(player, key) && !kind.boosted(player, key),
     };
     if !eligible {
         return false;
@@ -500,7 +542,7 @@ fn grant_boost_at_price(
     let civic = kind.is_civic();
     let remaining = remaining_at_price(player, kind, key, price);
     let available =
-        matches!(source, BoostSource::Team(_)) || kind.available(rules, game, player, key);
+        matches!(source, BoostSource::Team(..)) || kind.available(rules, game, player, key);
     let babylon = !civic
         && crate::civilization::traits::has(
             rules,
@@ -515,7 +557,7 @@ fn grant_boost_at_price(
         ResearchKind::Civic => player.boosted_civics.insert(key.into()),
     };
     let credit = match source {
-        BoostSource::Explicit(Some(percent)) | BoostSource::Team(Some(percent)) => {
+        BoostSource::Explicit(Some(percent)) | BoostSource::Team(Some(percent), _) => {
             stock_boost_credit(price, percent, bonus)
         }
         // Explicit scenario and custom grants can target items without a stock row.
@@ -524,7 +566,7 @@ fn grant_boost_at_price(
             (i64::from(price) * i64::from(percent) / 100) as i32
         }
         // The trigger is recorded even when the research has no Boost row.
-        BoostSource::Team(None) => return true,
+        BoostSource::Team(None, _) => return true,
     }
     .min(remaining);
     crate::diplomacy::on_quest_research_boosted(rules, game, actor, key, civic);
@@ -541,7 +583,11 @@ fn grant_boost_at_price(
     }
     crate::environment::research_boosted(game, actor, key, civic);
     if babylon || (available && credit == remaining) {
-        crate::engine::grant_research(rules, game, actor, key, civic)
+        let compiled = match source {
+            BoostSource::Explicit(_) => None,
+            BoostSource::Team(_, compiled) => compiled,
+        };
+        crate::engine::grant_research_with_planning(rules, game, actor, key, civic, compiled)
             .expect("boost completes a known, unfinished item");
     }
     true

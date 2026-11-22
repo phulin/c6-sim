@@ -1343,23 +1343,15 @@ pub fn observe_with_rules(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    observe_decision(rules, game, actor, true)
+    observe_decision(rules, game, actor, true, None)
 }
 
-/// Decision inputs for the built-in policies and action enumerator.
-pub(crate) fn observe_self_play(
-    rules: &crate::rules::Ruleset,
-    game: &Game,
-    actor: PlayerId,
-) -> Result<Observation, String> {
-    observe_decision(rules, game, actor, false)
-}
-
-fn observe_decision(
+pub(crate) fn observe_decision(
     rules: &crate::rules::Ruleset,
     game: &Game,
     actor: PlayerId,
     full_observation: bool,
+    compiled: Option<&crate::research::planning::Compiled>,
 ) -> Result<Observation, String> {
     let mut view = observe_base(rules, game, actor, ObservationMode::Full)?;
     let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
@@ -1398,11 +1390,10 @@ fn observe_decision(
     view.domains = DomainViews {
         research_layout: full_observation
             .then(|| crate::research::layout::observe(rules, game, &view.player)),
-        research_trees: Some(crate::research::planning::observe(
-            rules,
-            game,
-            &view.player,
-        )),
+        research_trees: Some(match compiled {
+            Some(graph) => graph.observe(game, &view.player),
+            None => crate::research::planning::observe(rules, game, &view.player),
+        }),
         derived_appeal: Some(
             view.visible
                 .iter()

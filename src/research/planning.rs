@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
 use crate::{
+    ids::Id,
     model::{Era, Game, Key, Player},
     rules::Ruleset,
 };
@@ -46,6 +47,7 @@ impl Graph {
                     .get(key)
                     .map(|node| node.prerequisites.as_slice())
             },
+            key_edges,
             |_| false,
         )?;
         Some(quote(items, self.overflow, |key| {
@@ -71,16 +73,17 @@ impl View {
 
 /// Visit visible, reachable items one time, adding the lowest stable key
 /// whenever all its prerequisites have been satisfied.
-fn order<'a>(
-    nodes: &BTreeMap<&'a str, &'a [Key]>,
-    completed: impl Fn(&str) -> bool,
-) -> Vec<&'a str> {
+fn order<I: Copy + Ord, P: Copy, Edges: Iterator<Item = I>>(
+    nodes: &BTreeMap<I, P>,
+    edges: impl Fn(P) -> Edges,
+    completed: impl Fn(I) -> bool,
+) -> Vec<I> {
     let mut prerequisites_left = BTreeMap::new();
-    let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut dependents: BTreeMap<I, Vec<I>> = BTreeMap::new();
     let mut ready = BTreeSet::new();
     for (&key, &prerequisites) in nodes {
         let mut count = 0usize;
-        for prerequisite in prerequisites {
+        for prerequisite in edges(prerequisites) {
             if completed(prerequisite) {
                 continue;
             }
@@ -96,9 +99,9 @@ fn order<'a>(
     let mut ordered = Vec::with_capacity(nodes.len());
     while let Some(key) = ready.pop_first() {
         ordered.push(key);
-        for dependent in dependents.remove(key).into_iter().flatten() {
+        for dependent in dependents.remove(&key).into_iter().flatten() {
             let count = prerequisites_left
-                .get_mut(dependent)
+                .get_mut(&dependent)
                 .expect("known dependent");
             *count -= 1;
             if *count == 0 {
@@ -110,31 +113,31 @@ fn order<'a>(
 }
 
 /// Resolve the destination's mandatory unfinished prerequisite closure.
-fn required_order<'a>(
-    destination: &'a str,
-    prerequisites: impl Fn(&str) -> Option<&'a [Key]>,
-    completed: impl Fn(&str) -> bool,
-) -> Option<Vec<&'a str>> {
+fn required_order<I: Copy + Ord, P: Copy, Edges: Iterator<Item = I>>(
+    destination: I,
+    prerequisites: impl Fn(I) -> Option<P>,
+    edges: impl Fn(P) -> Edges,
+    completed: impl Fn(I) -> bool,
+) -> Option<Vec<I>> {
     if completed(destination) {
         return None;
     }
     let mut pending = vec![destination];
     let mut nodes = BTreeMap::new();
     while let Some(key) = pending.pop() {
-        if nodes.contains_key(key) {
+        if nodes.contains_key(&key) {
             continue;
         }
         let parents = prerequisites(key)?;
-        pending.extend(
-            parents
-                .iter()
-                .map(String::as_str)
-                .filter(|parent| !completed(parent)),
-        );
+        pending.extend(edges(parents).filter(|&parent| !completed(parent)));
         nodes.insert(key, parents);
     }
-    let ordered = order(&nodes, completed);
+    let ordered = order(&nodes, edges, completed);
     (ordered.len() == nodes.len()).then_some(ordered)
+}
+
+fn key_edges(prerequisites: &[Key]) -> impl Iterator<Item = &str> {
+    prerequisites.iter().map(String::as_str)
 }
 
 fn disclosed_prerequisites<'a>(
@@ -160,6 +163,7 @@ fn ordered_items<'a>(
     required_order(
         destination,
         |key| disclosed_prerequisites(rules, game, player, kind, key),
+        key_edges,
         |key| kind.completed(player, key),
     )
 }
@@ -217,6 +221,227 @@ pub fn observe(rules: &Ruleset, game: &Game, player: &Player) -> View {
     View {
         technologies: observe_track(rules, game, player, ResearchKind::Technology),
         civics: observe_track(rules, game, player, ResearchKind::Civic),
+    }
+}
+
+/// Research definitions and persisted Future Era overlays for an exclusive decision session.
+/// Prices, completion, boosts, and visibility still come from the current game.
+pub(crate) struct Compiled {
+    technologies: IndexedTrack<TechnologyId>,
+    civics: IndexedTrack<CivicId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct TechnologyId(usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CivicId(usize);
+
+impl Id for TechnologyId {
+    fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
+    fn index(self) -> usize {
+        self.0
+    }
+}
+
+impl Id for CivicId {
+    fn from_index(index: usize) -> Self {
+        Self(index)
+    }
+
+    fn index(self) -> usize {
+        self.0
+    }
+}
+
+struct IndexedTrack<I> {
+    kind: ResearchKind,
+    keys: Vec<Key>,
+    nodes: Vec<Option<IndexedNode<I>>>,
+    dependents: Vec<Vec<I>>,
+}
+
+struct IndexedNode<I> {
+    era: Era,
+    base_cost: i32,
+    future: bool,
+    prerequisites: Vec<Result<I, Key>>,
+}
+
+impl Compiled {
+    pub(crate) fn new(rules: &Ruleset, game: &Game) -> Self {
+        Self {
+            technologies: IndexedTrack::new(rules, game, ResearchKind::Technology),
+            civics: IndexedTrack::new(rules, game, ResearchKind::Civic),
+        }
+    }
+
+    pub(super) fn next_item(
+        &self,
+        player: &Player,
+        kind: ResearchKind,
+        destination: &str,
+    ) -> Option<&str> {
+        match kind {
+            ResearchKind::Technology => self.technologies.next_item(player, destination),
+            ResearchKind::Civic => self.civics.next_item(player, destination),
+        }
+    }
+
+    pub(crate) fn observe(&self, game: &Game, player: &Player) -> View {
+        View {
+            technologies: self.technologies.observe(game, player),
+            civics: self.civics.observe(game, player),
+        }
+    }
+}
+
+type Edge<'a, I> = Result<I, &'a str>;
+
+fn indexed_edges<I: Copy>(prerequisites: &[Result<I, Key>]) -> impl Iterator<Item = Edge<'_, I>> {
+    prerequisites
+        .iter()
+        .map(|edge| edge.as_ref().copied().map_err(String::as_str))
+}
+
+impl<I: Id> IndexedTrack<I> {
+    fn new(rules: &Ruleset, game: &Game, kind: ResearchKind) -> Self {
+        let definitions = kind.definitions(rules);
+        // The lexical key order defines ready-node priority, independently of
+        // the definition order used to generate Future Era cost groups.
+        let keys: Vec<_> = definitions.keys().cloned().collect();
+        let mut dependents = vec![Vec::new(); keys.len()];
+        let nodes = definitions
+            .iter()
+            .enumerate()
+            .map(|(index, (key, definition))| {
+                let node = layout::resolve_definition(rules, game, kind, key, definition)?;
+                let prerequisites = node
+                    .prerequisites
+                    .iter()
+                    .map(|parent| match keys.binary_search(parent) {
+                        Ok(parent) => {
+                            dependents[parent].push(I::from_index(index));
+                            Ok(I::from_index(parent))
+                        }
+                        Err(_) => Err(parent.clone()),
+                    })
+                    .collect();
+                Some(IndexedNode {
+                    era: definition.era,
+                    base_cost: node.cost,
+                    future: node.layer.is_some(),
+                    prerequisites,
+                })
+            })
+            .collect();
+        Self {
+            kind,
+            keys,
+            nodes,
+            dependents,
+        }
+    }
+
+    fn key<'a>(&'a self, edge: Edge<'a, I>) -> &'a str {
+        match edge {
+            Ok(id) => &self.keys[id.index()],
+            Err(key) => key,
+        }
+    }
+
+    fn next_item(&self, player: &Player, destination: &str) -> Option<&str> {
+        let destination = I::from_index(
+            self.keys
+                .binary_search_by_key(&destination, String::as_str)
+                .ok()?,
+        );
+        let completed = |edge| self.kind.completed(player, self.key(edge));
+        required_order(
+            Ok(destination),
+            |edge| {
+                let id = edge.ok()?;
+                let node = self.nodes[id.index()].as_ref()?;
+                (!node.future
+                    || self.kind.boosted(player, self.key(edge))
+                    || indexed_edges(&node.prerequisites).all(completed))
+                .then_some(node.prerequisites.as_slice())
+            },
+            indexed_edges,
+            completed,
+        )?
+        .first()
+        .map(|&edge| self.key(edge))
+    }
+
+    fn observe(&self, game: &Game, player: &Player) -> Graph {
+        let completed: Vec<_> = self
+            .keys
+            .iter()
+            .map(|key| self.kind.completed(player, key))
+            .collect();
+        let unfinished = |edge| match edge {
+            Ok(id) => !completed[I::index(id)],
+            Err(key) => !self.kind.completed(player, key),
+        };
+        let mut ready = Vec::new();
+        let mut prerequisites_left: Vec<_> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| {
+                let node = node.as_ref().filter(|_| !completed[index])?;
+                let count = indexed_edges(&node.prerequisites)
+                    .filter(|&edge| unfinished(edge))
+                    .count();
+                if count == 0 {
+                    ready.push(index);
+                } else if node.future && !self.kind.boosted(player, &self.keys[index]) {
+                    return None;
+                }
+                Some(count)
+            })
+            .collect();
+        while let Some(index) = ready.pop() {
+            for &dependent in &self.dependents[index] {
+                if let Some(count) = &mut prerequisites_left[dependent.index()] {
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push(dependent.index());
+                    }
+                }
+            }
+        }
+
+        let track = self.kind.track(player);
+        let nodes = prerequisites_left
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, count)| count == Some(0))
+            .map(|(index, _)| {
+                let key = &self.keys[index];
+                let node = self.nodes[index].as_ref().expect("reachable node");
+                let price = price_from_base(game, node.era, node.base_cost);
+                let prerequisites = indexed_edges(&node.prerequisites)
+                    .filter(|&edge| unfinished(edge))
+                    .map(|edge| self.key(edge).into())
+                    .collect();
+                (
+                    key.clone(),
+                    Node {
+                        remaining_cost: track.unpaid_at_price(key, price),
+                        prerequisites,
+                    },
+                )
+            })
+            .collect();
+        Graph {
+            nodes,
+            overflow: track.overflow,
+        }
     }
 }
 
