@@ -4,9 +4,10 @@ use crate::{
     civilization,
     hex::Hex,
     model::Player,
-    query,
+    query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
     rules::{Domain, Requirements, Ruleset},
+    systems::SystemCommand,
 };
 use std::{borrow::Borrow, collections::BTreeSet};
 
@@ -84,6 +85,7 @@ pub(super) enum PreparedAction<'r, C> {
         plan: crate::tactics::ParadropPlan,
     },
     ReligiousPurchase(crate::religion::PurchasePlan),
+    ReligiousSpread(religion::SpreadPlan),
     RecruitGreatPerson(crate::culture::RecruitmentPlan),
     SelectProduction(crate::production::SelectionPlan),
     EditProductionQueue(crate::production::QueuePlan),
@@ -568,6 +570,25 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::religion::prepare_purchase(rules, game, actor, *city, kind)
                 .map(PreparedAction::ReligiousPurchase);
         }
+        Command::System(
+            system @ (SystemCommand::Religion(
+                religion::Command::Spread { unit, city }
+                | religion::Command::RemoveHeresy { unit, city },
+            )
+            | SystemCommand::SpreadReligion { unit, city }),
+        ) => {
+            require(p.alive, "player eliminated")?;
+            let kind = if matches!(
+                system,
+                SystemCommand::Religion(religion::Command::RemoveHeresy { .. })
+            ) {
+                religion::SpreadKind::RemoveHeresy
+            } else {
+                religion::SpreadKind::Spread
+            };
+            return religion::prepare_spread(game, actor, *unit, *city, kind)
+                .map(PreparedAction::ReligiousSpread);
+        }
         Command::System(crate::systems::SystemCommand::Culture(
             crate::culture::Command::Recruit { class, payment },
         )) => {
@@ -748,6 +769,9 @@ pub(super) fn apply(
         }
         PreparedAction::ReligiousPurchase(plan) => {
             events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
+        }
+        PreparedAction::ReligiousSpread(plan) => {
+            events.extend(plan.apply(rules, game, actor));
         }
         PreparedAction::RecruitGreatPerson(plan) => {
             events.extend(plan.apply(rules, game));

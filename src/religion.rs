@@ -304,17 +304,79 @@ fn unit<'a>(
         .filter(|u| u.owner == actor && u.hp > 0 && kind.is_none_or(|k| u.kind == k))
         .ok_or_else(|| "owned living religious unit required".into())
 }
+
+fn living_major(game: &Game, actor: PlayerId) -> Result<&Player, &'static str> {
+    game.players
+        .get(actor)
+        .filter(|p| p.alive && p.kind == PlayerKind::Major)
+        .ok_or("living major player required")
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SpreadKind {
+    Spread,
+    RemoveHeresy,
+}
+
+impl SpreadKind {
+    fn from_command(cmd: &Command) -> Option<(Self, UnitId, CityId)> {
+        match cmd {
+            Command::Spread { unit, city } => Some((Self::Spread, *unit, *city)),
+            Command::RemoveHeresy { unit, city } => Some((Self::RemoveHeresy, *unit, *city)),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) struct SpreadPlan {
+    unit: UnitId,
+    city: CityId,
+    religion: ReligionId,
+    kind: SpreadKind,
+}
+
+pub(crate) fn prepare_spread(
+    game: &Game,
+    actor: PlayerId,
+    unit_id: UnitId,
+    city: CityId,
+    kind: SpreadKind,
+) -> Result<SpreadPlan, String> {
+    let p = living_major(game, actor)?;
+    let u = unit(game, actor, unit_id, None)?;
+    let c = game.cities.get(city).ok_or("unknown city")?;
+    let allowed = match kind {
+        SpreadKind::Spread => matches!(u.kind.as_str(), "missionary" | "apostle"),
+        SpreadKind::RemoveHeresy => u.kind == "inquisitor" && c.owner == actor,
+    };
+    let religion = u
+        .religion
+        .filter(|_| {
+            allowed
+                && u.charges > 0
+                && !u.movement.is_empty()
+                && near(game, u.plot, c.plot, 1)
+                && p.visible.contains(&c.plot)
+        })
+        .ok_or("visible adjacent city and religious charge required")?;
+    Ok(SpreadPlan {
+        unit: unit_id,
+        city,
+        religion,
+        kind,
+    })
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    let p = game
-        .players
-        .get(actor)
-        .filter(|p| p.alive && p.kind == PlayerKind::Major)
-        .ok_or("living major player required")?;
+    if let Some((kind, unit, city)) = SpreadKind::from_command(cmd) {
+        return prepare_spread(game, actor, unit, city, kind).map(|_| ());
+    }
+    let p = living_major(game, actor)?;
     match cmd {
         Command::Promote { apostle, promotion } => {
             promotions::validate_promotion(game, actor, *apostle, promotion)?
@@ -446,23 +508,8 @@ pub fn validate(
                 return Err("founder apostle with sufficient charges required".into());
             }
         }
-        Command::Spread { unit: id, city } | Command::RemoveHeresy { unit: id, city } => {
-            let u = unit(game, actor, *id, None)?;
-            let c = game.cities.get(*city).ok_or("unknown city")?;
-            let allowed = if matches!(cmd, Command::RemoveHeresy { .. }) {
-                u.kind == "inquisitor" && c.owner == actor
-            } else {
-                matches!(u.kind.as_str(), "missionary" | "apostle")
-            };
-            if !allowed
-                || u.religion.is_none()
-                || u.charges == 0
-                || u.movement.is_empty()
-                || !near(game, u.plot, c.plot, 1)
-                || !p.visible.contains(&c.plot)
-            {
-                return Err("visible adjacent city and religious charge required".into());
-            }
+        Command::Spread { .. } | Command::RemoveHeresy { .. } => {
+            unreachable!("active spread has a prepared action")
         }
         Command::Heal { guru } => {
             let u = unit(game, actor, *guru, Some("guru"))?;
@@ -703,11 +750,97 @@ fn wonder_founding_site(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId
         })
 }
 
+impl SpreadPlan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+        let Self {
+            unit,
+            city,
+            religion,
+            kind,
+        } = self;
+        match kind {
+            SpreadKind::Spread => {
+                let u = game.units.get(unit).unwrap();
+                let c = game.cities.get(city).unwrap();
+                let can_earn_gold =
+                    u.promotions.contains("indulgence_vendor") && majority(c) != Some(religion);
+                let multiplier = if c.owner != actor && u.promotions.contains("translator") {
+                    3
+                } else {
+                    1
+                };
+                let amount =
+                    (i64::from(u.religious_strength.max(1)) * i64::from(u.hp) * 2 * multiplier
+                        / 100)
+                        .clamp(0, i64::from(i32::MAX)) as i32;
+                let remove_percent = if u.promotions.contains("proselytizer") {
+                    75
+                } else if u.kind == "apostle" {
+                    25
+                } else {
+                    10
+                };
+                pressure_by(
+                    game,
+                    city,
+                    religion,
+                    amount,
+                    remove_percent,
+                    Some(actor),
+                    ConversionSource::Spread,
+                );
+                if can_earn_gold
+                    && majority(game.cities.get(city).unwrap()) == Some(religion)
+                    && game.systems.religion.indulgence_cities.insert((unit, city))
+                {
+                    game.players
+                        .get_mut(actor)
+                        .unwrap()
+                        .add_generated_gold(10000);
+                }
+            }
+            SpreadKind::RemoveHeresy => {
+                let full_removal = game.players.get(actor).is_some_and(|p| {
+                    crate::civilization::traits::has(
+                        rules,
+                        p,
+                        crate::civilization::traits::Trait::ElEscorial,
+                    )
+                });
+                // Remove all competing presence, including unspent fractional passive
+                // pressure, without inventing pressure for the Inquisitor's own faith.
+                if full_removal
+                    && let Some(carry) = game.systems.religion.fractional_pressure.get_mut(&city)
+                {
+                    carry.retain(|id, _| *id == religion);
+                }
+                pressure_by(
+                    game,
+                    city,
+                    religion,
+                    0,
+                    if full_removal { 100 } else { 75 },
+                    Some(actor),
+                    ConversionSource::RemoveHeresy,
+                );
+            }
+        }
+        charge(rules, game, unit);
+        vec!["religion command completed".into()]
+    }
+}
+
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     // Defense in depth for direct library callers: failed commands are atomic.
     if let Command::Purchase { city, kind } = &cmd {
         return match prepare_purchase(rules, game, actor, *city, kind) {
             Ok(plan) => apply_purchase(rules, game, actor, plan),
+            Err(error) => vec![format!("rejected religion command: {error}")],
+        };
+    }
+    if let Some((kind, unit, city)) = SpreadKind::from_command(&cmd) {
+        return match prepare_spread(game, actor, unit, city, kind) {
+            Ok(plan) => plan.apply(rules, game, actor),
             Err(error) => vec![format!("rejected religion command: {error}")],
         };
     }
@@ -824,72 +957,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .insert(game.units.get(apostle).unwrap().religion.unwrap());
             remove_unit(rules, game, apostle);
         }
-        Command::Spread { unit, city } => {
-            let u = game.units.get(unit).unwrap().clone();
-            let id = u.religion.unwrap();
-            let before = majority(game.cities.get(city).unwrap());
-            let foreign = game.cities.get(city).unwrap().owner != actor;
-            let multiplier = if foreign && u.promotions.contains("translator") {
-                3
-            } else {
-                1
-            };
-            let amount = (i64::from(u.religious_strength.max(1)) * i64::from(u.hp) * 2 * multiplier
-                / 100)
-                .clamp(0, i64::from(i32::MAX)) as i32;
-            pressure_by(
-                game,
-                city,
-                id,
-                amount,
-                if u.promotions.contains("proselytizer") {
-                    75
-                } else if u.kind == "apostle" {
-                    25
-                } else {
-                    10
-                },
-                Some(actor),
-                ConversionSource::Spread,
-            );
-            if before != Some(id)
-                && majority(game.cities.get(city).unwrap()) == Some(id)
-                && u.promotions.contains("indulgence_vendor")
-                && game.systems.religion.indulgence_cities.insert((unit, city))
-            {
-                game.players
-                    .get_mut(actor)
-                    .unwrap()
-                    .add_generated_gold(10000);
-            }
-            charge(rules, game, unit);
-        }
-        Command::RemoveHeresy { unit, city } => {
-            let id = game.units.get(unit).unwrap().religion.unwrap();
-            let full_removal = game.players.get(actor).is_some_and(|p| {
-                crate::civilization::traits::has(
-                    rules,
-                    p,
-                    crate::civilization::traits::Trait::ElEscorial,
-                )
-            });
-            // Remove all competing presence, including unspent fractional passive
-            // pressure, without inventing pressure for the Inquisitor's own faith.
-            if full_removal
-                && let Some(carry) = game.systems.religion.fractional_pressure.get_mut(&city)
-            {
-                carry.retain(|religion, _| *religion == id);
-            }
-            pressure_by(
-                game,
-                city,
-                id,
-                0,
-                if full_removal { 100 } else { 75 },
-                Some(actor),
-                ConversionSource::RemoveHeresy,
-            );
-            charge(rules, game, unit);
+        Command::Spread { .. } | Command::RemoveHeresy { .. } => {
+            unreachable!("active spread has a prepared action")
         }
         Command::Heal { guru } => {
             let u = game.units.get(guru).unwrap().clone();

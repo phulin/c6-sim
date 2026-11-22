@@ -126,33 +126,67 @@ fn choices_are_explicit_unique_and_faith_is_spent() {
 }
 #[test]
 fn spread_consumes_last_charge_and_hides_unknown_targets() {
+    use c6_sim::{Command as EngineCommand, Simulator, engine::Error, systems::SystemCommand};
+    use std::sync::Arc;
+
     let (r, mut g, a, b) = fixture();
+    let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
-    let u = add_unit(
-        &mut g,
-        PlayerId(0),
-        PlotId(10),
-        "missionary",
-        Some(faith),
-        1,
-    );
-    let cmd = Command::Spread { unit: u, city: b };
+    let unit = add_unit(&mut g, actor, PlotId(10), "missionary", Some(faith), 1);
+    let cmd = Command::Spread { unit, city: b };
     g.players
-        .get_mut(PlayerId(0))
+        .get_mut(actor)
         .unwrap()
         .visible
         .remove(&PlotId(11));
-    assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_err());
-    assert!(!religion::legal_commands(&r, &g, PlayerId(0)).contains(&cmd));
-    g.players
-        .get_mut(PlayerId(0))
-        .unwrap()
-        .visible
-        .insert(PlotId(11));
-    religion::apply(&r, &mut g, PlayerId(0), cmd);
-    assert!(!g.units.contains(u));
-    assert!(!g.players.get(PlayerId(0)).unwrap().units.contains(&u));
-    assert!(g.cities.get(b).unwrap().religion_followers[&faith] >= 2);
+    assert!(religion::validate(&r, &g, actor, &cmd).is_err());
+    assert!(!religion::legal_commands(&r, &g, actor).contains(&cmd));
+
+    let mut typed = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let mut legacy = Simulator {
+        rules: Arc::clone(&typed.rules),
+        game: typed.game.clone(),
+    };
+    let typed_cmd = EngineCommand::System(SystemCommand::Religion(cmd));
+    let legacy_cmd = EngineCommand::System(SystemCommand::SpreadReligion { unit, city: b });
+    let initial = serde_json::to_value(&typed.game).unwrap();
+    let expected_error =
+        Error::Invalid("visible adjacent city and religious charge required".into());
+    let [typed_report, legacy_report] =
+        [(&mut typed, typed_cmd), (&mut legacy, legacy_cmd)].map(|(sim, command)| {
+            assert_eq!(sim.validate(actor, &command), Err(expected_error.clone()));
+            assert_eq!(
+                sim.execute(actor, command.clone()).unwrap_err(),
+                expected_error
+            );
+            assert_eq!(serde_json::to_value(&sim.game).unwrap(), initial);
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .visible
+                .insert(PlotId(11));
+            let report = sim.execute(actor, command).unwrap();
+            assert!(report.movement.is_none());
+            assert!(
+                report
+                    .events
+                    .iter()
+                    .any(|event| event == "religion command completed")
+            );
+            serde_json::to_value(report).unwrap()
+        });
+    assert_eq!(typed_report, legacy_report);
+    assert_eq!(
+        serde_json::to_value(&typed.game).unwrap(),
+        serde_json::to_value(&legacy.game).unwrap()
+    );
+    assert!(!typed.game.units.contains(unit));
+    assert!(!typed.game.players.get(actor).unwrap().units.contains(&unit));
+    assert!(typed.game.cities.get(b).unwrap().religion_followers[&faith] >= 2);
 }
 #[test]
 fn apostle_decision_does_not_auto_select_and_unlocks_inquisition() {
