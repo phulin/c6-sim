@@ -1,5 +1,4 @@
-#[path = "support/policy_configuration.rs"]
-mod configuration_fixture;
+use super::configuration_fixture;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::*,

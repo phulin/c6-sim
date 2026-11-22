@@ -1,5 +1,4 @@
-#[path = "support/policy_configuration.rs"]
-mod configuration_fixture;
+use super::configuration_fixture;
 use c6_sim::{
     capital::CapitalIdentity,
     city_economy,
@@ -24,7 +23,7 @@ use c6_sim::{
     production, query,
     query::housing::{HousingContribution, HousingSource, breakdown},
     rock_bands::{self, Band},
-    rules::{Domain, Ruleset},
+    rules::{Domain, ResourceAcquisition, ResourceClass, ResourceDef, Ruleset},
     setup::{GameConfig, new_game, new_game_with_roster},
     systems::{self, CaptureDisposition, PendingCapture, SystemCommand},
     validation::validate_game,
@@ -1058,6 +1057,240 @@ fn estadio_amenities_follow_current_owner_and_stack_per_source() {
     engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
     assert_eq!(query::amenities(&rules, &game, distant), before[1] + 5);
     assert_eq!(query::amenities(&rules, &game, rival), before[2] + 2);
+}
+
+#[test]
+fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
+    let (mut rules, mut game) = fixture();
+    let key = "temple_of_artemis";
+    let host = city(&mut game, OWNER, 8, 4);
+    let friendly = city(&mut game, OWNER, 13, 4);
+    let rival = city(&mut game, RIVAL, 9, 0);
+    let site = plot(&game, 9, 4);
+    claim(&mut game, host, site);
+    let camp = plot(&game, 8, 5);
+    let pasture = plot(&game, 11, 4);
+    let plantation = plot(&game, 9, 8);
+    let far = plot(&game, 14, 4);
+    let mine = plot(&game, 12, 4);
+    let rival_camp = plot(&game, 9, 2);
+    for (city, plot, kind) in [
+        (host, camp, "camp"),
+        (host, pasture, "pasture"),
+        (friendly, plantation, "plantation"),
+        (friendly, far, "camp"),
+        (friendly, mine, "mine"),
+        (rival, rival_camp, "camp"),
+    ] {
+        claim(&mut game, city, plot).improvement = Some(Improvement {
+            kind: kind.into(),
+            pillaged: false,
+        });
+    }
+    assert_eq!(game.board.distance(site, plantation), Some(4));
+    assert_eq!(game.board.distance(plot(&game, 13, 4), plantation), Some(4));
+    assert_eq!(game.board.distance(site, far), Some(5));
+    rules.resources.insert(
+        "ceramics".into(),
+        ResourceDef {
+            class: ResourceClass::Luxury,
+            acquisition: ResourceAcquisition::Granted,
+            amenity_cities: 1,
+            ..Default::default()
+        },
+    );
+    let owner = game.players.get_mut(OWNER).unwrap();
+    owner.technologies.insert("archery".into());
+    owner.resources.insert("ceramics".into(), 1);
+    game.cities.get_mut(host).unwrap().amenities_bonus = 2;
+    game.cities.get_mut(friendly).unwrap().amenities_bonus = 3;
+
+    let cities = [host, friendly, rival];
+    let ordinary = |game: &Game| cities.map(|city| ordinary_content::amenities(&rules, game, city));
+    let before = cities.map(|city| query::amenities(&rules, &game, city));
+    select_wonder(&rules, &mut game, host, key, site);
+    assert_eq!(ordinary(&game), [0; 3]);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new(),
+    ));
+    assert_eq!(ordinary(&game), [2, 1, 0]);
+    assert_eq!(
+        cities.map(|city| query::amenities(&rules, &game, city)),
+        [before[0] + 2, before[1] + 1, before[2]]
+    );
+    let luxury = |game: &Game| cities.map(|city| query::luxury_amenities(&rules, game, city));
+    assert_eq!(luxury(&game), [0, 1, 0]);
+    assert!(
+        !game
+            .cities
+            .get(friendly)
+            .unwrap()
+            .worked_plots
+            .contains(&plantation)
+    );
+
+    let grants = |game: &Game, city, plot| {
+        wonder_modifiers(&rules, game, Recipient::Plot { city, plot })
+            .filter(|grant| grant.adjustments.add.amenities != 0)
+            .map(|grant| {
+                assert_eq!(grant.wonder, key);
+                (
+                    grant.city,
+                    grant.rule_index,
+                    grant.adjustments.add.amenities,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(grants(&game, host, camp), [(host, Some(1), 1)]);
+    assert_eq!(grants(&game, host, pasture), [(host, Some(2), 1)]);
+    assert_eq!(grants(&game, friendly, plantation), [(host, Some(3), 1)]);
+    assert!(grants(&game, host, plantation).is_empty());
+    assert!(grants(&game, rival, rival_camp).is_empty());
+    assert!(grants(&game, friendly, far).is_empty());
+
+    let mut legacy = rules.clone();
+    let definition = legacy.wonders.get_mut(key).unwrap();
+    definition.modifier_rules.truncate(1);
+    definition.effects.push(serde_json::from_str(
+        r#"{"ImprovementAmenities":{"radius":4,"kinds":["camp","pasture","plantation"],"amount":1}}"#,
+    ).unwrap());
+    let check_legacy = |game: &Game| {
+        for city in cities {
+            assert_eq!(
+                query::amenities(&rules, game, city),
+                query::amenities(&legacy, game, city)
+            );
+            assert_eq!(
+                query::city_yields(&rules, game, city),
+                query::city_yields(&legacy, game, city)
+            );
+        }
+    };
+    check_legacy(&game);
+    game.board
+        .get_mut(plantation)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = true;
+    assert_eq!(ordinary(&game), [2, 0, 0]);
+    assert!(grants(&game, friendly, plantation).is_empty());
+    check_legacy(&game);
+    game.board
+        .get_mut(plantation)
+        .unwrap()
+        .improvement
+        .as_mut()
+        .unwrap()
+        .pillaged = false;
+
+    let swap = city_economy::Command::SwapTile {
+        from_city: host,
+        city: friendly,
+        plot: pasture,
+    };
+    city_economy::validate(&rules, &game, OWNER, &swap).unwrap();
+    city_economy::apply(&rules, &mut game, OWNER, swap);
+    assert_eq!(ordinary(&game), [1, 2, 0]);
+    assert!(grants(&game, host, pasture).is_empty());
+    assert_eq!(grants(&game, friendly, pasture), [(host, Some(2), 1)]);
+    assert_eq!(luxury(&game), [1, 0, 0]);
+    check_legacy(&game);
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    assert_eq!(ordinary(&game), [1, 0, 1]);
+    assert_eq!(grants(&game, rival, rival_camp), [(host, Some(1), 1)]);
+    check_legacy(&game);
+
+    game.board.get_mut(site).unwrap().wonder = None;
+    assert_eq!(ordinary(&game), [0; 3]);
+    assert!(grants(&game, rival, rival_camp).is_empty());
+}
+
+#[test]
+fn wonder_plot_amenity_rules_require_owned_plot_scope_and_flat_values() {
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let key = "temple_of_artemis";
+    validate_game(&rules, &game).unwrap();
+    let valid = rules.wonders[key].modifier_rules[1].clone();
+    let mut invalid = vec![
+        Rule {
+            recipient: RecipientKind::PlotInCityContext,
+            ..valid.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Amenities(1))],
+            ..valid.clone()
+        },
+        Rule {
+            operations: vec![
+                Operation::Add(Value::Amenities(1)),
+                Operation::AddPercent(Value::Amenities(25)),
+            ],
+            ..valid.clone()
+        },
+    ];
+    let mut missing_owner = valid.clone();
+    missing_owner.conditions.remove(0);
+    invalid.push(missing_owner);
+    let mut unknown = valid;
+    unknown.conditions[1] = RecipientCondition::OperatingImprovement("unknown".into());
+    invalid.push(unknown);
+    for rule in invalid {
+        rules.wonders.get_mut(key).unwrap().modifier_rules = vec![rule];
+        assert!(
+            validate_game(&rules, &game)
+                .unwrap_err()
+                .contains("modifier")
+        );
+    }
+}
+
+#[test]
+fn wonder_plot_amenities_compose_with_other_plot_conditions_and_yields() {
+    let (mut rules, mut game) = fixture();
+    let key = "temple_of_artemis";
+    rules.wonders.get_mut(key).unwrap().modifier_rules = vec![Rule {
+        recipient: RecipientKind::Plot,
+        conditions: vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::HasFeature(Feature::Marsh),
+            RecipientCondition::NoImprovement,
+        ],
+        operations: vec![
+            Operation::Add(Value::Amenities(2)),
+            Operation::Add(Value::Food(100)),
+        ],
+    }];
+    let pristine = new_game(&rules, GameConfig::default()).unwrap();
+    validate_game(&rules, &pristine).unwrap();
+
+    let host = city(&mut game, OWNER, 4, 4);
+    let recipient = city(&mut game, OWNER, 9, 4);
+    let marsh = plot(&game, 10, 4);
+    claim(&mut game, recipient, marsh).feature = Some(Feature::Marsh);
+    game.world.wonders.insert(key.into(), host);
+    assert_eq!(ordinary_content::amenities(&rules, &game, recipient), 2);
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, recipient, marsh).food,
+        100
+    );
+
+    game.board.get_mut(marsh).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    assert_eq!(ordinary_content::amenities(&rules, &game, recipient), 0);
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, recipient, marsh).food,
+        0
+    );
 }
 
 #[test]

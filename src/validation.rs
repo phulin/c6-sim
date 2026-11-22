@@ -938,7 +938,10 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
                             operation,
                             Operation::Add(Value::Housing(_) | Value::GreatPersonPoints { .. })
                         )
-                        || matches!(operation, Operation::AddPercent(Value::Growth(_)))),
+                        || matches!(operation, Operation::AddPercent(Value::Growth(_))))
+                || matches!(operation, Operation::Add(Value::Amenities(_)))
+                    && rule.recipient == RecipientKind::Plot
+                    && rule.conditions.contains(&RecipientCondition::SameOwner),
             "wonder modifier value is invalid for its recipient",
         )?;
     }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::modifier::{
     CityPolicyEffect, RecipientLocation, WonderChannel, city_modifiers, city_policy_effects,
-    plot_modifiers, plot_policy_modifiers,
+    plot_modifiers, plot_policy_modifiers, wonder_plot_amenities,
 };
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
@@ -467,43 +467,46 @@ pub(crate) fn amenities_without_modifiers(rules: &Ruleset, game: &Game, city: Ci
             .filter_map(CityPolicyEffect::modifier)
             .map(|modifier| modifier.adjustments.add.amenities)
             .sum::<i32>();
-    for (key, source, e) in wonder_effects(rules, game, c.owner) {
-        n += match *e {
-            WonderEffect::EmpireAmenities(n) => n,
-            WonderEffect::RegionalYields {
-                radius, amenities, ..
-            } if regional_wonder(game, source, city, key, radius) => amenities,
-            WonderEffect::ImprovementAmenities {
-                radius,
-                ref kinds,
-                amount,
-            } => {
-                let wp = wonder_plot(game, source, key);
-                c.territory
-                    .iter()
-                    .filter(|p| {
-                        wp.and_then(|w| game.board.distance(w, **p))
-                            .is_some_and(|d| d <= radius)
-                            && game
-                                .board
-                                .get(**p)
-                                .and_then(|p| p.improvement.as_ref())
-                                .is_some_and(|i| !i.pillaged && kinds.contains(&i.kind))
-                    })
-                    .count() as i32
-                    * amount
-            }
-            WonderEffect::LakeAmenities if source == city => wonder_plot(game, source, key)
-                .map(|p| {
-                    game.board
-                        .neighbors(p)
+    for (key, source, definition) in owned_wonder_definitions(rules, game, c.owner) {
+        for e in &definition.effects {
+            n += match *e {
+                WonderEffect::EmpireAmenities(n) => n,
+                WonderEffect::RegionalYields {
+                    radius, amenities, ..
+                } if regional_wonder(game, source, city, key, radius) => amenities,
+                WonderEffect::ImprovementAmenities {
+                    radius,
+                    ref kinds,
+                    amount,
+                } => {
+                    let wp = wonder_plot(game, source, key);
+                    c.territory
                         .iter()
-                        .filter(|p| super::wonders::is_lake(game, **p))
+                        .filter(|p| {
+                            wp.and_then(|w| game.board.distance(w, **p))
+                                .is_some_and(|d| d <= radius)
+                                && game
+                                    .board
+                                    .get(**p)
+                                    .and_then(|p| p.improvement.as_ref())
+                                    .is_some_and(|i| !i.pillaged && kinds.contains(&i.kind))
+                        })
                         .count() as i32
-                })
-                .unwrap_or(0),
-            _ => 0,
-        };
+                        * amount
+                }
+                WonderEffect::LakeAmenities if source == city => wonder_plot(game, source, key)
+                    .map(|p| {
+                        game.board
+                            .neighbors(p)
+                            .iter()
+                            .filter(|p| super::wonders::is_lake(game, **p))
+                            .count() as i32
+                    })
+                    .unwrap_or(0),
+                _ => 0,
+            };
+        }
+        n += wonder_plot_amenities(rules, game, city, source, key, definition);
     }
     n + infrastructure_amenities(rules, game, city) + ordinary_building_amenities(rules, game, city)
 }

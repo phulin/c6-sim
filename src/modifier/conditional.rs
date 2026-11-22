@@ -136,6 +136,7 @@ impl Operation {
 pub(crate) enum WonderChannel {
     /// All channels collected by Adjustments.
     All,
+    Yields,
     FlatYields,
     YieldPercent,
     Amenities,
@@ -150,6 +151,7 @@ impl WonderChannel {
         let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
         match self {
             Self::All => !matches!(value, Value::GreatPersonPoints { .. }),
+            Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
             Self::YieldPercent => matches!(operation, Operation::AddPercent(_)) && value.is_yield(),
             Self::Amenities => matches!(value, Value::Amenities(_)),
@@ -172,6 +174,26 @@ pub struct Rule {
 }
 
 impl Rule {
+    pub(crate) fn regional_plot_amenities(kind: &str, radius: u32, amount: i32) -> Self {
+        Self {
+            recipient: RecipientKind::Plot,
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::OperatingImprovement(kind.into()),
+                RecipientCondition::WithinRadius(radius),
+            ],
+            operations: vec![Operation::Add(Value::Amenities(amount))],
+        }
+    }
+
+    fn has_plot_amenities(&self) -> bool {
+        self.recipient == RecipientKind::Plot
+            && self
+                .operations
+                .iter()
+                .any(|op| matches!(op, Operation::Add(Value::Amenities(_))))
+    }
+
     pub(crate) fn regional_building_amenities(radius: u32, amount: i32) -> Self {
         Self {
             recipient: RecipientKind::City,
@@ -753,7 +775,10 @@ pub(crate) fn wonder_modifiers_in_channel<'a>(
 ) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
     let facts = RecipientFacts::resolve(rules, game, recipient);
     wonder_sources(rules, game).flat_map(move |source| {
-        let flat_yields = matches!(channel, WonderChannel::All | WonderChannel::FlatYields);
+        let flat_yields = matches!(
+            channel,
+            WonderChannel::All | WonderChannel::Yields | WonderChannel::FlatYields
+        );
         let housing = matches!(channel, WonderChannel::All | WonderChannel::Housing);
         let legacy_city = facts
             .as_ref()
@@ -1247,6 +1272,60 @@ pub(crate) fn city_modifiers(
     ))
 }
 
+/// Sum a completed wonder's Amenity grants attached to plots assigned to this city.
+pub(crate) fn wonder_plot_amenities(
+    rules: &Ruleset,
+    game: &Game,
+    city_id: CityId,
+    source_city: CityId,
+    wonder: &str,
+    definition: &WonderDef,
+) -> i32 {
+    let amenity_rules = definition
+        .modifier_rules
+        .iter()
+        .filter(|rule| rule.has_plot_amenities());
+    if amenity_rules.clone().next().is_none() {
+        return 0;
+    }
+    let (Some(city), Some(source)) = (game.cities.get(city_id), game.cities.get(source_city))
+    else {
+        return 0;
+    };
+    if source.owner != city.owner {
+        return 0;
+    }
+    let source_plot =
+        LazyCell::new(|| crate::ordinary_content::wonder_plot(game, source_city, wonder));
+    city.territory
+        .iter()
+        .filter_map(|&plot| {
+            RecipientFacts::resolve(
+                rules,
+                game,
+                Recipient::Plot {
+                    city: city_id,
+                    plot,
+                },
+            )
+        })
+        .flat_map(|facts| {
+            let source_plot = &source_plot;
+            amenity_rules.clone().filter_map(move |rule| {
+                facts
+                    .assess(
+                        game,
+                        Some(source_city),
+                        source.owner,
+                        || **source_plot,
+                        rule,
+                    )
+                    .map(|adjustments| adjustments.add.amenities)
+            })
+        })
+        .fold(0, i32::saturating_add)
+}
+
 /// Legacy grants extend the running policy yields before infrastructure is added.
 pub(crate) fn plot_modifiers(
     rules: &Ruleset,
@@ -1256,7 +1335,12 @@ pub(crate) fn plot_modifiers(
     mut policy_and_legacy: Yields,
 ) -> (Yields, Adjustments) {
     let mut declared = Adjustments::default();
-    for grant in wonder_modifiers(rules, game, Recipient::Plot { city, plot }) {
+    for grant in wonder_modifiers_in_channel(
+        rules,
+        game,
+        Recipient::Plot { city, plot },
+        WonderChannel::Yields,
+    ) {
         if grant.rule_index.is_some() {
             declared.add_adjustments(grant.adjustments);
         } else {

@@ -940,15 +940,13 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Land, AdjacentImprovement("camp".into())],
             amenities: 0,
-            effects: vec![ImprovementAmenities {
-                radius: 4,
-                kinds: vec!["camp".into(), "pasture".into(), "plantation".into()],
-                amount: 1,
-            }],
-            modifier_rules: vec![local_city_modifier(vec![
-                Add(Value::Food(400)),
-                Add(Value::Housing(3)),
-            ])],
+            effects: vec![],
+            modifier_rules: vec![
+                local_city_modifier(vec![Add(Value::Food(400)), Add(Value::Housing(3))]),
+                Rule::regional_plot_amenities("camp", 4, 1),
+                Rule::regional_plot_amenities("pasture", 4, 1),
+                Rule::regional_plot_amenities("plantation", 4, 1),
+            ],
             grants: vec![],
         },
         WonderRule {
