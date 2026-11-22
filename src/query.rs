@@ -397,19 +397,28 @@ pub(crate) fn owner_city_yields<'a>(
     owner_city_yield_facts(rules, game, owner, cities).map(|(id, facts)| (id, facts.yields))
 }
 
+/// Building costs are nonnegative in validated rules, so totals can use roster order.
 pub(crate) fn owner_building_gold_maintenance<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     owner: PlayerId,
 ) -> impl Iterator<Item = i32> + 'a {
-    game.districts
-        .iter()
-        .filter(move |(_, district)| {
-            game.cities
-                .get(district.city)
-                .is_some_and(|c| c.owner == owner)
+    game.players
+        .get(owner)
+        .into_iter()
+        .flat_map(|player| player.cities.iter().copied())
+        .filter_map(move |id| {
+            let city = game.cities.get(id).filter(|city| city.owner == owner)?;
+            Some((id, city))
         })
-        .flat_map(move |(_, district)| {
+        .flat_map(move |(id, city)| {
+            city.districts.iter().filter_map(move |&district_id| {
+                game.districts
+                    .get(district_id)
+                    .filter(|district| district.city == id)
+            })
+        })
+        .flat_map(move |district| {
             district.buildings.unpillaged().filter_map(move |key| {
                 let base = rules.buildings.get(key)?.maintenance;
                 if key == "flood_barrier" {

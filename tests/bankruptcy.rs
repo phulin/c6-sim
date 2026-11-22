@@ -654,6 +654,67 @@ fn city_state_budget_still_charges_buildings_and_disbands_at_unfunded_threshold(
 }
 
 #[test]
+fn building_maintenance_uses_owner_and_building_damage() {
+    let mut initial = fixture();
+    let plot = center(&initial);
+    let district = initial.game.board.get(plot).unwrap().district.unwrap();
+    let rival = initial.game.players.get(PlayerId(1)).unwrap().cities[0];
+    let rival_district = initial.game.cities.get(rival).unwrap().districts[0];
+    let rules = Arc::make_mut(&mut initial.rules);
+    for (key, maintenance) in [
+        ("flood_barrier", 125),
+        ("granary", 300),
+        ("monument", 200),
+        ("water_mill", 400),
+    ] {
+        rules.buildings.get_mut(key).unwrap().maintenance = maintenance;
+    }
+    initial
+        .game
+        .districts
+        .get_mut(rival_district)
+        .unwrap()
+        .buildings
+        .install("water_mill".into());
+    initial
+        .game
+        .systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = Some(2);
+    initial.game.systems.environment.climate_phase = 2;
+
+    for (district_pillaged, barrier_pillaged, maintenance) in
+        [(false, false, 450), (false, true, 200), (true, false, 200)]
+    {
+        let mut sim = Simulator {
+            rules: Arc::clone(&initial.rules),
+            game: initial.game.clone(),
+        };
+        let center = sim.game.districts.get_mut(district).unwrap();
+        center.pillaged = district_pillaged;
+        for key in ["flood_barrier", "granary", "monument"] {
+            center.buildings.install(key.into());
+        }
+        center.buildings.set_pillaged("granary", true);
+        center
+            .buildings
+            .set_pillaged("flood_barrier", barrier_pillaged);
+
+        let treasury = sim.game.players.get(OWNER).unwrap().gold;
+        let gold_income = income(&sim);
+        end(&mut sim);
+        assert_eq!(
+            sim.game.players.get(OWNER).unwrap().gold,
+            treasury + gold_income - maintenance,
+            "district pillaged: {district_pillaged}, Flood Barrier pillaged: {barrier_pillaged}"
+        );
+    }
+}
+
+#[test]
 fn nonbudgeted_history_is_rejected_without_rejecting_major_history() {
     let mut sim = fixture();
     let owner = npc_owner(&mut sim, c6_sim::model::PlayerKind::Barbarian);
