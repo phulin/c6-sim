@@ -358,7 +358,7 @@ fn disasters_damage_and_fertilize_and_rng_roundtrips() {
 fn era_transitions_require_external_dedication_and_awards_once() {
     let (rules, mut g, p, c) = fixture();
     award_era_score(&mut g, p, 30, "test achievement");
-    g.turn = 60;
+    g.turn = 61;
     on_round(&rules, &mut g);
     assert_eq!(g.world.era, Era::Classical);
     assert_eq!(g.systems.environment.eras[&p].age, Age::Golden);
@@ -480,10 +480,13 @@ fn world_era_earliest_countdown_scales_with_game_speed_and_advances_one_era() {
             },
         )
         .unwrap();
+        assert_eq!(g.turn, 1);
+        assert_eq!(g.systems.environment.world_era_started, g.turn);
+        let earliest_transition = 1 + minimum;
         for id in [PlayerId(0), PlayerId(1)] {
             g.players.get_mut(id).unwrap().era = Era::Modern;
         }
-        g.turn = minimum - warning - 1;
+        g.turn = earliest_transition - warning - 1;
         on_round(&rules, &mut g);
         assert_eq!(g.systems.environment.world_era_transition_turn, None);
         g.turn += 1;
@@ -492,13 +495,13 @@ fn world_era_earliest_countdown_scales_with_game_speed_and_advances_one_era() {
             observation(&rules, &g, PlayerId(0)).world_era_rounds_remaining,
             Some(warning)
         );
-        g.turn = minimum - 1;
+        g.turn = earliest_transition - 1;
         on_round(&rules, &mut g);
         assert_eq!(g.world.era, Era::Ancient, "{game_speed:?}");
         g.turn += 1;
         on_round(&rules, &mut g);
         assert_eq!(g.world.era, Era::Classical, "{game_speed:?}");
-        assert_eq!(g.systems.environment.world_era_started, minimum);
+        assert_eq!(g.systems.environment.world_era_started, earliest_transition);
         g.turn += 1;
         on_round(&rules, &mut g);
         assert_eq!(g.world.era, Era::Classical, "{game_speed:?}");
@@ -509,7 +512,7 @@ fn world_era_earliest_countdown_scales_with_game_speed_and_advances_one_era() {
 #[test]
 fn world_era_countdown_observes_the_latest_boundary_with_or_without_readiness() {
     let (rules, mut g, first, _) = fixture();
-    g.turn = 49;
+    g.turn = 50;
     let mut ready = g.clone();
     for id in [first, PlayerId(1)] {
         ready.players.get_mut(id).unwrap().era = Era::Classical;
@@ -517,7 +520,7 @@ fn world_era_countdown_observes_the_latest_boundary_with_or_without_readiness() 
     on_round(&rules, &mut ready);
     assert_eq!(
         ready.systems.environment.world_era_transition_turn,
-        Some(59)
+        Some(60)
     );
 
     on_round(&rules, &mut g);
@@ -533,8 +536,8 @@ fn world_era_countdown_observes_the_latest_boundary_with_or_without_readiness() 
     }
     g.turn += 1;
     on_round(&rules, &mut g);
-    assert_eq!(g.systems.environment.world_era_transition_turn, Some(60));
-    for (game, boundary) in [(&mut ready, 59), (&mut g, 60)] {
+    assert_eq!(g.systems.environment.world_era_transition_turn, Some(61));
+    for (game, boundary) in [(&mut ready, 60), (&mut g, 61)] {
         game.turn = boundary - 1;
         on_round(&rules, game);
         assert_eq!(game.world.era, Era::Ancient);
@@ -612,7 +615,7 @@ fn world_era_countdown_snapshot_accepts_omissions_and_rejects_invalid_schedules(
     let rules = Arc::new(Ruleset::stock());
     let g = new_game(&rules, GameConfig::default()).unwrap();
     let mut sim = Simulator::new(Arc::clone(&rules), g).unwrap();
-    sim.game.turn = 50;
+    sim.game.turn = 51;
     on_round(&rules, &mut sim.game);
     let mut snapshot: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
@@ -637,7 +640,7 @@ fn world_era_countdown_snapshot_accepts_omissions_and_rejects_invalid_schedules(
     on_round(&rules, &mut restored.game);
     assert_eq!(
         restored.game.systems.environment.world_era_transition_turn,
-        Some(60)
+        Some(61)
     );
     assert_eq!(
         observation(&rules, &restored.game, PlayerId(0)).world_era_rounds_remaining,
@@ -645,11 +648,11 @@ fn world_era_countdown_snapshot_accepts_omissions_and_rejects_invalid_schedules(
     );
 
     for (current, era, transition) in [
-        (30, "Ancient", 39),
-        (30, "Ancient", 41),
-        (50, "Ancient", 50),
-        (52, "Ancient", 61),
-        (50, "Future", 60),
+        (31, "Ancient", 40),
+        (31, "Ancient", 42),
+        (51, "Ancient", 51),
+        (53, "Ancient", 62),
+        (51, "Future", 61),
     ] {
         snapshot["game"]["turn"] = current.into();
         snapshot["game"]["world"]["era"] = era.into();
@@ -660,6 +663,29 @@ fn world_era_countdown_snapshot_accepts_omissions_and_rejects_invalid_schedules(
         assert!(error.to_string().contains("invalid World Era countdown"));
     }
 }
+
+#[test]
+fn world_era_countdown_keeps_the_deadline_in_a_legacy_ancient_snapshot() {
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    snapshot["game"]["turn"] = 39.into();
+    let env = &mut snapshot["game"]["systems"]["environment"];
+    env["world_era_started"] = 0.into();
+    env["world_era_transition_turn"] = 40.into();
+
+    let mut restored =
+        Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot.to_string()).unwrap();
+    on_round(&rules, &mut restored.game);
+    assert_eq!(restored.game.world.era, Era::Ancient);
+    restored.game.turn += 1;
+    on_round(&rules, &mut restored.game);
+    assert_eq!(restored.game.world.era, Era::Classical);
+    assert_eq!(restored.game.systems.environment.world_era_started, 40);
+}
+
 #[test]
 fn climate_barriers_protect_and_submergence_destroys_infrastructure() {
     let (rules, mut g, _, c) = fixture();
@@ -727,7 +753,7 @@ fn heroic_age_requires_three_distinct_external_choices() {
     let (rules, mut g, p, _) = fixture();
     g.systems.environment.eras.get_mut(&p).unwrap().age = Age::Dark;
     award_era_score(&mut g, p, 30, "heroic test");
-    g.turn = 60;
+    g.turn = 61;
     on_round(&rules, &mut g);
     assert_eq!(g.systems.environment.eras[&p].age, Age::Heroic);
     for dedication in [

@@ -642,9 +642,7 @@ pub fn new_game_with_roster(
         game.systems.environment.speed_percent = config.game_speed.percent();
     }
     game.systems.environment.disaster_intensity = config.disaster_intensity;
-    if !config.start_era.is_ancient() {
-        game.systems.environment.world_era_started = opening_turn;
-    }
+    game.systems.environment.world_era_started = opening_turn;
     game.systems.culture.corporations.enabled = config.monopolies_and_corporations;
     for (i, start) in starts.iter().enumerate() {
         let (name, civilization, leader, kind) = if let Some(selection) = roster.get(i) {

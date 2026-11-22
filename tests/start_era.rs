@@ -86,10 +86,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
             (turn, start.era(), start.era())
         );
         assert_eq!(game.world.turn_limit, 500);
-        assert_eq!(
-            game.systems.environment.world_era_started,
-            if turn == 1 { 0 } else { turn }
-        );
+        assert_eq!(game.systems.environment.world_era_started, turn);
         assert!(
             game.systems
                 .environment

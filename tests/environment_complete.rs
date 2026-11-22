@@ -2044,10 +2044,10 @@ fn era_thresholds_remember_golden_dark_history_at_scaled_world_era_deadlines() {
     let (r, mut g, p, _, _) = fixture();
     g.systems.environment.speed_percent = 200;
     award_era_score(&mut g, p, 30, "score fixture");
-    g.turn = 119;
+    g.turn = 120;
     on_round(&r, &mut g);
     assert_eq!(g.world.era, Era::Ancient);
-    g.turn = 120;
+    g.turn = 121;
     on_round(&r, &mut g);
     let e = &g.systems.environment.eras[&p];
     assert_eq!(e.age, Age::Golden);
@@ -2056,7 +2056,7 @@ fn era_thresholds_remember_golden_dark_history_at_scaled_world_era_deadlines() {
     assert_eq!(e.golden_threshold, 34);
     assert_eq!(loyalty_pressure_multiplier(&g, p), 150);
     assert!(!dark_policy_available(&g, p));
-    g.turn = 240;
+    g.turn = 241;
     on_round(&r, &mut g);
     assert_eq!(g.systems.environment.eras[&p].age, Age::Dark);
     assert_eq!(loyalty_pressure_multiplier(&g, p), 50);
