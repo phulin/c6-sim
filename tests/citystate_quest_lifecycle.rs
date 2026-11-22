@@ -1022,6 +1022,9 @@ fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied
     assert!(offers_quest(&s, B, &quest));
     issue(&mut s, B, quest);
     d::grant_envoys(&s.rules, &mut s.game, B, CS, 3);
+    let player = s.game.players.get_mut(B).unwrap();
+    player.civilization = "hungary".into();
+    player.leader = "matthias_corvinus".into();
     s.game.players.get_mut(B).unwrap().gold = d::levy_price(&s.rules, &s.game, B, CS);
     s.game.active_player = B;
     s.execute(
@@ -1033,7 +1036,7 @@ fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied
     .unwrap();
     assert!(pending(&s, B).is_none());
     assert!(resolution(&s, B, true));
-    assert_eq!(envoys(&s, B), 4);
+    assert_eq!(envoys(&s, B), 6);
 }
 
 #[test]

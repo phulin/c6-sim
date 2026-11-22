@@ -206,6 +206,10 @@ pub struct ArmyLevy {
     pub paid: i32,
     pub returned: bool,
 }
+pub(crate) struct LevyPlan {
+    levy: ArmyLevy,
+}
+
 fn levy_units<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -265,12 +269,12 @@ fn levy_price_from_base(game: &Game, actor: PlayerId, cost: i32) -> i32 {
     }
     paid.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
-fn prepare_levy(
+pub(super) fn prepare_levy(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     city_state: PlayerId,
-) -> Result<ArmyLevy, &'static str> {
+) -> Result<LevyPlan, &'static str> {
     if !contact(game, actor, city_state)
         || game
             .players
@@ -302,13 +306,15 @@ fn prepare_levy(
     }
     let speed = u64::from(crate::environment::speed_percent(game));
     let duration = (30 * speed / 100).max(1) as u32;
-    Ok(ArmyLevy {
-        city_state,
-        controller: actor,
-        units,
-        expires: game.turn.saturating_add(duration),
-        paid,
-        returned: false,
+    Ok(LevyPlan {
+        levy: ArmyLevy {
+            city_state,
+            controller: actor,
+            units,
+            expires: game.turn.saturating_add(duration),
+            paid,
+            returned: false,
+        },
     })
 }
 pub(super) fn levy_offer_gold(
@@ -319,7 +325,7 @@ pub(super) fn levy_offer_gold(
 ) -> Option<i32> {
     prepare_levy(rules, game, actor, city_state)
         .ok()
-        .map(|levy| levy.paid)
+        .map(|plan| plan.levy.paid)
 }
 pub fn validate_levy(
     rules: &Ruleset,
@@ -331,57 +337,56 @@ pub fn validate_levy(
         .map(|_| ())
         .map_err(str::to_owned)
 }
-pub(super) fn execute_levy(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    city_state: PlayerId,
-) -> Result<u32, &'static str> {
-    let levy = prepare_levy(rules, game, actor, city_state)?;
-    let duration = levy.expires - game.turn;
-    let near_enemy = game.cities.iter().any(|(_, city)| {
-        city.owner == city_state
-            && game.cities.iter().any(|(_, enemy)| {
-                game.players.get(enemy.owner).is_some_and(|p| {
-                    p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
-                }) && crate::systems::is_at_war(game, actor, enemy.owner)
-                    && game
-                        .board
-                        .distance(city.plot, enemy.plot)
-                        .is_some_and(|distance| distance <= 6)
-            })
-    });
-    for &id in &levy.units {
-        crate::lifecycle::transfer_unit(
-            rules,
-            game,
-            id,
-            actor,
-            crate::lifecycle::UnitTransfer::Levy,
-        )
-        .expect("validated levy players and units exist");
-        if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
-            on_unit_acquired(rules, game, actor, &kind);
+impl LevyPlan {
+    pub(super) fn execute(self, rules: &Ruleset, game: &mut Game) -> u32 {
+        let Self { levy } = self;
+        let actor = levy.controller;
+        let city_state = levy.city_state;
+        let duration = levy.expires - game.turn;
+        let near_enemy = game.cities.iter().any(|(_, city)| {
+            city.owner == city_state
+                && game.cities.iter().any(|(_, enemy)| {
+                    game.players.get(enemy.owner).is_some_and(|p| {
+                        p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
+                    }) && crate::systems::is_at_war(game, actor, enemy.owner)
+                        && game
+                            .board
+                            .distance(city.plot, enemy.plot)
+                            .is_some_and(|distance| distance <= 6)
+                })
+        });
+        for &id in &levy.units {
+            crate::lifecycle::transfer_unit(
+                rules,
+                game,
+                id,
+                actor,
+                crate::lifecycle::UnitTransfer::Levy,
+            )
+            .expect("validated levy players and units exist");
+            if let Some(kind) = game.units.get(id).map(|u| u.kind.clone()) {
+                on_unit_acquired(rules, game, actor, &kind);
+            }
         }
+        game.players.get_mut(actor).unwrap().gold -= levy.paid;
+        if game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.leader == "matthias_corvinus")
+        {
+            grant_envoys(rules, game, actor, city_state, 2);
+        }
+        game.systems.diplomacy.levies.push(levy);
+        historic_moment(
+            game,
+            actor,
+            HistoricMoment::CityStateArmyLevied {
+                city_state,
+                near_enemy,
+            },
+        );
+        duration
     }
-    game.players.get_mut(actor).unwrap().gold -= levy.paid;
-    if game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.leader == "matthias_corvinus")
-    {
-        grant_envoys(rules, game, actor, city_state, 2);
-    }
-    game.systems.diplomacy.levies.push(levy);
-    historic_moment(
-        game,
-        actor,
-        HistoricMoment::CityStateArmyLevied {
-            city_state,
-            near_enemy,
-        },
-    );
-    Ok(duration)
 }
 pub fn levy_army(
     rules: &Ruleset,
@@ -389,11 +394,14 @@ pub fn levy_army(
     actor: PlayerId,
     city_state: PlayerId,
 ) -> Vec<String> {
-    vec![match execute_levy(rules, game, actor, city_state) {
-        Ok(duration) => format!(
-            "City-state {} army levied for {duration} rounds",
-            city_state.0
-        ),
+    vec![match prepare_levy(rules, game, actor, city_state) {
+        Ok(plan) => {
+            let duration = plan.execute(rules, game);
+            format!(
+                "City-state {} army levied for {duration} rounds",
+                city_state.0
+            )
+        }
         Err(e) => format!("levy rejected: {e}"),
     }]
 }

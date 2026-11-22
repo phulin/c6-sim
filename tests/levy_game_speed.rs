@@ -203,3 +203,45 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
     assert_eq!(sim.game.players.get(CITY_STATE).unwrap().units, units);
     assert_levy_offer(&sim, None);
 }
+
+#[test]
+fn levy_commands_finish_diplomacy_and_keep_public_reports() {
+    let (mut sim, units) = fixture(GameSpeed::Quick);
+    sim.game.players.get_mut(ACTOR).unwrap().gold = 5028;
+    sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
+    let mut checked = sim.game.clone();
+    let mut raw = sim.game.clone();
+    let mut helper = sim.game.clone();
+    let command = DiplomaticCommand::LevyArmy {
+        city_state: CITY_STATE,
+    };
+
+    let report = sim.execute(ACTOR, levy_command()).unwrap();
+    let checked_report =
+        diplomacy::apply_checked(&sim.rules, &mut checked, ACTOR, command.clone()).unwrap();
+    let raw_report = diplomacy::apply(&sim.rules, &mut raw, ACTOR, command);
+    assert_eq!(checked_report, ["Diplomatic action completed"]);
+    assert_eq!(raw_report, checked_report);
+    assert!(report.events.starts_with(&checked_report));
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "Research boost: defensive_tactics")
+    );
+    assert_eq!(
+        diplomacy::levy_army(&sim.rules, &mut helper, ACTOR, CITY_STATE),
+        ["City-state 2 army levied for 20 rounds"]
+    );
+
+    for game in [&sim.game, &checked, &raw] {
+        assert!(c6_sim::systems::is_at_war(game, CITY_STATE, RIVAL));
+    }
+    assert!(!c6_sim::systems::is_at_war(&helper, CITY_STATE, RIVAL));
+    for game in [&sim.game, &checked, &raw, &helper] {
+        assert_eq!(game.players.get(ACTOR).unwrap().gold, 0);
+        let record = &game.systems.diplomacy.levies[0];
+        assert_eq!((record.paid, record.expires), (5028, game.turn + 20));
+        assert_eq!(record.units, units);
+    }
+}

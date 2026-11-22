@@ -729,6 +729,25 @@ impl OfferResponse {
     }
 }
 
+pub(crate) fn prepare_levy_command(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city_state: PlayerId,
+) -> Result<LevyPlan, String> {
+    require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+    prepare_levy(rules, game, actor, city_state).map_err(str::to_owned)
+}
+
+impl LevyPlan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        self.execute(rules, game);
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        events
+    }
+}
+
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     let governor_hosts = match &cmd {
         Command::AssignGovernor {
@@ -755,9 +774,10 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::RequestPromise { target, kind } => request_promise(game, actor, target, kind),
         Command::RespondPromise { promise, accept } => respond_promise(game, promise, accept),
         Command::LevyArmy { city_state } => {
-            if let Err(e) = execute_levy(_rules, game, actor, city_state) {
-                return vec![format!("levy rejected: {e}")];
-            }
+            return match prepare_levy(_rules, game, actor, city_state) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("levy rejected: {e}")],
+            };
         }
         Command::RespondDefection { city, accept } => {
             return match DefectionResponse::prepare(_rules, game, actor, city, accept) {
@@ -1602,6 +1622,9 @@ pub fn apply_checked(
         }
         Command::RespondDefection { city, accept } => {
             prepare_defection_response(rules, game, actor, city, accept)?.apply(rules, game)
+        }
+        Command::LevyArmy { city_state } => {
+            prepare_levy_command(rules, game, actor, city_state)?.apply(rules, game)
         }
         command => {
             validate(rules, game, actor, &command)?;
