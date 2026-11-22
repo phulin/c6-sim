@@ -618,8 +618,6 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
     ));
     assert!(!choices(&r, &g, actor).contains(&unrest));
     assert!(espionage::validate(&r, &g, actor, &unrest).is_err());
-    // Reconnaissance authorizes an attempt even when the unseen district has vanished.
-    g.districts.remove(district);
     let attempt = Command::Start {
         spy,
         mission: Mission::SiphonFunds,
@@ -627,6 +625,13 @@ fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets()
     };
     assert!(choices(&r, &g, actor).contains(&attempt));
     assert!(espionage::validate(&r, &g, actor, &attempt).is_ok());
+
+    // The observed choice still depends on target availability.
+    let mut changed = g.clone();
+    changed.districts.remove(district);
+    assert!(choices(&r, &changed, actor).contains(&attempt));
+    assert!(espionage::validate(&r, &changed, actor, &attempt).is_err());
+
     g.diplomacy.relation_mut(actor, PlayerId(1)).alliance = true;
     assert!(!choices(&r, &g, actor).contains(&attempt));
     assert!(espionage::validate(&r, &g, actor, &attempt).is_err());
