@@ -1,10 +1,10 @@
 use crate::{
-    action_space::{ActionSpace, from_observation},
+    action_space::{ActionSpace, from_observation_with_indexes},
     engine::{Decision, Error, Obligation, Simulator},
     ids::PlayerId,
     model::{Game, Phase},
     research::planning::Compiled,
-    rules::Ruleset,
+    rules::{DecisionRules, Ruleset, compiled_units::ConstructionUnitCatalog},
     visibility::{Observation, observe_decision},
 };
 
@@ -63,14 +63,7 @@ impl Simulator {
     /// Returns `Error::GameOver` when play has ended and `Error::Invalid`
     /// if the active player's observation cannot be constructed.
     pub fn decision_frame(&self) -> Result<DecisionFrame, Error> {
-        self.decision_frame_with_planning(None)
-    }
-
-    pub(crate) fn decision_frame_with_planning(
-        &self,
-        compiled: Option<&Compiled>,
-    ) -> Result<DecisionFrame, Error> {
-        let (observation, action_space) = decision_inputs(&self.rules, &self.game, true, compiled)?;
+        let (observation, action_space) = decision_inputs(&self.rules, &self.game, true, None)?;
         Ok(DecisionFrame {
             observation,
             action_space,
@@ -78,19 +71,55 @@ impl Simulator {
     }
 }
 
-pub(crate) fn self_play_inputs(
-    rules: &Ruleset,
+pub(crate) struct DecisionIndexes<'a, 'r> {
+    pub(crate) research: &'a Compiled,
+    pub(crate) construction_units: ConstructionUnitCatalog<'a, 'r>,
+}
+
+pub(crate) fn managed_decision_frame(
     game: &Game,
-    compiled: &Compiled,
+    compiled_rules: &DecisionRules<'_>,
+    research: &Compiled,
+) -> Result<DecisionFrame, Error> {
+    let (observation, action_space) =
+        managed_decision_inputs(game, true, compiled_rules, research)?;
+    Ok(DecisionFrame {
+        observation,
+        action_space,
+    })
+}
+
+pub(crate) fn self_play_inputs(
+    game: &Game,
+    compiled_rules: &DecisionRules<'_>,
+    research: &Compiled,
 ) -> Result<(Observation, ActionSpace), Error> {
-    decision_inputs(rules, game, false, Some(compiled))
+    managed_decision_inputs(game, false, compiled_rules, research)
+}
+
+fn managed_decision_inputs(
+    game: &Game,
+    include_display_fields: bool,
+    compiled_rules: &DecisionRules<'_>,
+    research: &Compiled,
+) -> Result<(Observation, ActionSpace), Error> {
+    let indexes = DecisionIndexes {
+        research,
+        construction_units: ConstructionUnitCatalog::new(&compiled_rules.units),
+    };
+    decision_inputs(
+        compiled_rules.installed(),
+        game,
+        include_display_fields,
+        Some(&indexes),
+    )
 }
 
 fn decision_inputs(
     rules: &Ruleset,
     game: &Game,
     include_display_fields: bool,
-    compiled: Option<&Compiled>,
+    indexes: Option<&DecisionIndexes<'_, '_>>,
 ) -> Result<(Observation, ActionSpace), Error> {
     if game.phase == Phase::Finished || game.world.winner.is_some() {
         return Err(Error::GameOver);
@@ -100,10 +129,10 @@ fn decision_inputs(
         game,
         game.active_player,
         include_display_fields,
-        compiled,
+        indexes,
     )
     .map_err(Error::Invalid)?;
-    let action_space = from_observation(rules, &observation);
+    let action_space = from_observation_with_indexes(rules, &observation, indexes);
     Ok((observation, action_space))
 }
 
@@ -142,10 +171,15 @@ mod tests {
             let full = session.decision_frame().unwrap();
             let (observation, actions) = session.self_play_inputs().unwrap();
             assert_eq!(actions.obligations, full.obligations());
+            let encoded_actions = serde_json::to_vec(&actions).unwrap();
             assert!(
-                serde_json::to_vec(&actions).unwrap()
-                    == serde_json::to_vec(full.action_space()).unwrap(),
+                encoded_actions == serde_json::to_vec(full.action_space()).unwrap(),
                 "action space changed at decision {step}"
+            );
+            let authored = crate::action_space::from_observation(&rules, &observation);
+            assert!(
+                encoded_actions == serde_json::to_vec(&authored).unwrap(),
+                "compiled action discovery changed the authored action order at decision {step}"
             );
             saw_obligation |= !full.obligations().is_empty();
 

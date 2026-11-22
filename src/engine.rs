@@ -27,7 +27,7 @@ use crate::{
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
     modifier::UnitAcquisitionSource,
     research::planning::Compiled,
-    rules::Ruleset,
+    rules::{DecisionRules, Ruleset},
     visibility::Observation,
 };
 pub use commands::*;
@@ -43,7 +43,9 @@ pub struct Simulator {
 /// Runs a sequence of decisions with exclusive access to the authoritative game.
 /// The first successful command establishes the baseline for scoped publication.
 pub struct DecisionSession<'a> {
-    simulator: &'a mut Simulator,
+    rules: &'a Arc<Ruleset>,
+    game: &'a mut Game,
+    compiled_rules: DecisionRules<'a>,
     publication: events::PublicationState,
     verify: bool,
     research: Compiled,
@@ -51,29 +53,26 @@ pub struct DecisionSession<'a> {
 
 impl DecisionSession<'_> {
     pub fn game(&self) -> &Game {
-        &self.simulator.game
+        self.game
     }
 
     pub fn decision_frame(&self) -> Result<crate::policy::DecisionFrame, Error> {
-        self.simulator
-            .decision_frame_with_planning(Some(&self.research))
+        crate::policy::managed_decision_frame(self.game, &self.compiled_rules, &self.research)
     }
 
     pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {
-        crate::policy::self_play_inputs(
-            &self.simulator.rules,
-            &self.simulator.game,
-            &self.research,
-        )
+        crate::policy::self_play_inputs(self.game, &self.compiled_rules, &self.research)
     }
 
     pub(crate) fn next_policy_seed(&mut self) -> u64 {
-        self.simulator.game.rng.policy.next_u64()
+        self.game.rng.policy.next_u64()
     }
 
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
         if !self.verify {
-            return self.simulator.execute_with_publication(
+            return Simulator::execute_with_publication(
+                self.rules,
+                self.game,
                 actor,
                 command,
                 &mut self.publication,
@@ -81,13 +80,15 @@ impl DecisionSession<'_> {
             );
         }
         let mut oracle = Simulator {
-            rules: Arc::clone(&self.simulator.rules),
-            game: self.simulator.game.clone(),
+            rules: Arc::clone(self.rules),
+            game: self.game.clone(),
         };
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
-        let actual = self.simulator.execute_with_publication(
+        let actual = Simulator::execute_with_publication(
+            self.rules,
+            self.game,
             actor,
             command,
             &mut self.publication,
@@ -99,10 +100,10 @@ impl DecisionSession<'_> {
             "publication changed the report for {actor:?} using {command_description}",
         );
         assert_eq!(
-            self.simulator.game.rng, oracle.game.rng,
+            self.game.rng, oracle.game.rng,
             "scoped publication changed RNG"
         );
-        assert_publication_equivalent(&self.simulator.game, &oracle.game, &command_description);
+        assert_publication_equivalent(self.game, &oracle.game, &command_description);
         actual
     }
 
@@ -113,7 +114,7 @@ impl DecisionSession<'_> {
 
 impl Drop for DecisionSession<'_> {
     fn drop(&mut self) {
-        self.publication.stop(&mut self.simulator.game);
+        self.publication.stop(self.game);
     }
 }
 
@@ -250,17 +251,17 @@ impl Simulator {
         }
         Self::new(rules, snapshot.game)
     }
-    fn validate_actor(&self, actor: PlayerId) -> Result<(), Error> {
-        if self.game.phase == Phase::Finished || self.game.world.winner.is_some() {
+    fn validate_actor(game: &Game, actor: PlayerId) -> Result<(), Error> {
+        if game.phase == Phase::Finished || game.world.winner.is_some() {
             return Err(Error::GameOver);
         }
-        if actor != self.game.active_player {
+        if actor != game.active_player {
             return Err(Error::WrongPlayer);
         }
         Ok(())
     }
     pub fn validate(&self, actor: PlayerId, command: &Command) -> Result<(), Error> {
-        self.validate_actor(actor)?;
+        Self::validate_actor(&self.game, actor)?;
         actions::validate(&self.rules, &self.game, actor, command).map_err(Error::Invalid)
     }
     /// Keep the game exclusively borrowed while publishing a sequence of decisions.
@@ -270,7 +271,9 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         DecisionSession {
-            simulator: self,
+            rules: &self.rules,
+            game: &mut self.game,
+            compiled_rules: DecisionRules::new(&self.rules),
             publication: events::PublicationState::managed(!force_full),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
             research,
@@ -278,7 +281,9 @@ impl Simulator {
     }
 
     pub fn execute(&mut self, actor: PlayerId, command: Command) -> Result<Report, Error> {
-        self.execute_with_publication(
+        Self::execute_with_publication(
+            &self.rules,
+            &mut self.game,
             actor,
             command,
             &mut events::PublicationState::default(),
@@ -287,41 +292,43 @@ impl Simulator {
     }
 
     fn execute_with_publication(
-        &mut self,
+        rules: &Ruleset,
+        game: &mut Game,
         actor: PlayerId,
         command: Command,
         publication: &mut events::PublicationState,
         compiled: Option<&Compiled>,
     ) -> Result<Report, Error> {
-        self.validate_actor(actor)?;
-        let opening_turn = self.game.turn;
-        let changes = publication.command(&self.rules, &self.game, actor, &command);
-        let action = actions::prepare(&self.rules, &self.game, actor, command, compiled)
-            .map_err(Error::Invalid)?;
+        Self::validate_actor(game, actor)?;
+        let opening_turn = game.turn;
+        let changes = publication.command(rules, game, actor, &command);
+        let action =
+            actions::prepare(rules, game, actor, command, compiled).map_err(Error::Invalid)?;
         let routed_unit = match &action {
             actions::PreparedAction::UnitOrder(plan) => plan.routed_unit(),
             _ => None,
         };
-        let resume_routes = routes::resolves_gate(&self.rules, &self.game, actor, &action);
-        publication.start(&mut self.game, &changes);
+        let resume_routes = routes::resolves_gate(rules, game, actor, &action);
+        publication.start(game, &changes);
         let actions::AppliedAction {
             mut events,
             movement,
-        } = actions::apply(&self.rules, &mut self.game, actor, action, compiled);
+        } = actions::apply(rules, game, actor, action, compiled);
         if let Some(unit) = routed_unit {
-            routes::advance(&self.rules, &mut self.game, unit, &mut events, publication);
+            routes::advance(rules, game, unit, &mut events, publication);
         }
-        publication.publish(&self.rules, &mut self.game, &mut events, None, changes);
-        if resume_routes || (opening_turn, actor) != (self.game.turn, self.game.active_player) {
-            routes::advance_activation(&self.rules, &mut self.game, &mut events, publication);
+        publication.publish(rules, game, &mut events, None, changes);
+        if resume_routes || (opening_turn, actor) != (game.turn, game.active_player) {
+            routes::advance_activation(rules, game, &mut events, publication);
         }
         Ok(Report {
-            movement: movement.map(|attempt| attempt.finish(&self.game)),
+            movement: movement.map(|attempt| attempt.finish(game)),
             events,
-            next_player: (self.game.phase != Phase::Finished).then_some(self.game.active_player),
-            round: self.game.turn,
+            next_player: (game.phase != Phase::Finished).then_some(game.active_player),
+            round: game.turn,
         })
     }
+
     pub fn decision(&self) -> Decision {
         self.decision_frame()
             .map(Decision::from)

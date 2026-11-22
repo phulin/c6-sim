@@ -11,6 +11,7 @@ use crate::hex::{Board, HexGeometry};
 use crate::model::Terrain as TileTerrain;
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
+use crate::rules::compiled_units::ConstructionUnitCatalog;
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
 use crate::visibility::Observation;
@@ -619,7 +620,7 @@ pub(crate) fn observe_facts_with_air_access(
     actor: PlayerId,
     air_access: &crate::air::BaseAccessIndex<'_>,
 ) -> ConstructionFacts {
-    observe_catalog_facts(rules, game, actor, air_access, None)
+    observe_catalog_facts(rules, game, actor, air_access, None, None)
 }
 
 pub(crate) fn observe_decision_facts(
@@ -627,14 +628,20 @@ pub(crate) fn observe_decision_facts(
     game: &Game,
     air_access: &crate::air::BaseAccessIndex<'_>,
     observation: &Observation,
+    units: Option<&ConstructionUnitCatalog<'_, '_>>,
 ) -> ConstructionFacts {
-    let content = ContentAccess::indexed(rules, &observation.player);
+    let content = if units.is_some() {
+        ContentAccess::new(rules, &observation.player)
+    } else {
+        ContentAccess::indexed(rules, &observation.player)
+    };
     observe_catalog_facts(
         rules,
         game,
         observation.player_id,
         air_access,
         Some(&content),
+        units,
     )
 }
 
@@ -643,20 +650,32 @@ pub(crate) fn observe_decision_facts(
 fn non_spatial_catalog<'a, 'b>(
     rules: &'a Ruleset,
     content: Option<&'b ContentAccess<'a>>,
-) -> impl Iterator<Item = (Production, Option<&'a UnitDef>)> + use<'a, 'b> {
+    units: Option<&'b ConstructionUnitCatalog<'_, 'a>>,
+) -> impl Iterator<Item = (Production, Option<&'a UnitDef>)> + 'b
+where
+    'a: 'b,
+{
     let prerequisites_met = move |requirements| {
         content.is_none_or(|content| super::requirements_met(content.player, requirements))
     };
-    rules
-        .units
-        .iter()
-        .filter(move |(key, def)| {
-            prerequisites_met(&def.requirements)
-                && content.is_none_or(|content| {
-                    unit_economy::availability_with_content(content, key)
-                        .is_some_and(unit_economy::UnitAvailability::can_acquire)
+    let compiled_units = units
+        .zip(content)
+        .map(|(units, content)| units.eligible(content.player));
+    let authored_units = compiled_units.is_none().then(|| {
+        rules.units.iter().filter_map(move |(key, def)| {
+            content
+                .is_none_or(|content| {
+                    unit_economy::can_recruit_definition(content.player, def, || {
+                        content.available(ContentKind::Unit, key)
+                    })
                 })
+                .then_some((key.as_str(), def))
         })
+    });
+    authored_units
+        .into_iter()
+        .flatten()
+        .chain(compiled_units.into_iter().flatten())
         .flat_map(|(key, def)| {
             crate::formation_production::orders(key)
                 .map(move |order| (Production::Unit(order), Some(def)))
@@ -683,6 +702,7 @@ fn observe_catalog_facts(
     actor: PlayerId,
     air_access: &crate::air::BaseAccessIndex<'_>,
     content: Option<&ContentAccess<'_>>,
+    units: Option<&ConstructionUnitCatalog<'_, '_>>,
 ) -> ConstructionFacts {
     let mut facts = placement_facts(game, actor);
     facts.district_pricing = crate::district_pricing::context(rules, game, actor);
@@ -701,7 +721,7 @@ fn observe_catalog_facts(
     let items = OnceCell::new();
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items = items.get_or_init(|| {
-            non_spatial_catalog(rules, content)
+            non_spatial_catalog(rules, content, units)
                 .map(|(item, _)| item)
                 .collect::<Vec<_>>()
         });
@@ -3439,6 +3459,14 @@ pub(crate) fn observed_deployment(
 
 /// Finite production and purchase choices and unconfirmed placements from actor knowledge.
 pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
+    observed_production_options_with_units(rules, o, None)
+}
+
+pub(crate) fn observed_production_options_with_units(
+    rules: &Ruleset,
+    o: &Observation,
+    units: Option<&ConstructionUnitCatalog<'_, '_>>,
+) -> Vec<Family> {
     use crate::production::{QueueEdit, can_swap_active, check_append, check_direct_selection};
     let Some(facts) = o.construction.as_ref() else {
         return Vec::new();
@@ -3471,7 +3499,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let content = ContentAccess::indexed(rules, &o.player);
     // Apply the owner-wide prerequisites before expanding the catalog into
     // per-city candidates.
-    let non_spatial_items: Vec<_> = non_spatial_catalog(rules, Some(&content))
+    let non_spatial_items: Vec<_> = non_spatial_catalog(rules, Some(&content), units)
         .map(|(item, unit)| (item, unit.map(|def| (def, OnceCell::new()))))
         .collect();
     let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
@@ -3860,10 +3888,22 @@ mod tests {
             let options = observed_production_options(rules, &full);
             let mut selective = full;
             let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
-            selective.construction =
-                Some(observe_decision_facts(rules, game, &air_access, &selective));
+            let compiled = crate::rules::compiled_units::CompiledUnits::new(rules);
+            let units = ConstructionUnitCatalog::new(&compiled);
+            selective.construction = Some(observe_decision_facts(
+                rules,
+                game,
+                &air_access,
+                &selective,
+                Some(&units),
+            ));
             assert_eq!(
-                serde_json::to_vec(&observed_production_options(rules, &selective)).unwrap(),
+                serde_json::to_vec(&observed_production_options_with_units(
+                    rules,
+                    &selective,
+                    Some(&units),
+                ))
+                .unwrap(),
                 serde_json::to_vec(&options).unwrap()
             );
             (

@@ -8,6 +8,28 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+pub(crate) mod compiled_units;
+
+/// Immutable installed definitions compiled for managed decisions.
+pub(crate) struct DecisionRules<'r> {
+    installed: &'r Ruleset,
+    pub(crate) units: compiled_units::CompiledUnits<'r>,
+}
+
+impl<'r> DecisionRules<'r> {
+    pub(crate) fn new(rules: &'r Ruleset) -> Self {
+        Self {
+            installed: rules,
+            units: compiled_units::CompiledUnits::new(rules),
+        }
+    }
+
+    pub(crate) fn installed(&self) -> &'r Ruleset {
+        self.installed
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Ruleset {
     pub political_configuration_pricing: crate::government::ConfigurationPricing,

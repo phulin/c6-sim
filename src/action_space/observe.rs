@@ -1,9 +1,17 @@
 use super::*;
-use crate::rules::Ruleset;
+use crate::{policy::DecisionIndexes, rules::Ruleset};
 
 /// Construct external choices from the supplied view. No Game, reconstructed
 /// board, hidden target lookup, validation oracle, or random draws are used.
 pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> ActionSpace {
+    from_observation_with_indexes(rules, o, None)
+}
+
+pub(crate) fn from_observation_with_indexes(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    indexes: Option<&DecisionIndexes<'_, '_>>,
+) -> ActionSpace {
     let mut out = ActionSpace {
         obligations: o.pending_obligations.clone(),
         ..ActionSpace::default()
@@ -189,10 +197,13 @@ pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> 
                 "Owned Trader acquisition capacity context is missing",
             );
         }
-        out.families
-            .extend(crate::query::construction::observed_production_options(
-                rules, o,
-            ));
+        out.families.extend(
+            crate::query::construction::observed_production_options_with_units(
+                rules,
+                o,
+                indexes.map(|indexes| &indexes.construction_units),
+            ),
+        );
         if o.cities
             .iter()
             .any(|(id, c)| c.owned.is_some() && !facts.cities.contains_key(id))

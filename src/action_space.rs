@@ -11,6 +11,7 @@ use crate::{
     rng::Rng,
 };
 pub use compound::*;
+pub(crate) use observe::from_observation_with_indexes;
 pub use observe::{distance, from_observation, neighbors};
 use serde::{Deserialize, Serialize};
 

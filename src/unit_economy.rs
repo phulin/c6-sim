@@ -61,26 +61,47 @@ pub(crate) fn availability_with_content(
     let def = rules.units.get(kind)?;
     Some(UnitAvailability {
         owned_identity: content.available(ContentKind::Unit, kind),
-        unlocked: def
-            .requirements
-            .technology
-            .as_ref()
-            .is_none_or(|k| player.technologies.contains(k))
-            && def
-                .requirements
-                .civic
-                .as_ref()
-                .is_none_or(|k| player.civics.contains(k)),
-        hard_obsolete: def
-            .obsolete_technology
-            .as_ref()
-            .is_some_and(|k| player.technologies.contains(k))
-            || def
-                .obsolete_civic
-                .as_ref()
-                .is_some_and(|k| player.civics.contains(k)),
+        unlocked: unlocked(player, def),
+        hard_obsolete: hard_obsolete(player, def),
         acquisition: def.acquisition,
     })
+}
+
+fn unlocked(player: &Player, def: &UnitDef) -> bool {
+    def.requirements
+        .technology
+        .as_ref()
+        .is_none_or(|key| player.technologies.contains(key))
+        && def
+            .requirements
+            .civic
+            .as_ref()
+            .is_none_or(|key| player.civics.contains(key))
+}
+
+fn hard_obsolete(player: &Player, def: &UnitDef) -> bool {
+    def.obsolete_technology
+        .as_ref()
+        .is_some_and(|key| player.technologies.contains(key))
+        || def
+            .obsolete_civic
+            .as_ref()
+            .is_some_and(|key| player.civics.contains(key))
+}
+
+pub(crate) fn can_recruit_definition(
+    player: &Player,
+    def: &UnitDef,
+    owned_identity: impl FnOnce() -> bool,
+) -> bool {
+    unlocked(player, def)
+        && !hard_obsolete(player, def)
+        && def
+            .requirements
+            .resource
+            .as_ref()
+            .is_none_or(|key| player.resources.get(key).is_some_and(|amount| *amount > 0))
+        && owned_identity()
 }
 
 /// Strategically fundable successors for fresh training at the same rank.

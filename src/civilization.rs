@@ -167,7 +167,7 @@ pub fn modifiers<'a>(rules: &'a Ruleset, player: &Player) -> impl Iterator<Item 
                 .flat_map(|l| l.modifiers.iter()),
         )
 }
-fn owns(player: &Player, unique: &UniqueContent) -> bool {
+pub(crate) fn owns(player: &Player, unique: &UniqueContent) -> bool {
     unique
         .civilization
         .as_ref()

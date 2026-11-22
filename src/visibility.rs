@@ -1351,9 +1351,10 @@ pub(crate) fn observe_decision(
     game: &Game,
     actor: PlayerId,
     full_observation: bool,
-    compiled: Option<&crate::research::planning::Compiled>,
+    indexes: Option<&crate::policy::DecisionIndexes<'_, '_>>,
 ) -> Result<Observation, String> {
     let mut view = observe_base(rules, game, actor, ObservationMode::Full)?;
+    let compiled = indexes.map(|indexes| indexes.research);
     let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
     // Both WMD and environmental radiation share the same visible cleanup facts.
     for (&plot, hazard) in &game.systems.environment.hazards {
@@ -1368,7 +1369,13 @@ pub(crate) fn observe_decision(
     view.construction = Some(if full_observation {
         crate::query::construction::observe_facts_with_air_access(rules, game, actor, &air_access)
     } else {
-        crate::query::construction::observe_decision_facts(rules, game, &air_access, &view)
+        crate::query::construction::observe_decision_facts(
+            rules,
+            game,
+            &air_access,
+            &view,
+            indexes.map(|indexes| &indexes.construction_units),
+        )
     });
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
     view.congress_ballots = crate::congress::ballot_options(rules, game, actor);

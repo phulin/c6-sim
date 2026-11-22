@@ -2,7 +2,7 @@
 //! NPC priorities are approximate strategies, not the original game's AI.
 mod frame;
 pub use frame::DecisionFrame;
-pub(crate) use frame::self_play_inputs;
+pub(crate) use frame::{DecisionIndexes, managed_decision_frame, self_play_inputs};
 
 use crate::action_space::{ActionFamily, ActionSpace, resolves};
 use crate::engine::{AttackTarget, Command, Decision, Error, Obligation, Simulator};
