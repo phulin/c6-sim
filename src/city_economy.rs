@@ -763,18 +763,19 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         100
     };
     let amenity = crate::query::happiness(rules, game, city).growth_percent();
+    if amenity == 0 {
+        return 0;
+    }
     let bonus = crate::ordinary_content::growth_percent(rules, game, city)
         + crate::religion::population_growth_percent(game, city)
         + crate::diplomacy::growth_percent(game, city)
         + crate::diplomacy::citystate_growth_percent(game, city)
         + crate::congress::growth_percent(game, c.owner)
         + crate::culture::corporation_city_bonus(game, city, crate::culture::IndustryBonus::Growth);
-    (i64::from(housing)
-        * i64::from(amenity)
-        * i64::from((100 + bonus).max(0))
-        * i64::from((100 + crate::diplomacy::loyalty_growth_percent(game, city)).max(0))
-        / 1_000_000)
-        .min(i64::from(i32::MAX)) as i32
+    // Citizen Growth adds the Amenities and Other growth bonuses before applying Housing.
+    let modified = (i64::from(amenity) + i64::from(bonus)).max(0);
+    let loyalty = 100 + crate::diplomacy::loyalty_growth_percent(game, city);
+    (modified * i64::from(housing) * i64::from(loyalty) / 10_000).min(i64::from(i32::MAX)) as i32
 }
 
 /// Food earned this turn minus consumption, in hundredths.

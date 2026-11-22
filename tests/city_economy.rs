@@ -433,6 +433,72 @@ fn happiness_bands_adjust_non_food_yields_and_positive_surplus_once() {
 }
 
 #[test]
+fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
+    let (rules, mut game, actor, city) = fixture();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "magnus".into(),
+            city: Some(city),
+            promotions: ["surplus_logistics".into()].into(),
+            ..Governor::default()
+        });
+    let balance = query::amenities(&rules, &game, city);
+    let food = query::city_yields(&rules, &game, city).food;
+    let c = game.cities.get_mut(city).unwrap();
+    c.governor = Some("magnus".into());
+    c.amenities_bonus += 5 - balance;
+    c.housing_bonus += 20;
+    c.food = 300;
+    c.modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::FlatYields(Yields {
+            food: 1065 - food,
+            ..Yields::ZERO
+        }),
+    });
+
+    assert_eq!(
+        query::happiness(&rules, &game, city),
+        HappinessLevel::Ecstatic
+    );
+    assert_eq!(c6_sim::diplomacy::growth_percent(&game, city), 20);
+    assert_eq!(economy::growth_percent(&rules, &game, city), 140);
+
+    let mut constrained = game.clone();
+    let housing = economy::housing_hundredths(&rules, &game, city);
+    constrained.cities.get_mut(city).unwrap().housing_bonus -= housing / 100 - 2;
+    assert_eq!(economy::growth_percent(&rules, &constrained, city), 70);
+    economy::advance_growth(&rules, &mut constrained, city, 1065);
+    assert_eq!(constrained.cities.get(city).unwrap().food, 905);
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for command in [
+        EngineCommand::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        EngineCommand::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+        EngineCommand::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    ] {
+        sim.execute(actor, command).unwrap();
+    }
+    assert_eq!(query::city_yields(&sim.rules, &sim.game, city).food, 1065);
+    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    let c = sim.game.cities.get(city).unwrap();
+    assert_eq!(c.population, 2);
+    // 8.65 surplus at 140% adds 12.11 Food, leaving 0.11 after growth.
+    assert_eq!(c.food, 11);
+}
+
+#[test]
 fn arena_amenities_raise_the_happiness_contribution_to_loyalty() {
     let (rules, mut game, _, city) = fixture();
     let plot = query::workable_plots_with_rules(&rules, &game, city)
