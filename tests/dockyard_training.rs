@@ -457,7 +457,7 @@ fn instruction_survives_upgrade_merge_and_activation_without_stacking() {
         PlayerId(0),
         Command::SetProduction {
             city,
-            production: Production::Unit("galley".into()),
+            production: Production::Unit("caravel".into()),
         },
     )
     .unwrap();
