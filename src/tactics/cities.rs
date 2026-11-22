@@ -47,6 +47,12 @@ pub(crate) fn empire_melee_baseline(rules: &Ruleset, game: &Game, owner: PlayerI
                 .unwrap_or(0),
         )
 }
+
+fn city_damage_penalty(hp: i32) -> i32 {
+    // Round to the nearest strength point per 10% of the 200 garrison HP lost.
+    (200 - hp.clamp(0, 200) + 10) / 20
+}
+
 pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
@@ -122,14 +128,23 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
         + crate::diplomacy::combat_bonus(game, city)
         + envoy_bonus
         + policy
-        - (200 - c.hp).max(0) / 20)
-        .max(1)
+        - city_damage_penalty(c.hp))
+    .max(1)
 }
 pub fn city_ranged_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let current = owned_non_air_units(rules, game, c.owner)
+    uninjured_city_ranged_strength(rules, game, city, c.owner) - city_damage_penalty(c.hp)
+}
+
+pub(super) fn uninjured_city_ranged_strength(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    owner: PlayerId,
+) -> i32 {
+    let current = owned_non_air_units(rules, game, owner)
         .filter(|(_, _, d)| d.ranged > 0)
         .map(|(id, _, d)| d.ranged + formation_base_strength(game, id))
         .max()
@@ -139,7 +154,7 @@ pub fn city_ranged_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
             game.systems
                 .tactics
                 .strongest_ranged
-                .get(&c.owner)
+                .get(&owner)
                 .copied()
                 .unwrap_or(0),
         )

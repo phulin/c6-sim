@@ -492,6 +492,75 @@ fn city_attack_visibility_rng_and_turn_reset() {
     assert!(tactics::validate(&r, &g, PlayerId(0), &cmd).is_ok());
 }
 #[test]
+fn city_center_injury_reduces_ranged_damage_and_defense_at_rounded_thresholds() {
+    use c6_sim::{Simulator, engine, rng::Rng, systems::SystemCommand};
+    use std::sync::Arc;
+
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let origin = PlotId(0);
+    let target_plot = game.board.neighbors(origin)[0];
+    let city = game.cities.insert(City {
+        owner: actor,
+        plot: origin,
+        hp: 200,
+        ..Default::default()
+    });
+    legacy_fortifications::perimeter(&mut game, city);
+    game.players.get_mut(actor).unwrap().cities.push(city);
+    let tile = game.board.get_mut(origin).unwrap();
+    tile.city = Some(city);
+    tile.owner = Some(actor);
+    unit(&mut game, actor.0, "archer", origin.0);
+    let target = unit(&mut game, 1, "warrior", target_plot.0);
+    // The first draw at seed 0 yields base damage of 33.
+    game.rng.gameplay = Rng::new(0);
+    let rules = Arc::new(rules);
+    let full_defense = tactics::city_defense_strength(&rules, &game, city);
+
+    for (inner_hp, outer_damage, penalty, damage) in [
+        (200, 0, 0, 40),
+        (200, 25, 0, 40),
+        (191, 0, 0, 40),
+        (190, 0, 1, 39),
+        (171, 0, 1, 39),
+        (170, 0, 2, 37),
+        (42, 0, 8, 29),
+    ] {
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        let center = sim.game.cities.get_mut(city).unwrap();
+        center.hp = inner_hp;
+        center.outer_defense.damage = outer_damage;
+        assert_eq!(
+            tactics::city_defense_strength(&sim.rules, &sim.game, city),
+            full_defense - penalty,
+            "City Center at {inner_hp} HP"
+        );
+        assert_eq!(
+            tactics::city_ranged_strength(&sim.rules, &sim.game, city),
+            25 - penalty,
+            "City Center at {inner_hp} HP"
+        );
+        sim.execute(
+            actor,
+            engine::Command::System(SystemCommand::Tactics(Command::CityRangedAttack {
+                city,
+                target,
+            })),
+        )
+        .unwrap();
+        assert_eq!(
+            sim.game.units.get(target).unwrap().hp,
+            100 - damage,
+            "City Center at {inner_hp} HP with {outer_damage} damage to Outer Defenses"
+        );
+    }
+}
+
+#[test]
 fn invalid_action_never_mutates() {
     let (r, mut g) = fixture();
     let before = serde_json::to_string(&g).unwrap();

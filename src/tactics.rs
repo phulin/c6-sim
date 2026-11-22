@@ -454,8 +454,12 @@ impl DefensiveStrikePlan {
             plot,
             hp,
         } = self;
-        let strength = city_ranged_strength(rules, game, city)
-            + crate::congress::emergency_city_strike_bonus(game, actor, owner);
+        let strength = match site {
+            FortifiedSiteId::City(city) => city_ranged_strength(rules, game, city),
+            FortifiedSiteId::District(_) => {
+                cities::uninjured_city_ranged_strength(rules, game, city, actor)
+            }
+        } + crate::congress::emergency_city_strike_bonus(game, actor, owner);
         let defense = crate::query::unit_defensive_strength(rules, game, target).unwrap()
             + crate::civilization::enkidu::strength(rules, game, owner, actor)
             + combat_modifier(
