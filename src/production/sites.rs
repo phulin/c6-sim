@@ -65,6 +65,7 @@ pub(crate) fn place_wonder(
     }) {
         tile.resource = None;
     }
+    crate::environment::refresh_city_free_power(rules, game, city);
     crate::city_economy::assign_citizens(rules, game, city);
 }
 

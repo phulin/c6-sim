@@ -662,10 +662,16 @@ impl Plan {
                 plot,
                 improvement,
             } => {
+                let changes_free_power = crate::environment::improvement_power(&improvement)
+                    .is_some()
+                    || crate::environment::plot_has_renewable_improvement(game, plot);
                 game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
                     kind: improvement.clone(),
                     pillaged: false,
                 });
+                if changes_free_power {
+                    crate::environment::refresh_plot_free_power(rules, game, plot);
+                }
                 super::actions::construction_effects(
                     rules,
                     game,
@@ -685,6 +691,9 @@ impl Plan {
                 tile.route_pillaged = false;
                 if repair_improvement {
                     tile.improvement.as_mut().unwrap().pillaged = false;
+                    if crate::environment::plot_has_renewable_improvement(game, plot) {
+                        crate::environment::refresh_plot_free_power(rules, game, plot);
+                    }
                 }
                 let unit = game.units.get_mut(unit).unwrap();
                 unit.resume_attention();

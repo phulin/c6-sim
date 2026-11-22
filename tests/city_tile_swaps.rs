@@ -305,6 +305,7 @@ fn renewable_power_follows_the_tile_and_each_city_transfer_follows_its_territory
             .unwrap()
             .districts
             .push(district);
+        environment::refresh_city_power(&sim.rules, &mut sim.game, city);
     }
     let power =
         |sim: &Simulator, city| environment::power_breakdown(&sim.rules, &sim.game, city).renewable;

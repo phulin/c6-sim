@@ -185,6 +185,9 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
             }
         }
     }
+    for &(city, _) in &cities {
+        refresh_city_free_power(rules, game, city);
+    }
     let mut unit_hits = Vec::new();
     for (id, unit) in game.units.iter() {
         if let Some(impact) = impacts.get(&unit.plot)

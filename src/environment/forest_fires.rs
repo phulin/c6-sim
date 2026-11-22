@@ -1,5 +1,8 @@
 //! Forest Fire onset, one-ring spread, damage and regrowth.
-use super::{DisasterKind, Event, HazardMetadata, credit_fertility, damage_improvement, flood_at};
+use super::{
+    DisasterKind, Event, HazardMetadata, credit_fertility, damage_improvement, flood_at,
+    refresh_city_free_power,
+};
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{Feature, Game, Plot},
@@ -105,6 +108,7 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         .or_default()
         .fire_until = game.turn.saturating_add(BURN_TURNS);
     if let Some(city) = city {
+        refresh_city_free_power(rules, game, city);
         let city_state = game.cities.get_mut(city).expect("checked owning city");
         if city_state.population > 1 {
             let old_population = city_state.population;

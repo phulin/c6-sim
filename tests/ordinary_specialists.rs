@@ -772,6 +772,7 @@ fn specialist_bonus_is_independent_of_powered_flat_building_yields() {
     ] {
         let (mut sim, actor, city) = fixture();
         let d = district(&mut sim, city, kind, &chain);
+        c6_sim::environment::refresh_city_power(&sim.rules, &mut sim.game, city);
         assign(&mut sim, actor, city, d, 2);
         let component = economy::specialist_yields(&sim.rules, &sim.game, city);
         let unpowered = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
@@ -790,6 +791,7 @@ fn specialist_bonus_is_independent_of_powered_flat_building_yields() {
                 });
             }
         }
+        c6_sim::environment::refresh_city_power(&sim.rules, &mut sim.game, city);
         assert!(c6_sim::environment::effective_power(&sim.rules, &sim.game, city).is_powered());
         assert_eq!(
             economy::specialist_yields(&sim.rules, &sim.game, city),

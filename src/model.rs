@@ -282,6 +282,11 @@ pub struct City {
     pub focus: CitizenFocus,
     pub production: Option<Production>,
     pub production_bank: crate::production::ProductionBank,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::environment::CityPower::is_empty"
+    )]
+    pub power: crate::environment::CityPower,
     pub districts: Vec<DistrictId>,
     pub territory: BTreeSet<PlotId>,
     pub worked_plots: BTreeSet<PlotId>,

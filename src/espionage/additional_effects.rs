@@ -106,6 +106,17 @@ impl Operation {
             Mission::FabricateScandal => scandal(rules, game, actor, self.owner, rank),
             Mission::GainSources | Mission::ListeningPost | Mission::Counterspy => false,
         };
+        if applied
+            && matches!(
+                self.mission,
+                Mission::DisruptRocketry
+                    | Mission::SabotageProduction
+                    | Mission::BreachDam
+                    | Mission::NeutralizeGovernor
+            )
+        {
+            crate::environment::refresh_city_free_power(rules, game, self.city);
+        }
         applied.then_some(OperationEffect::Applied)
     }
 }

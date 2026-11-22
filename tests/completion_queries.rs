@@ -1186,6 +1186,7 @@ fn rationalism_scales_both_base_and_powered_research_lab_yields() {
         kind: "geothermal_plant".into(),
         pillaged: false,
     });
+    c6_sim::environment::refresh_city_power(&rules, &mut game, city_id);
     assert_eq!(
         c6_sim::environment::city_yield_adjustment(&rules, &game, city_id).science,
         500

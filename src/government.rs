@@ -90,7 +90,7 @@ pub(crate) fn finish_settlement(game: &mut Game, actor: PlayerId) {
         *remaining_owner_settlements = remaining_owner_settlements.saturating_sub(1);
     }
 }
-pub(crate) fn begin_activation(game: &mut Game, actor: PlayerId) {
+pub(crate) fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let p = game.players.get_mut(actor).unwrap();
     if p.government_phase
         == (GovernmentPhase::Anarchy {
@@ -98,6 +98,7 @@ pub(crate) fn begin_activation(game: &mut Game, actor: PlayerId) {
         })
     {
         p.government_phase = GovernmentPhase::Stable;
+        crate::environment::refresh_owner_free_power(rules, game, actor);
     }
 }
 pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> Result<(), String> {

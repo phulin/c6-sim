@@ -628,6 +628,14 @@ fn set_infrastructure_damage(
             .buildings
             .set_pillaged(k, !repair),
     }
+    if damage.district_target() {
+        let city = game.districts.get(district.unwrap()).unwrap().city;
+        crate::environment::refresh_city_free_power(rules, game, city);
+    } else if matches!(target, PillageTarget::Improvement)
+        && crate::environment::plot_has_renewable_improvement(game, plot)
+    {
+        crate::environment::refresh_plot_free_power(rules, game, plot);
+    }
     if !repair {
         if let Some(id) = district {
             crate::air::scatter_pillaged_base(rules, game, crate::air::Base::Aerodrome(id));

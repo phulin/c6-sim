@@ -674,7 +674,7 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
 }
 
 #[test]
-fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
+fn terrestrial_lasers_depend_on_paid_power_and_are_lost_on_city_transfer() {
     let (mut sim, actor, city, spaceport) = fixture(None);
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
@@ -721,6 +721,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
     });
     sim.game.cities.get_mut(city).unwrap().districts.push(plant);
     sim.game.board.get_mut(plant_plot).unwrap().district = Some(plant);
+    environment::refresh_city_power(&sim.rules, &mut sim.game, city);
     sim.game
         .players
         .get_mut(actor)
@@ -809,13 +810,13 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
     sim.game.districts.get_mut(spaceport).unwrap().pillaged = true;
     assert_eq!(
         environment::effective_power(&sim.rules, &sim.game, city).demand,
-        2
+        12
     );
     assert_eq!(
         visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
             .expedition_speed,
-        Some(4)
+        Some(6)
     );
     let laser = Production::Project(SpaceProject::TerrestrialLaser.key().into());
     let progress = production::progress(&sim.game, city);
@@ -828,6 +829,7 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
     end_turn(&mut sim, next);
     let c = sim.game.cities.get(city).unwrap();
     assert!(c.production.is_none());
+    assert_eq!(c.power.required, 12);
     assert_eq!(c.production_bank.invested(&laser), progress);
     assert_eq!(c.production_bank.overflow, 111);
 
@@ -843,9 +845,17 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
 
     let other = sim.game.players.ids().find(|p| *p != actor).unwrap();
     transfer_city(&sim.rules, &mut sim.game, city, other).unwrap();
+    assert!(
+        !sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .completed_projects
+            .contains_key(SpaceProject::TerrestrialLaser.key())
+    );
     assert_eq!(
         environment::effective_power(&sim.rules, &sim.game, city).demand,
-        12
+        0
     );
     assert_eq!(
         visibility::observe(&sim.rules, &sim.game, actor)

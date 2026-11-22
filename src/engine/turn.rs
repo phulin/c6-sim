@@ -116,6 +116,21 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
     settle_unit_recovery(rules, game);
     game.turn += 1;
     crate::diplomacy::establish_city_state_governors(rules, game, events);
+    let reyna_cities: Vec<_> = game
+        .players
+        .iter()
+        .filter_map(|(_, player)| {
+            let governor = player.governors.iter().find(|g| {
+                g.kind == "reyna"
+                    && g.established_turn == game.turn
+                    && g.promotions.contains("renewable_subsidizer")
+            })?;
+            governor.city
+        })
+        .collect();
+    for city in reyna_cities {
+        crate::environment::refresh_city_free_power(rules, game, city);
+    }
     events.extend(crate::systems::on_round(rules, game));
     settle_semantic_effects(rules, game, events);
 }
@@ -144,7 +159,7 @@ fn begin_activation(
     if finish_at_activation(rules, game, actor, starts_round, events) {
         return true;
     }
-    crate::government::begin_activation(game, actor);
+    crate::government::begin_activation(rules, game, actor);
     game.active_player = actor;
     let cities = game.players.get(actor).unwrap().cities.clone();
     for city in cities {
@@ -156,7 +171,7 @@ fn begin_activation(
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
     settle_owner_economy(rules, game, actor, events, compiled);
     // Expire anarchy after its final economy settlement, before the next decision.
-    crate::government::begin_activation(game, actor);
+    crate::government::begin_activation(rules, game, actor);
     if finish_if_no_surviving_majors(game, events)
         || finish_at_activation(rules, game, actor, false, events)
     {
@@ -567,6 +582,10 @@ fn settle_cities(
         crate::city_economy::assign_citizens(rules, game, id);
         if !game.flow.pending_events.is_empty() {
             settle_semantic_effects(rules, game, events);
+            cached = Default::default();
+            queries.invalidate_amenities();
+        }
+        if crate::environment::refresh_city_power(rules, game, id) {
             cached = Default::default();
             queries.invalidate_amenities();
         }

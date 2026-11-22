@@ -130,25 +130,14 @@ pub(crate) fn terrestrial_power_demand(game: &Game, city: CityId) -> u32 {
 }
 
 fn terrestrial_stations(game: &Game, city: CityId) -> u32 {
-    let Some(city) = game.cities.get(city) else {
-        return 0;
-    };
-    let completed = city
-        .completed_projects
-        .get(SpaceProject::TerrestrialLaser.key())
-        .copied()
-        .unwrap_or_default();
-    if completed > 0
-        && city.districts.iter().any(|&id| {
-            game.districts
-                .get(id)
-                .is_some_and(|d| d.kind == SPACEPORT && crate::production::district_operational(d))
+    game.cities
+        .get(city)
+        .and_then(|c| {
+            c.completed_projects
+                .get(SpaceProject::TerrestrialLaser.key())
         })
-    {
-        completed
-    } else {
-        0
-    }
+        .copied()
+        .unwrap_or_default()
 }
 
 /// Speed at the current paid power state. Recomputed after power settlement.

@@ -1,6 +1,38 @@
 use super::*;
 use reactors::NUCLEAR_PLANT;
-use std::cell::RefCell;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CityPower {
+    /// Demand from the city's last Power recalculation.
+    pub required: u32,
+    /// Supply from operational Free Power sources at their last update.
+    pub free: u32,
+    /// Power credited to this city in its owner's last fuel settlement.
+    pub temporary: u32,
+}
+
+impl CityPower {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn without_temporary(self, project_override: bool) -> Power {
+        Power {
+            demand: self.required,
+            supplied: if project_override {
+                self.required
+            } else {
+                self.free.min(self.required)
+            },
+        }
+    }
+
+    fn effective(self, project_override: bool) -> Power {
+        let mut power = self.without_temporary(project_override);
+        supply(&mut power, self.temporary);
+        power
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PowerBreakdown {
@@ -60,16 +92,6 @@ pub struct PowerSource {
 }
 
 impl PowerSource {
-    fn operational(self, game: &Game, actor: PlayerId) -> bool {
-        game.cities.get(self.city).is_some_and(|c| c.owner == actor)
-            && game.districts.get(self.district).is_some_and(|d| {
-                d.city == self.city
-                    && d.plot == self.plot
-                    && crate::production::district_operational(d)
-                    && d.building_operational(self.plant.building())
-            })
-    }
-
     fn reaches(self, game: &Game, plot: PlotId, radius: u32) -> bool {
         game.board
             .distance(self.plot, plot)
@@ -82,15 +104,14 @@ pub struct PaidGeneration {
     pub source: PowerSource,
     pub fuel_spent: u32,
     pub generated: u32,
-    /// Original deliveries retain priority as long as the demand and route still exist.
+    /// Power credited to each recipient in this settlement.
     pub deliveries: BTreeMap<CityId, u32>,
-    /// Capture or conversion ends this source's claim even if the original identity returns.
-    pub disconnected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PowerDispatch {
     pub turn: u32,
+    /// Historical source and delivery details for the owner's last settlement.
     pub generation: Vec<PaidGeneration>,
 }
 
@@ -100,14 +121,24 @@ struct PlannedSource {
     spare: u32,
 }
 
-/// Estimate a fresh dispatch from current stocks. Settlement also accounts for
-/// any income and other resource spending that precede it.
+/// Estimate a fresh dispatch after recalculating local loads and Free Power
+/// from current infrastructure, using current stocks. Settlement also accounts
+/// for any income and other resource spending that precede it.
 pub fn preview_power(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
 ) -> (BTreeMap<CityId, Power>, BTreeMap<String, i32>) {
-    let (power, dispatch) = plan_dispatch(rules, game, actor);
+    let power = game
+        .cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor)
+        .map(|(id, c)| {
+            let power = local_power(rules, game, id, c);
+            (id, power.without_temporary(fully_powered_by_project(c)))
+        })
+        .collect();
+    let (power, dispatch) = plan_dispatch(rules, game, actor, power);
     (power, fuel_spent(&dispatch))
 }
 
@@ -115,8 +146,8 @@ fn plan_dispatch(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
+    mut power: BTreeMap<CityId, Power>,
 ) -> (BTreeMap<CityId, Power>, PowerDispatch) {
-    let mut power = local_network(rules, game, actor);
     let mut dispatch = PowerDispatch {
         turn: game.turn,
         generation: Vec::new(),
@@ -149,7 +180,6 @@ fn plan_dispatch(
                         fuel_spent: 0,
                         generated: 0,
                         deliveries: BTreeMap::new(),
-                        disconnected: false,
                     },
                     conversion: plant.conversion()
                         + crate::diplomacy::industrialist_power_per_resource(game, d.city),
@@ -231,7 +261,21 @@ fn fuel_spent(dispatch: &PowerDispatch) -> BTreeMap<String, i32> {
 }
 
 pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Option<CityId> {
-    let (_, dispatch) = plan_dispatch(rules, game, actor);
+    let power = game
+        .cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor)
+        .map(|(id, c)| (id, c.power.without_temporary(fully_powered_by_project(c))))
+        .collect();
+    let (_, dispatch) = plan_dispatch(rules, game, actor, power);
+    for (_, city) in game.cities.iter_mut().filter(|(_, c)| c.owner == actor) {
+        city.power.temporary = 0;
+    }
+    for generation in &dispatch.generation {
+        for (&city, &power) in &generation.deliveries {
+            game.cities.get_mut(city).unwrap().power.temporary += power;
+        }
+    }
     for (resource, amount) in fuel_spent(&dispatch) {
         let player = game.players.get_mut(actor).expect("dispatch owner exists");
         *player
@@ -276,16 +320,6 @@ pub(super) fn validate_dispatches(game: &Game) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn disconnect_city_power(game: &mut Game, actor: PlayerId, city: CityId) {
-    if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
-        for p in &mut dispatch.generation {
-            if p.source.city == city {
-                p.disconnected = true;
-            }
-        }
-    }
-}
-
 fn power_radius(game: &Game, actor: PlayerId) -> u32 {
     6 + crate::diplomacy::citystate_regional_range(game, actor)
 }
@@ -309,177 +343,161 @@ fn local_building_loads<'a>(
         .map(move |key| (key.as_str(), building_power_load(rules, key)))
 }
 
-fn local_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> Power {
-    let demand = local_building_loads(rules, game, c)
+fn local_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> CityPower {
+    CityPower {
+        required: required_power(rules, game, city, c),
+        free: renewable_power(rules, game, city),
+        ..CityPower::default()
+    }
+}
+
+fn required_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> u32 {
+    local_building_loads(rules, game, c)
         .map(|(_, load)| load)
         .fold(0u32, u32::saturating_add)
-        .saturating_add(crate::space_race::terrestrial_power_demand(game, city));
-    if demand == 0 {
-        return Power::default();
-    }
-    Power {
-        demand,
-        supplied: industrial_logistics_power(game, city, demand)
-            .max(renewable_power(rules, game, city).min(demand)),
-    }
+        .saturating_add(crate::space_race::terrestrial_power_demand(game, city))
 }
 
-fn industrial_logistics_power(game: &Game, city: CityId, demand: u32) -> u32 {
-    let Some(city) = game.cities.get(city) else {
-        return 0;
-    };
-    if matches!(&city.production, Some(Production::Project(key)) if key == "industrial_zone_logistics")
-        && city.districts.iter().any(|&id| {
-            game.districts.get(id).is_some_and(|district| {
-                matches!(
-                    district.kind.as_str(),
-                    "industrial_zone" | "hansa" | "oppidum"
-                ) && crate::production::district_operational(district)
-            })
-        })
-    {
-        demand
-    } else {
-        0
-    }
-}
-
-fn local_network(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
-    game.cities
-        .iter()
-        .filter(|(_, c)| c.owner == actor)
-        .map(|(id, c)| (id, local_power(rules, game, id, c)))
-        .collect()
-}
-
-fn apply_paid_generation(
-    game: &Game,
-    actor: PlayerId,
-    dispatch: &PowerDispatch,
-    power: &mut BTreeMap<CityId, Power>,
-) {
-    let radius = power_radius(game, actor);
-    let mut eligible: Vec<_> = dispatch
-        .generation
-        .iter()
-        .filter(|p| !p.disconnected && p.source.operational(game, actor))
-        .map(|p| (p, p.generated))
-        .collect();
-    for (plant, spare) in &mut eligible {
-        for (city, original) in &plant.deliveries {
-            if let Some(load) = power.get_mut(city)
-                && plant
-                    .source
-                    .reaches(game, game.cities.get(*city).unwrap().plot, radius)
-            {
-                *spare -= supply(load, (*original).min(*spare));
-            }
-        }
-    }
-    for (city, load) in power {
-        if load.demand == load.supplied {
-            continue;
-        }
-        let plot = game.cities.get(*city).unwrap().plot;
-        for (plant, spare) in &mut eligible {
-            if *spare > 0 && plant.source.reaches(game, plot, radius) {
-                *spare -= supply(load, *spare);
-            }
-        }
-    }
-}
-
-fn direct_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> Option<Power> {
-    let mut local = local_power(rules, game, city, c);
-    if local.supplied == local.demand {
-        return Some(local);
-    }
-    let Some(dispatch) = game.systems.environment.power_dispatch.get(&c.owner) else {
-        return Some(local);
-    };
-    if dispatch.generation.is_empty() {
-        return Some(local);
-    }
-    let radius = power_radius(game, c.owner);
-    let mut reachable = false;
-    for p in &dispatch.generation {
-        if !p.disconnected
-            && p.source.reaches(game, c.plot, radius)
-            && p.source.operational(game, c.owner)
-        {
-            reachable = true;
-            supply(&mut local, p.deliveries.get(&city).copied().unwrap_or(0));
-            if local.supplied == local.demand {
-                return Some(local);
-            }
-        }
-    }
-    (!reachable).then_some(local)
-}
-
-fn paid_network(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<CityId, Power> {
-    let mut power = local_network(rules, game, actor);
-    if let Some(dispatch) = game.systems.environment.power_dispatch.get(&actor)
-        && !dispatch.generation.is_empty()
-    {
-        apply_paid_generation(game, actor, dispatch, &mut power);
-    }
-    power
-}
-
-pub fn effective_power(rules: &Ruleset, game: &Game, city: CityId) -> Power {
+/// Refresh a city's ordinary demand and Free Power, retaining its fuel credit.
+/// Scenario authors can call this after directly placing Power sources and loads.
+pub fn refresh_city_power(rules: &Ruleset, game: &mut Game, city: CityId) -> bool {
     let Some(c) = game.cities.get(city) else {
-        return Power::default();
+        return false;
     };
-    direct_power(rules, game, city, c)
-        .unwrap_or_else(|| paid_network(rules, game, c.owner)[&city].clone())
+    let mut power = local_power(rules, game, city, c);
+    power.temporary = c.power.temporary;
+    if power == c.power {
+        return false;
+    }
+    game.cities.get_mut(city).unwrap().power = power;
+    true
 }
 
-enum PowerLookupState {
-    Direct(BTreeMap<CityId, Power>),
-    Replayed(BTreeMap<CityId, Power>),
+pub(crate) fn refresh_city_free_power(rules: &Ruleset, game: &mut Game, city: CityId) {
+    let Some(c) = game.cities.get(city) else {
+        return;
+    };
+    let free = renewable_power(rules, game, city);
+    if free != c.power.free {
+        let required = required_power(rules, game, city, c);
+        let power = &mut game.cities.get_mut(city).unwrap().power;
+        power.free = free;
+        power.required = required;
+    }
 }
 
-/// Reuse direct results until a city needs the full paid allocation.
+/// Cardiff can power its suzerain and players sharing that suzerain bonus.
+pub(crate) fn refresh_cardiff_power(rules: &Ruleset, game: &mut Game, city_state: PlayerId) {
+    if game
+        .systems
+        .diplomacy
+        .city_states
+        .get(&city_state)
+        .is_none_or(|state| state.identity.key() != "cardiff")
+    {
+        return;
+    }
+    let actors: Vec<_> = game
+        .players
+        .iter()
+        .filter_map(|(actor, player)| {
+            (player.alive && player.kind == PlayerKind::Major).then_some(actor)
+        })
+        .collect();
+    for actor in actors {
+        refresh_owner_free_power(rules, game, actor);
+    }
+}
+
+pub(crate) fn refresh_city_required_power(rules: &Ruleset, game: &mut Game, city: CityId) {
+    if let Some(c) = game.cities.get(city) {
+        let required = required_power(rules, game, city, c);
+        game.cities.get_mut(city).unwrap().power.required = required;
+    }
+}
+
+pub(crate) fn refresh_plot_free_power(rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    let city = game
+        .board
+        .get(plot)
+        .and_then(|tile| game.players.get(tile.owner?))
+        .and_then(|player| {
+            player
+                .cities
+                .iter()
+                .copied()
+                .find(|&city| game.cities.get(city).unwrap().territory.contains(&plot))
+        });
+    if let Some(city) = city {
+        refresh_city_free_power(rules, game, city);
+    }
+}
+
+pub(crate) fn plot_has_renewable_improvement(game: &Game, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .and_then(|tile| tile.improvement.as_ref())
+        .is_some_and(|improvement| improvement_power(&improvement.kind).is_some())
+}
+
+pub(crate) fn refresh_owner_free_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    for city in player.cities.clone() {
+        refresh_city_free_power(rules, game, city);
+    }
+}
+
+pub(crate) fn wonder_changes_free_power(rules: &Ruleset, key: &str) -> bool {
+    use crate::ordinary_content::WonderEffect;
+    rules.wonders.get(key).is_some_and(|wonder| {
+        wonder
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, WonderEffect::PowerYieldPercent(_)))
+            || wonder
+                .modifier_rules
+                .iter()
+                .any(|rule| rule.owner_renewable_power_percent().next().is_some())
+    })
+}
+
+pub(crate) fn city_has_free_power_wonder(rules: &Ruleset, game: &Game, city: CityId) -> bool {
+    game.world
+        .wonders
+        .iter()
+        .any(|(key, &owner)| owner == city && wonder_changes_free_power(rules, key))
+}
+
+fn fully_powered_by_project(city: &City) -> bool {
+    matches!(&city.production, Some(Production::Project(key)) if key == "industrial_zone_logistics")
+}
+
+pub fn effective_power(_rules: &Ruleset, game: &Game, city: CityId) -> Power {
+    game.cities.get(city).map_or_else(Power::default, |c| {
+        c.power.effective(fully_powered_by_project(c))
+    })
+}
+
 pub(crate) struct ActorPowerLookup<'a> {
-    rules: &'a Ruleset,
     game: &'a Game,
     actor: PlayerId,
-    state: RefCell<PowerLookupState>,
 }
 
 impl<'a> ActorPowerLookup<'a> {
-    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId) -> Self {
-        Self {
-            rules,
-            game,
-            actor,
-            state: RefCell::new(PowerLookupState::Direct(BTreeMap::new())),
-        }
+    pub(crate) fn new(_rules: &Ruleset, game: &'a Game, actor: PlayerId) -> Self {
+        Self { game, actor }
     }
 
     fn power(&self, city: CityId) -> Power {
-        let mut state = self.state.borrow_mut();
-        let direct = match &mut *state {
-            PowerLookupState::Direct(direct) => direct,
-            PowerLookupState::Replayed(allocation) => {
-                return allocation.get(&city).cloned().unwrap_or_default();
-            }
-        };
-        if let Some(power) = direct.get(&city) {
-            return power.clone();
-        }
-        let Some(c) = self.game.cities.get(city).filter(|c| c.owner == self.actor) else {
-            return Power::default();
-        };
-        if let Some(power) = direct_power(self.rules, self.game, city, c) {
-            direct.insert(city, power.clone());
-            return power;
-        }
-        let allocation = paid_network(self.rules, self.game, self.actor);
-        let power = allocation[&city].clone();
-        *state = PowerLookupState::Replayed(allocation);
-        power
+        self.game
+            .cities
+            .get(city)
+            .filter(|c| c.owner == self.actor)
+            .map_or_else(Power::default, |c| {
+                c.power.effective(fully_powered_by_project(c))
+            })
     }
 
     pub(crate) fn is_powered(&self, city: CityId) -> bool {
@@ -501,37 +519,36 @@ pub(super) fn power_breakdowns(
     game: &Game,
     actor: PlayerId,
 ) -> BTreeMap<CityId, PowerBreakdown> {
-    paid_network(rules, game, actor)
-        .into_iter()
-        .map(|(id, p)| (id, describe_power(rules, game, id, p)))
+    game.cities
+        .iter()
+        .filter(|(_, c)| c.owner == actor)
+        .map(|(id, c)| (id, describe_power(rules, game, id, c)))
         .collect()
 }
 
 pub fn power_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> PowerBreakdown {
-    describe_power(rules, game, city, effective_power(rules, game, city))
+    game.cities
+        .get(city)
+        .map_or_else(PowerBreakdown::default, |c| {
+            describe_power(rules, game, city, c)
+        })
 }
 
-fn describe_power(rules: &Ruleset, game: &Game, city: CityId, power: Power) -> PowerBreakdown {
-    let reactor_age = reactor_age(game, city);
-    if power.demand == 0 {
-        return PowerBreakdown {
-            reactor_age,
-            ..Default::default()
-        };
-    }
-    let project_power = industrial_logistics_power(game, city, power.demand);
-    let renewable = renewable_power(rules, game, city).min(power.supplied - project_power);
+fn describe_power(rules: &Ruleset, game: &Game, id: CityId, city: &City) -> PowerBreakdown {
+    let project_override = fully_powered_by_project(city);
+    let power = city.power.effective(project_override);
+    let project_power = if project_override { power.demand } else { 0 };
+    let renewable = city.power.free.min(power.demand - project_power);
     let mut result = PowerBreakdown {
         demand: power.demand,
         supplied: power.supplied,
         renewable,
         project_power,
         fuel_power: power.supplied - renewable - project_power,
-        reactor_age,
+        reactor_age: reactor_age(game, id),
         ..Default::default()
     };
     let powered = power.is_powered();
-    let city = game.cities.get(city).expect("positive demand has a city");
     for (b, load) in local_building_loads(rules, game, city) {
         if load == 0 {
             continue;
@@ -732,14 +749,6 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
             }
         }
         if removed {
-            if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
-                for generation in &mut dispatch.generation {
-                    if generation.source.city == city && generation.source.plant.building() == plant
-                    {
-                        generation.disconnected = true;
-                    }
-                }
-            }
             crate::congress::on_competition_project(game, actor, project);
         }
         return;
@@ -765,13 +774,6 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
                 game.systems.environment.reactor_age.insert(id, 0);
             } else {
                 game.systems.environment.reactor_age.remove(&id);
-            }
-        }
-        if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
-            for p in &mut dispatch.generation {
-                if p.source.city == city && p.source.plant.building() != target {
-                    p.disconnected = true;
-                }
             }
         }
     }
@@ -1054,6 +1056,7 @@ pub fn renewable_power_tourism(rules: &Ruleset, game: &Game, city: CityId) -> u3
     }
 }
 
+/// Potential generation from the city's current Free Power sources.
 pub fn renewable_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     renewable_generation(rules, game, city).total()
 }

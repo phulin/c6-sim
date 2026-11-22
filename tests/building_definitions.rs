@@ -950,6 +950,8 @@ fn sports_media_grants_regional_stadium_amenities_once_per_city() {
     let first = district(host, 2, "entertainment_complex", Some("stadium"));
     let second = district(second_host, 11, "entertainment_complex", Some("stadium"));
     district(host, 1, "industrial_zone", None);
+    c6_sim::environment::refresh_city_power(&rules, &mut game, host);
+    c6_sim::environment::refresh_city_power(&rules, &mut game, second_host);
 
     let policy_bonus = |rules: &Ruleset, game: &Game, city| {
         city_policy_modifiers(rules, game, city)

@@ -350,6 +350,8 @@ impl CityTransfer {
             }
         }
         let air_bases = crate::air::city_transfer_bases(game, city);
+        let transfers_free_power_wonder =
+            crate::environment::city_has_free_power_wonder(rules, game, city);
         let previous_slots = [old_owner, recipient].map(|actor| {
             (
                 actor,
@@ -363,10 +365,13 @@ impl CityTransfer {
         lose_city(game, old_owner, city);
         clear_governors(game, city);
         gain_city(game, recipient, city);
-        crate::environment::disconnect_city_power(game, old_owner, city);
 
         let state = game.cities.get_mut(city).unwrap();
         state.owner = recipient;
+        state.power = Default::default();
+        state
+            .completed_projects
+            .remove(crate::space_race::SpaceProject::TerrestrialLaser.key());
         state.liberator = None;
         state.amenity_rebel_rounds = 0;
         state.governor = None;
@@ -377,7 +382,7 @@ impl CityTransfer {
         claim_territory(game, city, recipient);
         // Infrastructure remains for ordinary third-party capture. Definitions may
         // remove it for an acquiring civilization capability or Free City conversion.
-        let recipient = game.players.get(recipient).unwrap();
+        let recipient_player = game.players.get(recipient).unwrap();
         let remove: Vec<_> = game
             .cities
             .get(city)
@@ -392,15 +397,22 @@ impl CityTransfer {
                     .and_then(|improvement| rules.improvements.get(&improvement.kind))
                     .and_then(|definition| definition.owner_change.as_ref())
                     .is_some_and(|rule| {
-                        rule.remove_for_free_cities && recipient.kind == PlayerKind::FreeCities
+                        rule.remove_for_free_cities
+                            && recipient_player.kind == PlayerKind::FreeCities
                             || rule.remove_for_trait.is_some_and(|ability| {
-                                crate::civilization::traits::has(rules, recipient, ability)
+                                crate::civilization::traits::has(rules, recipient_player, ability)
                             })
                     })
             })
             .collect();
         for plot in remove {
             game.board.get_mut(plot).unwrap().improvement = None;
+        }
+        if transfers_free_power_wonder {
+            crate::environment::refresh_owner_free_power(rules, game, old_owner);
+            crate::environment::refresh_owner_free_power(rules, game, recipient);
+        } else {
+            crate::environment::refresh_city_free_power(rules, game, city);
         }
         crate::air::evacuate_transferred_bases(rules, game, air_bases);
         clear_ownership_decisions(game, city);
@@ -485,7 +497,12 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     }
 
     clear_governors(game, city);
+    let removes_free_power_wonder =
+        crate::environment::city_has_free_power_wonder(rules, game, city);
     game.world.wonders.retain(|_, id| *id != city);
+    if removes_free_power_wonder {
+        crate::environment::refresh_owner_free_power(rules, game, owner);
+    }
     for (_, religion) in game.world.religions.iter_mut() {
         if religion.holy_city == Some(city) {
             religion.holy_city = None;
@@ -499,7 +516,6 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     game.systems.tactics.city_attacks.remove(&city);
     game.systems.tactics.city_attack_counts.remove(&city);
     game.systems.city_economy.cities.remove(&city);
-    crate::environment::disconnect_city_power(game, owner, city);
     game.systems.geography.pamukkale_amenities.remove(&city);
     game.systems.culture.people_effects.cities.remove(&city);
     game.systems
@@ -644,6 +660,7 @@ pub(crate) fn remove_district(rules: &Ruleset, game: &mut Game, id: DistrictId) 
     if let Some(state) = game.systems.city_economy.cities.get_mut(&district.city) {
         state.specialists.remove(&id);
     }
+    crate::environment::refresh_city_free_power(rules, game, district.city);
     crate::fortifications::reconcile_recovery(rules, game, district.city);
     crate::espionage::reconcile(rules, game);
 }

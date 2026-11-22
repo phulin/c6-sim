@@ -1171,6 +1171,7 @@ pub(super) fn apply(
                     }
                 }
             }
+            crate::environment::refresh_owner_free_power(rules, game, actor);
         }
         PreparedAction::Attack {
             attacker,
@@ -1347,7 +1348,7 @@ pub(super) fn apply(
         }
         PreparedAction::Work(plan) => plan.apply(rules, game, actor, &mut events),
         PreparedAction::Harvest(plan) => plan.apply(rules, game, actor, &mut events),
-        PreparedAction::RemoveImprovement(plan) => plan.apply(game, &mut events),
+        PreparedAction::RemoveImprovement(plan) => plan.apply(rules, game, &mut events),
         PreparedAction::Espionage(plan) => {
             events.extend(crate::espionage::apply_plan(rules, game, actor, plan));
         }
@@ -1424,6 +1425,7 @@ pub(super) fn apply(
         }
         PreparedAction::Governor(plan) => {
             events.extend(plan.apply(rules, game));
+            crate::environment::refresh_owner_free_power(rules, game, actor);
         }
         PreparedAction::SendEnvoy(plan) => {
             events.extend(plan.apply(rules, game));
@@ -2396,6 +2398,7 @@ pub(super) fn complete_production(
     match item {
         Production::Repair(target) => {
             crate::tactics::complete_repair(game, target);
+            crate::environment::refresh_city_free_power(rules, game, city);
             events.push(format!("City {} completed repair", city.0));
         }
         Production::Unit(k) => {
@@ -2455,6 +2458,7 @@ pub(super) fn complete_production(
                 .install(k.clone());
             // Capacity derives from inventory; construction preserves absolute injury.
             crate::religion::building_completed(game, city, &k);
+            crate::environment::refresh_city_free_power(rules, game, city);
             events.push(format!("City {} completed {k}", city.0));
         }
         Production::District { kind, plot, layout } => {
@@ -2513,6 +2517,7 @@ pub(super) fn complete_production(
             if kind == "dam" {
                 crate::environment::on_dam_completed(rules, game, plot);
             }
+            crate::environment::refresh_city_free_power(rules, game, city);
             crate::fortifications::completed_district(rules, game, id);
             let player = game.players.get(actor).unwrap();
             if player.kind == PlayerKind::Major && !game.world.start_era.is_ancient() {
@@ -2544,6 +2549,9 @@ pub(super) fn complete_production(
                 crate::bridges::complete(game, plot, *axis);
             }
             game.world.wonders.insert(kind.clone(), city);
+            if crate::environment::wonder_changes_free_power(rules, &kind) {
+                crate::environment::refresh_owner_free_power(rules, game, actor);
+            }
             crate::diplomacy::settle_wonder_loyalty(rules, game, city);
             crate::government::slots_changed(rules, game, actor, previous_slots);
             crate::religion::wonder_completed(rules, game, city, &kind);
@@ -2588,6 +2596,9 @@ pub(super) fn complete_production(
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");
             if let Some(project) = crate::space_race::SpaceProject::from_key(&k) {
+                if project == crate::space_race::SpaceProject::TerrestrialLaser {
+                    crate::environment::refresh_city_required_power(rules, game, city);
+                }
                 crate::space_race::complete_project(rules, game, actor, project);
             }
             if k == "move_capital" {
@@ -2761,8 +2772,10 @@ fn found_city(
         ));
     }
     for donor in donors {
+        crate::environment::refresh_city_free_power(rules, game, donor);
         assign_citizens(rules, game, donor);
     }
+    crate::environment::refresh_city_free_power(rules, game, city);
     assign_citizens(rules, game, city);
     if game
         .board

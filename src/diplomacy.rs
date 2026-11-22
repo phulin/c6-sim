@@ -957,8 +957,12 @@ pub(crate) fn establish_city_state_governors(
         })?;
         Some(game.cities.get(governor.city?)?.owner)
     });
-    let previous = peaceful_suzerains(game, due, game.turn.saturating_sub(1));
+    let due: BTreeSet<_> = due.collect();
+    let previous = peaceful_suzerains(game, due.iter().copied(), game.turn.saturating_sub(1));
     settle_suzerainty_change(rules, game, previous, events);
+    for host in due {
+        crate::environment::refresh_cardiff_power(rules, game, host);
+    }
 }
 
 pub(crate) fn neutralize_governors_of_kind(
@@ -1766,6 +1770,7 @@ pub(crate) fn remove_city_state_envoys(
     {
         *envoys = envoys.saturating_sub(count);
         settle_suzerainty_change(rules, game, previous, &mut Vec::new());
+        crate::environment::refresh_cardiff_power(rules, game, city_state);
     }
 }
 
@@ -1793,6 +1798,7 @@ pub(crate) fn replace_city_state_envoys(
         }
     }
     settle_suzerainty_change(rules, game, previous, &mut Vec::new());
+    crate::environment::refresh_cardiff_power(rules, game, city_state);
 }
 
 /// Add actual Envoy presence and dispatch the side effects through one boundary.
@@ -1950,5 +1956,6 @@ fn apply_envoy_placement(
         .into_iter()
         .collect();
     expel_former_suzerains(rules, game, &lost, &mut events);
+    crate::environment::refresh_cardiff_power(rules, game, city_state);
     events
 }

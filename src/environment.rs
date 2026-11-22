@@ -432,7 +432,7 @@ fn city_districts<'a>(
         .filter(move |district| district.city == id)
 }
 /// Historical load and yield defaults for older rulesets. Installed definitions
-/// can override these values. Use `power_breakdown` for live city Power.
+/// can override these values. Use `power_breakdown` for current city Power.
 pub fn power_building(key: &str) -> (u32, Yields) {
     match key {
         "electronics_factory" => (
@@ -833,6 +833,10 @@ pub fn award_era_score(game: &mut Game, actor: PlayerId, points: i32, reason: &s
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     if power_dispatch_due(game, actor) {
         forest_fires::settle_units(rules, game, actor);
+        let cities = game.players.get(actor).unwrap().cities.clone();
+        for city in cities {
+            refresh_city_power(rules, game, city);
+        }
         settle_activation_power(rules, game, actor);
         settle_dedication(rules, game, actor);
     }
@@ -1059,6 +1063,9 @@ fn resolve_disaster_footprint(
                 .is_some_and(|cid| crate::diplomacy::environmental_damage_immune(game, cid));
         let tile = game.board.get(id).unwrap();
         let plot_owner = tile.owner;
+        let power_city = (tile.district.is_some() || plot_has_renewable_improvement(game, id))
+            .then_some(owning_city)
+            .flatten();
         let storm_impact = storm
             .zip(storm_seed)
             .map(|(storm, seed)| storm.impact(kind, tile, seed, id));
@@ -1223,6 +1230,9 @@ fn resolve_disaster_footprint(
             }
             u.hp -= damage;
         }
+        if let Some(city) = power_city {
+            refresh_city_free_power(rules, game, city);
+        }
     }
     let dead: Vec<_> = game
         .units
@@ -1309,6 +1319,11 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
         })
         .collect();
     for id in ids {
+        let changes_free_power = plot_has_renewable_improvement(game, id)
+            || game
+                .board
+                .get(id)
+                .is_some_and(|tile| tile.district.is_some());
         let protected = game.cities.iter().any(|(cid, c)| {
             c.territory.contains(&id) && buildings(game, cid).any(|b| b == "flood_barrier")
         });
@@ -1377,6 +1392,9 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             // shipwrecks or generate extraction rewards. Keep a depletion tombstone
             // so the deterministic round generator cannot replace the lost site.
             crate::culture::exhaust_site(game, id);
+        }
+        if changes_free_power {
+            refresh_plot_free_power(rules, game, id);
         }
     }
     crate::cliffs::reconcile(&mut game.board);

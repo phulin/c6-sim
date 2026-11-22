@@ -263,7 +263,8 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
     assert_eq!(sim.game.rng, opening_rng);
     assert_eq!(environment::reactor_age(&sim.game, city), Some(9));
-    assert!(environment::effective_power(&sim.rules, &sim.game, city).supplied > 0);
+    let credited = environment::effective_power(&sim.rules, &sim.game, city).supplied;
+    assert!(credited > 0);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 4);
 
     sim.game.turn += 1;
@@ -290,7 +291,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     assert_eq!(environment::reactor_age(&sim.game, city), Some(11));
     assert_eq!(
         environment::effective_power(&sim.rules, &sim.game, city).supplied,
-        0
+        credited
     );
     assert!(
         sim.game
@@ -301,6 +302,10 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
             .is_pillaged(NUCLEAR)
     );
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert_eq!(
+        environment::effective_power(&sim.rules, &sim.game, city).supplied,
+        0
+    );
     assert_eq!(sim.game.rng, expected_rng);
     assert_eq!(environment::reactor_age(&sim.game, city), Some(11));
     assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 4);

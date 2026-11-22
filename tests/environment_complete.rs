@@ -45,6 +45,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, DistrictId) {
     });
     g.cities.get_mut(c).unwrap().districts.push(d);
     g.board.get_mut(plot).unwrap().district = Some(d);
+    refresh_city_power(&rules, &mut g, c);
     (rules, g, p, c, d)
 }
 
@@ -105,6 +106,7 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
     });
     add_power_test_district(&mut game, city, nearby[1], "commercial_hub", None);
     add_power_test_district(&mut game, city, PlotId(1), "campus", Some("research_lab"));
+    refresh_city_power(&rules, &mut game, city);
 
     assert_eq!(
         district_adjacency(&rules, &game, plot, "industrial_zone").production,
@@ -164,6 +166,7 @@ fn coal_plant_copies_its_operating_hosts_live_adjacency() {
         game.districts.get(industry).unwrap().kind,
         "industrial_zone"
     );
+    refresh_city_power(&rules, &mut game, city);
     assert_eq!(city_yield_adjustment(&rules, &game, city).production, 100);
 
     let authored = &mut rules
@@ -383,6 +386,7 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
     let airport = add_power_test_district(&mut game, city, PlotId(1), "aerodrome", Some("airport"));
     let campus =
         add_power_test_district(&mut game, city, PlotId(2), "campus", Some("research_lab"));
+    refresh_city_power(&rules, &mut game, city);
     assert_eq!(effective_power(&rules, &game, city).demand, 4);
     assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
     assert_eq!(city_building_modifiers(&rules, &game, city).count(), 0);
@@ -417,6 +421,7 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
         })
         .unwrap()
         .operations = vec![Operation::Add(Value::Faith(125))];
+    refresh_city_power(&rules, &mut game, city);
     assert_eq!(effective_power(&rules, &game, city).demand, 5);
     assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
     game.districts
@@ -424,9 +429,11 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
         .unwrap()
         .buildings
         .set_pillaged("research_lab", true);
+    refresh_city_power(&rules, &mut game, city);
     assert_eq!(effective_power(&rules, &game, city).demand, 2);
     assert_eq!(city_yield_adjustment(&rules, &game, city).faith, 125);
     game.districts.get_mut(airport).unwrap().pillaged = true;
+    refresh_city_power(&rules, &mut game, city);
     assert_eq!(effective_power(&rules, &game, city).demand, 0);
     assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
     game.districts.get_mut(airport).unwrap().pillaged = false;
@@ -444,13 +451,14 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
     let old: BuildingDef = serde_json::from_value(old).unwrap();
     assert_eq!(old.power_load, None);
     rules.buildings.insert("airport".into(), old);
+    refresh_city_power(&rules, &mut game, city);
     assert_eq!(power_building("airport").0, 3);
     assert_eq!(effective_power(&rules, &game, city).demand, 3);
     assert_eq!(city_yield_adjustment(&rules, &game, city).production, 200);
 }
 
 #[test]
-fn power_demand_uses_city_district_membership_after_snapshot_load() {
+fn stored_power_survives_snapshot_with_sparse_district_ids() {
     use c6_sim::{Command, Simulator};
     use std::sync::Arc;
 
@@ -490,6 +498,7 @@ fn power_demand_uses_city_district_membership_after_snapshot_load() {
         .install("research_lab".into());
     assert!(center < removed && removed < campus);
     sim.game.cities.get_mut(city).unwrap().districts.reverse();
+    refresh_city_power(&rules, &mut sim.game, city);
 
     let snapshot = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
@@ -532,6 +541,8 @@ fn powered_factory_definitions_drive_local_and_regional_production_once() {
         "industrial_zone",
         Some("electronics_factory"),
     );
+    refresh_city_power(&rules, &mut game, source);
+    refresh_city_power(&rules, &mut game, city);
     rules
         .buildings
         .get_mut("electronics_factory")
@@ -604,6 +615,7 @@ fn amenity_buildings_require_full_live_power_in_their_source_city() {
         "entertainment_complex",
         Some("stadium"),
     );
+    refresh_city_power(&rules, &mut game, source);
     assert_eq!(city_amenities(&rules, &game, city), 0);
     on_player_turn(&rules, &mut game, actor);
     assert_eq!(city_amenities(&rules, &game, city), 3);
@@ -616,6 +628,7 @@ fn amenity_buildings_require_full_live_power_in_their_source_city() {
         "water_park",
         Some("aquatic_center"),
     );
+    refresh_city_power(&rules, &mut game, source);
     let power = effective_power(&rules, &game, source);
     assert_eq!((power.supplied, power.demand), (2, 4));
     assert_eq!(city_amenities(&rules, &game, city), 1);
@@ -626,9 +639,10 @@ fn amenity_buildings_require_full_live_power_in_their_source_city() {
             .unwrap()
             .buildings
             .set_pillaged("research_lab", pillaged);
+        refresh_city_power(&rules, game, city);
     };
     set_lab_pillaged(&mut game, true);
-    assert_eq!(city_amenities(&rules, &game, city), 5);
+    assert_eq!(city_amenities(&rules, &game, city), 1);
     set_lab_pillaged(&mut game, false);
     assert_eq!(city_amenities(&rules, &game, city), 1);
 
@@ -812,6 +826,7 @@ fn custom_powered_amenity_buildings_require_declarations_and_share_family_covera
         "industrial_zone",
         Some("research_lab"),
     );
+    refresh_city_power(&rules, &mut game, custom_source);
     assert!(effective_power(&rules, &game, custom_source).is_powered());
     assert_eq!(city_amenities(&rules, &game, target), 0);
 
@@ -838,13 +853,14 @@ fn custom_powered_amenity_buildings_require_declarations_and_share_family_covera
         Some("stadium"),
     );
     add_power_test_district(&mut game, stock_source, PlotId(6), "industrial_zone", None);
+    refresh_city_power(&rules, &mut game, stock_source);
     assert_eq!(city_amenities(&rules, &game, target), 7);
     game.cities.get_mut(custom_source).unwrap().production = None;
     assert_eq!(city_amenities(&rules, &game, target), 2);
 }
 
 #[test]
-fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
+fn credited_power_stays_with_the_recipient_when_demand_and_stock_change() {
     let (r, mut g, p, c, d) = fixture();
     g.players
         .get_mut(p)
@@ -873,8 +889,10 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
         .unwrap()
         .buildings
         .extend(["broadcast_center".into(), "airport".into()]);
+    assert_eq!(effective_power(&r, &g, c).demand, 5);
+    refresh_city_power(&r, &mut g, c);
     assert_eq!(effective_power(&r, &g, c).demand, 9);
-    assert_eq!(effective_power(&r, &g, c).supplied, 8);
+    assert_eq!(effective_power(&r, &g, c).supplied, 5);
 
     let other = g.players.ids().find(|id| *id != p).unwrap();
     let city_state = g
@@ -895,7 +913,7 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
         .insert("coal".into(), 3);
     let before = serde_json::to_string(&g).unwrap();
     assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 9);
-    assert_eq!(observation(&r, &g, p).power[&c].fuel_power, 8);
+    assert_eq!(observation(&r, &g, p).power[&c].fuel_power, 5);
     assert_eq!(
         observation(&r, &g, p)
             .own_power_dispatch
@@ -917,7 +935,7 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
 }
 
 #[test]
-fn pillage_conversion_and_capture_disconnect_only_the_affected_plant() {
+fn pillage_conversion_and_capture_preserve_power_credited_to_other_cities() {
     let (r, mut g, p, c, d) = fixture();
     let plot = g.board.neighbors(PlotId(0))[0];
     let other = g.players.ids().find(|id| *id != p).unwrap();
@@ -957,17 +975,19 @@ fn pillage_conversion_and_capture_disconnect_only_the_affected_plant() {
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
 
     g.districts.get_mut(d).unwrap().pillaged = true;
-    assert_eq!(effective_power(&r, &g, c).demand, 0);
+    assert_eq!(effective_power(&r, &g, c).demand, 5);
+    assert_eq!(effective_power(&r, &g, c).supplied, 5);
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
     g.districts.get_mut(d).unwrap().pillaged = false;
 
     project_completed(&mut g, p, c, "convert_to_oil_power");
     project_completed(&mut g, p, c, "convert_to_coal_power");
-    assert_eq!(effective_power(&r, &g, c).supplied, 2);
+    assert_eq!(effective_power(&r, &g, c).supplied, 5);
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 2);
 
     c6_sim::engine::transfer_city(&r, &mut g, neighbor, other).unwrap();
-    assert_eq!(effective_power(&r, &g, c).supplied, 0);
+    assert_eq!(effective_power(&r, &g, c).supplied, 5);
+    assert_eq!(g.cities.get(neighbor).unwrap().power, CityPower::default());
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 0);
     c6_sim::engine::transfer_city(&r, &mut g, neighbor, p).unwrap();
     assert_eq!(effective_power(&r, &g, neighbor).supplied, 0);
@@ -977,7 +997,7 @@ fn pillage_conversion_and_capture_disconnect_only_the_affected_plant() {
 }
 
 #[test]
-fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
+fn a_new_free_source_leaves_previous_fuel_credits_with_their_recipients() {
     let (r, mut g, p, c, d) = fixture();
     let cities: Vec<_> = g.board.neighbors(PlotId(0)).into_iter().take(2).collect();
     let city_on = |g: &mut Game, plot| {
@@ -1022,6 +1042,7 @@ fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
         "industrial_zone",
         Some("electronics_factory"),
     );
+    refresh_city_power(&r, &mut g, new_load);
     assert_eq!(effective_power(&r, &g, old_load).supplied, 2);
     assert_eq!(effective_power(&r, &g, new_load).supplied, 0);
     assert_eq!(regional_yields(&r, &g, new_load).production, 700);
@@ -1031,13 +1052,15 @@ fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
         kind: "solar_farm".into(),
         pillaged: false,
     });
+    refresh_city_power(&r, &mut g, c);
     assert_eq!(power_breakdown(&r, &g, c).renewable, 2);
     assert_eq!(power_breakdown(&r, &g, c).fuel_power, 0);
-    assert_eq!(power_breakdown(&r, &g, new_load).fuel_power, 2);
+    assert_eq!(g.cities.get(c).unwrap().power.temporary, 2);
+    assert_eq!(power_breakdown(&r, &g, new_load).fuel_power, 0);
     assert_eq!(power_breakdown(&r, &g, old_load).fuel_power, 2);
-    assert_eq!(observation(&r, &g, p).power[&new_load].fuel_power, 2);
+    assert_eq!(observation(&r, &g, p).power[&new_load].fuel_power, 0);
     assert_eq!(g.world.co2, 3280);
-    assert_eq!(regional_yields(&r, &g, old_load).production, 200);
+    assert_eq!(regional_yields(&r, &g, old_load).production, 0);
     g.districts
         .get_mut(new_factory)
         .unwrap()
@@ -1114,6 +1137,108 @@ fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) 
     player.gold = 10_000;
     let capital = player.cities[0];
     (sim, actor, capital)
+}
+
+#[test]
+fn demand_only_damage_leaves_stored_power_until_city_activation() {
+    let (rules, mut game, actor, city, district) = fixture();
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("research_lab", true);
+
+    assert_eq!(effective_power(&rules, &game, city).demand, 5);
+    assert_eq!(preview_power(&rules, &game, actor).0[&city].demand, 2);
+    assert_eq!(
+        power_breakdown(&rules, &game, city).unpowered_buildings,
+        ["factory".into()].into()
+    );
+
+    on_player_turn(&rules, &mut game, actor);
+    assert_eq!(effective_power(&rules, &game, city).demand, 2);
+}
+
+#[test]
+fn industrial_zone_logistics_powers_the_city_while_selected() {
+    let (rules, mut game, actor, city, district) = fixture();
+    game.cities.get_mut(city).unwrap().production =
+        Some(Production::Project("industrial_zone_logistics".into()));
+    assert!(effective_power(&rules, &game, city).is_powered());
+
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    let power = power_breakdown(&rules, &game, city);
+    assert_eq!((power.demand, power.project_power), (5, 5));
+    assert_eq!(game.cities.get(city).unwrap().power.free, 0);
+    assert_eq!(game.cities.get(city).unwrap().power.temporary, 0);
+    assert!(preview_power(&rules, &game, actor).1.is_empty());
+
+    game.cities.get_mut(city).unwrap().production = None;
+    assert!(!effective_power(&rules, &game, city).is_powered());
+}
+
+#[test]
+fn building_a_renewable_improvement_refreshes_stored_demand_immediately() {
+    use c6_sim::{Command, MovementPoints};
+
+    let (mut sim, actor, city) = owner_power_fixture(Ruleset::stock());
+    let rules = sim.rules.clone();
+    let state = sim.game.cities.get(city).unwrap();
+    let sites: Vec<_> = state
+        .territory
+        .iter()
+        .copied()
+        .filter(|&plot| plot != state.plot)
+        .take(2)
+        .collect();
+    let campus = add_power_test_district(
+        &mut sim.game,
+        city,
+        sites[0],
+        "campus",
+        Some("research_lab"),
+    );
+    refresh_city_power(&rules, &mut sim.game, city);
+    assert_eq!(effective_power(&rules, &sim.game, city).demand, 3);
+
+    sim.game
+        .districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .set_pillaged("research_lab", true);
+    let tile = sim.game.board.get_mut(sites[1]).unwrap();
+    tile.terrain = Terrain::Plains;
+    tile.feature = None;
+    tile.hills = false;
+    tile.resource = None;
+    tile.improvement = None;
+    let unit = sim.game.units.insert(Unit {
+        owner: actor,
+        plot: sites[1],
+        kind: "builder".into(),
+        hp: 100,
+        charges: 2,
+        movement: MovementPoints::from_whole(2),
+        ..Unit::default()
+    });
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.units.push(unit);
+    player.technologies.insert("satellites".into());
+    c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+
+    assert_eq!(effective_power(&rules, &sim.game, city).demand, 3);
+    sim.execute(
+        actor,
+        Command::ImproveTile {
+            builder: unit,
+            plot: sites[1],
+            improvement: "solar_farm".into(),
+        },
+    )
+    .unwrap();
+    let state = sim.game.cities.get(city).unwrap().power;
+    assert_eq!((state.required, state.free), (0, 2));
 }
 
 #[test]
@@ -1205,6 +1330,8 @@ fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
         "industrial_zone",
         &["factory"],
     );
+    refresh_city_power(&rules, &mut sim.game, first);
+    refresh_city_power(&rules, &mut sim.game, second);
 
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies.insert("nuclear_fission".into());
@@ -1411,6 +1538,7 @@ fn hydro_and_recommission_have_real_state_effects() {
         .buildings
         .install("hydroelectric_dam".into());
     assert!(preview_power(&r, &g, p).1.is_empty());
+    refresh_city_power(&r, &mut g, c);
     assert_eq!(effective_power(&r, &g, c).supplied, 5);
     g.districts
         .get_mut(d)

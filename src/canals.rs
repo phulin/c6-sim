@@ -180,6 +180,7 @@ pub(crate) fn place_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: 
             tile.resource = None;
         }
     }
+    crate::environment::refresh_city_free_power(rules, game, city);
     crate::city_economy::assign_citizens(rules, game, city);
 }
 

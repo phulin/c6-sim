@@ -517,6 +517,10 @@ impl Plan {
                     .territory
                     .remove(&plot);
                 game.cities.get_mut(city).unwrap().territory.insert(plot);
+                if crate::environment::plot_has_renewable_improvement(game, plot) {
+                    crate::environment::refresh_city_free_power(rules, game, from_city);
+                    crate::environment::refresh_city_free_power(rules, game, city);
+                }
                 assign_citizens(rules, game, from_city);
             }
             Operation::LockTile { plot, locked } => {
@@ -545,6 +549,9 @@ fn claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> Option
     c.territory.insert(plot);
     let owner = c.owner;
     crate::lifecycle::set_plot_owner(game, plot, Some(owner));
+    if crate::environment::plot_has_renewable_improvement(game, plot) {
+        crate::environment::refresh_city_free_power(rules, game, city);
+    }
     crate::npc::remove_camp(game, plot);
     collect_claim_reward(rules, game, owner, plot)
 }
