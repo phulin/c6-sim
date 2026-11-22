@@ -577,8 +577,12 @@ impl<'g> PlayerView<'g> {
         unit.hp > 0
             && !unit.movement.is_empty()
             && (unit.promotion_ready
-                || unit.experience > 0
-                || crate::tactics::free_promotion_count(self.game, id) > 0)
+                || crate::tactics::free_promotion_count(self.game, id) > 0
+                || unit.experience
+                    >= crate::tactics::experience_required_at_speed(
+                        crate::tactics::promotion_level(self.game, id) as usize,
+                        crate::environment::speed_percent(self.game),
+                    ))
             && self.rules.units.contains_key(unit.kind.as_str())
     }
 
@@ -691,10 +695,8 @@ impl<'g> PlayerView<'g> {
     pub(crate) fn has_civilian_capture_contacts(&self) -> bool {
         self.entity_knowledge().is_some_and(|knowledge| {
             knowledge.units.current_entries().any(|(_, unit)| {
-                self.rules.units.get(unit.kind.as_str()).is_some_and(|def| {
-                    def.class == crate::rules::UnitClass::Civilian
-                        && (def.can_found || def.can_improve)
-                }) && crate::query::at_war(self.game, self.actor, unit.owner)
+                crate::tactics::capturable_civilian_kind(self.rules, &unit.kind)
+                    && crate::query::at_war(self.game, self.actor, unit.owner)
             })
         })
     }

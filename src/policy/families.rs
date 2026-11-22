@@ -86,8 +86,7 @@ impl RandomPolicy {
             .collect();
         units.sort_unstable_by_key(|unit| unit.id);
         let has_city = view.owned_cities().next().is_some();
-        let mut strike_sites: Vec<_> = view.defensive_strike_sites().collect();
-        strike_sites.sort_unstable();
+        let mut strike_sites = view.defensive_strike_sites().peekable();
         let mut kinds = Vec::with_capacity(12);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
@@ -116,7 +115,7 @@ impl RandomPolicy {
         if units.iter().any(|unit| unit.can_upgrade) {
             kinds.push(OptionalKind::Upgrade);
         }
-        if !strike_sites.is_empty() {
+        if strike_sites.peek().is_some() {
             kinds.push(OptionalKind::DefensiveStrike);
         }
         if units.iter().any(|unit| unit.can_capture) && view.has_civilian_capture_contacts() {
@@ -200,10 +199,13 @@ impl RandomPolicy {
                             .map(|_| Command::UpgradeUnit { unit })
                     },
                 ),
-                OptionalKind::DefensiveStrike => self
-                    .choose_owned_order(strike_sites.iter().copied(), |site| {
+                OptionalKind::DefensiveStrike => {
+                    let mut sites: Vec<_> = strike_sites.by_ref().collect();
+                    sites.sort_unstable();
+                    self.choose_owned_order(sites.into_iter(), |site| {
                         defensive_strike_orders(view, site)
-                    }),
+                    })
+                }
                 OptionalKind::CivilianCapture => self.choose_owned_order(
                     units
                         .iter()
@@ -919,6 +921,27 @@ mod tests {
             ..Default::default()
         });
         sim.game.players.get_mut(actor).unwrap().units.push(raider);
+        let rival = crate::ids::PlayerId(1);
+        let trader = sim.game.units.insert(Unit {
+            owner: rival,
+            plot: village,
+            kind: "trader".into(),
+            hp: 100,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(rival).unwrap().units.push(trader);
+        // Plunder and the observation use the active Trader's current leg.
+        let route = sim.game.trade_routes.insert(crate::trade::TradeRoute {
+            owner: rival,
+            origin: city,
+            destination: city,
+            trader,
+            path: vec![village],
+            path_domains: vec![crate::trade::RouteDomain::Land],
+            path_index: 0,
+            returning: false,
+            elapsed_turns: 1,
+        });
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let raid = Command::System(SystemCommand::Tactics(
             crate::tactics::Command::CoastalRaid {
@@ -927,7 +950,12 @@ mod tests {
                 target: crate::tactics::PillageTarget::TribalVillage,
             },
         ));
+        let plunder = tactical_order(TacticalCommand::PlunderTradeRoute {
+            unit: raider,
+            route,
+        });
         assert!(sim.validate(actor, &raid).is_ok());
+        assert!(sim.validate(actor, &plunder).is_ok());
         let session = sim.decision_session();
         let view = session.player_view().unwrap();
         assert!(view.obligations().is_empty());
@@ -943,12 +971,18 @@ mod tests {
             }));
         assert!(full.contains(&retained_repair));
         assert!(full.contains(&raid));
+        assert!(full.contains(&plunder));
         let (facts, projected) = session
             .self_play_inputs(DecisionInputMode::StockOptional)
             .unwrap();
         assert!(projected.contains(&retained_repair));
         assert!(projected.contains(&raid));
+        assert!(projected.contains(&plunder));
         assert!(projected.contains(&Command::EndTurn));
+        let trade = facts.domains.trade.as_ref().unwrap();
+        assert_eq!(trade.routes.len(), 1);
+        assert_eq!(trade.routes[0].id, route);
+        assert!(trade.available_orders.is_none());
         assert!(facts.construction.as_ref().unwrap().cities.is_empty());
         assert!(facts.worker.as_ref().unwrap().ready_units.contains(&worker));
         assert!(facts.worker.as_ref().unwrap().placement.is_empty());
@@ -1036,13 +1070,34 @@ mod tests {
             terrain: Terrain::Grassland,
             ..Default::default()
         };
+        let fighter = sim.game.units.insert(Unit {
+            owner: actor,
+            plot,
+            kind: "fighter".into(),
+            hp: 100,
+            movement: crate::MovementPoints::ONE,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(actor).unwrap().units.push(fighter);
+        sim.game.systems.air.aircraft.insert(
+            fighter,
+            crate::air::Aircraft {
+                base: crate::air::Base::Aerodrome(aerodrome),
+                patrol: None,
+            },
+        );
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let order = Command::System(SystemCommand::Religion(
             crate::religion::Command::SelectPantheon {
                 belief: "fertility_rites".into(),
             },
         ));
+        let patrol = Command::System(SystemCommand::Air(crate::air::Command::Patrol {
+            unit: fighter,
+            plot,
+        }));
         assert!(sim.validate(actor, &order).is_ok());
+        assert!(sim.validate(actor, &patrol).is_ok());
         let session = sim.decision_session();
         let (full_facts, full) = session
             .self_play_inputs(DecisionInputMode::Managed)
@@ -1052,6 +1107,8 @@ mod tests {
             .unwrap();
         assert!(full.contains(&order));
         assert!(projected.contains(&order));
+        assert!(full.contains(&patrol));
+        assert!(projected.contains(&patrol));
         let full_city = &full_facts.construction.as_ref().unwrap().cities[&city];
         let projected_city = &projected_facts.construction.as_ref().unwrap().cities[&city];
         assert!(projected_city.air_deployment_plots.contains(&plot));
@@ -1100,7 +1157,7 @@ mod tests {
             second_city_plot,
             _,
         ] = <[_; 6]>::try_from(sim.game.board.neighbors(center)).unwrap();
-        for id in sim.game.board.ids().collect::<Vec<_>>() {
+        for id in sim.game.board.neighbors(center) {
             let plot = sim.game.board.get_mut(id).unwrap();
             plot.terrain = Terrain::Grassland;
             plot.feature = None;
@@ -1284,6 +1341,39 @@ mod tests {
                 .unwrap()
         };
         let original: Vec<_> = (0..5).map(|offset| draw(offset, &view)).collect();
+        let (facts, projected) = sim
+            .decision_session()
+            .self_play_inputs(crate::policy::DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(facts.upgrade_facts.is_empty());
+        assert!(
+            facts
+                .domains
+                .trade
+                .as_ref()
+                .unwrap()
+                .available_orders
+                .is_none()
+        );
+        let tactics = facts.domains.tactics.as_ref().unwrap();
+        assert!(tactics.promotion_choices.is_empty());
+        assert!(tactics.city_attacks_remaining.is_empty());
+        assert!(!tactics.fortified_sites.is_empty());
+        assert!(
+            !projected
+                .representative_commands()
+                .iter()
+                .any(is_migrated_order)
+        );
+        for seed in 0..16 {
+            let mut legacy = RandomPolicy::new(seed);
+            let mut residual = RandomPolicy::new(seed);
+            assert_eq!(
+                legacy.choose_compatibility(&named),
+                residual.choose_compatibility(&projected)
+            );
+            assert_eq!(legacy.rng, residual.rng);
+        }
         let actor = sim.game.active_player;
         let player = sim.game.players.get_mut(actor).unwrap();
         player.units.reverse();

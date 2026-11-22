@@ -1437,7 +1437,9 @@ fn populate_movement_facts(
             if let Some(stats) = crate::query::unit_stats(rules, game, id) {
                 view.owned_unit_stats.insert(id, stats);
             }
-            if matches!(mode, ObservationMode::Decision(_)) {
+            if let ObservationMode::Decision(decision) = mode
+                && decision != crate::policy::DecisionInputMode::StockOptional
+            {
                 view.upgrade_facts
                     .insert(id, crate::unit_economy::adapter::upgrade_facts(game, id));
             }
@@ -1501,12 +1503,7 @@ pub(crate) fn observe_movement(
         ..Default::default()
     });
     view.domains.congress = Some(crate::congress::observe_movement(game, actor));
-    view.domains.trade = Some(crate::trade::Observation {
-        capacity: None,
-        available_orders: None,
-        routes: crate::trade::visible_routes(rules, game, actor),
-        trading_posts: Vec::new(),
-    });
+    view.domains.trade = Some(crate::trade::observe_routes(rules, game, actor));
     view.domains.tactics = Some(crate::tactics::observe_movement(rules, game, actor));
     view.domains.npc = Some(crate::npc::observe_movement(game, actor));
     Ok(view)
@@ -1640,9 +1637,18 @@ pub(crate) fn observe_decision(
         },
         civilization: Some(crate::civilization::complete::observe(game, actor)),
         congress: Some(crate::congress::observe(rules, game, actor)),
-        trade: Some(crate::trade::observe(rules, game, actor)),
+        trade: Some(if include_borrowed {
+            crate::trade::observe(rules, game, actor)
+        } else {
+            crate::trade::observe_routes(rules, game, actor)
+        }),
         religion: crate::religion::observe(rules, game, actor),
-        tactics: Some(crate::tactics::observe(rules, game, actor)),
+        tactics: Some(crate::tactics::observe_with_borrowed_orders(
+            rules,
+            game,
+            actor,
+            include_borrowed,
+        )),
         npc: Some(if include_borrowed {
             crate::npc::observe(game, actor)
         } else {

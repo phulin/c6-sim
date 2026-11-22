@@ -104,13 +104,13 @@ fn district_targets(
 /// filtering commands through truth-based validation. Conditional choices retain
 /// uncertainty rather than exposing hidden target state.
 pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<Family> {
-    action_options_with_ordinary_attacks(rules, o, true)
+    action_options_with_borrowed_orders(rules, o, true)
 }
 
-pub(crate) fn action_options_with_ordinary_attacks(
+pub(crate) fn action_options_with_borrowed_orders(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
-    include_ordinary_attacks: bool,
+    include_borrowed: bool,
 ) -> Vec<Family> {
     let Some(s) = &o.domains.tactics else {
         return Vec::new();
@@ -121,7 +121,7 @@ pub(crate) fn action_options_with_ordinary_attacks(
     let mut out = Vec::new();
     let mut known = Vec::new();
     let mut uncertain = paradrop::action_options(rules, o);
-    let mut attack_targets = include_ordinary_attacks.then(|| attack_discovery::Targets::new(o, s));
+    let mut attack_targets = include_borrowed.then(|| attack_discovery::Targets::new(o, s));
     let units = local_units::LocalUnits::new(&o.units);
     let mut nearby_ranks = Vec::new();
     let speed_percent = o.game_speed_percent.unwrap_or(100);
@@ -196,16 +196,18 @@ pub(crate) fn action_options_with_ordinary_attacks(
         if u.movement.is_empty() {
             continue;
         }
-        if promotions::ready(
-            u,
-            o.player_id,
-            s.promotion_levels
-                .get(id)
-                .copied()
-                .unwrap_or(u.promotions.len() as u32),
-            s.free_promotions.get(id).copied().unwrap_or(0),
-            speed_percent,
-        ) {
+        if include_borrowed
+            && promotions::ready(
+                u,
+                o.player_id,
+                s.promotion_levels
+                    .get(id)
+                    .copied()
+                    .unwrap_or(u.promotions.len() as u32),
+                s.free_promotions.get(id).copied().unwrap_or(0),
+                speed_percent,
+            )
+        {
             known.extend(
                 s.promotion_choices
                     .get(id)
@@ -295,7 +297,8 @@ pub(crate) fn action_options_with_ordinary_attacks(
                 }
             }
         }
-        if !linked
+        if include_borrowed
+            && !linked
             && let Some(nearby) = &nearby
             && let Some(capture) = Capture::observed(rules, o, &units, *id, u)
         {
@@ -415,7 +418,11 @@ pub(crate) fn action_options_with_ordinary_attacks(
             );
         }
     }
-    for (district, site) in &s.fortified_sites {
+    for (district, site) in include_borrowed
+        .then_some(&s.fortified_sites)
+        .into_iter()
+        .flatten()
+    {
         if site.owner == o.player_id
             && site.completed
             && site.inner_hp > 0
@@ -440,7 +447,7 @@ pub(crate) fn action_options_with_ordinary_attacks(
             }
         }
     }
-    for (city, v) in &o.cities {
+    for (city, v) in include_borrowed.then_some(&o.cities).into_iter().flatten() {
         if v.owner == o.player_id
             && v.hp > 0
             && v.walls > 0

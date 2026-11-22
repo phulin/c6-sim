@@ -76,17 +76,13 @@ pub(crate) fn from_observation_with_indexes(
             "Owned policy eligibility and slot context were not requested",
         );
     }
-    let harvest = include_borrowed
-        .then(|| crate::engine::observed_harvest_choices(rules, o))
-        .into_iter()
-        .flatten();
-    out.extend_finite(
-        crate::unit_economy::observed_upgrades(rules, o)
-            .into_iter()
-            .chain(harvest),
-        &o.pending_obligations,
-    );
     if include_borrowed {
+        out.extend_finite(
+            crate::unit_economy::observed_upgrades(rules, o)
+                .into_iter()
+                .chain(crate::engine::observed_harvest_choices(rules, o)),
+            &o.pending_obligations,
+        );
         super::domains::add_navigation(&mut out, rules, o);
     }
     super::domains::add_environment(&mut out, rules, o);
@@ -95,7 +91,7 @@ pub(crate) fn from_observation_with_indexes(
     }
     if o.domains.tactics.is_some() {
         out.families
-            .extend(crate::tactics::action_options_with_ordinary_attacks(
+            .extend(crate::tactics::action_options_with_borrowed_orders(
                 rules,
                 o,
                 include_borrowed,
@@ -174,8 +170,8 @@ pub(crate) fn from_observation_with_indexes(
     }
     out.families
         .extend(crate::espionage::action_options(rules, o));
-    super::trade::add_trade(&mut out, rules, o);
     if include_borrowed {
+        super::trade::add_trade(&mut out, rules, o);
         add_construction(&mut out, rules, o, indexes);
     }
     out
