@@ -749,14 +749,62 @@ mod tests {
     fn stock_optional_projection_preserves_residual_families_and_rng() {
         use crate::policy::DecisionInputMode;
 
-        let (mut sim, worker, _) = optional_worker_city_sim();
+        let (mut sim, worker, city) = optional_worker_city_sim();
         let (attacker, _) = adjacent_enemy(&mut sim);
         let work_plot = sim.game.units.get(worker).unwrap().plot;
         sim.game.board.get_mut(work_plot).unwrap().improvement = Some(crate::model::Improvement {
             kind: "farm".into(),
             pillaged: true,
         });
+        let actor = sim.game.active_player;
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let vacant =
+            |&plot| plot != center && sim.game.units.iter().all(|(_, unit)| unit.plot != plot);
+        let sea = sim
+            .game
+            .board
+            .neighbors(center)
+            .into_iter()
+            .find(vacant)
+            .unwrap();
+        let village = sim
+            .game
+            .board
+            .neighbors(sea)
+            .into_iter()
+            .find(vacant)
+            .unwrap();
+        let sea_tile = sim.game.board.get_mut(sea).unwrap();
+        *sea_tile = Plot {
+            owner: sea_tile.owner,
+            terrain: Terrain::Coast,
+            ..Default::default()
+        };
+        let village_tile = sim.game.board.get_mut(village).unwrap();
+        *village_tile = Plot {
+            owner: village_tile.owner,
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+        sim.game.systems.npc.villages.insert(village);
+        let raider = sim.game.units.insert(Unit {
+            owner: actor,
+            plot: sea,
+            kind: "privateer".into(),
+            hp: 100,
+            movement: crate::MovementPoints::ONE,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(actor).unwrap().units.push(raider);
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let raid = Command::System(SystemCommand::Tactics(
+            crate::tactics::Command::CoastalRaid {
+                unit: raider,
+                plot: village,
+                target: crate::tactics::PillageTarget::TribalVillage,
+            },
+        ));
+        assert!(sim.validate(actor, &raid).is_ok());
         let session = sim.decision_session();
         let view = session.player_view().unwrap();
         assert!(view.obligations().is_empty());
@@ -771,10 +819,12 @@ mod tests {
                 target: crate::tactics::PillageTarget::Improvement,
             }));
         assert!(full.contains(&retained_repair));
+        assert!(full.contains(&raid));
         let (facts, projected) = session
             .self_play_inputs(DecisionInputMode::StockOptional)
             .unwrap();
         assert!(projected.contains(&retained_repair));
+        assert!(projected.contains(&raid));
         assert!(projected.contains(&Command::EndTurn));
         assert!(facts.construction.as_ref().unwrap().cities.is_empty());
         assert!(facts.worker.as_ref().unwrap().ready_units.contains(&worker));
@@ -829,6 +879,63 @@ mod tests {
             .unwrap();
         assert!(compatibility_allows(&activation, &command));
         assert!(full.contains(&command));
+    }
+
+    #[test]
+    fn stock_optional_projection_keeps_authored_air_deployment_for_culture() {
+        use crate::policy::DecisionInputMode;
+
+        let sim = optional_sim(0, true);
+        let mut rules = (*sim.rules).clone();
+        rules.units.get_mut("naturalist").unwrap().domain = crate::rules::Domain::Air;
+        let mut sim = Simulator::new(Arc::new(rules), sim.game).unwrap();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civics.insert("conservation".into());
+        player.faith = 100_000;
+        let city = player.cities[0];
+        let city_data = sim.game.cities.get_mut(city).unwrap();
+        let plot = city_data
+            .territory
+            .iter()
+            .copied()
+            .find(|&plot| plot != city_data.plot)
+            .unwrap();
+        let aerodrome = sim.game.districts.insert(crate::model::District {
+            city,
+            plot,
+            kind: "aerodrome".into(),
+            ..Default::default()
+        });
+        city_data.districts.push(aerodrome);
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            owner: Some(actor),
+            district: Some(aerodrome),
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let order = Command::System(SystemCommand::Culture(
+            crate::culture::Command::PurchaseNaturalist { city },
+        ));
+        assert!(sim.validate(actor, &order).is_ok());
+        let session = sim.decision_session();
+        let (full_facts, full) = session
+            .self_play_inputs(DecisionInputMode::Managed)
+            .unwrap();
+        let (projected_facts, projected) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(full.contains(&order));
+        assert!(projected.contains(&order));
+        let full_city = &full_facts.construction.as_ref().unwrap().cities[&city];
+        let projected_city = &projected_facts.construction.as_ref().unwrap().cities[&city];
+        assert!(projected_city.air_deployment_plots.contains(&plot));
+        assert_eq!(
+            full_city.air_deployment_plots,
+            projected_city.air_deployment_plots
+        );
+        assert!(projected_city.prices.is_empty());
     }
 
     #[test]
