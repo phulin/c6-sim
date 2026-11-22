@@ -75,17 +75,25 @@ pub(crate) fn validate_automatic_transfer_state(
     validate_automatic_transfers(rules, game, None)
 }
 
+fn free_cities_fallback() -> Player {
+    Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Player::default()
+    }
+}
+
+fn free_cities<'a>(game: &'a Game, fallback: &'a Player) -> &'a Player {
+    crate::lifecycle::free_cities_recipient(game).map_or(fallback, |(_, p)| p)
+}
+
 fn validate_automatic_transfers(
     rules: &Ruleset,
     game: &Game,
     owner: Option<PlayerId>,
 ) -> Result<(), String> {
-    let fallback = Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Player::default()
-    };
-    let free = crate::lifecycle::free_cities_recipient(game).map_or(&fallback, |(_, p)| p);
+    let fallback = free_cities_fallback();
+    let free = free_cities(game, &fallback);
     // Reject ambiguous prospective Free Cities configuration even before a city
     // installs that family; ancestor aliases remain a single comparable choice.
     let mut families = BTreeSet::new();
@@ -102,6 +110,16 @@ fn validate_automatic_transfers(
             }
         }
     }
+    validate_city_transfers(rules, game, free, owner)
+}
+
+/// Owned cities only. The ruleset families were checked when the simulator was built.
+fn validate_city_transfers(
+    rules: &Ruleset,
+    game: &Game,
+    free: &Player,
+    owner: Option<PlayerId>,
+) -> Result<(), String> {
     for (city, state) in game.cities.iter() {
         if owner.is_none_or(|owner| state.owner == owner)
             && game
@@ -120,8 +138,10 @@ pub(crate) fn preflight_end_turn(
     game: &Game,
     owner: Option<PlayerId>,
 ) -> Result<(), String> {
-    infrastructure::validate_rules(rules)?;
-    validate_automatic_transfers(rules, game, owner)
+    // Simulator construction validated the immutable ruleset and its prospective
+    // Free Cities families, so only the cities that may transfer are rechecked here.
+    let fallback = free_cities_fallback();
+    validate_city_transfers(rules, game, free_cities(game, &fallback), owner)
 }
 /// Pure preflight, shared by command admission and the direct transfer helper.
 pub(crate) fn prepare(

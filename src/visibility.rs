@@ -799,17 +799,25 @@ fn refresh(
                 .revealed_resources
                 .get(&id);
             for &plot in observed {
-                let Some(mut known) = game.board.get(plot).cloned() else {
+                let Some(actual) = game.board.get(plot) else {
                     continue;
                 };
-                if let Some(resource) = &known.resource
-                    && rules
+                let hidden = actual.resource.as_ref().is_some_and(|resource| {
+                    rules
                         .resources
                         .get(resource)
                         .and_then(|r| r.reveal_technology.as_ref())
                         .is_some_and(|tech| !player.technologies.contains(tech))
-                    && !revealed.is_some_and(|resources| resources.contains(resource))
+                        && !revealed.is_some_and(|resources| resources.contains(resource))
+                });
+                // Most visible plots are unchanged; skip cloning their remembered copy.
+                if let Some(known) = player.known_plots.get(&plot)
+                    && known_plot_matches(known, actual, hidden)
                 {
+                    continue;
+                }
+                let mut known = actual.clone();
+                if hidden {
                     known.resource = None;
                 }
                 player.known_plots.insert(plot, known);
@@ -858,6 +866,19 @@ fn refresh(
         &passage_players,
         &journey_sight,
     );
+}
+
+/// Whether remembered knowledge already equals the actual plot, with its resource
+/// withheld when hidden.
+fn known_plot_matches(known: &Plot, actual: &Plot, hidden: bool) -> bool {
+    if !hidden {
+        return known == actual;
+    }
+    known.resource.is_none()
+        && Plot {
+            resource: None,
+            ..actual.clone()
+        } == *known
 }
 
 /// Physical cliff sources and temporary sight marks for one refresh.

@@ -136,6 +136,15 @@ pub enum Trait {
 pub(crate) fn has(r: &Ruleset, p: &Player, t: Trait) -> bool {
     abilities(r, p).any(|a| matches!(a, Ability::Rule(rule) if *rule == t))
 }
+/// The player's rule traits, for passes that check several without repeated lookups.
+pub(crate) fn rule_traits(r: &Ruleset, p: &Player) -> Vec<Trait> {
+    abilities(r, p)
+        .filter_map(|a| match a {
+            Ability::Rule(rule) => Some(*rule),
+            _ => None,
+        })
+        .collect()
+}
 fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i32) -> Yields {
     Yields {
         food: food.saturating_mul(100),
@@ -479,12 +488,15 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(owner) = p.owner.and_then(|o| g.players.get(o)) else {
         return Yields::ZERO;
     };
+    // Resolve the owner's civilization and leader traits once for all checks below.
+    let traits = rule_traits(r, owner);
+    let has = |t: Trait| traits.contains(&t);
     let mut out = infrastructure_yields(r, g, id) + super::complete::plot_yields(r, g, id);
     let improvement = p.improvement.as_ref().filter(|i| !i.pillaged);
-    if has(r, owner, Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
+    if has(Trait::SongsOfJeli) && improvement.is_some_and(|i| i.kind == "mine") {
         out += y(0, -1, 4, 0, 0, 0);
     }
-    if has(r, owner, Trait::Mita) && p.terrain == Terrain::Mountain {
+    if has(Trait::Mita) && p.terrain == Terrain::Mountain {
         let farms = g
             .board
             .neighbors(id)
@@ -506,7 +518,7 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             0,
         );
     }
-    if has(r, owner, Trait::Mana)
+    if has(Trait::Mana)
         && p.improvement.is_none()
         && p.district.is_none()
         && p.wonder.is_none()
@@ -522,7 +534,7 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             0,
         );
     }
-    if has(r, owner, Trait::Seowon)
+    if has(Trait::Seowon)
         && let Some(improvement) = improvement
     {
         let nearby = g
@@ -545,14 +557,14 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             };
         }
     }
-    if has(r, owner, Trait::LastBestWest) && p.terrain == Terrain::Tundra {
+    if has(Trait::LastBestWest) && p.terrain == Terrain::Tundra {
         out += match improvement.map(|i| i.kind.as_str()) {
             Some("farm" | "camp") => y(2, 0, 0, 0, 0, 0),
             Some("mine" | "lumber_mill") => y(0, 2, 0, 0, 0, 0),
             _ => Yields::ZERO,
         };
     }
-    if has(r, owner, Trait::BullMoose) && crate::geography::appeal(r, g, id) >= 4 {
+    if has(Trait::BullMoose) && crate::geography::appeal(r, g, id) >= 4 {
         let n: Vec<_> = g
             .board
             .neighbors(id)
@@ -573,7 +585,7 @@ pub fn contextual_plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             out += y(0, 0, 0, 0, 2, 0);
         }
     }
-    if has(r, owner, Trait::AgeOfSteam)
+    if has(Trait::AgeOfSteam)
         && p.resource.as_ref().is_some_and(|key| {
             r.resources
                 .get(key)

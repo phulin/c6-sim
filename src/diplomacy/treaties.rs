@@ -1931,6 +1931,17 @@ pub(super) fn project_terms_budget(
     let city_gold = crate::query::owner_city_yields(rules, game, actor, &p.cities)
         .map(|(_, yields)| i64::from(yields.gold))
         .sum::<i64>();
+    project_terms_budget_with_city_gold(rules, game, actor, city_gold)
+}
+
+/// The same budget from city Gold already summed over the actor's cities.
+pub(super) fn project_terms_budget_with_city_gold(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city_gold: i64,
+) -> Option<TermsBudget> {
+    let p = game.players.get(actor)?;
     let policy_gold = crate::ordinary_content::policy_recurring_yields(rules, game, actor).gold;
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let income = crate::setup::game_difficulty::recurring_income(

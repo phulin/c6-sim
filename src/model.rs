@@ -123,7 +123,7 @@ pub enum OriginalVegetation {
     Intact(VegetationKind),
     Removed(VegetationKind),
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Plot {
     pub terrain: Terrain,
     pub hills: bool,
@@ -163,7 +163,7 @@ impl Plot {
         self.road = self.road.max(tier);
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Improvement {
     pub kind: Key,
     pub pillaged: bool,

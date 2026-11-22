@@ -188,8 +188,21 @@ pub(super) fn observe_eligibility(
 }
 /// Rules-aware projection publishes the observer's economy and payable levy quotes.
 pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
-    let mut view = super::negotiation::observe(rules, game, actor);
-    let Some(budget) = super::treaties::project_terms_budget(rules, game, actor) else {
+    // Loyalty and the terms budget sample the same owner city yields; compute them once.
+    let city_facts: Option<Vec<_>> = game
+        .players
+        .get(actor)
+        .map(|p| crate::query::owner_city_yield_facts(rules, game, actor, &p.cities).collect());
+    let city_gold = city_facts.as_ref().map(|facts| {
+        facts
+            .iter()
+            .map(|(_, facts)| i64::from(facts.yields.gold))
+            .sum::<i64>()
+    });
+    let mut view = super::negotiation::observe_with_city_facts(rules, game, actor, city_facts);
+    let Some(budget) = city_gold.and_then(|city_gold| {
+        super::treaties::project_terms_budget_with_city_gold(rules, game, actor, city_gold)
+    }) else {
         return view;
     };
     view.eligibility.budget = Knowledge::Known(budget);

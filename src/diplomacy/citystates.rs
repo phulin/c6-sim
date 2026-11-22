@@ -2622,6 +2622,16 @@ pub fn observe_governors_citystates(
     game: &Game,
     actor: PlayerId,
 ) -> GovernorCitystateObservation {
+    observe_governors_citystates_with(rules, game, actor, None)
+}
+
+/// Optionally reuse the actor's city yield facts sampled for the same observation.
+pub(super) fn observe_governors_citystates_with(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city_facts: Option<Vec<(CityId, crate::query::CityYieldFacts)>>,
+) -> GovernorCitystateObservation {
     let Some(p) = game.players.get(actor) else {
         return GovernorCitystateObservation::default();
     };
@@ -2661,7 +2671,10 @@ pub fn observe_governors_citystates(
     GovernorCitystateObservation {
         governors: observed_governors(p),
         city_states,
-        loyalty: loyalty_breakdowns(rules, game, actor, &p.cities),
+        loyalty: match city_facts {
+            Some(facts) => super::loyalty::loyalty_breakdowns_with_facts(rules, game, actor, facts),
+            None => loyalty_breakdowns(rules, game, actor, &p.cities),
+        },
         levies: game
             .systems
             .diplomacy

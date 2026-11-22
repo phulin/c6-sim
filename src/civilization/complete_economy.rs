@@ -11,6 +11,8 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
     let Some(p) = g.players.get(owner) else {
         return Yields::ZERO;
     };
+    let traits = crate::civilization::traits::rule_traits(r, p);
+    let has = |t: Trait| traits.contains(&t);
     let mut out = Yields::ZERO;
     let ns = g.board.neighbors(id);
     let neighbors: Vec<_> = ns.iter().filter_map(|id| g.board.get(*id)).collect();
@@ -32,13 +34,10 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             .filter(|d| crate::production::district_operational(d) && family(r, &d.kind) == kind)
             .count() as i32
     };
-    if has(r, p, Trait::ArrivalHapi)
-        && t.feature == Some(Feature::Floodplains)
-        && t.resource.is_some()
-    {
+    if has(Trait::ArrivalHapi) && t.feature == Some(Feature::Floodplains) && t.resource.is_some() {
         out += y(1, 0, 0, 0, 1, 0);
     }
-    if has(r, p, Trait::LastBestWest) && t.terrain == Terrain::Snow {
+    if has(Trait::LastBestWest) && t.terrain == Terrain::Snow {
         out += match t
             .improvement
             .as_ref()
@@ -50,7 +49,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
             _ => Yields::ZERO,
         };
     }
-    if has(r, p, Trait::Magnificences)
+    if has(Trait::Magnificences)
         && t.resource
             .as_ref()
             .and_then(|k| r.resources.get(k))
@@ -61,7 +60,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
         out.culture += 200;
     }
     if let Some(i) = t.improvement.as_ref().filter(|i| !i.pillaged) {
-        if has(r, p, Trait::Mayab) && i.kind == "farm" {
+        if has(Trait::Mayab) && i.kind == "farm" {
             out.production += 100
                 * neighbors
                     .iter()
@@ -72,7 +71,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                     })
                     .count() as i32;
         }
-        if has(r, p, Trait::TaSeti)
+        if has(Trait::TaSeti)
             && i.kind == "mine"
             && let Some(d) = t.resource.as_ref().and_then(|k| r.resources.get(k))
         {
@@ -81,7 +80,7 @@ pub fn plot_yields(r: &Ruleset, g: &Game, id: PlotId) -> Yields {
                 ResourceClass::Bonus | ResourceClass::Luxury => y(0, 0, 2, 0, 0, 0),
             };
         }
-        if has(r, p, Trait::GrandBarays) && i.kind == "farm" {
+        if has(Trait::GrandBarays) && i.kind == "farm" {
             out += y(
                 2 * i32::from(adjacent_district("aqueduct") > 0),
                 0,

@@ -61,8 +61,8 @@ fn unlocked(rules: &Ruleset, player: &Player) -> Option<BTreeSet<String>> {
         .districts
         .iter()
         .filter(|(kind, d)| {
+            // Cheap research checks first; content access walks replacement ancestry.
             d.discount_count
-                && civilization::content_available(rules, player, ContentKind::District, kind)
                 && d.requirements
                     .technology
                     .as_ref()
@@ -71,6 +71,7 @@ fn unlocked(rules: &Ruleset, player: &Player) -> Option<BTreeSet<String>> {
                     .civic
                     .as_ref()
                     .is_none_or(|k| player.civics.contains(k))
+                && civilization::content_available(rules, player, ContentKind::District, kind)
         })
         .map(|(kind, _)| family(rules, kind).map(str::to_owned))
         .collect()

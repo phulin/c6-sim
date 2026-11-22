@@ -881,11 +881,27 @@ pub(super) fn loyalty_breakdowns(
     owner: PlayerId,
     cities: &[CityId],
 ) -> BTreeMap<CityId, LoyaltyBreakdown> {
+    loyalty_breakdowns_with_facts(
+        rules,
+        game,
+        owner,
+        owner_city_yield_facts(rules, game, owner, cities),
+    )
+}
+
+/// Breakdowns from city yield facts already sampled in `owner_city_yield_facts` order.
+pub(super) fn loyalty_breakdowns_with_facts(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    city_facts: impl IntoIterator<Item = (CityId, CityYieldFacts)>,
+) -> BTreeMap<CityId, LoyaltyBreakdown> {
     let areas: Vec<_> = loyalty_wonder_areas(rules, game, None).collect();
     let shared = LoyaltyFacts::new(game);
     let mut citizen_pressure = CitizenPressure::new(rules, game);
     let ungoverned = ungoverned_loyalty(rules, game, owner);
-    owner_city_yield_facts(rules, game, owner, cities)
+    city_facts
+        .into_iter()
         .filter(|(id, _)| game.cities.get(*id).is_some_and(|c| c.owner == owner))
         .map(|(id, facts)| {
             if loyalty_protected_in_areas(game, id, &areas) {

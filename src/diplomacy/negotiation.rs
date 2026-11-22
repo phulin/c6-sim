@@ -880,6 +880,15 @@ pub struct Observation {
     pub gossip: Vec<Gossip>,
 }
 pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
+    observe_with_city_facts(rules, game, actor, None)
+}
+
+pub(super) fn observe_with_city_facts(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city_facts: Option<Vec<(CityId, crate::query::CityYieldFacts)>>,
+) -> Observation {
     let s = &game.systems.diplomacy;
     let alliances: BTreeMap<_, _> = s
         .alliances
@@ -893,7 +902,9 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
         .collect();
     Observation {
         eligibility:observe_eligibility(rules,game,actor),
-        governors_citystates: observe_governors_citystates(rules, game, actor),
+        governors_citystates: super::citystates::observe_governors_citystates_with(
+            rules, game, actor, city_facts,
+        ),
         conquests: s
             .conquests
             .iter()
