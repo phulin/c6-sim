@@ -5,7 +5,7 @@ use crate::{
     modifier::{
         CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
         ItemProductionSelector, Modifier, Operation, RecipientCondition, RecipientKind, Rule,
-        Target, Value,
+        Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -1940,7 +1940,16 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     origin: y(0, 0, 0, 200, 200, 0),
                     destination: Yields::ZERO,
                 },
-                TradeResourceGold(100),
+                // Use the simulator's connected-site rules for improved deposits.
+                TradeResourceModifier(Rule {
+                    recipient: RecipientKind::TradeRouteOriginPerResource(
+                        TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS,
+                    ),
+                    conditions: vec![RecipientCondition::TradeRoute(
+                        TradeRouteCondition::International,
+                    )],
+                    operations: vec![Add(Value::Gold(100))],
+                }),
             ],
         },
         PolicyRule {

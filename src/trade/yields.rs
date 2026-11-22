@@ -247,50 +247,32 @@ pub(super) fn route_yields_for_viewer(
         out.gold += crate::geography::trade_gold_bonus(game, route.origin);
         out.gold += crate::religion::religious_community_trade_gold(rules, game, a);
     }
+    let route_context = TradeRouteContext::new(route.origin, route.destination, foreign);
     for effect in crate::ordinary_content::active_policy_effects(rules, game, route.owner) {
         match effect {
-            PolicyEffect::TradeResourceGold(amount) if foreign => {
-                out.gold += amount
-                    * b.territory
-                        .iter()
-                        .filter_map(|id| game.board.get(*id).map(|t| (*id, t)))
-                        .filter(|(id, t)| {
-                            t.owner == Some(b.owner)
-                                && crate::resources::connected_site_deposit(rules, game, *id)
-                                    .is_some()
-                                && t.resource
-                                    .as_ref()
-                                    .and_then(|key| rules.resources.get(key))
-                                    .is_some_and(|r| {
-                                        matches!(
-                                            r.class,
-                                            crate::rules::ResourceClass::Luxury
-                                                | crate::rules::ResourceClass::Strategic
-                                        )
-                                    })
-                        })
-                        .count() as i32
+            PolicyEffect::TradeResourceGold(amount) => {
+                route_context.add_legacy_policy_resource_gold(rules, game, *amount, &mut out);
+            }
+            PolicyEffect::TradeResourceModifier(rule) => {
+                route_context.add_counted_gold_rule(rules, game, rule, &mut out);
             }
             PolicyEffect::TradeDestinationDistrictGold(amount) => {
-                out.gold += amount
-                    * b.districts
-                        .iter()
-                        .filter_map(|id| game.districts.get(*id))
-                        .filter(|d| {
-                            crate::production::district_operational(d)
-                                && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
-                        })
-                        .count() as i32
+                let count = b
+                    .districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .filter(|d| {
+                        crate::production::district_operational(d)
+                            && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
+                    })
+                    .count();
+                let count = i32::try_from(count).unwrap_or(i32::MAX);
+                out.gold = out.gold.saturating_add(amount.saturating_mul(count));
             }
             _ => {}
         }
     }
-    TradeRouteContext::new(route.origin, route.destination, foreign).add_wonder_yields(
-        rules,
-        game,
-        TradeRouteEndpoint::Origin,
-        &mut out,
-    );
+    route_context.add_wonder_yields(rules, game, TradeRouteEndpoint::Origin, &mut out);
     if !foreign
         && game.players.get(b.owner).is_some_and(|p| {
             p.governors.iter().any(|g| {

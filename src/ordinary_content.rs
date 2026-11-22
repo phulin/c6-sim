@@ -139,7 +139,10 @@ pub enum PolicyEffect {
         origin: Yields,
         destination: Yields,
     },
+    /// Legacy serialized international Gold per connected Luxury or Strategic deposit.
     TradeResourceGold(i32),
+    /// Additive Gold paid to the origin per matching resource deposit.
+    TradeResourceModifier(crate::modifier::Rule),
     TradeDestinationDistrictGold(i32),
     AlliancePoints(i32),
     TraderImmune,

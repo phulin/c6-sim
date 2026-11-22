@@ -68,6 +68,25 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::PlotModifier(rule) => {
             crate::validation::validate_plot_policy_rule(rules, rule).is_ok()
         }
+        PolicyEffect::TradeResourceModifier(rule) => {
+            use crate::modifier::{
+                Operation, RecipientCondition, RecipientKind, TradeRouteCondition, Value,
+            };
+
+            matches!(
+                rule.recipient,
+                RecipientKind::TradeRouteOriginPerResource(_)
+            ) && matches!(
+                rule.conditions.as_slice(),
+                [] | [RecipientCondition::TradeRoute(
+                    TradeRouteCondition::Domestic | TradeRouteCondition::International
+                )]
+            ) && !rule.operations.is_empty()
+                && rule
+                    .operations
+                    .iter()
+                    .all(|operation| matches!(operation, Operation::Add(Value::Gold(_))))
+        }
         PolicyEffect::CombatModifier(modifier) => modifier.is_valid(),
         PolicyEffect::UnitMovementModifier(rule) => rule.is_unit_movement_policy_rule(rules),
         PolicyEffect::CityYields(condition, _)

@@ -56,10 +56,49 @@ pub enum TradeRouteEndpoint {
 #[serde(deny_unknown_fields)]
 pub struct TradeRouteResourceSelector {
     pub endpoint: TradeRouteEndpoint,
-    pub class: ResourceClass,
-    pub requires_connection: bool,
+    pub class: TradeRouteResourceClass,
+    #[serde(
+        alias = "requires_connection",
+        deserialize_with = "TradeRouteResourceConnection::deserialize_compatible"
+    )]
+    pub connection: TradeRouteResourceConnection,
     /// Maximum distance from the endpoint city center, when present.
     pub radius: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TradeRouteResourceClass {
+    Bonus,
+    Luxury,
+    Strategic,
+    LuxuryOrStrategic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TradeRouteResourceConnection {
+    NotRequired,
+    Physical,
+    /// Also accepts deposits connected by valid Wonder site reservations.
+    Site,
+}
+
+impl TradeRouteResourceConnection {
+    fn deserialize_compatible<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SerializedConnection {
+            Explicit(TradeRouteResourceConnection),
+            Legacy(bool),
+        }
+
+        Ok(match SerializedConnection::deserialize(deserializer)? {
+            SerializedConnection::Explicit(connection) => connection,
+            SerializedConnection::Legacy(true) => Self::Physical,
+            SerializedConnection::Legacy(false) => Self::NotRequired,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -715,15 +754,22 @@ pub(crate) struct TradeRouteContext {
 impl TradeRouteResourceSelector {
     pub(crate) const ORIGIN_BONUS_WITHIN_THREE: Self = Self {
         endpoint: TradeRouteEndpoint::Origin,
-        class: ResourceClass::Bonus,
-        requires_connection: false,
+        class: TradeRouteResourceClass::Bonus,
+        connection: TradeRouteResourceConnection::NotRequired,
         radius: Some(3),
     };
 
     pub(crate) const CONNECTED_DESTINATION_LUXURIES: Self = Self {
         endpoint: TradeRouteEndpoint::Destination,
-        class: ResourceClass::Luxury,
-        requires_connection: true,
+        class: TradeRouteResourceClass::Luxury,
+        connection: TradeRouteResourceConnection::Physical,
+        radius: None,
+    };
+
+    pub(crate) const CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS: Self = Self {
+        endpoint: TradeRouteEndpoint::Destination,
+        class: TradeRouteResourceClass::LuxuryOrStrategic,
+        connection: TradeRouteResourceConnection::Site,
         radius: None,
     };
 
@@ -743,13 +789,30 @@ impl TradeRouteResourceSelector {
                 if tile.owner != Some(city.owner) {
                     return false;
                 }
-                let key = if self.requires_connection {
-                    crate::resources::connected_deposit(rules, game, id)
-                } else {
-                    tile.resource.as_deref()
+                let key = match self.connection {
+                    TradeRouteResourceConnection::NotRequired => tile.resource.as_deref(),
+                    TradeRouteResourceConnection::Physical => {
+                        crate::resources::connected_deposit(rules, game, id)
+                    }
+                    TradeRouteResourceConnection::Site => {
+                        crate::resources::connected_site_deposit(rules, game, id)
+                    }
                 };
                 key.and_then(|key| rules.resources.get(key))
-                    .is_some_and(|def| def.class == self.class)
+                    .is_some_and(|def| {
+                        use TradeRouteResourceClass::*;
+
+                        matches!(
+                            (self.class, def.class),
+                            (Bonus, ResourceClass::Bonus)
+                                | (Luxury, ResourceClass::Luxury)
+                                | (Strategic, ResourceClass::Strategic)
+                                | (
+                                    LuxuryOrStrategic,
+                                    ResourceClass::Luxury | ResourceClass::Strategic
+                                )
+                        )
+                    })
                     && self.radius.is_none_or(|radius| {
                         game.board
                             .distance(city.plot, id)
@@ -869,26 +932,69 @@ impl TradeRouteContext {
                 }
                 _ => continue,
             };
-            let count = selector.count(rules, game, self);
-            out.gold = out.gold.saturating_add(amount.saturating_mul(count));
+            self.add_counted_gold(rules, game, selector, [amount], out);
         }
         for rule in &wonder.modifier_rules {
-            let RecipientKind::TradeRouteOriginPerResource(selector) = rule.recipient else {
-                continue;
-            };
-            if !rule
-                .conditions
-                .iter()
-                .all(|condition| self.matches(self.origin, condition))
-            {
-                continue;
+            self.add_counted_gold_rule(rules, game, rule, out);
+        }
+    }
+
+    pub(crate) fn add_legacy_policy_resource_gold(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        amount: i32,
+        out: &mut Yields,
+    ) {
+        if self.foreign {
+            self.add_counted_gold(
+                rules,
+                game,
+                TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS,
+                [amount],
+                out,
+            );
+        }
+    }
+
+    pub(crate) fn add_counted_gold_rule(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        rule: &Rule,
+        out: &mut Yields,
+    ) {
+        let RecipientKind::TradeRouteOriginPerResource(selector) = rule.recipient else {
+            return;
+        };
+        if !rule
+            .conditions
+            .iter()
+            .all(|condition| self.matches(self.origin, condition))
+        {
+            return;
+        }
+        let amounts = rule.operations.iter().filter_map(|operation| {
+            if let Operation::Add(Value::Gold(amount)) = *operation {
+                Some(amount)
+            } else {
+                None
             }
-            let count = selector.count(rules, game, self);
-            for &operation in &rule.operations {
-                if let Operation::Add(Value::Gold(amount)) = operation {
-                    out.gold = out.gold.saturating_add(amount.saturating_mul(count));
-                }
-            }
+        });
+        self.add_counted_gold(rules, game, selector, amounts, out);
+    }
+
+    fn add_counted_gold(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        selector: TradeRouteResourceSelector,
+        amounts: impl IntoIterator<Item = i32>,
+        out: &mut Yields,
+    ) {
+        let count = selector.count(rules, game, self);
+        for amount in amounts {
+            out.gold = out.gold.saturating_add(amount.saturating_mul(count));
         }
     }
 }
