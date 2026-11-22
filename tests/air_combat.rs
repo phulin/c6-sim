@@ -193,7 +193,9 @@ fn fighter_interception_selects_by_live_strength_before_support() {
     let target = city(&mut g, 1, 3);
     city(&mut g, 1, 4);
     city(&mut g, 1, 5);
+    city(&mut g, 2, 8);
     let attacker = unit(&mut g, 0, "fighter", 0);
+    let foreign = unit(&mut g, 2, "fighter", 8);
     let adjacent = unit(&mut g, 1, "fighter", 4);
     let center = unit(&mut g, 1, "fighter", 3);
     let supporter = unit(&mut g, 1, "fighter", 5);
@@ -201,6 +203,13 @@ fn fighter_interception_selects_by_live_strength_before_support() {
     patrol(&mut g, adjacent, 4);
     patrol(&mut g, center, 3);
     patrol(&mut g, supporter, 2);
+    let foreign_patrol = g
+        .board
+        .neighbors(PlotId(3))
+        .into_iter()
+        .find(|plot| !matches!(plot.0, 2 | 4))
+        .unwrap();
+    patrol(&mut g, foreign, foreign_patrol.0);
     g.units.get_mut(supporter).unwrap().hp = 70;
 
     let mut expected_rng = g.rng.clone();
@@ -212,16 +221,20 @@ fn fighter_interception_selects_by_live_strength_before_support() {
             target: Target::City(target),
         }));
 
-    // The center can draw +10 support. The adjacent fighter draws +5 and
-    // engages when stronger or tied with the center, as it has the lower ID.
-    for (adjacent_hp, center_hp, interceptor, support_bonus) in [
-        (100, 70, adjacent, 5),
-        (100, 100, adjacent, 5),
-        (70, 100, center, 10),
+    // Both other eligible fighters support the winner, including one on the
+    // target tile when an adjacent fighter wins the selection.
+    // An equally strong lower-ID fighter from another civilization wins
+    // when it is at war, with zero support from the other civilization.
+    for (adjacent_hp, center_hp, foreign_at_war, interceptor, support_bonus) in [
+        (100, 70, false, adjacent, 10),
+        (100, 100, false, adjacent, 10),
+        (70, 100, false, center, 10),
+        (100, 100, true, foreign, 0),
     ] {
         let mut game = g.clone();
         game.units.get_mut(adjacent).unwrap().hp = adjacent_hp;
         game.units.get_mut(center).unwrap().hp = center_hp;
+        game.diplomacy.relation_mut(PlayerId(0), PlayerId(2)).at_war = foreign_at_war;
         let mut sim = Simulator {
             rules: r.clone().into(),
             game,
@@ -236,6 +249,7 @@ fn fighter_interception_selects_by_live_strength_before_support() {
             (adjacent, adjacent_hp),
             (center, center_hp),
             (supporter, 70),
+            (foreign, 100),
         ] {
             let unit = sim.game.units.get(id).unwrap();
             if id == interceptor {
@@ -1010,13 +1024,13 @@ fn interception_diverts_direct_dogfight_from_intended_patrol() {
     assert_eq!(sim.game.units.get(intended).unwrap().hp, 100);
     assert!(sim.game.units.get(interceptor).unwrap().hp < 100);
     let attacker = sim.game.units.get(attacker).unwrap();
-    assert!(attacker.hp < 100);
+    let mut expected = before;
+    let interception_roll = 24 + expected.gameplay.below(13).unwrap();
+    assert_eq!(attacker.hp, 100 - combat_damage(10, interception_roll));
     assert_eq!(attacker.attacks_remaining, 0);
     assert_eq!(attacker.movement, c6_sim::MovementPoints::ZERO);
-    let mut expected = before;
-    // The intended target is excluded from interception; only the other fighter
-    // engages, drawing outgoing and reciprocal damage once each.
-    expected.gameplay.below(13).unwrap();
+    // The intended target is excluded from interception and cannot support
+    // the other fighter. The remaining draw is for reciprocal damage.
     expected.gameplay.below(13).unwrap();
     assert_eq!(sim.game.rng, expected);
 }

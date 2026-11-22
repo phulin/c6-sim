@@ -131,31 +131,43 @@ fn aa_base(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     base + crate::tactics::formation_anti_air_bonus(game, id)
         + crate::diplomacy::anti_air_bonus(game, u.owner, u.plot)
 }
-/// Support belongs to a defender's owner/category and the target neighborhood,
-/// not to the candidate pool. Embarked AA contributes without intercepting.
-fn support(rules: &Ruleset, game: &Game, defender: UnitId, target: PlotId, fighter: bool) -> i32 {
+fn fighter_on_patrol(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
+    rules.units[&unit.kind].class == UnitClass::AirFighter
+        && game
+            .systems
+            .air
+            .aircraft
+            .get(&id)
+            .is_some_and(|a| a.patrol.is_some())
+}
+
+fn adjacent_support<'a>(
+    game: &Game,
+    defender: UnitId,
+    target: PlotId,
+    units: impl Iterator<Item = (UnitId, &'a Unit)>,
+) -> i32 {
     let owner = game.units.get(defender).unwrap().owner;
-    5 * game
-        .units
-        .iter()
+    5 * units
         .filter(|(id, u)| {
             *id != defender
                 && u.owner == owner
                 && u.hp > 0
                 && game.board.distance(u.plot, target) == Some(1)
-                && if fighter {
-                    rules.units[&u.kind].class == UnitClass::AirFighter
-                        && game
-                            .systems
-                            .air
-                            .aircraft
-                            .get(id)
-                            .is_some_and(|a| a.patrol.is_some())
-                } else {
-                    aa_strength(rules, u) > 0
-                }
         })
         .count() as i32
+}
+
+/// Embarked AA contributes without intercepting.
+fn aa_support(rules: &Ruleset, game: &Game, defender: UnitId, target: PlotId) -> i32 {
+    adjacent_support(
+        game,
+        defender,
+        target,
+        game.units
+            .iter()
+            .filter(|(_, unit)| aa_strength(rules, unit) > 0),
+    )
 }
 
 pub(super) fn missile_defense(
@@ -176,7 +188,7 @@ pub(super) fn missile_defense(
                 && game.board.distance(u.plot, target).is_some_and(|d| d <= 1)
                 && !(submarine && matches!(u.kind.as_str(), "anti_air_gun" | "battleship"))
         })
-        .map(|(id, _)| aa_base(rules, game, id) + support(rules, game, id, target, false))
+        .map(|(id, _)| aa_base(rules, game, id) + aa_support(rules, game, id, target))
         .max()
 }
 
@@ -187,7 +199,7 @@ pub(super) fn strike_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     }
     let aa = aa_base(rules, game, id);
     if aa > 0 {
-        aa + support(rules, game, id, unit.plot, false)
+        aa + aa_support(rules, game, id, unit.plot)
     } else {
         crate::query::unit_defensive_strength(rules, game, id)
             .unwrap()
@@ -388,12 +400,13 @@ pub(super) fn dogfight(
         false,
     );
     let defense = defense
-        + support(
-            rules,
+        + adjacent_support(
             game,
             defender,
             game.units.get(defender).unwrap().plot,
-            true,
+            game.units
+                .iter()
+                .filter(|(id, unit)| fighter_on_patrol(rules, game, *id, unit)),
         );
     encounter(
         rules,
@@ -445,15 +458,8 @@ pub(super) fn intercept(
             {
                 continue;
             }
-            let patrol = rules.units[&u.kind].class == UnitClass::AirFighter
-                && game
-                    .systems
-                    .air
-                    .aircraft
-                    .get(&id)
-                    .is_some_and(|a| a.patrol.is_some());
             if if fighter {
-                patrol
+                fighter_on_patrol(rules, game, id, u)
             } else {
                 aa_strength(rules, u) > 0 && !u.embarked
             } {
@@ -462,7 +468,7 @@ pub(super) fn intercept(
                 let ranking_strength = if fighter {
                     encounter_strength
                 } else {
-                    encounter_strength + support(rules, game, id, plot, false)
+                    encounter_strength + aa_support(rules, game, id, plot)
                 };
                 candidates.push((id, ranking_strength));
             }
@@ -474,15 +480,15 @@ pub(super) fn intercept(
         else {
             continue;
         };
-        let attack = if fighter {
-            ranking_strength + support(rules, game, id, plot, true)
-        } else {
-            ranking_strength
-        };
         let defense = strength(rules, game, attacker, id, method, false, false);
+        let mut attack = ranking_strength;
         if fighter {
             result.fighter = true;
             let owner = game.units.get(id).unwrap().owner;
+            attack += 5 * candidates
+                .iter()
+                .filter(|&&(other, _)| other != id && game.units.get(other).unwrap().owner == owner)
+                .count() as i32;
             research_boosts::record(
                 game,
                 owner,

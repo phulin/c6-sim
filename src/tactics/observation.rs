@@ -186,32 +186,6 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
         }
-        if u.movement.is_empty() {
-            continue;
-        }
-        if u.experience
-            >= experience_required_at_speed(
-                s.promotion_levels
-                    .get(id)
-                    .copied()
-                    .unwrap_or(u.promotions.len() as u32) as usize,
-                speed_percent,
-            )
-            || s.free_promotions.get(id).copied().unwrap_or(0) > 0
-        {
-            known.extend(
-                s.promotion_choices
-                    .get(id)
-                    .into_iter()
-                    .flatten()
-                    .cloned()
-                    .map(|promotion| Command::Promote {
-                        unit: *id,
-                        promotion,
-                    }),
-            );
-        }
-        let adjacent = neighbors(o, u.plot);
         if let Some(assessment) = combat_assessment::Assessment::observed(rules, o, *id, u) {
             for mode in &d.attack_modes {
                 let Ok(mode_assessment) = assessment.mode(*mode) else {
@@ -253,6 +227,33 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
         }
+        // Wolfpack can retain an attack after exhausting movement.
+        if u.movement.is_empty() {
+            continue;
+        }
+        if u.experience
+            >= experience_required_at_speed(
+                s.promotion_levels
+                    .get(id)
+                    .copied()
+                    .unwrap_or(u.promotions.len() as u32) as usize,
+                speed_percent,
+            )
+            || s.free_promotions.get(id).copied().unwrap_or(0) > 0
+        {
+            known.extend(
+                s.promotion_choices
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .map(|promotion| Command::Promote {
+                        unit: *id,
+                        promotion,
+                    }),
+            );
+        }
+        let adjacent = neighbors(o, u.plot);
         if let Some(tile) = o.known_tiles.get(&u.plot) {
             if crate::engine::workers::capabilities(rules, u).repair
                 && u.charges > 0

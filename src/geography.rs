@@ -528,12 +528,31 @@ pub enum Sight {
     Unconfirmed,
 }
 
+#[derive(Clone, Copy, Default)]
+struct SightOptions {
+    ignore_woods: bool,
+    elevated_source: bool,
+}
+
 pub fn observed_line_of_sight(
     o: &crate::visibility::Observation,
     from: PlotId,
     to: PlotId,
 ) -> Sight {
-    sight_with_facts(o.width, o.height, o.wrap_x, from, to, false, |p| {
+    observed_line_of_sight_from(o, from, to, false)
+}
+
+pub(crate) fn observed_line_of_sight_from(
+    o: &crate::visibility::Observation,
+    from: PlotId,
+    to: PlotId,
+    elevated_source: bool,
+) -> Sight {
+    let options = SightOptions {
+        elevated_source,
+        ..Default::default()
+    };
+    sight_with_facts(o.width, o.height, o.wrap_x, from, to, options, |p| {
         let tile = o
             .visible
             .contains(&p)
@@ -549,13 +568,26 @@ pub fn observed_line_of_sight(
 }
 
 pub fn actor_line_of_sight(game: &Game, actor: PlayerId, from: PlotId, to: PlotId) -> Sight {
+    actor_line_of_sight_from(game, actor, from, to, false)
+}
+
+pub(crate) fn actor_line_of_sight_from(
+    game: &Game,
+    actor: PlayerId,
+    from: PlotId,
+    to: PlotId,
+    elevated_source: bool,
+) -> Sight {
     sight_with_facts(
         game.board.width,
         game.board.height,
         game.board.wrap_x,
         from,
         to,
-        false,
+        SightOptions {
+            elevated_source,
+            ..Default::default()
+        },
         |p| {
             let player = game.players.get(actor)?;
             if !player.visible.contains(&p) {
@@ -586,7 +618,10 @@ pub fn line_of_sight_with_woods(game: &Game, from: PlotId, to: PlotId, ignore_wo
         game.board.wrap_x,
         from,
         to,
-        ignore_woods,
+        SightOptions {
+            ignore_woods,
+            ..Default::default()
+        },
         |p| {
             Some((
                 game.board.get(p)?,
@@ -648,20 +683,17 @@ impl GroundSight {
         };
         // This image is within the radius. On a wide map, every other wrapped
         // image has a horizontal displacement greater than the radius.
+        let options = SightOptions {
+            ignore_woods,
+            ..Default::default()
+        };
         let sight = if self
             .wrap_width
             .is_none_or(|width| width as u32 > radius.saturating_mul(2))
         {
-            sight_between_hexes(self.geometry, from, to, ignore_woods, facts)
+            sight_between_hexes(self.geometry, from, to, options, facts)
         } else {
-            sight_on_geometry(
-                self.geometry,
-                self.wrap_width,
-                from.0,
-                to.0,
-                ignore_woods,
-                facts,
-            )
+            sight_on_geometry(self.geometry, self.wrap_width, from.0, to.0, options, facts)
         };
         sight == Sight::Clear
     }
@@ -674,7 +706,7 @@ fn sight_with_facts<'a>(
     wrap_x: bool,
     from: PlotId,
     to: PlotId,
-    ignore_woods: bool,
+    options: SightOptions,
     facts: impl Fn(PlotId) -> Option<(&'a Plot, bool)>,
 ) -> Sight {
     let Some(geometry) = HexGeometry::new(width, height, wrap_x) else {
@@ -685,7 +717,7 @@ fn sight_with_facts<'a>(
         wrap_x.then_some(width as i32),
         from,
         to,
-        ignore_woods,
+        options,
         facts,
     )
 }
@@ -695,7 +727,7 @@ fn sight_on_geometry<'a>(
     wrap_width: Option<i32>,
     from: PlotId,
     to: PlotId,
-    ignore_woods: bool,
+    options: SightOptions,
     facts: impl Fn(PlotId) -> Option<(&'a Plot, bool)>,
 ) -> Sight {
     let Some(a) = geometry.hex(from) else {
@@ -720,7 +752,7 @@ fn sight_on_geometry<'a>(
         .min_by_key(|h| a.distance(*h))
         .unwrap();
     }
-    sight_between_hexes(geometry, (from, a), (to, b), ignore_woods, facts)
+    sight_between_hexes(geometry, (from, a), (to, b), options, facts)
 }
 
 const SIGHT_EPSILON: f64 = 0.000001;
@@ -729,7 +761,7 @@ fn sight_between_hexes<'a>(
     geometry: HexGeometry,
     (from, a): (PlotId, Hex),
     (to, b): (PlotId, Hex),
-    ignore_woods: bool,
+    options: SightOptions,
     facts: impl Fn(PlotId) -> Option<(&'a Plot, bool)>,
 ) -> Sight {
     let steps = a.distance(b);
@@ -741,7 +773,11 @@ fn sight_between_hexes<'a>(
     else {
         return Sight::Unconfirmed;
     };
-    let eye = if source.hills || source.terrain == Terrain::Mountain || source_mountain {
+    let eye = if options.elevated_source
+        || source.hills
+        || source.terrain == Terrain::Mountain
+        || source_mountain
+    {
         4
     } else {
         1
@@ -761,7 +797,7 @@ fn sight_between_hexes<'a>(
             let Some((tile, mountain)) = facts(p) else {
                 return Sight::Unconfirmed;
             };
-            if 2 * sight_obstruction(tile, mountain, ignore_woods) < eye + endpoint {
+            if 2 * sight_obstruction(tile, mountain, options.ignore_woods) < eye + endpoint {
                 Sight::Clear
             } else {
                 Sight::Blocked
@@ -803,7 +839,7 @@ fn sight_between_hexes<'a>(
                 ray_unknown = true;
                 return true;
             };
-            f64::from(sight_obstruction(tile, mountain, ignore_woods))
+            f64::from(sight_obstruction(tile, mountain, options.ignore_woods))
                 < f64::from(eye) * (1.0 - t) + f64::from(endpoint) * t
         });
         if clear && !ray_unknown {

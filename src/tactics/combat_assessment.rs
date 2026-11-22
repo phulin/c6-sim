@@ -21,6 +21,7 @@ pub(crate) struct Assessment<'a> {
     stats: UnitStats,
     capabilities: Option<MovementCapabilities>,
     after_moving: bool,
+    elevated_source: bool,
     knowledge: Knowledge<'a>,
 }
 
@@ -94,7 +95,7 @@ fn ready(unit: &Unit, definition: &crate::rules::UnitDef) -> Result<(), &'static
         "use Air commands for aircraft",
     )?;
     require(
-        !unit.movement.is_empty() && unit.attacks_remaining > 0,
+        super::combat::attack_ready(unit, definition),
         "unit cannot attack",
     )?;
     require(
@@ -104,6 +105,54 @@ fn ready(unit: &Unit, definition: &crate::rules::UnitDef) -> Result<(), &'static
         ),
         "unit cannot initiate military combat",
     )
+}
+
+fn elevated_garrison(
+    rules: &Ruleset,
+    knowledge: &Knowledge<'_>,
+    unit: &Unit,
+    definition: &crate::rules::UnitDef,
+) -> bool {
+    if definition.domain != Domain::Land
+        || unit.embarked
+        || !definition
+            .attack_modes
+            .iter()
+            .any(|mode| *mode != AttackMode::Melee)
+    {
+        return false;
+    }
+    match knowledge {
+        Knowledge::Actor { game, .. } => game
+            .board
+            .get(unit.plot)
+            .and_then(|tile| tile.city)
+            .is_some_and(|id| {
+                game.cities
+                    .get(id)
+                    .is_some_and(|city| city.owner == unit.owner)
+                    && crate::fortifications::capacity(rules, game, id) > 0
+            }),
+        Knowledge::Observed(o) => {
+            let Some(id) = o.known_tiles.get(&unit.plot).and_then(|tile| tile.city) else {
+                return false;
+            };
+            let Some((_, city)) = o.cities.iter().find(|(city_id, _)| *city_id == id) else {
+                return false;
+            };
+            city.owner == unit.owner
+                && (city.walls > 0
+                    || o.domains
+                        .tactics
+                        .as_ref()
+                        .and_then(|view| view.outer_recovery.get(&id))
+                        .is_some_and(|recovery| {
+                            recovery.sites.iter().any(|site| {
+                                site.id == crate::fortifications::FortifiedSiteId::City(id)
+                            })
+                        }))
+        }
+    }
 }
 
 impl<'a> Assessment<'a> {
@@ -127,6 +176,7 @@ impl<'a> Assessment<'a> {
             || Some(stats.movement),
             || near_support(game, id, &["supply_convoy"], 1),
         );
+        let knowledge = Knowledge::Actor { game, actor };
         Ok(Self {
             rules,
             id,
@@ -135,7 +185,8 @@ impl<'a> Assessment<'a> {
             stats,
             capabilities: crate::query::movement_capabilities(rules, game, id),
             after_moving,
-            knowledge: Knowledge::Actor { game, actor },
+            elevated_source: elevated_garrison(rules, &knowledge, unit, definition),
+            knowledge,
         })
     }
     pub(super) fn observed(
@@ -150,6 +201,7 @@ impl<'a> Assessment<'a> {
             return None;
         }
         let after_moving = super::combat::attack_after_movement_observed(definition, unit, o, id);
+        let knowledge = Knowledge::Observed(o);
         Some(Self {
             rules,
             id,
@@ -165,7 +217,8 @@ impl<'a> Assessment<'a> {
             }),
             capabilities: o.unit_movement.get(&id).copied(),
             after_moving,
-            knowledge: Knowledge::Observed(o),
+            elevated_source: elevated_garrison(rules, &knowledge, unit, definition),
+            knowledge,
         })
     }
     pub(super) fn mode(&self, mode: AttackMode) -> Result<ModeAssessment<'_, 'a>, &'static str> {
@@ -399,7 +452,13 @@ impl<'a> ModeAssessment<'_, 'a> {
         let approach = match a.knowledge {
             Knowledge::Actor { game, actor } => Approach {
                 sight: if ranged && a.stats.range <= 2 {
-                    crate::geography::actor_line_of_sight(game, actor, a.unit.plot, plot)
+                    crate::geography::actor_line_of_sight_from(
+                        game,
+                        actor,
+                        a.unit.plot,
+                        plot,
+                        a.elevated_source,
+                    )
                 } else {
                     Sight::Clear
                 },
@@ -417,7 +476,12 @@ impl<'a> ModeAssessment<'_, 'a> {
             },
             Knowledge::Observed(o) => Approach {
                 sight: if ranged && a.stats.range <= 2 {
-                    crate::geography::observed_line_of_sight(o, a.unit.plot, plot)
+                    crate::geography::observed_line_of_sight_from(
+                        o,
+                        a.unit.plot,
+                        plot,
+                        a.elevated_source,
+                    )
                 } else {
                     Sight::Clear
                 },

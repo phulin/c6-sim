@@ -327,6 +327,19 @@ pub fn moves_after_attacking(game: &Game, id: UnitId) -> bool {
     .iter()
     .any(|k| has(game, id, k))
 }
+
+/// A Wolfpack follow-up uses the remaining attack allowance even after the
+/// unit spends its movement on the first attack.
+pub(super) fn attack_ready(unit: &Unit, definition: &crate::rules::UnitDef) -> bool {
+    unit.attacks_remaining > 0
+        && (!unit.movement.is_empty()
+            || (definition.class == UnitClass::NavalRaider
+                && unit.activity == crate::model::UnitActivity::Attacked
+                && unit.attacks_remaining == 1
+                && unit.promotions.contains("wolfpack")
+                && !unit.promotions.contains("silent_running")))
+}
+
 pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
     1 + u32::from(
         [

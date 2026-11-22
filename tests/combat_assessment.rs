@@ -254,6 +254,184 @@ fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it
 }
 
 #[test]
+fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
+    let (mut base, a, b) = arena("archer", 2);
+    let owner = PlayerId(0);
+    let from = base.game.units.get(a).unwrap().plot;
+    let to = base.game.units.get(b).unwrap().plot;
+    for mid in base.game.board.neighbors(from) {
+        if base.game.board.distance(mid, to) == Some(1) {
+            base.game.board.get_mut(mid).unwrap().hills = true;
+        }
+    }
+    let city = base.game.cities.insert(City {
+        owner,
+        founder: owner,
+        plot: from,
+        population: 1,
+        hp: 200,
+        ..Default::default()
+    });
+    let center = base.game.districts.insert(District {
+        city,
+        plot: from,
+        kind: "city_center".into(),
+        ..Default::default()
+    });
+    base.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(center);
+    base.game.players.get_mut(owner).unwrap().cities.push(city);
+    let tile = base.game.board.get_mut(from).unwrap();
+    tile.city = Some(city);
+    tile.district = Some(center);
+    tile.owner = Some(owner);
+    let known_plots = base
+        .game
+        .board
+        .ids()
+        .map(|p| (p, base.game.board.get(p).unwrap().clone()))
+        .collect();
+    base.game.players.get_mut(owner).unwrap().known_plots = known_plots;
+
+    let shot = command(a, b, AttackMode::Ranged);
+    assert!(!attacks(&base).iter().any(|(_, offered)| offered == &shot));
+    assert!(
+        base.validate(owner, &shot)
+            .unwrap_err()
+            .to_string()
+            .contains("obscured")
+    );
+
+    for (wall, steel, depleted) in [
+        (Some("ancient_walls"), false, false),
+        (Some("medieval_walls"), false, false),
+        (Some("renaissance_walls"), false, true),
+        (None, true, false),
+    ] {
+        let mut sim = Simulator {
+            rules: base.rules.clone(),
+            game: base.game.clone(),
+        };
+        if let Some(wall) = wall {
+            sim.game
+                .districts
+                .get_mut(center)
+                .unwrap()
+                .buildings
+                .install(wall.into());
+        }
+        if steel {
+            sim.game
+                .players
+                .get_mut(owner)
+                .unwrap()
+                .technologies
+                .insert("steel".into());
+        }
+        if depleted {
+            sim.game.cities.get_mut(city).unwrap().outer_defense.damage =
+                c6_sim::fortifications::capacity(&sim.rules, &sim.game, city);
+        }
+        if !depleted {
+            let city_shot = Command::System(c6_sim::systems::SystemCommand::Tactics(
+                tactics::Command::CityRangedAttack { city, target: b },
+            ));
+            assert!(sim.validate(owner, &city_shot).is_err());
+            let view = visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
+            assert!(
+                !c6_sim::action_space::from_observation(&sim.rules, &view).contains(&city_shot)
+            );
+        }
+        assert!(attacks(&sim).iter().any(|(availability, offered)| {
+            offered == &shot && !matches!(availability, Availability::Unconfirmed { .. })
+        }));
+        sim.execute(owner, shot.clone()).unwrap();
+    }
+}
+
+#[test]
+fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement() {
+    let owner = PlayerId(0);
+    for silent_running in [false, true] {
+        let (mut sim, a, b) = arena("privateer", 1);
+        let target = sim.game.units.get_mut(b).unwrap();
+        target.kind = "destroyer".into();
+        for tile in &mut sim.game.board.plots {
+            tile.terrain = Terrain::Coast;
+        }
+        for (_, player) in sim.game.players.iter_mut() {
+            for tile in player.known_plots.values_mut() {
+                tile.terrain = Terrain::Coast;
+            }
+        }
+        let unit = sim.game.units.get_mut(a).unwrap();
+        unit.promotions.insert("wolfpack".into());
+        if silent_running {
+            unit.promotions.insert("silent_running".into());
+        }
+        let attack_allowance = tactics::attacks_per_turn(&sim.game, a);
+        sim.game.units.get_mut(a).unwrap().attacks_remaining = attack_allowance;
+        let shot = command(a, b, AttackMode::Ranged);
+        let from = sim.game.units.get(a).unwrap().plot;
+        let to = sim.game.units.get(b).unwrap().plot;
+        let destination = sim
+            .game
+            .board
+            .neighbors(from)
+            .into_iter()
+            .find(|p| *p != to)
+            .unwrap();
+        let movement = Command::MoveUnit {
+            unit: a,
+            to: destination,
+        };
+        let mut spent_at_start = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        spent_at_start.game.units.get_mut(a).unwrap().movement = c6_sim::MovementPoints::ZERO;
+        assert!(spent_at_start.validate(owner, &shot).is_err());
+
+        sim.execute(owner, shot.clone()).unwrap();
+        let unit = sim.game.units.get(a).unwrap();
+        assert_eq!(unit.attacks_remaining, 1);
+        assert_eq!(unit.movement.is_empty(), !silent_running);
+        assert_eq!(sim.validate(owner, &movement).is_ok(), silent_running);
+        let view = visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
+        let options = c6_sim::action_space::from_observation(&sim.rules, &view);
+        assert!(options.contains(&shot));
+        assert_eq!(options.contains(&movement), silent_running);
+        if silent_running {
+            let mut skipped = Simulator {
+                rules: sim.rules.clone(),
+                game: sim.game.clone(),
+            };
+            skipped
+                .execute(owner, Command::SkipUnit { unit: a })
+                .unwrap();
+            assert!(skipped.validate(owner, &shot).is_err());
+        }
+
+        // Readiness alone produces no attack choice when there is no target.
+        let mut no_target = view;
+        no_target.units.retain(|(id, _)| *id != b);
+        assert!(observed_attacks(&sim.rules, &no_target).is_empty());
+
+        // A saved activation preserves the second shot and its spent movement.
+        let saved = serde_json::to_vec(&sim.game).unwrap();
+        sim.game = serde_json::from_slice(&saved).unwrap();
+        sim.execute(owner, shot.clone()).unwrap();
+        assert_eq!(sim.game.units.get(a).unwrap().attacks_remaining, 0);
+        assert!(!attacks(&sim).iter().any(|(_, offered)| offered == &shot));
+        assert!(sim.validate(owner, &shot).is_err());
+    }
+}
+
+#[test]
 fn robot_bridge_arrival_matches_authoritative_nonembarking_surface() {
     let (mut s, a, b) = arena("giant_death_robot", 1);
     let center = PlotId(s.game.board.width * 3 + 3);
