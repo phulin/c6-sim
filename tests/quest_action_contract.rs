@@ -16,12 +16,16 @@ const OTHER: PlayerId = PlayerId(1);
 const ISSUER: PlayerId = PlayerId(2);
 
 fn fixture() -> Simulator {
+    fixture_with_city_states(1)
+}
+
+fn fixture_with_city_states(city_states: u32) -> Simulator {
     let rules = stock_ruleset();
     let mut game = new_game(
         &rules,
         GameConfig {
             major_players: 2,
-            city_states: 1,
+            city_states,
             barbarians: false,
             ..Default::default()
         },
@@ -92,6 +96,84 @@ fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
     sim.execute(ISSUER, command).unwrap();
     assert!(!offers(&sim).iter().any(|command| matches!(command,
         Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest { target, .. })) if *target == MAJOR)));
+}
+
+#[test]
+fn stale_offer_cannot_replace_a_pending_quest() {
+    let mut sim = fixture();
+    let pending = Quest::TrainUnit("warrior".into());
+    let stale = issue(MAJOR, Quest::BoostTechnology("pottery".into()));
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&stale)
+    );
+
+    let report = sim.execute(ISSUER, issue(MAJOR, pending.clone())).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "Diplomatic action completed")
+    );
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&stale)
+    );
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(ISSUER, stale.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let Command::System(SystemCommand::Diplomacy(stale)) = stale else {
+        unreachable!();
+    };
+    assert_eq!(
+        d::apply_checked(&sim.rules, &mut sim.game, ISSUER, stale.clone()).unwrap_err(),
+        "city-state quest prerequisites unmet"
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    assert_eq!(
+        d::apply(&sim.rules, &mut sim.game, ISSUER, stale),
+        ["quest issue rejected: city-state quest prerequisites unmet"]
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    assert_eq!(
+        sim.game.systems.diplomacy.city_states[&ISSUER].quests[&MAJOR],
+        pending
+    );
+}
+
+#[test]
+fn quest_issue_backfills_the_issuer_at_its_roster_position() {
+    let mut sim = fixture_with_city_states(2);
+    let issuer = PlayerId(3);
+    for actor in [ISSUER, issuer] {
+        let p = sim.game.players.get_mut(actor).unwrap();
+        p.name = "Legacy City-State".into();
+        p.civilization = "city_state".into();
+        p.met.insert(MAJOR);
+        sim.game.systems.diplomacy.city_states.remove(&actor);
+    }
+    sim.game.active_player = issuer;
+    let quest = Quest::TrainUnit("warrior".into());
+    sim.execute(issuer, issue(MAJOR, quest.clone())).unwrap();
+
+    let roster_entry = &d::CITY_STATE_ROSTER[1];
+    let p = sim.game.players.get(issuer).unwrap();
+    assert_eq!(p.name, roster_entry.name);
+    assert_eq!(p.civilization, roster_entry.key);
+    let city_states = &sim.game.systems.diplomacy.city_states;
+    assert_eq!(city_states[&issuer].identity.key(), roster_entry.key);
+    assert_eq!(city_states[&issuer].category, roster_entry.category);
+    assert_eq!(city_states[&issuer].quests[&MAJOR], quest);
+    assert!(!city_states.contains_key(&ISSUER));
+    assert_eq!(
+        sim.game.players.get(ISSUER).unwrap().civilization,
+        "city_state"
+    );
 }
 
 #[test]

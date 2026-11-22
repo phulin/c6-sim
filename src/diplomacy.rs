@@ -402,11 +402,60 @@ fn validate_quest_offer(
     target: &PlayerId,
     quest: &Quest,
 ) -> Result<(), String> {
+    diplomatic_actor(game, actor)?;
     validate_quest_recipient(game, actor, target)?;
     if eligible_quest_kind(rules, game, actor, target, quest) {
         Ok(())
     } else {
         Err("quest is unknown or already completed".into())
+    }
+}
+
+pub(crate) struct QuestIssuePlan {
+    issuer: PlayerId,
+    target: PlayerId,
+    registration: Option<CityStateRegistration>,
+}
+
+impl QuestIssuePlan {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        issuer: PlayerId,
+        target: PlayerId,
+        quest: &Quest,
+    ) -> Result<Self, String> {
+        validate_quest_offer(rules, game, issuer, &target, quest)?;
+        let registration = (!game.systems.diplomacy.city_states.contains_key(&issuer)).then(|| {
+            let index = game
+                .players
+                .iter()
+                .take_while(|(id, _)| *id != issuer)
+                .filter(|(_, p)| p.kind == PlayerKind::CityState)
+                .count();
+            CityStateRegistration::new(game.players.get(issuer).unwrap(), index)
+        });
+        Ok(Self {
+            issuer,
+            target,
+            registration,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game, quest: Quest) -> Vec<String> {
+        if let Some(registration) = self.registration {
+            registration.insert(game, self.issuer);
+        }
+        game.systems
+            .diplomacy
+            .city_states
+            .get_mut(&self.issuer)
+            .unwrap()
+            .quests
+            .insert(self.target, quest);
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        events
     }
 }
 
@@ -492,12 +541,12 @@ pub fn validate(
         Command::SendEnvoy { city_state } => {
             return EnvoyDispatch::validate(game, actor, *city_state).map(|_| ());
         }
+        Command::IssueQuest { target, quest } => {
+            return validate_quest_offer(rules, game, actor, target, quest);
+        }
         _ => {}
     }
     let p = diplomatic_actor(game, actor)?;
-    if let Command::IssueQuest { target, quest } = cmd {
-        return validate_quest_offer(rules, game, actor, target, quest);
-    }
     require_diplomatic_actor_kind(p, false)?;
     match cmd {
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
@@ -873,87 +922,70 @@ impl DenouncementPlan {
 }
 
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    let mut events = Vec::new();
     match cmd {
         offer @ (Command::Propose { .. }
         | Command::SendMission { .. }
         | Command::Withdraw { .. }
-        | Command::Respond { .. }) => {
-            return match apply_offer_command(_rules, game, actor, offer) {
-                Ok(events) => events,
-                Err(e) => vec![format!("diplomatic offer command rejected: {e}")],
-            };
-        }
+        | Command::Respond { .. }) => match apply_offer_command(_rules, game, actor, offer) {
+            Ok(events) => events,
+            Err(e) => vec![format!("diplomatic offer command rejected: {e}")],
+        },
         Command::RequestPromise { target, kind } => {
-            return match PromiseRequest::prepare(game, actor, target, kind) {
+            match PromiseRequest::prepare(game, actor, target, kind) {
                 Ok(plan) => plan.apply(_rules, game),
                 Err(e) => vec![format!("promise request rejected: {e}")],
-            };
+            }
         }
         Command::RespondPromise { promise, accept } => {
-            return match PromiseResponse::prepare(game, actor, promise, accept) {
+            match PromiseResponse::prepare(game, actor, promise, accept) {
                 Ok(plan) => plan.apply(_rules, game),
                 Err(e) => vec![format!("promise response rejected: {e}")],
-            };
+            }
         }
-        Command::LevyArmy { city_state } => {
-            return match prepare_levy(_rules, game, actor, city_state) {
-                Ok(plan) => plan.apply(_rules, game),
-                Err(e) => vec![format!("levy rejected: {e}")],
-            };
-        }
+        Command::LevyArmy { city_state } => match prepare_levy(_rules, game, actor, city_state) {
+            Ok(plan) => plan.apply(_rules, game),
+            Err(e) => vec![format!("levy rejected: {e}")],
+        },
         Command::RespondDefection { city, accept } => {
-            return match DefectionResponse::prepare(_rules, game, actor, city, accept) {
+            match DefectionResponse::prepare(_rules, game, actor, city, accept) {
                 Ok(response) => response.apply(_rules, game),
                 Err(DefectionResponseError::Missing) => vec!["no pending city defection".into()],
                 Err(DefectionResponseError::Stale) => vec!["stale city defection".into()],
                 Err(DefectionResponseError::Transfer(_)) => {
                     vec!["unsupported city infrastructure transfer".into()]
                 }
-            };
+            }
         }
-        Command::Denounce { target } => {
-            return match DenouncementPlan::prepare(game, actor, target) {
-                Ok(plan) => plan.apply(_rules, game),
-                Err(e) => vec![format!("denouncement rejected: {e}")],
-            };
-        }
+        Command::Denounce { target } => match DenouncementPlan::prepare(game, actor, target) {
+            Ok(plan) => plan.apply(_rules, game),
+            Err(e) => vec![format!("denouncement rejected: {e}")],
+        },
         Command::DeclareWar {
             target,
             casus_belli,
-        } => {
-            return match WarDeclarationPlan::prepare(_rules, game, actor, target, casus_belli) {
-                Ok(plan) => plan.apply(_rules, game),
-                Err(e) => vec![format!("war declaration rejected: {e}")],
-            };
-        }
+        } => match WarDeclarationPlan::prepare(_rules, game, actor, target, casus_belli) {
+            Ok(plan) => plan.apply(_rules, game),
+            Err(e) => vec![format!("war declaration rejected: {e}")],
+        },
         command @ (Command::AppointGovernor { .. }
         | Command::AssignGovernor { .. }
-        | Command::PromoteGovernor { .. }) => {
-            return match GovernorPlan::prepare(game, actor, &command) {
-                Ok(plan) => plan.apply(_rules, game),
-                Err(e) => vec![format!("governor command rejected: {e}")],
-            };
-        }
+        | Command::PromoteGovernor { .. }) => match GovernorPlan::prepare(game, actor, &command) {
+            Ok(plan) => plan.apply(_rules, game),
+            Err(e) => vec![format!("governor command rejected: {e}")],
+        },
         Command::SendEnvoy { city_state } => {
-            return match EnvoyDispatch::prepare(_rules, game, actor, city_state) {
+            match EnvoyDispatch::prepare(_rules, game, actor, city_state) {
                 Ok(plan) => plan.apply(_rules, game),
                 Err(e) => vec![format!("envoy dispatch rejected: {e}")],
-            };
+            }
         }
         Command::IssueQuest { target, quest } => {
-            ensure_city_states(game);
-            game.systems
-                .diplomacy
-                .city_states
-                .get_mut(&actor)
-                .unwrap()
-                .quests
-                .insert(target, quest);
+            match QuestIssuePlan::prepare(_rules, game, actor, target, &quest) {
+                Ok(plan) => plan.apply(_rules, game, quest),
+                Err(e) => vec![format!("quest issue rejected: {e}")],
+            }
         }
     }
-    finish_action(_rules, game, &mut events);
-    events
 }
 
 fn finish_action(
@@ -1339,39 +1371,56 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     events.extend(advance_loyalty(rules, game));
     events
 }
-pub fn ensure_city_states(game: &mut Game) {
-    let states: Vec<_> = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.kind == PlayerKind::CityState)
-        .map(|(id, p)| (id, p.civilization.clone(), p.name.clone()))
-        .collect();
-    for (index, (id, civ, name)) in states.into_iter().enumerate() {
-        let generic = civ == "city_state";
-        let key = if generic {
-            CITY_STATE_ROSTER[index % CITY_STATE_ROSTER.len()]
-                .key
-                .to_string()
-        } else if civ.is_empty() {
-            name.to_lowercase().replace(' ', "_")
+struct CityStateRegistration {
+    state: CityState,
+    roster_entry: Option<&'static CityStateDefinition>,
+}
+
+impl CityStateRegistration {
+    fn new(player: &Player, index: usize) -> Self {
+        let roster_entry = (player.civilization == "city_state")
+            .then(|| &CITY_STATE_ROSTER[index % CITY_STATE_ROSTER.len()]);
+        let key = if let Some(entry) = roster_entry {
+            entry.key.to_owned()
+        } else if player.civilization.is_empty() {
+            player.name.to_lowercase().replace(' ', "_")
         } else {
-            civ
+            player.civilization.clone()
         };
-        let category = city_state_definition(&key).map_or(CityStateCategory::Trade, |d| d.category);
-        if generic && !game.systems.diplomacy.city_states.contains_key(&id) {
-            let p = game.players.get_mut(id).unwrap();
-            p.civilization = key.clone();
-            p.name = city_state_definition(&key).map_or(key.clone(), |d| d.name.into());
-        }
-        game.systems
-            .diplomacy
-            .city_states
-            .entry(id)
-            .or_insert(CityState {
+        let category = roster_entry
+            .or_else(|| city_state_definition(&key))
+            .map_or(CityStateCategory::Trade, |d| d.category);
+        Self {
+            state: CityState {
                 identity: CityStateIdentity::from_key(key),
                 category,
                 quests: BTreeMap::new(),
-            });
+            },
+            roster_entry,
+        }
+    }
+
+    fn insert(self, game: &mut Game, id: PlayerId) {
+        if let Some(entry) = self.roster_entry {
+            let p = game.players.get_mut(id).unwrap();
+            p.civilization = entry.key.into();
+            p.name = entry.name.into();
+        }
+        game.systems.diplomacy.city_states.insert(id, self.state);
+    }
+}
+
+pub fn ensure_city_states(game: &mut Game) {
+    let missing: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.kind == PlayerKind::CityState)
+        .enumerate()
+        .filter(|(_, (id, _))| !game.systems.diplomacy.city_states.contains_key(id))
+        .map(|(index, (id, player))| (id, CityStateRegistration::new(player, index)))
+        .collect();
+    for (id, registration) in missing {
+        registration.insert(game, id);
     }
 }
 /// Counts real envoys plus an established Amani; no policy is selected.
@@ -1746,9 +1795,8 @@ pub fn apply_checked(
         Command::SendEnvoy { city_state } => {
             EnvoyDispatch::prepare(rules, game, actor, city_state)?.apply(rules, game)
         }
-        command => {
-            validate(rules, game, actor, &command)?;
-            apply(rules, game, actor, command)
+        Command::IssueQuest { target, quest } => {
+            QuestIssuePlan::prepare(rules, game, actor, target, &quest)?.apply(rules, game, quest)
         }
     };
     events.extend(reconcile_luxury_leases(rules, game));

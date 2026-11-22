@@ -145,6 +145,10 @@ pub(super) enum PreparedAction<'r, C> {
     LevyArmy(crate::diplomacy::LevyPlan),
     Governor(crate::diplomacy::GovernorPlan),
     SendEnvoy(crate::diplomacy::EnvoyDispatch),
+    IssueQuest {
+        plan: crate::diplomacy::QuestIssuePlan,
+        command: C,
+    },
     CongressBallot(crate::congress::BallotPlan),
     CongressEmergency(crate::congress::EmergencyPlan),
     Environment(crate::environment::Plan<'r>),
@@ -837,6 +841,15 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::diplomacy::EnvoyDispatch::prepare(rules, game, actor, *city_state)
                 .map(PreparedAction::SendEnvoy);
         }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::IssueQuest {
+            target,
+            quest,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            let plan =
+                crate::diplomacy::QuestIssuePlan::prepare(rules, game, actor, *target, quest)?;
+            return Ok(PreparedAction::IssueQuest { plan, command });
+        }
         Command::System(SystemCommand::Congress(
             cmd
             @ (crate::congress::Command::Vote { .. } | crate::congress::Command::Abstain { .. }),
@@ -1334,6 +1347,16 @@ pub(super) fn apply(
         PreparedAction::SendEnvoy(plan) => {
             events.extend(plan.apply(rules, game));
         }
+        PreparedAction::IssueQuest { plan, command } => {
+            let Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::IssueQuest {
+                quest,
+                ..
+            })) = command
+            else {
+                unreachable!("quest issue plan requires its original command");
+            };
+            events.extend(plan.apply(rules, game, quest));
+        }
         PreparedAction::CongressBallot(plan) => {
             events.extend(plan.apply(rules, game));
         }
@@ -1552,6 +1575,11 @@ fn apply_legacy(
         }
         Command::System(SystemCommand::Environment(_)) => {
             unreachable!("environment decisions carry a prepared action")
+        }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::IssueQuest {
+            ..
+        })) => {
+            unreachable!("quest issues carry a prepared action")
         }
         Command::System(command) => {
             events.extend(crate::systems::apply(rules, game, actor, command))
