@@ -29,6 +29,10 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecipientKind {
     City,
+    /// Each matching operating building contributes its yields to the local city.
+    CityPerOperatingBuilding,
+    /// Each completed World Wonder contributes yields to the local city.
+    CityPerCompletedWonder,
     /// A plot owned by the city owner and assigned to the city.
     Plot,
     Unit,
@@ -185,6 +189,8 @@ pub enum RecipientCondition {
     Fact(Condition),
     /// A condition on the recipient city itself, including its operating infrastructure.
     City(CityCondition),
+    /// Matches an installed building or a replacement of the named building.
+    BuildingFamily(Key),
     /// Unfinished districts are excluded. A completed, pillaged specialty district counts.
     NoCompletedSpecialtyDistrict,
     /// Counts terrain in the recipient city's territory within radius of its center.
@@ -259,6 +265,11 @@ pub enum Value {
     Science(i32),
     Culture(i32),
     Faith(i32),
+    /// The installed building definition's base yield, added to a city yield channel.
+    IntrinsicBuildingYield {
+        source: YieldChannel,
+        target: YieldChannel,
+    },
     Amenities(i32),
     Loyalty(i32),
     /// A population growth percentage applied to surplus Food.
@@ -390,6 +401,40 @@ impl Value {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum YieldChannel {
+    Food,
+    Production,
+    Gold,
+    Science,
+    Culture,
+    Faith,
+}
+
+impl YieldChannel {
+    pub(crate) fn amount(self, yields: Yields) -> i32 {
+        match self {
+            Self::Food => yields.food,
+            Self::Production => yields.production,
+            Self::Gold => yields.gold,
+            Self::Science => yields.science,
+            Self::Culture => yields.culture,
+            Self::Faith => yields.faith,
+        }
+    }
+
+    pub(crate) fn value(self, amount: i32) -> Value {
+        match self {
+            Self::Food => Value::Food(amount),
+            Self::Production => Value::Production(amount),
+            Self::Gold => Value::Gold(amount),
+            Self::Science => Value::Science(amount),
+            Self::Culture => Value::Culture(amount),
+            Self::Faith => Value::Faith(amount),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Operation {
     Add(Value),
     AddPercent(Value),
@@ -456,6 +501,7 @@ impl WonderChannel {
                     | Value::StrategicResourceIncome(_)
                     | Value::SpyRank(_)
                     | Value::SpyMissionDuration(_)
+                    | Value::IntrinsicBuildingYield { .. }
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -578,6 +624,16 @@ impl Rule {
             (RecipientKind::City, [RecipientCondition::City(CityCondition::Building(key))]) => {
                 Some(key)
             }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn operating_building_family(&self) -> Option<&str> {
+        match (self.recipient, self.conditions.as_slice()) {
+            (
+                RecipientKind::CityPerOperatingBuilding,
+                [RecipientCondition::BuildingFamily(key)],
+            ) => Some(key),
             _ => None,
         }
     }
@@ -801,7 +857,7 @@ pub struct Values {
 }
 
 impl Values {
-    pub(super) fn add(&mut self, value: Value) {
+    pub(crate) fn add(&mut self, value: Value) {
         let (total, amount) = match value {
             Value::Food(n) => (&mut self.yields.food, n),
             Value::Production(n) => (&mut self.yields.production, n),
@@ -839,6 +895,7 @@ impl Values {
             | Value::StrategicResourceIncome(_)
             | Value::SpyRank(_)
             | Value::SpyMissionDuration(_)
+            | Value::IntrinsicBuildingYield { .. }
             | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);

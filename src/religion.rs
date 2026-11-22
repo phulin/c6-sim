@@ -219,26 +219,6 @@ fn city_center_in_reach(actor: PlayerId, city_owner: PlayerId, distance: Option<
 fn district_is(rules: &Ruleset, key: &str, base: &str) -> bool {
     crate::civilization::is_kind(rules, crate::civilization::ContentKind::District, key, base)
 }
-fn building_faith(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> i32 {
-    game.cities
-        .get(city)
-        .into_iter()
-        .flat_map(|c| c.districts.iter())
-        .filter_map(|id| game.districts.get(*id))
-        .filter(|d| crate::production::district_operational(d))
-        .flat_map(|d| d.operating_buildings())
-        .filter(|actual| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                actual,
-                key,
-            )
-        })
-        .filter_map(|actual| rules.buildings.get(actual))
-        .map(|b| b.yields.faith)
-        .sum()
-}
 fn building(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
     game.cities.get(city).is_some_and(|c| {
         c.districts.iter().any(|id| {

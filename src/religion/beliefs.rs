@@ -6,11 +6,11 @@ use crate::civilization::{
 use crate::culture::Class;
 use crate::modifier::{
     AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
-    DistrictAdjacencyYieldModifier, ItemProductionModifier, ItemProductionSelector,
-    Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule,
-    TradeRouteCondition, TradeRouteContext, Value,
+    DistrictAdjacencyYieldModifier, ItemProductionModifier, ItemProductionSelector, Operation,
+    Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, TradeRouteCondition,
+    TradeRouteContext, Value, Values, YieldChannel,
 };
-use crate::ordinary_content::CityCondition;
+use crate::ordinary_content::{CityCondition, operating_building_definitions};
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
 use std::{collections::BTreeMap, sync::LazyLock};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,10 +323,29 @@ fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
             ),
         ]
     });
+    static CHORAL_MUSIC: LazyLock<[Rule; 2]> = LazyLock::new(|| {
+        ["shrine", "temple"].map(|key| Rule {
+            recipient: RecipientKind::CityPerOperatingBuilding,
+            conditions: vec![RecipientCondition::BuildingFamily(key.into())],
+            operations: vec![Add(Value::IntrinsicBuildingYield {
+                source: YieldChannel::Faith,
+                target: YieldChannel::Culture,
+            })],
+        })
+    });
+    static DIVINE_INSPIRATION: LazyLock<[Rule; 1]> = LazyLock::new(|| {
+        [Rule {
+            recipient: RecipientKind::CityPerCompletedWonder,
+            conditions: vec![],
+            operations: vec![Add(Value::Faith(400))],
+        }]
+    });
     match key {
         "river_goddess" => RIVER_GODDESS.as_slice(),
         "zen_meditation" => ZEN_MEDITATION.as_slice(),
         "divine_spark" => DIVINE_SPARK.as_slice(),
+        "choral_music" => CHORAL_MUSIC.as_slice(),
+        "divine_inspiration" => DIVINE_INSPIRATION.as_slice(),
         _ => &[],
     }
 }
@@ -430,6 +449,9 @@ pub fn install_rules(rules: &mut Ruleset) {
                             crate::ordinary_content::city_condition_references_valid(
                                 rules, condition,
                             )
+                        }
+                        RecipientCondition::BuildingFamily(kind) => {
+                            rules.buildings.contains_key(kind)
                         }
                         _ => true,
                     })
@@ -592,10 +614,11 @@ fn matching_city_belief_rules<'a: 'f, 'f>(
 fn selected_city_rules<'a>(
     key: &str,
     belief: &'a BeliefDef,
+    recipient: RecipientKind,
     selects: fn(Operation) -> bool,
 ) -> impl Iterator<Item = &'a Rule> + use<'a> {
     let selects_rule = move |rule: &&Rule| {
-        rule.recipient == RecipientKind::City && rule.operations.iter().copied().any(selects)
+        rule.recipient == recipient && rule.operations.iter().copied().any(selects)
     };
     let mut remaining = belief.modifier_rules.iter();
     let first = remaining.find(selects_rule);
@@ -618,7 +641,7 @@ fn pantheon_city_rules<'a>(
             let catalog = std::cell::LazyCell::new(move || {
                 definition(key).filter(|belief| belief.category == Category::Pantheon)
             });
-            selected_city_rules(key, belief, selects)
+            selected_city_rules(key, belief, RecipientKind::City, selects)
                 .filter_map(move |rule| Some((catalog.as_ref()?.key, rule)))
         })
 }
@@ -655,25 +678,14 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
         y.faith += (game.world.era as i32 - *since as i32).max(0) * 100;
     }
     let benefits = FollowerBenefits::new(rules, game, c);
-    if benefits.includes("divine_inspiration") {
-        y.faith += game
-            .world
-            .wonders
-            .values()
-            .filter(|&&id| id == city)
-            .count() as i32
-            * 400;
-    }
+    benefits.add_completed_wonder_yields(city, &mut y);
     for (_, _, adjustments) in benefits.building_modifiers(
         city,
         |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
     ) {
         y += adjustments.add.yields;
     }
-    if benefits.includes("choral_music") {
-        y.culture += building_faith(rules, game, city, "shrine")
-            + building_faith(rules, game, city, "temple");
-    }
+    benefits.add_intrinsic_building_yields(city, &mut y);
     if benefits.includes("work_ethic") {
         for &id in &c.districts {
             if let Some(d) = game.districts.get(id).filter(|d| {
@@ -758,7 +770,8 @@ pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         rules,
         game,
         city,
-        pantheon_city_rules(rules, game, c.owner, selects).chain(follower.modifier_rules(selects)),
+        pantheon_city_rules(rules, game, c.owner, selects)
+            .chain(follower.modifier_rules(RecipientKind::City, selects)),
     )
     .map(|(_, rule)| Adjustments::from_operations(&rule.operations).add.amenities)
     .fold(0, i32::saturating_add)
@@ -935,10 +948,11 @@ impl<'a> FollowerBenefits<'a> {
 
     fn modifier_rules(
         &self,
+        recipient: RecipientKind,
         selects: fn(Operation) -> bool,
     ) -> impl Iterator<Item = (&'static str, &'a Rule)> {
         self.active_definitions().flat_map(move |(key, installed)| {
-            selected_city_rules(key, installed, selects).map(move |rule| (key, rule))
+            selected_city_rules(key, installed, recipient, selects).map(move |rule| (key, rule))
         })
     }
 
@@ -951,7 +965,7 @@ impl<'a> FollowerBenefits<'a> {
             self.rules,
             self.game,
             city,
-            self.modifier_rules(selects)
+            self.modifier_rules(RecipientKind::City, selects)
                 .filter(|(_, rule)| rule.follower_building().is_some()),
         )
         .filter_map(|(belief, rule)| {
@@ -959,6 +973,53 @@ impl<'a> FollowerBenefits<'a> {
             let adjustments = Adjustments::from_operations(&rule.operations);
             Some((belief, building, adjustments))
         })
+    }
+
+    fn add_completed_wonder_yields(&self, city: CityId, out: &mut Yields) {
+        let mut per_wonder = Yields::ZERO;
+        for (_, rule) in self.modifier_rules(
+            RecipientKind::CityPerCompletedWonder,
+            |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
+        ) {
+            if rule.conditions.is_empty() {
+                per_wonder += Adjustments::from_operations(&rule.operations).add.yields;
+            }
+        }
+        if per_wonder != Yields::ZERO {
+            for _ in self.game.world.wonders.values().filter(|&&id| id == city) {
+                *out += per_wonder;
+            }
+        }
+    }
+
+    fn add_intrinsic_building_yields(&self, city: CityId, out: &mut Yields) {
+        let modifiers: Vec<_> = self
+            .modifier_rules(RecipientKind::CityPerOperatingBuilding, |operation| {
+                matches!(
+                    operation,
+                    Operation::Add(Value::IntrinsicBuildingYield { .. })
+                )
+            })
+            .filter_map(|(_, rule)| Some((rule.operating_building_family()?, &rule.operations)))
+            .collect();
+        if modifiers.is_empty() {
+            return;
+        }
+        let mut bonus = Values::default();
+        for (_, _, actual, def) in operating_building_definitions(self.rules, self.game, city) {
+            for &(family, operations) in &modifiers {
+                if crate::civilization::is_kind(self.rules, ContentKind::Building, actual, family) {
+                    for &operation in operations {
+                        if let Operation::Add(Value::IntrinsicBuildingYield { source, target }) =
+                            operation
+                        {
+                            bonus.add(target.value(source.amount(def.yields)));
+                        }
+                    }
+                }
+            }
+        }
+        *out += bonus.yields;
     }
 }
 

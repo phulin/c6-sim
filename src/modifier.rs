@@ -32,8 +32,8 @@ pub use conditional::{
     Adjustments, BuildingModifier, ItemProductionTarget, LandTraining, Operation, PolicyModifier,
     Recipient, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
     TradeRouteResourceClass, TradeRouteResourceConnection, TradeRouteResourceSelector, Value,
-    Values, WonderModifier, city_building_modifiers, city_policy_modifiers, plot_policy_modifiers,
-    wonder_modifiers,
+    Values, WonderModifier, YieldChannel, city_building_modifiers, city_policy_modifiers,
+    plot_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
     CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties, PlotBuildingEffect, RecipientFacts,

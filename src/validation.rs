@@ -987,6 +987,30 @@ fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
     use RecipientCondition::TradeRoute;
     use TradeRouteCondition::{International, OriginIsSourceCity};
 
+    if rule.recipient == RecipientKind::CityPerOperatingBuilding {
+        return require(
+            rule.operating_building_family()
+                .is_some_and(|key| rules.buildings.contains_key(key))
+                && !rule.operations.is_empty()
+                && rule.operations.iter().all(|operation| {
+                    matches!(
+                        operation,
+                        Operation::Add(Value::IntrinsicBuildingYield { .. })
+                    )
+                }),
+            "follower belief operating building modifier requires one known BuildingFamily and intrinsic yield operations",
+        );
+    }
+    if rule.recipient == RecipientKind::CityPerCompletedWonder {
+        return require(
+            rule.conditions.is_empty()
+                && !rule.operations.is_empty()
+                && rule.operations.iter().all(
+                    |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
+                ),
+            "follower belief completed Wonder modifier requires additive yields and no conditions",
+        );
+    }
     if rule.counts_trade_route_infrastructure() {
         return require(
             rule.conditions.len() == 3
@@ -1271,7 +1295,10 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
     require(
         !matches!(
             rule.recipient,
-            RecipientKind::District | RecipientKind::TrainedUnit
+            RecipientKind::District
+                | RecipientKind::TrainedUnit
+                | RecipientKind::CityPerOperatingBuilding
+                | RecipientKind::CityPerCompletedWonder
         ) && !rule.counts_trade_route_infrastructure()
             && !rule.operations.is_empty(),
         "wonder modifier requires a city or plot recipient and at least one operation",

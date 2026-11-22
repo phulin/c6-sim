@@ -1517,6 +1517,202 @@ fn unique_temple_families_preserve_prerequisites_intrinsic_choir_and_feed_the_wo
 }
 
 #[test]
+fn choral_music_copies_only_operating_buildings_intrinsic_yields() {
+    use c6_sim::{
+        modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value, YieldChannel},
+        ordinary_content::CityCondition,
+        production::ConstructionStatus,
+        query,
+        yields::Yields,
+    };
+    let (mut rules, mut game, city, other) = fixture();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    game.cities.get_mut(city).unwrap().loyalty = 100;
+    found(&rules, &mut game, city);
+    let site = game.cities.get(city).unwrap().districts[0];
+    let district = game.districts.get_mut(site).unwrap();
+    district.buildings.remove("temple");
+    district.buildings.install("prasat".into());
+    rules.buildings.get_mut("shrine").unwrap().yields.faith = 275;
+    let prasat = rules.buildings.get_mut("prasat").unwrap();
+    prasat.yields.faith = 631;
+    prasat.yields.science = 345;
+    rules
+        .districts
+        .get_mut("holy_site")
+        .unwrap()
+        .building_bonus_yields
+        .faith = 900;
+
+    let unrelated = Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::City(CityCondition::Building(
+            "shrine".into(),
+        ))],
+        operations: vec![Operation::Add(Value::Faith(731))],
+    };
+    let choral = rules.beliefs.get_mut("choral_music").unwrap();
+    assert_eq!(choral.modifier_rules.len(), 2);
+    choral.modifier_rules.push(unrelated.clone());
+    let local = |rules: &_, game: &_| religion::city_yields(rules, game, city);
+    let initial = Yields {
+        faith: 731,
+        culture: 906,
+        ..Yields::ZERO
+    };
+    assert_eq!(local(&rules, &game), initial);
+    assert_eq!(religion::city_yields(&rules, &game, other), Yields::ZERO);
+    let mut no_choir = rules.clone();
+    no_choir.beliefs.remove("choral_music");
+    let amenity_balance = query::amenities(&rules, &game, city);
+    game.cities.get_mut(city).unwrap().amenities_bonus -= amenity_balance;
+    let normal = query::city_yields(&no_choir, &game, city);
+    assert!(normal.faith > 906);
+    assert_eq!(query::city_yields(&rules, &game, city) - normal, initial);
+
+    game.districts
+        .get_mut(site)
+        .unwrap()
+        .buildings
+        .set_pillaged("shrine", true);
+    assert_eq!(local(&rules, &game).culture, 631);
+    game.districts.get_mut(site).unwrap().pillaged = true;
+    assert_eq!(local(&rules, &game), Yields::ZERO);
+    let district = game.districts.get_mut(site).unwrap();
+    district.pillaged = false;
+    district.buildings.set_pillaged("shrine", false);
+    district.construction = ConstructionStatus::Placed;
+    assert_eq!(local(&rules, &game), Yields::ZERO);
+    game.districts.get_mut(site).unwrap().construction = ConstructionStatus::Complete;
+    assert_eq!(local(&rules, &game), initial);
+
+    let mut older = rules.clone();
+    let choral = older.beliefs.get_mut("choral_music").unwrap();
+    choral.modifier_rules = vec![unrelated.clone()];
+    let encoded = serde_json::to_string(choral).unwrap();
+    *choral = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(local(&older, &game), initial);
+    older.beliefs.remove("choral_music");
+    assert_eq!(local(&older, &game), Yields::ZERO);
+
+    let choral = rules.beliefs.get_mut("choral_music").unwrap();
+    choral.modifier_rules = vec![
+        unrelated,
+        Rule {
+            recipient: RecipientKind::CityPerOperatingBuilding,
+            conditions: vec![RecipientCondition::BuildingFamily("prasat".into())],
+            operations: vec![Operation::Add(Value::IntrinsicBuildingYield {
+                source: YieldChannel::Science,
+                target: YieldChannel::Gold,
+            })],
+        },
+    ];
+    let encoded = serde_json::to_string(choral).unwrap();
+    *choral = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(
+        local(&rules, &game),
+        Yields {
+            faith: 731,
+            gold: 345,
+            ..Yields::ZERO
+        }
+    );
+}
+
+#[test]
+fn divine_inspiration_counts_local_completed_wonders_after_capture() {
+    use c6_sim::{
+        engine::transfer_city,
+        modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+        ordinary_content::CityCondition,
+        production::ConstructionStatus,
+        yields::Yields,
+    };
+    let (mut rules, mut game, city, other) = fixture();
+    game.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
+    let religion = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        beliefs: ["divine_inspiration".into()].into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().religion_followers = [(religion, 4)].into();
+    game.cities.get_mut(other).unwrap().religion_followers = [(religion, 4)].into();
+    let planned = game.board.neighbors(PlotId(10))[0];
+    game.world.wonder_sites.insert(
+        planned,
+        WonderSite {
+            city,
+            kind: "hanging_gardens".into(),
+            layout: WonderLayout::SinglePlot,
+            status: ConstructionStatus::Placed,
+            admitted_feature: None,
+        },
+    );
+    game.world.wonders.insert("pyramids".into(), other);
+    let local = |rules: &_, game: &_, id| religion::city_yields(rules, game, id);
+    assert_eq!(local(&rules, &game, city).faith, 0);
+    assert_eq!(local(&rules, &game, other).faith, 400);
+
+    game.world.wonders.insert("stonehenge".into(), city);
+    assert_eq!(local(&rules, &game, city).faith, 400);
+    game.world.wonder_sites.get_mut(&planned).unwrap().status = ConstructionStatus::Complete;
+    game.board.get_mut(planned).unwrap().wonder = Some("hanging_gardens".into());
+    game.world.wonders.insert("hanging_gardens".into(), city);
+    assert_eq!(local(&rules, &game, city).faith, 800);
+    transfer_city(&rules, &mut game, city, PlayerId(1)).unwrap();
+    assert_eq!(local(&rules, &game, city).faith, 800);
+
+    let unrelated = Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::City(CityCondition::Building(
+            "shrine".into(),
+        ))],
+        operations: vec![Operation::Add(Value::Faith(103))],
+    };
+    let mut older = rules.clone();
+    older
+        .beliefs
+        .get_mut("divine_inspiration")
+        .unwrap()
+        .modifier_rules = vec![unrelated.clone()];
+    assert_eq!(local(&older, &game, city).faith, 903);
+    older.beliefs.remove("divine_inspiration");
+    assert_eq!(local(&older, &game, city), Yields::ZERO);
+
+    let definition = rules.beliefs.get_mut("divine_inspiration").unwrap();
+    definition.modifier_rules[0].operations = vec![
+        Operation::Add(Value::Faith(157)),
+        Operation::Add(Value::Culture(25)),
+    ];
+    definition.modifier_rules.push(unrelated);
+    let authored = Yields {
+        faith: 417,
+        culture: 50,
+        ..Yields::ZERO
+    };
+    assert_eq!(local(&rules, &game, city), authored);
+    game.players.get_mut(PlayerId(1)).unwrap().civilization = "rome".into();
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+    assert_eq!(local(&rules, &game, city), Yields::ZERO);
+    game.players.get_mut(PlayerId(1)).unwrap().civilization = "india".into();
+    let duplicate = game.world.religions.insert(Religion {
+        founder: PlayerId(0),
+        beliefs: ["divine_inspiration".into()].into(),
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .insert(duplicate, 1);
+    assert_eq!(local(&rules, &game, city), authored);
+}
+
+#[test]
 fn feed_the_world_food_and_housing_follow_the_same_installed_rules() {
     use c6_sim::{
         modifier::{
@@ -1915,7 +2111,7 @@ fn city_belief_modifiers_reject_unsupported_conditions_and_operations() {
 #[test]
 fn follower_modifier_validation_rejects_unsupported_declarations() {
     use c6_sim::{
-        modifier::{Operation, RecipientKind, Value},
+        modifier::{Operation, RecipientCondition, RecipientKind, Value, YieldChannel},
         rules::Ruleset,
         validation::validate_game,
     };
@@ -1928,6 +2124,10 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
     assert_eq!(
         partial.beliefs["feed_the_world"].modifier_rules,
         rules.beliefs["feed_the_world"].modifier_rules[..1],
+    );
+    assert_eq!(
+        partial.beliefs["choral_music"].modifier_rules,
+        rules.beliefs["choral_music"].modifier_rules[..1],
     );
 
     let game = new_game(&rules, GameConfig::default()).unwrap();
@@ -1956,6 +2156,36 @@ fn follower_modifier_validation_rejects_unsupported_declarations() {
             .unwrap_err()
             .contains("additive yields or Housing")
     );
+
+    for (key, condition, operation) in [
+        (
+            "choral_music",
+            Some(RecipientCondition::BuildingFamily("missing".into())),
+            Operation::Add(Value::IntrinsicBuildingYield {
+                source: YieldChannel::Faith,
+                target: YieldChannel::Culture,
+            }),
+        ),
+        ("choral_music", None, Operation::Add(Value::Culture(200))),
+        (
+            "divine_inspiration",
+            Some(RecipientCondition::SameCity),
+            Operation::Add(Value::Faith(400)),
+        ),
+        (
+            "divine_inspiration",
+            None,
+            Operation::AddPercent(Value::Faith(50)),
+        ),
+    ] {
+        let mut invalid = rules.clone();
+        let rule = &mut invalid.beliefs.get_mut(key).unwrap().modifier_rules[0];
+        if let Some(condition) = condition {
+            rule.conditions = vec![condition];
+        }
+        rule.operations = vec![operation];
+        assert!(validate_game(&invalid, &game).unwrap_err().contains(key));
+    }
 
     let mut wrong_belief = rules;
     let follower_rule = wrong_belief.beliefs["feed_the_world"].modifier_rules[0].clone();
