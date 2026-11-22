@@ -6,6 +6,7 @@ use crate::{
     model::Player,
     query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
+    rock_bands,
     rules::{Domain, Requirements, Ruleset},
     systems::SystemCommand,
 };
@@ -118,6 +119,7 @@ pub(super) enum PreparedAction<'r, C> {
     DefectionResponse(crate::diplomacy::DefectionResponse),
     CongressBallot(crate::congress::BallotPlan),
     CityEconomy(city_economy::Plan),
+    RockBand(rock_bands::Plan),
     Configuration {
         target: ConfigurationTarget,
         gold_cost: i32,
@@ -613,6 +615,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             require(p.alive, "player eliminated")?;
             return city_economy::prepare(rules, game, actor, cmd).map(PreparedAction::CityEconomy);
         }
+        Command::System(SystemCommand::RockBand(cmd)) => {
+            require(p.alive, "player eliminated")?;
+            return rock_bands::prepare(rules, game, actor, cmd).map(PreparedAction::RockBand);
+        }
         Command::System(crate::systems::SystemCommand::Religion(
             crate::religion::Command::Purchase { city, kind },
         )) => {
@@ -944,6 +950,9 @@ pub(super) fn apply(
         PreparedAction::CityEconomy(plan) => {
             events.extend(plan.apply(rules, game));
         }
+        PreparedAction::RockBand(plan) => {
+            events.extend(rock_bands::apply_plan(rules, game, plan));
+        }
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }
     AppliedAction { events, movement }
@@ -1148,6 +1157,9 @@ fn apply_legacy(
         }
         Command::AssignCitizen { .. } | Command::System(SystemCommand::CityEconomy(_)) => {
             unreachable!("city economy decisions carry a prepared action")
+        }
+        Command::System(SystemCommand::RockBand(_)) => {
+            unreachable!("Rock Band commands carry a prepared action")
         }
         Command::SetCitizenFocus { city, focus } => {
             game.cities.get_mut(city).unwrap().focus = focus;

@@ -7,6 +7,7 @@ use c6_sim::{
     model::*,
     rock_bands::{self, Command, Promotion},
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     let mut r = stock_ruleset();
@@ -402,7 +403,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         actor)
     .unwrap().free_configuration = true;
     configuration_fixture::select(&mut sim, actor, &["future_victory_culture"]);
-    let r = (*sim.rules).clone();
+    let mut r = (*sim.rules).clone();
     let mut g = sim.game;
     g.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(400);
     let promote = Command::Promote {
@@ -424,11 +425,58 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     u.movement = c6_sim::MovementPoints::from_whole(400);
     assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().base_tourism, 1000);
     assert_eq!(rock_bands::venue(&r, &g, unit).unwrap().level_bonus, 2);
+    let host = PlayerId(1);
+    configuration_fixture::neutral_government(&mut r, &mut g, host, [0, 0, 1, 0]);
+    g.players
+        .get_mut(host)
+        .unwrap()
+        .civics
+        .insert("space_race".into());
+    c6_sim::visibility::refresh_visibility(&r, &mut g);
     let before = g.rng.clone();
     let serialized = serde_json::to_string(&g).unwrap();
     let mut replay: Game = serde_json::from_str(&serialized).unwrap();
     let concert = Command::Concert { unit };
-    let host = PlayerId(1);
+    let command = c6_sim::Command::System(SystemCommand::RockBand(concert.clone()));
+    let mut engine = c6_sim::Simulator {
+        rules: std::sync::Arc::new(r.clone()),
+        game: replay.clone(),
+    };
+    let mut censored = c6_sim::Simulator {
+        rules: engine.rules.clone(),
+        game: replay.clone(),
+    };
+    censored
+        .game
+        .players
+        .get_mut(host)
+        .unwrap()
+        .policies
+        .insert("music_censorship".into());
+    for sim in [&engine, &censored] {
+        assert!(matches!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .availability(&command),
+            Some(c6_sim::action_space::Availability::Conditional { .. })
+        ));
+    }
+    let censored_before = censored.snapshot_json().unwrap();
+    let rejection = rock_bands::validate(&r, &censored.game, actor, &concert).unwrap_err();
+    assert_eq!(
+        censored.execute(actor, command.clone()).unwrap_err(),
+        c6_sim::engine::Error::Invalid(rejection.clone())
+    );
+    assert_eq!(
+        rock_bands::apply(&r, &mut censored.game, actor, concert.clone()),
+        [format!("rejected Rock Band command: {rejection}")]
+    );
+    assert_eq!(censored.snapshot_json().unwrap(), censored_before);
+    engine.validate(actor, &command).unwrap();
+    assert_eq!(engine.game.rng, before);
+    let report = engine.execute(actor, command).unwrap();
+
     let other = PlayerId(2);
     let mut flower = c6_sim::Simulator {
         rules: std::sync::Arc::new(r.clone()),
@@ -481,7 +529,8 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     }
     rock_bands::validate(&r, &g, actor, &concert).unwrap();
     rock_bands::apply(&r, &mut g, actor, concert.clone());
-    rock_bands::apply(&r, &mut replay, actor, concert);
+    let events = rock_bands::apply(&r, &mut replay, actor, concert);
+    assert!(report.events.starts_with(&events));
     assert_eq!(
         serde_json::to_string(&g).unwrap(),
         serde_json::to_string(&replay).unwrap()
@@ -489,6 +538,25 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     assert_ne!(g.rng.gameplay, before.gameplay);
     assert_eq!(g.rng.policy, before.policy);
     let result = &g.systems.culture.rock_bands.concerts[0];
+    let mut expected_rng = before.clone();
+    assert_eq!(
+        result.stars,
+        rock_bands::performance_stars(&mut expected_rng.gameplay, 3)
+    );
+    if result.stars >= 5 {
+        for upper in [11, 10, 9] {
+            expected_rng.gameplay.below(upper).unwrap();
+        }
+    }
+    assert_eq!(engine.game.rng, expected_rng);
+    assert_eq!(
+        serde_json::to_value(&engine.game.systems.culture.rock_bands).unwrap(),
+        serde_json::to_value(&g.systems.culture.rock_bands).unwrap()
+    );
+    assert_eq!(
+        engine.game.systems.culture.tourism_by_target,
+        g.systems.culture.tourism_by_target
+    );
     assert_eq!(g.units.contains(unit), !result.retired);
     assert!(result.tourism > 0);
     assert_eq!(

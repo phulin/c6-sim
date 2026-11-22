@@ -125,8 +125,15 @@ pub struct Venue {
     pub level_bonus: u8,
 }
 pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
-    let u = game.units.get(unit)?;
-    let b = state(game).bands.get(&unit)?;
+    venue_for(
+        rules,
+        game,
+        game.units.get(unit)?,
+        state(game).bands.get(&unit)?,
+    )
+}
+
+fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> {
     let plot = game.board.get(u.plot)?;
     let target = plot.owner?;
     if target == u.owner
@@ -144,13 +151,16 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
         .iter()
         .find(|(_, c)| c.owner == target && c.territory.contains(&u.plot))
         .map(|(id, _)| id)?;
-    let mut candidates = vec![];
+    let mut best = None;
+    let mut consider = |base_tourism, level_bonus| {
+        best = best.max(Some((base_tourism, level_bonus)));
+    };
     if plot
         .wonder
         .as_ref()
         .is_some_and(|w| game.world.wonders.contains_key(w))
     {
-        candidates.push((1000, if has(Promotion::AlbumCoverArt) { 1 } else { 0 }));
+        consider(1000, u8::from(has(Promotion::AlbumCoverArt)));
     }
     if has(Promotion::MusicFestival)
         && (game
@@ -164,7 +174,7 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
                 .as_ref()
                 .is_some_and(|w| !game.world.wonders.contains_key(w)))
     {
-        candidates.push((1000, 1));
+        consider(1000, 1);
     }
     if has(Promotion::SurfBand)
         && plot
@@ -174,7 +184,7 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
         && !crate::air::fallout_at(game, u.plot)
         && !crate::environment::flood_at(game, u.plot)
     {
-        candidates.push((500, 1));
+        consider(500, 1);
     }
     if let Some(d) = plot
         .district
@@ -204,46 +214,46 @@ pub fn venue(rules: &Ruleset, game: &Game, unit: UnitId) -> Option<Venue> {
             _ => (false, false),
         };
         if low || high {
-            candidates.push((
+            consider(
                 if high {
                     750 + if low { 250 } else { 0 }
                 } else {
                     250
                 },
                 level,
-            ));
+            );
         }
         if d.kind == "campus" {
             let university = has_building(&["university", "madrasa", "navigation_school"]);
             if university || has(Promotion::SpaceRock) {
-                candidates.push((
+                consider(
                     if university && has(Promotion::SpaceRock) {
                         1000
                     } else {
                         500
                     },
                     u8::from(has(Promotion::SpaceRock)),
-                ));
+                );
             }
         }
         if d.kind == "harbor" {
             let shipyard = has_building(&["shipyard"]);
             if shipyard || has(Promotion::SurfBand) {
-                candidates.push((
+                consider(
                     if shipyard && has(Promotion::SurfBand) {
                         1000
                     } else {
                         500
                     },
                     u8::from(has(Promotion::SurfBand)),
-                ));
+                );
             }
         }
         if d.kind == "spaceport" && has(Promotion::SpaceRock) {
-            candidates.push((500, 1));
+            consider(500, 1);
         }
     }
-    let (base_tourism, level_bonus) = candidates.into_iter().max()?;
+    let (base_tourism, level_bonus) = best?;
     Some(Venue {
         city,
         target,
@@ -257,59 +267,125 @@ pub fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
+    prepare(rules, game, actor, cmd).map(|_| ())
+}
+
+pub(crate) struct Plan {
+    actor: PlayerId,
+    operation: Operation,
+}
+
+enum Operation {
+    Purchase {
+        name: String,
+        cost: i32,
+        plot: PlotId,
+        purchase_count: u32,
+    },
+    Name {
+        unit: UnitId,
+        name: String,
+    },
+    Promote {
+        unit: UnitId,
+        promotion: Promotion,
+    },
+    Concert {
+        unit: UnitId,
+        plot: PlotId,
+        venue: Venue,
+    },
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Plan, String> {
     let p = game.players.get(actor).ok_or("unknown Rock Band actor")?;
     if !p.alive || p.kind != PlayerKind::Major {
         return Err("living major required".into());
     }
-    let valid = match cmd {
+    let band_state = state(game);
+    let unmet = "Rock Band prerequisites unmet";
+    let operation = match cmd {
         Command::Purchase { city, name } => {
-            valid_name(name)
-                && p.civics.contains("cold_war")
-                && p.faith >= purchase_cost(rules, game, actor)
-                && game.cities.get(*city).is_some_and(|c| c.owner == actor)
-                && crate::query::deployment_plot(rules, game, *city, "rock_band").is_some()
+            if !valid_name(name)
+                || !p.civics.contains("cold_war")
+                || !game.cities.get(*city).is_some_and(|c| c.owner == actor)
+            {
+                return Err(unmet.into());
+            }
+            let cost = purchase_cost(rules, game, actor);
+            if p.faith < cost {
+                return Err(unmet.into());
+            }
+            let purchase_count = band_state
+                .purchased
+                .get(&actor)
+                .copied()
+                .unwrap_or_default()
+                .checked_add(1)
+                .ok_or(unmet)?;
+            let plot =
+                crate::query::deployment_plot(rules, game, *city, "rock_band").ok_or(unmet)?;
+            Operation::Purchase {
+                name: name.clone(),
+                cost,
+                plot,
+                purchase_count,
+            }
         }
-        Command::Name { unit, name } => {
-            valid_name(name)
-                && state(game)
-                    .bands
-                    .get(unit)
-                    .is_some_and(|b| b.owner == actor)
-                && game.units.contains(*unit)
+        Command::Name { unit, name }
+            if valid_name(name)
+                && band_state.bands.get(unit).is_some_and(|b| b.owner == actor)
+                && game.units.contains(*unit) =>
+        {
+            Operation::Name {
+                unit: *unit,
+                name: name.clone(),
+            }
         }
-        Command::Promote { unit, promotion } => {
-            state(game).bands.get(unit).is_some_and(|b| {
+        Command::Promote { unit, promotion }
+            if band_state.bands.get(unit).is_some_and(|b| {
                 b.owner == actor
                     && promotion_choices(rules, game, b).any(|choice| choice == *promotion)
             }) && game
                 .units
                 .get(*unit)
-                .is_some_and(|u| u.owner == actor && !u.movement.is_empty())
+                .is_some_and(|u| u.owner == actor && !u.movement.is_empty()) =>
+        {
+            Operation::Promote {
+                unit: *unit,
+                promotion: *promotion,
+            }
         }
         Command::Concert { unit } => {
-            state(game).bands.get(unit).is_some_and(|b| {
-                b.owner == actor
-                    && valid_name(&b.name)
-                    && b.offered.is_empty()
-                    && !b.performed.contains(
-                        &game
-                            .units
-                            .get(*unit)
-                            .map(|u| u.plot)
-                            .unwrap_or(PlotId(u32::MAX)),
-                    )
-            }) && game
+            let u = game
                 .units
                 .get(*unit)
-                .is_some_and(|u| u.owner == actor && !u.movement.is_empty())
-                && venue(rules, game, *unit).is_some()
+                .filter(|u| u.owner == actor && !u.movement.is_empty())
+                .ok_or(unmet)?;
+            let b = band_state
+                .bands
+                .get(unit)
+                .filter(|b| {
+                    b.owner == actor
+                        && valid_name(&b.name)
+                        && b.offered.is_empty()
+                        && !b.performed.contains(&u.plot)
+                })
+                .ok_or(unmet)?;
+            Operation::Concert {
+                unit: *unit,
+                plot: u.plot,
+                venue: venue_for(rules, game, u, b).ok_or(unmet)?,
+            }
         }
+        _ => return Err(unmet.into()),
     };
-    if valid {
-        Ok(())
-    } else {
-        Err("Rock Band prerequisites unmet".into())
-    }
+    Ok(Plan { actor, operation })
 }
 fn promotion_choices<'a>(
     rules: &Ruleset,
@@ -367,11 +443,23 @@ pub fn performance_stars(rng: &mut crate::rng::Rng, level: u8) -> u8 {
     }
     6
 }
+/// Apply a checked Rock Band command or report its rejection without changing the game.
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    match cmd {
-        Command::Purchase { city, name } => {
-            let cost = purchase_cost(rules, game, actor);
-            let plot = crate::query::deployment_plot(rules, game, city, "rock_band").unwrap();
+    match prepare(rules, game, actor, &cmd) {
+        Ok(plan) => apply_plan(rules, game, plan),
+        Err(error) => vec![format!("rejected Rock Band command: {error}")],
+    }
+}
+
+pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {
+    let Plan { actor, operation } = plan;
+    match operation {
+        Operation::Purchase {
+            name,
+            cost,
+            plot,
+            purchase_count,
+        } => {
             let unit = crate::lifecycle::insert_unit(
                 game,
                 Unit {
@@ -385,7 +473,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             );
             let p = game.players.get_mut(actor).unwrap();
             p.faith -= cost;
-            *state_mut(game).purchased.entry(actor).or_default() += 1;
+            state_mut(game).purchased.insert(actor, purchase_count);
             state_mut(game).bands.insert(
                 unit,
                 Band {
@@ -401,17 +489,20 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             offer(game, unit);
             crate::diplomacy::on_unit_acquired(rules, game, actor, "rock_band");
         }
-        Command::Name { unit, name } => state_mut(game).bands.get_mut(&unit).unwrap().name = name,
-        Command::Promote { unit, promotion } => {
+        Operation::Name { unit, name } => state_mut(game).bands.get_mut(&unit).unwrap().name = name,
+        Operation::Promote { unit, promotion } => {
             let b = state_mut(game).bands.get_mut(&unit).unwrap();
             b.promotions.insert(promotion);
             b.offered.clear();
-            game.units.get_mut(unit).unwrap().mark_activity();
-            game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
+            let u = game.units.get_mut(unit).unwrap();
+            u.mark_activity();
+            u.movement = crate::MovementPoints::ZERO;
         }
-        Command::Concert { unit } => {
-            let v = venue(rules, game, unit).unwrap();
-            let plot = game.units.get(unit).unwrap().plot;
+        Operation::Concert {
+            unit,
+            plot,
+            venue: v,
+        } => {
             let b = state(game).bands[&unit].clone();
             let stars = performance_stars(
                 &mut game.rng.gameplay,

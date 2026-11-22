@@ -272,6 +272,23 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
     player.civics.insert("cold_war".into());
     player.faith = 500000;
     configuration_fixture::repair(&mut s, A);
+    let invalid = rock_bands::Command::Purchase {
+        city: CityId(u32::MAX),
+        name: "Public Rules".into(),
+    };
+    let before = s.snapshot_json().unwrap();
+    let rejection = rock_bands::validate(&s.rules, &s.game, A, &invalid).unwrap_err();
+    assert_eq!(
+        s.execute(A, Command::System(SystemCommand::RockBand(invalid.clone())))
+            .unwrap_err(),
+        c6_sim::engine::Error::Invalid(rejection.clone())
+    );
+    assert_eq!(
+        rock_bands::apply(&s.rules, &mut s.game, A, invalid),
+        [format!("rejected Rock Band command: {rejection}")]
+    );
+    assert_eq!(s.snapshot_json().unwrap(), before);
+
     let mut r = replay(&s);
     let command = Command::System(SystemCommand::RockBand(rock_bands::Command::Purchase {
         city,
@@ -279,7 +296,12 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
     }));
     let cost =
         research::full_cost(&s.rules, &s.game, ResearchKind::Civic, "digital_democracy").unwrap();
-    let rng = serde_json::to_string(&s.game.rng).unwrap();
+    let price = rock_bands::purchase_cost(&s.rules, &s.game, A);
+    let deployment = c6_sim::query::deployment_plot(&s.rules, &s.game, city, "rock_band").unwrap();
+    let mut expected_rng = s.game.rng.clone();
+    for upper in [12, 11, 10] {
+        expected_rng.gameplay.below(upper).unwrap();
+    }
     for run in [&mut s, &mut r] {
         let report = run.execute(A, command.clone()).unwrap();
         assert_eq!(
@@ -291,6 +313,17 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
             1
         );
         let p = run.game.players.get(A).unwrap();
+        assert_eq!(p.faith, 500000 - price);
+        let bands = &run.game.systems.culture.rock_bands;
+        let (&unit, band) = bands.bands.iter().next().unwrap();
+        assert_eq!(bands.purchased[&A], 1);
+        assert_eq!(band.offered.len(), 3);
+        assert_eq!(run.game.units.get(unit).unwrap().plot, deployment);
+        assert_eq!(
+            run.game.units.get(unit).unwrap().movement,
+            c6_sim::MovementPoints::ZERO
+        );
+        assert_eq!(run.game.rng, expected_rng);
         assert!(p.boosted_civics.contains("digital_democracy"));
         assert_eq!(
             p.civic_research.invested("digital_democracy"),
@@ -303,7 +336,6 @@ fn purchased_band_awards_unselected_credit_and_replays_purchase_rng_once() {
         assert!(!has(run, B, "digital_democracy"));
         assert!(!has(run, A, "digital_democracy"));
     }
-    assert_ne!(serde_json::to_string(&s.game.rng).unwrap(), rng); // promotion offers are still drawn
     assert_eq!(s.snapshot_json().unwrap(), r.snapshot_json().unwrap());
     let mut loaded = replay(&s);
     let unit = *loaded
