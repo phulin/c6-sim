@@ -36,6 +36,7 @@ fn observation(kind: PlayerKind) -> Observation {
             ..Player::default()
         },
         expedition_speed: None,
+        expedition_destination_hundredths: None,
         turn: 1,
         victory_conditions: Default::default(),
         difficulty: None,

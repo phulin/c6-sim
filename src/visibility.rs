@@ -5,7 +5,7 @@ use crate::{
     geography::GroundSight,
     ids::*,
     model::*,
-    space_race::SpaceRacePhase,
+    space_race::{ExpeditionDestination, SpaceRacePhase, expedition_destination},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,6 +132,9 @@ pub struct Observation {
     /// Own active expedition's rate under the currently delivered city power.
     #[serde(default)]
     pub expedition_speed: Option<u32>,
+    /// Own launched expedition's destination in hundredths of a light-year.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expedition_destination_hundredths: Option<ExpeditionDestination>,
     pub turn: u32,
     /// Public match settings shared by every player.
     #[serde(default, skip_serializing_if = "VictoryConditions::all_enabled")]
@@ -907,6 +910,9 @@ fn observe_base(
     };
     let great_person_occupants =
         crate::query::great_person_occupants(game, |plot| player.visible.contains(&plot)).collect();
+    let expedition_destination_hundredths =
+        matches!(player.space_race, SpaceRacePhase::Expedition(_))
+            .then(|| expedition_destination(game));
     Ok(Observation {
         domains: DomainViews::default(),
         construction: None,
@@ -974,6 +980,7 @@ fn observe_base(
         visible: std::mem::take(&mut player.visible),
         player,
         expedition_speed: None,
+        expedition_destination_hundredths,
         cities,
         units,
         great_person_occupants,

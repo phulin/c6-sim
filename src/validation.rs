@@ -219,6 +219,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )?;
     let mut cities = BTreeSet::new();
     let mut units = BTreeSet::new();
+    let expedition_destination = crate::space_race::expedition_destination(game);
     for (id, p) in game.players.iter() {
         require(
             p.opening_traders == 0
@@ -268,7 +269,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         )?;
         crate::government::validate(rules, game, p)?;
         crate::research::validate_player(rules, game, p)?;
-        crate::space_race::validate_player(p)?;
+        crate::space_race::validate_player(p, expedition_destination)?;
         for k in p.technologies.iter().chain(&p.boosted_techs) {
             require(
                 rules.technologies.contains_key(k),

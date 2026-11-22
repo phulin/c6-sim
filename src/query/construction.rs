@@ -9,6 +9,7 @@ use crate::hex::{Board, HexGeometry};
 use crate::model::Terrain as TileTerrain;
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
+use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
 use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
@@ -1011,6 +1012,7 @@ pub(crate) fn confirm_spatial_acquisition(
         city_facts: &city_facts,
         facts: &facts,
         map: &map,
+        expedition_destination: expedition_destination(game),
         fundable_successors: None,
     };
     let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
@@ -1033,6 +1035,7 @@ struct ConstructionContext<'a> {
     city_facts: &'a CityConstructionFacts,
     facts: &'a ConstructionFacts,
     map: &'a PlacementMap<'a>,
+    expedition_destination: ExpeditionDestination,
     /// Admission only projects facts for the requested order and these candidates.
     fundable_successors: Option<&'a [UnitOrder]>,
 }
@@ -2045,8 +2048,8 @@ fn eligibility(
             }) {
                 return Err("project district missing".into());
             }
-            if crate::space_race::SpaceProject::from_key(k)
-                .is_some_and(|project| !project.allows(player))
+            if SpaceProject::from_key(k)
+                .is_some_and(|project| !project.allows_at(player, context.expedition_destination))
             {
                 return Err("space project sequence unmet".into());
             }
@@ -2548,6 +2551,7 @@ fn truth_acquisition_assessment(
         city_facts: &cf,
         facts: &facts,
         map: &map,
+        expedition_destination: expedition_destination(game),
         fundable_successors: Some(&successors),
     };
     let assessment = eligibility(&context, item, method)?;
@@ -2599,6 +2603,7 @@ pub fn canal_wonder_plans(
         city_facts: &cf,
         facts: &facts,
         map: &map,
+        expedition_destination: expedition_destination(game),
         fundable_successors: None,
     };
     canal_plans(&context, plot).0
@@ -2627,6 +2632,7 @@ pub(crate) fn truth_wonder_placement(
         city_facts: &cf,
         facts: &facts,
         map: &map,
+        expedition_destination: expedition_destination(game),
         fundable_successors: None,
     };
     let mut uncertain = None;
@@ -2882,6 +2888,9 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         })
         .collect();
     let occupants = observed_deployment_occupants(rules, o);
+    let expedition_destination = o
+        .expedition_destination_hundredths
+        .unwrap_or(ExpeditionDestination::STANDARD);
     let mut out = Vec::new();
     for (city, c, cf) in cities {
         let context = ConstructionContext {
@@ -2891,6 +2900,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             city_facts: cf,
             facts,
             map: &map,
+            expedition_destination,
             fundable_successors: None,
         };
         let mut items = Vec::new();

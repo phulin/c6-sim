@@ -15,6 +15,7 @@ pub(crate) fn victories_at_activation(
 
 fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>) -> Vec<Victory> {
     let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
+    let expedition_destination = crate::space_race::expedition_destination(game);
     let majors: Vec<_> = game
         .players
         .iter()
@@ -46,7 +47,7 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>
         if domination_owner == Some(id) {
             won.push(VictoryKind::Domination);
         }
-        if enabled(VictoryKind::Science) && p.space_race.has_arrived() {
+        if enabled(VictoryKind::Science) && p.space_race.has_arrived_at(expedition_destination) {
             won.push(VictoryKind::Science);
         }
         if enabled(VictoryKind::Culture)

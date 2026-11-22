@@ -6,17 +6,24 @@ use c6_sim::{
     environment,
     geography::{self, Discovery, NaturalWonder},
     ids::{CityId, DistrictId, PlayerId},
-    model::{District, Phase, Production, Terrain, Unit, VictoryKind},
+    model::{District, Phase, Production, Terrain, Unit, VictoryConditions, VictoryKind},
     production, query,
     research_boosts::Historical,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     space_race::{EXPEDITION_DESTINATION, Expedition, SPACEPORT, SpaceProject, SpaceRacePhase},
     visibility,
 };
 use std::sync::Arc;
 
 fn fixture(natural_wonder_pool: Option<Vec<String>>) -> (Simulator, PlayerId, CityId, DistrictId) {
+    fixture_with_config(GameConfig {
+        natural_wonder_pool,
+        ..Default::default()
+    })
+}
+
+fn fixture_with_config(config: GameConfig) -> (Simulator, PlayerId, CityId, DistrictId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
@@ -25,10 +32,9 @@ fn fixture(natural_wonder_pool: Option<Vec<String>>) -> (Simulator, PlayerId, Ci
             height: 14,
             major_players: 2,
             city_states: 0,
-            natural_wonder_pool,
             barbarians: false,
             tribal_villages: false,
-            ..Default::default()
+            ..config
         },
     )
     .unwrap();
@@ -63,7 +69,9 @@ fn fixture(natural_wonder_pool: Option<Vec<String>>) -> (Simulator, PlayerId, Ci
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let item = Production::District {
         kind: SPACEPORT.into(),
-        plot, layout: Default::default() };
+        plot,
+        layout: Default::default(),
+    };
     let command = Command::SetProduction {
         city,
         production: item.clone(),
@@ -365,6 +373,142 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(winner.player, actor);
     assert_eq!(winner.kind, VictoryKind::Science);
+}
+
+#[test]
+fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
+    for (game_speed, hundredths, threshold) in [
+        (GameSpeed::Online, 2500, 25),
+        (GameSpeed::Quick, 3350, 34),
+        (GameSpeed::Standard, 5000, EXPEDITION_DESTINATION),
+        (GameSpeed::Epic, 7500, 75),
+        (GameSpeed::Marathon, 15000, 150),
+    ] {
+        let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
+            game_speed,
+            turn_limit: 200,
+            ..Default::default()
+        });
+        let other = sim.game.players.ids().find(|&id| id != actor).unwrap();
+        launch_to_mars(&mut sim, actor, city);
+        let before = visibility::observe(&sim.rules, &sim.game, actor).unwrap();
+        assert_eq!(before.expedition_destination_hundredths, None);
+        sim.execute(
+            actor,
+            project_order(city, SpaceProject::ExoplanetExpedition),
+        )
+        .unwrap();
+        complete(&mut sim, city);
+        for observe in [visibility::observe, visibility::observe_with_rules] {
+            let view = observe(&sim.rules, &sim.game, actor).unwrap();
+            let destination = view.expedition_destination_hundredths.unwrap();
+            assert_eq!(destination.hundredths(), hundredths);
+            assert_eq!(destination.whole_light_years(), threshold);
+            assert_eq!(view.expedition_speed, Some(1));
+            let encoded = serde_json::to_value(&view).unwrap();
+            assert_eq!(encoded["expedition_destination_hundredths"], hundredths);
+            let rival = observe(&sim.rules, &sim.game, other).unwrap();
+            assert_eq!(rival.expedition_destination_hundredths, None);
+            assert_eq!(rival.player.space_race, SpaceRacePhase::BeforeLaunch);
+        }
+
+        let near_arrival = Expedition {
+            light_years: threshold - 2,
+            lagrange_stations: 0,
+        };
+        sim.game.players.get_mut(actor).unwrap().space_race =
+            SpaceRacePhase::Expedition(near_arrival);
+        let serialized = sim.snapshot_json().unwrap();
+        sim = Simulator::from_snapshot_json(sim.rules.clone(), &serialized).unwrap();
+        end_turn(&mut sim, actor);
+        assert_eq!(sim.game.phase, Phase::Decisions, "{game_speed:?}");
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().space_race,
+            SpaceRacePhase::Expedition(Expedition {
+                light_years: threshold - 1,
+                ..near_arrival
+            })
+        );
+        end_turn(&mut sim, other);
+
+        // Three light-years of travel cross the destination in a single settlement.
+        sim.game.players.get_mut(actor).unwrap().space_race =
+            SpaceRacePhase::Expedition(Expedition {
+                light_years: threshold - 1,
+                lagrange_stations: 2,
+            });
+        end_turn(&mut sim, actor);
+        assert_eq!(sim.game.phase, Phase::Finished, "{game_speed:?}");
+        let winner = sim.game.world.winner.as_ref().unwrap();
+        assert_eq!(winner.player, actor);
+        assert_eq!(winner.kind, VictoryKind::Science);
+        let arrived = Expedition {
+            light_years: threshold,
+            lagrange_stations: 2,
+        };
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().space_race,
+            SpaceRacePhase::Expedition(arrived)
+        );
+
+        let serialized = sim.snapshot_json().unwrap();
+        sim = Simulator::from_snapshot_json(sim.rules.clone(), &serialized).unwrap();
+        sim.game.players.get_mut(actor).unwrap().space_race =
+            SpaceRacePhase::Expedition(Expedition {
+                light_years: threshold + 1,
+                ..arrived
+            });
+        let serialized = sim.snapshot_json().unwrap();
+        assert!(matches!(
+            Simulator::from_snapshot_json(sim.rules.clone(), &serialized),
+            Err(c6_sim::engine::Error::Snapshot(message))
+                if message == "expedition distance exceeds its destination"
+        ));
+    }
+}
+
+#[test]
+fn laser_projects_follow_arrival_even_when_science_victory_is_disabled() {
+    for (game_speed, arrived) in [(GameSpeed::Online, true), (GameSpeed::Marathon, false)] {
+        let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
+            game_speed,
+            no_turn_limit: true,
+            victory_conditions: VictoryConditions::from_enabled([]),
+            ..Default::default()
+        });
+        launch_to_mars(&mut sim, actor, city);
+        sim.execute(
+            actor,
+            project_order(city, SpaceProject::ExoplanetExpedition),
+        )
+        .unwrap();
+        complete(&mut sim, city);
+        let boundary = if arrived { 25 } else { EXPEDITION_DESTINATION };
+        sim.game.players.get_mut(actor).unwrap().space_race =
+            SpaceRacePhase::Expedition(Expedition {
+                light_years: boundary - 1,
+                lagrange_stations: 0,
+            });
+
+        let laser = project_order(city, SpaceProject::TerrestrialLaser);
+        assert!(sim.decision().action_space.contains(&laser));
+        end_turn(&mut sim, actor);
+        let other = sim.game.active_player;
+        end_turn(&mut sim, other);
+        assert_eq!(sim.game.phase, Phase::Decisions);
+        assert!(sim.game.world.winner.is_none());
+        assert_eq!(sim.decision().action_space.contains(&laser), !arrived);
+        assert_eq!(sim.execute(actor, laser).is_ok(), !arrived);
+
+        end_turn(&mut sim, actor);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().space_race,
+            SpaceRacePhase::Expedition(Expedition {
+                light_years: if arrived { boundary } else { boundary + 1 },
+                lagrange_stations: 0,
+            })
+        );
+    }
 }
 
 #[test]

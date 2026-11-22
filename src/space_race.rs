@@ -8,9 +8,35 @@ use crate::{
 use serde::{Deserialize, Serialize};
 
 pub const SPACEPORT: &str = "spaceport";
+/// The Exoplanet Expedition destination in light-years at Standard Game Speed.
 pub const EXPEDITION_DESTINATION: u32 = 50;
 const TERRESTRIAL_POWER: u32 = 5;
 const MOON_CULTURE_MULTIPLIER: i32 = 10;
+
+/// A destination quoted in hundredths of a light-year.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ExpeditionDestination(u32);
+
+impl ExpeditionDestination {
+    pub const STANDARD: Self = Self(EXPEDITION_DESTINATION * 100);
+
+    pub const fn hundredths(self) -> u32 {
+        self.0
+    }
+
+    /// The first whole-light-year distance that reaches this destination.
+    pub const fn whole_light_years(self) -> u32 {
+        self.0.div_ceil(100)
+    }
+}
+
+/// The destination based on the Game Speed saved in the match.
+pub fn expedition_destination(game: &Game) -> ExpeditionDestination {
+    ExpeditionDestination(
+        EXPEDITION_DESTINATION.saturating_mul(crate::environment::speed_percent(game)),
+    )
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpaceRacePhase {
@@ -23,8 +49,13 @@ pub enum SpaceRacePhase {
 }
 
 impl SpaceRacePhase {
+    /// Whether the expedition has arrived at the Standard Game Speed destination.
     pub fn has_arrived(self) -> bool {
-        matches!(self, Self::Expedition(e) if e.light_years == EXPEDITION_DESTINATION)
+        self.has_arrived_at(ExpeditionDestination::STANDARD)
+    }
+
+    pub fn has_arrived_at(self, destination: ExpeditionDestination) -> bool {
+        matches!(self, Self::Expedition(e) if e.light_years == destination.whole_light_years())
     }
 }
 
@@ -70,7 +101,12 @@ impl SpaceProject {
         Self::ALL.into_iter().find(|project| project.key() == key)
     }
 
+    /// Whether the phase allows this project at Standard Game Speed.
     pub fn allows(self, player: &Player) -> bool {
+        self.allows_at(player, ExpeditionDestination::STANDARD)
+    }
+
+    pub fn allows_at(self, player: &Player, destination: ExpeditionDestination) -> bool {
         use SpaceRacePhase as Phase;
         player.alive
             && player.kind == PlayerKind::Major
@@ -85,7 +121,7 @@ impl SpaceProject {
                         Phase::Expedition(_)
                     )
             )
-            && !player.space_race.has_arrived()
+            && !player.space_race.has_arrived_at(destination)
     }
 }
 
@@ -147,6 +183,7 @@ pub(crate) fn settle_expedition(game: &mut Game, actor: PlayerId, speed: Option<
     let Some(speed) = speed else {
         return;
     };
+    let destination = expedition_destination(game).whole_light_years();
     if let SpaceRacePhase::Expedition(expedition) = &mut game
         .players
         .get_mut(actor)
@@ -156,7 +193,7 @@ pub(crate) fn settle_expedition(game: &mut Game, actor: PlayerId, speed: Option<
         expedition.light_years = expedition
             .light_years
             .saturating_add(speed)
-            .min(EXPEDITION_DESTINATION);
+            .min(destination);
     }
 }
 
@@ -168,7 +205,7 @@ pub(crate) fn complete_project(
 ) {
     use SpaceRacePhase as Phase;
     let player = game.players.get(actor).expect("known project owner");
-    debug_assert!(project.allows(player));
+    debug_assert!(project.allows_at(player, expedition_destination(game)));
     let (phase, history) = match project {
         SpaceProject::EarthSatellite => {
             (Phase::EarthSatellite, Some(Historical::SatelliteLaunched))
@@ -214,12 +251,15 @@ pub(crate) fn complete_project(
     }
 }
 
-pub(crate) fn validate_player(player: &Player) -> Result<(), String> {
+pub(crate) fn validate_player(
+    player: &Player,
+    destination: ExpeditionDestination,
+) -> Result<(), String> {
     if player.kind != PlayerKind::Major && player.space_race != SpaceRacePhase::BeforeLaunch {
         return Err("non-major player has a space race phase".into());
     }
     if let SpaceRacePhase::Expedition(expedition) = player.space_race
-        && expedition.light_years > EXPEDITION_DESTINATION
+        && expedition.light_years > destination.whole_light_years()
     {
         return Err("expedition distance exceeds its destination".into());
     }
