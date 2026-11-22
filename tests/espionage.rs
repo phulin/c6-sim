@@ -1765,6 +1765,7 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
         let (rules, mut game, spy, home, target, _) = fixture();
         let actor = PlayerId(0);
         let host = PlayerId(1);
+        game.players.get_mut(host).unwrap().met.insert(actor);
         game.cities.get_mut(home).unwrap().population = home_population;
         let city = game.cities.get_mut(target).unwrap();
         city.population = 3;

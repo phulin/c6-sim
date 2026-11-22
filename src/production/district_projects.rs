@@ -34,15 +34,13 @@ pub(crate) fn active(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> b
             .is_some_and(|project| available(rules, game, city, project))
 }
 
-pub(crate) fn loyalty_pressure(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
+pub(crate) fn loyalty_pressure_units(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
     selected(game, city)
         .and_then(|key| rules.projects.get(key))
-        .and_then(|project| {
-            project
-                .loyalty
-                .filter(|_| available(rules, game, city, project))
+        .and_then(|project| project.loyalty)
+        .map_or(0, |loyalty| {
+            i64::from(loyalty.half_pressure_per_citizen) * 128
         })
-        .map_or(0, |loyalty| i64::from(loyalty.half_pressure_per_citizen))
 }
 
 fn selected(game: &Game, city: CityId) -> Option<&str> {

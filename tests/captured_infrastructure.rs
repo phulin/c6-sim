@@ -476,7 +476,9 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
     for disposition in [CaptureDisposition::Keep, CaptureDisposition::Liberate] {
         let (mut r, mut g, city, d) = fixture("greece", "rome", "acropolis");
         g.active_player = NEW;
-        g.cities.get_mut(city).unwrap().hp = 1;
+        let state = g.cities.get_mut(city).unwrap();
+        state.hp = 1;
+        state.liberator = Some(NEW);
         g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Placed;
         let district_order = |kind: &str| Production::District {
             kind: kind.into(),
@@ -525,6 +527,7 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
         assert_eq!(sim.game.districts.get(d).unwrap().kind, "theater_square");
         let captured = sim.game.cities.get(city).unwrap();
         assert!(captured.production.is_none());
+        assert_eq!(captured.liberator, None);
         let bank = &captured.production_bank;
         assert_eq!(bank.invested(&district_order("theater_square")), 97);
         assert_eq!(sim.game.players.get(NEW).unwrap().unassigned_envoys, envoys);
@@ -543,6 +546,10 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
         assert_eq!(site.construction, ConstructionStatus::Placed);
         assert_eq!(site.construction_cost, 237);
         let city = sim.game.cities.get(city).unwrap();
+        assert_eq!(
+            city.liberator,
+            (disposition == CaptureDisposition::Liberate).then_some(NEW)
+        );
         let retained = &city.production_bank.investments;
         assert_eq!(retained.len(), 1);
         assert_eq!(retained[0].item, district_order(expected));

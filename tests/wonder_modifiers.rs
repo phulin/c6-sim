@@ -655,6 +655,9 @@ fn select_statue_of_liberty(rules: &Ruleset, game: &mut Game, host: CityId) -> P
 #[test]
 fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
     let (rules, mut game) = fixture();
+    for (owner, rival) in [(OWNER, RIVAL), (RIVAL, OWNER)] {
+        game.players.get_mut(owner).unwrap().met.insert(rival);
+    }
     let seven = city(&mut game, OWNER, 4, 4);
     let host = city(&mut game, OWNER, 9, 4);
     let six = city(&mut game, OWNER, 17, 4);

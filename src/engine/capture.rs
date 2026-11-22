@@ -81,6 +81,7 @@ impl Plan {
                 transfer.apply(rules, game);
                 let state = game.cities.get_mut(city).unwrap();
                 state.occupied = false;
+                state.liberator = Some(actor);
                 state.set_loyalty(100);
                 crate::diplomacy::peace_after_liberation(game, actor, founder);
                 super::emit_game_event(game, super::GameEvent::CityLiberated { actor, city });

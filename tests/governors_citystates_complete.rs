@@ -377,7 +377,7 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
         !sim.game
             .systems
             .diplomacy
-            .free_city_pressure
+            .free_city_pressure_units
             .contains_key(&city)
     );
 
@@ -392,7 +392,7 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
     without_resistance.free_city = 0;
     assert_eq!(breakdown.total(), without_resistance.total() + 10);
     let pressure = d::citizen_pressure(&sim.rules, &sim.game, city);
-    assert!(!pressure.contains_key(&free));
+    assert!(pressure[&free] > 0);
     sim.execute(city_state, engine::Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, free);
     assert_eq!(
@@ -400,8 +400,11 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
         100 + breakdown.total()
     );
     assert_eq!(
-        sim.game.systems.diplomacy.free_city_pressure[&city],
+        sim.game.systems.diplomacy.free_city_pressure_units[&city],
         pressure
+            .into_iter()
+            .filter(|(owner, _)| *owner != free)
+            .collect()
     );
     assert!(!sim.game.systems.diplomacy.defections.contains_key(&city));
 }

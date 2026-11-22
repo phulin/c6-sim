@@ -360,6 +360,11 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "missing city owner or founder",
         )?;
         require(
+            c.liberator
+                .is_none_or(|liberator| game.players.contains(liberator)),
+            "missing city liberator",
+        )?;
+        require(
             centers.insert(c.plot)
                 && game
                     .board

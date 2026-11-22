@@ -447,13 +447,14 @@ fn round_religious_pressure_uses_the_selected_order_before_incoming_production()
 
     let pressure_at_target =
         |sim: &Simulator| sim.game.cities.get(target).unwrap().religious_pressure[&faith];
-    assert_eq!(pressure_at_target(&completing), 8);
-    assert_eq!(pressure_at_target(&sim), 4);
+    // Marathon divides passive city pressure by three and carries the remainder.
+    assert_eq!(pressure_at_target(&completing), 2);
+    assert_eq!(pressure_at_target(&sim), 1);
     select(&mut completing, actor, city, scout);
     for sim in [&mut completing, &mut sim] {
         sim.execute(actor, Command::EndTurn).unwrap();
         sim.execute(neighbor, Command::EndTurn).unwrap();
-        assert_eq!(pressure_at_target(sim), 12);
+        assert_eq!(pressure_at_target(sim), 4);
     }
 }
 
@@ -545,14 +546,16 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
 }
 
 #[test]
-fn bread_and_circuses_pressure_requires_a_selected_operational_district() {
-    for (key, half_pressure) in [("bread_and_circuses", 1), ("bread_and_circuses_coastal", 2)] {
+fn bread_and_circuses_pressure_follows_the_queue_front() {
+    for key in ["bread_and_circuses", "bread_and_circuses_coastal"] {
         let (mut sim, actor, city) = fixture(GameSpeed::Standard);
         let district = install_project_district(&mut sim, actor, city, key);
         let c = sim.game.cities.get_mut(city).unwrap();
         c.population = 5;
         let source = c.plot;
         let rival = sim.game.players.ids().find(|&id| id != actor).unwrap();
+        sim.game.players.get_mut(actor).unwrap().met.insert(rival);
+        sim.game.players.get_mut(rival).unwrap().met.insert(actor);
         let targets = [4, 9, 10].map(|distance| {
             let plot = sim
                 .game
@@ -598,26 +601,23 @@ fn bread_and_circuses_pressure_requires_a_selected_operational_district() {
             },
         )
         .unwrap();
-        for ((target, distance), baseline) in [city, targets[0], targets[1], targets[2]]
+        for ((target, attenuation), baseline) in [city, targets[0], targets[1], targets[2]]
             .into_iter()
-            .zip([0, 4, 9, 10])
+            .zip([256, 153, 25, 0])
             .zip(base)
         {
-            assert_eq!(
-                pressure(&sim, target),
-                baseline + 5 * (10 - distance) * half_pressure
-            );
+            assert_eq!(pressure(&sim, target), baseline + 5 * attenuation);
         }
 
         production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
         sim.game.districts.get_mut(district).unwrap().pillaged = true;
-        assert_eq!(pressure(&sim, city), base[0]);
+        assert_eq!(pressure(&sim, city), base[0] + 5 * 256);
         assert!(query::can_produce(&sim.rules, &sim.game, city, &order).is_err());
         production::add(&sim.rules, &mut sim.game, city, 60).unwrap();
         assert_eq!(production::progress(&sim.game, city), 123);
         sim.game.districts.get_mut(district).unwrap().pillaged = false;
         sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Placed;
-        assert_eq!(pressure(&sim, city), base[0]);
+        assert_eq!(pressure(&sim, city), base[0] + 5 * 256);
         sim.game.districts.get_mut(district).unwrap().construction = ConstructionStatus::Complete;
         select(&mut sim, actor, city, scout);
         assert_eq!(pressure(&sim, city), base[0]);
@@ -647,6 +647,20 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
     );
     completing.execute(actor, Command::EndTurn).unwrap();
     let neighbor = completing.game.active_player;
+    completing
+        .game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .met
+        .insert(neighbor);
+    completing
+        .game
+        .players
+        .get_mut(neighbor)
+        .unwrap()
+        .met
+        .insert(actor);
     let target = found_nearby_city(&mut completing, neighbor, city);
     select(
         &mut completing,
@@ -768,10 +782,10 @@ fn bread_and_circuses_contributes_to_free_city_pressure() {
 
     select(&mut sim, actor, city, Production::Project(key.into()));
     let pressure = diplomacy::citizen_pressure(&sim.rules, &sim.game, target)[&actor];
-    assert_eq!(pressure, 30);
+    assert_eq!(pressure, 384);
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, target);
     assert_eq!(
-        sim.game.systems.diplomacy.free_city_pressure[&target][&actor],
+        sim.game.systems.diplomacy.free_city_pressure_units[&target][&actor],
         pressure
     );
 }

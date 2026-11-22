@@ -299,6 +299,9 @@ pub struct City {
     pub religious_pressure_order: Vec<ReligionId>,
     pub governor: Option<Key>,
     pub occupied: bool,
+    /// The player who liberated this city and whose foreign pressure it ignores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liberator: Option<PlayerId>,
     pub founded_turn: u32,
     pub completed_projects: BTreeMap<Key, u32>,
     pub modifiers: Vec<Modifier>,

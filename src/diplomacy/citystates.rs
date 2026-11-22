@@ -2540,11 +2540,19 @@ pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), Str
             return Err("invalid first-contact envoy history".into());
         }
     }
-    for (&city, players) in &state.free_city_pressure {
-        if !game.cities.contains(city)
-            || players
-                .iter()
-                .any(|(&p, &v)| !game.players.contains(p) || v < 0)
+    for (&city, players) in &state.free_city_pressure_units {
+        if game
+            .cities
+            .get(city)
+            .and_then(|city| game.players.get(city.owner))
+            .is_none_or(|owner| owner.kind != PlayerKind::FreeCities)
+            || players.iter().any(|(&p, &v)| {
+                v < 0
+                    || game
+                        .players
+                        .get(p)
+                        .is_none_or(|p| p.kind != PlayerKind::Major)
+            })
         {
             return Err("invalid free-city pressure history".into());
         }

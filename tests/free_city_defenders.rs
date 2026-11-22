@@ -18,6 +18,9 @@ const OUTGOING: PlayerId = PlayerId(1);
 
 fn pressured_city() -> (Simulator, CityId) {
     let (mut sim, _, target, _, _) = support::fixture();
+    for (actor, other) in [(CHALLENGER, OUTGOING), (OUTGOING, CHALLENGER)] {
+        sim.game.players.get_mut(actor).unwrap().met.insert(other);
+    }
     let source = support::city(&mut sim.game, CHALLENGER.0, PlotId(40));
     sim.game.cities.get_mut(source).unwrap().population = 30;
     sim.game.cities.get_mut(target).unwrap().loyalty = 1;

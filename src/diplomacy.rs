@@ -53,7 +53,8 @@ pub struct State {
     pub first_meet_envoys: BTreeMap<PlayerId, PlayerId>,
     pub defections: BTreeMap<CityId, DefectionIntent>,
     pub defection_rejections: BTreeMap<CityId, std::collections::BTreeSet<PlayerId>>,
-    pub free_city_pressure: BTreeMap<CityId, BTreeMap<PlayerId, i64>>,
+    /// Accumulated pressure in units of 1/256, by Free City and major source.
+    pub free_city_pressure_units: BTreeMap<CityId, BTreeMap<PlayerId, i64>>,
     pub treaties: Vec<Treaty>,
     pub denouncements: BTreeMap<u64, Denouncement>,
     pub wars: BTreeMap<u64, War>,
@@ -636,7 +637,10 @@ impl DefectionResponse {
         } = self;
         let actor = intent.recipient;
         game.systems.diplomacy.defections.remove(&city);
-        game.systems.diplomacy.free_city_pressure.remove(&city);
+        game.systems
+            .diplomacy
+            .free_city_pressure_units
+            .remove(&city);
         let transferred_plots = if let Some(transfer) = transfer {
             transfer.apply(rules, game);
             let c = game.cities.get_mut(city).unwrap();

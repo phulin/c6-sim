@@ -310,7 +310,10 @@ fn normal_nuclear_detonation_opens_capital_goal_and_failed_goal_changes_pressure
     assert_eq!(c::emergency_city_loyalty(&game, capital), 0);
     c::on_round(&rules, &mut game);
     assert!(!game.systems.congress.emergency_results[0].members_won);
-    assert!(d::citizen_pressure(&rules, &game, other)[&PlayerId(1)] < before);
+    assert_eq!(
+        d::citizen_pressure(&rules, &game, other)[&PlayerId(1)],
+        before - 256
+    );
     air::on_round(&rules, &mut game);
     let mut sim = restore(&rules, game);
     let rng = sim.game.rng.clone();

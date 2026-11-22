@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     city_economy::{FoodBalance, HappinessLevel},
+    hex::Hex,
     modifier::{
         Adjustments, CityPolicyEffect, CityPolicyLoyaltyFacts, WonderChannel, city_modifiers,
         city_policy_effects_with_loyalty_facts,
@@ -329,29 +330,34 @@ fn population_loyalty_units(own: i64, foreign: i64) -> i32 {
     if own == foreign {
         return 0;
     }
+    if own == 0 {
+        return -20 * LOYALTY_SCALE;
+    }
+    if foreign == 0 {
+        return 20 * LOYALTY_SCALE;
+    }
     let weaker = i128::from(own.min(foreign));
     let stronger = i128::from(own.max(foreign));
-    // Interpolate between the 1:1 and 3:1 pressure ratios, quantizing the
-    // interpolation factor to 1/256 before multiplying by the twenty-point cap.
     let scale = i128::from(LOYALTY_SCALE);
-    let interpolation = if stronger >= 3 * weaker {
-        scale
-    } else {
-        scale * (stronger - weaker) / (2 * weaker)
-    };
+    let ratio = (stronger * scale / weaker).clamp(scale, 3 * scale);
+    let interpolation = (ratio - scale) / 2;
     20 * interpolation as i32 * if own > foreign { 1 } else { -1 }
 }
-/// Pressure scaled by twenty, preserving half-age factors without float arithmetic.
+
+const DISTANCE_PRESSURE: [i64; 11] = [256, 230, 204, 179, 153, 128, 102, 76, 51, 25, 0];
+const PRESSURE_SCALE: i64 = 256;
+
+/// Signed citizen pressure in units of 1/256, grouped by source owner.
 pub fn citizen_pressure(rules: &Ruleset, game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
-    CitizenPressure::new(rules, game).for_city(city)
+    CitizenPressure::new(rules, game).for_city(city, |_, _| {})
 }
 
 struct CitizenPressure<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
     dominance: crate::culture::DominanceFacts<'a>,
-    owner_factors: BTreeMap<PlayerId, i64>,
-    source_factors: BTreeMap<CityId, i64>,
+    owner_factors: BTreeMap<PlayerId, (i64, i64)>,
+    source_factors: BTreeMap<CityId, (i64, i64)>,
 }
 
 impl<'a> CitizenPressure<'a> {
@@ -365,59 +371,111 @@ impl<'a> CitizenPressure<'a> {
         }
     }
 
-    fn source_factor(&mut self, id: CityId, source: &City, player: &Player) -> i64 {
+    fn source_pressure(&mut self, id: CityId, source: &City, player: &Player) -> (i64, i64) {
         // Single-city queries fill these entries only for eligible nearby sources.
         *self.source_factors.entry(id).or_insert_with(|| {
-            let owner_factor = *self.owner_factors.entry(source.owner).or_insert_with(|| {
+            let (age, emergency) = *self.owner_factors.entry(source.owner).or_insert_with(|| {
                 let age = crate::environment::loyalty_pressure_multiplier(self.game, source.owner);
                 let emergency =
                     crate::congress::emergency_loyalty_pressure_delta(self.game, source.owner);
-                i64::from(age / 50) + i64::from(emergency)
+                (
+                    i64::from(age) * PRESSURE_SCALE / 100,
+                    i64::from(emergency) * PRESSURE_SCALE,
+                )
             });
-            let capital = 2 * i64::from(player.capital == Some(id));
-            let project =
-                crate::production::district_projects::loyalty_pressure(self.rules, self.game, id);
-            (owner_factor + capital + project).max(0)
+            let capital = PRESSURE_SCALE * i64::from(player.capital == Some(id));
+            let project = crate::production::district_projects::loyalty_pressure_units(
+                self.rules, self.game, id,
+            );
+            (
+                (age + capital + project) * i64::from(source.population),
+                emergency,
+            )
         })
     }
 
-    fn for_city(&mut self, city: CityId) -> BTreeMap<PlayerId, i64> {
+    fn for_city(
+        &mut self,
+        city: CityId,
+        mut record_source: impl FnMut(PlayerId, i64),
+    ) -> BTreeMap<PlayerId, i64> {
         let game = self.game;
         let Some(c) = game.cities.get(city) else {
             return BTreeMap::new();
         };
+        let Some(owner) = game.players.get(c.owner) else {
+            return BTreeMap::new();
+        };
         let rejections = game.systems.diplomacy.defection_rejections.get(&city);
+        let geometry = game.board.geometry();
+        let Some(center) = geometry.hex(c.plot) else {
+            return BTreeMap::new();
+        };
         let mut pressure = BTreeMap::new();
-        for (source_id, source) in game.cities.iter() {
-            let Some(player) = game.players.get(source.owner) else {
-                continue;
-            };
-            if player.kind != PlayerKind::Major {
-                continue;
+        let mut visit = |hex: Hex| {
+            // Native horizontal wrapping skips exact negative multiples of the map width.
+            let column = i64::from(hex.q) + i64::from(hex.r.div_euclid(2));
+            if game.board.wrap_x && column < 0 && column % i64::from(game.board.width) == 0 {
+                return;
             }
-            let Some(distance) = game.board.distance(c.plot, source.plot).filter(|d| *d <= 9)
-            else {
-                continue;
+            let Some(plot) = geometry.id_at(hex) else {
+                return;
             };
-            if rejections.is_some_and(|r| r.contains(&source.owner))
-                || alliance_no_pressure(game, c.owner, source.owner)
-                || ibrahim_blocks_pressure(game, c.owner, source.owner)
+            let Some(source_id) = game.board.get(plot).and_then(|p| p.city) else {
+                return;
+            };
+            let Some(source) = game.cities.get(source_id) else {
+                return;
+            };
+            let Some(player) = game.players.get(source.owner).filter(|p| p.alive) else {
+                return;
+            };
+            if source.owner != c.owner
+                && (player.kind != PlayerKind::Major
+                    || owner.team.is_some() && owner.team == player.team
+                    || owner.kind != PlayerKind::FreeCities
+                        && !(owner.met.contains(&source.owner) && player.met.contains(&c.owner))
+                    || c.liberator == Some(source.owner)
+                    || rejections.is_some_and(|r| r.contains(&source.owner))
+                    || alliance_no_pressure(game, c.owner, source.owner)
+                    || ibrahim_blocks_pressure(game, c.owner, source.owner))
             {
-                continue;
+                return;
             }
-            let value = i64::from(source.population)
-                * i64::from(10 - distance)
-                * self.source_factor(source_id, source, player);
-            let value = if self.dominance.dominates(source.owner, c.owner) {
-                value * 125 / 100
-            } else {
-                value
-            };
-            *pressure.entry(source.owner).or_default() += value;
+            let distance = geometry.distance(c.plot, plot).unwrap();
+            let factor = DISTANCE_PRESSURE[distance as usize];
+            let (mut local, emergency) = self.source_pressure(source_id, source, player);
+            if self.dominance.dominates(source.owner, c.owner) {
+                local = local * 125 / 100;
+            }
+            let value = local * factor / PRESSURE_SCALE + emergency;
+            if value != 0 {
+                *pressure.entry(source.owner).or_default() += value;
+                record_source(source.owner, value);
+            }
+        };
+        visit(center);
+        // Walk each unwrapped ring before resolving plots. Narrow maps may visit the
+        // same plot more than once, with its wrapped distance on every visit.
+        const CORNERS: [usize; 6] = [5, 3, 1, 2, 0, 4];
+        const EDGES: [usize; 6] = [3, 1, 5, 0, 4, 2];
+        for radius in 1..DISTANCE_PRESSURE.len() as i32 {
+            for (corner, edge) in CORNERS.into_iter().zip(EDGES) {
+                let corner = Hex::DIRECTIONS[corner];
+                let mut hex = Hex {
+                    q: center.q + radius * corner.q,
+                    r: center.r + radius * corner.r,
+                };
+                for _ in 0..radius {
+                    visit(hex);
+                    hex = hex.neighbor(edge);
+                }
+            }
         }
         pressure
     }
 }
+
 pub fn loyalty_yield_percent(game: &Game, city: CityId) -> i32 {
     loyalty_penalty(game, city, -50)
 }
@@ -512,7 +570,7 @@ fn resolve_revolt(
     }
     if let Some(recipient) = recipient {
         let previous_owner = city.owner;
-        game.systems.diplomacy.free_city_pressure.remove(&id);
+        game.systems.diplomacy.free_city_pressure_units.remove(&id);
         game.systems.diplomacy.defections.insert(
             id,
             DefectionIntent {
@@ -712,7 +770,12 @@ fn apply_city_loyalty(
         }
     }
     let protected = loyalty_immune(rules, game, id);
-    let pressure = citizen_pressure(rules, game, id);
+    let mut contributions = Vec::new();
+    let pressure = CitizenPressure::new(rules, game).for_city(id, |player, contribution| {
+        if kind == PlayerKind::FreeCities && player != owner {
+            contributions.push((player, contribution));
+        }
+    });
     let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
     let delta = if protected {
         0
@@ -735,15 +798,22 @@ fn apply_city_loyalty(
         )
         .total_units()
     };
-    if kind == PlayerKind::FreeCities {
-        let cumulative = game
+    for (player, amount) in contributions {
+        if let Some(total) = game
             .systems
             .diplomacy
-            .free_city_pressure
-            .entry(id)
-            .or_default();
-        for (player, amount) in pressure {
-            *cumulative.entry(player).or_default() += amount;
+            .free_city_pressure_units
+            .get_mut(&id)
+            .and_then(|totals| totals.get_mut(&player))
+        {
+            *total = total.saturating_add(amount).max(0);
+        } else if amount > 0 {
+            game.systems
+                .diplomacy
+                .free_city_pressure_units
+                .entry(id)
+                .or_default()
+                .insert(player, amount);
         }
     }
     let loyalty = add_loyalty_units(game, id, protected, delta);
@@ -751,23 +821,7 @@ fn apply_city_loyalty(
         return vec![];
     }
     if kind == PlayerKind::FreeCities {
-        let candidate = game.systems.diplomacy.free_city_pressure[&id]
-            .iter()
-            .map(|(&p, &n)| (p, n))
-            .filter(|(p, _)| {
-                game.players
-                    .get(*p)
-                    .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-                    && !game
-                        .systems
-                        .diplomacy
-                        .defection_rejections
-                        .get(&id)
-                        .is_some_and(|r| r.contains(p))
-            })
-            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-            .map(|(p, _)| p);
-        if let Some(recipient) = candidate {
+        if let Some(recipient) = free_city_defection_candidate(game, id, owner) {
             game.systems.diplomacy.defections.insert(
                 id,
                 DefectionIntent {
@@ -784,6 +838,31 @@ fn apply_city_loyalty(
         )];
     }
     vec![]
+}
+
+fn free_city_defection_candidate(game: &Game, city: CityId, owner: PlayerId) -> Option<PlayerId> {
+    let state = &game.systems.diplomacy;
+    let rejections = state.defection_rejections.get(&city);
+    let candidates =
+        state
+            .free_city_pressure_units
+            .get(&city)?
+            .iter()
+            .filter(|&(&player, &amount)| {
+                amount > 0
+                    && player != owner
+                    && game
+                        .players
+                        .get(player)
+                        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                    && !rejections.is_some_and(|players| players.contains(&player))
+            });
+    let (&player, &amount) = candidates.clone().max_by_key(|&(_, &amount)| amount)?;
+    let unique = candidates
+        .filter(|&(_, &other)| other == amount)
+        .nth(1)
+        .is_none();
+    unique.then_some(player)
 }
 
 pub(super) fn heal_moksha_units(game: &mut Game) {
@@ -828,7 +907,7 @@ pub(super) fn loyalty_breakdowns(
             if loyalty_protected_in_areas(game, id, &areas) {
                 return (id, LoyaltyBreakdown::always_full());
             }
-            let pressure = citizen_pressure.for_city(id);
+            let pressure = citizen_pressure.for_city(id, |_, _| {});
             let economy = LoyaltyEconomy::forecast(game.cities.get(id).unwrap().population, facts);
             (
                 id,
@@ -854,6 +933,10 @@ mod tests {
             (29, 10, 4860),
             (30, 10, 5120),
             (1, 0, 5120),
+            (-1, 0, 5120),
+            (-1, 1, 0),
+            (-32, -11, 0),
+            (256, 153, 1720),
         ] {
             assert_eq!(population_loyalty_units(own, foreign), expected);
             assert_eq!(population_loyalty_units(foreign, own), -expected);

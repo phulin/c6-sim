@@ -305,6 +305,7 @@ impl CityTransfer {
 
         let state = game.cities.get_mut(city).unwrap();
         state.owner = recipient;
+        state.liberator = None;
         state.amenity_rebel_rounds = 0;
         state.governor = None;
         state.worked_plots.clear();
@@ -520,7 +521,7 @@ fn clear_ownership_decisions(game: &mut Game, city: CityId) {
     diplomacy.occupations.remove(&city);
     diplomacy.defections.remove(&city);
     diplomacy.defection_rejections.remove(&city);
-    diplomacy.free_city_pressure.remove(&city);
+    diplomacy.free_city_pressure_units.remove(&city);
 }
 
 /// Destroy one physical district and its site-owned state. No completion rewards.

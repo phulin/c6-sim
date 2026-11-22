@@ -23,9 +23,11 @@ fn fixture(civilization: &str) -> (Ruleset, Game) {
     )
     .unwrap();
     // Fixed public-rule synthetic cities; retain generated units for live actors.
-    for (_, p) in game.players.iter_mut() {
+    for (id, p) in game.players.iter_mut() {
         p.civilization = "rome".into();
         p.leader = "trajan".into();
+        p.met
+            .extend([E, FOREIGN, RIVAL].into_iter().filter(|&other| other != id));
     }
     let p = game.players.get_mut(E).unwrap();
     p.civilization = civilization.into();
@@ -382,7 +384,7 @@ fn direct_accession_requires_external_response_and_survives_snapshot() {
         !game
             .systems
             .diplomacy
-            .free_city_pressure
+            .free_city_pressure_units
             .contains_key(&target)
     );
     assert_eq!(game.rng, rng);

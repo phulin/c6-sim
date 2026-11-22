@@ -222,41 +222,35 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
 #[test]
 fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
     let (r, mut g, _, home, away, _) = fixture();
-    let entertainment = g.districts.insert(District {
-        city: home,
-        kind: "entertainment_complex".into(),
-        plot: PlotId(1),
-        ..Default::default()
-    });
-    g.cities
-        .get_mut(home)
-        .unwrap()
-        .districts
-        .push(entertainment);
-    g.board.get_mut(PlotId(1)).unwrap().district = Some(entertainment);
-    for age in [
-        c6_sim::environment::Age::Dark,
-        c6_sim::environment::Age::Normal,
-        c6_sim::environment::Age::Golden,
+    g.cities.get_mut(home).unwrap().population = 3;
+    g.board.get_mut(PlotId(5)).unwrap().city = None;
+    g.board.get_mut(PlotId(4)).unwrap().city = Some(away);
+    g.cities.get_mut(away).unwrap().plot = PlotId(4);
+    for (age, factor, project) in [
+        (c6_sim::environment::Age::Dark, 128, "bread_and_circuses"),
+        (c6_sim::environment::Age::Normal, 256, "bread_and_circuses"),
+        (c6_sim::environment::Age::Golden, 384, "bread_and_circuses"),
+        (
+            c6_sim::environment::Age::Heroic,
+            384,
+            "bread_and_circuses_coastal",
+        ),
     ] {
         g.systems.environment.eras.entry(A).or_default().age = age;
-        g.cities.get_mut(home).unwrap().production =
-            Some(Production::Project("bread_and_circuses".into()));
+        g.cities.get_mut(home).unwrap().production = Some(Production::Project(project.into()));
         g.systems.culture.tourism_by_target.clear();
         culture::accrue_tourism(&mut g, A, B, 0);
         let base = diplomacy::citizen_pressure(&r, &g, away);
         let home_base = diplomacy::citizen_pressure(&r, &g, home);
-        let distance = g.board.distance(PlotId(0), PlotId(5)).unwrap();
-        let factor = match age {
-            c6_sim::environment::Age::Dark => 1,
-            c6_sim::environment::Age::Normal => 2,
-            _ => 3,
-        };
-        assert_eq!(base[&A], 5 * i64::from(10 - distance) * (factor + 2 + 1));
+        let unattenuated = 3 * (factor + 512);
+        assert_eq!(base[&A], unattenuated * 153 / 256);
         dominate(&mut g, A, B);
         let rng = g.rng.clone();
         let after = diplomacy::citizen_pressure(&r, &g, away);
-        assert_eq!(after[&A], base[&A] * 125 / 100);
+        assert_eq!(after[&A], unattenuated * 125 / 100 * 153 / 256);
+        if factor == 384 {
+            assert_eq!((base[&A], after[&A]), (1606, 2008));
+        }
         assert_eq!(after[&B], base[&B]);
         assert_eq!(diplomacy::citizen_pressure(&r, &g, home), home_base);
         g.cities.get_mut(away).unwrap().set_loyalty(50);

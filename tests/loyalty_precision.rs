@@ -3,10 +3,12 @@ mod support;
 
 use c6_sim::{
     civilization::traits,
+    congress::{ArmedKind, ArmedResult},
     culture::CityBonusKind,
     diplomacy,
-    ids::PlayerId,
-    model::{City, PlayerKind},
+    hex::Board,
+    ids::{CityId, PlayerId, PlotId},
+    model::{City, Game, Player, PlayerKind, Plot},
 };
 
 #[test]
@@ -15,6 +17,7 @@ fn fractional_loyalty_survives_until_exactly_zero() {
     let rules = &sim.rules;
     let game = &mut sim.game;
     let owner = PlayerId(0);
+    meet(game, owner, PlayerId(1));
     let distance = game
         .board
         .distance(
@@ -110,4 +113,177 @@ fn loyalty_thresholds_use_the_fraction_and_legacy_integer_json_defaults_it() {
         .set_loyalty_units(25 * City::LOYALTY_SCALE + 1);
     assert_eq!(diplomacy::loyalty_yield_percent(game, city), -50);
     assert_eq!(diplomacy::loyalty_growth_percent(game, city), -75);
+}
+
+fn meet(game: &mut Game, a: PlayerId, b: PlayerId) {
+    game.players.get_mut(a).unwrap().met.insert(b);
+    game.players.get_mut(b).unwrap().met.insert(a);
+}
+
+fn pressure_fixture(width: u32, wrap: bool) -> c6_sim::engine::Simulator {
+    let (mut sim, ..) = support::fixture();
+    sim.game.cities = Default::default();
+    sim.game.districts = Default::default();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.cities.clear();
+        player.capital = None;
+        player.met.clear();
+    }
+    sim.game.board = Board::new(width, 1, wrap, Plot::default());
+    sim
+}
+
+fn pressure_city(game: &mut Game, owner: PlayerId, column: u32, population: u32) -> CityId {
+    let id = support::city(game, owner.0, PlotId(column));
+    game.cities.get_mut(id).unwrap().population = population;
+    id
+}
+
+#[test]
+fn citizen_pressure_uses_mutual_contact_teams_and_liberation() {
+    let mut sim = pressure_fixture(24, false);
+    let rules = &sim.rules;
+    let game = &mut sim.game;
+    let own = PlayerId(0);
+    let rival = PlayerId(1);
+    let target = pressure_city(game, own, 5, 1);
+    pressure_city(game, rival, 9, 1);
+
+    let pressure = |game: &Game| diplomacy::citizen_pressure(rules, game, target);
+    assert_eq!(pressure(game), [(own, 256)].into());
+    game.players.get_mut(own).unwrap().met.insert(rival);
+    assert_eq!(pressure(game), [(own, 256)].into());
+    meet(game, own, rival);
+    assert_eq!(pressure(game), [(own, 256), (rival, 153)].into());
+    assert_eq!(
+        diplomacy::loyalty_breakdown(rules, game, target).population_units(),
+        1720
+    );
+    game.players.get_mut(own).unwrap().team = Some(4);
+    game.players.get_mut(rival).unwrap().team = Some(4);
+    assert_eq!(pressure(game), [(own, 256)].into());
+    game.players.get_mut(rival).unwrap().team = Some(5);
+    game.cities.get_mut(target).unwrap().liberator = Some(rival);
+    assert_eq!(pressure(game), [(own, 256)].into());
+
+    game.cities.get_mut(target).unwrap().liberator = None;
+    let owner = game.players.get_mut(own).unwrap();
+    owner.kind = PlayerKind::CityState;
+    owner.capital = Some(target);
+    assert_eq!(pressure(game), [(own, 512), (rival, 153)].into());
+    game.players.get_mut(rival).unwrap().kind = PlayerKind::CityState;
+    assert_eq!(pressure(game), [(own, 512)].into());
+}
+
+#[test]
+fn citizen_pressure_repeats_wrapped_rings_using_the_wrapped_distance() {
+    let mut sim = pressure_fixture(4, true);
+    let rules = &sim.rules;
+    let game = &mut sim.game;
+    let own = PlayerId(0);
+    let rival = PlayerId(1);
+    let target = pressure_city(game, own, 0, 1);
+    pressure_city(game, rival, 1, 1);
+    meet(game, own, rival);
+
+    assert_eq!(
+        diplomacy::citizen_pressure(rules, game, target),
+        [(own, 3 * 256), (rival, 5 * 230)].into()
+    );
+}
+
+#[test]
+fn free_city_pressure_applies_signed_emergency_deltas_in_ring_order() {
+    let mut sim = pressure_fixture(28, false);
+    let rules = &sim.rules;
+    let game = &mut sim.game;
+    let rival = PlayerId(1);
+    let free = game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Default::default()
+    });
+    let target = pressure_city(game, free, 12, 1);
+    let near = pressure_city(game, rival, 11, 2);
+    pressure_city(game, rival, 22, 1);
+    pressure_city(game, rival, 23, 1);
+    let emergency_target = pressure_city(game, PlayerId(0), 24, 1);
+    game.systems.congress.emergency_results.push(ArmedResult {
+        kind: ArmedKind::Nuclear,
+        target: PlayerId(0),
+        city: emergency_target,
+        restored_owner: PlayerId(0),
+        members: [rival].into(),
+        contributors: [rival].into(),
+        members_won: false,
+    });
+
+    let pressure = |game: &Game| diplomacy::citizen_pressure(rules, game, target);
+    assert_eq!(pressure(game), [(free, 256), (rival, -52)].into());
+    diplomacy::settle_city_loyalty(rules, game, target);
+    assert_eq!(
+        game.systems.diplomacy.free_city_pressure_units[&target],
+        [(rival, 0)].into()
+    );
+    game.cities.get_mut(near).unwrap().population = 1;
+    assert_eq!(pressure(game), [(free, 256), (rival, -282)].into());
+    game.systems.diplomacy.free_city_pressure_units.clear();
+    diplomacy::settle_city_loyalty(rules, game, target);
+    assert!(game.systems.diplomacy.free_city_pressure_units.is_empty());
+
+    // The western corner precedes the eastern corner within a ring.
+    let other_member = game.players.insert(Player {
+        alive: true,
+        ..Default::default()
+    });
+    game.systems.congress.emergency_results[0]
+        .members
+        .insert(other_member);
+    pressure_city(game, other_member, 3, 1);
+    pressure_city(game, other_member, 21, 11);
+    assert_eq!(
+        pressure(game),
+        [(free, 256), (rival, -282), (other_member, -212)].into()
+    );
+    diplomacy::settle_city_loyalty(rules, game, target);
+    assert_eq!(
+        game.systems.diplomacy.free_city_pressure_units[&target],
+        [(other_member, 19)].into()
+    );
+    game.systems.diplomacy.free_city_pressure_units.clear();
+    game.systems
+        .diplomacy
+        .defection_rejections
+        .insert(target, [other_member].into());
+    diplomacy::settle_city_loyalty(rules, game, target);
+    assert!(game.systems.diplomacy.free_city_pressure_units.is_empty());
+}
+
+#[test]
+fn free_city_requires_a_unique_strongest_major() {
+    let mut sim = pressure_fixture(28, false);
+    let rules = &sim.rules;
+    let game = &mut sim.game;
+    let left = PlayerId(0);
+    let right = PlayerId(1);
+    let free = game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Default::default()
+    });
+    let target = pressure_city(game, free, 12, 1);
+    pressure_city(game, left, 11, 20);
+    let right_city = pressure_city(game, right, 13, 20);
+    game.cities.get_mut(target).unwrap().set_loyalty(1);
+    diplomacy::settle_city_loyalty(rules, game, target);
+    assert_eq!(
+        game.systems.diplomacy.free_city_pressure_units[&target],
+        [(left, 4600), (right, 4600)].into()
+    );
+    assert_eq!(game.cities.get(target).unwrap().loyalty_units(), 0);
+    assert!(!game.systems.diplomacy.defections.contains_key(&target));
+
+    game.cities.get_mut(right_city).unwrap().population = 21;
+    diplomacy::settle_city_loyalty(rules, game, target);
+    assert_eq!(game.systems.diplomacy.defections[&target].recipient, right);
 }

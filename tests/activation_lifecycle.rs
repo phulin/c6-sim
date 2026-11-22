@@ -701,6 +701,9 @@ fn revolt_on_activation_selects_the_next_living_player() {
         .unwrap();
     sim.game.units.get_mut(second_settler).unwrap().plot = second_site;
     let second_city = found_city(&mut sim, second, second_settler);
+    for (owner, rival) in [(first, second), (second, first)] {
+        sim.game.players.get_mut(owner).unwrap().met.insert(rival);
+    }
     sim.game.cities.get_mut(second_city).unwrap().population = 8;
     sim.game.cities.get_mut(first_city).unwrap().loyalty = 1;
     let first_units = std::mem::take(&mut sim.game.players.get_mut(first).unwrap().units);
