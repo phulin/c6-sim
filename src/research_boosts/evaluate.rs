@@ -4,7 +4,10 @@ use crate::{
     model::*,
     rules::{Domain, Ruleset, UnitClass},
 };
-use std::{cell::OnceCell, collections::BTreeSet};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Replacement identity follows actual content regardless of the current owner's civilization.
 fn base<'a>(rules: &'a Ruleset, key: &'a str) -> &'a str {
@@ -38,6 +41,31 @@ struct ImprovedPlot<'a> {
     resource: Option<&'a str>,
 }
 
+/// Board candidates gathered on first use and shared within one ResearchTriggers pass.
+#[derive(Default)]
+pub(crate) struct ImprovementSources {
+    owned: OnceCell<BTreeMap<PlayerId, Vec<PlotId>>>,
+}
+
+impl ImprovementSources {
+    fn owned_plots(&self, game: &Game, actor: PlayerId) -> &[PlotId] {
+        self.owned
+            .get_or_init(|| {
+                let mut owned = BTreeMap::<_, Vec<_>>::new();
+                for (index, tile) in game.board.plots.iter().enumerate() {
+                    if let Some(owner) = tile.owner
+                        && tile.improvement.is_some()
+                    {
+                        owned.entry(owner).or_default().push(PlotId(index as u32));
+                    }
+                }
+                owned
+            })
+            .get(&actor)
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
 /// Derived inputs shared by one player's eligibility checks against an immutable game.
 /// Conditions that only need history, contacts, or research skip entity and plot scans.
 pub(super) struct Evaluation<'a> {
@@ -49,6 +77,7 @@ pub(super) struct Evaluation<'a> {
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     districts: OnceCell<Vec<&'a District>>,
     units: OnceCell<Vec<(UnitId, &'a Unit)>>,
+    improvement_sources: Option<&'a ImprovementSources>,
     improvements: OnceCell<Vec<ImprovedPlot<'a>>>,
 }
 
@@ -58,6 +87,7 @@ impl<'a> Evaluation<'a> {
         game: &'a Game,
         actor: PlayerId,
         player: &'a Player,
+        improvement_sources: Option<&'a ImprovementSources>,
     ) -> Self {
         Self {
             rules,
@@ -68,6 +98,7 @@ impl<'a> Evaluation<'a> {
             cities: OnceCell::new(),
             districts: OnceCell::new(),
             units: OnceCell::new(),
+            improvement_sources,
             improvements: OnceCell::new(),
         }
     }
@@ -122,26 +153,52 @@ impl<'a> Evaluation<'a> {
 
     fn improvements(&self) -> &[ImprovedPlot<'a>] {
         self.improvements.get_or_init(|| {
-            let mut improvements = Vec::new();
-            for (index, tile) in self.game.board.plots.iter().enumerate() {
-                let Some(improvement) = tile.improvement.as_ref() else {
-                    continue;
-                };
-                if improvement.pillaged || tile.owner != Some(self.actor) {
-                    continue;
-                }
-                let plot = PlotId(index as u32);
-                if crate::air::fallout_at(self.game, plot)
-                    || crate::environment::flood_at(self.game, plot)
-                {
-                    continue;
-                }
-                improvements.push(ImprovedPlot {
-                    kind: base(self.rules, &improvement.kind),
-                    resource: tile.resource.as_deref(),
-                });
-            }
-            improvements
+            let Some(sources) = self.improvement_sources else {
+                return self
+                    .game
+                    .board
+                    .plots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, tile)| {
+                        self.operating_improvement(PlotId(index as u32), tile)
+                    })
+                    .collect();
+            };
+            let owned = sources.owned_plots(self.game, self.actor);
+            // A boost quest can award an Envoy and claim a neutral tile for the
+            // City-State's capital before its turn in this pass. ResearchCompleted
+            // events run after the pass, so these claims are the only new owned sources.
+            let capital = self
+                .player
+                .capital
+                .filter(|_| self.player.kind == PlayerKind::CityState)
+                .and_then(|id| self.game.cities.get(id))
+                .filter(|city| city.owner == self.actor);
+            let capital_claims = capital
+                .into_iter()
+                .flat_map(|city| &city.territory)
+                .filter(|plot| owned.binary_search(plot).is_err());
+            owned
+                .iter()
+                .chain(capital_claims)
+                .filter_map(|&plot| self.operating_improvement(plot, self.game.board.get(plot)?))
+                .collect()
+        })
+    }
+
+    fn operating_improvement(&self, plot: PlotId, tile: &'a Plot) -> Option<ImprovedPlot<'a>> {
+        let improvement = tile.improvement.as_ref()?;
+        if improvement.pillaged
+            || tile.owner != Some(self.actor)
+            || crate::air::fallout_at(self.game, plot)
+            || crate::environment::flood_at(self.game, plot)
+        {
+            return None;
+        }
+        Some(ImprovedPlot {
+            kind: base(self.rules, &improvement.kind),
+            resource: tile.resource.as_deref(),
         })
     }
 }

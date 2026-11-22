@@ -487,3 +487,131 @@ fn public_engine_resource_farm_awards_once_and_completes_selected_research() {
         1
     );
 }
+
+#[test]
+fn quest_border_claim_supplies_improvement_boosts_in_the_same_pass() {
+    use c6_sim::{
+        Command, Simulator,
+        city_economy::next_border_tile,
+        diplomacy::Quest,
+        research::{ResearchKind, full_cost},
+    };
+
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actor = game.active_player;
+    let city_state = PlayerId(2);
+    let capital = game.players.get(city_state).unwrap().capital.unwrap();
+    let city = game.cities.get(capital).unwrap();
+    let mut territory = city.territory.iter().copied().filter(|p| *p != city.plot);
+    let [capital_mine, pillaged, flooded, fallout] =
+        std::array::from_fn(|_| territory.next().unwrap());
+    let unassigned = game
+        .board
+        .ids()
+        .find(|&p| {
+            game.board.get(p).unwrap().owner.is_none()
+                && game.board.distance(p, city.plot).unwrap() > 5
+        })
+        .unwrap();
+    let claimed = next_border_tile(&rules, &game, capital).unwrap();
+    for plot in [
+        capital_mine,
+        pillaged,
+        flooded,
+        fallout,
+        unassigned,
+        claimed,
+    ] {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.improvement = Some(Improvement {
+            kind: "mine".into(),
+            pillaged: plot == pillaged,
+        });
+    }
+    game.board.get_mut(unassigned).unwrap().owner = Some(city_state);
+    game.systems
+        .environment
+        .hazards
+        .entry(flooded)
+        .or_default()
+        .flooded = true;
+    game.systems.air.fallout.insert(fallout, game.turn + 1);
+    assert_eq!(next_border_tile(&rules, &game, capital), Some(claimed));
+    assert!(boosts::eligible(&rules, &game, city_state).is_empty());
+
+    let skip = Command::SkipUnit {
+        unit: game.players.get(actor).unwrap().units[0],
+    };
+    let mut no_claim = Simulator {
+        rules: rules.clone().into(),
+        game: game.clone(),
+    };
+    no_claim.execute(actor, skip.clone()).unwrap();
+    let p = no_claim.game.players.get(city_state).unwrap();
+    assert!(!p.boosted_techs.contains("apprenticeship"));
+    assert!(!p.boosted_civics.contains("craftsmanship"));
+
+    let masonry_cost = full_cost(&rules, &game, ResearchKind::Technology, "masonry").unwrap();
+    let p = game.players.get_mut(actor).unwrap();
+    p.technologies.insert("mining".into());
+    p.research
+        .investments
+        .insert("masonry".into(), masonry_cost - 1);
+    p.envoys.insert(city_state, 1);
+    game.systems
+        .diplomacy
+        .first_meet_envoys
+        .insert(city_state, actor);
+    game.systems
+        .diplomacy
+        .city_states
+        .get_mut(&city_state)
+        .unwrap()
+        .quests
+        .insert(actor, Quest::BoostTechnology("masonry".into()));
+    boosts::record(&mut game, actor, Event::Occurred(Historical::QuarryBuilt));
+
+    let mut direct = game.clone();
+    let actor_grants = boosts::apply(&rules, &mut direct, actor);
+    assert!(actor_grants.iter().any(|b| b.key == "masonry"));
+    assert_eq!(direct.board.get(claimed).unwrap().owner, Some(city_state));
+    let city_state_grants = boosts::apply(&rules, &mut direct, city_state);
+    assert_eq!(
+        city_state_grants
+            .iter()
+            .map(|b| b.key.as_str())
+            .collect::<Vec<_>>(),
+        ["apprenticeship", "craftsmanship"]
+    );
+
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let report = sim.execute(actor, skip).unwrap();
+    assert_eq!(sim.game.board.get(claimed).unwrap().owner, Some(city_state));
+    let expected = [
+        "Research boost: masonry",
+        "Research boost: apprenticeship",
+        "Research boost: craftsmanship",
+        "Researched masonry",
+    ];
+    let resolution: Vec<_> = report
+        .events
+        .iter()
+        .map(String::as_str)
+        .filter(|event| expected.contains(event))
+        .collect();
+    assert_eq!(resolution, expected);
+}

@@ -167,6 +167,7 @@ pub fn record(game: &mut Game, actor: PlayerId, event: Event) {
 pub mod catalog;
 mod evaluate;
 pub use catalog::{Condition, Definition, Metric};
+pub(crate) use evaluate::ImprovementSources;
 
 fn research_keys(rules: &Ruleset) -> impl Iterator<Item = (bool, &String)> {
     [(false, &rules.technologies), (true, &rules.civics)]
@@ -185,10 +186,19 @@ pub fn definitions(rules: &Ruleset) -> Vec<Definition> {
         .collect()
 }
 pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
+    eligible_with_sources(rules, game, actor, None)
+}
+
+fn eligible_with_sources(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    sources: Option<&ImprovementSources>,
+) -> Vec<Boost> {
     let Some(player) = game.players.get(actor) else {
         return vec![];
     };
-    let evaluation = evaluate::Evaluation::new(rules, game, actor, player);
+    let evaluation = evaluate::Evaluation::new(rules, game, actor, player, sources);
     research_keys(rules)
         .filter(|(civic, key)| {
             crate::research::ResearchKind::from_civic(*civic).can_receive_boost(player, key)
@@ -201,7 +211,22 @@ pub fn eligible(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Boost> {
         .collect()
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
-    eligible(rules, game, actor)
+    apply_with_sources(rules, game, actor, None)
+}
+
+impl ImprovementSources {
+    pub(crate) fn apply(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<Boost> {
+        apply_with_sources(rules, game, actor, Some(self))
+    }
+}
+
+fn apply_with_sources(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    sources: Option<&ImprovementSources>,
+) -> Vec<Boost> {
+    eligible_with_sources(rules, game, actor, sources)
         .into_iter()
         .filter(|boost| {
             crate::research::grant_boost(
