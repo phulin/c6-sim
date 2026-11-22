@@ -7,6 +7,7 @@ use c6_sim::{
     model::*,
     modifier::{Condition, Effect, Modifier, Target},
     query,
+    research::{self, ResearchKind},
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
@@ -58,6 +59,384 @@ fn settle_fixture(speed: GameSpeed, deposit: Option<&str>) -> (Ruleset, Game, Pl
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
     (rules, sim.game, actor, city)
+}
+
+fn prepare_opening_research(sim: &mut Simulator, actor: PlayerId, kind: ResearchKind, key: &str) {
+    let prerequisites = kind.definitions(&sim.rules)[key].prerequisites.clone();
+    let p = sim.game.players.get_mut(actor).unwrap();
+    let command = match kind {
+        ResearchKind::Technology => {
+            p.technologies.extend(prerequisites);
+            EngineCommand::ChooseResearch {
+                technology: key.into(),
+            }
+        }
+        ResearchKind::Civic => {
+            p.civics.extend(prerequisites);
+            p.civics.insert("code_of_laws".into());
+            sim.execute(
+                actor,
+                EngineCommand::SetPolicies {
+                    policies: vec!["discipline".into(), "urban_planning".into()],
+                },
+            )
+            .unwrap();
+            EngineCommand::ChooseCivic { civic: key.into() }
+        }
+    };
+    sim.execute(actor, command).unwrap();
+    let remaining = research::remaining_cost(&sim.rules, &sim.game, actor, kind, key).unwrap();
+    assert!(remaining > 1);
+    research::credit_income(&sim.rules, &mut sim.game, actor, kind, remaining - 1).unwrap();
+}
+
+fn working_plot(game: &Game, city: CityId) -> PlotId {
+    let center = game.cities.get(city).unwrap().plot;
+    query::workable_plots(game, city)
+        .into_iter()
+        .find(|&plot| {
+            plot != center
+                && query::is_passable_land(game.board.get(plot).unwrap())
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap()
+}
+
+fn lock_improvement(
+    sim: &mut Simulator,
+    actor: PlayerId,
+    city: CityId,
+    kind: &str,
+    terrain: Terrain,
+) -> PlotId {
+    let plot = working_plot(&sim.game, city);
+    let tile = sim.game.board.get_mut(plot).unwrap();
+    tile.terrain = terrain;
+    tile.feature = None;
+    tile.resource = None;
+    tile.improvement = Some(Improvement {
+        kind: kind.into(),
+        pillaged: false,
+    });
+    sim.execute(
+        actor,
+        EngineCommand::System(SystemCommand::CityEconomy(Command::LockTile {
+            city,
+            plot,
+            locked: true,
+        })),
+    )
+    .unwrap();
+    plot
+}
+
+fn set_production(sim: &mut Simulator, actor: PlayerId, city: CityId, production: Production) {
+    sim.execute(actor, EngineCommand::SetProduction { city, production })
+        .unwrap();
+}
+
+#[test]
+fn opening_apprenticeship_increases_current_production() {
+    let (rules, mut game, actor, city) = fixture();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("pottery".into());
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    lock_improvement(&mut sim, actor, city, "mine", Terrain::Grassland);
+    let item = Production::Building("granary".into());
+    set_production(&mut sim, actor, city, item.clone());
+    prepare_opening_research(&mut sim, actor, ResearchKind::Technology, "apprenticeship");
+    let before = query::city_yields(&sim.rules, &sim.game, city).production;
+
+    owner_activation::next_activation(&mut sim, actor);
+
+    assert!(
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .technologies
+            .contains("apprenticeship")
+    );
+    assert_eq!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&item),
+        before + 100
+    );
+}
+
+#[test]
+fn opening_cartography_increases_current_gold() {
+    let (rules, game, actor, city) = fixture();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    lock_improvement(&mut sim, actor, city, "fishing_boats", Terrain::Coast);
+    set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
+    prepare_opening_research(&mut sim, actor, ResearchKind::Technology, "cartography");
+    let before = query::city_yields(&sim.rules, &sim.game, city).gold;
+    let opening_gold = sim.game.players.get(actor).unwrap().gold;
+    let upkeep = c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
+
+    owner_activation::next_activation(&mut sim, actor);
+
+    let p = sim.game.players.get(actor).unwrap();
+    assert!(p.technologies.contains("cartography"));
+    assert_eq!(p.gold - opening_gold, before + 200 - upkeep);
+}
+
+#[test]
+fn opening_castles_credits_great_wall_culture_to_current_civic() {
+    let (rules, mut game, actor, city) = fixture();
+    let p = game.players.get_mut(actor).unwrap();
+    p.civilization = "china".into();
+    p.leader = "qin_shi_huang".into();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let wall = lock_improvement(&mut sim, actor, city, "great_wall", Terrain::Grassland);
+    let c = sim.game.cities.get(city).unwrap();
+    let adjacent = sim
+        .game
+        .board
+        .neighbors(wall)
+        .into_iter()
+        .find(|plot| *plot != c.plot && c.territory.contains(plot))
+        .unwrap();
+    sim.game.board.get_mut(adjacent).unwrap().improvement = Some(Improvement {
+        kind: "great_wall".into(),
+        pillaged: false,
+    });
+    set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
+    prepare_opening_research(&mut sim, actor, ResearchKind::Technology, "castles");
+    let before = query::player_recurring_culture(&sim.rules, &sim.game, actor);
+    let civic = &sim.game.players.get(actor).unwrap().civic_research;
+    let opening_civic = civic.invested("code_of_laws");
+
+    owner_activation::next_activation(&mut sim, actor);
+
+    let p = sim.game.players.get(actor).unwrap();
+    assert!(p.technologies.contains("castles"));
+    assert_eq!(
+        p.civic_research.invested("code_of_laws") - opening_civic,
+        before + 200
+    );
+}
+
+#[test]
+fn opening_feudalism_increases_current_faith_after_gold() {
+    let (rules, mut game, actor, city) = fixture();
+    let p = game.players.get_mut(actor).unwrap();
+    p.civilization = "india".into();
+    p.leader = "gandhi".into();
+    game.cities.get_mut(city).unwrap().modifiers.push(Modifier {
+        target: Target::City,
+        condition: Condition::HasCivic("feudalism".into()),
+        effect: Effect::FlatYields(Yields {
+            gold: 100,
+            ..Yields::ZERO
+        }),
+    });
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    lock_improvement(&mut sim, actor, city, "stepwell", Terrain::Grassland);
+    set_production(&mut sim, actor, city, Production::Unit("warrior".into()));
+    prepare_opening_research(&mut sim, actor, ResearchKind::Civic, "feudalism");
+    let p = sim.game.players.get(actor).unwrap();
+    let (opening_gold, opening_faith) = (p.gold, p.faith);
+    let before = query::city_yields(&sim.rules, &sim.game, city);
+    let upkeep = c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
+
+    owner_activation::next_activation(&mut sim, actor);
+
+    let p = sim.game.players.get(actor).unwrap();
+    assert!(p.civics.contains("feudalism"));
+    assert_eq!(p.gold - opening_gold, before.gold - upkeep);
+    assert_eq!(p.faith - opening_faith, before.faith + 100);
+}
+
+#[test]
+fn completed_monument_supplies_only_border_culture_in_its_first_activation() {
+    let (rules, mut game, actor, city) = fixture();
+    let center = game.cities.get(city).unwrap().districts[0];
+    game.districts
+        .get_mut(center)
+        .unwrap()
+        .buildings
+        .remove("monument");
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let item = Production::Building("monument".into());
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    set_production(&mut sim, actor, city, item);
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
+    let civic = sim.game.players.get(actor).unwrap().civic_research.clone();
+    let threshold = economy::border_culture_threshold_for_game(&sim.game, 0);
+    let state = sim
+        .game
+        .systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default();
+    state.border_culture = threshold - culture - 1;
+    assert_eq!(state.culture_tiles, 0);
+
+    owner_activation::next_activation(&mut sim, actor);
+
+    let state = &sim.game.systems.city_economy.cities[&city];
+    assert!(
+        sim.game
+            .districts
+            .get(center)
+            .unwrap()
+            .buildings
+            .is_installed("monument")
+    );
+    assert_eq!(state.culture_tiles, 1);
+    let track = &sim.game.players.get(actor).unwrap().civic_research;
+    assert_eq!(
+        track.invested("code_of_laws") - civic.invested("code_of_laws"),
+        culture
+    );
+}
+
+#[test]
+fn completed_shrine_supplies_faith_and_costs_gold_from_the_following_activation() {
+    let (rules, mut game, actor, city) = fixture();
+    let p = game.players.get_mut(actor).unwrap();
+    p.technologies.insert("astrology".into());
+    p.research.investments.remove("astrology");
+    let plot = working_plot(&game, city);
+    let district = game.districts.insert(District {
+        city,
+        plot,
+        kind: "holy_site".into(),
+        ..District::default()
+    });
+    game.board.get_mut(plot).unwrap().district = Some(district);
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let item = Production::Building("shrine".into());
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    set_production(&mut sim, actor, city, item);
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+
+    let district_upkeep = sim.rules.districts["holy_site"].maintenance;
+    let shrine_upkeep = sim.rules.buildings["shrine"].maintenance;
+    let shrine_faith = sim.rules.buildings["shrine"].yields.faith;
+    assert!(shrine_upkeep > 0 && shrine_faith > 0);
+    for already_complete in [false, true] {
+        let building = &sim.game.districts.get(district).unwrap().buildings;
+        assert_eq!(building.is_installed("shrine"), already_complete);
+        let expected_upkeep = district_upkeep + if already_complete { shrine_upkeep } else { 0 };
+        let before = query::city_yields(&sim.rules, &sim.game, city);
+        if already_complete {
+            assert!(before.faith >= shrine_faith);
+        }
+        let p = sim.game.players.get(actor).unwrap();
+        let (opening_gold, opening_faith) = (p.gold, p.faith);
+        let unit_upkeep =
+            c6_sim::unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor);
+
+        owner_activation::next_activation(&mut sim, actor);
+
+        let p = sim.game.players.get(actor).unwrap();
+        assert!(
+            sim.game
+                .districts
+                .get(district)
+                .unwrap()
+                .buildings
+                .is_installed("shrine")
+        );
+        assert_eq!(
+            p.gold - opening_gold,
+            before.gold - unit_upkeep - expected_upkeep
+        );
+        assert_eq!(p.faith - opening_faith, before.faith);
+    }
+}
+
+#[test]
+fn completed_factory_supplies_production_to_later_cities_in_the_same_activation() {
+    let (rules, mut game, actor, source) = fixture();
+    let source_plot = working_plot(&game, source);
+    let zone = game.districts.insert(District {
+        city: source,
+        plot: source_plot,
+        kind: "industrial_zone".into(),
+        buildings: ["workshop".into()].into(),
+        ..District::default()
+    });
+    game.board.get_mut(source_plot).unwrap().district = Some(zone);
+    game.cities.get_mut(source).unwrap().districts.push(zone);
+
+    let recipient_plot = game
+        .board
+        .ids()
+        .find(|&plot| {
+            game.board.distance(source_plot, plot) == Some(5)
+                && game
+                    .board
+                    .get(plot)
+                    .is_some_and(|tile| tile.owner.is_none() && query::is_passable_land(tile))
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+        })
+        .unwrap();
+    let recipient = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: recipient_plot,
+        population: 1,
+        loyalty: 100,
+        hp: 200,
+        territory: [recipient_plot].into(),
+        ..City::default()
+    });
+    let center = game.districts.insert(District {
+        city: recipient,
+        plot: recipient_plot,
+        kind: "city_center".into(),
+        ..District::default()
+    });
+    let tile = game.board.get_mut(recipient_plot).unwrap();
+    tile.city = Some(recipient);
+    tile.owner = Some(actor);
+    tile.district = Some(center);
+    game.cities
+        .get_mut(recipient)
+        .unwrap()
+        .districts
+        .push(center);
+    let p = game.players.get_mut(actor).unwrap();
+    p.cities.push(recipient);
+    p.technologies
+        .extend(["pottery", "apprenticeship", "industrialization"].map(str::to_owned));
+    let amenity_balance = query::amenities(&rules, &game, recipient);
+    game.cities.get_mut(recipient).unwrap().amenities_bonus -= amenity_balance;
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let factory = Production::Building("factory".into());
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, source, &factory).unwrap();
+    set_production(&mut sim, actor, source, factory);
+    c6_sim::production::add(&sim.rules, &mut sim.game, source, cost).unwrap();
+    let granary = Production::Building("granary".into());
+    set_production(&mut sim, actor, recipient, granary.clone());
+    let before = query::city_yields(&sim.rules, &sim.game, recipient).production;
+
+    owner_activation::next_activation(&mut sim, actor);
+
+    assert!(
+        sim.game
+            .districts
+            .get(zone)
+            .unwrap()
+            .building_operational("factory")
+    );
+    let c = sim.game.cities.get(recipient).unwrap();
+    assert_eq!(c.production_bank.invested(&granary), before + 300);
 }
 
 #[test]
@@ -210,7 +589,8 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
         (GameSpeed::Epic, 1500, 3040),
         (GameSpeed::Marathon, 3000, 6081),
     ] {
-        let (rules, game, actor, city) = fixture_at_speed(speed);
+        let (rules, mut game, actor, city) = fixture_at_speed(speed);
+        game.cities.get_mut(city).unwrap().housing_bonus = -20;
         let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
         choose_research(&mut sim, actor);
         sim.execute(
@@ -241,7 +621,7 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
         state.culture_tiles = 1;
         state.border_culture = next - culture - 1;
         let territory = sim.game.cities.get(city).unwrap().territory.clone();
-        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        owner_activation::next_activation(&mut sim, actor);
         let state = &sim.game.systems.city_economy.cities[&city];
         assert_eq!(state.border_culture, next - 1);
         assert_eq!(state.culture_tiles, 1);
@@ -253,12 +633,9 @@ fn cultural_expansion_uses_saved_speed_and_unscaled_turn_income() {
             sim.game.systems.city_economy.cities[&city].border_culture,
             next - 1
         );
-        let other = sim.game.active_player;
-        choose_research(&mut sim, other);
-        sim.execute(other, EngineCommand::EndTurn).unwrap();
         let culture = query::city_yields(&sim.rules, &sim.game, city).culture;
         let expected = economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
-        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        owner_activation::next_activation(&mut sim, actor);
         let state = &sim.game.systems.city_economy.cities[&city];
         assert_eq!(state.border_culture, culture - 1);
         assert_eq!(state.culture_tiles, 2);

@@ -208,11 +208,12 @@ fn settle_owner_economy(
     }
     // Capture travel speed before production can launch or accelerate an expedition.
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
-    settle_cities_and_income(rules, game, actor, events);
+    let opening_cities = settle_owner_income(rules, game, actor, events);
+    settle_cities(rules, game, actor, events, opening_cities);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 
     settle_semantic_effects(rules, game, events);
-    events.extend(crate::systems::settle_recurring_economy(rules, game, actor));
+    events.extend(crate::systems::settle_post_city_economy(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     // Bankruptcy sees recurring income, upkeep and their completion effects.
     events.extend(crate::bankruptcy::settle(rules, game, actor, opening_gold));
@@ -222,93 +223,176 @@ fn settle_owner_economy(
 struct CitySettlement {
     id: CityId,
     yields: Yields,
-    selected_production_percent: i64,
     jobs: CityJobs,
 }
 
-fn settle_cities_and_income(
+struct OwnerIncome {
+    city_gold: i32,
+    city_faith: i32,
+    city_science: i64,
+    city_culture: i64,
+    policy: Yields,
+    founder: Yields,
+    cities: Vec<CitySettlement>,
+}
+
+impl OwnerIncome {
+    fn read(rules: &Ruleset, game: &Game, actor: PlayerId) -> Self {
+        let player = game.players.get(actor).unwrap();
+        let mut income = Self {
+            city_gold: 0,
+            city_faith: 0,
+            city_science: 0,
+            city_culture: 0,
+            policy: crate::ordinary_content::policy_recurring_yields(rules, game, actor),
+            founder: crate::religion::founder_recurring_yields(rules, game, actor),
+            cities: Vec::with_capacity(player.cities.len()),
+        };
+        for (id, yields, jobs) in
+            query::owner_city_settlement_yields(rules, game, actor, &player.cities)
+        {
+            income.city_gold = income.city_gold.saturating_add(yields.gold);
+            income.city_faith = income.city_faith.saturating_add(yields.faith);
+            income.city_science += i64::from(yields.science);
+            income.city_culture += i64::from(yields.culture);
+            income.cities.push(CitySettlement { id, yields, jobs });
+        }
+        income
+    }
+
+    fn settle_research(
+        &self,
+        rules: &Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+        kind: ResearchKind,
+        events: &mut Vec<String>,
+    ) -> bool {
+        let city_total = match kind {
+            ResearchKind::Technology => self.city_science,
+            ResearchKind::Civic => self.city_culture,
+        };
+        let amount =
+            query::RecurringResearchIncome::new(rules, game, actor, self.policy, self.founder)
+                .with_city_total(kind, city_total);
+        crate::research::credit_income(rules, game, actor, kind, amount)
+            .expect("valid research track");
+        if game.flow.pending_events.is_empty() {
+            return false;
+        }
+        settle_semantic_effects(rules, game, events);
+        true
+    }
+
+    fn settle_treasury(&self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+        let siphon_losses = self.cities.iter().fold(0i64, |losses, city| {
+            losses.saturating_add(crate::espionage::settle_siphoned_city_gold(
+                game,
+                actor,
+                city.id,
+                city.yields.gold,
+            ))
+        });
+        let maintenance = query::owner_gold_maintenance(rules, game, actor);
+        let percent = crate::setup::game_difficulty::modifiers(game, actor).production_gold;
+        let p = game.players.get_mut(actor).unwrap();
+        let treasury = crate::setup::game_difficulty::add_recurring_income(
+            p.gold,
+            self.city_gold,
+            self.policy.gold,
+            percent,
+        )
+        .saturating_sub(maintenance);
+        p.gold = i64::from(treasury)
+            .saturating_sub(siphon_losses)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        if p.kind == PlayerKind::Major {
+            crate::religion::credit_founder_gold(p, self.founder.gold, percent);
+        }
+    }
+
+    fn settle_faith(&self, game: &mut Game, actor: PlayerId) {
+        let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
+        let percent = crate::setup::game_difficulty::modifiers(game, actor).science_culture_faith;
+        let p = game.players.get_mut(actor).unwrap();
+        p.faith = crate::setup::game_difficulty::add_recurring_income(
+            p.faith,
+            self.city_faith,
+            self.policy.faith,
+            percent,
+        );
+        if p.kind == PlayerKind::Major {
+            crate::religion::credit_recurring_faith(p, alliance_faith, self.founder.faith, percent);
+        }
+    }
+}
+
+fn settle_owner_income(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     events: &mut Vec<String>,
+) -> Vec<CitySettlement> {
+    // Credits and payments alone leave the income sources intact. A completed
+    // Technology or Civic can change those sources before the next stage.
+    let mut income = OwnerIncome::read(rules, game, actor);
+    if income.settle_research(rules, game, actor, ResearchKind::Technology, events) {
+        income = OwnerIncome::read(rules, game, actor);
+    }
+    income.settle_treasury(rules, game, actor);
+    if income.settle_research(rules, game, actor, ResearchKind::Civic, events) {
+        income = OwnerIncome::read(rules, game, actor);
+    }
+    income.settle_faith(game, actor);
+    income.cities
+}
+
+fn settle_cities(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+    opening: Vec<CitySettlement>,
 ) {
     let cities = game.players.get(actor).unwrap().cities.clone();
-    for &id in &cities {
+    // Share the opening Amenity and Trade Route reads as long as the cities
+    // only accrue progress. After a change, query the remaining cities live.
+    let mut cached = opening.into_iter();
+    for id in cities {
+        let Some(c) = game.cities.get(id).filter(|city| city.owner == actor) else {
+            cached = Default::default();
+            continue;
+        };
+        let previous_order = c.production.clone();
         crate::fortifications::reconcile_recovery(rules, game, id);
         if crate::production::blocked_project_order(rules, game, id) {
             game.cities.get_mut(id).unwrap().production = None;
             events.push(format!("City {} production became unavailable", id.0));
         }
-        // Recheck an idle head after settling income, environment and availability.
         crate::production::advance_queue(rules, game, id);
-    }
-    // Freeze city yields and production rates before growth and completion change
-    // the luxury assignment, power network, or other inputs.
-    let settlements: Vec<_> = query::owner_city_settlement_yields(rules, game, actor, &cities)
-        .map(|(id, yields, jobs)| CitySettlement {
-            id,
-            yields,
-            selected_production_percent: query::production_percent(rules, game, id),
-            jobs,
-        })
-        .collect();
-    let policy = crate::ordinary_content::policy_recurring_yields(rules, game, actor);
-    let (city_science, city_culture) =
-        settlements
-            .iter()
-            .fold((0i64, 0i64), |(science, culture), settlement| {
-                (
-                    science + i64::from(settlement.yields.science),
-                    culture + i64::from(settlement.yields.culture),
-                )
-            });
-    let research_income = query::RecurringResearchIncome::new(rules, game, actor, policy);
-    let science = research_income.with_city_total(ResearchKind::Technology, city_science);
-    let culture = research_income.with_city_total(ResearchKind::Civic, city_culture);
-    let mut total = Yields::ZERO;
-    let mut siphon_losses = 0i64;
-    for CitySettlement {
-        id,
-        yields,
-        selected_production_percent,
-        jobs,
-    } in settlements
-    {
-        if !game.cities.contains(id) {
-            continue;
+
+        let opening_order = game.cities.get(id).unwrap().production.clone();
+        if opening_order != previous_order {
+            cached = Default::default();
         }
-        total += yields;
-        siphon_losses = siphon_losses.saturating_add(crate::espionage::settle_siphoned_city_gold(
-            game,
-            actor,
-            id,
-            yields.gold,
-        ));
-        let c = game.cities.get(id).unwrap();
-        let recovering = c
-            .production
+        let (yields, jobs) = match cached.next() {
+            Some(settlement) => {
+                debug_assert_eq!(settlement.id, id);
+                (settlement.yields, settlement.jobs)
+            }
+            None => query::city_settlement_yields(rules, game, id),
+        };
+        let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
-        if c.production
+        if opening_order
             .as_ref()
             .is_some_and(|item| !crate::production::continuous(rules, item))
+            && (!recovering || crate::fortifications::recovery_gate(rules, game, id).is_ok())
         {
-            let paused = game
-                .cities
-                .get(id)
-                .and_then(|c| c.production.as_ref())
-                .is_some_and(|p| crate::fortifications::recovery(rules, p))
-                && crate::fortifications::recovery_gate(rules, game, id).is_err();
-            if !paused {
-                crate::production::add_modified(
-                    rules,
-                    game,
-                    id,
-                    yields.production.max(0),
-                    selected_production_percent,
-                )
+            let percent = query::production_percent(rules, game, id);
+            crate::production::add_modified(rules, game, id, yields.production.max(0), percent)
                 .expect("valid production bank");
-            }
         }
         let resolution = super::resolve_city_production(rules, game, id, true, events);
         match resolution {
@@ -327,48 +411,53 @@ fn settle_cities_and_income(
             crate::production::advance_queue(rules, game, id);
         }
 
-        // Completion effects belong to this owner before Loyalty can transfer the city.
-        let food = if resolution == ProductionResolution::Completed {
+        // Production can change growth and border inputs before Loyalty.
+        let has_effects = !game.flow.pending_events.is_empty();
+        if has_effects {
             settle_semantic_effects(rules, game, events);
+        }
+        let c = game.cities.get(id).unwrap();
+        let production_changed = has_effects
+            || resolution == ProductionResolution::Completed
+            || c.production != opening_order;
+        let food = if production_changed {
             query::city_food_with_jobs(rules, game, id, &jobs)
         } else {
             yields.food
         };
-        let old_population = game.cities.get(id).unwrap().population;
+        let old_population = c.population;
         let food = crate::city_economy::FoodBalance::new(old_population, food);
         events.extend(crate::city_economy::settle_growth(rules, game, id, food));
-        if game.cities.get(id).unwrap().population != old_population {
+        let population_changed = game.cities.get(id).unwrap().population != old_population;
+        let culture = if population_changed {
             crate::religion::on_population_changed(game, id, old_population);
+            query::city_yields(rules, game, id).culture
+        } else if production_changed {
+            query::city_culture_with_jobs(rules, game, id, &jobs)
+        } else {
+            yields.culture
+        };
+        let border_events = crate::city_economy::settle_borders(rules, game, id, culture);
+        let loyalty_before = game.cities.get(id).map(City::loyalty_units);
+        let loyalty_events = crate::diplomacy::settle_city_loyalty_with_food(rules, game, id, food);
+        let loyalty_changed = game.cities.get(id).map(City::loyalty_units) != loyalty_before;
+        // Changed Loyalty can affect Amenity allocation through conditional modifiers.
+        if production_changed
+            || population_changed
+            || !border_events.is_empty()
+            || loyalty_changed
+            || !loyalty_events.is_empty()
+        {
+            cached = Default::default();
         }
-        events.extend(crate::city_economy::settle_borders(
-            rules,
-            game,
-            id,
-            yields.culture,
-        ));
-        events.extend(crate::diplomacy::settle_city_loyalty_with_food(
-            rules, game, id, food,
-        ));
+        events.extend(border_events);
+        events.extend(loyalty_events);
         crate::city_economy::assign_citizens(rules, game, id);
+        if !game.flow.pending_events.is_empty() {
+            settle_semantic_effects(rules, game, events);
+            cached = Default::default();
+        }
     }
-    // Charge Gold maintenance for units, districts and buildings after production.
-    let maintenance = query::owner_gold_maintenance(rules, game, actor);
-    let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
-    let p = game.players.get_mut(actor).unwrap();
-    use crate::setup::game_difficulty::add_recurring_income;
-    let treasury =
-        add_recurring_income(p.gold, total.gold, policy.gold, difficulty.production_gold)
-            .saturating_sub(maintenance);
-    p.gold = i64::from(treasury)
-        .saturating_sub(siphon_losses)
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-    p.faith = add_recurring_income(
-        p.faith,
-        total.faith,
-        policy.faith,
-        difficulty.science_culture_faith,
-    );
-    crate::research::credit_yields(rules, game, actor, science, culture);
 }
 
 fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

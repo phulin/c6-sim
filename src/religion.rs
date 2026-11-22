@@ -1353,22 +1353,31 @@ pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game) {
 
 pub(crate) fn settle_recurring_income(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
-    if let Some(p) = game.players.get_mut(actor) {
-        p.add_generated_faith_saturating(alliance_faith);
-    }
-    let yields = founder_recurring_yields(rules, game, actor);
+    let founder = founder_recurring_yields(rules, game, actor);
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
-    p.add_generated_gold_saturating(crate::query::apply_percent(
-        yields.gold,
-        difficulty.production_gold,
-    ));
-    p.add_generated_faith_saturating(crate::query::apply_percent(
-        yields.faith,
+    credit_founder_gold(p, founder.gold, difficulty.production_gold);
+    credit_recurring_faith(
+        p,
+        alliance_faith,
+        founder.faith,
         difficulty.science_culture_faith,
-    ));
-    p.faith = p.faith.max(0);
-    // Recurring Science/Culture are frozen and credited with city income by settlement.
+    );
+}
+
+pub(crate) fn credit_founder_gold(player: &mut Player, founder: i32, percent: i32) {
+    player.add_generated_gold_saturating(crate::query::apply_percent(founder, percent));
+}
+
+pub(crate) fn credit_recurring_faith(
+    player: &mut Player,
+    alliance: i32,
+    founder: i32,
+    percent: i32,
+) {
+    player.add_generated_faith_saturating(alliance);
+    player.add_generated_faith_saturating(crate::query::apply_percent(founder, percent));
+    player.faith = player.faith.max(0);
 }
 /// Pure founder income; Science/Culture are sampled with ordinary settlement inputs.
 pub fn founder_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {

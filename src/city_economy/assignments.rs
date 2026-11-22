@@ -56,8 +56,11 @@ impl Assignments {
     }
 }
 
-/// Work selected before Production and revalued for Growth after completion.
-pub(crate) struct CityJobs(Vec<(Job, u32)>);
+/// Work selected before Production and revalued after completion.
+pub(crate) struct CityJobs {
+    jobs: Vec<(Job, u32)>,
+    unemployed: u32,
+}
 
 impl CityJobs {
     pub(crate) fn revalue(
@@ -71,7 +74,7 @@ impl CityJobs {
         let mut specialists = Yields::ZERO;
         // Preserve lock, explicit specialist and automatic rank priority if
         // training a Settler reduced the number of citizens before Growth.
-        for &(job, opening_count) in &self.0 {
+        for &(job, opening_count) in &self.jobs {
             if remaining == 0 {
                 break;
             }
@@ -87,7 +90,7 @@ impl CityJobs {
                 }
             }
         }
-        total + specialists
+        total + specialists + unemployed_yields(self.unemployed.min(remaining))
     }
 }
 
@@ -140,11 +143,15 @@ pub(crate) fn add_citizen_yields(
         *total += tile.yields;
     }
     *total += assignments.specialists;
-    *total += Yields {
-        gold: (i64::from(assignments.unemployed) * 100).min(i64::from(i32::MAX)) as i32,
-        ..Yields::ZERO
-    };
+    *total += unemployed_yields(assignments.unemployed);
     assignments.opening_jobs
+}
+
+fn unemployed_yields(count: u32) -> Yields {
+    Yields {
+        gold: (i64::from(count) * 100).min(i64::from(i32::MAX)) as i32,
+        ..Yields::ZERO
+    }
 }
 
 fn assess(
@@ -166,8 +173,10 @@ fn assess(
         .filter(|p| *p != c.plot && workable.contains(p))
         .take(c.population as usize)
         .collect();
-    let mut opening_jobs =
-        capture_jobs.then(|| CityJobs(locked.iter().map(|&plot| (Job::Tile(plot), 1)).collect()));
+    let mut opening_jobs = capture_jobs.then(|| CityJobs {
+        jobs: locked.iter().map(|&plot| (Job::Tile(plot), 1)).collect(),
+        unemployed: 0,
+    });
     let mut remaining = c.population - locked.len() as u32;
     let mut specialist_yields = Yields::ZERO;
     if let Some(state) = state {
@@ -184,7 +193,7 @@ fn assess(
                 if let Some(jobs) = &mut opening_jobs
                     && count > 0
                 {
-                    jobs.0.push((Job::District { id, slots }, count));
+                    jobs.jobs.push((Job::District { id, slots }, count));
                 }
                 remaining -= count;
             }
@@ -287,7 +296,7 @@ fn assess(
         .filter_map(|(index, Reverse(count))| {
             let work = ranked[index];
             if let Some(jobs) = &mut opening_jobs {
-                jobs.0.push((work.job, count));
+                jobs.jobs.push((work.job, count));
             }
             match work.job {
                 Job::Tile(_) => Some(work),
@@ -298,6 +307,9 @@ fn assess(
             }
         })
         .collect();
+    if let Some(jobs) = &mut opening_jobs {
+        jobs.unemployed = unemployed;
+    }
     Assignments {
         locked,
         ranked_tiles,

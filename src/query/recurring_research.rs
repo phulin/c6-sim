@@ -1,4 +1,4 @@
-use super::{at_war, city_yields, modifiers, owner_city_yields};
+use super::{at_war, modifiers, owner_city_yields};
 use crate::{
     civilization::{self, complete},
     diplomacy::{CULTURE_SHARE_DIVISOR, cultural_alliance_partner},
@@ -87,9 +87,8 @@ pub fn apply_recurring_culture(culture: i64, percent: i32) -> i32 {
     apply_recurring_science(culture, percent)
 }
 
-/// Combines national recurring sources with pre-summed city yields in hundredths.
-/// Settlement samples both tracks before city accrual. Research credit applies the
-/// owner's generation gate, which also governs one-time income.
+/// Combines live national modifiers with sampled city and national recurring income.
+/// Research credit applies the owner's generation gate.
 pub(crate) struct RecurringResearchIncome<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
@@ -99,13 +98,19 @@ pub(crate) struct RecurringResearchIncome<'a> {
 }
 
 impl<'a> RecurringResearchIncome<'a> {
-    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, actor: PlayerId, policy: Yields) -> Self {
+    pub(crate) fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        policy: Yields,
+        founder: Yields,
+    ) -> Self {
         Self {
             rules,
             game,
             actor,
             policy,
-            founder: religion::founder_recurring_yields(rules, game, actor),
+            founder,
         }
     }
 
@@ -159,14 +164,13 @@ fn preview(rules: &Ruleset, game: &Game, actor: PlayerId, kind: ResearchKind) ->
     let Some(player) = game.players.get(actor) else {
         return 0;
     };
-    let city_total = player
-        .cities
-        .iter()
-        .map(|&id| i64::from(research_yield(kind, city_yields(rules, game, id))))
+    let city_total = owner_city_yields(rules, game, actor, &player.cities)
+        .map(|(_, yields)| i64::from(research_yield(kind, yields)))
         .sum();
     let policy = ordinary_content::policy_recurring_yields(rules, game, actor);
-    let income =
-        RecurringResearchIncome::new(rules, game, actor, policy).with_city_total(kind, city_total);
+    let founder = religion::founder_recurring_yields(rules, game, actor);
+    let income = RecurringResearchIncome::new(rules, game, actor, policy, founder)
+        .with_city_total(kind, city_total);
     player.generated_income(income)
 }
 

@@ -9,7 +9,7 @@ pub use score::{ScoreBreakdown, score_breakdown};
 use serde::{Deserialize, Serialize};
 pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
-pub(crate) use upkeep::{settle_end_turn, settle_recurring_economy};
+pub(crate) use upkeep::{settle_end_turn, settle_post_city_economy};
 pub(crate) use victory::{
     DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_counts, religious_majority_counts,
     victories_at_activation, victory_after_action,

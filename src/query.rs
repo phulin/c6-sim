@@ -480,7 +480,7 @@ pub(crate) fn owner_city_yields<'a>(
     owner_city_yield_facts(rules, game, owner, cities).map(|(id, facts)| (id, facts.yields))
 }
 
-/// Sample opening yields and the jobs responsible for them in one assignment pass.
+/// Batch opening yields and citizen jobs while the owner shares one set of inputs.
 pub(crate) fn owner_city_settlement_yields<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -496,6 +496,20 @@ pub(crate) fn owner_city_settlement_yields<'a>(
     })
 }
 
+/// Sample city yields and the jobs responsible for them before Production.
+pub(crate) fn city_settlement_yields(
+    rules: &Ruleset,
+    game: &Game,
+    id: CityId,
+) -> (Yields, CityJobs) {
+    let city = game.cities.get(id).expect("settling city exists");
+    let facts = city_yields_inner(rules, game, id, city, None, None, true);
+    (
+        facts.yields,
+        facts.opening_jobs.expect("requested opening jobs"),
+    )
+}
+
 /// Revalue the opening workforce and all city Food sources after Production.
 pub(crate) fn city_food_with_jobs(
     rules: &Ruleset,
@@ -509,6 +523,19 @@ pub(crate) fn city_food_with_jobs(
     let inputs = CityYieldInputs::for_food(rules, game, id, city);
     let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
     inputs.food_projection(rules, game, id)(yields.food, yields.production)
+}
+
+/// Revalue the opening workforce and current city Culture sources for borders.
+pub(crate) fn city_culture_with_jobs(
+    rules: &Ruleset,
+    game: &Game,
+    id: CityId,
+    jobs: &CityJobs,
+) -> i32 {
+    let city = game.cities.get(id).expect("settling city exists");
+    let inputs = city_yield_inputs(rules, game, id, city, None, None, true);
+    let yields = jobs.revalue(rules, game, id, city.population, inputs.initial);
+    inputs.finish(rules, game, id, yields).culture
 }
 
 /// Recurring unit, district and building Gold costs in hundredths.
