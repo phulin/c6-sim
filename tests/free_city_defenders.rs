@@ -3,12 +3,14 @@ mod support;
 
 use c6_sim::{
     Simulator,
+    capital::CapitalIdentity,
     diplomacy::{self, Command, DefectionKind},
-    engine::{AttackMode, AttackTarget},
+    engine::{self, AttackMode, AttackTarget},
     espionage::{self, Mission, MissionState, Spy},
     ids::*,
     model::{Era, Game, PlayerKind, Terrain},
     rng::Rng,
+    systems::SystemCommand,
 };
 
 const CHALLENGER: PlayerId = PlayerId(0);
@@ -36,6 +38,93 @@ fn defenders(game: &Game, city: CityId) -> Vec<(UnitId, &str, PlotId)> {
             (id, unit.kind.as_str(), unit.plot)
         })
         .collect()
+}
+
+fn last_city(founded: bool) -> (Simulator, CityId, UnitId) {
+    let (mut sim, city) = pressured_city();
+    let spare = sim.game.players.get(OUTGOING).unwrap().cities[1];
+    engine::transfer_city(&sim.rules, &mut sim.game, spare, CHALLENGER).unwrap();
+    if founded {
+        let state = sim.game.cities.get(city).unwrap();
+        let player = sim.game.players.get_mut(OUTGOING).unwrap();
+        player.capital = Some(city);
+        player.capital_identity = Some(CapitalIdentity {
+            first_founded_plot: state.plot,
+            domination_city: city,
+        });
+    } else {
+        // A player can obtain a city through transfer before founding their own.
+        sim.game.cities.get_mut(city).unwrap().founder = CHALLENGER;
+    }
+    let settler = support::unit(&mut sim, OUTGOING.0, "settler", PlotId(100));
+    sim.game.units.get_mut(settler).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    support::activate(&mut sim, CHALLENGER);
+    (sim, city, settler)
+}
+
+#[test]
+fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
+    for founded in [true, false] {
+        let (mut sim, city, settler) = last_city(founded);
+        assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, city) < 0);
+        let outcome = sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
+        let recipient = sim.game.cities.get(city).unwrap().owner;
+        assert_eq!(
+            sim.game.players.get(recipient).unwrap().kind,
+            PlayerKind::FreeCities
+        );
+        let former = sim.game.players.get(OUTGOING).unwrap();
+        assert!(former.cities.is_empty());
+        assert!(former.capital.is_none());
+        assert_eq!(former.capital_identity.is_some(), founded);
+        assert_eq!(former.alive, !founded);
+        if founded {
+            assert_eq!(sim.game.active_player, recipient);
+            assert!(former.units.is_empty());
+            assert!(!sim.game.units.contains(settler));
+            assert!(
+                !outcome
+                    .events
+                    .iter()
+                    .any(|event| event == &format!("Turn {} player {}", sim.game.turn, OUTGOING.0))
+            );
+        } else {
+            assert_eq!(sim.game.active_player, OUTGOING);
+            assert_eq!(former.units, [settler]);
+            assert!(sim.game.units.get(settler).unwrap().movement > c6_sim::MovementPoints::ZERO);
+        }
+    }
+}
+
+#[test]
+fn accepting_court_of_love_on_the_final_city_removes_remaining_units() {
+    let (mut sim, city, settler) = last_city(true);
+    let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
+    challenger.civilization = "france".into();
+    challenger.leader = "eleanor".into();
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+    assert_eq!(
+        sim.game.systems.diplomacy.defections[&city].kind,
+        DefectionKind::CourtOfLove
+    );
+    assert!(sim.game.players.get(OUTGOING).unwrap().alive);
+    assert!(sim.game.units.contains(settler));
+
+    sim.execute(
+        CHALLENGER,
+        engine::Command::System(SystemCommand::Diplomacy(Command::RespondDefection {
+            city,
+            accept: true,
+        })),
+    )
+    .unwrap();
+
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
+    let former = sim.game.players.get(OUTGOING).unwrap();
+    assert!(!former.alive);
+    assert!(former.cities.is_empty());
+    assert!(former.units.is_empty());
+    assert!(!sim.game.units.contains(settler));
 }
 
 #[test]

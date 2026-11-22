@@ -187,8 +187,9 @@ fn declaration_preserves_casus_and_conquest_penalty_profile() {
         population: 6,
         ..Default::default()
     });
-    d::record_city_capture(&mut g, a, city, enemy, false);
-    assert!(d::grievances(&g, enemy, a) > 0);
+    d::record_city_capture(&mut g, a, city, enemy);
+    assert_eq!(d::grievances(&g, enemy, a), 0);
+    assert_eq!(d::grievances(&g, PlayerId(3), a), 0);
     assert_eq!(
         c6_sim::civilization::complete::effective_war_penalties(&g, a, d::CasusBelli::Surprise),
         d::CasusBelli::Surprise

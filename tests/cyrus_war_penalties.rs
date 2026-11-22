@@ -148,6 +148,15 @@ fn event_cost(sim: &Simulator, reason: &str) -> i32 {
         .map(|g| g.remaining)
         .sum()
 }
+
+fn resolve(sim: &mut Simulator, city: CityId, disposition: CaptureDisposition) {
+    sim.execute(
+        PlayerId(0),
+        Command::System(SystemCommand::ResolveCapturedCity { city, disposition }),
+    )
+    .unwrap();
+}
+
 #[test]
 fn declaration_keeps_surprise_identity_and_movement_callback() {
     for (cyrus, expected) in [(true, 100), (false, 150)] {
@@ -171,50 +180,180 @@ fn declaration_keeps_surprise_identity_and_movement_callback() {
     }
 }
 #[test]
-fn combat_capture_then_raze_uses_formal_cost_and_occupation_credit() {
-    for (cyrus, declaration, occupied, total) in [(true, 100, 20, 60), (false, 150, 30, 90)] {
+fn combat_capture_then_raze_charges_only_the_raze_cost() {
+    for (cyrus, declaration, total) in [(true, 100, 60), (false, 150, 90)] {
         let (mut sim, city, unit) = fixture(cyrus);
         declare(&mut sim);
         capture(&mut sim, city, unit);
-        assert_eq!(event_cost(&sim, "city occupied"), occupied);
-        assert_eq!(
-            sim.game.systems.diplomacy.occupations[&city].grievances,
-            occupied
-        );
-        sim.execute(
-            PlayerId(0),
-            Command::System(SystemCommand::ResolveCapturedCity {
-                city,
-                disposition: CaptureDisposition::Raze,
-            }),
-        )
-        .unwrap();
+        assert_eq!(event_cost(&sim, "city occupied"), 0);
+        assert!(!sim.game.cities.get(city).unwrap().occupied);
+        assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
+        assert_eq!(sim.game.systems.diplomacy.conquests.len(), 1);
+        resolve(&mut sim, city, CaptureDisposition::Raze);
         assert!(!sim.game.cities.contains(city));
         assert_eq!(balance(&sim), declaration + total);
+        assert_eq!(event_cost(&sim, "city razed"), total);
+        assert_eq!(event_cost(&sim, "city occupied"), 0);
         assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
+        assert_eq!(sim.game.systems.diplomacy.conquests.len(), 1);
     }
 }
 #[test]
-fn liberation_keeps_existing_reduction_after_normalized_capture() {
-    for (cyrus, declaration, occupied) in [(true, 100, 20), (false, 150, 30)] {
+fn liberation_applies_its_reduction_without_an_occupation_charge() {
+    for (cyrus, declaration) in [(true, 100), (false, 150)] {
         let (mut sim, city, unit) = fixture(cyrus);
         declare(&mut sim);
         capture(&mut sim, city, unit);
-        assert_eq!(balance(&sim), declaration + occupied);
-        sim.execute(
-            PlayerId(0),
-            Command::System(SystemCommand::ResolveCapturedCity {
-                city,
-                disposition: CaptureDisposition::Liberate,
-            }),
-        )
-        .unwrap();
+        assert_eq!(balance(&sim), declaration);
+        resolve(&mut sim, city, CaptureDisposition::Liberate);
         assert_eq!(sim.game.cities.get(city).unwrap().owner, PlayerId(1));
-        // Existing approximation reduces each grievance event by population * 5.
-        assert_eq!(balance(&sim), declaration - 20 + (occupied - 20).max(0));
+        assert_eq!(balance(&sim), declaration - 20);
+        assert_eq!(event_cost(&sim, "city occupied"), 0);
         assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
     }
 }
+
+#[test]
+fn pending_capture_with_legacy_occupation_keeps_its_existing_charge() {
+    for disposition in [CaptureDisposition::Keep, CaptureDisposition::Raze] {
+        let (mut sim, city, unit) = fixture(true);
+        declare(&mut sim);
+        capture(&mut sim, city, unit);
+        sim.game.cities.get_mut(city).unwrap().occupied = true;
+        sim.game.systems.diplomacy.occupations.insert(
+            city,
+            d::Occupation {
+                occupier: PlayerId(0),
+                victim: PlayerId(1),
+                grievances: 20,
+            },
+        );
+        d::add_grievances(&mut sim.game, PlayerId(1), PlayerId(0), 20, "city occupied");
+        let json = sim.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
+
+        resolve(&mut restored, city, disposition);
+
+        assert_eq!(event_cost(&restored, "city occupied"), 20);
+        assert_eq!(
+            event_cost(&restored, "city razed"),
+            if disposition == CaptureDisposition::Raze {
+                40
+            } else {
+                0
+            }
+        );
+        assert_eq!(restored.game.systems.diplomacy.conquests.len(), 1);
+    }
+}
+
+#[test]
+fn city_state_conquest_and_raze_use_contacts_from_before_capture_visibility() {
+    use c6_sim::engine::transfer_city;
+
+    let (mut sim, city, attacker) = fixture(false);
+    let (captor, victim, witness) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let spare = sim.game.players.get(victim).unwrap().cities[1];
+    transfer_city(&sim.rules, &mut sim.game, spare, witness).unwrap();
+    sim.game.players.get_mut(victim).unwrap().kind = PlayerKind::CityState;
+    let late_witness = sim.game.players.insert(Player {
+        name: "Late witness".into(),
+        alive: true,
+        kind: PlayerKind::Major,
+        civilization: "rome".into(),
+        leader: "trajan".into(),
+        government: "chiefdom".into(),
+        government_history: c6_sim::government::initial_history("chiefdom"),
+        ..Default::default()
+    });
+    sim.game.diplomacy.relation_mut(victim, captor).at_war = true;
+    sim.game
+        .diplomacy
+        .relation_mut(late_witness, witness)
+        .friendship = true;
+    // These units become visible to each other at the capture's visibility checkpoint.
+    let meeting = PlotId(100);
+    for (owner, plot) in [
+        (victim, meeting),
+        (late_witness, sim.game.board.neighbors(meeting)[0]),
+    ] {
+        let id = sim.game.units.insert(Unit {
+            owner,
+            kind: "warrior".into(),
+            plot,
+            hp: 100,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(owner).unwrap().units.push(id);
+    }
+    assert!(sim.game.players.get(witness).unwrap().met.contains(&victim));
+    assert!(
+        !sim.game
+            .players
+            .get(late_witness)
+            .unwrap()
+            .met
+            .contains(&victim)
+    );
+
+    capture(&mut sim, city, attacker);
+
+    assert!(
+        sim.game
+            .players
+            .get(late_witness)
+            .unwrap()
+            .met
+            .contains(&victim)
+    );
+    assert_eq!(d::grievances(&sim.game, witness, captor), 50);
+    assert_eq!(d::grievances(&sim.game, late_witness, captor), 0);
+    assert_eq!(d::grievances(&sim.game, victim, captor), 0);
+    let json = sim.snapshot_json().unwrap();
+    let mut kept = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
+    resolve(&mut kept, city, CaptureDisposition::Keep);
+    assert_eq!(d::grievances(&kept.game, victim, captor), 20);
+    assert_eq!(d::grievances(&kept.game, witness, captor), 50);
+    assert_eq!(d::grievances(&kept.game, late_witness, captor), 0);
+
+    let mut razed = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
+    resolve(&mut razed, city, CaptureDisposition::Raze);
+    assert_eq!(d::grievances(&razed.game, victim, captor), 60);
+    assert_eq!(d::grievances(&razed.game, witness, captor), 100);
+    assert_eq!(d::grievances(&razed.game, late_witness, captor), 0);
+    assert_eq!(razed.game.systems.diplomacy.conquests.len(), 1);
+    let observed = serde_json::to_value(d::observe(&kept.rules, &kept.game, captor)).unwrap();
+    assert!(
+        observed["conquests"][0]
+            .get("city_state_observers")
+            .is_none()
+    );
+}
+
+#[test]
+fn defeating_a_major_charges_elimination_at_capture_and_occupation_at_keep() {
+    let (mut sim, city, attacker) = fixture(true);
+    let (captor, victim, observer) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let spare = sim.game.players.get(victim).unwrap().cities[1];
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, spare, observer).unwrap();
+    sim.game
+        .players
+        .get_mut(observer)
+        .unwrap()
+        .met
+        .remove(&victim);
+    declare(&mut sim);
+
+    capture(&mut sim, city, attacker);
+
+    assert!(!sim.game.players.get(victim).unwrap().alive);
+    assert_eq!(d::grievances(&sim.game, observer, captor), 150);
+    assert_eq!(event_cost(&sim, "city occupied"), 0);
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+    assert_eq!(event_cost(&sim, "city occupied"), 20);
+    assert_eq!(d::grievances(&sim.game, observer, captor), 150);
+}
+
 #[test]
 fn raw_surprise_snapshot_uses_current_identity_for_future_capture_penalties() {
     let (mut sim, city, unit) = fixture(false);
@@ -224,6 +363,7 @@ fn raw_surprise_snapshot_uses_current_identity_for_future_capture_penalties() {
     let json = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
     capture(&mut restored, city, unit);
+    resolve(&mut restored, city, CaptureDisposition::Keep);
     assert_eq!(event_cost(&restored, "city occupied"), 20);
     assert_eq!(event_cost(&restored, "war declaration"), 150);
     assert_eq!(
@@ -233,7 +373,7 @@ fn raw_surprise_snapshot_uses_current_identity_for_future_capture_penalties() {
 }
 #[test]
 fn penalty_normalization_uses_captor_not_opponent_identity() {
-    let (mut sim, city, _) = fixture(false);
+    let (mut sim, city, unit) = fixture(false);
     sim.game.players.get_mut(PlayerId(1)).unwrap().civilization = "persia".into();
     sim.game.players.get_mut(PlayerId(1)).unwrap().leader = "cyrus".into();
     sim.game.systems.diplomacy.wars.insert(
@@ -244,8 +384,13 @@ fn penalty_normalization_uses_captor_not_opponent_identity() {
             casus_belli: CasusBelli::Surprise,
         },
     );
-    d::record_city_capture(&mut sim.game, PlayerId(0), city, PlayerId(1), false);
-    assert_eq!(balance(&sim), 37);
+    sim.game
+        .diplomacy
+        .relation_mut(PlayerId(0), PlayerId(1))
+        .at_war = true;
+    capture(&mut sim, city, unit);
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+    assert_eq!(balance(&sim), 30);
 }
 
 #[test]
@@ -276,14 +421,21 @@ fn peace_ceding_retains_normalized_occupation_cost() {
         let (mut sim, city, unit) = fixture(cyrus);
         declare(&mut sim);
         capture(&mut sim, city, unit);
-        sim.execute(
-            PlayerId(0),
-            Command::System(SystemCommand::ResolveCapturedCity {
-                city,
-                disposition: CaptureDisposition::Keep,
-            }),
-        )
-        .unwrap();
+        assert_eq!(balance(&sim), declaration);
+        assert!(!sim.game.cities.get(city).unwrap().occupied);
+        let keep = Command::System(SystemCommand::ResolveCapturedCity {
+            city,
+            disposition: CaptureDisposition::Keep,
+        });
+        sim.execute(PlayerId(0), keep.clone()).unwrap();
+        assert!(sim.execute(PlayerId(0), keep).is_err());
+        assert!(sim.game.cities.get(city).unwrap().occupied);
+        assert_eq!(event_cost(&sim, "city occupied"), occupied);
+        assert_eq!(
+            sim.game.systems.diplomacy.occupations[&city].grievances,
+            occupied
+        );
+        assert_eq!(sim.game.systems.diplomacy.conquests.len(), 1);
         sim.game.turn += 10;
         let terms = d::Terms {
             peace: true,
@@ -315,4 +467,46 @@ fn peace_ceding_retains_normalized_occupation_cost() {
         assert_eq!(event_cost(&sim, "city ceded at peace"), occupied);
         assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
     }
+}
+
+#[test]
+fn keeping_after_accepting_peace_charges_cession_and_clears_occupation() {
+    let (mut sim, city, unit) = fixture(true);
+    declare(&mut sim);
+    sim.game.turn += 10;
+    let terms = d::Terms {
+        peace: true,
+        ..Default::default()
+    };
+    sim.game.active_player = PlayerId(1);
+    sim.execute(
+        PlayerId(1),
+        Command::System(SystemCommand::Diplomacy(d::Command::Propose {
+            target: PlayerId(0),
+            give: terms.clone(),
+            receive: terms,
+            duration: 10,
+        })),
+    )
+    .unwrap();
+    sim.game.active_player = PlayerId(0);
+    capture(&mut sim, city, unit);
+    sim.execute(
+        PlayerId(0),
+        Command::System(SystemCommand::Diplomacy(d::Command::Respond {
+            offer: 0,
+            accept: true,
+        })),
+    )
+    .unwrap();
+    assert_eq!(balance(&sim), 100);
+    assert!(sim.game.systems.pending_captures.contains_key(&city));
+
+    resolve(&mut sim, city, CaptureDisposition::Keep);
+
+    assert_eq!(event_cost(&sim, "city occupied"), 20);
+    assert_eq!(event_cost(&sim, "city ceded at peace"), 20);
+    assert_eq!(balance(&sim), 140);
+    assert!(!sim.game.cities.get(city).unwrap().occupied);
+    assert!(!sim.game.systems.diplomacy.occupations.contains_key(&city));
 }

@@ -10,15 +10,13 @@ use crate::{
 pub(crate) struct Plan {
     actor: PlayerId,
     city: CityId,
+    previous_owner: PlayerId,
     resolution: Resolution,
 }
 
 enum Resolution {
     Keep,
-    Raze {
-        raze: CityRaze,
-        previous_owner: PlayerId,
-    },
+    Raze(CityRaze),
     Liberate(CityTransfer),
 }
 
@@ -44,11 +42,9 @@ pub(crate) fn prepare(
     }
     let resolution = match choice {
         CaptureDisposition::Keep => Resolution::Keep,
-        CaptureDisposition::Raze => Resolution::Raze {
-            raze: lifecycle::prepare_city_raze(game, city)
-                .map_err(|_| "city disposition unavailable")?,
-            previous_owner: pending.previous_owner,
-        },
+        CaptureDisposition::Raze => Resolution::Raze(
+            lifecycle::prepare_city_raze(game, city).map_err(|_| "city disposition unavailable")?,
+        ),
         CaptureDisposition::Liberate => {
             Resolution::Liberate(CityTransfer::prepare_liberation(rules, game, city)?)
         }
@@ -56,6 +52,7 @@ pub(crate) fn prepare(
     Ok(Plan {
         actor,
         city,
+        previous_owner: pending.previous_owner,
         resolution,
     })
 }
@@ -65,16 +62,17 @@ impl Plan {
         let Self {
             actor,
             city,
+            previous_owner,
             resolution,
         } = self;
         game.systems.pending_captures.remove(&city);
         match resolution {
-            Resolution::Keep => vec![format!("Kept captured city {}", city.0)],
-            Resolution::Raze {
-                raze,
-                previous_owner,
-            } => {
-                crate::diplomacy::record_city_capture(game, actor, city, previous_owner, true);
+            Resolution::Keep => {
+                crate::diplomacy::record_city_occupation(game, actor, city, previous_owner);
+                vec![format!("Kept captured city {}", city.0)]
+            }
+            Resolution::Raze(raze) => {
+                crate::diplomacy::record_city_raze(game, actor, city, previous_owner);
                 lifecycle::apply_city_raze(rules, game, raze);
                 vec![format!("Razed captured city {}", city.0)]
             }

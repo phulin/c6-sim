@@ -643,12 +643,7 @@ impl DefectionResponse {
             c.loyalty = 100;
             c.occupied = false;
             let plots = c.territory.clone();
-            if let Some(p) = game.players.get_mut(intent.previous_owner)
-                && p.cities.is_empty()
-                && p.units.is_empty()
-            {
-                p.alive = false;
-            }
+            loyalty::settle_loyalty_city_loss(rules, game, intent.previous_owner);
             if intent.kind == DefectionKind::FreeCity
                 && let Some(moment) =
                     crate::environment::city_return_to_original_owner(game, actor, city)

@@ -133,6 +133,18 @@ fn append_grievances(
         reason: reason.into(),
     });
 }
+pub(super) fn add_direct_grievances(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+    reason: &str,
+) {
+    let percent = (100 + crate::congress::grievance_percent(game, offender, victim)).max(0);
+    let adjusted = (i64::from(amount) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX));
+    append_grievances(game, victim, offender, adjusted as i32, reason);
+}
+
 pub fn add_grievances(
     game: &mut Game,
     victim: PlayerId,
@@ -158,23 +170,13 @@ pub fn add_grievances(
             (percent > 0).then_some((id, (i64::from(amount) * i64::from(percent) / 100) as i32))
         })
         .collect();
-    let adjusted = |game: &Game, victim, amount| {
-        let percent = (100 + crate::congress::grievance_percent(game, offender, victim)).max(0);
-        (i64::from(amount) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
-    };
-    append_grievances(
-        game,
-        victim,
-        offender,
-        adjusted(game, victim, amount),
-        reason,
-    );
+    add_direct_grievances(game, victim, offender, amount, reason);
     for (player, points) in sympathizers {
-        append_grievances(
+        add_direct_grievances(
             game,
             player,
             offender,
-            adjusted(game, player, points),
+            points,
             "transgression against friend or ally",
         );
     }
@@ -938,7 +940,11 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
                             && matches!(g.kind,GossipKind::CityCaptured{city,previous_owner} if city==c.city && previous_owner==c.victim)
                     })
             })
-            .cloned()
+            .map(|conquest| {
+                let mut visible = conquest.clone();
+                visible.city_state_observers.clear();
+                visible
+            })
             .collect(),
         offers: s
             .offers
@@ -1187,6 +1193,14 @@ pub(super) fn validate_negotiation_state(game: &Game) -> Result<(), String> {
             || [c.conqueror, c.victim, c.founder]
                 .iter()
                 .any(|&id| !exists(id))
+            || c.city_state_observers.iter().any(|&id| {
+                id == c.conqueror
+                    || id == c.victim
+                    || game
+                        .players
+                        .get(id)
+                        .is_none_or(|p| p.kind != PlayerKind::Major)
+            })
         {
             return Err("invalid conquest history".into());
         }
@@ -1336,7 +1350,18 @@ pub fn on_game_event(
                 },
                 1,
             );
-            record_city_capture(game, *actor, *city, *previous_owner, false);
+            record_city_capture(game, *actor, *city, *previous_owner);
+            if game
+                .players
+                .get(*actor)
+                .is_some_and(|p| p.kind != PlayerKind::Major)
+                && game
+                    .cities
+                    .get(*city)
+                    .is_some_and(|state| state.owner == *actor)
+            {
+                record_city_occupation(game, *actor, *city, *previous_owner);
+            }
         }
         GameEvent::CityLiberated { actor, city } => record_city_liberation(game, *actor, *city),
         GameEvent::ResearchCompleted { actor, key, civic } => {

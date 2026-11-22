@@ -2162,7 +2162,7 @@ fn combat(
                     let city = game.cities.get_mut(c).unwrap();
                     city.hp = 100;
                     city.population = population;
-                    city.occupied = true;
+                    city.occupied = false;
                     if city.founder != attacker.owner {
                         crate::diplomacy::write_loyalty(rules, game, c, |_| 50);
                     }

@@ -167,7 +167,7 @@ fn military_capture_preserves_population_normalization_occupation_and_snapshot_r
     assert_eq!(s.snapshot_json().unwrap(), loaded.snapshot_json().unwrap());
     let c = s.game.cities.get(city).unwrap();
     assert_eq!(c.population, 6);
-    assert!(c.occupied);
+    assert!(!c.occupied);
     assert_eq!(c.amenities_bonus, 0);
     assert_eq!(c.religion_followers.values().sum::<u32>(), 6);
     assert_eq!(s.game.systems.religion.population[&city], 6);
@@ -389,7 +389,7 @@ fn removed_ability_uses_ordinary_conquest_population_loss() {
     assert_eq!(c.religion_followers.values().sum::<u32>(), 5);
     assert_eq!(s.game.systems.religion.population[&city], 5);
     assert_eq!(benefits(&s, city), (0, 0));
-    assert!(c.occupied);
+    assert!(!c.occupied);
 }
 
 #[test]
@@ -402,7 +402,7 @@ fn large_city_capture_loses_a_quarter_and_normalizes_followers() {
     assert_eq!(captured.population, 13);
     assert_eq!(captured.religion_followers.values().sum::<u32>(), 13);
     assert_eq!(s.game.systems.religion.population[&city], 13);
-    assert!(captured.occupied);
+    assert!(!captured.occupied);
 
     disposition(&mut s, city, CaptureDisposition::Keep);
     capture(&mut s, R, city);

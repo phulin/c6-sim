@@ -1586,47 +1586,168 @@ fn validate_casus_belli(
         Err("casus belli conditions unmet".into())
     }
 }
-/// Called after the ownership lifecycle; pass the previous owner explicitly.
-pub fn record_city_capture(
+/// Record the military capture after ownership changes and before visibility refresh.
+pub fn record_city_capture(game: &mut Game, attacker: PlayerId, city: CityId, previous: PlayerId) {
+    let Some(state) = game
+        .cities
+        .get(city)
+        .filter(|state| state.owner == attacker)
+    else {
+        return;
+    };
+    let founder = state.founder;
+    let Some(victim) = game.players.get(previous) else {
+        return;
+    };
+    let eliminated_major = victim.kind == PlayerKind::Major && victim.cities.is_empty();
+    let city_state_observers: BTreeSet<_> =
+        if victim.kind == PlayerKind::CityState && victim.cities.is_empty() {
+            game.players
+                .iter()
+                .filter(|(id, player)| {
+                    *id != attacker
+                        && player.alive
+                        && player.kind == PlayerKind::Major
+                        && player.met.contains(&previous)
+                })
+                .map(|(id, _)| id)
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+    for &observer in &city_state_observers {
+        add_direct_grievances(game, observer, attacker, 50, "city-state conquered");
+    }
+    game.systems.diplomacy.conquests.push(Conquest {
+        city,
+        conqueror: attacker,
+        victim: previous,
+        founder,
+        turn: game.turn,
+        city_state_observers,
+    });
+    if eliminated_major {
+        let observers: Vec<_> = game
+            .players
+            .iter()
+            .filter(|(id, player)| {
+                *id != attacker
+                    && *id != previous
+                    && player.alive
+                    && player.kind == PlayerKind::Major
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for observer in observers {
+            add_grievances(game, observer, attacker, 150, "civilization eliminated");
+        }
+    }
+}
+
+pub(crate) fn record_city_occupation(
     game: &mut Game,
     attacker: PlayerId,
     city: CityId,
     previous: PlayerId,
-    razed: bool,
 ) {
-    let Some(c) = game.cities.get(city) else {
+    game.cities.get_mut(city).unwrap().occupied = true;
+    // Pending captures from older saves can already carry their occupation charge.
+    if game.systems.diplomacy.occupations.contains_key(&city) {
         return;
+    }
+    let amount = city_disposition_grievances(game, attacker, city, previous, false);
+    let occupation = Occupation {
+        occupier: attacker,
+        victim: previous,
+        grievances: amount,
     };
-    let population = c.population as i32;
-    let founder = c.founder;
+    add_city_disposition_grievances(game, previous, attacker, amount, "city occupied");
+    // A peace offer may be accepted while the city's disposition is pending.
+    // The city was unavailable for transfer in that offer, so Keep cedes it.
+    let ceded_at_peace = !crate::systems::is_at_war(game, attacker, previous)
+        && game.systems.diplomacy.treaties.iter().any(|treaty| {
+            treaty.terms.peace
+                && treaty.until > game.turn
+                && Diplomacy::key(treaty.from, treaty.to) == Diplomacy::key(attacker, previous)
+        });
+    if ceded_at_peace {
+        settle_occupation(game, city, occupation, false);
+    } else {
+        game.systems.diplomacy.occupations.insert(city, occupation);
+    }
+}
+
+pub(crate) fn record_city_raze(
+    game: &mut Game,
+    attacker: PlayerId,
+    city: CityId,
+    previous: PlayerId,
+) {
+    let amount = city_disposition_grievances(game, attacker, city, previous, true);
+    let credit = game
+        .systems
+        .diplomacy
+        .occupations
+        .remove(&city)
+        .filter(|occupation| occupation.occupier == attacker && occupation.victim == previous)
+        .map_or(0, |occupation| occupation.grievances);
+    add_city_disposition_grievances(
+        game,
+        previous,
+        attacker,
+        (amount - credit).max(0),
+        "city razed",
+    );
+    let observers = game
+        .systems
+        .diplomacy
+        .conquests
+        .iter()
+        .rev()
+        .find(|conquest| {
+            conquest.city == city && conquest.conqueror == attacker && conquest.victim == previous
+        })
+        .map(|conquest| conquest.city_state_observers.clone());
+    for observer in observers.into_iter().flatten() {
+        add_direct_grievances(game, observer, attacker, 50, "city-state razed");
+    }
+}
+
+fn add_city_disposition_grievances(
+    game: &mut Game,
+    victim: PlayerId,
+    offender: PlayerId,
+    amount: i32,
+    reason: &str,
+) {
+    if game
+        .players
+        .get(victim)
+        .is_some_and(|player| player.kind == PlayerKind::CityState)
+    {
+        add_direct_grievances(game, victim, offender, amount, reason);
+    } else {
+        add_grievances(game, victim, offender, amount, reason);
+    }
+}
+
+fn city_disposition_grievances(
+    game: &Game,
+    attacker: PlayerId,
+    city: CityId,
+    previous: PlayerId,
+    razed: bool,
+) -> i32 {
+    let state = game.cities.get(city).unwrap();
     let casus = game
         .systems
         .diplomacy
         .wars
         .get(&Diplomacy::key(attacker, previous))
-        .map_or(CasusBelli::Formal, |w| w.casus_belli);
+        .map_or(CasusBelli::Formal, |war| war.casus_belli);
     // Keep the recorded declaration unchanged: only its penalty interpretation changes.
     let casus = crate::civilization::complete::effective_war_penalties(game, attacker, casus);
-    let base = (population * 5).min(50);
-    let existing = game
-        .systems
-        .diplomacy
-        .occupations
-        .get(&city)
-        .filter(|o| o.occupier == attacker && o.victim == previous)
-        .cloned();
-    if !razed && existing.is_some() {
-        return;
-    }
-    if existing.is_none() {
-        game.systems.diplomacy.conquests.push(Conquest {
-            city,
-            conqueror: attacker,
-            victim: previous,
-            founder,
-            turn: game.turn,
-        });
-    }
+    let base = (state.population.min(10) as i32) * 5;
     let percentage = if razed {
         match casus {
             CasusBelli::Surprise => 450,
@@ -1635,7 +1756,7 @@ pub fn record_city_capture(
             CasusBelli::TerritorialExpansion => 150,
             CasusBelli::Retribution => 200,
             CasusBelli::Liberation => 600,
-            CasusBelli::Reconquest if founder == attacker => 0,
+            CasusBelli::Reconquest if state.founder == attacker => 0,
             _ => 300,
         }
     } else {
@@ -1647,71 +1768,11 @@ pub fn record_city_capture(
             | CasusBelli::Ideological => 50,
             CasusBelli::TerritorialExpansion => 75,
             CasusBelli::GoldenAge => 25,
-            CasusBelli::Reconquest if founder == attacker => 0,
+            CasusBelli::Reconquest if state.founder == attacker => 0,
             _ => 100,
         }
     };
-    let amount = (base * percentage / 100 - existing.as_ref().map_or(0, |o| o.grievances)).max(0);
-    if razed {
-        game.systems.diplomacy.occupations.remove(&city);
-    } else {
-        game.systems.diplomacy.occupations.insert(
-            city,
-            Occupation {
-                occupier: attacker,
-                victim: previous,
-                grievances: amount,
-            },
-        );
-    }
-    add_grievances(
-        game,
-        previous,
-        attacker,
-        amount,
-        if razed { "city razed" } else { "city occupied" },
-    );
-    if game.players.get(previous).is_some_and(|p| {
-        p.kind == PlayerKind::CityState || p.kind == PlayerKind::Major && p.cities.is_empty()
-    }) {
-        let mut amount = if game
-            .players
-            .get(previous)
-            .is_some_and(|p| p.kind == PlayerKind::CityState)
-        {
-            if razed { 100 } else { 50 }
-        } else {
-            150
-        };
-        if existing.is_some() {
-            amount = if game
-                .players
-                .get(previous)
-                .is_some_and(|p| p.kind == PlayerKind::CityState)
-            {
-                50
-            } else {
-                0
-            };
-        }
-        let others: Vec<_> = game
-            .players
-            .iter()
-            .filter(|(id, p)| {
-                *id != attacker && *id != previous && p.alive && p.kind == PlayerKind::Major
-            })
-            .map(|(id, _)| id)
-            .collect();
-        for observer in others {
-            add_grievances(
-                game,
-                observer,
-                attacker,
-                amount,
-                "city-state conquered or civilization eliminated",
-            );
-        }
-    }
+    base * percentage / 100
 }
 pub fn record_city_liberation(game: &mut Game, liberator: PlayerId, city: CityId) {
     if game
@@ -1811,29 +1872,33 @@ fn settle_occupations(game: &mut Game, offer: &Offer) {
         } else {
             offer.receive.cities.contains(&city)
         };
-        if returned {
-            let mut reduction = occupation.grievances;
-            for g in &mut game.systems.diplomacy.grievances {
-                if g.victim == occupation.victim && g.offender == occupation.occupier {
-                    let n = reduction.min(g.remaining);
-                    g.remaining -= n;
-                    reduction -= n;
-                }
-            }
-        } else {
-            add_grievances(
-                game,
-                occupation.victim,
-                occupation.occupier,
-                occupation.grievances,
-                "city ceded at peace",
-            );
-        }
-        if let Some(c) = game.cities.get_mut(city) {
-            c.occupied = false;
-        }
-        game.systems.diplomacy.occupations.remove(&city);
+        settle_occupation(game, city, occupation, returned);
     }
+}
+
+fn settle_occupation(game: &mut Game, city: CityId, occupation: Occupation, returned: bool) {
+    if returned {
+        let mut reduction = occupation.grievances;
+        for g in &mut game.systems.diplomacy.grievances {
+            if g.victim == occupation.victim && g.offender == occupation.occupier {
+                let n = reduction.min(g.remaining);
+                g.remaining -= n;
+                reduction -= n;
+            }
+        }
+    } else {
+        add_city_disposition_grievances(
+            game,
+            occupation.victim,
+            occupation.occupier,
+            occupation.grievances,
+            "city ceded at peace",
+        );
+    }
+    if let Some(c) = game.cities.get_mut(city) {
+        c.occupied = false;
+    }
+    game.systems.diplomacy.occupations.remove(&city);
 }
 /// Executes a war obligation already accepted through a treaty or emergency.
 /// This is a rules transition, not an alternate external declaration command.
@@ -1931,6 +1996,8 @@ pub struct Conquest {
     pub victim: PlayerId,
     pub founder: PlayerId,
     pub turn: u32,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) city_state_observers: BTreeSet<PlayerId>,
 }
 fn validate_terms_shape(rules: &Ruleset, t: &Terms) -> Result<(), String> {
     if t.gold < 0

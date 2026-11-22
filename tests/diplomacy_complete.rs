@@ -259,7 +259,7 @@ fn advanced_war_types_enforce_civics_and_actual_predicates() {
             }
             CasusBelli::Reconquest => {
                 let city = city(&mut g, 1, 0, 5);
-                d::record_city_capture(&mut g, PlayerId(1), city, PlayerId(0), false);
+                d::record_city_capture(&mut g, PlayerId(1), city, PlayerId(0));
             }
             CasusBelli::Colonial => {
                 g.players.get_mut(PlayerId(0)).unwrap().era = Era::Medieval;
@@ -907,7 +907,7 @@ fn liberation_protectorate_and_golden_war_predicates_are_real_state() {
                     .relation_mut(PlayerId(0), PlayerId(2))
                     .friendship = true;
                 let city = city(&mut g, 1, 2, 6);
-                d::record_city_capture(&mut g, PlayerId(1), city, PlayerId(2), false);
+                d::record_city_capture(&mut g, PlayerId(1), city, PlayerId(2));
             }
             CasusBelli::Protectorate => {
                 g.players
@@ -968,18 +968,6 @@ fn joint_war_requires_one_mature_denouncement_and_both_external_commitments() {
     for partner in [PlayerId(0), PlayerId(1)] {
         assert!(c6_sim::systems::is_at_war(&g, partner, PlayerId(2)));
     }
-}
-#[test]
-fn razing_does_not_double_count_the_original_occupation() {
-    let (_r, mut g) = fixture();
-    let id = city(&mut g, 0, 1, 5);
-    let previous_city = city(&mut g, 1, 1, 6);
-    let _ = previous_city;
-    d::record_city_capture(&mut g, PlayerId(0), id, PlayerId(1), false);
-    assert_eq!(d::grievances(&g, PlayerId(1), PlayerId(0)), 20);
-    d::record_city_capture(&mut g, PlayerId(0), id, PlayerId(1), true);
-    assert_eq!(d::grievances(&g, PlayerId(1), PlayerId(0)), 60);
-    assert!(!g.systems.diplomacy.occupations.contains_key(&id));
 }
 #[test]
 fn reciprocal_great_work_exchange_uses_vacated_slots_atomically() {
@@ -1615,10 +1603,7 @@ fn peaceful_city_gifts_do_not_fabricate_reconquest_justification() {
         casus_belli: CasusBelli::Reconquest,
     };
     assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_err());
-    d::record_city_capture(&mut g, PlayerId(1), gifted, PlayerId(0), false);
-    assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_ok());
-    // Capture history remains after the active occupation ends.
-    g.systems.diplomacy.occupations.remove(&gifted);
+    d::record_city_capture(&mut g, PlayerId(1), gifted, PlayerId(0));
     assert!(d::validate(&r, &g, PlayerId(0), &reconquest).is_ok());
 }
 #[test]
@@ -1835,7 +1820,7 @@ fn reconquest_survives_intervening_free_city_ownership_without_genocide_grievanc
         },
     );
     g.turn = 5;
-    d::record_city_capture(&mut g, PlayerId(1), c, free, false);
+    d::record_city_capture(&mut g, PlayerId(1), c, free);
     assert!(
         d::validate(
             &r,

@@ -507,16 +507,21 @@ pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> b
     if crate::engine::transfer_city(rules, game, id, free).is_ok() {
         write_loyalty(rules, game, id, |_| 100);
         game.cities.get_mut(id).unwrap().occupied = false;
+        settle_loyalty_city_loss(rules, game, owner);
         spawn_free_city_defenders(rules, game, id, owner);
-        if let Some(p) = game.players.get_mut(owner)
-            && p.cities.is_empty()
-            && p.units.is_empty()
-        {
-            p.alive = false;
-        }
         true
     } else {
         false
+    }
+}
+
+pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
+    if game.players.get(owner).is_some_and(|player| {
+        player.cities.is_empty()
+            && (player.units.is_empty()
+                || player.kind == PlayerKind::Major && player.capital_identity.is_some())
+    }) {
+        crate::lifecycle::eliminate_player(rules, game, owner);
     }
 }
 

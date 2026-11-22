@@ -60,9 +60,9 @@ fn military_capture_sets_foreign_founded_city_loyalty_before_disposition() {
 
     capture(&mut sim, actor, city);
 
-    let occupied = sim.game.cities.get(city).unwrap();
-    assert!(occupied.occupied);
-    assert_eq!(occupied.loyalty, 50);
+    let captured = sim.game.cities.get(city).unwrap();
+    assert!(!captured.occupied);
+    assert_eq!(captured.loyalty, 50);
     assert_eq!(diplomacy::loyalty_yield_percent(&sim.game, city), -50);
     assert!(diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances < 0);
     assert!(sim.game.systems.pending_captures.contains_key(&city));
