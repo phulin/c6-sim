@@ -513,7 +513,22 @@ fn laser_projects_follow_arrival_even_when_science_victory_is_disabled() {
 
 #[test]
 fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
-    let (mut sim, actor, city, _) = fixture(None);
+    for (speed, aluminum) in [
+        (GameSpeed::Online, 15),
+        (GameSpeed::Quick, 20),
+        (GameSpeed::Standard, 30),
+        (GameSpeed::Epic, 45),
+        (GameSpeed::Marathon, 90),
+    ] {
+        check_lagrange_payment(speed, aluminum);
+    }
+}
+
+fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
+    let (mut sim, actor, city, _) = fixture_with_config(GameConfig {
+        game_speed,
+        ..Default::default()
+    });
     launch_to_mars(&mut sim, actor, city);
     sim.execute(
         actor,
@@ -528,7 +543,7 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), 29);
+        .insert("aluminum".into(), aluminum - 1);
     let before = sim.snapshot_json().unwrap();
     assert!(!sim.decision().action_space.contains(&laser));
     assert!(sim.execute(actor, laser.clone()).is_err());
@@ -538,7 +553,7 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), 30);
+        .insert("aluminum".into(), aluminum);
     assert!(sim.decision().action_space.contains(&laser));
     sim.execute(actor, laser.clone()).unwrap();
     assert_eq!(
@@ -553,24 +568,52 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
         .production_bank
         .investment(&item)
         .unwrap();
-    assert_eq!(investment.upfront_resources["aluminum"], 30);
+    assert_eq!(investment.upfront_resources["aluminum"], aluminum);
 
-    let mut invalid = sim.game.clone();
-    invalid
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .production_bank
-        .investments
-        .iter_mut()
-        .find(|investment| investment.item == item)
-        .unwrap()
-        .upfront_resources
-        .insert("aluminum".into(), 29);
-    assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
+    let with_receipt = |amount| {
+        let mut game = sim.game.clone();
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .production_bank
+            .investments
+            .iter_mut()
+            .find(|investment| investment.item == item)
+            .unwrap()
+            .upfront_resources
+            .insert("aluminum".into(), amount);
+        Simulator::new(sim.rules.clone(), game)
+    };
+    assert!(with_receipt(aluminum - 1).is_err());
+    if game_speed == GameSpeed::Quick {
+        let mut legacy = with_receipt(30).unwrap();
+        legacy
+            .execute(
+                actor,
+                Command::EditProductionQueue {
+                    city,
+                    edit: production::QueueEdit::RemoveActive,
+                },
+            )
+            .unwrap();
+        let serialized = legacy.snapshot_json().unwrap();
+        legacy = Simulator::from_snapshot_json(legacy.rules.clone(), &serialized).unwrap();
+        legacy.execute(actor, laser.clone()).unwrap();
+        let c = legacy.game.cities.get(city).unwrap();
+        assert_eq!(
+            c.production_bank
+                .investment(&item)
+                .unwrap()
+                .upfront_resources["aluminum"],
+            30
+        );
+        assert_eq!(
+            legacy.game.players.get(actor).unwrap().resources["aluminum"],
+            0
+        );
+    }
 
-    let snapshot = sim.snapshot_json().unwrap();
-    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 100).unwrap();
     sim.execute(
         actor,
         Command::SetProduction {
@@ -579,8 +622,11 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
         },
     )
     .unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert!(sim.decision().action_space.contains(&laser));
     sim.execute(actor, laser.clone()).unwrap();
+    assert_eq!(production::progress(&sim.game, city), 100);
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources["aluminum"],
         0
@@ -599,7 +645,7 @@ fn lagrange_payment_is_atomic_and_receipts_round_trip_and_resume() {
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("aluminum".into(), 30);
+        .insert("aluminum".into(), aluminum);
     sim.execute(actor, laser).unwrap();
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources["aluminum"],

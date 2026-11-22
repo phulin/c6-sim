@@ -2068,7 +2068,11 @@ fn eligibility(
             if matches!(method, AcquisitionMethod::Selection)
                 && c.production_bank.investment(item).is_none()
             {
-                assessment.resource_payment = d.start_resource.clone();
+                assessment.resource_payment = d.start_resource.clone().map(|mut payment| {
+                    payment.amount =
+                        unit_economy::scale_resource_cost(payment.amount, context.speed_percent);
+                    payment
+                });
                 if !unit_economy::can_pay(&player.resources, assessment.resource_payment.as_ref()) {
                     return Err("insufficient strategic stock".into());
                 }

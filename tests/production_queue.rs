@@ -208,13 +208,15 @@ fn paid_project_fixture() -> (Simulator, PlayerId, CityId, Production) {
 #[test]
 fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reordered() {
     let (mut sim, actor, city, project) = paid_project_fixture();
+    sim.game.systems.environment.speed_percent = 67;
+    let payment = 3;
     let monument = building("monument");
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("iron".into(), 10);
+        .insert("iron".into(), 2 * payment);
     for _ in 0..3 {
         let command = append(city, &project);
         assert!(sim.decision().action_space.contains(&command));
@@ -222,7 +224,7 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
     }
     sim.execute(actor, append(city, &monument)).unwrap();
     let iron = |sim: &Simulator| sim.game.players.get(actor).unwrap().resources["iron"];
-    assert_eq!(iron(&sim), 5);
+    assert_eq!(iron(&sim), payment);
     for expected in 1..=2 {
         add_to_completion(&mut sim, city, 41);
         assert!(complete_city_production(
@@ -250,8 +252,16 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
     );
     assert!(sim.decision().action_space.contains(&Command::EndTurn));
     let retry = edit(city, QueueEdit::Retry);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("iron".into(), payment - 1);
+    let snapshot = sim.snapshot_json().unwrap();
     assert!(!sim.decision().action_space.contains(&retry));
     assert!(sim.execute(actor, retry.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
 
     let move_order = edit(city, QueueEdit::Move { from: 1, to: 0 });
     assert!(sim.decision().action_space.contains(&move_order));
@@ -266,7 +276,7 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
         .get_mut(actor)
         .unwrap()
         .resources
-        .insert("iron".into(), 5);
+        .insert("iron".into(), payment);
     assert!(sim.decision().action_space.contains(&retry));
     sim.execute(actor, retry).unwrap();
     assert_eq!(current(&sim, city).production, Some(project));

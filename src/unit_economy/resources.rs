@@ -14,6 +14,15 @@ pub(crate) fn scale_standard_amount(amount: i32, speed_percent: u32) -> i32 {
     scaled.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// Approximate a one-time charge in whole resources, retaining any positive cost.
+pub(crate) fn scale_resource_cost(amount: i32, speed_percent: u32) -> i32 {
+    if amount > 0 {
+        scale_standard_amount(amount, speed_percent).max(1)
+    } else {
+        0
+    }
+}
+
 fn add(income: &mut BTreeMap<Key, i32>, key: &str, amount: i32) {
     if amount > 0 {
         let total = income.entry(key.into()).or_default();

@@ -17,7 +17,7 @@ mod resources;
 mod upkeep;
 pub use observation::observed_upgrades;
 pub use resources::resource_income;
-pub(crate) use resources::scale_standard_amount;
+pub(crate) use resources::{scale_resource_cost, scale_standard_amount};
 pub use upkeep::{
     State, UpkeepFact, can_heal, gold_maintenance, settle_resources, shortage_strength,
     total_gold_maintenance, validate,
@@ -245,15 +245,6 @@ fn resource_payment(cost: &UnitResourceCost, amount: i32) -> Option<ResourcePaym
     })
 }
 
-fn upfront_amount(cost: &UnitResourceCost, speed_percent: u32) -> i32 {
-    if cost.acquisition <= 0 {
-        return 0;
-    }
-    // Whole amounts round down (for example, 20 becomes 13 on Quick).
-    // A minimum of one for positive costs approximates small upfront fuel charges.
-    scale_standard_amount(cost.acquisition, speed_percent).max(1)
-}
-
 /// Quote the stock payment for a new training commitment or purchase.
 /// A resumed commitment already has its payment recorded with its investment.
 /// A grant bypasses this charge through its acquisition source.
@@ -270,7 +261,7 @@ pub fn acquisition_cost_at_speed(
     resource_payment(
         cost,
         percent(
-            upfront_amount(cost, speed_percent),
+            scale_resource_cost(cost.acquisition, speed_percent),
             resource_retained_percent,
         ),
     )
@@ -334,7 +325,7 @@ pub fn upgrade_quote_at_speed(
         {
             return None;
         }
-        let base = upfront_amount(cost, speed_percent).saturating_mul(size);
+        let base = scale_resource_cost(cost.acquisition, speed_percent).saturating_mul(size);
         let amount = percent(
             percent(base, 100 - discount.resource.clamp(0, 100)),
             levy_retained,

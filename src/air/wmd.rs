@@ -3,6 +3,7 @@ use crate::diplomacy::{
     WearinessSource, enact_nuclear_wars, nuclear_war_protected, record_weariness_at,
 };
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
+use crate::unit_economy::{self, ResourcePayment};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Device {
     Nuclear,
@@ -14,30 +15,42 @@ pub enum Launcher {
     NuclearSubmarine(UnitId),
     MissileSilo(PlotId),
 }
+fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
+    let standard = match key {
+        "build_nuclear_device" => 10,
+        "build_thermonuclear_device" => 20,
+        _ => return None,
+    };
+    Some(ResourcePayment {
+        resource: "uranium".into(),
+        amount: unit_economy::scale_resource_cost(
+            standard,
+            crate::environment::speed_percent(game),
+        ),
+    })
+}
+
 pub fn validate_project(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
     let a = game.systems.air.arsenals.get(&actor);
-    let uranium = game
-        .players
-        .get(actor)
-        .and_then(|p| p.resources.get("uranium"))
-        .copied()
-        .unwrap_or(0);
     let valid = match key {
         "manhattan_project" => a.is_none_or(|a| !a.manhattan),
         "operation_ivy" => a.is_some_and(|a| a.manhattan && !a.ivy),
-        "build_nuclear_device" => {
-            a.is_some_and(|a| a.manhattan && a.nuclear < u32::MAX && uranium >= 10)
-        }
-        "build_thermonuclear_device" => {
-            a.is_some_and(|a| a.ivy && a.thermonuclear < u32::MAX && uranium >= 20)
-        }
+        "build_nuclear_device" => a.is_some_and(|a| a.manhattan && a.nuclear < u32::MAX),
+        "build_thermonuclear_device" => a.is_some_and(|a| a.ivy && a.thermonuclear < u32::MAX),
         _ => true,
     };
-    if valid {
-        Ok(())
-    } else {
-        Err("nuclear project prerequisites unmet or already completed".into())
+    if !valid {
+        return Err("nuclear project prerequisites unmet or already completed".into());
     }
+    if let Some(payment) = device_project_payment(game, key)
+        && !game
+            .players
+            .get(actor)
+            .is_some_and(|player| unit_economy::can_pay(&player.resources, Some(&payment)))
+    {
+        return Err("insufficient strategic stock".into());
+    }
+    Ok(())
 }
 pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
     if !matches!(
@@ -49,20 +62,13 @@ pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
     ) {
         return;
     }
-    let cost = match key {
-        "build_nuclear_device" => 10,
-        "build_thermonuclear_device" => 20,
-        _ => 0,
-    };
-    if cost > 0 {
-        let stock = game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .resources
-            .entry("uranium".into())
-            .or_default();
-        *stock = stock.saturating_sub(cost);
+    if let Some(payment) = device_project_payment(game, key) {
+        let Some(player) = game.players.get_mut(actor) else {
+            return;
+        };
+        if unit_economy::pay_resource(&mut player.resources, Some(&payment)).is_err() {
+            return;
+        }
     }
     let a = game.systems.air.arsenals.entry(actor).or_default();
     match key {

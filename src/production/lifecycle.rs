@@ -612,6 +612,7 @@ pub fn reconcile_unit_availability(
 
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     super::validate_wonder_sites(rules, game)?;
+    let speed = crate::environment::speed_percent(game);
     for (city, c) in game.cities.iter() {
         c.production_bank.validate()?;
         super::validate_queue(rules, game, city, c)?;
@@ -668,8 +669,13 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 let receipt = &entry.upfront_resources;
                 let valid_receipt = match &rules.projects[key].start_resource {
                     Some(payment) => {
+                        let amount =
+                            crate::unit_economy::scale_resource_cost(payment.amount, speed);
+                        // Historical commitments made before scaling paid the Standard cost.
                         receipt.len() == 1
-                            && receipt.get(&payment.resource) == Some(&payment.amount)
+                            && receipt
+                                .get(&payment.resource)
+                                .is_some_and(|paid| *paid == amount || *paid == payment.amount)
                     }
                     None => receipt.is_empty(),
                 };
