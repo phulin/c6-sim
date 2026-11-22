@@ -1,7 +1,9 @@
 //! Approximate, public-documentation-inspired air operations. Decisions are external.
 mod airlift;
+pub use airlift::LandingRestriction as AirliftLandingRestriction;
 pub(crate) use airlift::{
-    Plan as AirliftPlan, apply_prepared as apply_airlift, prepare as prepare_airlift,
+    Plan as AirliftPlan, apply_prepared as apply_airlift,
+    observe_restrictions as observe_airlift_restrictions, prepare as prepare_airlift,
 };
 mod combat;
 mod pillage;
@@ -1575,7 +1577,7 @@ pub fn action_options(
     if !airlifts.is_empty() {
         out.push(Family {
             availability: Availability::Conditional {
-                reason: "A concealed obstruction may abort the airlift and spend the movement"
+                reason: "Airlift can spend movement even when a defended landing or concealed obstruction prevents relocation"
                     .into(),
             },
             resolves: Vec::new(),

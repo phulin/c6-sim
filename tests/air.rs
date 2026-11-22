@@ -2618,6 +2618,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     let occupant = unit(&mut g, 0, "swordsman", 9);
     let ship = unit(&mut g, 0, "galley", 0);
     let trader = unit(&mut g, 0, "trader", 0);
+    let prophet = unit(&mut g, 0, "great_prophet", 0);
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(soldier, destination, 8);
     let rejected = |rules: &Ruleset, game: &Game, command: &Command| {
@@ -2653,6 +2654,7 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     rejected(&r, &g, &airlift_order(soldier, destination, 9));
     rejected(&r, &g, &airlift_order(ship, destination, 8));
     rejected(&r, &g, &airlift_order(trader, destination, 8));
+    rejected(&r, &g, &airlift_order(prophet, destination, 8));
 
     g.units.get_mut(occupant).unwrap().plot = PlotId(11);
     assert!(airlift_advertised(
@@ -2703,6 +2705,145 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
 }
 
 #[test]
+fn airlift_lands_on_foreign_land_with_directional_open_borders() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    airport(&mut game, actor.0, 0, 2);
+    let destination = airport(&mut game, actor.0, 8, 9);
+    let foreign = airport(&mut game, rival.0, 14, 15);
+    let foreign_center = city(&mut game, rival.0, 7);
+    let landing = PlotId(10);
+    game.board.get_mut(landing).unwrap().owner = Some(rival);
+    let soldier = unit(&mut game, actor.0, "warrior", 0);
+    let archer = unit(&mut game, actor.0, "archer", 0);
+    let band = unit(&mut game, actor.0, "rock_band", 0);
+    let builder = unit(&mut game, actor.0, "builder", 2);
+    game.systems.tactics.strongest_melee.insert(rival, 20);
+    for (_, player) in game.players.iter_mut() {
+        player.civics.insert("early_empire".into());
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    game.diplomacy.relation_mut(actor, rival).at_war = false;
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let order = airlift_order(soldier, destination, landing.0);
+    let foreign_order = airlift_order(soldier, foreign, 15);
+    let city_order = airlift_order(soldier, destination, 7);
+    let assert_admission = |sim: &Simulator, choice: &Command, expected| {
+        assert_eq!(
+            airlift_advertised(&sim.rules, &sim.game, choice),
+            expected,
+            "policy choice for {choice:?}"
+        );
+        assert_eq!(
+            air::legal_commands(&sim.rules, &sim.game, actor).contains(choice),
+            expected,
+            "legal commands for {choice:?}"
+        );
+        assert_eq!(
+            sim.validate(actor, &Core::System(SystemCommand::Air(choice.clone())))
+                .is_ok(),
+            expected,
+            "command validation for {choice:?}"
+        );
+    };
+    assert_admission(&sim, &order, false);
+    assert_admission(&sim, &airlift_order(band, destination, landing.0), true);
+    sim.game.systems.diplomacy.treaties.push(diplomacy::Treaty {
+        agreement: 0,
+        from: actor,
+        to: rival,
+        terms: diplomacy::Terms {
+            open_borders: true,
+            ..Default::default()
+        },
+        until: sim.game.turn + 10,
+    });
+    assert_admission(&sim, &order, false);
+    let treaty = sim.game.systems.diplomacy.treaties.last_mut().unwrap();
+    (treaty.from, treaty.to) = (rival, actor);
+    assert_admission(&sim, &order, true);
+    assert_admission(&sim, &foreign_order, false);
+    assert_admission(&sim, &city_order, false);
+    let mut peaceful = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let mut occupied = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    unit(&mut occupied.game, rival.0, "fighter", landing.0);
+    assert_admission(&occupied, &order, false);
+    peaceful
+        .execute(actor, Core::System(SystemCommand::Air(order.clone())))
+        .unwrap();
+    assert_eq!(peaceful.game.units.get(soldier).unwrap().plot, landing);
+
+    sim.game.systems.diplomacy.treaties.pop();
+    sim.game.diplomacy.relation_mut(actor, rival).alliance = true;
+    assert_admission(&sim, &order, true);
+    assert_admission(&sim, &foreign_order, false);
+
+    let rival_city = sim.game.districts.get(foreign).unwrap().city;
+    let encampment = aerodrome(&mut sim.game, rival_city, landing);
+    sim.game.districts.get_mut(encampment).unwrap().kind = "encampment".into();
+    c6_sim::fortifications::initialize_district(&sim.rules, &mut sim.game, encampment);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_admission(&sim, &order, false);
+    sim.game
+        .districts
+        .get_mut(encampment)
+        .unwrap()
+        .fortification
+        .as_mut()
+        .unwrap()
+        .inner_hp = 0;
+    assert_admission(&sim, &order, false);
+
+    let relation = sim.game.diplomacy.relation_mut(actor, rival);
+    relation.alliance = false;
+    relation.at_war = true;
+    let ranged_district = airlift_order(archer, destination, landing.0);
+    let ranged_center = airlift_order(archer, destination, 7);
+    assert_admission(&sim, &order, true);
+    assert_admission(&sim, &city_order, true);
+    assert_admission(&sim, &ranged_district, false);
+    assert_admission(&sim, &ranged_center, false);
+    sim.game.districts.get_mut(encampment).unwrap().pillaged = true;
+    assert_admission(&sim, &ranged_district, true);
+
+    let departure = PlotId(1);
+    sim.game.board.get_mut(departure).unwrap().owner = Some(rival);
+    sim.game.units.get_mut(soldier).unwrap().plot = departure;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_admission(&sim, &city_order, true);
+    sim.execute(actor, Core::System(SystemCommand::Air(city_order)))
+        .unwrap();
+    let unit = sim.game.units.get(soldier).unwrap();
+    assert_eq!(unit.plot, departure);
+    assert!(unit.movement.is_empty());
+
+    let builder_order = airlift_order(builder, destination, 7);
+    assert_admission(&sim, &builder_order, true);
+    sim.execute(actor, Core::System(SystemCommand::Air(builder_order)))
+        .unwrap();
+    let unit = sim.game.units.get(builder).unwrap();
+    assert_eq!(unit.plot, PlotId(7));
+    assert!(unit.movement.is_empty());
+    assert_eq!(sim.game.cities.get(foreign_center).unwrap().owner, rival);
+}
+
+#[test]
 fn airlift_applies_great_person_stacking_to_every_landing_participant() {
     use c6_sim::{
         MovementPoints,
@@ -2717,6 +2858,7 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
     let soldier = unit(&mut game, 0, "warrior", 0);
     let builder = unit(&mut game, 0, "builder", 0);
     let missionary = unit(&mut game, 0, "missionary", 2);
+    unit(&mut game, 1, "missionary", 9);
     let prophet = unit(&mut game, 0, "great_prophet", 8);
     game.systems.culture.people.push(Person {
         definition: "confucius".into(),
@@ -2747,6 +2889,7 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
     let foreign_order = airlift_order(soldier, destination, 10);
     allowed(&game, &airlift_order(builder, destination, 8), false);
     allowed(&game, &airlift_order(missionary, destination, 8), true);
+    allowed(&game, &airlift_order(missionary, destination, 9), false);
     allowed(&game, &airlift_order(soldier, destination, 8), true);
     allowed(&game, &builder_order, true);
     allowed(&game, &foreign_order, true);

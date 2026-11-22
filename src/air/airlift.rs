@@ -8,6 +8,30 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub enum LandingRestriction {
+    DefendedAtPeace,
+    DefendedAtWar,
+}
+
+#[derive(Clone, Copy)]
+enum LandingCheck {
+    Preview,
+    Execution,
+}
+
+impl LandingRestriction {
+    fn allows(self, rules: &Ruleset, unit: &Unit, check: LandingCheck) -> bool {
+        match self {
+            Self::DefendedAtPeace => false,
+            Self::DefendedAtWar => rules.units.get(&unit.kind).is_some_and(|def| match check {
+                LandingCheck::Preview => def.ranged <= def.melee && def.bombard <= def.melee,
+                LandingCheck::Execution => def.melee <= 0 && def.ranged <= 0 && def.bombard <= 0,
+            }),
+        }
+    }
+}
+
 struct Airport {
     plots: Vec<PlotId>,
 }
@@ -118,12 +142,14 @@ impl<'a> Network<'a> {
             && unit.hp > 0
             && !unit.movement.is_empty()
             && !unit.embarked
+            && unit.kind != "great_prophet"
+            && !def.can_trade
             && crate::unit_orders::has_route_domain(rules, unit)
             && def.domain == Domain::Land)
             .then_some((unit, OccupancyLayer::new(Domain::Land, def.class, false)))
     }
 
-    fn landing_known(&self, plot: PlotId) -> bool {
+    fn landing_known(&self, plot: PlotId) -> Option<&Plot> {
         let (visible, known, blocked_wonder) = match self.view {
             View::Game(game) => {
                 let player = game.players.get(self.actor).expect("known airlift actor");
@@ -147,11 +173,36 @@ impl<'a> Network<'a> {
                 (&o.visible, &o.known_tiles, blocked_wonder)
             }
         };
-        visible.contains(&plot)
-            && !blocked_wonder
-            && known
-                .get(&plot)
-                .is_some_and(|tile| landing_terrain(tile, self.actor))
+        if !visible.contains(&plot) || blocked_wonder {
+            return None;
+        }
+        known
+            .get(&plot)
+            .filter(|tile| query::is_passable_land(tile))
+    }
+
+    fn check_site(
+        &self,
+        rules: &Ruleset,
+        id: UnitId,
+        unit: &Unit,
+        plot: PlotId,
+        tile: &Plot,
+    ) -> Result<(), &'static str> {
+        let open = match self.view {
+            View::Game(game) => game_site_open(rules, game, id, unit, tile, LandingCheck::Preview),
+            View::Observation(o) => {
+                query::movement::observed_territorial_entry_allowed(rules, o, id, unit, tile.owner)
+                    && o.domains
+                        .airlift_landing_restrictions
+                        .get(&plot)
+                        .is_none_or(|restriction| {
+                            restriction.allows(rules, unit, LandingCheck::Preview)
+                        })
+            }
+        };
+        open.then_some(())
+            .ok_or("airlift landing tile is protected or lacks border access")
     }
 
     fn occupied(&self, rules: &Ruleset, plot: PlotId, layer: OccupancyLayer) -> bool {
@@ -167,10 +218,10 @@ impl<'a> Network<'a> {
                             unit.embarked,
                             unit.owner == self.actor,
                         )
-                }) || o
-                    .great_person_occupants
-                    .iter()
-                    .any(|person| person.plot == plot && person.blocks(layer, self.actor, None))
+                }) || layer != OccupancyLayer::Religious
+                    && o.great_person_occupants
+                        .iter()
+                        .any(|person| person.plot == plot && person.blocks(layer, self.actor, None))
             }
         }
     }
@@ -196,11 +247,13 @@ impl<'a> Network<'a> {
         {
             return Err("airlift requires a different owned, operational Airport near departure");
         }
-        if mover.plot == plot || !destination.plots.contains(&plot) || !self.landing_known(plot) {
-            return Err(
+        let landing = self
+            .landing_known(plot)
+            .filter(|_| mover.plot != plot && destination.plots.contains(&plot))
+            .ok_or(
                 "airlift requires a visible, passable landing tile at or next to the destination Aerodrome or City Center",
-            );
-        }
+            )?;
+        self.check_site(rules, unit, mover, plot, landing)?;
         let units = match self.view {
             View::Game(game) => &game.systems.tactics.units,
             View::Observation(o) => {
@@ -219,10 +272,11 @@ impl<'a> Network<'a> {
         };
         if let Some(group) = tactics::escort_group_from(units, unit)? {
             for peer in group.members().filter(|&peer| peer != unit) {
-                let (_, peer_layer) = self
+                let (member, peer_layer) = self
                     .ready(rules, peer)
                     .filter(|(other, _)| other.plot == mover.plot)
                     .ok_or("airlift requires all escort members to be ready land units")?;
+                self.check_site(rules, peer, member, plot, landing)?;
                 plan.companions.push((peer, peer_layer));
             }
         }
@@ -284,8 +338,77 @@ impl Assessment {
     }
 }
 
-fn landing_terrain(tile: &Plot, actor: PlayerId) -> bool {
-    query::is_passable_land(tile) && tile.owner.is_none_or(|owner| owner == actor)
+fn game_site_open(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    tile: &Plot,
+    check: LandingCheck,
+) -> bool {
+    query::movement::territorial_entry_allowed(rules, game, id, tile.owner)
+        && landing_restriction(rules, game, unit.owner, tile)
+            .is_none_or(|restriction| restriction.allows(rules, unit, check))
+}
+
+fn landing_restriction(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    tile: &Plot,
+) -> Option<LandingRestriction> {
+    let (city, operational) = if let Some(city) = tile.city {
+        (city, true)
+    } else {
+        let district = game.districts.get(tile.district?)?;
+        if !rules.districts.get(&district.kind)?.defensible {
+            return None;
+        }
+        (
+            district.city,
+            crate::production::district_operational(district),
+        )
+    };
+    let owner = game.cities.get(city)?.owner;
+    if owner == actor {
+        return None;
+    }
+    if crate::systems::is_at_war(game, actor, owner) {
+        return operational.then_some(LandingRestriction::DefendedAtWar);
+    }
+    // The peacetime placement check uses militia strength, regardless of damage.
+    (tactics::empire_melee_baseline(rules, game, owner) > 10)
+        .then_some(LandingRestriction::DefendedAtPeace)
+}
+
+pub(crate) fn observe_restrictions(
+    rules: &Ruleset,
+    game: &Game,
+    observation: &Observation,
+) -> BTreeMap<PlotId, LandingRestriction> {
+    let Some(network) = Network::from_observation(observation).filter(|n| n.airports.len() >= 2)
+    else {
+        return BTreeMap::new();
+    };
+    let candidates: BTreeSet<_> = network
+        .airports
+        .values()
+        .flat_map(|airport| {
+            airport
+                .plots
+                .iter()
+                .copied()
+                .filter(|plot| observation.visible.contains(plot))
+        })
+        .collect();
+    candidates
+        .into_iter()
+        .filter_map(|plot| {
+            let tile = observation.known_tiles.get(&plot)?;
+            landing_restriction(rules, game, observation.player_id, tile)
+                .map(|restriction| (plot, restriction))
+        })
+        .collect()
 }
 
 fn unit_blocks(
@@ -295,9 +418,9 @@ fn unit_blocks(
     embarked: bool,
     same_owner: bool,
 ) -> bool {
-    // Based aircraft occupy dedicated air slots rather than a land stacking layer.
+    // Religious units occupy a different location layer from other landings.
     let other = OccupancyLayer::for_unit(rules, kind, embarked);
-    other != Some(OccupancyLayer::Air)
+    (mover == OccupancyLayer::Religious) == (other == Some(OccupancyLayer::Religious))
         && query::occupancy_blocks(mover, other, same_owner, kind == "spy")
 }
 
@@ -313,15 +436,16 @@ fn game_occupied(
         unit.plot == plot
             && unit_blocks(rules, layer, &unit.kind, unit.embarked, unit.owner == actor)
             && (!known_only || visibility::unit_visible(rules, game, actor, id))
-    }) || query::great_person_occupants(game, |person_plot| {
-        person_plot == plot
-            && (!known_only
-                || game
-                    .players
-                    .get(actor)
-                    .is_some_and(|p| p.visible.contains(&plot)))
-    })
-    .any(|person| person.blocks(layer, actor, None))
+    }) || layer != OccupancyLayer::Religious
+        && query::great_person_occupants(game, |person_plot| {
+            person_plot == plot
+                && (!known_only
+                    || game
+                        .players
+                        .get(actor)
+                        .is_some_and(|p| p.visible.contains(&plot)))
+        })
+        .any(|person| person.blocks(layer, actor, None))
 }
 
 /// Single-use airlift payload prepared against the current game.
@@ -352,17 +476,16 @@ pub(crate) fn prepare(
         .ok_or("airlift requires Rapid Deployment")?
         .assess(rules, unit, airport, plot)?;
 
-    // A concealed obstruction affects the result of a committed order only.
+    // The relocation check applies stricter defense rules and sees concealed occupants.
     let blocked = !game.board.get(plot).is_some_and(|tile| {
-        landing_terrain(tile, actor)
+        query::is_passable_land(tile)
             && geography::passable(game, plot)
-            && tile
-                .city
-                .and_then(|id| game.cities.get(id))
-                .is_none_or(|city| city.owner == actor)
-    }) || assessment
-        .members()
-        .any(|(_, layer)| game_occupied(rules, game, actor, plot, layer, false));
+            && assessment.members().all(|(id, layer)| {
+                game.units.get(id).is_some_and(|unit| {
+                    game_site_open(rules, game, id, unit, tile, LandingCheck::Execution)
+                }) && !game_occupied(rules, game, actor, plot, layer, false)
+            })
+    });
     Ok(Plan {
         actor,
         from: assessment.from,
