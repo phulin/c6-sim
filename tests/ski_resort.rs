@@ -1,5 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, city_economy, culture,
     ids::*,
@@ -40,7 +42,7 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let tile = sim.game.board.get_mut(target).unwrap();
     tile.terrain = Terrain::Mountain;
     tile.owner = Some(actor);
-    tile.feature = None;
+    vegetation_fixture::clear_feature(tile);
     tile.resource = None;
     tile.hills = false;
     sim.game

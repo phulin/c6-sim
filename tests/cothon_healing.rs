@@ -1,4 +1,6 @@
 //! Public-description coverage for this independent approximate simulator.
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     MovementPoints,
     engine::{Command, Simulator, transfer_city},
@@ -78,7 +80,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, PlotId) {
         let tile = sim.game.board.get_mut(*plot).unwrap();
         tile.owner = Some(OWNER);
         tile.terrain = Terrain::Coast;
-        tile.feature = None;
+        vegetation_fixture::clear_feature(tile);
         tile.resource = None;
         tile.hills = false;
         sim.game

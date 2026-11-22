@@ -1,6 +1,8 @@
 //! Public-reference approximate rules; these tests make no native-parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     culture, diplomacy,
     engine::{self, Command, Simulator},
@@ -50,7 +52,7 @@ fn fixture() -> (Simulator, CityId, Vec<PlotId>) {
         t.owner = Some(a);
         t.terrain = Terrain::Grassland;
         t.hills = false;
-        t.feature = None;
+        vegetation_fixture::clear_feature(t);
         t.resource = None;
     }
     for (_, p) in s.game.players.iter_mut() {

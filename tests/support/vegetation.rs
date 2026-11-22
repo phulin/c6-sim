@@ -1,5 +1,12 @@
 //! Explicit prehistory for synthetic climate fixtures, never snapshot repair.
-use c6_sim::model::{Feature, Game, OriginalVegetation, VegetationKind};
+use c6_sim::model::{Feature, Game, OriginalVegetation, Plot, VegetationKind};
+
+/// Author a bare tile without inheriting the generated vegetation history.
+#[allow(dead_code)]
+pub fn clear_feature(tile: &mut Plot) {
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+}
 #[allow(dead_code)]
 pub fn removed(game: &Game) -> usize {
     game.board

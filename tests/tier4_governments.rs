@@ -1,6 +1,8 @@
 //! Public-reference approximate Gathering Storm governments; no native parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, culture, environment,
     ids::*,
@@ -57,14 +59,14 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, Vec<PlotId>) {
         tile.owner = Some(actor);
         tile.terrain = Terrain::Grassland;
         tile.hills = false;
-        tile.feature = None;
+        vegetation_fixture::clear_feature(tile);
         tile.resource = None;
         tile.improvement = None;
     }
     // Stabilize ordinary production and food while testing actual turn settlement.
     s.game.board.get_mut(center).unwrap().terrain = Terrain::Plains;
     s.game.board.get_mut(center).unwrap().resource = None;
-    s.game.board.get_mut(center).unwrap().feature = None;
+    vegetation_fixture::clear_feature(s.game.board.get_mut(center).unwrap());
     for (_, p) in s.game.players.iter_mut() {
         p.met.extend([PlayerId(0), PlayerId(1)]);
         p.research.selected = Some("pottery".into());

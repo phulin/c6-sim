@@ -1,6 +1,8 @@
 //! Independent public-documentation profile, not native Civ VI parity.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     MovementPoints,
     civilization::{self, Ability, ContentKind, traits::Trait},
@@ -897,7 +899,7 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
         .find(|p| s.game.board.get(**p).unwrap().district.is_none())
         .unwrap();
     let tile = s.game.board.get_mut(plot).unwrap();
-    tile.feature = None;
+    vegetation_fixture::clear_feature(tile);
     tile.resource = None;
     tile.hills = false;
     tile.terrain = Terrain::Grassland;
@@ -1336,7 +1338,7 @@ fn mission_resource_admission_and_revealed_deposit_repair_snapshot_continuation(
         .find(|p| s.game.board.get(**p).unwrap().district.is_none())
         .unwrap();
     let tile = s.game.board.get_mut(plot).unwrap();
-    tile.feature = None;
+    vegetation_fixture::clear_feature(tile);
     tile.terrain = Terrain::Grassland;
     tile.resource = Some("niter".into());
     let builder = civilization::complete::spawn(&s.rules, &mut s.game, A, "builder", plot).unwrap();

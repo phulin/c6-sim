@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     city_economy,
     culture::{self, Class, Command, Person, PersonLocation, Slot, Target},
@@ -59,7 +61,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, DistrictId) {
     ] {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
-        tile.feature = None;
+        vegetation_fixture::clear_feature(tile);
         tile.resource = None;
         let district = sim.game.districts.insert(District {
             city,

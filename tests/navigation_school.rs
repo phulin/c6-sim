@@ -1,4 +1,6 @@
 //! Public-description coverage for the approximate simulator, not native parity.
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     culture::Class,
     engine::{Command, Currency, Simulator},
@@ -58,7 +60,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, Vec<PlotId>) {
         let tile = sim.game.board.get_mut(*p).unwrap();
         tile.owner = Some(actor);
         tile.terrain = Terrain::Grassland;
-        tile.feature = None;
+        vegetation_fixture::clear_feature(tile);
         tile.resource = None;
         tile.hills = false;
     }

@@ -1,4 +1,6 @@
 //! Independent approximate GS stock catalog; no base-game or native-parity claim.
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator, action_space,
     culture::{self, Class, Payment},
@@ -152,13 +154,14 @@ fn military_organization_grants_actual_great_general_movement() {
     for (id, hills) in [(flat, false), (rough, true), (staging, false)] {
         let tile = s.game.board.get_mut(id).unwrap();
         tile.terrain = Terrain::Grassland;
+        vegetation_fixture::clear_feature(tile);
         tile.feature = hills.then_some(Feature::Woods);
         tile.hills = hills;
         assert!(s.game.board.set_river(origin, id, hills));
     }
     let tile = s.game.board.get_mut(coast).unwrap();
     tile.terrain = Terrain::Coast;
-    tile.feature = None;
+    vegetation_fixture::clear_feature(tile);
     tile.hills = false;
     visibility::refresh_visibility(&s.rules, &mut s.game);
 

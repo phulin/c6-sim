@@ -1,6 +1,8 @@
 //! Public-rule coverage for the independent approximate simulator.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     engine::{Command, Currency, Simulator},
     ids::*,
@@ -40,7 +42,7 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     for plot in std::iter::once(center).chain(s.game.board.neighbors(center)) {
         let t = s.game.board.get_mut(plot).unwrap();
         t.terrain = Terrain::Grassland;
-        t.feature = None;
+        vegetation_fixture::clear_feature(t);
         t.hills = false;
         t.resource = None;
         t.owner = Some(a);
