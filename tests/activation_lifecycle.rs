@@ -5,7 +5,7 @@ use c6_sim::{
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{PlayerKind, Production, Terrain, Unit},
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
-    ordinary_content::{PendingUnitGrant, WonderPlacement, pending_unit_grants},
+    ordinary_content::{PendingUnitGrant, UnitGrantSource, WonderPlacement, pending_unit_grants},
     production, query,
     rules::{Ruleset, WonderDef},
     setup::{GameConfig, new_game, new_game_with_roster},
@@ -248,6 +248,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
             city: npc_city,
             order: "builder".into(),
             remaining: 1,
+            source: UnitGrantSource::Other,
         });
     select_research(&mut sim, actor);
     assert_eq!(pending_unit_grants(&sim.game, city_state).len(), 1);
