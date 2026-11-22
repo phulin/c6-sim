@@ -158,10 +158,14 @@ impl Board {
         self.plots.get_mut(id.0 as usize)
     }
     pub fn neighbors(&self, id: PlotId) -> Vec<PlotId> {
+        let mut out = [PlotId(0); 6];
+        self.neighbors_into(id, &mut out).to_vec()
+    }
+    pub(crate) fn neighbors_into<'a>(&self, id: PlotId, out: &'a mut [PlotId; 6]) -> &'a [PlotId] {
         if id.0 as usize >= self.plots.len() {
-            return vec![];
+            return &[];
         }
-        self.geometry().neighbors(id)
+        self.geometry().neighbors_into(id, out)
     }
     pub fn distance(&self, a: PlotId, b: PlotId) -> Option<u32> {
         if a.0 as usize >= self.plots.len() || b.0 as usize >= self.plots.len() {
@@ -247,6 +251,19 @@ mod tests {
             }
         }
         assert_eq!(b.distance(PlotId(0), PlotId(4)), Some(1));
+    }
+    #[test]
+    fn board_neighbor_buffer_preserves_backing_length_check() {
+        let mut board = Board::new(3, 2, true, crate::model::Plot::default());
+        board.plots.truncate(1);
+        let mut buffer = [PlotId(0); 6];
+        assert_eq!(
+            board.neighbors_into(PlotId(0), &mut buffer),
+            board.geometry().neighbors(PlotId(0))
+        );
+        assert!(board.neighbors_into(PlotId(1), &mut buffer).is_empty());
+        board.width = 0;
+        assert!(board.neighbors_into(PlotId(1), &mut buffer).is_empty());
     }
     #[test]
     fn geometry_preserves_tiny_wrapped_neighbors_and_board_conversions() {

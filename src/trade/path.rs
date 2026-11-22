@@ -192,6 +192,7 @@ pub fn find_itinerary(
     let mut queue = BinaryHeap::from([Reverse((0_u32, first))]);
     let mut costs = BTreeMap::from([(first, 0_u32)]);
     let mut previous: BTreeMap<Node, Option<Node>> = BTreeMap::from([(first, None)]);
+    let mut neighbors = [PlotId(0); 6];
     while let Some(Reverse((cost, node))) = queue.pop() {
         if costs.get(&node) != Some(&cost) {
             continue;
@@ -210,9 +211,10 @@ pub fn find_itinerary(
             domains.reverse();
             return Some(Itinerary { path, domains });
         }
-        let mut neighbors = game.board.neighbors(plot);
-        neighbors.sort();
-        for next in neighbors {
+        let count = game.board.neighbors_into(plot, &mut neighbors).len();
+        let adjacent = &mut neighbors[..count];
+        adjacent.sort_unstable();
+        for &next in adjacent.iter() {
             let tile = game.board.get(next)?;
             if !player.discovered.contains(&next) && next != goal {
                 continue;
@@ -304,6 +306,7 @@ pub(super) fn reachable_destinations(
     let mut best = vec![[None; 2]; game.board.plots.len()];
     best[start.0 as usize][0] = Some(capacities[0]);
     let mut queue = VecDeque::from([(start, false, capacities[0])]);
+    let mut neighbors = [PlotId(0); 6];
     while let Some((plot, sea, remaining)) = queue.pop_front() {
         if best[plot.0 as usize][usize::from(sea)] != Some(remaining) {
             continue;
@@ -314,7 +317,7 @@ pub(super) fn reachable_destinations(
         if reached.len() == destinations.len() {
             return reached;
         }
-        for next in game.board.neighbors(plot) {
+        for &next in game.board.neighbors_into(plot, &mut neighbors) {
             let discovered = player.discovered.contains(&next);
             let next_goals = goals.get(&next);
             if !discovered && next_goals.is_none() {
