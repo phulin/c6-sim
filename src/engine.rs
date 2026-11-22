@@ -531,6 +531,7 @@ impl Simulator {
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
+        crate::visibility::intelligence::bootstrap(&rules, &mut game);
         Ok(Self { rules, game })
     }
     pub fn snapshot_json(&self) -> Result<String, Error> {

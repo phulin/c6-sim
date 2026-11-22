@@ -1,0 +1,538 @@
+//! Published sightings of foreign entities. Owned entities use the observer's roster.
+use super::{PassageSight, detects_concealed_at, foreign_unit_detectable};
+use crate::{
+    ids::*,
+    model::{City, DistrictKind, Game, Shared, Unit, UnitKind},
+    production::ConstructionStatus,
+    rules::{Ruleset, UnitClass},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicUnit {
+    pub owner: PlayerId,
+    pub kind: UnitKind,
+    pub plot: PlotId,
+    pub hp: i32,
+    pub embarked: bool,
+    pub patrolling: bool,
+    pub grounded_at_airfield: bool,
+}
+
+impl PublicUnit {
+    pub(super) fn new(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> Self {
+        let aircraft = game.systems.air.aircraft.get(&id);
+        let patrolling = aircraft.is_some_and(|aircraft| aircraft.patrol.is_some());
+        Self {
+            owner: unit.owner,
+            kind: unit.kind.clone(),
+            plot: unit.plot,
+            hp: unit.hp,
+            embarked: unit.embarked,
+            patrolling,
+            grounded_at_airfield: aircraft.is_some()
+                && !patrolling
+                && crate::air::grounded_at_airfield(rules, game, id, unit),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicCity {
+    pub owner: PlayerId,
+    pub founder: PlayerId,
+    pub name: String,
+    pub plot: PlotId,
+    pub population: u32,
+    pub hp: i32,
+    pub walls: i32,
+    pub capital: bool,
+    pub protected_capital: bool,
+}
+
+impl PublicCity {
+    pub(super) fn new(rules: &Ruleset, game: &Game, id: CityId, city: &City) -> Self {
+        Self {
+            owner: city.owner,
+            founder: city.founder,
+            name: city.name.clone(),
+            plot: city.plot,
+            population: city.population,
+            hp: city.hp,
+            walls: crate::fortifications::city_remaining(rules, game, id),
+            capital: crate::capital::is_current(game, id),
+            protected_capital: crate::capital::is_protected(game, id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicDistrict {
+    pub owner: PlayerId,
+    pub kind: DistrictKind,
+    pub plot: PlotId,
+    pub construction: ConstructionStatus,
+    pub pillaged: bool,
+}
+
+/// One redacted record per sighting. The current IDs distinguish live observation
+/// from historical facts that cannot be used to locate or target a live entity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sightings<I: Ord, T> {
+    records: BTreeMap<I, T>,
+    current: BTreeSet<I>,
+    #[serde(skip)]
+    records_by_plot: BTreeMap<PlotId, BTreeSet<I>>,
+    #[serde(skip)]
+    current_by_plot: BTreeMap<PlotId, BTreeSet<I>>,
+}
+
+impl<I: Ord, T> Default for Sightings<I, T> {
+    fn default() -> Self {
+        Self {
+            records: BTreeMap::new(),
+            current: BTreeSet::new(),
+            records_by_plot: BTreeMap::new(),
+            current_by_plot: BTreeMap::new(),
+        }
+    }
+}
+
+impl<I: Copy + Ord, T> Sightings<I, T> {
+    pub fn current(&self, id: I) -> Option<&T> {
+        if self.current.contains(&id) {
+            self.records.get(&id)
+        } else {
+            None
+        }
+    }
+
+    pub fn last_seen(&self, id: I) -> Option<&T> {
+        self.records.get(&id)
+    }
+
+    pub fn current_entries(&self) -> impl Iterator<Item = (I, &T)> {
+        self.current
+            .iter()
+            .filter_map(|&id| self.records.get(&id).map(|facts| (id, facts)))
+    }
+
+    pub fn last_seen_entries(&self) -> impl Iterator<Item = (I, &T)> {
+        self.records.iter().map(|(&id, facts)| (id, facts))
+    }
+
+    fn current_at(&self, plot: PlotId) -> impl Iterator<Item = (I, &T)> {
+        self.current_by_plot
+            .get(&plot)
+            .into_iter()
+            .flatten()
+            .filter_map(|&id| self.records.get(&id).map(|record| (id, record)))
+    }
+
+    fn rebuild_indexes(&mut self, position: impl Fn(&T) -> PlotId) {
+        for (&id, record) in &self.records {
+            let plot = position(record);
+            self.records_by_plot.entry(plot).or_default().insert(id);
+            if self.current.contains(&id) {
+                self.current_by_plot.entry(plot).or_default().insert(id);
+            }
+        }
+    }
+
+    fn forget(&mut self, id: I, position: impl Fn(&T) -> PlotId) {
+        if let Some(record) = self.records.remove(&id) {
+            let plot = position(&record);
+            remove_from_bucket(&mut self.records_by_plot, plot, id);
+            self.clear_current(id, plot);
+        }
+    }
+
+    fn clear_current(&mut self, id: I, plot: PlotId) {
+        if self.current.remove(&id) {
+            remove_from_bucket(&mut self.current_by_plot, plot, id);
+        }
+    }
+
+    fn update(
+        &mut self,
+        observer: &Observer<'_>,
+        found: BTreeMap<I, (T, bool)>,
+        position: impl Fn(&T) -> PlotId,
+        mut could_remain_undetected: impl FnMut(&T) -> bool,
+    ) {
+        if observer.sight_changed {
+            let lost: Vec<_> = self
+                .current_by_plot
+                .keys()
+                .filter(|plot| !observer.visible.contains(plot))
+                .copied()
+                .collect();
+            for plot in lost {
+                if let Some(ids) = self.current_by_plot.remove(&plot) {
+                    for id in ids {
+                        self.current.remove(&id);
+                    }
+                }
+            }
+        }
+        for &plot in observer.observed {
+            let absent: Vec<_> = self
+                .records_by_plot
+                .get(&plot)
+                .into_iter()
+                .flatten()
+                .filter(|id| !found.contains_key(id))
+                .copied()
+                .collect();
+            for id in absent {
+                if self
+                    .records
+                    .get(&id)
+                    .is_some_and(&mut could_remain_undetected)
+                {
+                    self.clear_current(id, plot);
+                } else {
+                    self.forget(id, &position);
+                }
+            }
+        }
+        for (id, (record, current)) in found {
+            let plot = position(&record);
+            let old_plot = self.records.insert(id, record).as_ref().map(&position);
+            if let Some(old_plot) = old_plot.filter(|&old_plot| old_plot != plot) {
+                remove_from_bucket(&mut self.records_by_plot, old_plot, id);
+                self.clear_current(id, old_plot);
+            }
+            self.records_by_plot.entry(plot).or_default().insert(id);
+            if current {
+                self.current.insert(id);
+                self.current_by_plot.entry(plot).or_default().insert(id);
+            } else {
+                self.clear_current(id, plot);
+            }
+        }
+    }
+}
+
+fn remove_from_bucket<K: Copy + Ord, I: Ord>(
+    buckets: &mut BTreeMap<K, BTreeSet<I>>,
+    key: K,
+    id: I,
+) {
+    if let std::collections::btree_map::Entry::Occupied(mut bucket) = buckets.entry(key) {
+        bucket.get_mut().remove(&id);
+        if bucket.get().is_empty() {
+            bucket.remove();
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedPlayerEntityKnowledge")]
+pub struct PlayerEntityKnowledge {
+    pub units: Sightings<UnitId, PublicUnit>,
+    pub cities: Sightings<CityId, PublicCity>,
+    pub districts: Sightings<DistrictId, PublicDistrict>,
+}
+
+impl PlayerEntityKnowledge {
+    pub fn current_units_at(&self, plot: PlotId) -> impl Iterator<Item = (UnitId, &PublicUnit)> {
+        self.units.current_at(plot)
+    }
+}
+
+#[derive(Deserialize)]
+struct SavedPlayerEntityKnowledge {
+    units: Sightings<UnitId, PublicUnit>,
+    cities: Sightings<CityId, PublicCity>,
+    districts: Sightings<DistrictId, PublicDistrict>,
+}
+
+impl From<SavedPlayerEntityKnowledge> for PlayerEntityKnowledge {
+    fn from(saved: SavedPlayerEntityKnowledge) -> Self {
+        let mut known = Self {
+            units: saved.units,
+            cities: saved.cities,
+            districts: saved.districts,
+        };
+        known.units.rebuild_indexes(|unit| unit.plot);
+        known.cities.rebuild_indexes(|city| city.plot);
+        known.districts.rebuild_indexes(|district| district.plot);
+        known
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EntityKnowledge(BTreeMap<PlayerId, Shared<PlayerEntityKnowledge>>);
+
+impl EntityKnowledge {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn for_player(&self, actor: PlayerId) -> Option<&PlayerEntityKnowledge> {
+        self.0.get(&actor).map(|known| &**known)
+    }
+
+    pub(super) fn for_player_mut(&mut self, actor: PlayerId) -> &mut PlayerEntityKnowledge {
+        self.0.entry(actor).or_default()
+    }
+}
+
+/// Runtime location index maintained across exclusive decision publication.
+/// Entity facts are sampled after each observer's sight has been calculated.
+#[derive(Default)]
+pub(crate) struct Sites {
+    units: BTreeMap<PlotId, BTreeSet<UnitId>>,
+    unit_placements: BTreeMap<UnitId, (PlotId, PlayerId)>,
+    detector_owners: BTreeMap<PlayerId, BTreeSet<UnitId>>,
+    cities: BTreeMap<PlotId, Vec<CityId>>,
+    districts: BTreeMap<PlotId, Vec<DistrictId>>,
+}
+
+impl Sites {
+    pub(super) fn new(game: &Game) -> Self {
+        let mut result = Self::default();
+        for (id, unit) in game.units.iter().filter(|(_, unit)| unit.kind != "spy") {
+            result.add_unit(id, unit);
+        }
+        for (id, city) in game.cities.iter() {
+            result.cities.entry(city.plot).or_default().push(id);
+        }
+        for (id, district) in game.districts.iter() {
+            result.districts.entry(district.plot).or_default().push(id);
+        }
+        result
+    }
+
+    fn add_unit(&mut self, id: UnitId, unit: &Unit) {
+        self.units.entry(unit.plot).or_default().insert(id);
+        self.unit_placements.insert(id, (unit.plot, unit.owner));
+        self.detector_owners
+            .entry(unit.owner)
+            .or_default()
+            .insert(id);
+    }
+
+    pub(super) fn update_units(
+        &mut self,
+        game: &Game,
+        moves: &BTreeSet<UnitId>,
+        changed_plots: &BTreeSet<PlotId>,
+    ) -> bool {
+        for &id in moves {
+            let Some(unit) = game.units.get(id) else {
+                return false;
+            };
+            if unit.kind == "spy" && !self.unit_placements.contains_key(&id) {
+                continue;
+            }
+            let Some((old_plot, owner)) = self.unit_placements.get_mut(&id) else {
+                return false;
+            };
+            if *owner != unit.owner
+                || unit.kind == "spy"
+                || !changed_plots.contains(old_plot)
+                || !changed_plots.contains(&unit.plot)
+            {
+                return false;
+            }
+            remove_from_bucket(&mut self.units, *old_plot, id);
+            self.units.entry(unit.plot).or_default().insert(id);
+            *old_plot = unit.plot;
+        }
+        true
+    }
+
+    pub(super) fn units_of<'a>(
+        &'a self,
+        game: &'a Game,
+        owners: impl Iterator<Item = PlayerId> + 'a,
+    ) -> impl Iterator<Item = (UnitId, &'a Unit)> {
+        owners
+            .flat_map(|owner| self.detector_owners.get(&owner).into_iter().flatten())
+            .filter_map(|&id| game.units.get(id).map(|unit| (id, unit)))
+    }
+}
+
+pub(super) struct Observer<'a> {
+    pub actor: PlayerId,
+    pub visible: &'a BTreeSet<PlotId>,
+    /// Known plots reviewed during this publication, including transient sight.
+    pub observed: &'a BTreeSet<PlotId>,
+    pub sight_changed: bool,
+    pub reconcile_roster: bool,
+    pub passage: Option<&'a PassageSight>,
+    pub emergency_partners: &'a [PlayerId],
+    pub detects_in_passage: bool,
+    pub carrier_ranges: &'a BTreeMap<UnitId, u32>,
+}
+
+impl Observer<'_> {
+    pub(super) fn update(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        sites: &Sites,
+        known: &mut PlayerEntityKnowledge,
+    ) -> Vec<PlayerId> {
+        let player = game.players.get(self.actor).expect("known observer");
+        let detected_at = |plot| {
+            let owners = std::iter::once(self.actor).chain(self.emergency_partners.iter().copied());
+            detects_concealed_at(
+                rules,
+                game,
+                plot,
+                Some(self.carrier_ranges),
+                sites.units_of(game, owners),
+            )
+        };
+        let mut units = BTreeMap::new();
+        let mut cities = BTreeMap::new();
+        let mut districts = BTreeMap::new();
+        for &plot in self.observed {
+            for &id in sites.units.get(&plot).into_iter().flatten() {
+                let Some(unit) = game
+                    .units
+                    .get(id)
+                    .filter(|u| u.plot == plot && u.owner != self.actor)
+                else {
+                    continue;
+                };
+                let detected = foreign_unit_detectable(rules, game, id, unit, || detected_at(plot));
+                if detected || self.passage_spots(rules, game, id) {
+                    let current = detected && self.visible.contains(&plot);
+                    units.insert(id, (PublicUnit::new(rules, game, id, unit), current));
+                }
+            }
+            let current = self.visible.contains(&plot);
+            for &id in sites.cities.get(&plot).into_iter().flatten() {
+                if let Some(city) = game
+                    .cities
+                    .get(id)
+                    .filter(|c| c.plot == plot && c.owner != self.actor)
+                {
+                    cities.insert(id, (PublicCity::new(rules, game, id, city), current));
+                }
+            }
+            for &id in sites.districts.get(&plot).into_iter().flatten() {
+                let Some(district) = game.districts.get(id).filter(|d| d.plot == plot) else {
+                    continue;
+                };
+                let Some(owner) = game
+                    .cities
+                    .get(district.city)
+                    .map(|city| city.owner)
+                    .filter(|&owner| owner != self.actor)
+                else {
+                    continue;
+                };
+                let facts = PublicDistrict {
+                    owner,
+                    kind: district.kind.clone(),
+                    plot,
+                    construction: district.construction,
+                    pillaged: district.pillaged,
+                };
+                districts.insert(id, (facts, current));
+            }
+        }
+        // Unit encounters precede city encounters, each in stable entity ID order.
+        let mut encountered = BTreeSet::new();
+        let new_contacts = units
+            .values()
+            .map(|(unit, _)| unit.owner)
+            .chain(cities.values().map(|(city, _)| city.owner))
+            .filter(|target| !player.met.contains(target) && encountered.insert(*target))
+            .collect();
+        if self.reconcile_roster {
+            for &id in &player.units {
+                known.units.forget(id, |unit| unit.plot);
+            }
+            for &id in &player.cities {
+                known.cities.forget(id, |city| city.plot);
+                if let Some(city) = game.cities.get(id) {
+                    for &district in &city.districts {
+                        known.districts.forget(district, |district| district.plot);
+                    }
+                }
+            }
+        }
+        known.units.update(
+            self,
+            units,
+            |unit| unit.plot,
+            |unit| {
+                // A formerly spotted unit can conceal itself again. Whether the old
+                // position was searched is determined by public kind and own detectors.
+                let can_conceal = rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_some_and(|definition| {
+                        matches!(definition.class, UnitClass::NavalRaider | UnitClass::Recon)
+                    })
+                    || unit.kind == "warrior_monk";
+                can_conceal
+                    && !detected_at(unit.plot)
+                    && !self.passage_detects_at(rules, game, unit.plot)
+            },
+        );
+        known
+            .cities
+            .update(self, cities, |city| city.plot, |_| false);
+        known
+            .districts
+            .update(self, districts, |district| district.plot, |_| false);
+        new_contacts
+    }
+
+    fn passage_spots(&self, rules: &Ruleset, game: &Game, target: UnitId) -> bool {
+        self.detects_in_passage
+            && self.passage.is_some_and(|passage| {
+                passage.participants.iter().any(|&detector| {
+                    passage
+                        .sights(rules, game, detector)
+                        .any(|sight| sight.spots(target))
+                })
+            })
+    }
+
+    fn passage_detects_at(&self, rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
+        self.detects_in_passage
+            && self.passage.is_some_and(|passage| {
+                passage.participants.iter().any(|&detector| {
+                    passage
+                        .sights(rules, game, detector)
+                        .any(|sight| sight.detects_at(plot))
+                })
+            })
+    }
+}
+
+/// Initialize snapshots predating entity knowledge using already published sight.
+/// This neither recomputes sight nor runs encounter, discovery or history effects.
+pub(crate) fn bootstrap(rules: &Ruleset, game: &mut Game) {
+    if !game.systems.entity_knowledge.is_empty() {
+        return;
+    }
+    let mut entities = EntityKnowledge::default();
+    let sites = Sites::new(game);
+    let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
+    for (actor, player) in game.players.iter() {
+        Observer {
+            actor,
+            visible: &player.visible,
+            observed: &player.visible,
+            sight_changed: false,
+            reconcile_roster: false,
+            passage: None,
+            emergency_partners: &crate::congress::emergency_vision_partners(game, actor),
+            detects_in_passage: false,
+            carrier_ranges: &carrier_ranges,
+        }
+        .update(rules, game, &sites, entities.for_player_mut(actor));
+    }
+    game.systems.entity_knowledge = entities;
+}

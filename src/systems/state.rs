@@ -11,6 +11,11 @@ pub struct SystemsState {
         Option<std::sync::Arc<crate::rules::compiled_districts::DistrictTypeNames>>,
     #[serde(skip)]
     pub(crate) project_names: Option<std::sync::Arc<crate::rules::compiled_projects::ProjectNames>>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::visibility::intelligence::EntityKnowledge::is_empty"
+    )]
+    pub entity_knowledge: crate::visibility::intelligence::EntityKnowledge,
     pub district_pricing: crate::district_pricing::State,
     #[serde(default)]
     pub bankruptcy: crate::bankruptcy::State,

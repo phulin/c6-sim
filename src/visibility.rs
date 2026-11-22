@@ -11,6 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod intelligence;
 pub mod world_rankings;
 
 /// Public foreign-city facts. Private city state exists only for owned entities.
@@ -32,7 +33,10 @@ pub struct CityView {
 impl CityView {
     fn new(
         rules: &crate::rules::Ruleset,
-        game: &Game, id: CityId, city: &City, observer: PlayerId,
+        game: &Game,
+        id: CityId,
+        city: &City,
+        observer: PlayerId,
     ) -> Self {
         Self {
             owner: city.owner,
@@ -350,7 +354,25 @@ fn unit_visible_in(
     if unit.owner == actor {
         return true;
     }
-    if unit.kind == "spy" || !visible.contains(&unit.plot) {
+    visible.contains(&unit.plot)
+        && foreign_unit_detectable(rules, game, id, unit, || {
+            let emergency = crate::congress::emergency_vision_partners(game, actor);
+            let detectors = game
+                .units
+                .iter()
+                .filter(|(_, source)| source.owner == actor || emergency.contains(&source.owner));
+            detects_concealed_at(rules, game, unit.plot, carrier_ranges, detectors)
+        })
+}
+
+fn foreign_unit_detectable(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    detected: impl FnOnce() -> bool,
+) -> bool {
+    if unit.kind == "spy" {
         return false;
     }
     if !crate::tactics::concealed(rules, game, id) {
@@ -365,19 +387,21 @@ fn unit_visible_in(
     {
         return true;
     }
-    game.units.iter().any(|(detector, own)| {
-        if own.owner != actor
-            && !crate::congress::emergency_vision_partners(game, actor).contains(&own.owner)
-        {
-            return false;
-        }
+    detected()
+}
+
+fn detects_concealed_at<'a>(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    plot: PlotId,
+    carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
+    mut detectors: impl Iterator<Item = (UnitId, &'a Unit)>,
+) -> bool {
+    detectors.any(|(detector, own)| {
         let Some(source) = SightSource::from_unit(rules, game, detector, own) else {
             return false;
         };
-        let distance = game
-            .board
-            .distance(source.plot, unit.plot)
-            .unwrap_or(u32::MAX);
+        let distance = game.board.distance(source.plot, plot).unwrap_or(u32::MAX);
         distance <= 1
             || (crate::tactics::reveals_concealed(rules, game, detector)
                 && crate::query::unit_sight_range_with_carriers(
@@ -387,7 +411,7 @@ fn unit_visible_in(
                     carrier_ranges,
                 )
                 .is_some_and(|range| distance <= range)
-                && source.line.unobstructed(game, source.plot, unit.plot))
+                && source.line.unobstructed(game, source.plot, plot))
     })
 }
 
@@ -503,22 +527,55 @@ pub(crate) fn refresh_visibility_with_passage(
     game: &mut Game,
     passage: Option<&PassageSight>,
 ) {
-    refresh(rules, game, passage, None);
+    let mut sites = intelligence::Sites::new(game);
+    refresh(rules, game, passage, None, None, &mut sites);
+}
+
+pub(crate) fn refresh_visibility_with_sites(
+    rules: &crate::rules::Ruleset,
+    game: &mut Game,
+    passage: Option<&PassageSight>,
+    sites: &mut intelligence::Sites,
+) {
+    *sites = intelligence::Sites::new(game);
+    refresh(rules, game, passage, None, None, sites);
 }
 
 /// Reuse published sight for observers whose sources are unaffected.
-///
-/// The caller supplies every owner whose source geometry could have changed
-/// since publication. Changes to board sight geometry or to sharing relationships
-/// require the full refresh. Knowledge and encounters also depend on what is
-/// currently on visible plots, so they run for every observer.
+/// The caller supplies every owner whose source geometry could have changed.
 pub(crate) fn refresh_visibility_for_owners(
     rules: &crate::rules::Ruleset,
     game: &mut Game,
     passage: Option<&PassageSight>,
     owners: &BTreeSet<PlayerId>,
 ) {
-    refresh(rules, game, passage, Some(owners));
+    let mut sites = intelligence::Sites::new(game);
+    refresh(rules, game, passage, Some(owners), None, &mut sites);
+}
+
+/// Changed entity plots update observers whose own visibility stays fixed.
+/// Sources, sharing and world sight geometry follow their own invalidation rules.
+pub(crate) fn refresh_visibility_for_changes(
+    rules: &crate::rules::Ruleset,
+    game: &mut Game,
+    passage: Option<&PassageSight>,
+    owners: &BTreeSet<PlayerId>,
+    changed_entities: &BTreeSet<PlotId>,
+    moved_units: &BTreeSet<UnitId>,
+    sites: &mut intelligence::Sites,
+) -> bool {
+    if !sites.update_units(game, moved_units, changed_entities) {
+        return false;
+    }
+    refresh(
+        rules,
+        game,
+        passage,
+        Some(owners),
+        Some(changed_entities),
+        sites,
+    );
+    true
 }
 
 struct PlayerSight {
@@ -553,18 +610,18 @@ fn collect_base_sight(
     needed_bases: BTreeSet<PlayerId>,
     ground_sight: Option<&GroundSight>,
     carrier_ranges: &BTreeMap<UnitId, u32>,
+    sites: &intelligence::Sites,
 ) -> BTreeMap<PlayerId, BTreeSet<PlotId>> {
     if needed_bases.is_empty() {
         return BTreeMap::new();
     }
     let mut base_sight: BTreeMap<_, _> = needed_bases
-        .into_iter()
+        .iter()
+        .copied()
         .map(|id| (id, SightPlots::new(game.board.plots.len())))
         .collect();
-    for (unit_id, unit) in game.units.iter() {
-        let Some(visible) = base_sight.get_mut(&unit.owner) else {
-            continue;
-        };
+    for (unit_id, unit) in sites.units_of(game, needed_bases.iter().copied()) {
+        let visible = base_sight.get_mut(&unit.owner).expect("active sight owner");
         let Some(source) = SightSource::from_unit(rules, game, unit_id, unit) else {
             continue;
         };
@@ -622,6 +679,8 @@ fn refresh(
     game: &mut Game,
     passage: Option<&PassageSight>,
     changed_owners: Option<&BTreeSet<PlayerId>>,
+    changed_entities: Option<&BTreeSet<PlotId>>,
+    sites: &mut intelligence::Sites,
 ) {
     let mut encountered_major = false;
     let plot_count = game.board.plots.len();
@@ -682,7 +741,14 @@ fn refresh(
     };
     let ground_sight = ground_sight.as_ref();
     let carrier_ranges = crate::query::carrier_sight_ranges(rules, game);
-    let base_sight = collect_base_sight(rules, game, needed_bases, ground_sight, &carrier_ranges);
+    let base_sight = collect_base_sight(
+        rules,
+        game,
+        needed_bases,
+        ground_sight,
+        &carrier_ranges,
+        sites,
+    );
     let mut waypoint_sight = Vec::new();
     let mut journey_sight = BTreeSet::new();
     if let Some(passage) = passage {
@@ -707,6 +773,7 @@ fn refresh(
     }
     let mut passage_players = BTreeSet::new();
     let mut cliff_sight = CliffSight::new(&game.board);
+    let mut entity_knowledge = std::mem::take(&mut game.systems.entity_knowledge);
     for sight in observers {
         let id = sight.actor;
         let detects_in_passage =
@@ -752,41 +819,43 @@ fn refresh(
         });
         let observed = glimpsed.as_ref().unwrap_or(visible);
         let major_observer = observer.alive && observer.kind == PlayerKind::Major;
-        let already_met = &observer.met;
-        let needs_contact = |owner| owner != id && !already_met.contains(&owner);
-        // Keep unit and city encounter order for the first-meet callbacks.
-        let mut encountered = BTreeSet::new();
-        let new_contacts: Vec<_> = game
-            .units
-            .iter()
-            .filter(|(unit, u)| {
-                needs_contact(u.owner)
-                    && (unit_visible_in(
-                        rules,
-                        game,
-                        id,
-                        (*unit, u),
-                        observed,
-                        Some(&carrier_ranges),
-                    ) || passage_for_player.is_some_and(|passage| {
-                        detects_in_passage
-                            && journey_sight.contains(&u.plot)
-                            && passage.participants.iter().any(|&observer| {
-                                passage
-                                    .sights(rules, game, observer)
-                                    .any(|sight| sight.spots(*unit))
-                            })
-                    }))
-            })
-            .map(|(_, u)| u.owner)
-            .chain(
-                game.cities
+        // A moved detector can change targetability on plots where sight itself
+        // remains unchanged. Other observers only need new or changed locations.
+        let moved_detector = changed_owners.is_some_and(|owners| {
+            owners.contains(&id)
+                || sight
+                    .emergency_partners
                     .iter()
-                    .filter(|(_, c)| needs_contact(c.owner) && observed.contains(&c.plot))
-                    .map(|(_, c)| c.owner),
-            )
-            .filter(|&target| encountered.insert(target))
-            .collect();
+                    .any(|partner| owners.contains(partner))
+        });
+        let dirty_visible = changed_entities
+            .filter(|_| !moved_detector && passage_for_player.is_none())
+            .filter(|_| entity_knowledge.for_player(id).is_some())
+            .map(|changed| {
+                let mut dirty: BTreeSet<_> = observed.intersection(changed).copied().collect();
+                if sight.recalculate {
+                    dirty.extend(visible.difference(&observer.visible).copied());
+                }
+                dirty
+            });
+        let assessed = dirty_visible.as_ref().unwrap_or(observed);
+        let new_contacts =
+            if sight.recalculate || dirty_visible.as_ref().is_none_or(|dirty| !dirty.is_empty()) {
+                intelligence::Observer {
+                    actor: id,
+                    visible,
+                    observed: assessed,
+                    sight_changed: sight.recalculate,
+                    reconcile_roster: changed_entities.is_none(),
+                    passage: passage_for_player,
+                    emergency_partners: &sight.emergency_partners,
+                    detects_in_passage,
+                    carrier_ranges: &carrier_ranges,
+                }
+                .update(rules, game, sites, entity_knowledge.for_player_mut(id))
+            } else {
+                Vec::new()
+            };
         let circumnavigated = major_observer
             && observed != &*observer.visible
             && completes_circumnavigation(game, id, observed.iter().copied());
@@ -838,6 +907,7 @@ fn refresh(
         if !new_contacts.is_empty() {
             crate::research_boosts::mark(game, id, crate::research_boosts::Source::Contacts);
         }
+        let first_meets = game.systems.diplomacy.first_meet_envoys.len();
         let mut met_major = false;
         for target in new_contacts {
             crate::diplomacy::on_players_met(rules, game, id, target);
@@ -850,6 +920,10 @@ fn refresh(
                 historic_moment(game, id, HistoricMoment::MetCivilization { player: target });
                 met_major = true;
             }
+        }
+        // A first encounter can change suzerainty and its associated holdings.
+        if game.systems.diplomacy.first_meet_envoys.len() > first_meets {
+            *sites = intelligence::Sites::new(game);
         }
         if met_major {
             encountered_major = true;
@@ -864,6 +938,7 @@ fn refresh(
             historic_moment(game, id, HistoricMoment::Circumnavigated);
         }
     }
+    game.systems.entity_knowledge = entity_knowledge;
     if encountered_major {
         crate::culture::settle_dominance(game);
     }
@@ -1633,6 +1708,11 @@ impl<'a> UnitSight<'a> {
         self.visible_distance(plot).is_some()
     }
 
+    fn detects_at(&self, plot: PlotId) -> bool {
+        self.visible_distance(plot)
+            .is_some_and(|distance| distance <= 1 || self.reveals_concealed)
+    }
+
     pub(crate) fn spots(&self, target: UnitId) -> bool {
         let Some(unit) = self
             .game
@@ -1677,6 +1757,7 @@ mod tests {
         game.cities = Default::default();
         game.districts = Default::default();
         game.systems.geography = Default::default();
+        game.systems.entity_knowledge = Default::default();
         game.systems.diplomacy.first_meet_envoys.clear();
         game.flow.pending_events.clear();
         for (_, player) in game.players.iter_mut() {
@@ -1862,6 +1943,229 @@ mod tests {
     }
 
     #[test]
+    fn scoped_entity_publication_updates_an_observer_with_unchanged_sight() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (observer, mover) = (PlayerId(0), PlayerId(1));
+        add_sight_unit(&mut game, observer, PlotId(3), "warrior");
+        let unit = add_sight_unit(&mut game, mover, PlotId(6), "warrior");
+        refresh_visibility(&rules, &mut game);
+        let mut sites = intelligence::Sites::new(&game);
+        let initial_sight = game.players.get(observer).unwrap().visible.clone();
+        assert!(!initial_sight.contains(&PlotId(6)));
+        assert!(initial_sight.contains(&PlotId(5)));
+
+        for (from, to) in [(PlotId(6), PlotId(5)), (PlotId(5), PlotId(6))] {
+            game.units.get_mut(unit).unwrap().plot = to;
+            let mut full = game.clone();
+            refresh_visibility(&rules, &mut full);
+            assert!(refresh_visibility_for_changes(
+                &rules,
+                &mut game,
+                None,
+                &BTreeSet::from([mover]),
+                &BTreeSet::from([from, to]),
+                &BTreeSet::from([unit]),
+                &mut sites,
+            ));
+            assert_eq!(game.systems.entity_knowledge, full.systems.entity_knowledge);
+            let observer_state = game.players.get(observer).unwrap();
+            assert_eq!(observer_state.visible, initial_sight);
+            assert!(observer_state.met.contains(&mover));
+            let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+            assert_eq!(known.current_units_at(from).count(), 0);
+            if initial_sight.contains(&to) {
+                assert_eq!(known.current_units_at(to).next().unwrap().0, unit);
+                let saved = serde_json::to_string(&game).unwrap();
+                assert!(!saved.contains("records_by_plot"));
+                assert!(!saved.contains("current_by_plot"));
+                let loaded: Game = serde_json::from_str(&saved).unwrap();
+                assert_eq!(
+                    loaded.systems.entity_knowledge,
+                    game.systems.entity_knowledge
+                );
+            } else {
+                assert!(known.units.last_seen(unit).is_none());
+                assert!(known.current_units_at(to).next().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn fogged_entities_survive_snapshot_and_forget_only_when_reobserved() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (observer, rival) = (PlayerId(0), PlayerId(1));
+        let plot = PlotId(4);
+        let watcher = add_sight_unit(&mut game, observer, PlotId(2), "warrior");
+        let unit = add_sight_unit(&mut game, rival, plot, "warrior");
+        let city = crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner: rival,
+                founder: rival,
+                name: "Observed City".into(),
+                plot,
+                population: 3,
+                ..City::default()
+            },
+        );
+        game.board.get_mut(plot).unwrap().city = Some(city);
+        let district_plot = PlotId(3);
+        let district = game.insert_district(District {
+            city,
+            kind: "campus".into(),
+            plot: district_plot,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        game.board.get_mut(district_plot).unwrap().district = Some(district);
+        refresh_visibility(&rules, &mut game);
+        let seen = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert_eq!(seen.units.current(unit).unwrap().plot, plot);
+        assert_eq!(seen.cities.current(city).unwrap().population, 3);
+        assert_eq!(
+            seen.districts.current(district).unwrap().kind.as_str(),
+            "campus"
+        );
+
+        game.units.get_mut(watcher).unwrap().plot = PlotId(12);
+        refresh_visibility(&rules, &mut game);
+        let encoded = serde_json::to_vec(&game).unwrap();
+        let mut baseline = serde_json::from_slice::<Game>(&encoded).unwrap();
+        crate::lifecycle::remove_unit(&rules, &mut game, unit);
+        game.cities.remove(city);
+        game.players.get_mut(rival).unwrap().cities.clear();
+        game.players.get_mut(rival).unwrap().capital = None;
+        game.districts.remove(district);
+        game.board.get_mut(plot).unwrap().city = None;
+        game.board.get_mut(district_plot).unwrap().district = None;
+        baseline.units.get_mut(unit).unwrap().hp = 9;
+        baseline.cities.get_mut(city).unwrap().population = 7;
+        baseline.districts.get_mut(district).unwrap().pillaged = true;
+        for world in [&mut game, &mut baseline] {
+            refresh_visibility(&rules, world);
+        }
+        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert_eq!(
+            known,
+            baseline
+                .systems
+                .entity_knowledge
+                .for_player(observer)
+                .unwrap()
+        );
+        assert!(known.units.current(unit).is_none());
+        assert!(known.cities.current(city).is_none());
+        assert!(known.districts.current(district).is_none());
+        assert_eq!(known.units.last_seen(unit).unwrap().hp, 100);
+        assert_eq!(known.cities.last_seen(city).unwrap().population, 3);
+        assert!(!known.districts.last_seen(district).unwrap().pillaged);
+
+        for world in [&mut game, &mut baseline] {
+            world.units.get_mut(watcher).unwrap().plot = PlotId(2);
+            refresh_visibility(&rules, world);
+        }
+        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert!(known.units.last_seen(unit).is_none());
+        assert!(known.cities.last_seen(city).is_none());
+        assert!(known.districts.last_seen(district).is_none());
+        let current = baseline
+            .systems
+            .entity_knowledge
+            .for_player(observer)
+            .unwrap();
+        assert_eq!(current.units.current(unit).unwrap().hp, 9);
+        assert_eq!(current.cities.current(city).unwrap().population, 7);
+        assert!(current.districts.current(district).unwrap().pillaged);
+    }
+
+    #[test]
+    fn concealed_units_require_detection_and_foreign_spies_never_publish() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (observer, rival) = (PlayerId(0), PlayerId(1));
+        add_sight_unit(&mut game, observer, PlotId(2), "warrior");
+        let plot = PlotId(4);
+        let raider = add_sight_unit(&mut game, rival, plot, "privateer");
+        let spy = add_sight_unit(&mut game, rival, PlotId(3), "spy");
+        let full_attacks = crate::tactics::attacks_per_turn(&game, raider);
+        game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks;
+        refresh_visibility(&rules, &mut game);
+        let seen = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert!(seen.units.last_seen(raider).is_none());
+        assert!(seen.units.last_seen(spy).is_none());
+        assert!(game.players.get(observer).unwrap().visible.contains(&plot));
+
+        game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks - 1;
+        refresh_visibility(&rules, &mut game);
+        assert!(unit_visible(&rules, &game, observer, raider));
+        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert_eq!(known.current_units_at(plot).next().unwrap().0, raider);
+
+        let mut departed = game.clone();
+        departed.units.get_mut(raider).unwrap().plot = PlotId(10);
+        game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks;
+        for world in [&mut game, &mut departed] {
+            refresh_visibility(&rules, world);
+        }
+        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert_eq!(
+            known,
+            departed
+                .systems
+                .entity_knowledge
+                .for_player(observer)
+                .unwrap()
+        );
+        assert!(known.current_units_at(plot).next().is_none());
+        assert_eq!(known.units.last_seen(raider).unwrap().plot, plot);
+
+        for world in [&mut game, &mut departed] {
+            add_sight_unit(world, observer, PlotId(3), "warrior");
+            refresh_visibility(&rules, world);
+        }
+        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert_eq!(known.current_units_at(plot).next().unwrap().0, raider);
+        assert!(known.units.last_seen(spy).is_none());
+        assert!(
+            departed
+                .systems
+                .entity_knowledge
+                .for_player(observer)
+                .unwrap()
+                .units
+                .last_seen(raider)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn bootstrap_uses_published_sight_without_awarding_contact() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 1);
+        let (observer, city_state) = (PlayerId(0), PlayerId(3));
+        let visible = add_sight_unit(&mut game, city_state, PlotId(3), "warrior");
+        let hidden = add_sight_unit(&mut game, city_state, PlotId(10), "warrior");
+        game.players
+            .get_mut(observer)
+            .unwrap()
+            .visible
+            .insert(PlotId(3));
+        let previous = serde_json::to_value(&game).unwrap();
+        intelligence::bootstrap(&rules, &mut game);
+        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+        assert!(known.units.current(visible).is_some());
+        assert!(known.units.last_seen(hidden).is_none());
+        let mut after = serde_json::to_value(&game).unwrap();
+        after["systems"]
+            .as_object_mut()
+            .unwrap()
+            .remove("entity_knowledge");
+        assert_eq!(after, previous);
+    }
+
+    #[test]
     fn incremental_movement_preserves_passage_memory_contacts_and_discoveries() {
         let rules = crate::rules::Ruleset::stock();
         let mut game = sight_scenario(&rules, 1);
@@ -1946,6 +2250,14 @@ mod tests {
         assert!(!partner.visible.contains(&PlotId(7)));
         assert!(!partner.met.contains(&city_state));
         assert!(partner.visible.contains(&PlotId(14)));
+        let actor_known = game.systems.entity_knowledge.for_player(actor).unwrap();
+        assert!(actor_known.units.current(concealed).is_none());
+        assert_eq!(
+            actor_known.units.last_seen(concealed).unwrap().plot,
+            PlotId(7)
+        );
+        let ally_known = game.systems.entity_knowledge.for_player(ally).unwrap();
+        assert!(ally_known.units.last_seen(concealed).is_none());
         assert!(
             game.systems.geography.knowledge[&actor]
                 .continents

@@ -299,6 +299,7 @@ pub(super) struct PublicationState {
     settled: bool,
     full_count: u64,
     scoped_count: u64,
+    sites: Option<crate::visibility::intelligence::Sites>,
 }
 
 #[derive(Default)]
@@ -306,6 +307,8 @@ pub(super) struct PublicationChanges {
     full: bool,
     followup_full: bool,
     sight: BTreeSet<PlayerId>,
+    changed_entities: BTreeSet<PlotId>,
+    moved_units: BTreeSet<UnitId>,
     changed_plot: Option<PlotId>,
     citizens: CitizenChanges,
 }
@@ -334,9 +337,14 @@ impl PublicationChanges {
         }
         match *event {
             GameEvent::UnitMoved {
-                actor, from, to, ..
+                actor,
+                unit,
+                from,
+                to,
             } => {
                 self.sight.insert(actor);
+                self.moved_units.insert(unit);
+                self.changed_entities.extend([from, to]);
                 self.city_center(game, from);
                 self.city_center(game, to);
             }
@@ -350,6 +358,7 @@ impl PublicationState {
     pub(super) fn managed(managed: bool) -> Self {
         Self {
             managed,
+            sites: managed.then(crate::visibility::intelligence::Sites::default),
             ..Self::default()
         }
     }
@@ -502,6 +511,7 @@ impl PublicationState {
             } else {
                 PublicationChanges::full()
             },
+            self.sites.as_mut(),
         );
         self.settled = self.managed && !followup_full;
         if full {
@@ -525,7 +535,7 @@ fn boost_quest_can_change_improvement_sources(game: &Game) -> bool {
 /// Reconcile and refresh knowledge before evaluating research triggers. Any
 /// effects from the refresh or triggers settle before publishing the decision.
 pub(super) fn publish_decisions(rules: &Ruleset, game: &mut Game, trace: &mut Vec<String>) {
-    publish(rules, game, trace, None, PublicationChanges::full());
+    publish(rules, game, trace, None, PublicationChanges::full(), None);
 }
 
 fn publish(
@@ -534,11 +544,13 @@ fn publish(
     trace: &mut Vec<String>,
     mut passage: Option<&crate::visibility::PassageSight>,
     mut changes: PublicationChanges,
+    mut sites: Option<&mut crate::visibility::intelligence::Sites>,
 ) -> (bool, bool) {
     if !changes.full
         && let Some(plot) = changes.changed_plot
     {
         crate::research_boosts::plot_changed(game, plot);
+        changes.changed_entities.insert(plot);
     }
     settle_effects(rules, game, trace, &mut changes);
     // Each city-state awards its first-meet envoys once. Each successful
@@ -546,15 +558,38 @@ fn publish(
     loop {
         game.flow.phase = ResolutionPhase::Visibility;
         let first_meets = game.systems.diplomacy.first_meet_envoys.len();
+        if !changes.full
+            && (!changes.sight.is_empty()
+                || !changes.changed_entities.is_empty()
+                || passage.is_some())
+        {
+            if sites.as_deref_mut().is_some_and(|sites| {
+                crate::visibility::refresh_visibility_for_changes(
+                    rules,
+                    game,
+                    passage,
+                    &std::mem::take(&mut changes.sight),
+                    &std::mem::take(&mut changes.changed_entities),
+                    &std::mem::take(&mut changes.moved_units),
+                    sites,
+                )
+            }) {
+                passage = None;
+            } else {
+                changes.require_full();
+            }
+        }
         if changes.full {
-            crate::visibility::refresh_visibility_with_passage(rules, game, passage.take());
-        } else if !changes.sight.is_empty() || changes.changed_plot.is_some() || passage.is_some() {
-            crate::visibility::refresh_visibility_for_owners(
-                rules,
-                game,
-                passage.take(),
-                &std::mem::take(&mut changes.sight),
-            );
+            if let Some(sites) = sites.as_deref_mut() {
+                crate::visibility::refresh_visibility_with_sites(
+                    rules,
+                    game,
+                    passage.take(),
+                    sites,
+                );
+            } else {
+                crate::visibility::refresh_visibility_with_passage(rules, game, passage.take());
+            }
         }
         crate::unit_orders::reconcile(rules, game, trace);
         let awarded_envoy = game.systems.diplomacy.first_meet_envoys.len() > first_meets;
