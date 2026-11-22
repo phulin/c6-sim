@@ -509,7 +509,7 @@ pub fn new_game_with_roster(
         config.map_profile,
         config.sea_level,
     );
-    map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
+    let snow_line = map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
     let projection =
         map_options::LatitudeProjection::new(config.map_profile, board.width, board.height);
@@ -881,6 +881,7 @@ pub fn new_game_with_roster(
     );
     seed_floodplains(&mut game, &starts, &start_banks);
     place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
+    map_options::place_polar_sea_ice(&mut game, config.map_profile, snow_line);
     let movement: Vec<_> = game
         .units
         .iter()

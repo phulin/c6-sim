@@ -1207,6 +1207,166 @@ fn continents_and_islands_supports_small_and_wide_boards() {
 }
 
 #[test]
+fn ordinary_polar_ice_preserves_waterways_and_starting_areas() {
+    let rules = Ruleset::stock();
+    let mut iced_coast = 0;
+    let mut iced_ocean = 0;
+    let mut iced_hemispheres = BTreeSet::new();
+    for map_profile in [
+        MapProfile::Continents,
+        MapProfile::ContinentsAndIslands,
+        MapProfile::Pangaea,
+        MapProfile::IslandPlates,
+        MapProfile::Fractal,
+        MapProfile::SplinteredFractal,
+        MapProfile::Terra,
+        MapProfile::SmallContinents,
+        MapProfile::Primordial,
+    ] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                map_profile,
+                map_seed: Some(42),
+                width: 48,
+                height: 32,
+                major_players: 2,
+                city_states: 2,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{map_profile:?}: {error}"));
+        assert_balanced_starts(&rules, &game, 4);
+        let board = &game.board;
+        assert!(board.wrap_x);
+        let ice: BTreeSet<_> = board
+            .ids()
+            .filter(|&id| board.get(id).unwrap().feature == Some(Feature::Ice))
+            .collect();
+        assert!(!ice.is_empty(), "{map_profile:?}");
+        for &id in &ice {
+            let row = i64::from(id.0 / board.width);
+            let latitude = (2 * row - i64::from(board.height - 1)).unsigned_abs() * 100
+                / u64::from(board.height - 1);
+            assert!(latitude > 88, "{map_profile:?} {id:?}");
+            iced_hemispheres.insert(row < i64::from(board.height / 2));
+            let plot = board.get(id).unwrap();
+            assert!(plot.resource.is_none() && natural_wonder_at(&game, id).is_none());
+            match plot.terrain {
+                Terrain::Coast => iced_coast += 1,
+                Terrain::Ocean => iced_ocean += 1,
+                other => panic!("{map_profile:?} ice on {other:?}"),
+            }
+        }
+        for basin in connected_components(board, is_water) {
+            if basin.len() <= 9
+                && basin
+                    .iter()
+                    .all(|&id| board.get(id).unwrap().terrain == Terrain::Coast)
+            {
+                assert!(basin.iter().all(|id| !ice.contains(id)), "{map_profile:?}");
+            }
+        }
+
+        // Compare open-water components before and after ice, excluding
+        // impassable wonder tiles in both. Compare actual memberships so
+        // losing a basin and splitting another cannot cancel out.
+        let mut water_board = board.clone();
+        for wonder in game.systems.geography.wonders.values() {
+            if !c6_sim::geography::definition(wonder.kind).passable {
+                for &id in &wonder.tiles {
+                    water_board.get_mut(id).unwrap().terrain = Terrain::Mountain;
+                }
+            }
+        }
+        for coast_only in [false, true] {
+            let eligible =
+                |tile: &Plot| is_water(tile) && (!coast_only || tile.terrain == Terrain::Coast);
+            let before: BTreeSet<_> = connected_components(&water_board, eligible)
+                .into_iter()
+                .map(|component| {
+                    component
+                        .into_iter()
+                        .filter(|id| !ice.contains(id))
+                        .collect::<BTreeSet<_>>()
+                })
+                .collect();
+            let after: BTreeSet<_> = connected_components(&water_board, |tile| {
+                eligible(tile) && tile.feature != Some(Feature::Ice)
+            })
+            .into_iter()
+            .map(|component| component.into_iter().collect::<BTreeSet<_>>())
+            .collect();
+            assert_eq!(before, after, "{map_profile:?} coast_only={coast_only}");
+            for land in board
+                .ids()
+                .filter(|&id| is_passable_land(board.get(id).unwrap()))
+            {
+                let mut approaches = board
+                    .neighbors(land)
+                    .into_iter()
+                    .filter(|&water| {
+                        eligible(water_board.get(water).unwrap()) && !board.has_cliff(land, water)
+                    })
+                    .peekable();
+                if approaches.peek().is_some() {
+                    assert!(
+                        approaches.any(|water| !ice.contains(&water)),
+                        "{map_profile:?} coast_only={coast_only} land={land:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(iced_coast > 0 && iced_ocean > 0);
+    assert_eq!(iced_hemispheres, BTreeSet::from([false, true]));
+}
+
+#[test]
+fn ordinary_polar_ice_uses_temperature_and_skips_enclosed_sea_profiles() {
+    let rules = Ruleset::stock();
+    let generate = |map_profile, temperature| {
+        new_game(
+            &rules,
+            GameConfig {
+                map_profile,
+                temperature,
+                map_seed: Some(42),
+                width: 48,
+                height: 32,
+                major_players: 2,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{map_profile:?} {temperature:?}: {error}"))
+    };
+    let ice = |game: &Game| {
+        game.board
+            .ids()
+            .filter(|&id| game.board.get(id).unwrap().feature == Some(Feature::Ice))
+            .collect::<BTreeSet<_>>()
+    };
+    let cold = ice(&generate(MapProfile::Pangaea, Temperature::Cold));
+    let standard = ice(&generate(MapProfile::Pangaea, Temperature::Standard));
+    let hot = ice(&generate(MapProfile::Pangaea, Temperature::Hot));
+    assert!(!hot.is_empty() && hot.len() < standard.len() && standard.len() < cold.len());
+    let random = ice(&generate(MapProfile::Pangaea, Temperature::Random));
+    assert!([cold, standard, hot].contains(&random));
+
+    for profile in [
+        MapProfile::InlandSea,
+        MapProfile::Lakes,
+        MapProfile::SevenSeas,
+    ] {
+        assert!(
+            ice(&generate(profile, Temperature::Cold)).is_empty(),
+            "{profile:?}"
+        );
+    }
+}
+
+#[test]
 fn tilted_axis_has_a_frozen_water_pole_and_nonwrapping_continents() {
     let rules = Ruleset::stock();
     let mut maps_with_multiple_large_continents = 0;

@@ -36,6 +36,12 @@ On Lakes, all basin tiles use Coast, so early naval units can navigate the inter
 
 On Seven Seas, the main basins exceed the freshwater lake limit. Their shores use Coast and their deeper interiors use Ocean. Sea Level changes how far the basins spread. On Small Continents, Sea Level changes the extent of both the mainland shores and the smaller offshore islands.
 
+### Polar sea ice
+
+Continents, Continents and Islands, Pangaea, Island Plates, Fractal, Splintered Fractal, Terra, Small Continents and Primordial can generate Ice on Coast and Ocean near the northern and southern edges. The simulator approximates the ice bands using latitude from the equator (0) to either edge (100). Cold, Standard and Hot consider rows poleward of 77, 88 and 95 respectively. The Map Random Seed controls placement, with a higher chance closer to each edge. Inland Sea, Lakes and Seven Seas use their enclosed basin geography without this pass. [Civilization Wiki, Ice](https://civilization.fandom.com/wiki/Ice_(Civ6)) · [Civilization Wiki, Map](https://civilization.fandom.com/wiki/Map_(Civ6))
+
+Placement runs after resources, natural wonders and starting units. It preserves those placements, leaves freshwater lakes open and consumes no additional RNG draws. Each new Ice tile leaves a nearby route around it for ships that could already pass through, including ships limited to Coast. Existing cliff-free landing access is also preserved. The amount of Ice varies with the available water, and it can thaw as the climate changes. [Sea ice and climate](environment.md)
+
 On Tilted Axis, latitude starts at the cold center, warms through an equatorial ring, and cools again in the far corners. Land and coastal features use the same radial projection. Temperature shifts Snow, Tundra and scattered Ice, while the center of the polar sea starts frozen at every temperature. The central Ice remains water and follows the ordinary climate thaw rules. [Sea ice and climate](environment.md)
 
 ## Random seeds
@@ -64,7 +70,7 @@ All three new-game settings default to Standard and work with each map profile. 
 | `--temperature` / `temperature` | Cold expands the polar terrain bands and uses an 8% Desert chance outside those bands. Standard uses 18%. Hot shrinks the polar bands and uses 30%. The Tundra and Snow boundaries on the 0–100 latitude scale are 56 and 77 for Cold, 68 and 88 for Standard, and 80 and 95 for Hot. |
 | `--rainfall` / `rainfall` | Arid uses a 9% Woods or Rainforest chance on eligible tiles, Standard uses 22%, and Wet uses 40%. Wet also gives flat Grassland a separate 10% Marsh chance. |
 
-For any setting, `random` makes a uniform choice among its three named profiles. The choice depends on the seed and map profile. The options apply after the land mask is generated and before resources and start balancing. Standard preserves the existing seed-to-map output. Downstream placement can respond to changed terrain or features.
+For any setting, `random` makes a uniform choice among its three named profiles. The choice depends on the seed and map profile. Land terrain and features are assigned after the land mask and before resources and start balancing. The selected Temperature also determines the ordinary polar Ice bands during final placement. Downstream placement can respond to changed terrain or features.
 
 ## Resources
 

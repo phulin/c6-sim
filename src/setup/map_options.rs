@@ -2,11 +2,12 @@ use super::{GameConfig, MapProfile, map_profiles::polar_radius};
 use crate::{
     hex::Board,
     ids::PlotId,
-    model::{Feature, Terrain},
-    rng::Rng,
+    model::{Feature, Game, Terrain},
+    query::{is_navigable_water, is_passable_land, is_water},
+    rng::{Rng, mix_u64},
 };
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
+use std::{cmp::Reverse, collections::BTreeSet, str::FromStr};
 
 /// Controls how common hills and mountains are during map generation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,7 +192,7 @@ impl LatitudeProjection {
         self.latitude(id, self.height - 1)
     }
 
-    fn sea_ice(&self, id: PlotId, snow_line: u64, terrain_roll: u32) -> bool {
+    fn tilted_axis_ice(&self, id: PlotId, snow_line: u64, terrain_roll: u32) -> bool {
         self.polar_radius(id).is_some_and(|radius| {
             radius <= Self::CAP_RADIUS
                 || Self::polar_latitude(radius) > snow_line && terrain_roll < 55
@@ -207,7 +208,7 @@ pub(super) fn generate_terrain(
     mask: &[bool],
     config: &GameConfig,
     map: &mut Rng,
-) {
+) -> u64 {
     // Keep the original map roll schedule tied to Standard Snow and Mountain
     // eligibility. A derived map RNG supplies the option picks and rolls for plots
     // where the original generator skipped elevation or vegetation.
@@ -222,7 +223,7 @@ pub(super) fn generate_terrain(
         let terrain_roll = map.below(100).unwrap();
         if !is_land {
             plot.terrain = Terrain::Ocean;
-            if projection.sea_ice(id, snow_line, terrain_roll) {
+            if projection.tilted_axis_ice(id, snow_line, terrain_roll) {
                 plot.feature = Some(Feature::Ice);
             }
             continue;
@@ -275,6 +276,105 @@ pub(super) fn generate_terrain(
             None
         };
     }
+    snow_line
+}
+
+pub(super) fn place_polar_sea_ice(game: &mut Game, profile: MapProfile, snow_line: u64) {
+    if !matches!(
+        profile,
+        MapProfile::Continents
+            | MapProfile::ContinentsAndIslands
+            | MapProfile::Pangaea
+            | MapProfile::IslandPlates
+            | MapProfile::Fractal
+            | MapProfile::SplinteredFractal
+            | MapProfile::Terra
+            | MapProfile::SmallContinents
+            | MapProfile::Primordial
+    ) {
+        return;
+    }
+
+    let board = &game.board;
+    let projection = LatitudeProjection::new(profile, board.width, board.height);
+    let seed = game.map_seed.unwrap_or(game.seed) ^ u64::from_be_bytes(*b"polarice");
+    let mut candidates = Vec::new();
+    for (index, tile) in board.plots.iter().enumerate() {
+        let id = PlotId(index as u32);
+        let latitude = projection.latitude(id, board.height - 1);
+        if latitude <= snow_line || !is_water(tile) || tile.feature.is_some() {
+            continue;
+        }
+        let rank = mix_u64(seed ^ u64::from(id.0));
+        let chance = (20 + 3 * (latitude - snow_line)).min(90);
+        if rank % 100 < chance
+            && tile.resource.is_none()
+            && tile.owner.is_none()
+            && !crate::ordinary_content::is_lake(game, id)
+        {
+            candidates.push((Reverse(latitude), rank, id));
+        }
+    }
+    candidates.sort_unstable();
+
+    let mut reserved: BTreeSet<_> = game.units.iter().map(|(_, unit)| unit.plot).collect();
+    let mut impassable_wonders = BTreeSet::new();
+    for wonder in game.systems.geography.wonders.values() {
+        reserved.extend(&wonder.tiles);
+        if !crate::geography::definition(wonder.kind).passable {
+            impassable_wonders.extend(&wonder.tiles);
+        }
+    }
+    for (_, _, id) in candidates {
+        if !reserved.contains(&id) && preserves_water_access(&game.board, id, &impassable_wonders) {
+            game.board.get_mut(id).unwrap().feature = Some(Feature::Ice);
+        }
+    }
+}
+
+fn preserves_water_access(
+    board: &Board,
+    id: PlotId,
+    impassable_wonders: &BTreeSet<PlotId>,
+) -> bool {
+    let geometry = board.geometry();
+    let hex = geometry.hex(id).unwrap();
+    let ring = std::array::from_fn(|direction| geometry.id_at(hex.neighbor(direction)));
+    let water = ring.map(|plot| {
+        plot.is_some_and(|plot| {
+            is_navigable_water(board.get(plot).unwrap()) && !impassable_wonders.contains(&plot)
+        })
+    });
+    let coast = std::array::from_fn(|i| {
+        water[i] && board.get(ring[i].unwrap()).unwrap().terrain == Terrain::Coast
+    });
+    let freezing_coast = board.get(id).unwrap().terrain == Terrain::Coast;
+    // One contiguous segment of open neighbors can route around the ice.
+    // Check both sailing capabilities so a shallow channel stays connected.
+    if !open_water_segment(water) || freezing_coast && !open_water_segment(coast) {
+        return false;
+    }
+    let landing_water = if freezing_coast { coast } else { water };
+    ring.into_iter().flatten().all(|land| {
+        if !is_passable_land(board.get(land).unwrap()) || board.has_cliff(id, land) {
+            return true;
+        }
+        ring.into_iter().zip(landing_water).any(|(plot, open)| {
+            open && plot.is_some_and(|plot| {
+                geometry.distance(plot, land) == Some(1) && !board.has_cliff(plot, land)
+            })
+        })
+    })
+}
+
+fn open_water_segment(ring: [bool; 6]) -> bool {
+    ring.contains(&true)
+        && ring
+            .into_iter()
+            .zip(ring.into_iter().cycle().skip(1))
+            .filter(|&(a, b)| a && !b)
+            .count()
+            <= 1
 }
 
 #[cfg(test)]
