@@ -358,6 +358,7 @@ pub(crate) fn on_event(game: &mut Game, event: &GameEvent) {
         }
         GameEvent::ReligionCompleted { .. }
         | GameEvent::TheologicalCombat { .. }
+        | GameEvent::UnitCreated { .. }
         | GameEvent::UnitKilled { .. }
         | GameEvent::TurnStarted { .. }
         | GameEvent::EraChanged { .. }

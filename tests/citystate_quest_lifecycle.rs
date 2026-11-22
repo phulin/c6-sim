@@ -1044,6 +1044,194 @@ fn quest_offer_requires_a_prerequisite_era_but_an_existing_scout_quest_can_be_le
 }
 
 #[test]
+fn statue_of_zeus_archers_respect_earlier_research_cancellation() {
+    for cancel in [false, true] {
+        let mut s = fixture();
+        let city = american_capital(&mut s, A);
+        let quest = Quest::TrainUnit("archer".into());
+        issue(&mut s, A, quest.clone());
+        issue(&mut s, B, quest.clone());
+
+        // The wonder is complete. Its semantic listener deploys the free Archers.
+        let capital = s.game.cities.get(city).unwrap();
+        let plot = capital.plot;
+        for &tile in &capital.territory {
+            s.game.board.get_mut(tile).unwrap().terrain = Terrain::Grassland;
+        }
+        s.game.world.wonders.insert("statue_of_zeus".into(), city);
+        engine::emit_game_event(
+            &mut s.game,
+            GameEvent::ProductionCompleted {
+                actor: A,
+                city,
+                item: Production::Wonder {
+                    kind: "statue_of_zeus".into(),
+                    plot,
+                    layout: Default::default(),
+                },
+                source: engine::ProductionSource::Production,
+            },
+        );
+        if cancel {
+            // This event precedes any UnitCreated event appended by the wonder listener.
+            engine::grant_research(&s.rules, &mut s.game, A, "machinery", false).unwrap();
+        }
+        assert_eq!(pending(&s, A), Some(&quest));
+        s.execute(CS, Command::EndTurn).unwrap();
+        assert_eq!(
+            s.game
+                .units
+                .iter()
+                .filter(|(_, unit)| unit.owner == A && unit.kind == "archer")
+                .count(),
+            3
+        );
+        assert!(pending(&s, A).is_none());
+        assert_eq!(resolution(&s, A, true), !cancel);
+        assert_eq!(resolution(&s, A, false), cancel);
+        assert_eq!(envoys(&s, A), u32::from(!cancel));
+        assert_eq!(pending(&s, B), Some(&quest));
+        assert_eq!(envoys(&s, B), 0);
+    }
+}
+
+#[test]
+fn royal_navy_dockyard_free_galley_completes_victorias_quest() {
+    let mut s = fixture();
+    let player = s.game.players.get_mut(A).unwrap();
+    player.civilization = "england".into();
+    player.leader = "victoria".into();
+    found_capital(&mut s, A);
+    let city = s.game.players.get(A).unwrap().cities[0];
+    let center = s.game.cities.get(city).unwrap().plot;
+    let water = s.game.board.neighbors(center);
+    for plot in water {
+        let tile = s.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Coast;
+        tile.feature = None;
+    }
+    let galley = Quest::TrainUnit("galley".into());
+    issue(&mut s, A, galley);
+    for key in ["sailing", "celestial_navigation"] {
+        engine::grant_research(&s.rules, &mut s.game, A, key, false).unwrap();
+    }
+    let (_, dockyard, plot) = district_order(&mut s, A, "royal_navy_dockyard");
+    s.game.active_player = A;
+    s.execute(
+        A,
+        Command::SetProduction {
+            city,
+            production: dockyard.clone(),
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&s.rules, &s.game, city, &dockyard).unwrap();
+    production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    next_activation(&mut s, A);
+
+    assert!(
+        s.game
+            .units
+            .iter()
+            .any(|(_, unit)| { unit.owner == A && unit.kind == "galley" && unit.plot == plot })
+    );
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 1);
+}
+
+#[test]
+fn purchased_archer_completes_the_exact_recipient_quest() {
+    let mut s = fixture();
+    let city = american_capital(&mut s, A);
+    let quest = Quest::TrainUnit("archer".into());
+    issue(&mut s, A, quest.clone());
+    issue(&mut s, B, quest.clone());
+    engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
+    open_land_unit_deployment(&mut s, city);
+    let item = Production::Unit("archer".into());
+    s.game.players.get_mut(A).unwrap().gold =
+        query::purchase_cost(&s.rules, &s.game, A, city, &item, false).unwrap();
+    s.game.active_player = A;
+    s.execute(
+        A,
+        Command::Purchase {
+            city,
+            item,
+            currency: engine::Currency::Gold,
+        },
+    )
+    .unwrap();
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 1);
+    assert_eq!(pending(&s, B), Some(&quest));
+}
+
+#[test]
+fn training_before_queued_successor_research_completes_the_quest() {
+    let mut s = fixture();
+    let city = american_capital(&mut s, A);
+    let quest = Quest::TrainUnit("archer".into());
+    engine::grant_research(&s.rules, &mut s.game, A, "archery", false).unwrap();
+    issue(&mut s, A, quest.clone());
+    open_land_unit_deployment(&mut s, city);
+    let order = Production::Unit("archer".into());
+    let cost = query::production_cost_in_city(&s.rules, &s.game, city, &order).unwrap();
+    production::select(&s.rules, &mut s.game, city, order).unwrap();
+    production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    assert!(engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        city,
+        &mut Vec::new()
+    ));
+    engine::grant_research(&s.rules, &mut s.game, A, "machinery", false).unwrap();
+    assert_eq!(pending(&s, A), Some(&quest));
+
+    let snapshot = s.snapshot_json().unwrap();
+    let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(s.snapshot_json().unwrap(), snapshot);
+    s.execute(CS, Command::EndTurn).unwrap();
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, true));
+    assert!(!resolution(&s, A, false));
+    assert_eq!(envoys(&s, A), 1);
+}
+
+#[test]
+fn claimed_automaton_warfare_unit_completes_the_robot_quest() {
+    use c6_sim::environment;
+
+    let mut s = fixture();
+    let city = american_capital(&mut s, A);
+    s.game.players.get_mut(A).unwrap().era = Era::Information;
+    let kind = "giant_death_robot";
+    issue(&mut s, A, Quest::TrainUnit(kind.into()));
+    open_land_unit_deployment(&mut s, city);
+    s.game
+        .systems
+        .environment
+        .pending_unit_rewards
+        .insert(A, vec![kind.into()]);
+    let plot = environment::unit_reward_plots(&s.rules, &s.game, A, kind)[0];
+    s.game.active_player = A;
+    s.execute(
+        A,
+        Command::System(SystemCommand::Environment(
+            environment::Command::ClaimUnitReward {
+                kind: kind.into(),
+                plot,
+            },
+        )),
+    )
+    .unwrap();
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 1);
+}
+
+#[test]
 fn scout_quest_fails_before_retained_production_rolls_over_to_skirmisher() {
     let mut s = fixture();
     let city = american_capital(&mut s, A);

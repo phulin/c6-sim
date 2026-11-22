@@ -2,7 +2,7 @@
 use crate::{
     city_economy::CitizenChanges,
     ids::*,
-    model::{Era, Game, Phase, PlayerKind, Production},
+    model::{Era, Game, Phase, PlayerKind, Production, UnitKind},
     rules::Ruleset,
 };
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,10 @@ pub enum GameEvent {
         actor: PlayerId,
         key: String,
         civic: bool,
+    },
+    UnitCreated {
+        actor: PlayerId,
+        kind: UnitKind,
     },
     UnitKilled {
         actor: PlayerId,

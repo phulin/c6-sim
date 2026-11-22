@@ -619,6 +619,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .bonus_until = g.turn + 10;
             }
         }
+        Event::UnitCreated { .. } => return log,
         Event::UnitMoved { .. } => {}
         Event::OutpostCleared {
             actor, plot, unit, ..

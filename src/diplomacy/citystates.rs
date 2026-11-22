@@ -2365,12 +2365,11 @@ fn complete_event_quests(
         invalidate_outpost_quests(game, *plot, None);
         return;
     }
+    if let GameEvent::UnitCreated { actor, kind } = event {
+        on_unit_acquired(rules, game, *actor, kind);
+        return;
+    }
     let condition = match event {
-        GameEvent::ProductionCompleted {
-            actor,
-            item: Production::Unit(kind),
-            ..
-        } => Some((*actor, Quest::TrainUnit(kind.as_str().to_owned()), None)),
         GameEvent::ProductionCompleted {
             actor,
             item: Production::District { kind, .. },
@@ -2764,19 +2763,20 @@ pub fn levied_strength_bonus(game: &Game, unit: UnitId) -> i32 {
     }
     bonus
 }
-/// Training, purchasing, upgrading and levying an eligible unit can fulfill a
-/// city-state's request for that unit. Removed quests cannot be awarded twice.
+/// Creating or levying an exact unit type can fulfill the recipient's requests.
+/// Removed quests cannot be awarded twice.
 pub fn on_unit_acquired(rules: &Ruleset, game: &mut Game, actor: PlayerId, kind: &str) {
-    let quests: Vec<_> = game
+    let quest = Quest::TrainUnit(kind.into());
+    let issuers: Vec<_> = game
         .systems
         .diplomacy
         .city_states
         .iter()
-        .filter(|(_, s)| s.quests.get(&actor) == Some(&Quest::TrainUnit(kind.into())))
+        .filter(|(_, state)| state.quests.get(&actor) == Some(&quest))
         .map(|(&cs, _)| cs)
         .collect();
-    for cs in quests {
-        complete_quest(rules, game, cs, actor, &Quest::TrainUnit(kind.into()));
+    for cs in issuers {
+        complete_quest(rules, game, cs, actor, &quest);
     }
 }
 

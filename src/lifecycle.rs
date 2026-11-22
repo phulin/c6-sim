@@ -4,10 +4,15 @@ use crate::{ids::*, model::*, rules::Ruleset};
 /// Insert a fully initialized unit. Callers supply the rules for its creation.
 pub(crate) fn insert_unit(game: &mut Game, mut unit: Unit) -> UnitId {
     let owner = unit.owner;
+    let kind = unit.kind.clone();
     unit.recovery_eligible = Some(false);
     let id = game.units.insert(unit);
     game.players.get_mut(owner).unwrap().units.push(id);
     crate::research_boosts::mark(game, owner, crate::research_boosts::Source::Units);
+    crate::engine::emit_game_event(
+        game,
+        crate::engine::GameEvent::UnitCreated { actor: owner, kind },
+    );
     id
 }
 

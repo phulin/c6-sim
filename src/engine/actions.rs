@@ -1330,7 +1330,6 @@ pub(super) fn apply(
             crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
                 .expect("upgrade quote is still funded");
             let replacement = replace_upgraded_unit(rules, game, unit, plan.target);
-            crate::diplomacy::on_unit_acquired(rules, game, actor, plan.target);
             events.push(format!(
                 "Unit {} upgraded to unit {}",
                 unit.0, replacement.0
