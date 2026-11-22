@@ -1,5 +1,10 @@
 use super::*;
-use crate::{engine::Command, ids::PlayerId, model::Game};
+use crate::{
+    engine::Command,
+    ids::PlayerId,
+    model::Game,
+    rules::{Domain, Ruleset},
+};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
@@ -8,6 +13,10 @@ pub struct Observation {
     pub visible_outposts: BTreeSet<PlotId>,
     /// Only this observer's own camp assignments.
     pub missions: BTreeMap<UnitId, UnitMission>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub captive_land_threats: BTreeSet<PlotId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub captive_naval_threats: BTreeSet<PlotId>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -15,6 +24,7 @@ pub enum UnitMission {
     Guard,
     Scout { return_to: Option<PlotId> },
     Raid { destination: Option<PlotId> },
+    Captive { outpost: Option<PlotId> },
 }
 
 pub fn observe(game: &Game, actor: PlayerId) -> Observation {
@@ -38,6 +48,52 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
             (*id, mission)
         })
         .collect();
+    for (&id, &tribe) in &game.systems.npc.captives {
+        if game.units.get(id).is_some_and(|unit| unit.owner == actor) {
+            let outpost =
+                tribe.and_then(|index| game.systems.npc.camp_history.get(index as usize).copied());
+            view.missions.insert(id, UnitMission::Captive { outpost });
+        }
+    }
+    // Captures in older saves have an origin but no saved outpost association.
+    if barbarian(game) == Some(actor) {
+        for &id in game.systems.tactics.civilian_origins.keys() {
+            if game.units.get(id).is_some_and(|unit| unit.owner == actor) {
+                view.missions
+                    .entry(id)
+                    .or_insert(UnitMission::Captive { outpost: None });
+            }
+        }
+    }
+    view
+}
+
+pub(crate) fn observe_with_threats(
+    rules: &Ruleset,
+    game: &Game,
+    observation: &crate::visibility::Observation,
+) -> Observation {
+    let mut view = observe(game, observation.player_id);
+    if view
+        .missions
+        .values()
+        .any(|mission| matches!(mission, UnitMission::Captive { .. }))
+    {
+        for (_, unit) in &observation.units {
+            if unit.owner == observation.player_id
+                || unit.hp <= 0
+                || unit.embarked
+                || !crate::tactics::military_kind(rules, &unit.kind)
+            {
+                continue;
+            }
+            match rules.units[&unit.kind].domain {
+                Domain::Land => view.captive_land_threats.insert(unit.plot),
+                Domain::Sea => view.captive_naval_threats.insert(unit.plot),
+                Domain::Air => false,
+            };
+        }
+    }
     view
 }
 
@@ -88,6 +144,28 @@ pub(crate) fn policy_score_with_routes(
         _ => return None,
     };
     let mission = npc.missions.get(unit)?;
+    if matches!(mission, UnitMission::Captive { .. }) {
+        let (_, own) = o.units.iter().find(|(id, _)| id == unit)?;
+        let threats = if own.embarked {
+            &npc.captive_naval_threats
+        } else {
+            &npc.captive_land_threats
+        };
+        let distance = |plot| {
+            threats
+                .iter()
+                .filter_map(|&threat| crate::action_space::distance(o, plot, threat))
+                .min()
+                .unwrap_or(u32::MAX)
+        };
+        let before = distance(own.plot);
+        let after = distance(*to);
+        return Some(if before <= 2 && after > before && o.visible.contains(to) {
+            8500 + i64::from(after.min(3))
+        } else {
+            -9000
+        });
+    }
     let (target, priority) = match mission {
         UnitMission::Guard => return Some(-9000),
         UnitMission::Scout {

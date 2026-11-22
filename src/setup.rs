@@ -843,13 +843,9 @@ pub fn new_game_with_roster(
         natural_wonders.as_ref(),
     );
     crate::environment::prepare_volcano_mountains(&mut game, &wonder_reservations);
-    crate::npc::seed_map(
-        rules,
-        &mut game,
-        &starts,
-        config.major_players as usize,
-        config.tribal_villages,
-    );
+    if config.tribal_villages {
+        crate::npc::seed_villages(&mut game, &starts, config.major_players as usize);
+    }
     seed_floodplains(&mut game, &starts, &start_banks);
     config.start_position.enrich(
         &mut game.board,
@@ -882,6 +878,7 @@ pub fn new_game_with_roster(
         crate::environment::init_game(&mut game);
     }
     crate::diplomacy::ensure_city_states(&mut game);
+    crate::npc::seed_outposts(rules, &mut game);
     game.research_layout = crate::research::layout::generate(rules, &mut game.rng.gameplay)?;
     crate::district_pricing::initialize(rules, &mut game);
     crate::engine::initialize_first_activation(rules, &mut game);

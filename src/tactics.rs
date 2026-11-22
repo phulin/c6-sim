@@ -127,7 +127,7 @@ pub enum EngineerWork {
 fn military(rules: &Ruleset, u: &Unit) -> bool {
     military_kind(rules, &u.kind)
 }
-fn military_kind(rules: &Ruleset, kind: &str) -> bool {
+pub(crate) fn military_kind(rules: &Ruleset, kind: &str) -> bool {
     rules.units.get(kind).is_some_and(|d| {
         d.melee > 0
             && !matches!(
@@ -697,14 +697,15 @@ fn resolve_hostile_civilian_loss(
     rules: &Ruleset,
     game: &mut Game,
     id: UnitId,
-    recipient: Option<PlayerId>,
+    capture: Option<(PlayerId, UnitId)>,
     events: &mut Vec<String>,
 ) {
     let unit = game.units.get(id).unwrap();
     let owner = unit.owner;
     let founding_unit = unit.hp > 0 && rules.units[&unit.kind].can_found;
-    if let Some(recipient) = recipient {
+    if let Some((recipient, captor)) = capture {
         transfer_civilian(rules, game, recipient, id);
+        crate::npc::record_captive(game, captor, id);
     } else {
         remove_unit(rules, game, id);
     }
@@ -833,7 +834,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
             resolve_hostile_civilian_loss(rules, game, target, None, &mut events);
             events.push("hostile civilian removed: civilian slot occupied".into());
         } else {
-            resolve_hostile_civilian_loss(rules, game, target, Some(actor), &mut events);
+            resolve_hostile_civilian_loss(rules, game, target, Some((actor, id)), &mut events);
             events.push("civilian captured".into());
         }
     }

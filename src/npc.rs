@@ -1,4 +1,5 @@
 //! Approximate standard-mode outposts, tribal villages and Amenity rebels.
+mod camp_placement;
 mod camps;
 mod partisans;
 mod rewards;
@@ -12,15 +13,15 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use camps::{clear_camp, on_unit_enter_at};
+pub(crate) use camps::{clear_camp, on_unit_enter_at, seed_outposts, seed_villages};
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
 pub(crate) use partisans::partisan_kind;
 pub(crate) use rewards::collect_claimed_village;
 pub use rewards::{Reward, collect_village, grant_reward, place_village, village_available};
 pub(crate) use scout_routes::ScoutRoutes;
-pub(crate) use view::observe_movement;
 pub(crate) use view::policy_score_with_routes;
 pub use view::{Observation, UnitMission, observe, policy_score};
+pub(crate) use view::{observe_movement, observe_with_threats};
 
 pub(crate) const BARBARIAN_HORSEMAN: &str = "barbarian_horseman";
 pub(crate) const BARBARIAN_HORSE_ARCHER: &str = "barbarian_horse_archer";
@@ -86,6 +87,39 @@ pub struct State {
     pub villages: BTreeSet<PlotId>,
     /// Standard setup enables unseen outpost placement at later round boundaries.
     pub spawn_new_camps: bool,
+    /// All successful placements, including repeat visits to one plot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub camp_history: Vec<PlotId>,
+    /// Captured civilians and the captor's tribe index in camp_history, if assigned.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub captives: BTreeMap<UnitId, Option<u32>>,
+}
+
+pub(crate) fn record_captive(game: &mut Game, captor: UnitId, captive: UnitId) {
+    let Some(unit) = game.units.get(captor) else {
+        return;
+    };
+    if barbarian(game) != Some(unit.owner) {
+        return;
+    }
+    let outpost = game
+        .systems
+        .npc
+        .units
+        .get(&captor)
+        .map(|mission| mission.home);
+    let tribe = outpost.and_then(|outpost| {
+        camps::remember_existing_camps(game);
+        let index = game
+            .systems
+            .npc
+            .camp_history
+            .iter()
+            .rposition(|&plot| plot == outpost)?;
+        u32::try_from(index).ok()
+    });
+    game.systems.npc.captives.insert(captive, tribe);
+    game.units.get_mut(captor).unwrap().movement = crate::MovementPoints::ZERO;
 }
 
 pub(crate) fn reconcile(game: &mut crate::model::Game) {
@@ -138,6 +172,17 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
             }
     }) {
         return Err("invalid barbarian outpost".into());
+    }
+    if game.systems.npc.captives.iter().any(|(&unit, &tribe)| {
+        tribe.is_some_and(|index| game.systems.npc.camp_history.get(index as usize).is_none())
+            || !game.systems.tactics.civilian_origins.contains_key(&unit)
+            || game
+                .units
+                .get(unit)
+                .and_then(|unit| game.players.get(unit.owner))
+                .is_none_or(|owner| owner.kind != PlayerKind::Barbarian)
+    }) {
+        return Err("invalid barbarian captive".into());
     }
     if game.systems.npc.villages.iter().any(|plot| {
         !land(*plot)

@@ -114,6 +114,7 @@ pub fn place_camp(game: &mut Game, plot: PlotId) -> Result<(), String> {
     {
         return Err("invalid barbarian outpost location".into());
     }
+    remember_existing_camps(game);
     game.world.camps.insert(
         plot,
         Camp {
@@ -122,6 +123,7 @@ pub fn place_camp(game: &mut Game, plot: PlotId) -> Result<(), String> {
             ..Camp::default()
         },
     );
+    game.systems.npc.camp_history.push(plot);
     Ok(())
 }
 
@@ -372,9 +374,11 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
 }
 
 fn remove_camp_with_clearer(game: &mut Game, plot: PlotId, clearer: Option<PlayerId>) -> bool {
-    if game.world.camps.remove(&plot).is_none() {
+    if !game.world.camps.contains_key(&plot) {
         return false;
     }
+    remember_existing_camps(game);
+    game.world.camps.remove(&plot);
     crate::diplomacy::invalidate_outpost_quests(game, plot, clearer);
     game.systems.npc.units.retain(|_, m| m.home != plot);
     true
@@ -477,51 +481,48 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         on_unit_enter(rules, game, id);
     }
     if game.systems.npc.spawn_new_camps {
-        respawn(rules, game, owner);
+        place_outposts(rules, game, owner, false);
     }
     super::partisans::advance_amenity_rebels(rules, game, owner, &mut events);
     events
 }
 
-fn respawn(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
-    let limit = game
-        .players
-        .iter()
-        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .count()
-        * 3;
-    if game.world.camps.len() >= limit {
+pub(super) fn remember_existing_camps(game: &mut Game) {
+    // Old snapshots and scenario builders can supply active camps without a
+    // placement history. Their earlier chronology is unavailable.
+    let history = &mut game.systems.npc.camp_history;
+    let recorded: BTreeSet<_> = history.iter().copied().collect();
+    history.extend(
+        game.world
+            .camps
+            .keys()
+            .copied()
+            .filter(|plot| !recorded.contains(plot)),
+    );
+}
+
+fn place_outposts(rules: &Ruleset, game: &mut Game, owner: PlayerId, map_setup: bool) {
+    remember_existing_camps(game);
+    let attempts = camp_placement::attempt_count(game);
+    if attempts == 0 {
         return;
     }
-    let occupied: BTreeSet<_> = game.units.iter().map(|(_, u)| u.plot).collect();
-    let candidates: Vec<_> = game
-        .board
-        .ids()
-        .filter(|plot| {
-            open_land(game, *plot)
-                && !occupied.contains(plot)
-                && !game
-                    .players
-                    .iter()
-                    .any(|(_, p)| p.kind != PlayerKind::Barbarian && p.visible.contains(plot))
-                && game
-                    .world
-                    .camps
-                    .keys()
-                    .all(|home| game.board.distance(*home, *plot).is_some_and(|d| d >= 7))
-                && game
-                    .cities
-                    .iter()
-                    .all(|(_, c)| game.board.distance(c.plot, *plot).is_some_and(|d| d >= 4))
-        })
-        .collect();
-    if candidates.is_empty() || game.rng.gameplay.below(2) != Some(0) {
-        return;
+    let mut candidates = camp_placement::Candidates::find(game);
+    for attempt in 0..attempts {
+        let rng = if map_setup {
+            &mut game.rng.map
+        } else {
+            &mut game.rng.gameplay
+        };
+        let Some(plot) = candidates.draw(rng) else {
+            break;
+        };
+        if (attempt == 0 || !camp_placement::too_close_to_camp(game, plot))
+            && place_camp(game, plot).is_ok()
+        {
+            maintain_camp(rules, game, owner, plot, game.world.camps[&plot].kind);
+        }
     }
-    let index = game.rng.gameplay.below(candidates.len() as u32).unwrap() as usize;
-    let plot = candidates[index];
-    place_camp(game, plot).expect("preflighted outpost");
-    maintain_camp(rules, game, owner, plot, game.world.camps[&plot].kind);
 }
 
 /// Seed both map features using the map RNG. Later outposts use gameplay RNG.
@@ -532,9 +533,13 @@ pub fn seed_map(
     majors: usize,
     villages: bool,
 ) {
-    if !villages && barbarian(game).is_none() {
-        return;
+    if villages {
+        seed_villages(game, starts, majors);
     }
+    seed_outposts(rules, game);
+}
+
+pub(crate) fn seed_villages(game: &mut Game, starts: &[PlotId], majors: usize) {
     let mut plots: Vec<_> = game
         .board
         .ids()
@@ -549,39 +554,25 @@ pub fn seed_map(
         let next = game.rng.map.below(last as u32 + 1).unwrap() as usize;
         plots.swap(last, next);
     }
-    if villages {
-        for &plot in &plots {
-            if game.systems.npc.villages.len() >= majors * 2 {
-                break;
-            }
-            if game
-                .systems
-                .npc
-                .villages
-                .iter()
-                .all(|v| game.board.distance(*v, plot).is_some_and(|d| d >= 4))
-            {
-                super::place_village(game, plot).expect("preflighted tribal village");
-            }
-        }
-    }
-    let Some(owner) = barbarian(game) else { return };
-    game.systems.npc.spawn_new_camps = true;
-    for plot in plots {
-        if game.world.camps.len() >= majors {
+    for &plot in &plots {
+        if game.systems.npc.villages.len() >= majors * 2 {
             break;
         }
-        if starts
+        if game
+            .systems
+            .npc
+            .villages
             .iter()
-            .all(|s| game.board.distance(*s, plot).is_some_and(|d| d >= 5))
-            && game
-                .world
-                .camps
-                .keys()
-                .all(|camp| game.board.distance(*camp, plot).is_some_and(|d| d >= 6))
-            && place_camp(game, plot).is_ok()
+            .all(|v| game.board.distance(*v, plot).is_some_and(|d| d >= 4))
         {
-            maintain_camp(rules, game, owner, plot, game.world.camps[&plot].kind);
+            super::place_village(game, plot).expect("preflighted tribal village");
         }
     }
+}
+
+pub(crate) fn seed_outposts(rules: &Ruleset, game: &mut Game) {
+    let Some(owner) = barbarian(game) else { return };
+    game.systems.npc.spawn_new_camps = true;
+    crate::visibility::refresh_visibility(rules, game);
+    place_outposts(rules, game, owner, true);
 }

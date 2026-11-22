@@ -500,6 +500,14 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             .and_then(|(_, unit)| unit.owned.as_ref())
             .is_none_or(|unit| unit.needs_orders())
     };
+    let captive = |id| {
+        o.domains.npc.as_ref().is_some_and(|npc| {
+            matches!(
+                npc.missions.get(&id),
+                Some(crate::npc::UnitMission::Captive { .. })
+            )
+        })
+    };
     match command {
         Command::DisbandUnit { .. }
         | Command::MoveTo { .. }
@@ -509,20 +517,22 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
         | Command::FortifyUnit { unit }
         | Command::FortifyUntilHealed { unit }
         | Command::RestAndRepair { unit }
-        | Command::SleepUnit { unit }
         | Command::AlertUnit { unit }
         | Command::WakeUnit { unit }
         | Command::PromoteUnit { unit }
         | Command::UpgradeUnit { unit } => ready(*unit),
         Command::Attack { attacker, .. } => ready(*attacker),
-        Command::FoundCity { settler, .. } => ready(*settler),
+        Command::SleepUnit { unit } => ready(*unit) && !captive(*unit),
+        Command::FoundCity { settler, .. } => ready(*settler) && !captive(*settler),
         Command::ImproveTile { builder, .. }
         | Command::RepairTile { builder }
         | Command::RemoveFeature { builder }
         | Command::HarvestResource { builder, .. }
-        | Command::RemoveImprovement { builder } => ready(*builder),
+        | Command::RemoveImprovement { builder } => ready(*builder) && !captive(*builder),
         Command::System(crate::systems::SystemCommand::Tactics(t)) => match t {
-            T::LinkEscort { military, civilian } => ready(*military) && ready(*civilian),
+            T::LinkEscort { military, civilian } => {
+                ready(*military) && ready(*civilian) && !captive(*civilian)
+            }
             T::FormFormation { unit, other } => ready(*unit) && ready(*other),
             T::PlunderTradeRoute { unit, .. }
             | T::Jump { unit, .. }

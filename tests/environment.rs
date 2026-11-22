@@ -463,14 +463,15 @@ fn world_era_countdown_uses_the_living_major_roster_until_it_is_announced() {
 }
 
 #[test]
-fn world_era_earliest_countdown_scales_with_game_speed_and_advances_one_era() {
+fn world_era_earliest_transition_scales_and_countdown_is_ten_rounds() {
     let rules = Ruleset::stock();
-    for (game_speed, minimum, warning) in [
-        (GameSpeed::Online, 20, 5),
-        (GameSpeed::Quick, 26, 6),
-        (GameSpeed::Standard, 40, 10),
-        (GameSpeed::Epic, 60, 15),
-        (GameSpeed::Marathon, 120, 30),
+    let warning = 10;
+    for (game_speed, minimum) in [
+        (GameSpeed::Online, 20),
+        (GameSpeed::Quick, 26),
+        (GameSpeed::Standard, 40),
+        (GameSpeed::Epic, 60),
+        (GameSpeed::Marathon, 120),
     ] {
         let mut g = new_game(
             &rules,
@@ -562,7 +563,7 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
     let mut original = Simulator::new(Arc::clone(&rules), g).unwrap();
     let g = &mut original.game;
     let opening_turn = g.turn;
-    g.turn = opening_turn + 149;
+    g.turn = opening_turn + 169;
     on_round(&rules, g);
     assert_eq!(g.world.era, Era::Information);
     assert_eq!(g.systems.environment.world_era_transition_turn, None);
@@ -570,10 +571,24 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
     on_round(&rules, g);
     assert_eq!(
         observation(&rules, g, PlayerId(0)).world_era_rounds_remaining,
-        Some(30)
+        Some(10)
     );
 
     let snapshot = original.snapshot_json().unwrap();
+    let mut legacy: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    legacy["game"]["turn"] = (opening_turn + 150).into();
+    let mut legacy =
+        Simulator::from_snapshot_json(Arc::clone(&rules), &legacy.to_string()).unwrap();
+    assert_eq!(
+        observation(&rules, &legacy.game, PlayerId(0)).world_era_rounds_remaining,
+        None
+    );
+    legacy.game.turn = opening_turn + 170;
+    assert_eq!(
+        observation(&rules, &legacy.game, PlayerId(0)).world_era_rounds_remaining,
+        Some(10)
+    );
+
     let mut restored = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
     for game in [&mut original.game, &mut restored.game] {
         assert_eq!(

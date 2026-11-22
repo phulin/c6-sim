@@ -79,7 +79,13 @@ impl CapturePlan {
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
         let mut events = Vec::new();
-        resolve_hostile_civilian_loss(rules, game, self.target, Some(self.actor), &mut events);
+        resolve_hostile_civilian_loss(
+            rules,
+            game,
+            self.target,
+            Some((self.actor, self.unit)),
+            &mut events,
+        );
         move_escort(
             rules,
             game,

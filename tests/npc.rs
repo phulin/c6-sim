@@ -119,6 +119,16 @@ fn ordinary_setup_seeds_map_objects_before_research_layout_rng() {
     assert!(!game.world.camps.is_empty());
     assert_eq!(game.systems.npc.villages, replay.systems.npc.villages);
     assert_eq!(game.world.camps, replay.world.camps);
+    assert_eq!(
+        game.systems.npc.camp_history,
+        replay.systems.npc.camp_history
+    );
+    assert_eq!(game.systems.npc.camp_history.len(), game.world.camps.len());
+    for &plot in &game.systems.npc.camp_history {
+        assert!(game.players.iter().all(|(_, player)| {
+            player.kind == PlayerKind::Barbarian || !player.visible.contains(&plot)
+        }));
+    }
     assert_eq!(game.rng, replay.rng);
     let mut expected = RngStreams::new(cfg.seed).gameplay;
     assert_eq!(
@@ -1281,7 +1291,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
 #[test]
 fn only_unseen_sites_are_eligible_for_round_respawn() {
     let mut sim = blank();
-    barbarian(&mut sim.game);
+    let barbarians = barbarian(&mut sim.game);
     sim.game.systems.npc.spawn_new_camps = true;
     let actor = PlayerId(0);
     sim.game.players.get_mut(actor).unwrap().visible = sim.game.board.ids().collect();
@@ -1291,18 +1301,11 @@ fn only_unseen_sites_are_eligible_for_round_respawn() {
     assert_eq!(sim.game.rng, before);
 
     let site = PlotId(100);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .visible
-        .remove(&site);
-    sim.game.rng.gameplay = (0..)
-        .map(Rng::new)
-        .find(|rng| rng.clone().below(2) == Some(0))
-        .unwrap();
+    sim.game.players.get_mut(actor).unwrap().visible.clear();
+    sim.game.players.get_mut(barbarians).unwrap().visible =
+        sim.game.board.ids().filter(|&plot| plot != site).collect();
     let mut expected = sim.game.rng.clone();
-    assert_eq!(expected.gameplay.below(2), Some(0));
+    assert_eq!(expected.gameplay.below(1), Some(0));
     assert_eq!(expected.gameplay.below(1), Some(0));
     npc::on_round(&sim.rules, &mut sim.game);
     assert_eq!(
@@ -1375,4 +1378,103 @@ fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
     assert_ne!(sim.game.rng, before_rng);
     assert!(!sim.game.world.camps.contains_key(&target));
     assert!(sim.game.units.get(u).unwrap().movement.is_empty());
+}
+
+#[test]
+fn barbarian_captive_keeps_its_outpost_identity_and_moves_only_to_safety() {
+    let mut sim = blank();
+    let major = PlayerId(0);
+    let barbarian = barbarian(&mut sim.game);
+    let home = PlotId(60);
+    let capture_plot = PlotId(100);
+    let from = sim.game.board.neighbors(capture_plot)[0];
+    let raider = unit(&mut sim.game, barbarian, "warrior", from);
+    let captive = unit(&mut sim.game, major, "builder", capture_plot);
+    npc::place_camp(&mut sim.game, home).unwrap();
+    sim.game.systems.npc.units.insert(
+        raider,
+        npc::CampUnit {
+            home,
+            role: Role::Raider { target: None },
+        },
+    );
+    sim.game.active_player = barbarian;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        barbarian,
+        Command::MoveUnit {
+            unit: raider,
+            to: capture_plot,
+        },
+    )
+    .unwrap();
+
+    assert!(sim.game.units.get(raider).unwrap().movement.is_empty());
+    let builder = sim.game.units.get(captive).unwrap();
+    assert_eq!(builder.owner, barbarian);
+    assert_eq!(builder.plot, capture_plot);
+    assert!(builder.movement.is_empty());
+    assert_eq!(c6_sim::tactics::escort(&sim.game, captive), None);
+    assert_eq!(sim.game.systems.npc.captives[&captive], Some(0));
+    assert_eq!(sim.game.systems.npc.units[&raider].home, home);
+    assert!(npc::observe(&sim.game, major).missions.is_empty());
+
+    assert!(npc::remove_camp(&mut sim.game, home));
+    assert_eq!(sim.game.units.get(captive).unwrap().plot, capture_plot);
+    assert_eq!(sim.game.systems.npc.captives[&captive], Some(0));
+    assert!(sim.game.units.contains(raider));
+    assert!(!sim.game.systems.npc.units.contains_key(&raider));
+    npc::place_camp(&mut sim.game, home).unwrap();
+    assert_eq!(sim.game.systems.npc.camp_history, [home, home]);
+    assert_eq!(sim.game.systems.npc.captives[&captive], Some(0));
+
+    sim.game.units.get_mut(captive).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    let safe_frame = sim.decision_frame().unwrap();
+    let observer = safe_frame.observation();
+    for &to in &sim.game.board.neighbors(capture_plot) {
+        assert_eq!(
+            npc::policy_score(
+                observer,
+                observer.domains.npc.as_ref().unwrap(),
+                &Command::MoveUnit { unit: captive, to }
+            ),
+            Some(-9000),
+        );
+    }
+
+    let threat = unit(&mut sim.game, major, "warrior", from);
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let frame = sim.decision_frame().unwrap();
+    let order = NpcPolicy::new(1).choose_frame(&frame).unwrap();
+    let Command::MoveUnit { unit: moved, to } = order else {
+        panic!("expected threatened captive to move, got {order:?}");
+    };
+    assert_eq!(moved, captive);
+    assert!(sim.game.board.distance(to, from).unwrap() > 1);
+    sim.execute(barbarian, order).unwrap();
+    assert_eq!(sim.game.units.get(captive).unwrap().plot, to);
+    assert_eq!(sim.game.units.get(raider).unwrap().plot, capture_plot);
+    assert_eq!(c6_sim::tactics::escort(&sim.game, captive), None);
+
+    let recapture_from = sim
+        .game
+        .board
+        .neighbors(to)
+        .into_iter()
+        .find(|&plot| plot != capture_plot)
+        .unwrap();
+    sim.game.units.get_mut(threat).unwrap().plot = recapture_from;
+    sim.game.active_player = major;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        major,
+        Command::System(SystemCommand::Tactics(Tactical::CaptureCivilian {
+            unit: threat,
+            target: captive,
+        })),
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(captive).unwrap().owner, major);
+    assert_eq!(sim.game.units.get(captive).unwrap().plot, to);
+    assert!(!sim.game.systems.npc.captives.contains_key(&captive));
 }

@@ -342,7 +342,7 @@ fn ordinary_npc_generation_produces_issuable_nearby_camps() {
     for (_, p) in s.game.players.iter_mut() {
         p.visible.clear();
     }
-    s.game.players.get_mut(A).unwrap().visible = s
+    s.game.players.get_mut(CS).unwrap().visible = s
         .game
         .board
         .ids()
@@ -353,17 +353,8 @@ fn ordinary_npc_generation_produces_issuable_nearby_camps() {
                 .is_none_or(|distance| !(4..=5).contains(&distance))
         })
         .collect();
-    for _ in 0..100 {
-        npc::on_round(&s.rules, &mut s.game);
-        if s.game.world.camps.keys().any(|p| {
-            s.game
-                .board
-                .distance(CENTER, *p)
-                .is_some_and(|d| (4..=5).contains(&d))
-        }) {
-            break;
-        }
-    }
+    // City-State sight constrains eligibility without reducing outpost demand.
+    npc::on_round(&s.rules, &mut s.game);
     let plot = *s
         .game
         .world

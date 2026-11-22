@@ -1410,14 +1410,13 @@ fn living_majors(game: &Game) -> impl Iterator<Item = (PlayerId, &Player)> {
         .filter(|(_, player)| player.alive && player.kind == PlayerKind::Major)
 }
 
-fn world_era_timing(game: &Game) -> (RangeInclusive<u32>, u32) {
+const WORLD_ERA_COUNTDOWN_ROUNDS: u32 = 10;
+
+fn world_era_window(game: &Game) -> RangeInclusive<u32> {
     let started = game.systems.environment.world_era_started;
     let speed = speed_percent(game);
     let scaled = |standard: u32| standard.saturating_mul(speed) / 100;
-    (
-        started.saturating_add(scaled(40))..=started.saturating_add(scaled(60)),
-        scaled(10),
-    )
+    started.saturating_add(scaled(40))..=started.saturating_add(scaled(60))
 }
 
 fn world_era_ready(game: &Game, next: Era) -> bool {
@@ -1436,8 +1435,8 @@ fn update_world_era_countdown(game: &mut Game) -> Option<Era> {
     let transition_turn = match game.systems.environment.world_era_transition_turn {
         Some(turn) => turn,
         None => {
-            let (window, warning) = world_era_timing(game);
-            let proposed = game.turn.saturating_add(warning);
+            let window = world_era_window(game);
+            let proposed = game.turn.saturating_add(WORLD_ERA_COUNTDOWN_ROUNDS);
             let turn = if proposed >= *window.end() {
                 *window.end()
             } else if proposed >= *window.start() && world_era_ready(game, next) {
@@ -1613,10 +1612,12 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         return Err("invalid sea ice melt phase".into());
     }
     if let Some(turn) = state.world_era_transition_turn {
-        let (window, warning) = world_era_timing(game);
+        let window = world_era_window(game);
+        // Keep the dates of transitions scheduled by older saves.
+        let max_remaining = WORLD_ERA_COUNTDOWN_ROUNDS.max(10 * speed_percent(game) / 100);
         if game.world.era == Era::Future
             || !window.contains(&turn)
-            || !(1..=warning).contains(&turn.saturating_sub(game.turn))
+            || !(1..=max_remaining).contains(&turn.saturating_sub(game.turn))
         {
             return Err("invalid World Era countdown".into());
         }

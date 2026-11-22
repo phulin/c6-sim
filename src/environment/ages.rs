@@ -926,7 +926,8 @@ pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> Environment
             .systems
             .environment
             .world_era_transition_turn
-            .map(|turn| turn.saturating_sub(game.turn)),
+            .map(|turn| turn.saturating_sub(game.turn))
+            .filter(|remaining| (1..=super::WORLD_ERA_COUNTDOWN_ROUNDS).contains(remaining)),
     }
 }
 

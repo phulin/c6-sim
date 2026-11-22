@@ -53,6 +53,7 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     game.systems.geography.unit_gifts.remove(&unit);
     game.systems.geography.fjord_visits.remove(&unit);
     game.systems.npc.units.remove(&unit);
+    game.systems.npc.captives.remove(&unit);
     game.systems
         .ordinary_content
         .builder_charged_units
@@ -133,6 +134,7 @@ pub(crate) fn transfer_unit(
     }
     if player.kind != PlayerKind::Barbarian {
         game.systems.npc.units.remove(&unit);
+        game.systems.npc.captives.remove(&unit);
     }
     let state = game.units.get_mut(unit).unwrap();
     state.owner = recipient;

@@ -134,7 +134,7 @@ impl Plan {
                 clear_outpost(rules, game, unit, plot);
             }
             Target::Civilian(target) => {
-                resolve_hostile_civilian_loss(rules, game, target, Some(actor), events);
+                resolve_hostile_civilian_loss(rules, game, target, Some((actor, unit)), events);
                 exhaust_raider(game, unit);
             }
             Target::Infrastructure(pillage) => {
