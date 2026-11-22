@@ -849,6 +849,7 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
             let t = game.board.get(n).unwrap();
             // Coast terrain represents both Coast and Lake tiles.
             score += i32::from(t.terrain == Terrain::Coast);
+            score -= i32::from(game.world.camps.contains_key(&n));
             let natural_wonder = natural_wonder_at(game, n);
             // Model Forestry Management as a property of the source tile, including across borders.
             score += i32::from(

@@ -397,6 +397,64 @@ fn appeal_is_pure_and_changes_after_adjacent_development() {
 }
 
 #[test]
+fn live_barbarian_outposts_reduce_adjacent_appeal_until_cleared() {
+    use c6_sim::{
+        engine::{Command, Simulator},
+        npc::place_camp,
+        visibility::{observe_with_rules, refresh_visibility},
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, actor) = fixture();
+    put(&mut game, NaturalWonder::Matterhorn);
+    let wonder = at(&game, 3, 3);
+    let camp = at(&game, 4, 3);
+    let second_camp = at(&game, 5, 2);
+    let mountain = at(&game, 4, 2);
+    let recipient = at(&game, 5, 3);
+    let distant = at(&game, 1, 1);
+    game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+    game.board.get_mut(camp).unwrap().feature = Some(Feature::Woods);
+    game.board.get_mut(recipient).unwrap().owner = Some(actor);
+    let warrior = unit(&mut game, actor, "warrior", (5, 3));
+    let observe_appeal = |rules: &Ruleset, game: &Game| {
+        observe_with_rules(rules, game, actor)
+            .unwrap()
+            .domains
+            .derived_appeal
+            .unwrap()[&recipient]
+    };
+
+    assert_eq!(appeal_value(&game, recipient), 1);
+    place_camp(&mut game, camp).unwrap();
+    assert_eq!(appeal_value(&game, recipient), 0);
+    place_camp(&mut game, second_camp).unwrap();
+    assert_eq!(appeal_value(&game, recipient), -1);
+    assert_eq!(appeal_value(&game, distant), 0);
+    assert_eq!(appeal_value(&game, mountain), 4);
+    assert_eq!(appeal_value(&game, wonder), 5);
+    assert!(game.board.get(camp).unwrap().improvement.is_none());
+
+    refresh_visibility(&rules, &mut game);
+    assert_eq!(observe_appeal(&rules, &game), -1);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    sim.execute(
+        actor,
+        Command::MoveUnit {
+            unit: warrior,
+            to: camp,
+        },
+    )
+    .unwrap();
+    assert!(!sim.game.world.camps.contains_key(&camp));
+    assert_eq!(appeal_value(&sim.game, recipient), 0);
+    assert_eq!(observe_appeal(&sim.rules, &sim.game), 0);
+}
+
+#[test]
 fn appeal_counts_each_adjacent_saltwater_coast_and_excludes_ocean() {
     let (rules, mut game, _) = fixture();
     let plot = at(&game, 5, 5);
