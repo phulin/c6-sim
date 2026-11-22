@@ -3664,3 +3664,37 @@ fn borrowed_air_scopes_match_exported_orders_and_availability() {
             .unwrap()
     );
 }
+
+#[test]
+fn authored_air_based_nuclear_submarine_keeps_its_launcher_scope() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    rules.units.get_mut("nuclear_submarine").unwrap().domain = c6_sim::rules::Domain::Air;
+    let home = city(&mut game, actor.0, 0);
+    let submarine = unit(&mut game, actor.0, "nuclear_submarine", 0);
+    for project in ["manhattan_project", "build_nuclear_device"] {
+        air::on_project_completed(&mut game, actor, project);
+    }
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    air::reconcile(&rules, &mut game);
+    assert_eq!(game.systems.air.aircraft[&submarine].base, Base::City(home));
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+
+    let sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    let launch = Core::System(SystemCommand::Air(Command::Launch {
+        launcher: Launcher::NuclearSubmarine(submarine),
+        device: Device::Nuclear,
+        plot: PlotId(1),
+    }));
+    assert!(view.allows(&launch).unwrap());
+    assert!(view.action_space().unwrap().contains(&launch));
+    assert!(
+        view.air_options(submarine)
+            .iter()
+            .any(|family| family.choices.contains(&launch))
+    );
+}

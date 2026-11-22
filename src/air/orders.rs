@@ -161,7 +161,8 @@ impl<'a> Orders<'a> {
                 combat.extend(strikes.commands(id));
             }
             self.launch_commands(Launcher::Bomber(id), &mut combat);
-        } else if unit.kind == "nuclear_submarine" {
+        }
+        if unit.kind == "nuclear_submarine" {
             self.launch_commands(Launcher::NuclearSubmarine(id), &mut combat);
         }
         if self.can_clean_fallout(id) {
