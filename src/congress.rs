@@ -468,7 +468,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             }
         } else if e.resolution != Resolution::DiplomaticVictory {
             if e.resolution == Resolution::TradePolicy && e.side == Side::B {
-                let remove: Vec<_> = game
+                let interrupted: Vec<_> = game
                     .trade_routes
                     .iter()
                     .filter(|(_, r)| {
@@ -483,8 +483,9 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     })
                     .map(|(id, _)| id)
                     .collect();
-                for id in remove {
-                    game.trade_routes.remove(id);
+                for id in interrupted {
+                    // Use the simulator's usual interruption rules to return the Trader.
+                    crate::trade::cancel(game, id);
                 }
             }
             game.systems

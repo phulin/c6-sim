@@ -351,7 +351,7 @@ fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
     religion::on_population_changed(&mut g, a, 5);
     assert_eq!(g.systems.religion.secular_pressure[&a], secular);
     assert_eq!(g.cities.get(a).unwrap().religious_pressure[&faith], before);
-    let mut without = g.clone();
+    let without = g.clone();
     let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
     g.trade_routes.insert(TradeRoute {
         path_domains: Vec::new(),
@@ -364,13 +364,38 @@ fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
         returning: false,
         elapsed_turns: 0,
     });
-    religion::on_round(&r, &mut g);
-    religion::on_round(&r, &mut without);
-    assert_eq!(
-        g.cities.get(b).unwrap().religious_pressure[&faith],
-        without.cities.get(b).unwrap().religious_pressure[&faith] + 1
-    );
-    assert_eq!(without.cities.get(b).unwrap().religious_pressure[&faith], 4);
+    let pressure_at_destination = |mut game: Game| {
+        religion::on_round(&r, &mut game);
+        game.cities.get(b).unwrap().religious_pressure[&faith]
+    };
+    assert_eq!(pressure_at_destination(without), 4);
+    assert_eq!(pressure_at_destination(g.clone()), 5);
+
+    let (owner, foreign) = (PlayerId(0), PlayerId(1));
+    let mut at_war = g.clone();
+    at_war.diplomacy.relation_mut(owner, foreign).at_war = true;
+    assert_eq!(pressure_at_destination(at_war), 4);
+
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+    let mut embargoed = g.clone();
+    embargoed.systems.congress.active.push(Enactment {
+        resolution: Resolution::TradePolicy,
+        side: Side::B,
+        target: Target::Player(foreign),
+        expires: g.turn + 1,
+    });
+    assert_eq!(pressure_at_destination(embargoed), 4);
+
+    g.units.remove(trader).unwrap();
+    g.players
+        .get_mut(owner)
+        .unwrap()
+        .units
+        .retain(|id| *id != trader);
+    assert_eq!(pressure_at_destination(g.clone()), 4);
+    c6_sim::trade::on_player_turn(&r, &mut g, owner);
+    assert!(g.trade_routes.is_empty());
+    assert!(!g.units.contains(trader));
 }
 #[test]
 fn holy_cities_and_jerusalem_use_a_single_passive_base_rate() {

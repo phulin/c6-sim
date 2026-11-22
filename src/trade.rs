@@ -79,6 +79,27 @@ pub struct TradeRoute {
     pub elapsed_turns: u32,
 }
 impl TradeRoute {
+    /// Eligibility for a live route or an idle Trader's preview.
+    /// Passage along its next leg is checked when the Trader advances.
+    pub(crate) fn is_operating(&self, game: &Game) -> bool {
+        let (Some(origin), Some(destination), Some(owner), Some(trader)) = (
+            game.cities.get(self.origin),
+            game.cities.get(self.destination),
+            game.players.get(self.owner),
+            game.units.get(self.trader),
+        ) else {
+            return false;
+        };
+        origin.owner == self.owner
+            && owner.alive
+            && trader.owner == self.owner
+            && is_trader(&trader.kind)
+            && trader.hp > 0
+            && game.players.get(destination.owner).is_some_and(|p| p.alive)
+            && !crate::systems::is_at_war(game, self.owner, destination.owner)
+            && crate::congress::trade_allowed(game, self.owner, destination.owner)
+    }
+
     pub fn domain_at(&self, game: &Game, index: usize) -> RouteDomain {
         self.path_domains.get(index).copied().unwrap_or_else(|| {
             RouteDomain::from_sea(
@@ -378,6 +399,13 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
     let Some(r) = game.trade_routes.remove(id) else {
         return;
     };
+    let Some(u) = game
+        .units
+        .get_mut(r.trader)
+        .filter(|u| u.owner == r.owner && is_trader(&u.kind) && u.hp > 0)
+    else {
+        return;
+    };
     let home = game
         .cities
         .get(r.origin)
@@ -388,14 +416,12 @@ fn cancel_except(game: &mut Game, id: TradeRouteId, excluded: Option<CityId>) {
                 .iter()
                 .find_map(|(id, c)| (c.owner == r.owner && excluded != Some(id)).then_some(c.plot))
         });
-    if let Some(u) = game.units.get_mut(r.trader) {
-        if let Some(plot) = home {
-            u.plot = plot;
-            u.embarked = false;
-        }
-        u.mark_activity();
-        u.movement = crate::MovementPoints::ZERO;
+    if let Some(plot) = home {
+        u.plot = plot;
+        u.embarked = false;
     }
+    u.mark_activity();
+    u.movement = crate::MovementPoints::ZERO;
 }
 pub fn city_owner_changed(game: &mut Game, city: CityId) {
     cancel_city_routes(game, city);
@@ -422,20 +448,12 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         .collect();
     let mut events = Vec::new();
     for id in ids {
-        let mut r = game.trade_routes.get(id).unwrap().clone();
-        if game.units.get(r.trader).is_none() {
-            game.trade_routes.remove(id);
-            continue;
-        }
-        if game.cities.get(r.origin).is_none_or(|c| c.owner != actor)
-            || game.cities.get(r.destination).is_none_or(|c| {
-                crate::systems::is_at_war(game, actor, c.owner)
-                    || !crate::congress::trade_allowed(game, actor, c.owner)
-            })
-        {
+        let route = game.trade_routes.get(id).unwrap();
+        if !route.is_operating(game) {
             cancel(game, id);
             continue;
         }
+        let mut r = route.clone();
         let next_index = if r.returning {
             r.path_index - 1
         } else {

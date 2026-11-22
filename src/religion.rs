@@ -1047,6 +1047,9 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         }
     }
     for (_, route) in game.trade_routes.iter() {
+        if !route.is_operating(game) {
+            continue;
+        }
         let multiplier = if game
             .players
             .get(route.owner)

@@ -124,7 +124,7 @@ pub(super) fn route_yields_for_viewer(
     ) else {
         return (Yields::ZERO, true);
     };
-    if !route_operational(game, route) {
+    if !route.is_operating(game) {
         return (Yields::ZERO, true);
     }
     let foreign = a.owner != b.owner;
@@ -361,7 +361,7 @@ impl<'a> CityTradeRouteIndex<'a> {
             .map(|routes| routes.city.owner)
             .filter(|&owner| by_city.values().all(|routes| routes.city.owner == owner));
         for (_, route) in routes {
-            if !route_operational(game, route) {
+            if !route.is_operating(game) {
                 continue;
             }
             if let Some(city) = by_city.get_mut(&route.origin) {
@@ -416,7 +416,7 @@ pub fn incoming_yields(rules: &Ruleset, game: &Game, id: CityId) -> Yields {
         return Yields::ZERO;
     };
     let routes = game.trade_routes.iter().filter_map(|(_, route)| {
-        if !route_operational(game, route) {
+        if !route.is_operating(game) {
             return None;
         }
         let passes_city =
@@ -461,27 +461,6 @@ fn sum_incoming_yields<'a>(
     game.players
         .get(city.owner)
         .map_or(out, |p| p.generated_yields(out))
-}
-
-/// Also used by income queries before deferred route cleanup runs. Candidate
-/// previews have a living idle trader but are not yet in the route store.
-fn route_operational(game: &Game, route: &TradeRoute) -> bool {
-    let (Some(a), Some(b), Some(p), Some(unit)) = (
-        game.cities.get(route.origin),
-        game.cities.get(route.destination),
-        game.players.get(route.owner),
-        game.units.get(route.trader),
-    ) else {
-        return false;
-    };
-    a.owner == route.owner
-        && p.alive
-        && unit.owner == route.owner
-        && unit.kind == "trader"
-        && unit.hp > 0
-        && game.players.get(b.owner).is_some_and(|p| p.alive)
-        && !crate::systems::is_at_war(game, route.owner, b.owner)
-        && crate::congress::trade_allowed(game, route.owner, b.owner)
 }
 
 #[cfg(test)]

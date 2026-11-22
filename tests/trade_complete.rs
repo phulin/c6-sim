@@ -180,6 +180,137 @@ fn incoming_activation_leaves_route_trader_under_automatic_control() {
 }
 
 #[test]
+fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_trade() {
+    use c6_sim::congress::{
+        Agenda, Command as CongressCommand, Enactment, Resolution, Session, Side, Target,
+    };
+
+    let (rules, mut game, origin, domestic_destination, outgoing) = fixture(9);
+    let (actor, other) = (PlayerId(0), PlayerId(1));
+    let foreign = city(&mut game, other, PlotId(3));
+    let domestic_origin = city(&mut game, actor, PlotId(5));
+    let incoming = add_unit(&mut game, other, "trader", PlotId(3));
+    let domestic = add_unit(&mut game, actor, "trader", PlotId(5));
+    for plot in [PlotId(1), PlotId(2)] {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+    for (player, city) in [(actor, foreign), (other, origin)] {
+        let plot = game.cities.get(city).unwrap().plot;
+        let remembered = game.board.get(plot).unwrap().clone();
+        let state = game.players.get_mut(player).unwrap();
+        state.known_plots.insert(plot, remembered);
+        state.technologies.insert("celestial_navigation".into());
+        state.research.selected = Some("pottery".into());
+        state.civic_research.selected = Some("code_of_laws".into());
+    }
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::TradePolicy,
+        side: Side::A,
+        target: Target::Player(actor),
+        expires: game.turn + 30,
+    });
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for (player, orders) in [
+        (
+            actor,
+            &[(outgoing, foreign), (domestic, domestic_destination)][..],
+        ),
+        (other, &[(incoming, origin)][..]),
+    ] {
+        for &(trader, destination) in orders {
+            sim.execute(
+                player,
+                trade_order(Command::Establish {
+                    trader,
+                    destination,
+                }),
+            )
+            .unwrap();
+        }
+        for city in sim.game.players.get(player).unwrap().cities.clone() {
+            sim.execute(
+                player,
+                EngineCommand::SetProduction {
+                    city,
+                    production: Production::Unit("warrior".into()),
+                },
+            )
+            .unwrap();
+        }
+        sim.execute(player, EngineCommand::EndTurn).unwrap();
+    }
+    let domestic_route = trade::unit_route(&sim.game, domestic).unwrap();
+    let vote = EngineCommand::System(SystemCommand::Congress(CongressCommand::Vote {
+        agenda: 0,
+        side: Side::B,
+        target: Target::Player(actor),
+        votes: 1,
+    }));
+    sim.game.systems.congress.session = Some(Session {
+        opened: sim.game.turn,
+        participants: vec![actor, other],
+        agenda: vec![Agenda {
+            resolution: Resolution::TradePolicy,
+            ballots: Default::default(),
+        }],
+    });
+    sim.execute(actor, vote.clone()).unwrap();
+    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    for trader in [outgoing, incoming] {
+        assert!(sim.game.units.get(trader).unwrap().embarked);
+        assert!(trade::is_active_trader(&sim.game, trader));
+    }
+    let unit_count = sim.game.units.len();
+    let moments = sim.game.systems.environment.historic_moments.clone();
+    let mut replay =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    sim.execute(other, vote.clone()).unwrap();
+    replay.execute(other, vote).unwrap();
+
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+    assert_eq!(
+        sim.game.trade_routes.ids().collect::<Vec<_>>(),
+        [domestic_route]
+    );
+    assert_eq!(sim.game.units.len(), unit_count);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().units,
+        [outgoing, domestic]
+    );
+    assert_eq!(sim.game.players.get(other).unwrap().units, [incoming]);
+    for (trader, home) in [(outgoing, origin), (incoming, foreign)] {
+        let unit = sim.game.units.get(trader).unwrap();
+        assert_eq!(unit.plot, sim.game.cities.get(home).unwrap().plot);
+        assert!(!unit.embarked);
+        assert!(unit.movement.is_empty());
+    }
+    assert!(sim.game.systems.trade.trading_posts.is_empty());
+    assert_eq!(sim.game.systems.environment.historic_moments, moments);
+    sim.execute(other, EngineCommand::EndTurn).unwrap();
+    assert!(
+        sim.execute(
+            actor,
+            trade_order(Command::Establish {
+                trader: outgoing,
+                destination: foreign
+            })
+        )
+        .is_err()
+    );
+    sim.execute(
+        actor,
+        trade_order(Command::ChangeOrigin {
+            trader: outgoing,
+            city: domestic_origin,
+        }),
+    )
+    .unwrap();
+}
+
+#[test]
 fn posts_extend_range_and_expiry_waits_for_home() {
     let (r, mut g, a, b, u) = fixture(25);
     assert!(trade::find_path(&r, &g, PlayerId(0), a, b).is_none());
