@@ -345,6 +345,7 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
     if !remove_camp_with_clearer(game, plot, Some(actor)) {
         return false;
     }
+    let actor_era = game.players.get(actor).unwrap().era;
     let gold = crate::setup::game_difficulty::camp_gold(game, actor);
     game.players
         .get_mut(actor)
@@ -360,7 +361,12 @@ pub(crate) fn clear_camp(game: &mut Game, plot: PlotId, actor: PlayerId, unit: U
     );
     crate::engine::emit_game_event(
         game,
-        crate::engine::GameEvent::OutpostCleared { actor, plot, unit },
+        crate::engine::GameEvent::OutpostCleared {
+            actor,
+            actor_era: Some(actor_era),
+            plot,
+            unit,
+        },
     );
     true
 }

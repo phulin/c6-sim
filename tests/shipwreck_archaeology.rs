@@ -5,7 +5,10 @@ mod configuration_fixture;
 mod vegetation_fixture;
 use c6_sim::{
     action_space::ActionFamily,
-    culture::{self, Command as Dig, Site, SiteKind, Slot},
+    culture::{
+        self, ArtifactOrigin, ArtifactProvenance, ArtifactType, Command as Dig, Site, SiteKind,
+        Slot,
+    },
     engine::{Command, Simulator},
     environment::{self, Dedication},
     ids::*,
@@ -17,11 +20,15 @@ use c6_sim::{
 };
 use std::sync::Arc;
 fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
+    fixture_with_major_players(2)
+}
+
+fn fixture_with_major_players(major_players: u32) -> (Simulator, CityId, UnitId, PlayerId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
         &rules,
         GameConfig {
-            major_players: 2,
+            major_players,
             city_states: 0,
             barbarians: false,
             ..Default::default()
@@ -86,6 +93,7 @@ fn site(sim: &mut Simulator, plot: PlotId, kind: SiteKind) {
             kind,
             era: Era::Classical,
             civilizations: vec![PlayerId(0), PlayerId(1)],
+            provenance: None,
         },
     );
 }
@@ -660,4 +668,94 @@ fn malformed_typed_site_snapshots_and_legacy_ledger_are_rejected() {
     assert!(Simulator::from_snapshot_json(sim.rules.clone(), &legacy.to_string()).is_err());
     sim.game.systems.culture.exhausted_sites.insert(plot);
     assert!(!culture::validate_state(&sim.game).is_empty());
+}
+
+#[test]
+fn excavation_themes_from_catalog_era_and_keeps_both_historical_roles() {
+    let (mut sim, city, unit, collector) = fixture_with_major_players(3);
+    sim.game
+        .players
+        .get_mut(collector)
+        .unwrap()
+        .civics
+        .insert("cultural_heritage".into());
+    let mut expected = std::collections::BTreeMap::new();
+    for (index, civilization) in [PlayerId(0), PlayerId(1), PlayerId(2)]
+        .into_iter()
+        .enumerate()
+    {
+        let plot = PlotId(100 + index as u32);
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Coast,
+            ..Default::default()
+        };
+        let other = PlayerId((civilization.0 + 1) % 3);
+        let provenance = ArtifactProvenance {
+            artifact_type: ArtifactType::NavalBattle,
+            actor: ArtifactOrigin {
+                civilization: other,
+                era: Era::Ancient,
+            },
+            target: Some(ArtifactOrigin {
+                civilization,
+                era: Era::Renaissance,
+            }),
+        };
+        expected.insert(index as u32, provenance);
+        sim.game.systems.culture.sites.insert(
+            plot,
+            Site {
+                kind: SiteKind::Shipwreck,
+                era: Era::Medieval,
+                civilizations: vec![other, civilization],
+                provenance: Some(provenance),
+            },
+        );
+        let archaeologist = sim.game.units.get_mut(unit).unwrap();
+        archaeologist.plot = plot;
+        archaeologist.movement = c6_sim::MovementPoints::from_whole(2);
+        sim.game
+            .players
+            .get_mut(collector)
+            .unwrap()
+            .visible
+            .insert(plot);
+        let command = Dig::Excavate {
+            unit,
+            site: plot,
+            origin: civilization,
+            to: Slot {
+                city,
+                building: "archaeological_museum".into(),
+                index: index as u8,
+            },
+        };
+        culture::validate(&sim.rules, &sim.game, collector, &command).unwrap();
+        culture::apply(&sim.rules, &mut sim.game, collector, command);
+        let work = &sim.game.systems.culture.works[index];
+        assert_eq!((work.origin, work.era), (civilization, Era::Medieval));
+    }
+    assert!(culture::themed(&sim.game, city, "archaeological_museum"));
+    assert_eq!(sim.game.systems.culture.artifact_provenance, expected);
+    assert_eq!(
+        culture::observation(&sim.rules, &sim.game, collector).artifact_provenance,
+        expected
+    );
+    assert!(
+        culture::observation(&sim.rules, &sim.game, PlayerId(1))
+            .artifact_provenance
+            .is_empty()
+    );
+    c6_sim::cliffs::reconcile(&mut sim.game.board);
+    let snapshot = sim.snapshot_json().unwrap();
+    let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(replay.snapshot_json().unwrap(), snapshot);
+    let mut malformed: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(
+        malformed["game"]["systems"]["culture"]["artifact_provenance"]["0"]["artifact_type"],
+        4
+    );
+    malformed["game"]["systems"]["culture"]["artifact_provenance"]["0"]["target"]["civilization"] =
+        serde_json::json!(7777);
+    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string()).is_err());
 }

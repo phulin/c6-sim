@@ -1259,6 +1259,8 @@ pub fn create_relic(game: &mut Game, owner: PlayerId, city: Option<CityId>) -> b
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CultureObservation {
     pub works: Vec<(u32, Work)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub artifact_provenance: BTreeMap<u32, ArtifactProvenance>,
     pub slots: Vec<Slot>,
     pub race: Vec<(PlayerId, u32, u32)>,
     pub tourism: i32,
@@ -1284,20 +1286,32 @@ fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> Cultu
     let met = game.players.get(actor).map(|p| &p.met);
     let tourists = TouristSettlement::new(game);
     let no_tourists = TouristCounts::default();
+    let works: Vec<_> = game
+        .systems
+        .culture
+        .works
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| {
+            !game.systems.culture.destroyed_works.contains(&(*i as u32))
+                && w.location.owner(game) == Some(actor)
+        })
+        .map(|(i, w)| (i as u32, w.clone()))
+        .collect();
+    let artifact_provenance = works
+        .iter()
+        .filter_map(|(id, _)| {
+            game.systems
+                .culture
+                .artifact_provenance
+                .get(id)
+                .map(|&provenance| (*id, provenance))
+        })
+        .collect();
     CultureObservation {
         actions: None,
-        works: game
-            .systems
-            .culture
-            .works
-            .iter()
-            .enumerate()
-            .filter(|(i, w)| {
-                !game.systems.culture.destroyed_works.contains(&(*i as u32))
-                    && w.location.owner(game) == Some(actor)
-            })
-            .map(|(i, w)| (i as u32, w.clone()))
-            .collect(),
+        works,
+        artifact_provenance,
         slots: game
             .cities
             .iter()

@@ -1,6 +1,6 @@
 use c6_sim::{
     MovementPoints,
-    culture::{self, Site, SiteHistory, SiteHistorySource, SiteKind},
+    culture::{self, ArtifactType, Site, SiteHistory, SiteHistorySource, SiteKind},
     engine::{self, AttackMode, AttackTarget, Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
     model::{Era, Game, Improvement, OriginalVegetation, Terrain, Unit},
@@ -66,9 +66,10 @@ fn unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str, hp: i32) -> 
     id
 }
 
-fn kill(sim: &mut Simulator, from: PlotId, to: PlotId, kind: &str) {
-    let attacker = unit(&mut sim.game, ACTOR, from, kind, 100);
-    let target = unit(&mut sim.game, RIVAL, to, kind, 1);
+fn fight(sim: &mut Simulator, from: PlotId, to: PlotId, kind: &str, defending_wins: bool) {
+    let (attack_hp, defend_hp) = if defending_wins { (1, 100) } else { (100, 1) };
+    let attacker = unit(&mut sim.game, ACTOR, from, kind, attack_hp);
+    let target = unit(&mut sim.game, RIVAL, to, kind, defend_hp);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
         ACTOR,
@@ -79,7 +80,11 @@ fn kill(sim: &mut Simulator, from: PlotId, to: PlotId, kind: &str) {
         },
     )
     .unwrap();
-    assert!(!sim.game.units.contains(target));
+    assert!(
+        !sim.game
+            .units
+            .contains(if defending_wins { attacker } else { target })
+    );
 }
 
 fn grant_civic(sim: &mut Simulator, civic: &str, plot: PlotId) {
@@ -108,34 +113,47 @@ fn observed_site(sim: &Simulator, actor: PlayerId, plot: PlotId) -> Option<Site>
 #[test]
 fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
     let mut sim = flat_match();
-    let land = PlotId(101);
+    let land = PlotId(100);
     let water = PlotId(127);
     let disband = PlotId(206);
     for plot in [PlotId(126), water] {
         sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
     }
     sim.game.world.era = Era::Classical;
-    kill(&mut sim, PlotId(100), land, "warrior");
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Medieval;
+    sim.game.players.get_mut(RIVAL).unwrap().era = Era::Renaissance;
+    fight(&mut sim, land, PlotId(101), "warrior", true);
     sim.game.world.era = Era::Medieval;
-    kill(&mut sim, PlotId(126), water, "galley");
+    fight(&mut sim, PlotId(126), water, "galley", false);
     let dismissed = unit(&mut sim.game, ACTOR, disband, "warrior", 100);
     sim.execute(ACTOR, Command::DisbandUnit { unit: dismissed })
         .unwrap();
     let state = &sim.game.systems.culture;
     assert!(state.sites.is_empty());
     assert_eq!(state.site_history.len(), 2);
-    for (plot, kind, era) in [
-        (land, SiteKind::Antiquity, Era::Classical),
-        (water, SiteKind::Shipwreck, Era::Medieval),
+    for (plot, kind, era, participants, [actor_era, target_era]) in [
+        (
+            land,
+            SiteKind::Antiquity,
+            Era::Classical,
+            [RIVAL, ACTOR],
+            [Era::Renaissance, Era::Medieval],
+        ),
+        (
+            water,
+            SiteKind::Shipwreck,
+            Era::Medieval,
+            [ACTOR, RIVAL],
+            [Era::Medieval, Era::Renaissance],
+        ),
     ] {
         assert_eq!(
             state.site_history[&plot],
             SiteHistory {
                 era,
-                source: SiteHistorySource::Battle {
-                    kind,
-                    participants: [ACTOR, RIVAL]
-                },
+                source: SiteHistorySource::Battle { kind, participants },
+                actor_era: Some(actor_era),
+                target_era: Some(target_era),
             }
         );
         assert!(observed_site(&sim, ACTOR, plot).is_none());
@@ -167,7 +185,13 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
         let site = observed_site(next, ACTOR, land).unwrap();
         assert_eq!(site.kind, SiteKind::Antiquity);
         assert_eq!(site.era, Era::Classical);
-        assert_eq!(site.civilizations, [ACTOR, RIVAL]);
+        assert_eq!(site.civilizations, [RIVAL, ACTOR]);
+        assert_eq!(site.historical_era_for(RIVAL), Some(Era::Renaissance));
+        assert_eq!(site.historical_era_for(ACTOR), Some(Era::Medieval));
+        assert_eq!(
+            site.provenance.unwrap().artifact_type,
+            ArtifactType::LandBattle
+        );
         assert!(!next.game.systems.culture.site_history.contains_key(&land));
         assert!(next.game.systems.culture.site_history.contains_key(&water));
         assert!(!next.game.systems.culture.sites.contains_key(&water));
@@ -184,6 +208,12 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
         assert_eq!(site.kind, SiteKind::Shipwreck);
         assert_eq!(site.era, Era::Medieval);
         assert_eq!(site.civilizations, [ACTOR, RIVAL]);
+        assert_eq!(site.historical_era_for(ACTOR), Some(Era::Medieval));
+        assert_eq!(site.historical_era_for(RIVAL), Some(Era::Renaissance));
+        assert_eq!(
+            site.provenance.unwrap().artifact_type,
+            ArtifactType::NavalBattle
+        );
         assert!(next.game.systems.culture.site_history.is_empty());
     }
     assert_eq!(
@@ -191,7 +221,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
         replay.snapshot_json().unwrap()
     );
     let fresh_battle = PlotId(210);
-    kill(&mut sim, PlotId(209), fresh_battle, "warrior");
+    fight(&mut sim, PlotId(209), fresh_battle, "warrior", false);
     culture::on_round(&sim.rules, &mut sim.game);
     assert!(sim.game.systems.culture.site_history.is_empty());
     assert!(!sim.game.systems.culture.sites.contains_key(&fresh_battle));
@@ -201,6 +231,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
 fn only_collecting_a_village_records_its_collector_and_era() {
     let mut sim = flat_match();
     sim.game.world.era = Era::Renaissance;
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Medieval;
     let plot = PlotId(101);
     let scout = unit(&mut sim.game, ACTOR, PlotId(100), "scout", 100);
     npc::place_village(&mut sim.game, plot).unwrap();
@@ -231,6 +262,10 @@ fn only_collecting_a_village_records_its_collector_and_era() {
     let site = observed_site(&sim, ACTOR, plot).unwrap();
     assert_eq!(site.era, Era::Renaissance);
     assert_eq!(site.civilizations, [ACTOR]);
+    assert_eq!(site.historical_era_for(ACTOR), Some(Era::Medieval));
+    let provenance = site.provenance.unwrap();
+    assert_eq!(provenance.artifact_type, ArtifactType::TribalVillage);
+    assert!(provenance.target.is_none());
 }
 
 #[test]
@@ -256,6 +291,7 @@ fn historical_sites_fit_the_budget_and_respect_authored_and_exhausted_plots() {
             kind: SiteKind::Antiquity,
             era: Era::Medieval,
             civilizations: vec![BYSTANDER],
+            provenance: None,
         },
     );
     for plot in 100..110 {
@@ -264,6 +300,8 @@ fn historical_sites_fit_the_budget_and_respect_authored_and_exhausted_plots() {
             SiteHistory {
                 era: Era::Classical,
                 source: SiteHistorySource::TribalVillage { collector: ACTOR },
+                actor_era: None,
+                target_era: None,
             },
         );
     }

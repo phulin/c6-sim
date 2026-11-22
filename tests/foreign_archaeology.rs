@@ -82,6 +82,7 @@ fn site(sim: &mut Simulator, plot: PlotId, kind: SiteKind) {
             kind,
             era: Era::Classical,
             civilizations: vec![PlayerId(0), PlayerId(1)],
+            provenance: None,
         },
     );
 }

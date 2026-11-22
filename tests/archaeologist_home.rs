@@ -220,6 +220,7 @@ fn final_dig_is_home_only_and_preserves_external_origin_and_snapshot() {
             kind: culture::SiteKind::Antiquity,
             era: Era::Classical,
             civilizations: vec![PlayerId(1), actor],
+            provenance: None,
         },
     );
     let invalid = Culture::Excavate {
@@ -400,6 +401,7 @@ fn choices_use_only_home_even_with_many_compatible_museums_and_no_truth_leak() {
             kind: culture::SiteKind::Antiquity,
             era: Era::Ancient,
             civilizations: vec![actor, PlayerId(1)],
+            provenance: None,
         },
     );
     let bad = Culture::Excavate {

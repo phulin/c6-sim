@@ -6,6 +6,11 @@ use crate::engine::GameEvent;
 pub struct SiteHistory {
     pub era: Era,
     pub source: SiteHistorySource,
+    /// Personal eras in event-role order. Older records retained only a world era.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_era: Option<Era>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_era: Option<Era>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,31 +22,78 @@ pub enum SiteHistorySource {
     TribalVillage {
         collector: PlayerId,
     },
+    BarbarianOutpost {
+        clearer: PlayerId,
+    },
 }
 
 impl SiteHistorySource {
     fn kind(self) -> SiteKind {
         match self {
             Self::Battle { kind, .. } => kind,
-            Self::TribalVillage { .. } => SiteKind::Antiquity,
+            Self::TribalVillage { .. } | Self::BarbarianOutpost { .. } => SiteKind::Antiquity,
         }
     }
 }
 
 impl From<SiteHistory> for Site {
     fn from(history: SiteHistory) -> Self {
+        let (civilizations, provenance) = match history.source {
+            SiteHistorySource::Battle {
+                kind,
+                participants: [actor, target],
+            } => (
+                vec![actor, target],
+                history
+                    .actor_era
+                    .zip(history.target_era)
+                    .map(|(actor_era, target_era)| ArtifactProvenance {
+                        artifact_type: match kind {
+                            SiteKind::Antiquity => ArtifactType::LandBattle,
+                            SiteKind::Shipwreck => ArtifactType::NavalBattle,
+                        },
+                        actor: ArtifactOrigin {
+                            civilization: actor,
+                            era: actor_era,
+                        },
+                        target: Some(ArtifactOrigin {
+                            civilization: target,
+                            era: target_era,
+                        }),
+                    }),
+            ),
+            SiteHistorySource::TribalVillage { collector: actor }
+            | SiteHistorySource::BarbarianOutpost { clearer: actor } => (
+                vec![actor],
+                history.actor_era.map(|era| ArtifactProvenance {
+                    artifact_type: match history.source {
+                        SiteHistorySource::TribalVillage { .. } => ArtifactType::TribalVillage,
+                        _ => ArtifactType::BarbarianOutpost,
+                    },
+                    actor: ArtifactOrigin {
+                        civilization: actor,
+                        era,
+                    },
+                    target: None,
+                }),
+            ),
+        };
         Self {
             kind: history.source.kind(),
             era: history.era,
-            civilizations: match history.source {
-                SiteHistorySource::Battle { participants, .. } => participants.into(),
-                SiteHistorySource::TribalVillage { collector } => vec![collector],
-            },
+            civilizations,
+            provenance,
         }
     }
 }
 
-fn record(game: &mut Game, plot: PlotId, source: SiteHistorySource) {
+fn record(
+    game: &mut Game,
+    plot: PlotId,
+    source: SiteHistorySource,
+    actor_era: Option<Era>,
+    target_era: Option<Era>,
+) {
     let state = &mut game.systems.culture;
     if state.generated_site_kinds.contains(&source.kind())
         || state.sites.contains_key(&plot)
@@ -52,18 +104,31 @@ fn record(game: &mut Game, plot: PlotId, source: SiteHistorySource) {
     let candidate = SiteHistory {
         era: game.world.era,
         source,
+        actor_era,
+        target_era,
     };
     let recorded = state.site_history.entry(plot).or_insert(candidate);
-    // Keep the first event of each source. A collected village has a specific origin.
-    if matches!(source, SiteHistorySource::TribalVillage { .. })
-        && matches!(recorded.source, SiteHistorySource::Battle { .. })
+    // Preserve the first event unless a later single-participant action supplies a specific origin.
+    if matches!(
+        source,
+        SiteHistorySource::TribalVillage { .. } | SiteHistorySource::BarbarianOutpost { .. }
+    ) && matches!(recorded.source, SiteHistorySource::Battle { .. })
     {
         *recorded = candidate;
     }
 }
 
 pub(crate) fn record_tribal_village(game: &mut Game, plot: PlotId, collector: PlayerId) {
-    record(game, plot, SiteHistorySource::TribalVillage { collector });
+    let Some(era) = game.players.get(collector).map(|player| player.era) else {
+        return;
+    };
+    record(
+        game,
+        plot,
+        SiteHistorySource::TribalVillage { collector },
+        Some(era),
+        None,
+    );
 }
 
 fn record_battle(
@@ -73,6 +138,7 @@ fn record_battle(
     actor: PlayerId,
     victim: PlayerId,
     victim_kind: &str,
+    participant_eras: Option<[Era; 2]>,
 ) {
     let Some(kind) = game.board.get(plot).and_then(site_kind_for_plot) else {
         return;
@@ -90,9 +156,18 @@ fn record_battle(
     {
         return;
     }
-    let mut participants = [actor, victim];
-    participants.sort_unstable();
-    record(game, plot, SiteHistorySource::Battle { kind, participants });
+    let (actor_era, target_era) =
+        participant_eras.map_or((None, None), |[a, b]| (Some(a), Some(b)));
+    record(
+        game,
+        plot,
+        SiteHistorySource::Battle {
+            kind,
+            participants: [actor, victim],
+        },
+        actor_era,
+        target_era,
+    );
 }
 
 pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) {
@@ -102,10 +177,33 @@ pub(crate) fn on_archaeology_event(rules: &Ruleset, game: &mut Game, event: &Gam
             actor,
             victim_owner,
             victim_kind,
+            participant_eras,
             plot,
             ..
         } => {
-            record_battle(rules, game, *plot, *actor, *victim_owner, victim_kind);
+            record_battle(
+                rules,
+                game,
+                *plot,
+                *actor,
+                *victim_owner,
+                victim_kind,
+                *participant_eras,
+            );
+        }
+        GameEvent::OutpostCleared {
+            actor,
+            actor_era: Some(era),
+            plot,
+            ..
+        } => {
+            record(
+                game,
+                *plot,
+                SiteHistorySource::BarbarianOutpost { clearer: *actor },
+                Some(*era),
+                None,
+            );
         }
         GameEvent::ResearchCompleted {
             actor,
@@ -197,6 +295,7 @@ fn materialize(game: &mut Game, kind: SiteKind) {
                 kind,
                 era,
                 civilizations: vec![origin],
+                provenance: None,
             });
             remaining -= 1;
         }
@@ -236,11 +335,24 @@ pub(super) fn valid_history(game: &Game) -> bool {
                 SiteHistorySource::Battle {
                     participants: [a, b],
                     ..
-                } => a < b && game.players.contains(a) && game.players.contains(b),
-                SiteHistorySource::TribalVillage { collector } => game
-                    .players
-                    .get(collector)
-                    .is_some_and(|player| player.kind == PlayerKind::Major),
+                } => {
+                    a != b
+                        && game.players.contains(a)
+                        && game.players.contains(b)
+                        && history.actor_era.is_some() == history.target_era.is_some()
+                }
+                SiteHistorySource::BarbarianOutpost { clearer } => {
+                    history.actor_era.is_some()
+                        && history.target_era.is_none()
+                        && game.players.contains(clearer)
+                }
+                SiteHistorySource::TribalVillage { collector } => {
+                    history.target_era.is_none()
+                        && game
+                            .players
+                            .get(collector)
+                            .is_some_and(|player| player.kind == PlayerKind::Major)
+                }
             }
     })
 }

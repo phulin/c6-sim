@@ -133,6 +133,9 @@ pub struct State {
     pub people: Vec<Person>,
     pub works: Vec<Work>,
     pub sites: BTreeMap<PlotId, Site>,
+    /// Historical details retained by stable Great Work ID, even after transfer.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub artifact_provenance: BTreeMap<u32, ArtifactProvenance>,
     /// One candidate per plot, retained until its kind first becomes available.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub site_history: BTreeMap<PlotId, SiteHistory>,
@@ -224,6 +227,8 @@ pub struct Site {
     pub kind: SiteKind,
     pub era: Era,
     pub civilizations: Vec<PlayerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<ArtifactProvenance>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Park {

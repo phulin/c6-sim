@@ -409,6 +409,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             victim_kind,
             victim_strength,
             plot,
+            ..
         } => {
             let live = attacker.filter(|id| g.units.get(*id).is_some_and(|u| u.hp > 0));
             let facts = killer.or_else(|| {
@@ -619,7 +620,9 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             }
         }
         Event::UnitMoved { .. } => {}
-        Event::OutpostCleared { actor, plot, unit } => {
+        Event::OutpostCleared {
+            actor, plot, unit, ..
+        } => {
             if owns(r, g, actor, Trait::VeniVidiVici) {
                 reward(r, g, actor, y(0, 0, caesar_gold(g, actor), 0, 0, 0));
             }

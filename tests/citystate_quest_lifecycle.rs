@@ -1210,6 +1210,7 @@ fn late_outpost_event_cannot_reward_a_different_new_objective() {
         &mut s,
         GameEvent::OutpostCleared {
             actor: A,
+            actor_era: None,
             plot: PlotId(0),
             unit: c6_sim::ids::UnitId(0),
         },
@@ -1342,6 +1343,7 @@ fn war_before_queued_outpost_clear_cannot_reward_or_resurrect() {
         &mut s.game,
         GameEvent::OutpostCleared {
             actor: A,
+            actor_era: None,
             plot: PlotId(0),
             unit: c6_sim::ids::UnitId(0),
         },

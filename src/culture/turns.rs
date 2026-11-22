@@ -228,11 +228,15 @@ pub fn validate_state(game: &Game) -> Vec<String> {
     if !site_history::valid_history(game) {
         errors.push("invalid archaeology history plot, participants or generation state".into());
     }
+    if !archaeology::valid_artifact_provenance(game) {
+        errors.push("invalid excavated artifact provenance".into());
+    }
     for (plot, site) in &game.systems.culture.sites {
         if game.board.get(*plot).and_then(site_kind_for_plot) != Some(site.kind)
             || !crate::geography::passable(game, *plot)
             || game.systems.culture.exhausted_sites.contains(plot)
             || site.civilizations.is_empty()
+            || !site.valid_provenance(game)
             || site
                 .civilizations
                 .iter()

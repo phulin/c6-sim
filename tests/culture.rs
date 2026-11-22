@@ -579,6 +579,7 @@ fn archaeology_creates_artifacts_with_external_origin_choice() {
             kind: culture::SiteKind::Antiquity,
             era: Era::Ancient,
             civilizations: vec![PlayerId(0), PlayerId(1)],
+            provenance: None,
         },
     );
     let unit = g.units.insert(Unit {

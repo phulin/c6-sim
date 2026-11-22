@@ -1,6 +1,108 @@
 //! Home collections for ordinary GS-style museums; exceptional loss is simulator policy.
 use super::*;
 
+/// The type of historical activity that supplied the artifact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+#[serde(try_from = "u8", into = "u8")]
+pub enum ArtifactType {
+    TribalVillage = 1,
+    BarbarianOutpost = 2,
+    LandBattle = 3,
+    NavalBattle = 4,
+}
+
+impl From<ArtifactType> for u8 {
+    fn from(value: ArtifactType) -> Self {
+        value as Self
+    }
+}
+
+impl TryFrom<u8> for ArtifactType {
+    type Error = &'static str;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::TribalVillage),
+            2 => Ok(Self::BarbarianOutpost),
+            3 => Ok(Self::LandBattle),
+            4 => Ok(Self::NavalBattle),
+            _ => Err("unknown artifact type"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactOrigin {
+    pub civilization: PlayerId,
+    pub era: Era,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactProvenance {
+    pub artifact_type: ArtifactType,
+    pub actor: ArtifactOrigin,
+    pub target: Option<ArtifactOrigin>,
+}
+
+impl ArtifactProvenance {
+    fn origins(self) -> impl Iterator<Item = ArtifactOrigin> {
+        std::iter::once(self.actor).chain(self.target)
+    }
+
+    fn era_for(self, civilization: PlayerId) -> Option<Era> {
+        self.origins()
+            .find(|origin| origin.civilization == civilization)
+            .map(|origin| origin.era)
+    }
+
+    fn valid(self, game: &Game) -> bool {
+        let has_target = matches!(
+            self.artifact_type,
+            ArtifactType::LandBattle | ArtifactType::NavalBattle
+        );
+        has_target == self.target.is_some()
+            && self
+                .target
+                .is_none_or(|target| target.civilization != self.actor.civilization)
+            && self
+                .origins()
+                .all(|origin| game.players.contains(origin.civilization))
+    }
+}
+
+impl Site {
+    /// The chosen participant’s personal era at the historical event.
+    pub fn historical_era_for(&self, civilization: PlayerId) -> Option<Era> {
+        self.provenance?.era_for(civilization)
+    }
+
+    pub(super) fn valid_provenance(&self, game: &Game) -> bool {
+        self.provenance.is_none_or(|p| {
+            p.valid(game)
+                && match p.artifact_type {
+                    ArtifactType::LandBattle
+                    | ArtifactType::TribalVillage
+                    | ArtifactType::BarbarianOutpost => self.kind == SiteKind::Antiquity,
+                    ArtifactType::NavalBattle => self.kind == SiteKind::Shipwreck,
+                }
+                && p.origins()
+                    .map(|origin| origin.civilization)
+                    .eq(self.civilizations.iter().copied())
+        })
+    }
+}
+
+pub(super) fn valid_artifact_provenance(game: &Game) -> bool {
+    let state = &game.systems.culture;
+    state.artifact_provenance.iter().all(|(&id, &provenance)| {
+        provenance.valid(game)
+            && state.works.get(id as usize).is_some_and(|work| {
+                work.kind == WorkKind::Artifact && provenance.era_for(work.origin).is_some()
+            })
+    })
+}
+
 /// Stock Gathering Storm museums have three slots while operational.
 fn museum_capacity(game: &Game, city: CityId) -> Option<u32> {
     building(game, city, "archaeological_museum").then_some(3)
@@ -185,6 +287,7 @@ pub(crate) struct Excavation {
     kind: SiteKind,
     era: Era,
     origin: PlayerId,
+    provenance: Option<ArtifactProvenance>,
     destination: Slot,
     victim: Option<PlayerId>,
 }
@@ -245,6 +348,7 @@ impl Excavation {
             kind: site.kind,
             era: site.era,
             origin,
+            provenance: site.provenance,
             destination: destination.clone(),
             victim,
         })
@@ -260,6 +364,7 @@ impl Excavation {
             kind,
             era,
             origin,
+            provenance,
             destination,
             victim,
         } = self;
@@ -274,7 +379,13 @@ impl Excavation {
                 id: u64::from(plot.0),
             },
         );
-        game.systems.culture.works.push(Work {
+        let state = &mut game.systems.culture;
+        if let Some(provenance) = provenance {
+            state
+                .artifact_provenance
+                .insert(state.works.len() as u32, provenance);
+        }
+        state.works.push(Work {
             name: format!("Artifact from site {}", plot.0),
             creator: format!("site_{}", plot.0),
             kind: WorkKind::Artifact,

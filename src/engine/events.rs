@@ -80,6 +80,8 @@ pub enum GameEvent {
         #[serde(default)]
         killer: Option<CombatKiller>,
         victim_owner: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        participant_eras: Option<[Era; 2]>,
         victim_kind: String,
         victim_strength: i32,
         plot: PlotId,
@@ -118,6 +120,8 @@ pub enum GameEvent {
     },
     OutpostCleared {
         actor: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor_era: Option<Era>,
         plot: PlotId,
         unit: UnitId,
     },

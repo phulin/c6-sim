@@ -57,6 +57,10 @@ pub(crate) fn resolve(
     let Some(victim) = game.units.get(victim_id).filter(|u| u.hp <= 0).cloned() else {
         return false;
     };
+    let participant_eras = [
+        game.players.get(killer.actor).unwrap().era,
+        game.players.get(victim.owner).unwrap().era,
+    ];
     let victim_formation = crate::tactics::formation(game, victim_id);
     let prize_chance = naval_prize_chance(rules, game, &victim, victim_formation, killer);
     let strength = rules.units[&victim.kind].melee;
@@ -106,6 +110,7 @@ pub(crate) fn resolve(
                     levied: killer.levied,
                 }),
             victim_owner: victim.owner,
+            participant_eras: Some(participant_eras),
             victim_kind: victim.kind.clone(),
             victim_strength: strength,
             plot: victim.plot,
