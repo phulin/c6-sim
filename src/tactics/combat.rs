@@ -484,7 +484,7 @@ pub fn siege_strength_bonus(game: &Game, id: UnitId) -> i32 {
         0
     }
 }
-/// Percentage of normal wall damage. Rams permit ancient-wall melee damage; towers bypass ancient/medieval walls.
+/// Percentage of normal damage against the outer defenses.
 pub fn siege_wall_multiplier(
     rules: &Ruleset,
     game: &Game,
@@ -538,16 +538,16 @@ pub fn site_wall_multiplier(
         return 50;
     }
     let wall = wall_level(game, city);
-    if !matches!(u.kind.as_str(), "nihang" | "warrior_monk")
-        && matches!(d.class, UnitClass::Melee | UnitClass::AntiCavalry)
+    if can_use_siege_support(&u.kind, d.class)
         && wall <= 1
-        && site_support(game, u.owner, facts.plot, &["battering_ram"])
+        && site_support(game, u.owner, facts.plot, "battering_ram")
     {
         100
     } else {
         15
     }
 }
+/// Whether a Siege Tower lets the attack ignore the walls' protection of the garrison.
 pub fn bypasses_walls(
     rules: &Ruleset,
     game: &Game,
@@ -563,13 +563,18 @@ pub fn bypasses_walls(
         method,
     )
 }
-fn site_support(game: &Game, owner: PlayerId, plot: PlotId, kinds: &[&str]) -> bool {
+fn can_use_siege_support(kind: &str, class: UnitClass) -> bool {
+    matches!(class, UnitClass::Melee | UnitClass::AntiCavalry)
+        && !matches!(kind, "nihang" | "warrior_monk")
+}
+fn site_support(game: &Game, owner: PlayerId, plot: PlotId, kind: &str) -> bool {
     game.units.iter().any(|(_, u)| {
         u.owner == owner
-            && kinds.contains(&u.kind.as_str())
+            && u.kind == kind
             && game.board.distance(u.plot, plot).is_some_and(|d| d <= 1)
     })
 }
+/// Siege Tower support allows full garrison damage independently of wall damage.
 pub fn bypasses_site_walls(
     rules: &Ruleset,
     game: &Game,
@@ -580,22 +585,16 @@ pub fn bypasses_site_walls(
     let Some(facts) = crate::fortifications::site(rules, game, site) else {
         return false;
     };
-    let city = facts.city;
+    let Some(u) = game.units.get(id) else {
+        return false;
+    };
     method == AttackMethod::Melee
-        && game
+        && rules
             .units
-            .get(id)
-            .and_then(|u| rules.units.get(&u.kind))
-            .is_some_and(|d| matches!(d.class, UnitClass::Melee | UnitClass::AntiCavalry))
-        && game
-            .units
-            .get(id)
-            .is_some_and(|u| !matches!(u.kind.as_str(), "nihang" | "warrior_monk"))
-        && wall_level(game, city) <= 2
-        && game
-            .units
-            .get(id)
-            .is_some_and(|u| site_support(game, u.owner, facts.plot, &["siege_tower"]))
+            .get(&u.kind)
+            .is_some_and(|d| can_use_siege_support(&u.kind, d.class))
+        && wall_level(game, facts.city) <= 2
+        && site_support(game, u.owner, facts.plot, "siege_tower")
 }
 pub fn terrain_movement_cost(game: &Game, id: UnitId, to: PlotId, base: i32) -> i32 {
     if game

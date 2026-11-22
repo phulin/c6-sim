@@ -2068,15 +2068,16 @@ fn combat(
             let facts = crate::fortifications::site(rules, game, site_id).unwrap();
             let c = facts.city;
             let already_zero = facts.inner_hp <= 0;
-            let bypass = crate::tactics::bypasses_site_walls(rules, game, id, site_id, method);
+            let is_city = matches!(target, AttackTarget::City(_));
+            let tower = crate::tactics::bypasses_site_walls(rules, game, id, site_id, method);
             let wall_percent =
                 crate::tactics::site_wall_multiplier(rules, game, id, site_id, method);
-            let full_damage = matches!(target, AttackTarget::City(_))
+            // A Battering Ram or Akkad can still grant full wall damage at the City Center.
+            let bypass = tower && !(is_city && wall_percent == 100);
+            let full_damage = is_city
                 && method == crate::tactics::AttackMethod::Melee
                 && crate::civilization::complete::full_city_damage(rules, game, id, c);
-            let can_finish = !ranged
-                && (matches!(target, AttackTarget::City(_))
-                    || game.units.get(id).is_some_and(|u| u.hp > 0));
+            let can_finish = !ranged && (is_city || game.units.get(id).is_some_and(|u| u.hp > 0));
             let wall_amount = if facts.remaining > 0 && !bypass {
                 let roll = 24 + game.rng.gameplay.below(13).unwrap();
                 crate::tactics::combat_damage(attack - defense, roll)
@@ -2092,7 +2093,7 @@ fn combat(
                     wall_amount,
                     wall_percent,
                     bypass,
-                    full_inner: full_damage,
+                    full_inner: tower || full_damage,
                     // District defeat requires a surviving attacker. Preserve the
                     // existing City's zero-HP/no-capture simultaneous-death profile.
                     melee: can_finish,

@@ -21,5 +21,7 @@ mod military_capture_consequences;
 mod ottoman_conquest;
 #[path = "../sea_dog_capture.rs"]
 mod sea_dog_capture;
+#[path = "../siege_support.rs"]
+mod siege_support;
 #[path = "../zulu_capture.rs"]
 mod zulu_capture;
