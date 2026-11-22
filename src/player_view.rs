@@ -1491,7 +1491,7 @@ mod tests {
         let actor = sim.game.active_player;
         let mut view = observe_movement(&sim.rules, &sim.game, actor).unwrap();
         view.pending_obligations = observed_obligations(&sim.rules, &sim.game, actor);
-        observed_primitive_choices(&sim.rules, &sim.game, &view)
+        observed_primitive_choices(&sim.rules, &sim.game, &view, true)
             .into_iter()
             .filter(|command| unit_orders::unit(command) == Some(id))
             .collect()
