@@ -1715,7 +1715,9 @@ impl<'a> RecipientFacts<'a> {
         match condition {
             RecipientCondition::SameCity => source_city == Some(self.city_id),
             RecipientCondition::OtherCity => source_city.is_some_and(|city| city != self.city_id),
-            RecipientCondition::LoyaltyAtLeast(minimum) => self.city.loyalty >= *minimum,
+            RecipientCondition::LoyaltyAtLeast(minimum) => {
+                self.city.loyalty_units() >= minimum.saturating_mul(City::LOYALTY_SCALE)
+            }
             RecipientCondition::ForeignContinentFromOriginalCapital => {
                 crate::geography::continent(game, self.city.plot)
                     .zip(crate::geography::original_capital_continent(

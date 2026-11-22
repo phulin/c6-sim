@@ -483,7 +483,9 @@ pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Y
     let mut out = Yields::ZERO;
     for e in building_effects(rules, game, city) {
         match e {
-            MaximumLoyaltyCulture(n) if c.loyalty >= 100 => out.culture += n,
+            MaximumLoyaltyCulture(n) if c.loyalty_units() == City::MAX_LOYALTY_UNITS => {
+                out.culture += n
+            }
             SciencePerCoastLakePair(n) => {
                 // Coast also represents inland lakes (including InlandLake
                 // natural wonders). Ocean is deliberately excluded. Count owned

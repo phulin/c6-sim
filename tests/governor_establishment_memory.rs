@@ -174,24 +174,69 @@ fn interrupted_stays_displacement_and_multi_city_history() {
     appoint(&mut s, kind, home);
     rounds(&mut s, 2);
     assign(&mut s, kind, Some(other));
-    assert!(governor(&s, kind).established_departures.is_empty());
+    assert_eq!(
+        governor(&s, kind).established_departures[&home],
+        GovernorDeparture::Partial {
+            turn: s.game.turn,
+            progress: 2,
+        }
+    );
+    assert_eq!(
+        governor(&s, kind).return_establishment_delay(home, s.game.turn),
+        Some(3)
+    );
+    rounds(&mut s, 1);
     assign(&mut s, kind, Some(home));
-    assert_eq!(governor(&s, kind).established_turn, s.game.turn + 5);
-    rounds(&mut s, 5);
+    assert_eq!(governor(&s, kind).established_turn, s.game.turn + 4);
+    assert!(
+        !governor(&s, kind)
+            .established_departures
+            .contains_key(&home)
+    );
+    let partial = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &partial).unwrap();
+    rounds(&mut s, 1);
+    rounds(&mut restored, 1);
+    assign(&mut s, kind, None);
+    assign(&mut restored, kind, None);
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    assert_eq!(
+        governor(&s, kind).established_departures[&home],
+        GovernorDeparture::Partial {
+            turn: s.game.turn,
+            progress: 2,
+        }
+    );
+    // The same-turn return preserves both the inherited and newly earned turns.
+    assign(&mut s, kind, Some(home));
+    assert_eq!(governor(&s, kind).established_turn, s.game.turn + 3);
+    rounds(&mut s, 3);
     appoint(&mut s, GovernorKind::Magnus, home);
     assert_eq!(governor(&s, kind).city, None);
     assert_eq!(
         governor(&s, kind).established_departures[&home],
-        s.game.turn
+        GovernorDeparture::Established(s.game.turn)
     );
     assign(&mut s, kind, Some(other));
     rounds(&mut s, 5);
     assign(&mut s, kind, Some(home));
-    assert_eq!(governor(&s, kind).established_departures.len(), 2);
-    let old = governor(&s, kind).established_departures[&home];
+    assert_eq!(governor(&s, kind).established_departures.len(), 1);
+    assert_eq!(
+        governor(&s, kind).established_departures[&other],
+        GovernorDeparture::Established(s.game.turn)
+    );
     rounds(&mut s, 1);
     assign(&mut s, kind, None);
-    assert_eq!(governor(&s, kind).established_departures[&home], old);
+    assert_eq!(
+        governor(&s, kind).established_departures[&home],
+        GovernorDeparture::Partial {
+            turn: s.game.turn,
+            progress: 1,
+        }
+    );
     assert_eq!(governor(&s, GovernorKind::Magnus).city, None);
     assert!(
         governor(&s, GovernorKind::Magnus)
@@ -269,12 +314,15 @@ fn snapshots_queries_rejected_commands_and_legacy_history() {
     let mut invalid = s.game.clone();
     invalid.players.get_mut(A).unwrap().governors[0]
         .established_departures
-        .insert(home, s.game.turn + 1);
+        .insert(home, GovernorDeparture::Established(s.game.turn + 1));
     assert!(Simulator::new(s.rules.clone(), invalid).is_err());
     let mut invalid = s.game.clone();
     invalid.players.get_mut(A).unwrap().governors[0]
         .established_departures
-        .insert(CityId(u32::MAX), s.game.turn);
+        .insert(
+            CityId(u32::MAX),
+            GovernorDeparture::Established(s.game.turn),
+        );
     assert!(Simulator::new(s.rules.clone(), invalid).is_err());
     assert_eq!(
         Governor::default().return_establishment_delay(home, s.game.turn),
@@ -353,7 +401,7 @@ fn amani_foreign_envoys_war_recall_and_hidden_history() {
     assert_eq!(governor(&s, GovernorKind::Amani).city, None);
     assert_eq!(
         governor(&s, GovernorKind::Amani).established_departures[&foreign],
-        s.game.turn
+        GovernorDeparture::Established(s.game.turn)
     );
     assert_eq!(d::effective_envoys(&s.game, A, B), 0);
     Simulator::new(s.rules.clone(), s.game.clone()).unwrap();
@@ -390,6 +438,24 @@ fn amani_foreign_envoys_war_recall_and_hidden_history() {
             .contains_key(&foreign)
     );
     let hidden = s.snapshot_json().unwrap();
+    // The same observation filter also protects partially earned progress.
+    let mut partial = Simulator::from_snapshot_json(s.rules.clone(), &hidden).unwrap();
+    let memory = GovernorDeparture::Partial {
+        turn: partial.game.turn,
+        progress: 2,
+    };
+    partial.game.players.get_mut(A).unwrap().governors[0]
+        .established_departures
+        .insert(foreign, memory);
+    assert!(exposed_history(&partial).is_empty());
+    partial
+        .game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .visible
+        .insert(plot);
+    assert_eq!(exposed_history(&partial).get(&foreign), Some(&memory));
     // An unseen ownership cycle changes authoritative history but not its exposed map.
     let recipient = s.game.players.insert(Player {
         alive: true,
@@ -545,7 +611,10 @@ fn neutralization_preserves_history_but_requires_recovery_then_external_assignme
     rounds(&mut s, 2);
     let g = governor(&s, GovernorKind::Victor);
     assert!(g.city.is_none());
-    assert_eq!(g.established_departures[&home], due);
+    assert_eq!(
+        g.established_departures[&home],
+        GovernorDeparture::Established(due)
+    );
     let recovery = g.established_turn;
     let before = s.snapshot_json().unwrap();
     assert!(

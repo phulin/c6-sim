@@ -13,6 +13,8 @@ mod eleanor;
 mod fortifications;
 #[path = "../free_city_defenders.rs"]
 mod free_city_defenders;
+#[path = "../loyalty_precision.rs"]
+mod loyalty_precision;
 #[path = "../military_capture.rs"]
 mod military_capture;
 #[path = "../military_capture_consequences.rs"]

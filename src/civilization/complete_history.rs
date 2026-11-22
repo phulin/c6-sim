@@ -504,7 +504,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
                     .map(|(id, _)| id)
                     .collect();
                 for id in cities {
-                    crate::diplomacy::write_loyalty(r, g, id, |n| n - loss);
+                    crate::diplomacy::change_loyalty(r, g, id, -loss);
                 }
             }
             if owns(r, g, actor, Trait::Taxis)

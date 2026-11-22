@@ -5,7 +5,7 @@ use c6_sim::{
     diplomacy,
     engine::{self, AttackMode, AttackTarget, Command, Error, Simulator},
     ids::*,
-    model::{Player, PlayerKind, StandingOrder, Terrain, WonderLayout, WonderSite},
+    model::{City, Player, PlayerKind, StandingOrder, Terrain, WonderLayout, WonderSite},
     production::ConstructionStatus,
     systems::{CaptureDisposition, SystemCommand},
 };
@@ -55,14 +55,18 @@ fn military_capture_sets_foreign_founded_city_loyalty_before_disposition() {
     let (mut sim, _, city, _, _) = fixture();
     let actor = PlayerId(0);
     let founder = PlayerId(1);
-    sim.game.cities.get_mut(city).unwrap().loyalty = 23;
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .set_loyalty_units(23 * City::LOYALTY_SCALE + 111);
     diplomacy::add_grievances(&mut sim.game, founder, actor, 100, "war grievance");
 
     capture(&mut sim, actor, city);
 
     let captured = sim.game.cities.get(city).unwrap();
     assert!(!captured.occupied);
-    assert_eq!(captured.loyalty, 50);
+    assert_eq!(captured.loyalty_units(), 50 * City::LOYALTY_SCALE);
     assert_eq!(diplomacy::loyalty_yield_percent(&sim.game, city), -50);
     assert!(diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances < 0);
     assert!(sim.game.systems.pending_captures.contains_key(&city));
@@ -78,7 +82,7 @@ fn military_capture_sets_foreign_founded_city_loyalty_before_disposition() {
     let liberated = sim.game.cities.get(city).unwrap();
     assert_eq!(liberated.owner, liberated.founder);
     assert!(!liberated.occupied);
-    assert_eq!(liberated.loyalty, 100);
+    assert_eq!(liberated.loyalty_units(), City::MAX_LOYALTY_UNITS);
     assert_eq!(
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
         0
@@ -230,13 +234,18 @@ fn military_capture_respects_the_new_owners_statue_of_liberty() {
 fn common_transfer_and_founder_recapture_preserve_existing_loyalty() {
     let (mut sim, _, city, _, _) = fixture();
     let founder = PlayerId(1);
-    sim.game.cities.get_mut(city).unwrap().loyalty = 73;
+    let loyalty = 73 * City::LOYALTY_SCALE + 123;
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .set_loyalty_units(loyalty);
 
     engine::transfer_city(&sim.rules, &mut sim.game, city, PlayerId(0)).unwrap();
-    assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 73);
+    assert_eq!(sim.game.cities.get(city).unwrap().loyalty_units(), loyalty);
 
     capture(&mut sim, founder, city);
-    assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 73);
+    assert_eq!(sim.game.cities.get(city).unwrap().loyalty_units(), loyalty);
 }
 
 #[test]
@@ -267,6 +276,11 @@ fn founder_grievances_use_only_the_positive_directional_net_and_cap() {
             .collect();
         let breakdown = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city);
         assert_eq!(breakdown.founder_grievances, expected, "net {net}");
+        assert_eq!(
+            breakdown.founder_grievances_units(),
+            -(net.clamp(0, 430) * City::LOYALTY_SCALE / 43),
+            "net {net}"
+        );
     }
 }
 
@@ -399,7 +413,7 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
 
     // Compare settlement with a control that has no founder/owner grievance.
     sim.game.turn += 1;
-    sim.game.cities.get_mut(city).unwrap().loyalty = 50;
+    sim.game.cities.get_mut(city).unwrap().set_loyalty(50);
     let mut control = sim.game.clone();
     control
         .systems
@@ -413,11 +427,11 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
     let decayed_balance = diplomacy::grievances(&sim.game, founder, owner);
     assert!(decayed_balance < ceded_balance);
     let settled_penalty =
-        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances;
+        diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances_units();
     assert!(settled_penalty < 0);
     assert_eq!(
-        sim.game.cities.get(city).unwrap().loyalty,
-        control.cities.get(city).unwrap().loyalty + settled_penalty
+        sim.game.cities.get(city).unwrap().loyalty_units(),
+        control.cities.get(city).unwrap().loyalty_units() + settled_penalty
     );
 }
 

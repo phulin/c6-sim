@@ -5,7 +5,7 @@ use crate::modifier::{
 use std::sync::LazyLock;
 
 impl Governor {
-    /// Approximate return delay using this governor's kind and remembered departures.
+    /// Remaining establishment time after applying decay to remembered progress.
     /// Unknown governor kinds have no defined delay. Eligibility and neutralization
     /// recovery must be checked separately. This query requires authoritative history:
     /// owner observations omit fogged foreign history, whose absence is not a full-delay quote.
@@ -16,11 +16,18 @@ impl Governor {
 
     fn return_delay_for_kind(&self, city: CityId, turn: u32, kind: GovernorKind) -> u32 {
         let full_delay = kind.establishment();
-        self.established_departures
-            .get(&city)
-            .map_or(full_delay, |&departure| {
-                turn.saturating_sub(departure).min(full_delay)
-            })
+        if self.city == Some(city) {
+            return self.established_turn.saturating_sub(turn);
+        }
+        let Some(&departure) = self.established_departures.get(&city) else {
+            return full_delay;
+        };
+        let progress = match departure {
+            GovernorDeparture::Established(_) => full_delay,
+            GovernorDeparture::Partial { progress, .. } => progress,
+        };
+        let time_away = turn.saturating_sub(departure.turn());
+        full_delay.saturating_sub(progress.saturating_sub(time_away))
     }
 }
 
@@ -58,12 +65,22 @@ pub(crate) fn filter_observed_governor_history(governors: &mut [Governor], playe
     }
 }
 
-/// All ordinary departures retain only completed stays. Interrupted partial
-/// stays leave any earlier city's timestamp unchanged; they earn no new credit.
+/// Save progress earned in the current city, including credit carried into this stay.
 fn depart_governor(governor: &mut Governor, turn: u32) -> Option<CityId> {
     let city = governor.city.take()?;
-    if governor.established_turn <= turn {
-        governor.established_departures.insert(city, turn);
+    let remaining = governor.established_turn.saturating_sub(turn);
+    let threshold = GovernorKind::from_key(&governor.kind).map_or(0, GovernorKind::establishment);
+    let progress = threshold.saturating_sub(remaining);
+    if remaining == 0 && threshold != 0 {
+        governor
+            .established_departures
+            .insert(city, GovernorDeparture::Established(turn));
+    } else if progress != 0 {
+        governor
+            .established_departures
+            .insert(city, GovernorDeparture::Partial { turn, progress });
+    } else {
+        governor.established_departures.remove(&city);
     }
     governor.established_turn = 0;
     Some(city)
@@ -680,6 +697,7 @@ fn apply_assignment(
         established_turn,
     }) = destination
     {
+        g.established_departures.remove(&city);
         g.city = Some(city);
         g.established_turn = established_turn;
         mark_owned_governor_city(game, actor, kind, city);

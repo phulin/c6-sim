@@ -378,6 +378,12 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 && c.food >= 0,
             "invalid city population or health",
         )?;
+        // Older integer snapshots could contain negative Loyalty after a combat loss.
+        require(
+            (c.loyalty >= 0 || c.loyalty_fraction == 0)
+                && c.loyalty_units() <= City::MAX_LOYALTY_UNITS,
+            "invalid city Loyalty",
+        )?;
         require(
             c.territory.contains(&c.plot),
             "city center absent from territory",

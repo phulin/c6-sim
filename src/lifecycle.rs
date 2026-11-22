@@ -326,7 +326,7 @@ impl CityTransfer {
         }
         crate::air::evacuate_transferred_bases(rules, game, air_bases);
         clear_ownership_decisions(game, city);
-        crate::diplomacy::write_loyalty(rules, game, city, std::convert::identity);
+        crate::diplomacy::change_loyalty(rules, game, city, 0);
         crate::diplomacy::settle_wonder_loyalty(rules, game, city);
         crate::culture::retire_city_archaeologists(rules, game, city);
         crate::espionage::reconcile(rules, game);

@@ -1747,11 +1747,6 @@ pub fn turn_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .get_mut(actor)
         .unwrap()
         .add_generated_gold(gold);
-    let cities = game.players.get(actor).unwrap().cities.clone();
-    for c in cities {
-        let n = city_bonus(game, c, CityBonusKind::Loyalty);
-        crate::diplomacy::write_loyalty(rules, game, c, |loyalty| (loyalty + n).min(100));
-    }
 }
 
 pub(super) fn person_movement_allowances(

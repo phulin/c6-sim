@@ -240,10 +240,29 @@ pub struct Governor {
     pub city: Option<CityId>,
     pub promotions: BTreeSet<Key>,
     pub established_turn: u32,
-    /// Fully established departures, keyed by city; defaults empty when omitted.
+    /// Establishment retained at departure, keyed by city.
     #[serde(default)]
-    pub established_departures: BTreeMap<CityId, u32>,
+    pub established_departures: BTreeMap<CityId, GovernorDeparture>,
 }
+/// Establishment progress when a governor left a city.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum GovernorDeparture {
+    /// The integer timestamp encoding used for fully established departures.
+    Established(u32),
+    Partial {
+        turn: u32,
+        progress: u32,
+    },
+}
+impl GovernorDeparture {
+    pub(crate) fn turn(self) -> u32 {
+        match self {
+            Self::Established(turn) | Self::Partial { turn, .. } => turn,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct City {
     pub owner: PlayerId,
@@ -261,7 +280,10 @@ pub struct City {
     pub hp: i32,
     pub outer_defense: crate::fortifications::OuterDefense,
     pub outer_repair_remainder: u32,
+    /// Whole Loyalty points. The fraction below is the remainder of this same value.
     pub loyalty: i32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub loyalty_fraction: u8,
     pub housing_bonus: i32,
     pub amenities_bonus: i32,
     /// Completed round checks at Unrest or Revolt since recovery or the last wave.
@@ -275,6 +297,32 @@ pub struct City {
     pub completed_projects: BTreeMap<Key, u32>,
     pub modifiers: Vec<Modifier>,
 }
+fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
+impl City {
+    pub const LOYALTY_SCALE: i32 = 256;
+    pub const MAX_LOYALTY_UNITS: i32 = 100 * Self::LOYALTY_SCALE;
+
+    /// Loyalty in units of 1/256 of a point.
+    pub fn loyalty_units(&self) -> i32 {
+        self.loyalty
+            .saturating_mul(Self::LOYALTY_SCALE)
+            .saturating_add(i32::from(self.loyalty_fraction))
+    }
+
+    pub fn set_loyalty(&mut self, points: i32) {
+        self.set_loyalty_units(points.saturating_mul(Self::LOYALTY_SCALE));
+    }
+
+    pub fn set_loyalty_units(&mut self, units: i32) {
+        let units = units.clamp(0, Self::MAX_LOYALTY_UNITS);
+        self.loyalty = units / Self::LOYALTY_SCALE;
+        self.loyalty_fraction = (units % Self::LOYALTY_SCALE) as u8;
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CitizenFocus {
     #[default]

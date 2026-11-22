@@ -101,7 +101,7 @@ pub(crate) fn valid_defection(
             .get(c.owner)
             .is_some_and(|p| p.kind == PlayerKind::FreeCities),
         DefectionKind::CourtOfLove => {
-            c.loyalty == 0
+            c.loyalty_units() == 0
                 && game.players.get(c.owner).is_some_and(|p| {
                     p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
                 })
@@ -640,7 +640,7 @@ impl DefectionResponse {
         let transferred_plots = if let Some(transfer) = transfer {
             transfer.apply(rules, game);
             let c = game.cities.get_mut(city).unwrap();
-            c.loyalty = 100;
+            c.set_loyalty(100);
             c.occupied = false;
             let plots = c.territory.clone();
             loyalty::settle_loyalty_city_loss(rules, game, intent.previous_owner);
@@ -668,7 +668,7 @@ impl DefectionResponse {
                     .or_default()
                     .insert(actor);
             } else if let Some(c) = game.cities.get_mut(city) {
-                c.loyalty = 100;
+                c.set_loyalty(100);
                 c.occupied = false;
             }
             None
@@ -1568,8 +1568,13 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .cities
                     .get(city)
                     .ok_or("missing remembered governor city")?;
-                if departure > game.turn {
+                if departure.turn() > game.turn {
                     return Err("future governor departure".into());
+                }
+                if let GovernorDeparture::Partial { progress, .. } = departure
+                    && (progress == 0 || progress >= kind.establishment() || g.city == Some(city))
+                {
+                    return Err("invalid partial governor establishment".into());
                 }
                 // War does not erase prior peaceful tenure. Ownership changes do.
                 let allowed = remembered.owner == actor
@@ -1648,7 +1653,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                     DefectionKind::FreeCity => owner.kind != PlayerKind::FreeCities,
                     DefectionKind::CourtOfLove => {
                         !matches!(owner.kind, PlayerKind::Major | PlayerKind::CityState)
-                            || game.cities.get(city).is_none_or(|c| c.loyalty != 0)
+                            || game.cities.get(city).is_none_or(|c| c.loyalty_units() != 0)
                     }
                 })
         {

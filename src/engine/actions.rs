@@ -2174,7 +2174,7 @@ fn combat(
                     city.population = population;
                     city.occupied = false;
                     if city.founder != attacker.owner {
-                        crate::diplomacy::write_loyalty(rules, game, c, |_| 50);
+                        crate::diplomacy::reset_loyalty(rules, game, c, 50);
                     }
                     if game
                         .players
@@ -2540,10 +2540,7 @@ pub(super) fn complete_production(
             let c = game.cities.get_mut(city).unwrap();
             c.food += d.completion_yields.food;
             if let Some(loyalty) = d.loyalty {
-                crate::diplomacy::write_loyalty(rules, game, city, |n| {
-                    n.saturating_add(i32::from(loyalty.completion))
-                        .clamp(0, 100)
-                });
+                crate::diplomacy::change_loyalty(rules, game, city, i32::from(loyalty.completion));
             }
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");
