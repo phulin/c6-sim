@@ -299,48 +299,62 @@ impl ActionSpace {
         commands: impl IntoIterator<Item = Command>,
         obligations: &[Obligation],
     ) {
-        for c in commands {
-            let resolves = obligations
+        use crate::systems::SystemCommand as S;
+
+        macro_rules! push_finite {
+            ($variant:ident, $command:expr, $resolves:expr) => {{
+                let existing =
+                    self.families
+                        .iter_mut()
+                        .find_map(|family| match &mut family.choices {
+                            ActionFamily::$variant(commands)
+                                if family.availability == Availability::Known
+                                    && family.resolves == $resolves =>
+                            {
+                                Some(commands)
+                            }
+                            _ => None,
+                        });
+                if let Some(commands) = existing {
+                    commands.push($command);
+                } else {
+                    self.push(
+                        ActionFamily::$variant(vec![$command]),
+                        Availability::Known,
+                        $resolves,
+                    );
+                }
+            }};
+        }
+
+        for command in commands {
+            let resolves: Vec<_> = obligations
                 .iter()
-                .filter(|o| resolves(o, &c))
+                .filter(|o| resolves(o, &command))
                 .cloned()
                 .collect();
-            let choices = match c {
-                Command::System(s) => {
-                    use crate::systems::SystemCommand as S;
-                    match s {
-                        S::Trade(c) => ActionFamily::Trade(vec![c]),
-                        S::Civilization(c) => ActionFamily::Civilization(vec![c]),
-                        S::RockBand(c) => ActionFamily::RockBand(vec![c]),
-                        S::Espionage(c) => ActionFamily::Espionage(vec![c]),
-                        S::Congress(c) => ActionFamily::Congress(vec![c]),
-                        S::Air(c) => ActionFamily::Air(vec![c]),
-                        S::CityEconomy(c) => ActionFamily::CityEconomy(vec![c]),
-                        S::Tactics(c) => ActionFamily::Tactics(vec![c]),
-                        S::Religion(c) => ActionFamily::Religion(vec![c]),
-                        S::Culture(c) => ActionFamily::Culture(vec![c]),
-                        S::Diplomacy(c) => ActionFamily::Diplomacy(vec![c]),
-                        S::Environment(c) => ActionFamily::Environment(vec![c]),
-                        S::ResolveCapturedCity { city, disposition } => {
-                            ActionFamily::CapturedCity {
-                                city,
-                                dispositions: vec![disposition],
-                            }
-                        }
-                        c => ActionFamily::Base(vec![Command::System(c)]),
-                    }
-                }
-                c => ActionFamily::Base(vec![c]),
-            };
-            if let Some(existing) = self.families.iter_mut().find(|f| {
-                f.availability == Availability::Known
-                    && f.resolves == resolves
-                    && std::mem::discriminant(&f.choices) == std::mem::discriminant(&choices)
-                    && !matches!(choices, ActionFamily::CapturedCity { .. })
-            }) {
-                existing.choices.append_finite(choices);
-            } else {
-                self.push(choices, Availability::Known, resolves);
+            match command {
+                Command::System(S::Trade(c)) => push_finite!(Trade, c, resolves),
+                Command::System(S::Civilization(c)) => push_finite!(Civilization, c, resolves),
+                Command::System(S::RockBand(c)) => push_finite!(RockBand, c, resolves),
+                Command::System(S::Espionage(c)) => push_finite!(Espionage, c, resolves),
+                Command::System(S::Congress(c)) => push_finite!(Congress, c, resolves),
+                Command::System(S::Air(c)) => push_finite!(Air, c, resolves),
+                Command::System(S::CityEconomy(c)) => push_finite!(CityEconomy, c, resolves),
+                Command::System(S::Tactics(c)) => push_finite!(Tactics, c, resolves),
+                Command::System(S::Religion(c)) => push_finite!(Religion, c, resolves),
+                Command::System(S::Culture(c)) => push_finite!(Culture, c, resolves),
+                Command::System(S::Diplomacy(c)) => push_finite!(Diplomacy, c, resolves),
+                Command::System(S::Environment(c)) => push_finite!(Environment, c, resolves),
+                Command::System(S::ResolveCapturedCity { city, disposition }) => self.push(
+                    ActionFamily::CapturedCity {
+                        city,
+                        dispositions: vec![disposition],
+                    },
+                    Availability::Known,
+                    resolves,
+                ),
+                c => push_finite!(Base, c, resolves),
             }
         }
     }
@@ -361,31 +375,6 @@ impl ActionFamily {
         pick(rng, &eligible).cloned()
     }
 
-    fn append_finite(&mut self, other: Self) {
-        macro_rules! append {
-            ($($variant:ident),+ $(,)?) => {
-                match (self, other) {
-                    $((Self::$variant(left), Self::$variant(right)) => left.extend(right),)+
-                    _ => unreachable!("finite family discriminant checked by caller"),
-                }
-            };
-        }
-        append!(
-            Base,
-            Trade,
-            Civilization,
-            RockBand,
-            Espionage,
-            Congress,
-            Air,
-            CityEconomy,
-            Tactics,
-            Religion,
-            Culture,
-            Diplomacy,
-            Environment
-        );
-    }
     fn representative_commands(&self, rng: &mut Rng) -> Vec<Command> {
         use crate::systems::SystemCommand as S;
         match self {
@@ -679,6 +668,152 @@ fn culture_equivalent(a: &crate::culture::Command, b: &crate::culture::Command) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finite_extension_uses_first_compatible_public_family() {
+        use crate::{systems::SystemCommand as S, trade};
+
+        let trade = trade::Command::ChangeOrigin {
+            trader: UnitId(1),
+            city: CityId(2),
+        };
+        let next_trade = trade::Command::Establish {
+            trader: UnitId(1),
+            destination: CityId(3),
+        };
+        let legacy_system = Command::System(S::SendEnvoy {
+            city_state: PlayerId(3),
+        });
+        let mut space = ActionSpace::default();
+        space.push(
+            ActionFamily::Trade(vec![trade.clone()]),
+            Availability::Conditional {
+                reason: "known after movement".into(),
+            },
+            vec![],
+        );
+        space.push(ActionFamily::Trade(vec![]), Availability::Known, vec![]);
+        space.push(
+            ActionFamily::Trade(vec![trade.clone()]),
+            Availability::Known,
+            vec![],
+        );
+        space.extend_finite(
+            [
+                Command::EndTurn,
+                Command::System(S::Trade(trade.clone())),
+                legacy_system.clone(),
+                Command::System(S::Trade(next_trade.clone())),
+                Command::System(S::Trade(trade.clone())),
+            ],
+            &[],
+        );
+        space.extend_finite([Command::EndTurn], &[]);
+
+        assert_eq!(space.families.len(), 4);
+        assert!(matches!(
+            &space.families[0],
+            Family {
+                choices: ActionFamily::Trade(commands),
+                availability: Availability::Conditional { reason },
+                ..
+            } if commands.as_slice() == std::slice::from_ref(&trade) && reason == "known after movement"
+        ));
+        assert!(matches!(
+            &space.families[1].choices,
+            ActionFamily::Trade(commands) if commands.as_slice() == [trade.clone(), next_trade, trade.clone()]
+        ));
+        assert!(matches!(
+            &space.families[2].choices,
+            ActionFamily::Trade(commands) if commands.as_slice() == std::slice::from_ref(&trade)
+        ));
+        assert!(matches!(
+            &space.families[3].choices,
+            ActionFamily::Base(commands) if commands.as_slice() == [Command::EndTurn, legacy_system, Command::EndTurn]
+        ));
+    }
+
+    #[test]
+    fn finite_extension_groups_exact_obligations_and_keeps_captures_separate() {
+        use crate::systems::{CaptureDisposition, SystemCommand as S};
+
+        let city = CityId(1);
+        let research = Command::ChooseResearch {
+            technology: "pottery".into(),
+        };
+        let obligation = Obligation::CapturedCity(city);
+        let obligations = [
+            Obligation::Research,
+            obligation.clone(),
+            Obligation::Research,
+        ];
+        let mut space = ActionSpace {
+            obligations: obligations.to_vec(),
+            ..ActionSpace::default()
+        };
+        space.push(
+            ActionFamily::Base(vec![research.clone()]),
+            Availability::Known,
+            vec![Obligation::Research],
+        );
+        space.push(
+            ActionFamily::CapturedCity {
+                city,
+                dispositions: vec![CaptureDisposition::Liberate],
+            },
+            Availability::Known,
+            vec![obligation.clone()],
+        );
+        let capture = |disposition| Command::System(S::ResolveCapturedCity { city, disposition });
+        space.extend_finite(
+            [
+                research.clone(),
+                capture(CaptureDisposition::Keep),
+                research.clone(),
+                capture(CaptureDisposition::Raze),
+            ],
+            &obligations,
+        );
+
+        assert_eq!(space.families.len(), 5);
+        assert_eq!(space.families[0].resolves, [Obligation::Research]);
+        assert!(matches!(
+            &space.families[0].choices,
+            ActionFamily::Base(commands) if commands.as_slice() == std::slice::from_ref(&research)
+        ));
+        assert_eq!(
+            space.families[2].resolves,
+            [Obligation::Research, Obligation::Research]
+        );
+        assert!(matches!(
+            &space.families[2].choices,
+            ActionFamily::Base(commands) if commands.as_slice() == [research.clone(), research.clone()]
+        ));
+        for (index, disposition) in [
+            (1, CaptureDisposition::Liberate),
+            (3, CaptureDisposition::Keep),
+            (4, CaptureDisposition::Raze),
+        ] {
+            assert_eq!(
+                space.families[index].resolves.as_slice(),
+                std::slice::from_ref(&obligation)
+            );
+            assert!(matches!(
+                &space.families[index].choices,
+                ActionFamily::CapturedCity { city: captured, dispositions }
+                    if *captured == city && dispositions.as_slice() == [disposition]
+            ));
+        }
+        assert_eq!(
+            space.representative_commands(),
+            [
+                capture(CaptureDisposition::Liberate),
+                capture(CaptureDisposition::Keep),
+                capture(CaptureDisposition::Raze),
+            ]
+        );
+        assert!(!space.contains(&research));
+    }
 
     #[test]
     fn borrowed_filter_preserves_draws_when_it_empties_a_family() {
