@@ -10,6 +10,7 @@ use c6_sim::{
     rules::{PolicySlot, Ruleset},
     setup::{GameConfig, new_game},
     store::Store,
+    yields::Yields,
 };
 fn fixture() -> (Ruleset, Game, CityId) {
     let rules = stock_ruleset();
@@ -232,27 +233,195 @@ fn housing_and_production_apply_only_to_their_bounded_selectors() {
 #[test]
 fn buildings_receive_independent_population_and_adjacency_thresholds() {
     let (mut r, mut g, c) = fixture();
-    policies(&mut r, &mut g, &["rationalism"]);
-    let plot = PlotId(64);
-    district(&mut g, c, "campus", plot, &["library"]);
+    let center = g.cities.get(c).unwrap().districts[0];
+    g.board.get_mut(PlotId(65)).unwrap().district = Some(center);
+    for (card, family, building, bonus) in [
+        (
+            "free_market",
+            "commercial_hub",
+            "market",
+            Yields {
+                gold: 50,
+                ..Yields::ZERO
+            },
+        ),
+        (
+            "grand_opera",
+            "theater_square",
+            "amphitheater",
+            Yields {
+                culture: 50,
+                ..Yields::ZERO
+            },
+        ),
+        (
+            "rationalism",
+            "campus",
+            "library",
+            Yields {
+                science: 50,
+                ..Yields::ZERO
+            },
+        ),
+        (
+            "simultaneum",
+            "holy_site",
+            "shrine",
+            Yields {
+                faith: 50,
+                ..Yields::ZERO
+            },
+        ),
+    ] {
+        let plot = PlotId(64);
+        let placed = district(&mut g, c, family, plot, &[building]);
+        policies(&mut r, &mut g, &[card]);
+        for (population, adjacency, expected) in [
+            (14, 300, Yields::ZERO),
+            (15, 300, bonus),
+            (14, 400, bonus),
+            (15, 400, bonus + bonus),
+        ] {
+            g.cities.get_mut(c).unwrap().population = population;
+            r.districts
+                .get_mut("city_center")
+                .unwrap()
+                .adjacency_contribution_percent = adjacency;
+            assert_eq!(
+                ordinary::building_yield_percent(&r, &g, c, family),
+                expected,
+                "{card}"
+            );
+        }
+        assert_eq!(
+            ordinary::building_yield_percent(&r, &g, c, "city_center"),
+            Yields::ZERO
+        );
+        g.districts.get_mut(placed).unwrap().pillaged = true;
+        assert_eq!(
+            ordinary::building_yield_percent(&r, &g, c, family),
+            bonus,
+            "{card}"
+        );
+        g.cities
+            .get_mut(c)
+            .unwrap()
+            .districts
+            .retain(|&id| id != placed);
+        g.districts.remove(placed);
+        g.board.get_mut(plot).unwrap().district = None;
+    }
+}
+
+#[test]
+fn stock_building_yields_use_live_replacement_adjacency() {
+    let (mut r, mut g, c) = fixture();
+    let owner = g.players.get_mut(PlayerId(0)).unwrap();
+    owner.civilization = "korea".into();
+    owner.leader = "seondeok".into();
+    let plot = PlotId(36);
+    g.board.get_mut(plot).unwrap().hills = true;
+    let placed = district(&mut g, c, "seowon", plot, &["library", "university"]);
+    g.cities.get_mut(c).unwrap().amenities_bonus = 100;
+    g.systems
+        .city_economy
+        .cities
+        .entry(c)
+        .or_default()
+        .specialists
+        .insert(placed, 1);
+    assert!(c6_sim::city_economy::specialist_yields(&r, &g, c).science > 0);
     assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, "campus").science,
+        query::starting_district_adjacency(&r, &g, plot, "seowon").science,
+        400
+    );
+    assert_eq!(
+        query::starting_district_adjacency(&r, &g, plot, "campus").science,
         0
     );
-    g.cities.get_mut(c).unwrap().population = 15;
+    let before = query::city_yields(&r, &g, c);
+    r.policies
+        .get_mut("rationalism")
+        .unwrap()
+        .effects
+        .push(ordinary::PolicyEffect::BuildingYieldPercent(
+            "campus".into(),
+            Yields {
+                science: 101,
+                ..Yields::ZERO
+            },
+        ));
+    policies(&mut r, &mut g, &["rationalism"]);
     assert_eq!(
         ordinary::building_yield_percent(&r, &g, c, "campus").science,
         50
     );
-    let ns = g.board.neighbors(plot);
-    for n in ns.iter().take(4) {
+    let after = query::city_yields(&r, &g, c);
+    let building_science =
+        r.buildings["library"].yields.science + r.buildings["university"].yields.science;
+    assert_eq!(
+        Yields {
+            science: before.science + (building_science / 2) * 120 / 100,
+            ..before
+        },
+        after
+    );
+
+    let district = g.districts.get_mut(placed).unwrap();
+    district.buildings.set_pillaged("library", true);
+    district.buildings.set_pillaged("university", true);
+    let after_pillage = query::city_yields(&r, &g, c);
+    policies(&mut r, &mut g, &[]);
+    assert_eq!(query::city_yields(&r, &g, c), after_pillage);
+}
+
+#[test]
+fn stock_building_yields_ignore_doubling_and_preserve_serialized_legacy_scaling() {
+    let (mut r, mut g, c) = fixture();
+    let legacy: ordinary::PolicyEffect = serde_json::from_value(serde_json::json!({
+        "BuildingYieldPercent": ["campus", {
+            "food": 0, "production": 0, "gold": 0, "science": 103, "culture": 0, "faith": -103
+        }]
+    }))
+    .unwrap();
+    r.policies
+        .get_mut("rationalism")
+        .unwrap()
+        .effects
+        .push(legacy);
+    policies(&mut r, &mut g, &["rationalism", "natural_philosophy"]);
+    let plot = PlotId(64);
+    district(&mut g, c, "campus", plot, &["library"]);
+    for n in g.board.neighbors(plot).iter().take(2) {
         g.board.get_mut(*n).unwrap().terrain = Terrain::Mountain;
     }
     assert_eq!(
-        ordinary::building_yield_percent(&r, &g, c, "campus").science,
-        100
+        query::starting_district_adjacency(&r, &g, plot, "campus").science,
+        200
+    );
+    assert_eq!(
+        query::district_adjacency(&r, &g, plot, "campus").science,
+        400
+    );
+    assert_eq!(
+        ordinary::building_yield_percent(&r, &g, c, "campus"),
+        Yields {
+            science: 51,
+            faith: -51,
+            ..Yields::ZERO
+        }
+    );
+    g.cities.get_mut(c).unwrap().population = 15;
+    assert_eq!(
+        ordinary::building_yield_percent(&r, &g, c, "campus"),
+        Yields {
+            science: 153,
+            faith: -103,
+            ..Yields::ZERO
+        }
     );
 }
+
 #[test]
 fn petra_and_etemenanki_preserve_city_and_feature_scopes() {
     let (r, mut g, c) = fixture();

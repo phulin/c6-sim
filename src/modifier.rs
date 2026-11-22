@@ -4,9 +4,12 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod building_yield;
 mod combat;
 mod conditional;
 mod movement;
+pub use building_yield::{BuildingYieldCondition, BuildingYieldModifier};
+pub(crate) use building_yield::building_yield_percents;
 pub use combat::{
     CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
 };

@@ -54,6 +54,13 @@ fn improvement_modifier(kind: &str, value: Value) -> PolicyEffect {
     })
 }
 
+fn building_yield_modifiers(district: &str, bonus: Value) -> Vec<PolicyEffect> {
+    crate::modifier::BuildingYieldModifier::stock(district, bonus)
+        .into_iter()
+        .map(BuildingYieldModifier)
+        .collect()
+}
+
 pub(crate) fn public_transportation_yield_rules() -> &'static [Rule; 3] {
     static RULES: LazyLock<[Rule; 3]> = LazyLock::new(|| {
         let rule = |minimum_appeal: Option<i16>, operations| {
@@ -961,10 +968,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![BuildingYieldPercent(
-                "commercial_hub".into(),
-                y(0, 0, 100, 0, 0, 0),
-            )],
+            effects: building_yield_modifiers("commercial_hub", Value::Gold(50)),
         },
         PolicyRule {
             key: "frescoes",
@@ -1370,10 +1374,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![BuildingYieldPercent(
-                "theater_square".into(),
-                y(0, 0, 0, 0, 100, 0),
-            )],
+            effects: building_yield_modifiers("theater_square", Value::Culture(50)),
         },
         // This legacy key remains distinct for existing clients of the stock catalog.
         PolicyRule {
@@ -2578,7 +2579,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![BuildingYieldPercent("campus".into(), y(0, 0, 0, 100, 0, 0))],
+            effects: building_yield_modifiers("campus", Value::Science(50)),
         },
         PolicyRule {
             key: "reform_the_coinage",
@@ -2846,10 +2847,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![BuildingYieldPercent(
-                "holy_site".into(),
-                y(0, 0, 0, 0, 0, 100),
-            )],
+            effects: building_yield_modifiers("holy_site", Value::Faith(50)),
         },
         PolicyRule {
             key: "sky_and_stars",

@@ -664,48 +664,14 @@ pub(crate) fn plot_yields_from_base(
         crate::query::apply_yield_percent(total, wonder.percent.yields)
     }
 }
+/// Extra yield percentages for buildings in the named district family.
 pub fn building_yield_percent(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
     district: &str,
 ) -> Yields {
-    let Some(c) = game.cities.get(city) else {
-        return Yields::ZERO;
-    };
-    let mut out = Yields::ZERO;
-    for e in active_policy_effects(rules, game, c.owner) {
-        if let PolicyEffect::BuildingYieldPercent(k, y) = e
-            && k == district
-        {
-            let adjacency = c
-                .districts
-                .iter()
-                .filter_map(|id| game.districts.get(*id))
-                .filter(|d| {
-                    crate::production::district_operational(d)
-                        && crate::civilization::is_kind(
-                            rules,
-                            crate::civilization::ContentKind::District,
-                            &d.kind,
-                            k,
-                        )
-                })
-                .map(|d| crate::query::district_adjacency(rules, game, d.plot, k))
-                .map(|y| match k.as_str() {
-                    "campus" => y.science,
-                    "holy_site" => y.faith,
-                    "commercial_hub" => y.gold,
-                    "theater_square" => y.culture,
-                    _ => 0,
-                })
-                .max()
-                .unwrap_or(0);
-            let percent = 50 * i32::from(c.population >= 15) + 50 * i32::from(adjacency >= 400);
-            out += y.scale_percent(percent);
-        }
-    }
-    out
+    crate::modifier::building_yield_percents(rules, game, city, district)
 }
 pub fn extra_district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str) -> Yields {
     let Some(actor) = game.board.get(plot).and_then(|p| p.owner) else {

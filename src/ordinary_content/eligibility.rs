@@ -79,6 +79,7 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::Adjacency(key, _) | PolicyEffect::BuildingYieldPercent(key, _) => {
             district(key)
         }
+        PolicyEffect::BuildingYieldModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::BuildingYields(keys, _) => !keys.is_empty() && keys.iter().all(building),
         PolicyEffect::GreatPeople {
             building: Some(key),

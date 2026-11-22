@@ -654,7 +654,7 @@ pub struct Values {
 }
 
 impl Values {
-    fn add(&mut self, value: Value) {
+    pub(super) fn add(&mut self, value: Value) {
         let (total, amount) = match value {
             Value::Food(n) => (&mut self.yields.food, n),
             Value::Production(n) => (&mut self.yields.production, n),
