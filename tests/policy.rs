@@ -17,6 +17,7 @@ fn observation(kind: PlayerKind) -> Observation {
         cliff_harbors: Default::default(),
         known_river_edges: Default::default(),
         unit_movement: Default::default(),
+        zone_of_control_facts: Default::default(),
         embark_facilities: Default::default(),
         movement_cost_profiles: Default::default(),
         owned_unit_stats: Default::default(),
