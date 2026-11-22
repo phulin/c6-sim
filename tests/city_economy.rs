@@ -175,11 +175,19 @@ fn frontier_prefers_nearby_resources_yields_and_plot_id_across_wrap() {
     );
     let c = game.cities.get_mut(city).unwrap();
     c.plot = center;
-    c.territory = BTreeSet::from([center]);
+    // A stale territory entry still describes an unclaimed lot if the board has no owner.
+    c.territory = BTreeSet::from([center, east]);
     game.board.get_mut(center).unwrap().owner = Some(actor);
     let pick = |game: &Game| economy::next_border_tile(&rules, game, city);
     assert_eq!(pick(&game), Some(east));
-    game.board.get_mut(west).unwrap().hills = true;
+    let tile = game.board.get_mut(west).unwrap();
+    tile.hills = true;
+    tile.resource = Some("rice".into());
+    tile.district = Some(DistrictId(0));
+    assert_eq!(pick(&game), Some(east));
+    let tile = game.board.get_mut(west).unwrap();
+    tile.district = None;
+    tile.resource = None;
     assert_eq!(pick(&game), Some(west));
     game.board.get_mut(southwest).unwrap().resource = Some("rice".into());
     assert_eq!(pick(&game), Some(southwest));

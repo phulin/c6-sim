@@ -66,16 +66,18 @@ fn unclaimed_border_lot(
     plot: PlotId,
     radius: u32,
 ) -> Option<(&Plot, u32)> {
-    let tile = game.board.get(plot)?;
-    if tile.owner.is_some()
-        || tile.city.is_some()
-        || tile.district.is_some()
-        || tile.wonder.is_some()
-    {
-        return None;
-    }
+    let tile = unclaimed_border_plot(game, plot)?;
     let distance = game.board.distance(center, plot)?;
     (1..=radius).contains(&distance).then_some((tile, distance))
+}
+
+fn unclaimed_border_plot(game: &Game, plot: PlotId) -> Option<&Plot> {
+    game.board.get(plot).filter(|tile| {
+        tile.owner.is_none()
+            && tile.city.is_none()
+            && tile.district.is_none()
+            && tile.wonder.is_none()
+    })
 }
 
 /// Approximate tile purchase quote at the saved Game Speed, in hundredths of Gold.
@@ -926,29 +928,49 @@ pub fn border_culture_threshold_for_game(game: &Game, culture_tiles: u32) -> i32
 /// Shared deterministic approximation of the next culture-border tile.
 pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
     let c = game.cities.get(city)?;
-    let frontier: BTreeSet<_> = c
-        .territory
-        .iter()
-        .copied()
-        .filter(|p| game.board.get(*p).is_some_and(|t| t.owner == Some(c.owner)))
-        .flat_map(|p| game.board.neighbors(p))
-        .collect();
-    frontier
-        .into_iter()
-        .filter_map(|plot| {
-            let (tile, distance) = unclaimed_border_lot(game, c.plot, plot, 5)?;
-            Some((
+    let mut neighbors = [PlotId(0); 6];
+    let mut frontier = BTreeSet::new();
+    let mut best = None;
+    for &source in &c.territory {
+        if !game
+            .board
+            .get(source)
+            .is_some_and(|tile| tile.owner == Some(c.owner))
+        {
+            continue;
+        }
+        for &plot in game.board.neighbors_into(source, &mut neighbors) {
+            let Some(tile) = unclaimed_border_plot(game, plot) else {
+                continue;
+            };
+            if !frontier.insert(plot) {
+                continue;
+            }
+            let Some(distance) = game
+                .board
+                .distance(c.plot, plot)
+                .filter(|distance| (1..=5).contains(distance))
+            else {
+                continue;
+            };
+            let resource = std::cmp::Reverse(tile.resource.is_some());
+            // Yields only break ties on distance and resource presence.
+            if best.is_some_and(|(d, r, _, _)| (d, r) < (distance, resource)) {
+                continue;
+            }
+            let score = (
                 distance,
-                std::cmp::Reverse(tile.resource.is_some()),
+                resource,
                 std::cmp::Reverse(focus_score(
                     CitizenFocus::Balanced,
                     crate::query::tile_yields(rules, game, plot),
                 )),
                 plot,
-            ))
-        })
-        .min()
-        .map(|(_, _, _, plot)| plot)
+            );
+            best = Some(best.map_or(score, |previous| score.min(previous)));
+        }
+    }
+    best.map(|(_, _, _, plot)| plot)
 }
 /// Free expansion shares ordinary culture-border placement and ownership hooks.
 /// It consumes no culture or purchase investment and does not advance their costs.
