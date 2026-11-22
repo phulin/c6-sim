@@ -162,6 +162,7 @@ fn plan_route(
     let mut open = BinaryHeap::from([Reverse((origin_cost, origin))]);
     let tunnel_reads = Cell::new(MAX_TUNNEL_TILE_READS);
     let mut expanded = 0;
+    let mut adjacent_buffer = [PlotId(0); 6];
     while let Some(Reverse((distance, node))) = open.pop() {
         if paths[&node].0 != distance {
             continue;
@@ -171,7 +172,7 @@ fn plan_route(
             member.plot = position.plot;
             member.embarked = position.embarked & (1 << index) != 0;
         }
-        let adjacent = geometry.neighbors(position.plot);
+        let adjacent = geometry.neighbors_into(position.plot, &mut adjacent_buffer);
         let reached_goal = node.transit.is_none()
             && match goal {
                 Goal::Destination(destination) => position.plot == destination,

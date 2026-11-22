@@ -50,11 +50,16 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         // Local endpoint suggestions require only a two-ring geometry lookup.
         // Route search runs on demand for the chosen unit and destination.
         if let Some(geometry) = geometry {
-            let neighbors = geometry.neighbors(u.plot);
+            let mut neighbor_buffer = [PlotId(0); 6];
+            let neighbors = geometry.neighbors_into(u.plot, &mut neighbor_buffer);
             let destinations: BTreeSet<_> = neighbors
                 .iter()
                 .copied()
-                .chain(neighbors.iter().flat_map(|&plot| geometry.neighbors(plot)))
+                .chain(neighbors.iter().flat_map(|&plot| {
+                    let mut adjacent = [PlotId(0); 6];
+                    let len = geometry.neighbors_into(plot, &mut adjacent).len();
+                    adjacent.into_iter().take(len)
+                }))
                 .filter(|&plot| {
                     plot != u.plot
                         && o.visible.contains(&plot)

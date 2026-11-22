@@ -1529,6 +1529,56 @@ fn move_to_follows_the_policy_destination_across_activations_and_snapshot_replay
 }
 
 #[test]
+fn move_to_keeps_sorted_suggestions_and_route_ties_on_a_narrow_wrapped_map() {
+    let rules = Arc::new(Ruleset::stock());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 24,
+            height: 16,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let tile = c6_sim::model::Plot {
+        terrain: Terrain::Grassland,
+        ..Default::default()
+    };
+    game.board = c6_sim::hex::Board::new(2, 4, true, tile.clone());
+    game.units = Default::default();
+    game.systems.geography = Default::default();
+    for (_, player) in game.players.iter_mut() {
+        player.units.clear();
+        player.visible = game.board.ids().collect();
+        player.known_plots = game.board.ids().map(|plot| (plot, tile.clone())).collect();
+        player.known_cliff_edges.clear();
+    }
+    let mut sim = Simulator { rules, game };
+    let unit = add(&mut sim, OWNER, "warrior", PlotId(0));
+    let frame = sim.decision_frame().unwrap();
+    let suggestions =
+        frame
+            .action_space()
+            .families
+            .iter()
+            .find_map(|family| match &family.choices {
+                c6_sim::action_space::ActionFamily::MoveTo(options) if options.unit == unit => {
+                    Some(options.destinations.as_slice())
+                }
+                _ => None,
+            });
+    assert_eq!(suggestions, Some([1, 2, 3, 4, 5].map(PlotId).as_slice()));
+    assert_eq!(
+        c6_sim::unit_orders::plan_move_to(&sim.rules, frame.observation(), unit, PlotId(4)),
+        Some(vec![PlotId(2), PlotId(4)])
+    );
+}
+
+#[test]
 fn move_to_can_queue_at_zero_movement_and_wake_or_move_can_override_it() {
     let (mut sim, line) = move_to_fixture();
     let unit = add(&mut sim, OWNER, "warrior", line[0]);
