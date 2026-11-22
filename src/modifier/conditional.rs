@@ -92,6 +92,8 @@ pub enum LandTraining {
     All,
     Barracks,
     Stable,
+    /// Encampment combat classes. Recon exceptions use unit definition conditions.
+    Encampment,
 }
 
 impl LandTraining {
@@ -116,6 +118,15 @@ impl LandTraining {
             Self::All => true,
             Self::Barracks => !stable,
             Self::Stable => stable,
+            Self::Encampment => matches!(
+                unit.class,
+                UnitClass::Melee
+                    | UnitClass::Ranged
+                    | UnitClass::AntiCavalry
+                    | UnitClass::LightCavalry
+                    | UnitClass::HeavyCavalry
+                    | UnitClass::Siege
+            ),
         }
     }
 }

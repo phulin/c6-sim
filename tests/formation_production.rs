@@ -79,6 +79,52 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
 fn order(kind: &str, formation: UnitFormation) -> Production {
     Production::Unit(UnitOrder::new(kind, formation))
 }
+
+fn install_training_district(
+    s: &mut Simulator,
+    city: CityId,
+    kind: &str,
+    buildings: BuildingInventory,
+) -> DistrictId {
+    let center = s.game.cities.get(city).unwrap().plot;
+    let plot = s
+        .game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|&plot| s.game.board.get(plot).unwrap().district.is_none())
+        .unwrap();
+    let district = s.game.districts.insert(District {
+        city,
+        kind: kind.into(),
+        plot,
+        buildings,
+        ..District::default()
+    });
+    s.game.board.get_mut(plot).unwrap().district = Some(district);
+    s.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    district
+}
+
+fn check_training_experience(s: &Simulator, city: CityId, cases: &[(&str, i32)]) {
+    for &(kind, expected) in cases {
+        assert!(
+            s.rules.units.contains_key(kind),
+            "missing fixture unit {kind}"
+        );
+        assert_eq!(
+            tactics::training_experience_percent(&s.rules, &s.game, city, kind),
+            expected,
+            "{kind}"
+        );
+    }
+}
+
 #[test]
 fn formation_gates_costs_and_atomic_purchase() {
     let (mut s, city, district) = fixture();
@@ -155,25 +201,18 @@ fn formation_gates_costs_and_atomic_purchase() {
 #[test]
 fn training_experience_follows_operating_building_families_and_unit_eligibility() {
     let (mut s, city, encampment) = fixture();
-    fn check(s: &Simulator, city: CityId, cases: &[(&str, i32)]) {
-        for &(kind, expected) in cases {
-            assert!(
-                s.rules.units.contains_key(kind),
-                "missing fixture unit {kind}"
-            );
-            assert_eq!(
-                tactics::training_experience_percent(&s.rules, &s.game, city, kind),
-                expected,
-                "{kind}"
-            );
-        }
-    }
-    check(
+    check_training_experience(
         &s,
         city,
         &[
             ("warrior", 75),
-            ("scout", 75),
+            ("archer", 75),
+            ("spearman", 75),
+            ("scout", 0),
+            ("skirmisher", 0),
+            ("ranger", 75),
+            ("spec_ops", 0),
+            ("warakaq", 75),
             ("horseman", 50),
             ("catapult", 50),
             ("keshig", 50),
@@ -188,62 +227,114 @@ fn training_experience_follows_operating_building_families_and_unit_eligibility(
     );
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
     buildings.install("basilikoi_paides".into());
-    check(&s, city, &[("warrior", 75)]);
+    check_training_experience(&s, city, &[("warrior", 75), ("ranger", 75)]);
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
     buildings.set_pillaged("barracks", true);
-    check(&s, city, &[("warrior", 75)]);
+    check_training_experience(&s, city, &[("warrior", 75), ("ranger", 75)]);
     let buildings = &mut s.game.districts.get_mut(encampment).unwrap().buildings;
     buildings.set_pillaged("basilikoi_paides", true);
     buildings.install("ordu".into());
     buildings.install("stable".into());
-    check(
+    check_training_experience(
         &s,
         city,
         &[
             ("warrior", 50),
+            ("scout", 0),
+            ("ranger", 50),
+            ("warakaq", 50),
             ("horseman", 75),
             ("catapult", 75),
             ("keshig", 75),
         ],
     );
     s.game.districts.get_mut(encampment).unwrap().pillaged = true;
-    check(&s, city, &[("warrior", 0), ("keshig", 0)]);
+    check_training_experience(&s, city, &[("warrior", 0), ("keshig", 0), ("ranger", 0)]);
 
-    let center = s.game.cities.get(city).unwrap().plot;
-    for ((kind, buildings), plot) in [
-        (
-            "harbor",
-            ["lighthouse".into(), "shipyard".into(), "seaport".into()].into(),
-        ),
-        ("aerodrome", ["hangar".into(), "airport".into()].into()),
-    ]
-    .into_iter()
-    .zip(s.game.board.neighbors(center).into_iter().skip(1))
-    {
-        let district = s.game.districts.insert(District {
-            city,
-            kind: kind.into(),
-            plot,
-            buildings,
-            ..District::default()
-        });
-        s.game.board.get_mut(plot).unwrap().district = Some(district);
-        s.game
-            .cities
-            .get_mut(city)
-            .unwrap()
-            .districts
-            .push(district);
-    }
-    check(
+    install_training_district(
+        &mut s,
+        city,
+        "harbor",
+        ["lighthouse".into(), "shipyard".into(), "seaport".into()].into(),
+    );
+    check_training_experience(
         &s,
         city,
         &[
             ("galley", 75),
             ("aircraft_carrier", 75),
-            ("fighter", 50),
+            ("fighter", 0),
             ("warrior", 0),
         ],
+    );
+}
+
+#[test]
+fn aircraft_record_the_operating_hangar_and_airport_bonus_at_training() {
+    let (mut s, city, _) = fixture();
+    let aerodrome = install_training_district(
+        &mut s,
+        city,
+        "aerodrome",
+        ["hangar".into(), "airport".into()].into(),
+    );
+    let actor = s.game.active_player;
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("flight".into());
+    player.resources.insert("oil".into(), 40);
+
+    let item = Production::Unit("biplane".into());
+    let mut planes = Vec::new();
+    for (airport_pillaged, expected) in [(false, 75), (true, 25)] {
+        s.game
+            .districts
+            .get_mut(aerodrome)
+            .unwrap()
+            .buildings
+            .set_pillaged("airport", airport_pillaged);
+        check_training_experience(
+            &s,
+            city,
+            &[
+                ("biplane", expected),
+                ("bomber", expected),
+                ("warrior", 75),
+                ("aircraft_carrier", 0),
+            ],
+        );
+        s.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: item.clone(),
+            },
+        )
+        .unwrap();
+        let cost = query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
+        production::add(&s.rules, &mut s.game, city, cost).unwrap();
+        assert!(c6_sim::engine::complete_city_production(
+            &s.rules,
+            &mut s.game,
+            city,
+            &mut Vec::new(),
+        ));
+        planes.push(*s.game.players.get(actor).unwrap().units.last().unwrap());
+    }
+    assert_eq!(
+        s.game
+            .units
+            .get(planes[0])
+            .unwrap()
+            .training_experience_percent,
+        75
+    );
+    assert_eq!(
+        s.game
+            .units
+            .get(planes[1])
+            .unwrap()
+            .training_experience_percent,
+        25
     );
 }
 

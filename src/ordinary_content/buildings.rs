@@ -212,38 +212,82 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             def.modifier_rules.push(rule);
         }
     }
-    for (key, condition) in [
-        (
-            "barracks",
-            RecipientCondition::LandTraining(LandTraining::Barracks),
-        ),
-        (
-            "stable",
-            RecipientCondition::LandTraining(LandTraining::Stable),
-        ),
-        (
-            "armory",
-            RecipientCondition::LandTraining(LandTraining::All),
-        ),
-        (
-            "military_academy",
-            RecipientCondition::LandTraining(LandTraining::All),
-        ),
-        ("lighthouse", RecipientCondition::UnitDomain(Domain::Sea)),
-        ("shipyard", RecipientCondition::UnitDomain(Domain::Sea)),
-        ("seaport", RecipientCondition::UnitDomain(Domain::Sea)),
-        ("hangar", RecipientCondition::UnitDomain(Domain::Air)),
-        ("airport", RecipientCondition::UnitDomain(Domain::Air)),
-    ] {
+    let mut install_training = |key: &str, mut conditions: Vec<_>, percent| {
+        conditions.insert(0, RecipientCondition::SameCity);
         let rule = Rule {
             recipient: RecipientKind::TrainedUnit,
-            conditions: vec![RecipientCondition::SameCity, condition],
-            operations: vec![Operation::AddPercent(Value::Experience(25))],
+            conditions,
+            operations: vec![Operation::AddPercent(Value::Experience(percent))],
         };
         if let Some(def) = rules.buildings.get_mut(key)
             && !def.modifier_rules.contains(&rule)
         {
             def.modifier_rules.push(rule);
+        }
+    };
+    let encampment_class = RecipientCondition::LandTraining(LandTraining::Encampment);
+    for (key, conditions, percent) in [
+        (
+            "barracks",
+            vec![
+                encampment_class.clone(),
+                RecipientCondition::LandTraining(LandTraining::Barracks),
+            ],
+            25,
+        ),
+        (
+            "stable",
+            vec![
+                encampment_class.clone(),
+                RecipientCondition::LandTraining(LandTraining::Stable),
+            ],
+            25,
+        ),
+        ("armory", vec![encampment_class.clone()], 25),
+        ("military_academy", vec![encampment_class], 25),
+        (
+            "lighthouse",
+            vec![RecipientCondition::UnitDomain(Domain::Sea)],
+            25,
+        ),
+        (
+            "shipyard",
+            vec![RecipientCondition::UnitDomain(Domain::Sea)],
+            25,
+        ),
+        (
+            "seaport",
+            vec![RecipientCondition::UnitDomain(Domain::Sea)],
+            25,
+        ),
+        (
+            "hangar",
+            vec![RecipientCondition::UnitDomain(Domain::Air)],
+            25,
+        ),
+        (
+            "airport",
+            vec![RecipientCondition::UnitDomain(Domain::Air)],
+            50,
+        ),
+    ] {
+        install_training(key, conditions, percent);
+    }
+    // Ranger and Warak’aq have the Recon promotion class and qualify for ranged instruction.
+    for kind in ["ranger", "warakaq"] {
+        if !rules.units.contains_key(kind) {
+            continue;
+        }
+        for key in ["barracks", "armory", "military_academy"] {
+            install_training(
+                key,
+                vec![
+                    RecipientCondition::UnitDomain(Domain::Land),
+                    RecipientCondition::UnitClass(UnitClass::Recon),
+                    RecipientCondition::UnitKind(kind.into()),
+                ],
+                25,
+            );
         }
     }
     let inherited: Vec<_> = rules
@@ -674,6 +718,27 @@ pub fn ordinary_building_allowed(
 mod tests {
     use super::*;
     use crate::civilization::{ContentKind, UniqueContent};
+
+    #[test]
+    fn training_installation_references_only_installed_unit_definitions() {
+        let mut rules = Ruleset {
+            buildings: [("barracks".into(), BuildingDef::default())].into(),
+            units: [("ranger".into(), UnitDef::default())].into(),
+            ..Ruleset::default()
+        };
+        install_building_effects(&mut rules);
+
+        let named_recipients: Vec<_> = rules.buildings["barracks"]
+            .modifier_rules
+            .iter()
+            .flat_map(|rule| &rule.conditions)
+            .filter_map(|condition| match condition {
+                RecipientCondition::UnitKind(kind) => Some(kind.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(named_recipients, ["ranger"]);
+    }
 
     #[test]
     fn stock_installation_inherits_building_rules_once() {
