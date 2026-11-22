@@ -9,8 +9,43 @@ pub(super) struct Operation {
     pub district: Option<DistrictId>,
 }
 
+pub(super) enum OperationEffect {
+    Applied,
+    Loot(Loot),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) enum Loot {
+    Gold(i64),
+    Eureka(String),
+}
+
+impl Loot {
+    pub(super) fn deliver(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+        city: CityId,
+        owner: PlayerId,
+    ) {
+        match self {
+            Self::Gold(gold) => deliver_gold(game, actor, city, owner, gold),
+            Self::Eureka(key) => {
+                crate::research::grant_boost(rules, game, actor, &key, ResearchKind::Technology)
+                    .expect("validated stolen Eureka target");
+            }
+        }
+    }
+}
+
 impl Operation {
-    pub(super) fn effect(&self, rules: &Ruleset, game: &mut Game, id: UnitId) -> bool {
+    pub(super) fn effect(
+        &self,
+        rules: &Ruleset,
+        game: &mut Game,
+        id: UnitId,
+    ) -> Option<OperationEffect> {
         let spy = &game.systems.espionage.spies[&id];
         let rank = spy.level;
         let actor = spy.owner;
@@ -19,11 +54,19 @@ impl Operation {
                 .get(district)
                 .is_none_or(|d| d.city != self.city || !crate::production::district_operational(d))
         }) {
-            return false;
+            return None;
         }
-        match self.mission {
-            Mission::SiphonFunds => siphon_funds(game, id, actor, self),
-            Mission::StealTechBoost => grant_stolen_eureka(rules, game, actor, self.owner),
+        let applied = match self.mission {
+            Mission::SiphonFunds => {
+                let income = game.systems.espionage.siphon_income.get(&id).copied()?;
+                let treasury = game.players.get(actor).unwrap().gold;
+                let gold = income.min(i64::from(i32::MAX) - i64::from(treasury));
+                return (gold > 0).then_some(OperationEffect::Loot(Loot::Gold(gold)));
+            }
+            Mission::StealTechBoost => {
+                return choose_stolen_eureka(rules, game, actor, self.owner)
+                    .map(|key| OperationEffect::Loot(Loot::Eureka(key)));
+            }
             Mission::GreatWorkHeist => self
                 .district
                 .is_some_and(|d| steal_work(game, actor, self.city, d)),
@@ -36,9 +79,7 @@ impl Operation {
                 .district
                 .is_some_and(|d| recruit_partisans(rules, game, actor, self.city, d)),
             Mission::FomentUnrest => {
-                let Some(city) = game.cities.get(self.city) else {
-                    return false;
-                };
+                let city = game.cities.get(self.city)?;
                 let before = city.loyalty;
                 let reduced = before.saturating_sub(20 + 5 * i32::from(rank)).max(0);
                 crate::diplomacy::write_loyalty(rules, game, self.city, |_| reduced);
@@ -55,37 +96,37 @@ impl Operation {
             }
             Mission::FabricateScandal => scandal(rules, game, actor, self.owner, rank),
             Mission::GainSources | Mission::ListeningPost | Mission::Counterspy => false,
-        }
+        };
+        applied.then_some(OperationEffect::Applied)
     }
 }
 
-fn siphon_funds(game: &mut Game, id: UnitId, actor: PlayerId, operation: &Operation) -> bool {
-    let state = &mut game.systems.espionage;
-    let income = state.siphon_income.get(&id).copied().unwrap_or_default();
+fn deliver_gold(game: &mut Game, actor: PlayerId, city: CityId, owner: PlayerId, gold: i64) {
     let treasury = &mut game.players.get_mut(actor).unwrap().gold;
-    let gold = income.min(i64::from(i32::MAX) - i64::from(*treasury));
+    let gold = gold.min(i64::from(i32::MAX) - i64::from(*treasury));
     if gold <= 0 {
-        return false;
+        return;
     }
     *treasury = (i64::from(*treasury) + gold) as i32;
-    let losses = state
+    let losses = game
+        .systems
+        .espionage
         .siphon_losses
-        .entry(operation.city)
+        .entry(city)
         .or_insert_with(|| SiphonLosses {
-            owner: operation.owner,
+            owner,
             by_completion_turn: BTreeMap::new(),
         });
     let amount = losses.by_completion_turn.entry(game.turn).or_default();
     *amount = amount.saturating_add(gold);
-    true
 }
 
-pub(super) fn grant_stolen_eureka(
+pub(super) fn choose_stolen_eureka(
     rules: &Ruleset,
     game: &mut Game,
     actor: PlayerId,
     owner: PlayerId,
-) -> bool {
+) -> Option<String> {
     let attacker = game.players.get(actor).unwrap();
     let defender = game.players.get(owner).unwrap();
     let choices: Vec<_> = defender
@@ -97,17 +138,8 @@ pub(super) fn grant_stolen_eureka(
         })
         .cloned()
         .collect();
-    let Some(index) = game.rng.gameplay.below(choices.len() as u32) else {
-        return false;
-    };
-    crate::research::grant_boost(
-        rules,
-        game,
-        actor,
-        &choices[index as usize],
-        ResearchKind::Technology,
-    )
-    .expect("validated stolen eureka target")
+    let index = game.rng.gameplay.below(choices.len() as u32)?;
+    choices.into_iter().nth(index as usize)
 }
 
 fn steal_work(game: &mut Game, actor: PlayerId, city: CityId, district: DistrictId) -> bool {
@@ -295,7 +327,13 @@ pub(super) fn capture_or_kill(
     captor: PlayerId,
     killed: bool,
 ) {
-    if let Some(guard) = game.systems.espionage.pursuit.remove(&id) {
+    if let Some(guard) = game
+        .systems
+        .espionage
+        .pursuit
+        .remove(&id)
+        .and_then(|pursuit| pursuit.counterspy())
+    {
         award_experience(game, guard);
     }
     let science = crate::ordinary_content::spy_capture_science(

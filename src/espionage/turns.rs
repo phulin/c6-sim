@@ -9,7 +9,7 @@ pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
     game.systems
         .espionage
         .pursuit
-        .retain(|&spy, guard| spy != id && *guard != id);
+        .retain(|&spy, pursuit| spy != id && pursuit.retain_counterspy(|guard| guard != id));
     game.systems.espionage.siphon_income.remove(&id);
 }
 
@@ -180,9 +180,10 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
         });
         game.players.get(*actor).is_some_and(|p| p.alive) && !cities.is_empty()
     });
-    state
-        .pursuit
-        .retain(|spy, guard| state.spies.contains_key(spy) && state.spies.contains_key(guard));
+    state.pursuit.retain(|spy, pursuit| {
+        state.spies.contains_key(spy)
+            && pursuit.retain_counterspy(|guard| state.spies.contains_key(&guard))
+    });
     state
         .siphon_income
         .retain(|spy, _| state.spies.get(spy).and_then(siphon_target).is_some());
@@ -284,16 +285,31 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
     let chance = probability(spy, op.mission, context);
     let passed = game.rng.gameplay.below(100).unwrap() < u32::from(chance);
     let output = passed.then(|| crate::query::city_yields(rules, game, op.city));
-    let succeeded = passed && op.effect(rules, game, id);
+    // Choose any loot now, so resolving the chase cannot reroll the reward.
+    let effect = passed.then(|| op.effect(rules, game, id)).flatten();
+    let succeeded = effect.is_some();
     game.systems.espionage.siphon_income.remove(&id);
     let detection = (if succeeded { 20 } else { 45 }) + 15 * guards.len().min(3) as u32;
     let detected = game.rng.gameplay.below(100).unwrap() < detection;
+    let counterspy = strongest.map(|(guard, _)| guard);
+    let pursuit = match effect {
+        Some(OperationEffect::Loot(reward)) if detected => {
+            Some(Pursuit::Loot { counterspy, reward })
+        }
+        Some(OperationEffect::Loot(reward)) => {
+            reward.deliver(rules, game, actor, op.city, op.owner);
+            None
+        }
+        _ if detected => counterspy.map(Pursuit::Counterspy),
+        _ => None,
+    };
     if succeeded {
         if op.mission == Mission::StealTechBoost
             && !detected
             && crate::ordinary_content::spy_extra_boost(rules, game, actor)
+            && let Some(key) = choose_stolen_eureka(rules, game, actor, op.owner)
         {
-            grant_stolen_eureka(rules, game, actor, op.owner);
+            Loot::Eureka(key).deliver(rules, game, actor, op.city, op.owner);
         }
         crate::civilization::complete::spy_mission_succeeded_yields(
             rules,
@@ -311,8 +327,8 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
         award_experience(game, id);
     }
     if detected {
-        if let Some((guard, _)) = strongest {
-            game.systems.espionage.pursuit.insert(id, guard);
+        if let Some(pursuit) = pursuit {
+            game.systems.espionage.pursuit.insert(id, pursuit);
         }
         if game
             .players
@@ -438,7 +454,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     vec![]
 }
 
-pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
+pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     let state = &game.systems.espionage;
     for (&id, s) in &state.spies {
         if !own_spy(game, s.owner, id)
@@ -519,10 +535,26 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid source network".into());
         }
     }
-    for (spy, guard) in &state.pursuit {
-        if !matches!(state.spies.get(spy).map(|s| &s.status), Some(MissionState::EscapeChoice { captor, .. }) if state.spies.get(guard).is_some_and(|g| g.owner == *captor))
+    for (spy, pursuit) in &state.pursuit {
+        let Some(MissionState::EscapeChoice { captor, .. }) =
+            state.spies.get(spy).map(|s| &s.status)
+        else {
+            return Err("invalid spy pursuit".into());
+        };
+        if pursuit
+            .counterspy()
+            .is_some_and(|guard| state.spies.get(&guard).is_none_or(|g| g.owner != *captor))
         {
             return Err("invalid counterspy pursuit".into());
+        }
+        if let Pursuit::Loot { reward, .. } = pursuit {
+            let valid = match reward {
+                Loot::Gold(gold) => (1..=i64::from(u32::MAX)).contains(gold),
+                Loot::Eureka(key) => rules.technologies.contains_key(key),
+            };
+            if !valid {
+                return Err("invalid loot awaiting spy escape".into());
+            }
         }
     }
     for (&spy, &income) in &state.siphon_income {

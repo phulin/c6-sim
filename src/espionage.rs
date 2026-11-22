@@ -24,11 +24,40 @@ pub use turns::{on_player_turn, on_round, reconcile, success_probability, valida
 pub struct State {
     pub spies: BTreeMap<UnitId, Spy>,
     sources: BTreeMap<PlayerId, BTreeMap<CityId, Sources>>,
-    pursuit: BTreeMap<UnitId, UnitId>,
+    pursuit: BTreeMap<UnitId, Pursuit>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     siphon_income: BTreeMap<UnitId, i64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     siphon_losses: BTreeMap<CityId, SiphonLosses>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Pursuit {
+    // Keep reading the scalar counterspy ID used by older saves.
+    Counterspy(UnitId),
+    Loot {
+        counterspy: Option<UnitId>,
+        reward: Loot,
+    },
+}
+
+impl Pursuit {
+    fn counterspy(&self) -> Option<UnitId> {
+        match self {
+            Self::Counterspy(id) => Some(*id),
+            Self::Loot { counterspy, .. } => *counterspy,
+        }
+    }
+
+    fn retain_counterspy(&mut self, keep: impl Fn(UnitId) -> bool) -> bool {
+        match self {
+            Self::Counterspy(id) => keep(*id),
+            Self::Loot { counterspy, .. } => {
+                *counterspy = counterspy.filter(|&id| keep(id));
+                true
+            }
+        }
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct SiphonLosses {
@@ -589,12 +618,17 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
         Command::Escape { spy, route } => {
             game.units.get_mut(spy).unwrap().resume_attention();
             let s = &game.systems.espionage.spies[&spy];
-            let MissionState::EscapeChoice { captor, .. } = s.status else {
+            let MissionState::EscapeChoice { city, captor } = s.status else {
                 unreachable!()
             };
             let chance = route.escape_probability(s);
             let roll = game.rng.gameplay.below(100).unwrap();
             if roll < chance {
+                if let Some(Pursuit::Loot { reward, .. }) =
+                    game.systems.espionage.pursuit.remove(&spy)
+                {
+                    reward.deliver(rules, game, actor, city, captor);
+                }
                 let city = game.players.get(actor).unwrap().capital;
                 let due = game.turn.saturating_add(duration(
                     route.turns(),

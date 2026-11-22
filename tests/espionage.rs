@@ -513,6 +513,92 @@ fn failed_and_recalled_siphons_leave_the_full_city_income() {
         assert!(saved.get("siphon_income").is_none() && saved.get("siphon_losses").is_none());
     }
 }
+
+#[test]
+fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let (mut sim, city, district) = siphon_fixture(2, defender);
+    let (spy, due) = start_siphon(&mut sim, city, district);
+    let mut payout = 0;
+    while (sim.game.turn, sim.game.active_player) != (due, actor) {
+        if sim.game.active_player == defender {
+            payout += query::city_yields(&sim.rules, &sim.game, city).gold;
+        }
+        end_activation(&mut sim);
+    }
+    assert!(payout > 0);
+    sim.game.rng.gameplay = (0..1000)
+        .map(c6_sim::rng::Rng::new)
+        .find(|rng| {
+            let mut rng = rng.clone();
+            rng.below(100).unwrap() < 5 && rng.below(100).unwrap() < 20
+        })
+        .unwrap();
+    let ordinary_income = budget_income(&sim, actor);
+    let before_payout = gold(&sim, actor);
+    end_activation(&mut sim);
+    assert_eq!(gold(&sim, actor) - before_payout, ordinary_income);
+    assert_eq!(
+        sim.game.systems.espionage.spies[&spy].status,
+        MissionState::EscapeChoice {
+            city,
+            captor: defender
+        }
+    );
+    assert_eq!(sim.game.active_player, defender);
+    let opening_gold = gold(&sim, defender);
+    let income = budget_income(&sim, defender);
+    end_activation(&mut sim);
+    assert_eq!(gold(&sim, defender) - opening_gold, income);
+    assert_eq!(sim.game.active_player, actor);
+
+    for rolls in [0..80, 80..95, 95..100] {
+        let escaped = rolls.start == 0;
+        let killed = rolls.start == 95;
+        let mut sim = resume(&sim);
+        sim.game.rng.gameplay = (0..1000)
+            .map(c6_sim::rng::Rng::new)
+            .find(|rng| rolls.contains(&rng.clone().below(100).unwrap()))
+            .unwrap();
+        let mut expected_rng = sim.game.rng.clone();
+        let before = gold(&sim, actor);
+        let opening_defender_gold = gold(&sim, defender);
+        let command =
+            |route| EngineCommand::System(SystemCommand::Espionage(Command::Escape { spy, route }));
+        assert!(sim.execute(actor, command(EscapeRoute::Air)).is_err());
+        assert_eq!(sim.game.rng, expected_rng);
+        expected_rng.gameplay.below(100).unwrap();
+        sim.execute(actor, command(EscapeRoute::Foot)).unwrap();
+        assert_eq!(sim.game.rng, expected_rng);
+        assert_eq!(gold(&sim, actor) - before, if escaped { payout } else { 0 });
+        assert_eq!(gold(&sim, defender), opening_defender_gold);
+        if escaped {
+            let capital = sim.game.players.get(actor).unwrap().capital.unwrap();
+            assert_eq!(
+                sim.game.systems.espionage.spies[&spy].status,
+                MissionState::Traveling {
+                    city: capital,
+                    owner: actor,
+                    due: sim.game.turn + 2,
+                    journey: None,
+                }
+            );
+        } else if killed {
+            assert!(!sim.game.units.contains(spy));
+        } else {
+            assert_eq!(
+                sim.game.systems.espionage.spies[&spy].status,
+                MissionState::Captured { captor: defender }
+            );
+        }
+        assert!(sim.execute(actor, command(EscapeRoute::Foot)).is_err());
+        assert_eq!(sim.game.rng, expected_rng);
+        let state = serde_json::to_value(&sim.game.systems.espionage).unwrap();
+        assert_eq!(state["pursuit"], serde_json::json!({}));
+        assert_eq!(state.get("siphon_losses").is_some(), escaped);
+    }
+}
 #[test]
 fn travel_sources_cap_pure_queries_and_snapshot() {
     let (r, mut g, spy, _, away, d) = fixture();
@@ -879,6 +965,97 @@ fn pending_escape_capture_release_and_promote_are_external() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn stolen_eureka_depends_on_escape_but_sabotage_persists() {
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    for mission in [Mission::StealTechBoost, Mission::DisruptRocketry] {
+        let (rules, mut game, spy, _, city, district) = fixture();
+        let steals_eureka = mission == Mission::StealTechBoost;
+        game.districts.get_mut(district).unwrap().kind =
+            if steals_eureka { "campus" } else { "spaceport" }.into();
+        game.players
+            .get_mut(defender)
+            .unwrap()
+            .technologies
+            .extend(["animal_husbandry", "pottery"].map(String::from));
+        establish(&rules, &mut game, spy, city);
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Start {
+                spy,
+                mission,
+                district: Some(district),
+            },
+        );
+        let roll_mission = |rng: &mut c6_sim::rng::Rng| {
+            let success = rng.below(100).unwrap() < 5;
+            let eureka = steals_eureka
+                .then(|| ["animal_husbandry", "pottery"][rng.below(2).unwrap() as usize]);
+            let detected = rng.below(100).unwrap() < 20;
+            (success && detected, eureka)
+        };
+        game.rng.gameplay = (0..1000)
+            .map(c6_sim::rng::Rng::new)
+            .find(|rng| roll_mission(&mut rng.clone()).0)
+            .unwrap();
+        let mut expected_rng = game.rng.clone();
+        let (_, expected_eureka) = roll_mission(&mut expected_rng.gameplay);
+        for available in (0..3).map(|used| espionage::PROMOTIONS.len() as u32 - used) {
+            expected_rng.gameplay.below(available).unwrap();
+        }
+        game.turn += 8;
+        espionage::on_player_turn(&rules, &mut game, actor);
+        assert_eq!(
+            game.systems.espionage.spies[&spy].status,
+            MissionState::EscapeChoice {
+                city,
+                captor: defender
+            }
+        );
+        assert!(game.players.get(actor).unwrap().boosted_techs.is_empty());
+        assert_eq!(
+            game.districts.get(district).unwrap().pillaged,
+            !steals_eureka
+        );
+        assert_eq!(game.rng, expected_rng);
+        let saved = serde_json::to_string(&game).unwrap();
+
+        for escape in [true, false] {
+            let mut game: Game = serde_json::from_str(&saved).unwrap();
+            espionage::validate_state(&rules, &game).unwrap();
+            game.rng.gameplay = (0..1000)
+                .map(c6_sim::rng::Rng::new)
+                .find(|rng| (rng.clone().below(100).unwrap() < 80) == escape)
+                .unwrap();
+            let mut expected_rng = game.rng.clone();
+            expected_rng.gameplay.below(100).unwrap();
+            act(
+                &rules,
+                &mut game,
+                actor,
+                Command::Escape {
+                    spy,
+                    route: EscapeRoute::Foot,
+                },
+            );
+            let boosts = &game.players.get(actor).unwrap().boosted_techs;
+            let expected: Vec<_> = expected_eureka.filter(|_| escape).into_iter().collect();
+            assert_eq!(
+                boosts.iter().map(String::as_str).collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(
+                game.districts.get(district).unwrap().pillaged,
+                !steals_eureka
+            );
+            assert_eq!(game.rng, expected_rng);
+        }
+    }
 }
 #[test]
 fn heist_moves_work_to_compatible_empty_slot_and_listening_post_expires() {
@@ -1392,7 +1569,13 @@ fn interception_credit_and_chancery_science_settle_only_after_escape_choice() {
             .agents
             .contains_key(&guard)
     );
-    let mut g: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+    let saved = serde_json::to_value(&g).unwrap();
+    // Counterspy-only pursuit values were scalar IDs in older saves.
+    assert_eq!(
+        saved["systems"]["espionage"]["pursuit"][spy.0.to_string()],
+        serde_json::json!(guard.0)
+    );
+    let mut g: Game = serde_json::from_value(saved).unwrap();
     espionage::validate_state(&r, &g).unwrap();
     let seed = (0..1000)
         .find(|&seed| (80..95).contains(&c6_sim::rng::Rng::new(seed).below(100).unwrap()))
