@@ -993,7 +993,7 @@ fn failed_citystate_trade_reward_applies_only_to_routes_to_the_occupied_city() {
 }
 
 #[test]
-fn military_healing_prize_reaches_activation_recovery_in_target_territory() {
+fn military_healing_prize_reaches_round_recovery_in_target_territory() {
     let (rules, mut game) = fixture();
     let liberated = city(&mut game, 1, 10);
     city(&mut game, 0, 200);
@@ -1012,7 +1012,8 @@ fn military_healing_prize_reaches_activation_recovery_in_target_territory() {
     game.units.get_mut(u).unwrap().hp = 40;
     game.units.get_mut(u).unwrap().fortified = true;
     game.board.get_mut(PlotId(2)).unwrap().owner = Some(PlayerId(0));
-    game.active_player = PlayerId(0);
+    let last = game.players.iter().filter(|(_, p)| p.alive).last().unwrap().0;
+    game.active_player = last;
     let cities: Vec<_> = game.cities.ids().collect();
     for city in cities {
         c6_sim::production::select(&rules, &mut game, city, Production::Unit("warrior".into()))
@@ -1022,8 +1023,8 @@ fn military_healing_prize_reaches_activation_recovery_in_target_territory() {
     let mut without =
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
     without.game.systems.congress.emergency_results.clear();
-    sim.execute(PlayerId(0), Command::EndTurn).unwrap();
-    without.execute(PlayerId(0), Command::EndTurn).unwrap();
+    sim.execute(last, Command::EndTurn).unwrap();
+    without.execute(last, Command::EndTurn).unwrap();
     assert_eq!(
         sim.game.units.get(u).unwrap().hp - without.game.units.get(u).unwrap().hp,
         5

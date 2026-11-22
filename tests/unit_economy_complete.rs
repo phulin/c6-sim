@@ -766,7 +766,7 @@ fn strategic_resource_cards_pay_per_extracting_deposit_and_preserve_legacy_rates
 }
 
 #[test]
-fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
+fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     let (mut sim, actor, city) = fixture();
     let center = sim.game.cities.get(city).unwrap().plot;
     let sites: Vec<_> = sim
@@ -791,6 +791,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
     let first = add_unit(&mut sim, actor, "tank", sites[2]);
     let second = add_unit(&mut sim, actor, "tank", sites[3]);
     let p = sim.game.players.get_mut(actor).unwrap();
+    p.gold = 100_000;
     p.resources.insert("oil".into(), 1);
     p.policies.insert("conscription".into());
     let civic = sim.rules.policies["conscription"]
@@ -803,9 +804,6 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
         unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor),
         1000
     );
-    let before = c6_sim::query::unit_stats(&sim.rules, &sim.game, first)
-        .unwrap()
-        .melee;
     ready_to_settle(&mut sim, actor, city);
     next_activation(&mut sim, actor);
 
@@ -816,12 +814,10 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
     assert!(power.demand > 0);
     assert_eq!(power.supplied, 0);
     assert_eq!(sim.game.world.co2, 980);
-    assert_eq!(sim.game.units.get(first).unwrap().hp, 50);
+    assert_eq!(sim.game.units.get(first).unwrap().hp, 65);
     assert_eq!(
-        c6_sim::query::unit_stats(&sim.rules, &sim.game, first)
-            .unwrap()
-            .melee,
-        before - 1
+        unit_economy::shortage_strength(&sim.rules, &sim.game, first),
+        -1
     );
 
     let fresh = add_unit(&mut sim, actor, "tank", sites[4]);
@@ -840,7 +836,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_remaining_stock() {
         unit_economy::shortage_strength(&sim.rules, &sim.game, first),
         0
     );
-    assert_eq!(sim.game.units.get(first).unwrap().hp, 50);
+    assert_eq!(sim.game.units.get(first).unwrap().hp, 80);
     assert!(!unit_economy::can_heal(&sim.rules, &sim.game, first));
     let snapshot = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();

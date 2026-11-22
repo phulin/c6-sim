@@ -124,11 +124,11 @@ fn unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId, hp: i32)
 }
 
 fn activate(sim: &mut Simulator, owner: PlayerId) {
-    // Exercise recovery through the real end-turn / next-activation boundary.
+    let round = sim.game.turn;
     loop {
         let actor = sim.game.active_player;
         sim.execute(actor, Command::EndTurn).unwrap();
-        if sim.game.active_player == owner {
+        if sim.game.turn > round && sim.game.active_player == owner {
             break;
         }
     }
@@ -219,6 +219,13 @@ fn physical_city_borders_and_current_owner_control_recovery() {
             }
             _ => {
                 transfer_city(&sim.rules, &mut sim.game, city, OTHER).unwrap();
+                c6_sim::production::select(
+                    &sim.rules,
+                    &mut sim.game,
+                    city,
+                    Production::Unit("scout".into()),
+                )
+                .unwrap();
                 sim.game
                     .players
                     .get_mut(OWNER)
@@ -234,9 +241,10 @@ fn physical_city_borders_and_current_owner_control_recovery() {
         assert_eq!(
             sim.game.units.get(ship).unwrap().hp,
             match scenario {
-                0 | 3 | 4 => 55,
+                0 | 3 | 4 => 60,
                 _ => 40,
-            }
+            },
+            "scenario {scenario}"
         );
     }
 }
@@ -278,7 +286,7 @@ fn pillage_incomplete_district_missing_definition_and_removed_capability_disable
             }
         }
         activate(&mut sim, OWNER);
-        assert_eq!(sim.game.units.get(ship).unwrap().hp, 55);
+        assert_eq!(sim.game.units.get(ship).unwrap().hp, 60);
     }
 }
 
@@ -298,8 +306,8 @@ fn custom_installed_capability_works_without_identity_and_land_does_not_receive_
 }
 
 #[test]
-fn strategic_resource_and_paid_upkeep_restrictions_are_preserved() {
-    for (stock, upkeep, expected) in [(0, 0, 40), (1, 0, 100), (1, 1, 40), (2, 1, 100)] {
+fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
+    for (stock, upkeep, expected) in [(0, 0, 40), (1, 0, 100), (1, 1, 100), (2, 1, 100)] {
         let (mut sim, _, _, plot) = fixture();
         Arc::make_mut(&mut sim.rules)
             .units

@@ -207,6 +207,7 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
     for (id, damage) in unit_hits {
         let unit = game.units.get_mut(id).unwrap();
         unit.hp = unit.hp.saturating_sub(damage);
+        unit.recovery_eligible = Some(false);
         if unit.hp <= 0 {
             crate::lifecycle::remove_unit(rules, game, id);
         }

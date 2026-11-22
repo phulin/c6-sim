@@ -3,7 +3,7 @@
 //! These classifications are deliberately distinct from ownership, movement
 //! access, city-state ability sharing, and airbase control.
 use crate::{
-    ids::PlayerId,
+    ids::{PlayerId, PlotId},
     model::{Game, PlayerKind},
     visibility::Observation,
 };
@@ -84,23 +84,16 @@ pub fn from_observation(view: &Observation, owner: Option<PlayerId>) -> Territor
     classify(actor, owner, at_war, allied, suzerain)
 }
 
-/// Public approximate ordinary healing profile: friendly urban sites heal 20,
-/// other friendly land 15, unowned land 10, foreign rival/war land 5.
-/// Urban means a City Center or a completed district, never an unfinished site.
-pub fn healing_base(game: &Game, actor: PlayerId, plot: crate::ids::PlotId) -> i32 {
+/// Ordinary land healing before bonuses and restrictions.
+pub fn healing_base(game: &Game, actor: PlayerId, plot: PlotId) -> i32 {
     let tile = game.board.get(plot);
     let relation = from_game(game, actor, tile.and_then(|tile| tile.owner));
-    let urban = tile.is_some_and(|tile| {
-        tile.city.is_some()
-            || tile
-                .district
-                .and_then(|id| game.districts.get(id))
-                .is_some_and(|district| {
-                    district.construction == crate::production::ConstructionStatus::Complete
-                })
-    });
+    land_healing_base(relation, tile.is_some_and(|tile| tile.city.is_some()))
+}
+
+pub(crate) fn land_healing_base(relation: Territory, city_center: bool) -> i32 {
     match relation {
-        Territory::Home | Territory::Friendly if urban => 20,
+        Territory::Home | Territory::Friendly if city_center => 20,
         Territory::Home | Territory::Friendly => 15,
         Territory::Neutral => 10,
         Territory::Rival | Territory::Hostile => 5,

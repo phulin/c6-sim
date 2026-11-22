@@ -677,6 +677,7 @@ impl Plan {
         }
         tactics.promotion_levels.insert(self.unit, self.next_level);
         let u = game.units.get_mut(self.unit).unwrap();
+        u.preserve_legacy_recovery_eligibility();
         u.mark_activity();
         u.promotions.insert(self.promotion.into());
         u.hp = self.hp;

@@ -1133,6 +1133,7 @@ pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: Play
     for id in affected {
         let u = game.units.get_mut(id).unwrap();
         u.hp -= 50;
+        u.recovery_eligible = Some(false);
         if u.hp <= 0 {
             remove_unit(rules, game, id)
         }

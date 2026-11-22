@@ -1464,6 +1464,7 @@ fn apply_move_with_passage(
         query::movement::StepPlan::Move { member, companions } => {
             let steps = || std::iter::once(&member).chain(&companions);
             for step in steps() {
+                crate::tactics::update_recovery_after_action(game, step.id);
                 crate::tactics::place_moving_unit(game, step.id, to, step.remaining, step.embarked);
                 game.units.get_mut(step.id).unwrap().movement_start = step.allowance;
             }
@@ -2035,6 +2036,7 @@ fn combat(
         crate::tactics::shared_experience_gain(rules, game, r.unit, defender_context)
     });
     crate::civilization::enkidu::share_xp(game, shared_defender, gain);
+    crate::tactics::update_recovery_after_action(game, id);
     let u = game.units.get_mut(id).unwrap();
     u.hp -= retaliation;
     u.mark_attack();
@@ -2292,6 +2294,7 @@ fn combat_displace(
     crate::tactics::move_escort(rules, game, id, to, movement);
     let following = following.unwrap_or_default();
     for &(peer, remaining) in &following {
+        crate::tactics::update_recovery_after_action(game, peer);
         crate::tactics::move_escort(rules, game, peer, to, remaining);
     }
     // Commit every position before pending entry effects inspect the group.

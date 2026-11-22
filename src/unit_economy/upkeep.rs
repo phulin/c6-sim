@@ -321,17 +321,11 @@ pub fn can_heal(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     else {
         return true;
     };
-    // Recovery requires a remaining resource even when maintenance was paid.
-    let stock = game
-        .players
+    // Recovery reads the current stock at round close. Upkeep facts govern strength.
+    game.players
         .get(unit.owner)
         .and_then(|player| player.resources.get(&cost.resource))
-        .copied()
-        .unwrap_or(0);
-    stock > 0
-        && (cost.upkeep == 0
-            || paid_fact(game, unit.owner, &cost.resource, id)
-                .is_none_or(|fact| fact.unfunded_units == 0))
+        .is_some_and(|&stock| stock > 0)
 }
 
 pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {

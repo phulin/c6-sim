@@ -270,6 +270,7 @@ pub(super) fn settle_units(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
             .get(&unit.kind)
             .is_some_and(|d| d.class == UnitClass::Civilian);
         unit.hp -= 20;
+        unit.recovery_eligible = Some(false);
         if civilian || unit.hp <= 0 {
             crate::lifecycle::remove_unit(rules, game, id);
         }

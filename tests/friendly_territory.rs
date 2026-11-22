@@ -228,7 +228,7 @@ fn observed_adapter_needs_no_foreign_private_state_or_unrelated_relationships() 
 }
 
 #[test]
-fn healing_profile_separates_friendly_urban_unowned_and_rival_sites() {
+fn healing_profile_separates_friendly_city_centers_unowned_and_rival_sites() {
     let (mut sim, a, b, cs, u) = fixture();
     let plot = sim.game.units.get(u).unwrap().plot;
     place(&mut sim, u, a);
@@ -246,7 +246,7 @@ fn healing_profile_separates_friendly_urban_unowned_and_rival_sites() {
     assert_eq!(territory::healing_base(&sim.game, a, plot), 15);
     sim.game.districts.get_mut(district).unwrap().construction =
         c6_sim::production::ConstructionStatus::Complete;
-    assert_eq!(territory::healing_base(&sim.game, a, plot), 20);
+    assert_eq!(territory::healing_base(&sim.game, a, plot), 15);
     sim.game.diplomacy.relation_mut(a, b).at_war = true;
     assert_eq!(territory::healing_base(&sim.game, a, plot), 5);
     sim.game.board.get_mut(plot).unwrap().owner = None;
@@ -267,7 +267,6 @@ fn healing_profile_separates_friendly_urban_unowned_and_rival_sites() {
 }
 
 fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
-    sim.game.turn = 2;
     sim.game.active_player = cs;
     let cities = sim.game.players.get(cs).unwrap().cities.clone();
     {
@@ -276,6 +275,9 @@ fn recover_next_activation(sim: &mut Simulator, actor: PlayerId, cs: PlayerId) {
         p.civic_research.selected = Some("code_of_laws".into());
     }
     for city in cities {
+        if sim.game.cities.get(city).unwrap().production.is_some() {
+            continue;
+        }
         sim.execute(
             cs,
             Command::SetProduction {
@@ -329,11 +331,10 @@ fn naval_territorial_promotions_grant_ordinary_recovery_in_neutral_and_foreign_w
     for (unit, promotion) in [
         ("galley", "auxiliary_ships"),
         ("quadrireme", "supply_fleet"),
-        ("aircraft_carrier", "supercarrier"),
     ] {
         for (territory, expected) in [
-            (Territory::Home, 55),
-            (Territory::Friendly, 55),
+            (Territory::Home, 60),
+            (Territory::Friendly, 60),
             (Territory::Neutral, 50),
             (Territory::Rival, 45),
             (Territory::Hostile, 45),
@@ -366,7 +367,7 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
         ("viking_longship", Ocean, Neutral, false, 50),
         ("viking_longship", Coast, Neutral, true, 60),
         ("viking_longship", Ocean, Neutral, true, 60),
-        ("viking_longship", Coast, Home, true, 55),
+        ("viking_longship", Coast, Home, true, 60),
         ("viking_longship", Coast, Rival, false, 40),
         ("viking_longship", Coast, Hostile, false, 40),
         ("viking_longship", Coast, Hostile, true, 45),
@@ -397,15 +398,13 @@ fn knarr_grants_neutral_recovery_to_naval_melee_and_stacks_with_auxiliary_ships(
 
 #[test]
 fn territorial_recovery_and_healing_after_attacking_require_separate_permissions() {
-    for (activity, promotions, expected) in [
-        (UnitActivity::Active, &["supercarrier"][..], 40),
-        (UnitActivity::Attacked, &["supercarrier"][..], 40),
-        (UnitActivity::Attacked, &["deck_crews"][..], 40),
-        (
-            UnitActivity::Attacked,
-            &["supercarrier", "deck_crews"][..],
-            45,
-        ),
+    for (eligible, promotions, expected) in [
+        (false, &["auxiliary_ships"][..], 40),
+        (false, &["auxiliary_ships", "deck_crews"][..], 40),
+        (true, &["supercarrier"][..], 40),
+        (true, &["supercarrier", "deck_crews"][..], 40),
+        (true, &["deck_crews"][..], 40),
+        (true, &["auxiliary_ships", "deck_crews"][..], 45),
     ] {
         let (mut sim, a, b, cs, u) = fixture();
         prepare_naval_recovery(
@@ -417,14 +416,15 @@ fn territorial_recovery_and_healing_after_attacking_require_separate_permissions
             Territory::Hostile,
         );
         let ship = sim.game.units.get_mut(u).unwrap();
-        ship.activity = activity;
+        ship.activity = UnitActivity::Attacked;
+        ship.recovery_eligible = Some(eligible);
         ship.promotions
             .extend(promotions.iter().map(|promotion| (*promotion).into()));
         recover_next_activation(&mut sim, a, cs);
         assert_eq!(
             sim.game.units.get(u).unwrap().hp,
             expected,
-            "{activity:?} with {promotions:?}"
+            "eligible={eligible} with {promotions:?}"
         );
     }
 }
@@ -458,7 +458,7 @@ fn ordinary_naval_recovery_accepts_allied_and_suzerain_water_not_open_borders() 
             recover_next_activation(&mut sim, a, cs);
             assert_eq!(
                 sim.game.units.get(u).unwrap().hp,
-                if friendly { 55 } else { 40 },
+                if friendly { 60 } else { 40 },
                 "citystate={owner_cs}, friendly={friendly}"
             );
         }
@@ -492,11 +492,29 @@ fn land_recovery_uses_current_diplomacy_and_new_numeric_profile() {
 }
 
 #[test]
-fn outside_home_healing_policy_stays_home_only_even_in_friendly_land() {
-    for home in [false, true] {
+fn twilight_valor_allows_healing_in_friendly_territory() {
+    for (territory, expected) in [
+        (Territory::Home, 55),
+        (Territory::Friendly, 55),
+        (Territory::Neutral, 40),
+        (Territory::Rival, 40),
+        (Territory::Hostile, 40),
+    ] {
         let (mut sim, a, b, cs, u) = fixture();
-        place(&mut sim, u, if home { a } else { b });
-        alliance(&mut sim, a, b);
+        let plot = sim.game.units.get(u).unwrap().plot;
+        match territory {
+            Territory::Home => place(&mut sim, u, a),
+            Territory::Friendly => {
+                place(&mut sim, u, b);
+                alliance(&mut sim, a, b);
+            }
+            Territory::Neutral => sim.game.board.get_mut(plot).unwrap().owner = None,
+            Territory::Rival => place(&mut sim, u, b),
+            Territory::Hostile => {
+                place(&mut sim, u, b);
+                sim.game.diplomacy.relation_mut(a, b).at_war = true;
+            }
+        }
         sim.game
             .players
             .get_mut(a)
@@ -513,15 +531,12 @@ fn outside_home_healing_policy_stays_home_only_even_in_friendly_land() {
         );
         sim.game.units.get_mut(u).unwrap().hp = 40;
         recover_next_activation(&mut sim, a, cs);
-        assert_eq!(
-            sim.game.units.get(u).unwrap().hp,
-            if home { 55 } else { 40 }
-        );
+        assert_eq!(sim.game.units.get(u).unwrap().hp, expected, "{territory:?}");
     }
 }
 
 #[test]
-fn alliance_expiry_before_recovery_removes_naval_healing() {
+fn alliance_expiry_removes_naval_healing_after_the_closing_round() {
     let (mut sim, a, b, cs, u) = fixture();
     place(&mut sim, u, b);
     alliance(&mut sim, a, b);
@@ -537,14 +552,17 @@ fn alliance_expiry_before_recovery_removes_naval_healing() {
         .movement;
     sim.game.units.get_mut(u).unwrap().movement = movement;
     sim.game.units.get_mut(u).unwrap().movement_start = Some(movement);
-    // Recovery starts on round 3; stale relationship flag must not retain access.
+    let expiration = sim.game.turn + 1;
     sim.game
         .systems
         .diplomacy
         .alliances
         .get_mut(&Diplomacy::key(a, b))
         .unwrap()
-        .until = 3;
+        .until = expiration;
     recover_next_activation(&mut sim, a, cs);
-    assert_eq!(sim.game.units.get(u).unwrap().hp, 40);
+    assert_eq!(sim.game.turn, expiration);
+    assert_eq!(sim.game.units.get(u).unwrap().hp, 60);
+    recover_next_activation(&mut sim, a, cs);
+    assert_eq!(sim.game.units.get(u).unwrap().hp, 60);
 }

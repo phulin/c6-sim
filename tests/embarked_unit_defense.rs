@@ -276,9 +276,10 @@ fn shore_assault_uses_land_strength_and_amphibious_removes_its_penalty() {
 fn resting_embarked_units_recover_only_in_friendly_waters() {
     let (mut sim, city, _, _, _) = fixture();
     sim.game.turn = 2;
-    let player = sim.game.players.get_mut(ACTOR).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
+    for (_, player) in sim.game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
     sim.execute(
         ACTOR,
         Command::SetProduction {
@@ -287,6 +288,15 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
         },
     )
     .unwrap();
+    for defender_city in sim.game.players.get(DEFENDER).unwrap().cities.clone() {
+        c6_sim::production::select(
+            &sim.rules,
+            &mut sim.game,
+            defender_city,
+            Production::Unit("scout".into()),
+        )
+        .unwrap();
+    }
     let water = PlotId(4);
     let defender = embarked(&mut sim, DEFENDER, "warrior", water);
     sim.game.units.get_mut(defender).unwrap().hp = 60;
@@ -304,7 +314,6 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
             game: sim.game.clone(),
         };
         trial.game.board.get_mut(water).unwrap().owner = owner;
-        trial.game.units.get_mut(defender).unwrap().activity = activity;
         trial.game.diplomacy.relation_mut(ACTOR, DEFENDER).at_war = war;
         if allied {
             trial.game.systems.diplomacy.alliances.insert(
@@ -321,6 +330,11 @@ fn resting_embarked_units_recover_only_in_friendly_waters() {
         }
         trial.execute(ACTOR, Command::EndTurn).unwrap();
         assert_eq!(trial.game.active_player, DEFENDER);
+        assert_eq!(trial.game.units.get(defender).unwrap().hp, 60);
+        let unit = trial.game.units.get_mut(defender).unwrap();
+        unit.activity = activity;
+        unit.recovery_eligible = Some(activity == UnitActivity::Idle);
+        trial.execute(DEFENDER, Command::EndTurn).unwrap();
         assert_eq!(
             trial.game.units.get(defender).unwrap().hp,
             expected,

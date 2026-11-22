@@ -2,7 +2,7 @@ use c6_sim::{
     MovementPoints, Simulator, air,
     engine::Command,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Game, Player, PlayerKind, Unit, UnitActivity},
+    model::{Game, Player, PlayerKind, Unit},
     query::is_passable_land,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -70,8 +70,6 @@ fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
     reactor_fallout(&mut sim.game, overlap, until);
     reactor_fallout(&mut sim.game, reactor_only, until);
     sim.game.units.get_mut(vulnerable).unwrap().hp = 50;
-    // Isolate fallout damage from the next activation's ordinary healing.
-    sim.game.units.get_mut(staying).unwrap().activity = UnitActivity::Active;
 
     let order = sim
         .game

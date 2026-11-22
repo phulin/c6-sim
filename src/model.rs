@@ -655,9 +655,13 @@ pub struct Unit {
     pub training_movement_bonus: i32,
     pub promotions: BTreeSet<Key>,
     pub charges: u32,
-    /// Rest-breaking action performed since the last activation began. Budget grants do not clear it.
+    /// Action history since the last activation began. Budget grants do not clear it.
     #[serde(default)]
     pub activity: UnitActivity,
+    /// Eligibility captured by movement refresh and changed by recovery-breaking actions.
+    /// Older snapshots infer eligibility from the recorded activity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_eligible: Option<bool>,
     pub fortified: bool,
     #[serde(default)]
     pub fortified_turns: u8,
@@ -675,6 +679,13 @@ impl Unit {
     /// An explicit unit order resumes attention without changing rest or allowances.
     pub(crate) fn resume_attention(&mut self) {
         self.standing_order = StandingOrder::None;
+    }
+
+    /// Preserve a resting legacy unit's eligibility before a non-movement order.
+    pub(crate) fn preserve_legacy_recovery_eligibility(&mut self) {
+        if self.activity == UnitActivity::Idle {
+            self.recovery_eligible.get_or_insert(true);
+        }
     }
 
     pub(crate) fn mark_activity(&mut self) {

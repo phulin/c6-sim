@@ -449,9 +449,16 @@ pub fn amphibious(game: &Game, id: UnitId) -> bool {
 pub fn heals_after_attack(game: &Game, id: UnitId) -> bool {
     has(game, id, "deck_crews") || has(game, id, "tactical_maintenance")
 }
+
+/// Movement and offensive attacks capture the permission available at the time.
+pub(crate) fn update_recovery_after_action(game: &mut Game, id: UnitId) {
+    let eligible = heals_after_attack(game, id);
+    game.units.get_mut(id).unwrap().recovery_eligible = Some(eligible);
+}
+
 /// Territorial permission from a naval promotion. Activity rules apply separately.
 pub fn heals_outside_friendly_sea(game: &Game, id: UnitId) -> bool {
-    ["auxiliary_ships", "supply_fleet", "supercarrier"]
+    ["auxiliary_ships", "supply_fleet"]
         .iter()
         .any(|k| has(game, id, k))
 }

@@ -1936,7 +1936,7 @@ fn patrol_combat_blocks_ground_crews_recovery() {
 
 #[test]
 fn aircraft_recovery_preserves_funding_support_and_tactical_maintenance() {
-    for (stock, expected) in [(1, [40, 40]), (5, [85, 40])] {
+    for (stock, expected) in [(0, [40, 40]), (1, [85, 40])] {
         let (mut sim, home, _) = recovery_fixture();
         aerodrome(&mut sim.game, home, PlotId(1));
         let promoted = unit(&mut sim.game, 0, "bomber", 1);

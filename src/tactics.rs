@@ -376,6 +376,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::CoastalRaid { .. } => unreachable!("Coastal Raid uses a prepared action"),
         Command::Jump { unit, to } => {
             detach_unit(rules, game, unit);
+            update_recovery_after_action(game, unit);
             let u = game.units.get_mut(unit).unwrap();
             u.mark_activity();
             u.plot = to;
@@ -678,6 +679,7 @@ fn finish_pillage(
     effects: PillageEffects,
 ) {
     let u = game.units.get_mut(unit).unwrap();
+    u.preserve_legacy_recovery_eligibility();
     u.mark_activity();
     u.movement = u.movement.spend(effects.movement_cost);
     let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &pillage.family);

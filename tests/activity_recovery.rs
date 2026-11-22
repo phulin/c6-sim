@@ -171,6 +171,129 @@ fn idle_skip_and_fortify_recover_and_stance_accumulates_only_on_idle_activation(
 }
 
 #[test]
+fn all_owners_heal_at_round_close_and_refresh_movement_on_their_activation() {
+    let (mut sim, _, _, first_plot) = fixture();
+    sim.game.turn = 1;
+    let last = PlayerId(2);
+    let other_plot = sim.game.board.neighbors(first_plot)[0];
+    let last_plot = sim.game.board.neighbors(first_plot)[1];
+    for (owner, plot) in [(OWNER, first_plot), (OTHER, other_plot), (last, last_plot)] {
+        sim.game.board.get_mut(plot).unwrap().owner = Some(owner);
+    }
+    let first = unit(&mut sim, OWNER, "warrior", first_plot, 40);
+    let other = unit(&mut sim, OTHER, "warrior", other_plot, 40);
+    let last_unit = unit(&mut sim, last, "warrior", last_plot, 40);
+
+    for (owner, id) in [(OWNER, first), (OTHER, other), (last, last_unit)] {
+        assert_eq!(sim.game.active_player, owner);
+        assert_eq!(sim.game.units.get(id).unwrap().hp, 40);
+        sim.execute(owner, Command::SkipUnit { unit: id }).unwrap();
+        sim.execute(owner, Command::EndTurn).unwrap();
+    }
+    assert_eq!(sim.game.turn, 2);
+    assert_eq!(sim.game.active_player, OWNER);
+    for id in [first, other, last_unit] {
+        let unit = sim.game.units.get(id).unwrap();
+        assert_eq!(unit.hp, 55);
+        assert_eq!(unit.movement.is_empty(), id != first);
+    }
+
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    let unit = sim.game.units.get(other).unwrap();
+    assert_eq!(unit.hp, 55);
+    assert!(!unit.movement.is_empty());
+    assert!(sim.game.units.get(last_unit).unwrap().movement.is_empty());
+}
+
+#[test]
+fn stationary_pillage_and_promotion_preserve_recovery_eligibility() {
+    let (mut sim, city, _, plot) = fixture();
+    let moved = sim
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|&id| {
+            let tile = sim.game.board.get(id).unwrap();
+            tile.owner == Some(OWNER) && tile.city.is_none() && tile.district.is_none()
+        })
+        .unwrap();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let mut sites = sim.game.board.neighbors(center).into_iter().filter(|&id| {
+        id != plot && id != moved && sim.game.board.get(id).unwrap().district.is_none()
+    });
+    let pillaged = sites.next().unwrap();
+    let promoted = sites.next().unwrap();
+    let raider = unit(&mut sim, OWNER, "horseman", pillaged, 60);
+    let veteran = unit(&mut sim, OWNER, "warrior", promoted, 10);
+    let walker = unit(&mut sim, OWNER, "warrior", moved, 60);
+    for id in [raider, veteran, walker] {
+        sim.game.units.get_mut(id).unwrap().recovery_eligible = Some(true);
+    }
+    sim.game.units.get_mut(veteran).unwrap().experience = 100;
+    let home = sim.game.cities.get_mut(city).unwrap();
+    home.territory.remove(&pillaged);
+    home.worked_plots.remove(&pillaged);
+    let enemy_city = sim.game.players.get(OTHER).unwrap().cities[0];
+    sim.game
+        .cities
+        .get_mut(enemy_city)
+        .unwrap()
+        .territory
+        .insert(pillaged);
+    let tile = sim.game.board.get_mut(pillaged).unwrap();
+    tile.owner = Some(OTHER);
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+    sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    use c6_sim::{systems::SystemCommand::Tactics, tactics};
+    sim.execute(
+        OWNER,
+        Command::System(Tactics(tactics::Command::Pillage {
+            unit: raider,
+            target: tactics::PillageTarget::Improvement,
+        })),
+    )
+    .unwrap();
+    sim.execute(OWNER, Command::SkipUnit { unit: raider })
+        .unwrap();
+    sim.execute(
+        OWNER,
+        Command::System(Tactics(tactics::Command::Promote {
+            unit: veteran,
+            promotion: "battlecry".into(),
+        })),
+    )
+    .unwrap();
+    sim.execute(
+        OWNER,
+        Command::MoveUnit {
+            unit: walker,
+            to: plot,
+        },
+    )
+    .unwrap();
+    sim.execute(OWNER, Command::SkipUnit { unit: walker })
+        .unwrap();
+    for id in [raider, veteran, walker] {
+        let state = sim.game.units.get(id).unwrap();
+        assert!(state.movement.is_empty());
+        assert_eq!(state.activity, UnitActivity::Active);
+    }
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    activate(&mut sim, OWNER);
+    assert_eq!(sim.game.units.get(raider).unwrap().hp, 65);
+    assert_eq!(sim.game.units.get(veteran).unwrap().hp, 75);
+    assert_eq!(sim.game.units.get(walker).unwrap().hp, 60);
+}
+
+#[test]
 fn healing_support_uses_same_owner_radius_and_strongest_source() {
     let (mut sim, _, _, plot) = fixture();
     let adjacent = sim.game.board.neighbors(plot)[0];
@@ -418,6 +541,7 @@ fn attacking_then_fortifying_remains_active_even_with_budget_remaining() {
         .into_iter()
         .find(|p| sim.game.board.get(*p).is_some_and(|t| t.city.is_none()))
         .unwrap();
+    sim.game.board.get_mut(target_plot).unwrap().owner = Some(OTHER);
     let target = unit(&mut sim, OTHER, "warrior", target_plot, 100);
     sim.game.diplomacy.relation_mut(OWNER, OTHER).at_war = true;
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
@@ -436,9 +560,14 @@ fn attacking_then_fortifying_remains_active_even_with_budget_remaining() {
     );
     sim.execute(OWNER, Command::FortifyUnit { unit: id })
         .unwrap();
+    let defender_hp = sim.game.units.get(target).unwrap().hp;
     activate(&mut sim, OWNER);
     assert_eq!(sim.game.units.get(id).unwrap().hp, 40);
     assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 0);
+    assert_eq!(
+        sim.game.units.get(target).unwrap().hp,
+        (defender_hp + 15).min(100)
+    );
 }
 
 #[test]

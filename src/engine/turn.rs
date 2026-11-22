@@ -105,6 +105,7 @@ pub(super) fn preflight_end_turn(
 }
 
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
+    settle_unit_recovery(rules, game);
     game.turn += 1;
     crate::diplomacy::establish_city_state_governors(rules, game, events);
     events.extend(crate::systems::on_round(rules, game));
@@ -164,7 +165,9 @@ fn begin_activation(
 fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     crate::tactics::on_player_turn(rules, game, actor);
     crate::culture::refresh_people_movement(rules, game, actor);
-    let units = game.players.get(actor).unwrap().units.clone();
+    let player = game.players.get(actor).unwrap();
+    let eligible = player.kind != PlayerKind::Barbarian;
+    let units = player.units.clone();
     let movement_bonuses = crate::unit_auras::start_movement_bonuses(rules, game, actor, &units);
     for id in units {
         let unit = game.units.get(id).unwrap();
@@ -186,10 +189,11 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             .with_whole_bonus(i32::from(support));
         let attacks = crate::tactics::attacks_per_turn(game, id);
         if game.turn > 1 {
-            recover_unit(rules, game, id);
+            crate::religion::on_unit_turn(rules, game, id);
         }
         let unit = game.units.get_mut(id).unwrap();
         unit.activity = crate::model::UnitActivity::Idle;
+        unit.recovery_eligible = Some(eligible);
         unit.reset_movement(movement);
         unit.attacks_remaining = attacks;
     }
@@ -513,73 +517,80 @@ fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     }
 }
 
-fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
-    crate::religion::on_unit_turn(rules, game, id);
-    let unit = game.units.get(id).unwrap();
-    let actor = unit.owner;
-    let definition = rules.units.get(&unit.kind);
-    let air_base = if definition.is_some_and(|d| d.domain == crate::rules::Domain::Air) {
-        let Some(amount) = crate::air::recovery_base(rules, game, id) else {
-            return;
-        };
-        Some(amount)
-    } else {
-        None
-    };
-    if definition.is_some_and(|d| d.class == crate::rules::UnitClass::Religious)
-        || !crate::unit_economy::can_heal(rules, game, id)
-        || (unit.activity != crate::model::UnitActivity::Idle
-            && !crate::tactics::heals_after_attack(game, id))
-    {
-        return;
+fn settle_unit_recovery(rules: &Ruleset, game: &mut Game) {
+    let units: Vec<_> = living_players(game)
+        .flat_map(|actor| &game.players.get(actor).unwrap().units)
+        .copied()
+        .collect();
+    for id in units {
+        if let Some(hp) = recovered_unit_health(rules, game, id) {
+            game.units.get_mut(id).unwrap().hp = hp;
+        }
     }
-    let plot_owner = game.board.get(unit.plot).and_then(|p| p.owner);
-    if plot_owner != Some(actor)
+}
+
+fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
+    use crate::rules::{Domain, UnitClass};
+    use crate::territory::{self, Territory};
+
+    let unit = game.units.get(id)?;
+    let actor = unit.owner;
+    let definition = rules.units.get(&unit.kind)?;
+    let idle = unit.activity == crate::model::UnitActivity::Idle;
+    let eligible = unit.recovery_eligible.unwrap_or_else(|| {
+        game.players.get(actor).unwrap().kind != PlayerKind::Barbarian
+            && (idle || crate::tactics::heals_after_attack(game, id))
+    });
+    if definition.class == UnitClass::Religious
+        || (unit.kind == "trader" && crate::trade::is_active_trader(game, id))
+        || !eligible
+        || (definition.domain == Domain::Air
+            && !idle
+            && !crate::tactics::heals_after_attack(game, id))
+        || !crate::unit_economy::can_heal(rules, game, id)
+    {
+        return None;
+    }
+    let plot = game.board.get(unit.plot)?;
+    let territory = territory::from_game(game, actor, plot.owner);
+    let friendly = territory.is_friendly();
+    if !friendly
         && crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
             effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
         })
     {
-        return;
+        return None;
     }
-    let sea = definition.is_some_and(|d| d.domain == crate::rules::Domain::Sea);
-    let geography_bonus = crate::geography::healing_bonus(game, id);
-    let naval_bonus = if let Some(territory) = (sea || unit.embarked)
-        .then(|| crate::territory::from_game(game, actor, plot_owner))
-        .filter(|territory| !territory.is_friendly())
-    {
-        let promotion = sea && crate::tactics::heals_outside_friendly_sea(game, id);
-        let knarr = sea
-            && territory == crate::territory::Territory::Neutral
-            && crate::civilization::complete::heals_neutral_sea(rules, game, id);
-        if !promotion && !knarr && geography_bonus < 100 {
-            return;
+    let heal_base = match definition.domain {
+        Domain::Air => crate::air::recovery_base(rules, game, id)?,
+        Domain::Sea if city_naval_full_heal(rules, game, actor, unit.plot) => return Some(100),
+        Domain::Sea if friendly => 20,
+        Domain::Sea => {
+            let promotion = if crate::tactics::heals_outside_friendly_sea(game, id) {
+                territory::land_healing_base(territory, false)
+            } else {
+                0
+            };
+            let knarr = territory == Territory::Neutral
+                && crate::civilization::complete::heals_neutral_sea(rules, game, id);
+            promotion + i32::from(knarr) * 10
         }
-        // Knarr and Auxiliary Ships each contribute 10 HP in neutral waters.
-        i32::from(knarr && promotion) * 10
-    } else {
-        0
+        _ if unit.embarked && !friendly => 0,
+        _ => territory::land_healing_base(territory, plot.city.is_some()),
     };
-    let hp = if sea && city_naval_full_heal(rules, game, actor, unit.plot) {
-        100
-    } else {
-        let heal_base =
-            air_base.unwrap_or_else(|| crate::territory::healing_base(game, actor, unit.plot));
-        let recovered_hp = [
-            unit.hp,
-            heal_base,
-            naval_bonus,
-            crate::tactics::heal_bonus(rules, game, id),
-            crate::religion::healing_bonus(rules, game, unit),
-            crate::culture::healing_bonus(rules, game, id),
-            geography_bonus,
-            crate::congress::emergency_healing(game, actor, unit.plot),
-        ]
-        .into_iter()
-        .map(i64::from)
-        .sum::<i64>();
-        i32::try_from(recovered_hp.min(100)).unwrap_or(i32::MIN)
-    };
-    game.units.get_mut(id).unwrap().hp = hp;
+    let recovered_hp = [
+        unit.hp,
+        heal_base,
+        crate::tactics::heal_bonus(rules, game, id),
+        crate::religion::healing_bonus(rules, game, unit),
+        crate::culture::healing_bonus(rules, game, id),
+        crate::geography::healing_bonus(game, id),
+        crate::congress::emergency_healing(game, actor, unit.plot),
+    ]
+    .into_iter()
+    .map(i64::from)
+    .sum::<i64>();
+    Some(i32::try_from(recovered_hp.min(100)).unwrap_or(i32::MIN))
 }
 
 fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {

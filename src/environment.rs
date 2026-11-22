@@ -1216,10 +1216,12 @@ fn resolve_disaster_footprint(
             .iter_mut()
             .filter(|(_, u)| !protected && u.plot == id)
         {
-            if u.hp > 0 && unit_damage.get(&uid).copied().unwrap_or(0) > 0 {
+            let damage = unit_damage.get(&uid).copied().unwrap_or(0);
+            if u.hp > 0 && damage > 0 {
                 victims.insert(u.owner);
+                u.recovery_eligible = Some(false);
             }
-            u.hp -= unit_damage.get(&uid).copied().unwrap_or(0);
+            u.hp -= damage;
         }
     }
     let dead: Vec<_> = game
