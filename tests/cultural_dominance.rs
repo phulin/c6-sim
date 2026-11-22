@@ -322,14 +322,17 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
             p.alive = false;
         }
     }
-    // Keep an independent third culture defense so the first activation does not finish the game.
+    // The source of the visitors still has enough Domestic Tourists to prevent a Culture Victory.
     let third = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
         government: "chiefdom".into(),
         government_history: c6_sim::government::initial_history("chiefdom"),
+        met: [A].into(),
         ..Default::default()
     });
+    g.players.get_mut(A).unwrap().met.insert(third);
+    g.systems.culture.lifetime_culture.insert(B, 10000);
     g.systems.culture.lifetime_culture.insert(third, 100000000);
     for (_, p) in g.players.iter_mut() {
         p.research.selected = Some("pottery".into());
@@ -359,7 +362,8 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     });
     g.players.get_mut(A).unwrap().units.push(trader);
     let base = trade::preview(&r, &g, A, trader, away).unwrap();
-    dominate(&mut g, A, B);
+    let tourist_threshold = culture::tourist_threshold(&g);
+    culture::accrue_tourism(&mut g, A, third, 2 * tourist_threshold);
     let preview = trade::preview(&r, &g, A, trader, away).unwrap();
     assert_eq!(preview.yields.gold, base.yields.gold + 400);
     trade::apply(
