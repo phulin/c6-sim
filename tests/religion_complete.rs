@@ -365,7 +365,7 @@ fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
         elapsed_turns: 0,
     });
     let pressure_at_destination = |mut game: Game| {
-        religion::on_round(&r, &mut game);
+        religion::on_player_turn(&r, &mut game, PlayerId(0));
         game.cities.get(b).unwrap().religious_pressure[&faith]
     };
     assert_eq!(pressure_at_destination(without), 4);
@@ -406,7 +406,7 @@ fn holy_cities_and_jerusalem_use_a_single_passive_base_rate() {
     let owner = game.cities.get(source).unwrap().owner;
     let site = game.cities.get(source).unwrap().districts[0];
     let pressure_at_target = |mut game: Game| {
-        religion::on_round(&rules, &mut game);
+        religion::on_player_turn(&rules, &mut game, PlayerId(0));
         game.cities.get(target).unwrap().religious_pressure[&faith]
     };
 
@@ -415,7 +415,13 @@ fn holy_cities_and_jerusalem_use_a_single_passive_base_rate() {
     assert_eq!(pressure_at_target(game.clone()), 4);
 
     game.world.religions.get_mut(faith).unwrap().holy_city = None;
-    assert_eq!(pressure_at_target(game.clone()), 1);
+    assert_eq!(pressure_at_target(game.clone()), 2);
+    let mut stonehenge = game.clone();
+    stonehenge.cities.get_mut(source).unwrap().districts.clear();
+    assert_eq!(pressure_at_target(stonehenge.clone()), 1);
+    stonehenge.world.wonders.insert("stonehenge".into(), source);
+    assert_eq!(pressure_at_target(stonehenge), 2);
+
     game.districts.get_mut(site).unwrap().pillaged = false;
     assert_eq!(pressure_at_target(game.clone()), 2);
 
@@ -439,7 +445,7 @@ fn holy_cities_and_jerusalem_use_a_single_passive_base_rate() {
         .insert(jerusalem, 3);
     assert_eq!(pressure_at_target(game.clone()), 4);
     game.districts.get_mut(site).unwrap().pillaged = true;
-    assert_eq!(pressure_at_target(game), 1);
+    assert_eq!(pressure_at_target(game), 4);
 }
 #[test]
 fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
@@ -2500,11 +2506,7 @@ fn founder_city_effects_credit_the_founder_and_preserve_mvemba() {
     let founder = PlayerId(0);
     let adopter = PlayerId(1);
     let faith = found(&rules, &mut game, own);
-    game.cities
-        .get_mut(foreign)
-        .unwrap()
-        .religion_followers
-        .insert(faith, 3);
+    religion::add_pressure(&mut game, foreign, faith, 600);
     game.players.get_mut(adopter).unwrap().leader = "trajan".into();
 
     assert_eq!(

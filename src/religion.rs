@@ -979,23 +979,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     result.unwrap_or_else(|error| vec![format!("rejected religion command: {error}")])
 }
 
-#[derive(Default)]
 struct PassivePressure {
     city: i64,
     trade: i64,
-}
-
-fn passive_addition(
-    additions: &mut BTreeMap<CityId, Vec<(ReligionId, PassivePressure)>>,
-    city: CityId,
-    religion: ReligionId,
-) -> &mut PassivePressure {
-    let city = additions.entry(city).or_default();
-    if let Some(index) = city.iter().position(|(id, _)| *id == religion) {
-        return &mut city[index].1;
-    }
-    city.push((religion, PassivePressure::default()));
-    &mut city.last_mut().unwrap().1
 }
 
 fn settle_passive_pressure(
@@ -1004,7 +990,7 @@ fn settle_passive_pressure(
     religion: ReligionId,
     addition: PassivePressure,
     speed: i64,
-) {
+) -> bool {
     let state = &mut game.systems.religion;
     let residual = state.city_pressure_remainder.entry(city).or_default();
     let city_numerator = addition.city * 100 + i64::from(residual.remove(&religion).unwrap_or(0));
@@ -1022,113 +1008,53 @@ fn settle_passive_pressure(
         .or_default();
     let total = i64::from(*carry) + city_numerator / speed + addition.trade;
     *carry = (total % 100) as i32;
-    if total >= 100 {
-        pressure(
-            game,
-            city,
-            religion,
-            (total / 100).min(i64::from(i32::MAX)) as i32,
-            0,
-        );
+    record_pressure_bucket(game.cities.get_mut(city).unwrap(), religion);
+    if total < 100 {
+        return false;
     }
+    pressure(
+        game,
+        city,
+        religion,
+        (total / 100).min(i64::from(i32::MAX)) as i32,
+        0,
+    );
+    true
 }
 
-pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+/// Spread only the active founder's religion. Each city's current majority is
+/// read when that source is reached, including in cities owned by other players.
+pub(crate) fn settle_passive_spread(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> bool {
     use crate::civilization::traits::{Trait, has as has_trait};
-    use crate::production::district_projects;
-    reconcile(game);
-    promotions::refresh_pilgrims(rules, game);
-    grant_pending_units(rules, game);
-    struct CityPressureFacts {
-        id: CityId,
-        plot: PlotId,
-        owner: PlayerId,
-        majority: Option<ReligionId>,
-    }
-    // Freeze sources in city ID order for nearby pressure and trade-route lookups.
+
+    let Some(religion) = game
+        .players
+        .get(actor)
+        .filter(|player| player.alive)
+        .and_then(|player| player.religion)
+    else {
+        return false;
+    };
+    let Some(faith) = game
+        .world
+        .religions
+        .get(religion)
+        .filter(|r| r.founder == actor)
+    else {
+        return false;
+    };
+    let range = if faith.beliefs.contains("itinerant_preachers") {
+        13
+    } else {
+        10
+    };
+    let holy_city = faith.holy_city;
     let cities: Vec<_> = game
-        .cities
+        .players
         .iter()
-        .map(|(id, city)| CityPressureFacts {
-            id,
-            plot: city.plot,
-            owner: city.owner,
-            majority: majority(city),
-        })
+        .flat_map(|(_, player)| player.cities.iter().copied())
         .collect();
-    let mut religion_modifiers = BTreeMap::new();
-    // Capture each city's source order before accumulating equal-religion contributions.
-    let mut additions = BTreeMap::new();
-    for source in &cities {
-        let Some(religion) = source.majority else {
-            continue;
-        };
-        let (range, percent, holy_city) =
-            *religion_modifiers.entry(religion).or_insert_with(|| {
-                let faith = game.world.religions.get(religion).unwrap();
-                let range = if faith.beliefs.contains("itinerant_preachers") {
-                    13
-                } else {
-                    10
-                };
-                let percent = if faith.beliefs.contains("scripture") {
-                    let printing = game
-                        .players
-                        .get(faith.founder)
-                        .is_some_and(|p| p.technologies.contains("printing"));
-                    if printing { 150 } else { 125 }
-                } else {
-                    100
-                };
-                (range, percent, faith.holy_city)
-            });
-        let has_site = holy_site(rules, game, source.id);
-        let jerusalem = crate::diplomacy::has_suzerain_ability(
-            game,
-            source.owner,
-            crate::diplomacy::SuzerainAbility::Jerusalem,
-        ) && game
-            .players
-            .get(source.owner)
-            .is_some_and(|p| p.religion == Some(religion))
-            && has_site;
-        let holy = holy_city == Some(source.id) || jerusalem;
-        // Sample the selected order at round upkeep, after production settlement.
-        let prayers_multiplier =
-            if has_site && district_projects::active(rules, game, source.id, "holy_site_prayers") {
-                2
-            } else {
-                1
-            };
-        // Holy Cities, Holy Sites, and ordinary cities have separate base rates.
-        let base = if holy {
-            400
-        } else if has_site {
-            200
-        } else {
-            100
-        };
-        let amount = base * prayers_multiplier * percent / 100
-            * crate::diplomacy::religious_pressure_percent(game, source.id)
-            / 100;
-        for destination in &cities {
-            let city = destination.id;
-            if city != source.id
-                && near(game, source.plot, destination.plot, range)
-                && !crate::diplomacy::ignores_foreign_religious_pressure(game, city, religion)
-                && !crate::diplomacy::alliance_blocks_religious_pressure(game, city, religion)
-            {
-                let allied_percent = 100
-                    + crate::diplomacy::alliance_religious_pressure_percent(
-                        game,
-                        source.owner,
-                        city,
-                    );
-                passive_addition(&mut additions, city, religion).city +=
-                    i64::from(amount) * i64::from(allied_percent) / 100;
-            }
-        }
-    }
+    let mut trade_pressure: BTreeMap<(CityId, CityId), i64> = BTreeMap::new();
     for (_, route) in game.trade_routes.iter() {
         if !route.is_operating(game) {
             continue;
@@ -1142,37 +1068,115 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         } else {
             1
         };
-        for (source, dest, amount) in [
-            (route.origin, route.destination, 100),
-            (route.destination, route.origin, 50),
-        ] {
-            if let Ok(index) = cities.binary_search_by_key(&source, |city| city.id)
-                && let Some(r) = cities[index].majority
-                && !crate::diplomacy::alliance_blocks_religious_pressure(game, dest, r)
-                && !crate::diplomacy::ignores_foreign_religious_pressure(game, dest, r)
-            {
-                passive_addition(&mut additions, dest, r).trade += i64::from(amount * multiplier);
-            }
-        }
+        *trade_pressure
+            .entry((route.origin, route.destination))
+            .or_default() += 100 * multiplier;
+        *trade_pressure
+            .entry((route.destination, route.origin))
+            .or_default() += 50 * multiplier;
     }
+
     let speed = i64::from(crate::environment::speed_percent(game));
-    for (city, additions) in additions {
-        for (religion, addition) in additions {
-            if addition.city > 0 || addition.trade > 0 {
-                record_pressure_bucket(game.cities.get_mut(city).unwrap(), religion);
-                settle_passive_pressure(game, city, religion, addition, speed);
+    let mut changed = false;
+    for &source in &cities {
+        let Some(city) = game
+            .cities
+            .get(source)
+            .filter(|city| majority(city) == Some(religion))
+        else {
+            continue;
+        };
+        let source_plot = city.plot;
+        let source_owner = city.owner;
+        let source_player = game.players.get(source_owner).unwrap();
+        let scripture_bonus = if source_player
+            .religion
+            .is_some_and(|faith| has(game, faith, "scripture"))
+        {
+            if source_player.technologies.contains("printing") {
+                50
+            } else {
+                25
+            }
+        } else {
+            0
+        };
+        let has_site = city.districts.iter().any(|district| {
+            game.districts.get(*district).is_some_and(|district| {
+                district_is(rules, &district.kind, "holy_site")
+                    && crate::production::district_completed(district)
+            })
+        });
+        let jerusalem = has_site
+            && crate::diplomacy::has_suzerain_ability(
+                game,
+                source_owner,
+                crate::diplomacy::SuzerainAbility::Jerusalem,
+            );
+        let base = if holy_city == Some(source) || jerusalem {
+            400
+        } else if has_site
+            || game.world.wonders.iter().any(|(key, &city)| {
+                city == source
+                    && rules.wonders.get(key).is_some_and(|w| {
+                        w.effects
+                            .contains(&crate::ordinary_content::WonderEffect::ProphetFoundingSite)
+                    })
+            })
+        {
+            200
+        } else {
+            100
+        };
+        let prayers_bonus = match city.production.as_ref() {
+            Some(Production::Project(key)) if key == "holy_site_prayers" => 100,
+            _ => 0,
+        };
+        let percent = crate::diplomacy::religious_pressure_percent(game, source)
+            + scripture_bonus
+            + prayers_bonus;
+        let amount = base * percent / 100;
+        // Finish this source before reading any later city's majority.
+        for &destination in &cities {
+            if destination == source {
+                continue;
+            }
+            let nearby = game
+                .cities
+                .get(destination)
+                .is_some_and(|city| near(game, source_plot, city.plot, range));
+            let addition = PassivePressure {
+                city: if nearby { i64::from(amount) } else { 0 },
+                trade: trade_pressure
+                    .get(&(source, destination))
+                    .copied()
+                    .unwrap_or(0),
+            };
+            if (addition.city > 0 || addition.trade > 0)
+                && !crate::diplomacy::ignores_foreign_religious_pressure(
+                    game,
+                    destination,
+                    religion,
+                )
+                && !crate::diplomacy::alliance_blocks_religious_pressure(
+                    game,
+                    destination,
+                    religion,
+                )
+            {
+                changed |= settle_passive_pressure(game, destination, religion, addition, speed);
             }
         }
     }
-    for CityPressureFacts { id: city, .. } in cities {
-        let pop = game.cities.get(city).unwrap().population;
-        let old = game
-            .systems
-            .religion
-            .population
-            .get(&city)
-            .copied()
-            .unwrap_or(pop);
+    changed
+}
+
+pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    reconcile(game);
+    promotions::refresh_pilgrims(rules, game);
+    grant_pending_units(rules, game);
+    for city in game.cities.ids().collect::<Vec<_>>() {
+        let old = game.systems.religion.population[&city];
         on_population_changed(game, city, old);
     }
     vec![]
@@ -1343,6 +1347,7 @@ pub(crate) fn pagoda_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     settle_end_turn(rules, game);
     settle_recurring_income(rules, game, actor);
+    settle_passive_spread(rules, game, actor);
     vec![]
 }
 

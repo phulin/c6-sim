@@ -1153,12 +1153,12 @@ pub fn ignores_foreign_religious_pressure(game: &Game, city: CityId, religion: R
         city,
         GovernorKind::Moksha,
         Some(Promotion::CitadelOfGod),
-    ) && game.cities.get(city).is_some_and(|c| {
-        game.world
-            .religions
-            .get(religion)
-            .is_some_and(|r| r.founder != c.owner)
-    })
+    ) && game
+        .cities
+        .get(city)
+        .and_then(|c| game.players.get(c.owner))
+        .and_then(|p| p.religion)
+        .is_some_and(|own| own != religion)
 }
 pub fn religious_extra_promotions(game: &Game, city: CityId, kind: &str) -> u32 {
     u32::from(

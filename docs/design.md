@@ -12,7 +12,7 @@ The public command boundary checks the actor and prepares an operation before ch
 
 Each player's economy settles at the start of their activation, including their first, before the policy sees its decisions. Settlement prepares strategic resources and Power, reconciles city orders and advances eligible queues. It samples city yields, selected-item Production rates and empire recurring research income. Each city then settles Production, growth, borders, Loyalty and citizen assignments in order. A completion can contribute Food and Housing to that city's growth. Trade Routes progress after their city income is credited. Gold maintenance uses the assets present after city Production.
 
-An explicit command ends the activation and settles recurring systems such as Great Person points. Passive religious pressure and climate settle at the round boundary. Standing orders can continue through their explicit activation rules. A resumed game exposes the saved actor's obligations at its published decision.
+An explicit command ends the activation and settles recurring systems such as Great Person points. Passive religious pressure settles during the founder's next activation before city Production. Climate settles at the round boundary. Standing orders can continue through their explicit activation rules. A resumed game exposes the saved actor's obligations at its published decision.
 
 All choices for major civilizations belong to external policies. Required decisions such as city dispositions, research choices, policy repair and ballots remain pending at their gameplay boundary. City-states, barbarians and free cities use explicit NPC policies.
 

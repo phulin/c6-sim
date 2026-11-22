@@ -447,8 +447,7 @@ pub fn alliance_envoy_points(game: &Game, actor: PlayerId) -> i32 {
         })
         .sum()
 }
-/// Religious alliance immunity applies only to the partner's founded religion and
-/// a destination dominated by its owner's founded religion, rather than all pressure.
+/// Religious Alliance immunity follows the founders of the current majorities.
 pub fn alliance_blocks_religious_pressure(
     game: &Game,
     destination: CityId,
@@ -457,20 +456,20 @@ pub fn alliance_blocks_religious_pressure(
     let Some(city) = game.cities.get(destination) else {
         return false;
     };
-    let Some(own_religion) = game.players.get(city.owner).and_then(|p| p.religion) else {
+    let Some(majority) = crate::religion::majority(city).filter(|&faith| faith != religion) else {
         return false;
     };
-    let Some(founder) = game.world.religions.get(religion).map(|r| r.founder) else {
+    let (Some(source), Some(recipient)) = (
+        game.world.religions.get(religion),
+        game.world.religions.get(majority),
+    ) else {
         return false;
     };
-    alliance_no_religious_pressure(game, city.owner, founder)
-        && city
-            .religion_followers
-            .get(&own_religion)
-            .copied()
-            .unwrap_or(0)
-            > city.population / 2
+    alliance_no_religious_pressure(game, source.founder, recipient.founder)
 }
+
+/// Level 3 Religious Alliance bonus reported in the pressure breakdown.
+/// The passive settlement uses the current majority immunity rule independently.
 pub fn alliance_religious_pressure_percent(
     game: &Game,
     actor: PlayerId,
@@ -479,7 +478,7 @@ pub fn alliance_religious_pressure_percent(
     let Some(city) = game.cities.get(destination) else {
         return 0;
     };
-    if game
+    let qualifies = game
         .systems
         .diplomacy
         .alliances
@@ -487,10 +486,6 @@ pub fn alliance_religious_pressure_percent(
         .filter(|a| a.active(game) && a.kind == AllianceKind::Religious && a.level() >= 3)
         .filter_map(|a| a.partner(actor))
         .filter_map(|p| game.players.get(p).and_then(|p| p.religion))
-        .any(|r| city.religion_followers.get(&r).copied().unwrap_or(0) == 0)
-    {
-        100
-    } else {
-        0
-    }
+        .any(|r| city.religion_followers.get(&r).copied().unwrap_or(0) == 0);
+    if qualifies { 20 } else { 0 }
 }

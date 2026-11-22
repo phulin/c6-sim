@@ -390,7 +390,7 @@ fn waiting_and_pillaged_projects_preserve_work_without_yield() {
 }
 
 #[test]
-fn round_religious_pressure_uses_the_selected_order_before_incoming_production() {
+fn founder_activation_spreads_pressure_before_completing_its_selected_project() {
     let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
     let key = "holy_site_prayers";
     let prayers = Production::Project(key.into());
@@ -408,7 +408,7 @@ fn round_religious_pressure_uses_the_selected_order_before_incoming_production()
         name: "Test Faith".into(),
         founder: actor,
         holy_city: Some(city),
-        ..Default::default()
+        beliefs: ["scripture".into()].into(),
     });
     sim.game.players.get_mut(actor).unwrap().religion = Some(faith);
     let source = sim.game.cities.get_mut(city).unwrap();
@@ -438,6 +438,14 @@ fn round_religious_pressure_uses_the_selected_order_before_incoming_production()
 
     for sim in [&mut completing, &mut sim] {
         sim.execute(actor, Command::EndTurn).unwrap();
+        assert!(
+            !sim.game
+                .cities
+                .get(target)
+                .unwrap()
+                .religious_pressure
+                .contains_key(&faith)
+        );
         sim.execute(neighbor, Command::EndTurn).unwrap();
     }
     let completed = completing.game.cities.get(city).unwrap();
@@ -447,8 +455,9 @@ fn round_religious_pressure_uses_the_selected_order_before_incoming_production()
 
     let pressure_at_target =
         |sim: &Simulator| sim.game.cities.get(target).unwrap().religious_pressure[&faith];
-    // Marathon divides passive city pressure by three and carries the remainder.
-    assert_eq!(pressure_at_target(&completing), 2);
+    // Holy City pressure is 4 × (100% + 25% + 100%) with Prayers.
+    // Marathon divides the result by three and carries the remainder.
+    assert_eq!(pressure_at_target(&completing), 3);
     assert_eq!(pressure_at_target(&sim), 1);
     select(&mut completing, actor, city, scout);
     for sim in [&mut completing, &mut sim] {

@@ -18,6 +18,10 @@ const A: PlayerId = PlayerId(0);
 const B: PlayerId = PlayerId(1);
 const C: PlayerId = PlayerId(2);
 fn scenario() -> (Ruleset, Game, [CityId; 3]) {
+    scenario_with_plots([PlotId(13), PlotId(57), PlotId(61)])
+}
+
+fn scenario_with_plots(plots: [PlotId; 3]) -> (Ruleset, Game, [CityId; 3]) {
     let r = Ruleset::stock();
     let mut g = setup::new_game(
         &r,
@@ -60,7 +64,7 @@ fn scenario() -> (Ruleset, Game, [CityId; 3]) {
             .collect();
         p.gold = 1_000_000;
     }
-    let cities = [(A, PlotId(13)), (B, PlotId(57)), (C, PlotId(61))].map(|(owner, plot)| {
+    let cities = [(A, plots[0]), (B, plots[1]), (C, plots[2])].map(|(owner, plot)| {
         let city = g.cities.insert(City {
             owner,
             founder: owner,
@@ -423,7 +427,7 @@ fn war_and_holy_moments_stack_recur_and_preserve_component_taj_profile() {
     }
 }
 #[test]
-fn passive_end_round_conversion_credits_founder_without_actor_or_emergency() {
+fn passive_founder_activation_credits_founder_without_actor_or_emergency() {
     let (r, mut g, c) = scenario();
     let f = religions(&mut g);
     fez(&r, &mut g, B);
@@ -437,12 +441,10 @@ fn passive_end_round_conversion_credits_founder_without_actor_or_emergency() {
         game: g,
     };
     let mut restored = replay(&s);
-    let turn = s.game.turn;
-    while s.game.turn == turn {
-        end(&mut s);
-        end(&mut restored);
-        assert_same(&s, &restored);
-    }
+    end(&mut s);
+    end(&mut restored);
+    assert_eq!(s.game.active_player, B);
+    assert_same(&s, &restored);
     assert_eq!(
         religion::majority(s.game.cities.get(c[2]).unwrap()),
         Some(f[1])
@@ -937,7 +939,9 @@ fn passive_city_pressure_uses_inverse_speed_and_preserves_fractional_carry() {
         let mut game = game.clone();
         game.systems.environment.speed_percent = speed.percent();
         for _ in 0..3 {
-            religion::on_round(&rules, &mut game);
+            for actor in [B, A] {
+                religion::on_player_turn(&rules, &mut game, actor);
+            }
         }
         let state = game.cities.get(target).unwrap();
         assert_eq!(state.religious_pressure_order, [high_id, low_id]);
@@ -948,7 +952,9 @@ fn passive_city_pressure_uses_inverse_speed_and_preserves_fractional_carry() {
     }
 
     game.systems.environment.speed_percent = GameSpeed::Quick.percent();
-    religion::on_round(&rules, &mut game);
+    for actor in [B, A] {
+        religion::on_player_turn(&rules, &mut game, actor);
+    }
     assert_eq!(
         game.cities.get(target).unwrap().religious_pressure[&high_id],
         1
@@ -960,7 +966,9 @@ fn passive_city_pressure_uses_inverse_speed_and_preserves_fractional_carry() {
     let sim = Simulator::new(Arc::new(rules), game).unwrap();
     let mut resumed = replay(&sim);
     for _ in 0..66 {
-        religion::on_round(&resumed.rules, &mut resumed.game);
+        for actor in [B, A] {
+            religion::on_player_turn(&resumed.rules, &mut resumed.game, actor);
+        }
     }
     let state = resumed.game.cities.get(target).unwrap();
     assert_eq!(
@@ -974,5 +982,203 @@ fn passive_city_pressure_uses_inverse_speed_and_preserves_fractional_carry() {
             .religion
             .city_pressure_remainder
             .contains_key(&target)
+    );
+}
+
+#[test]
+fn passive_spread_visits_new_majorities_in_source_seat_order() {
+    for (plots, founder, source_index, relay_index, expected) in [
+        ([PlotId(24), PlotId(29), PlotId(35)], A, 0, 1, 1),
+        ([PlotId(29), PlotId(24), PlotId(35)], B, 1, 0, 0),
+    ] {
+        let (rules, mut game, cities) = scenario_with_plots(plots);
+        let source = cities[source_index];
+        let relay = cities[relay_index];
+        let target = cities[2];
+        let faith = game.world.religions.insert(Religion {
+            founder,
+            holy_city: Some(source),
+            ..Default::default()
+        });
+        game.players.get_mut(founder).unwrap().religion = Some(faith);
+        game.cities.get_mut(relay).unwrap().population = 1;
+        game.cities.get_mut(relay).unwrap().food = 0;
+        religion::add_pressure(&mut game, source, faith, 6000);
+        religion::add_pressure(&mut game, relay, faith, 48);
+
+        assert_eq!(religion::majority(game.cities.get(relay).unwrap()), None);
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let mut resumed = replay(&sim);
+        for candidate in [&mut sim, &mut resumed] {
+            loop {
+                assert_eq!(
+                    religion::majority(candidate.game.cities.get(relay).unwrap()),
+                    None
+                );
+                assert!(
+                    !candidate
+                        .game
+                        .cities
+                        .get(target)
+                        .unwrap()
+                        .religious_pressure
+                        .contains_key(&faith)
+                );
+                end(candidate);
+                if candidate.game.active_player == founder {
+                    break;
+                }
+            }
+            assert_eq!(
+                religion::majority(candidate.game.cities.get(relay).unwrap()),
+                Some(faith)
+            );
+            let target = candidate.game.cities.get(target).unwrap();
+            assert_eq!(
+                target.religious_pressure.get(&faith).copied().unwrap_or(0),
+                expected
+            );
+        }
+        assert_same(&sim, &resumed);
+    }
+}
+
+#[test]
+fn passive_trade_pressure_crosses_city_range_on_each_founder_activation() {
+    let plots = [PlotId(24), PlotId(29), PlotId(35)];
+    let (rules, mut game, [origin, _, destination]) = scenario_with_plots(plots);
+    let [outgoing, _, returning] = religions(&mut game);
+    religion::add_pressure(&mut game, origin, outgoing, 6000);
+    religion::add_pressure(&mut game, destination, returning, 6000);
+    let itinerary = c6_sim::trade::find_itinerary(&rules, &game, A, origin, destination).unwrap();
+    let trader = unit(&mut game, A, "trader", plots[0]);
+    let route = game.trade_routes.insert(TradeRoute {
+        owner: A,
+        origin,
+        destination,
+        trader,
+        path: itinerary.path,
+        path_domains: itinerary.domains,
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    });
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let imports = |game: &Game| {
+        [(origin, returning), (destination, outgoing)].map(|(city, religion)| {
+            game.cities
+                .get(city)
+                .unwrap()
+                .religious_pressure
+                .get(&religion)
+                .copied()
+                .unwrap_or(0)
+        })
+    };
+
+    end(&mut sim);
+    assert_eq!(sim.game.active_player, B);
+    assert_eq!(imports(&sim.game), [0, 0]);
+    end(&mut sim);
+    assert_eq!(sim.game.active_player, C);
+    assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 0);
+    assert_eq!(imports(&sim.game), [0, 0]);
+    assert_eq!(
+        sim.game.systems.religion.fractional_pressure[&origin][&returning],
+        50
+    );
+    end(&mut sim);
+    assert_eq!(sim.game.active_player, A);
+    assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 1);
+    assert_eq!(imports(&sim.game), [0, 1]);
+    end(&mut sim);
+    end(&mut sim);
+    assert_eq!(sim.game.active_player, C);
+    assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 1);
+    assert_eq!(imports(&sim.game), [1, 1]);
+}
+
+#[test]
+fn scripture_uses_the_source_owners_founded_religion_and_printing() {
+    let (rules, mut game, [_, source, target]) = scenario();
+    let [spread, source_owner_faith, _] = religions(&mut game);
+    game.world.religions.get_mut(spread).unwrap().holy_city = Some(source);
+    faith(&mut game, source, spread, 6_000);
+    game.players
+        .get_mut(B)
+        .unwrap()
+        .technologies
+        .insert("printing".into());
+
+    let mut source_scripture = game.clone();
+    source_scripture
+        .world
+        .religions
+        .get_mut(source_owner_faith)
+        .unwrap()
+        .beliefs
+        .insert("scripture".into());
+    game.world
+        .religions
+        .get_mut(spread)
+        .unwrap()
+        .beliefs
+        .insert("scripture".into());
+    for (mut game, expected) in [(source_scripture, 6), (game, 4)] {
+        religion::on_player_turn(&rules, &mut game, A);
+        assert_eq!(
+            game.cities.get(target).unwrap().religious_pressure[&spread],
+            expected
+        );
+    }
+}
+
+#[test]
+fn religious_alliance_blocks_pressure_between_majority_faiths() {
+    use c6_sim::diplomacy::{Alliance, AllianceKind};
+
+    let (rules, mut game, [source, secular, recipient]) = scenario();
+    let [spread, allied, _] = religions(&mut game);
+    faith(&mut game, source, spread, 6_000);
+    faith(&mut game, recipient, allied, 6_000);
+    let mut alliance = game.clone();
+    alliance.systems.diplomacy.alliances.insert(
+        Diplomacy::key(A, B),
+        Alliance {
+            a: A,
+            b: B,
+            kind: AllianceKind::Religious,
+            experience: 24_000,
+            until: game.turn + 10,
+            boost_elapsed: 0,
+        },
+    );
+
+    religion::on_player_turn(&rules, &mut game, A);
+    religion::on_player_turn(&rules, &mut alliance, A);
+    assert_eq!(
+        game.cities.get(recipient).unwrap().religious_pressure[&spread],
+        1
+    );
+    assert!(
+        !alliance
+            .cities
+            .get(recipient)
+            .unwrap()
+            .religious_pressure
+            .contains_key(&spread)
+    );
+    assert_eq!(
+        alliance.cities.get(secular).unwrap().religious_pressure[&spread],
+        1
+    );
+    assert_eq!(
+        diplomacy::alliance_religious_pressure_percent(&alliance, A, secular),
+        20
+    );
+    assert_eq!(
+        diplomacy::alliance_religious_pressure_percent(&alliance, A, recipient),
+        0
     );
 }

@@ -206,7 +206,11 @@ fn settle_owner_economy(
     }
     // Capture travel speed before production can launch or accelerate an expedition.
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
-    let opening_cities = settle_owner_income(rules, game, actor, events);
+    let mut opening_cities = settle_owner_income(rules, game, actor, events);
+    if crate::religion::settle_passive_spread(rules, game, actor) {
+        settle_semantic_effects(rules, game, events);
+        opening_cities = OwnerIncome::read(rules, game, actor).cities;
+    }
     settle_cities(rules, game, actor, events, opening_cities);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 

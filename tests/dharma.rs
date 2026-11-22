@@ -237,6 +237,8 @@ fn route_owner_dharma_doubles_both_contributions_in_the_shared_pressure_pipeline
     let (rules, mut game, origin, destination) = fixture();
     let home = faith(&mut game, INDIA, "Origin faith", &[]);
     let abroad = faith(&mut game, OTHER, "Destination faith", &[]);
+    game.players.get_mut(INDIA).unwrap().religion = Some(home);
+    game.players.get_mut(OTHER).unwrap().religion = Some(abroad);
     for (city, religion) in [(origin, home), (destination, abroad)] {
         let c = game.cities.get_mut(city).unwrap();
         c.religious_pressure.insert(religion, 4000);
@@ -283,9 +285,11 @@ fn route_owner_dharma_doubles_both_contributions_in_the_shared_pressure_pipeline
             .unwrap_or(0)
     };
     for round in 1..=2 {
-        religion::on_round(&rules, &mut no_route);
-        religion::on_round(&ordinary_rules, &mut ordinary);
-        religion::on_round(&rules, &mut game);
+        for actor in [INDIA, OTHER] {
+            religion::on_player_turn(&rules, &mut no_route, actor);
+            religion::on_player_turn(&ordinary_rules, &mut ordinary, actor);
+            religion::on_player_turn(&rules, &mut game, actor);
+        }
         let outgoing = pressure(&no_route, destination, home);
         let returning = pressure(&no_route, origin, abroad);
         assert_eq!(pressure(&game, destination, home) - outgoing, 2 * round);

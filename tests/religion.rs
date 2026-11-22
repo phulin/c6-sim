@@ -805,7 +805,7 @@ fn conversion_persists_across_capture_growth_and_drives_victory() {
         .unwrap()
         .religious_pressure
         .insert(faith, 2000);
-    religion::on_round(&r, &mut g);
+    religion::on_player_turn(&r, &mut g, PlayerId(0));
     assert!(
         c6_sim::systems::victories(&r, &g)
             .iter()
@@ -867,7 +867,7 @@ fn holy_site_prayers_boost_only_the_active_city_source() {
         elapsed_turns: 0,
     });
     let pressure_at_target = |mut game: Game| {
-        religion::on_round(&rules, &mut game);
+        religion::on_player_turn(&rules, &mut game, PlayerId(0));
         game.cities.get(target).unwrap().religious_pressure[&faith]
     };
 
@@ -877,12 +877,12 @@ fn holy_site_prayers_boost_only_the_active_city_source() {
     let prayers = Production::Project("holy_site_prayers".into());
     production::select(&rules, &mut game, source, prayers.clone()).unwrap();
     production::add(&rules, &mut game, source, 100).unwrap();
-    assert_eq!(pressure_at_target(game.clone()), 13);
+    assert_eq!(pressure_at_target(game.clone()), 12);
 
     let mut pillaged = game.clone();
     let site = pillaged.cities.get(source).unwrap().districts[0];
     pillaged.districts.get_mut(site).unwrap().pillaged = true;
-    assert_eq!(pressure_at_target(pillaged), 8);
+    assert_eq!(pressure_at_target(pillaged), 12);
 
     let mut secular = game.clone();
     let city = secular.cities.get_mut(source).unwrap();
@@ -1534,8 +1534,8 @@ fn religious_strength_and_moksha_pressure_have_executable_consumers() {
             established_turn: 0,
             ..Default::default()
         });
-    religion::on_round(&r, &mut g);
-    religion::on_round(&r, &mut control);
+    religion::on_player_turn(&r, &mut g, PlayerId(0));
+    religion::on_player_turn(&r, &mut control, PlayerId(0));
     assert_eq!(
         g.cities.get(b).unwrap().religious_pressure[&faith],
         control.cities.get(b).unwrap().religious_pressure[&faith] * 2

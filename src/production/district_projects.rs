@@ -26,14 +26,6 @@ pub(super) fn available(rules: &Ruleset, game: &Game, city: CityId, project: &Pr
         })
 }
 
-pub(crate) fn active(rules: &Ruleset, game: &Game, city: CityId, key: &str) -> bool {
-    selected(game, city) == Some(key)
-        && rules
-            .projects
-            .get(key)
-            .is_some_and(|project| available(rules, game, city, project))
-}
-
 pub(crate) fn loyalty_pressure_units(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
     selected(game, city)
         .and_then(|key| rules.projects.get(key))

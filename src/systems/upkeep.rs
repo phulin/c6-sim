@@ -3,9 +3,10 @@ use super::*;
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let mut events = Vec::new();
     if active_major(game, actor) {
-        events.extend(crate::trade::on_player_turn(rules, game, actor));
         crate::religion::settle_recurring_income(rules, game, actor);
         crate::air::settle_arsenal_maintenance(rules, game, actor);
+        crate::religion::settle_passive_spread(rules, game, actor);
+        events.extend(crate::trade::on_player_turn(rules, game, actor));
         events.extend(crate::congress::on_player_turn(rules, game, actor));
     }
     events.extend(settle_closing_systems(
@@ -112,8 +113,8 @@ fn settle_diplomatic_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         favor.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     );
 }
-/// Round boundary: simultaneous passive religious pressure, expiring treaties,
-/// scheduled congress resolution and camp spawning. No major-player policy is run.
+/// Round boundary: expiring treaties, scheduled congress resolution and camp spawning.
+/// No major-player policy is run.
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let mut events = vec![];
     events.extend(crate::religion::on_round(rules, game));
