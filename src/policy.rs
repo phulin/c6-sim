@@ -138,10 +138,10 @@ impl RandomPolicy {
         self.activation.begin(view.turn(), view.player());
         if !view.obligations().is_empty() {
             let required = self.choose_required(view)?;
-            if let ControlFlow::Break(Some(command)) = &required {
+            if let Some(command) = &required {
                 self.activation.record(command);
             }
-            return Ok(required);
+            return Ok(ControlFlow::Break(required));
         }
         if self.activation.count >= self.activation.budget {
             return Ok(ControlFlow::Break(view.end_turn_option()));
@@ -194,13 +194,7 @@ impl RandomPolicy {
 }
 impl Policy for RandomPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        self.choose_stock_view(view, || {
-            if view.obligations().is_empty() {
-                view.stock_optional_actions()
-            } else {
-                view.action_space()
-            }
-        })
+        self.choose_stock_view(view, || view.stock_optional_actions())
     }
 
     fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
@@ -239,12 +233,7 @@ impl StockPolicy {
     ) -> Result<Option<Command>, Error> {
         match self {
             Self::Random(policy) => policy.choose_stock_view(view, || {
-                let mode = if view.obligations().is_empty() {
-                    DecisionInputMode::StockOptional
-                } else {
-                    DecisionInputMode::Managed
-                };
-                legacy_inputs(mode).map(|(_, actions)| actions)
+                legacy_inputs(DecisionInputMode::StockOptional).map(|(_, actions)| actions)
             }),
             Self::Npc(policy) => {
                 policy.choose_stock_view(view, || legacy_inputs(DecisionInputMode::Managed))

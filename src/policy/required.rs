@@ -10,8 +10,6 @@ use crate::{
     rng::Rng,
 };
 
-use std::ops::ControlFlow;
-
 enum RequiredFamily<'a> {
     System(Family),
     Local(&'a Obligation),
@@ -21,25 +19,17 @@ impl RandomPolicy {
     pub(super) fn choose_required(
         &mut self,
         view: &PlayerView<'_>,
-    ) -> Result<ControlFlow<Option<Command>>, Error> {
+    ) -> Result<Option<Command>, Error> {
         use ObligationPriority::{BeforeEndTurn, CapturedCity, PolicyLoadout};
 
         if !view.is_alive() {
-            return Ok(ControlFlow::Break(None));
+            return Ok(None);
         }
         let obligations = view.obligations();
         let command = match obligations.iter().map(Obligation::priority).max() {
             Some(CapturedCity) => self.choose_captured_city(view),
             Some(PolicyLoadout) => self.choose_policy_loadout(view)?,
             Some(BeforeEndTurn) => {
-                // Spy escape is still resolved by the exported choices until its
-                // borrowed query is available on this path.
-                if obligations
-                    .iter()
-                    .any(|need| matches!(need, Obligation::SpyEscape(_)))
-                {
-                    return Ok(ControlFlow::Continue(()));
-                }
                 if obligations.iter().all(|need| {
                     matches!(
                         need,
@@ -51,9 +41,9 @@ impl RandomPolicy {
                     self.choose_mixed_required(view)
                 }
             }
-            None => return Ok(ControlFlow::Continue(())),
+            None => None,
         };
-        Ok(ControlFlow::Break(command))
+        Ok(command)
     }
 
     fn choose_captured_city(&mut self, view: &PlayerView<'_>) -> Option<Command> {
@@ -97,7 +87,7 @@ impl RandomPolicy {
     }
 
     fn choose_mixed_required(&mut self, view: &PlayerView<'_>) -> Option<Command> {
-        use Obligation::{Civic, Congress, Defection, Production, Research};
+        use Obligation::{Civic, Congress, Defection, Production, Research, SpyEscape};
 
         let obligations = view.obligations();
         // Keep the export's order for system decisions and open research or a
@@ -119,6 +109,20 @@ impl RandomPolicy {
             Defection(city) => view.defection_options(*city).map(RequiredFamily::System),
             _ => None,
         }));
+        families.extend(
+            obligations
+                .iter()
+                .filter_map(|need| match need {
+                    SpyEscape(spy) => Some((need, *spy)),
+                    _ => None,
+                })
+                .flat_map(|(need, spy)| {
+                    view.espionage_options(spy)
+                        .into_iter()
+                        .filter(move |family| family.resolves.contains(need))
+                })
+                .map(RequiredFamily::System),
+        );
         families.extend(
             obligations
                 .iter()
@@ -711,6 +715,77 @@ mod tests {
             serde_json::to_value(families).unwrap()
         );
         assert!(sim.validate(actor, &aid(237)).is_err());
+    }
+
+    #[test]
+    fn required_spy_escape_matches_export_draws_alone_and_with_congress() {
+        use crate::{
+            espionage::{MissionState, Spy},
+            model::Unit,
+        };
+
+        let (mut sim, home) = first_city();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let center = sim.game.cities.get(home).unwrap().plot;
+        let target = add_city(&mut sim, rival, center);
+        let spy = sim.game.units.insert(Unit {
+            owner: actor,
+            kind: "spy".into(),
+            plot: sim.game.cities.get(target).unwrap().plot,
+            hp: 100,
+            ..Unit::default()
+        });
+        sim.game.systems.espionage.spies.insert(
+            spy,
+            Spy {
+                owner: actor,
+                level: 0,
+                promotions: Default::default(),
+                promotion_pending: false,
+                sources_until: 0,
+                promotion_offers: Default::default(),
+                status: MissionState::EscapeChoice {
+                    city: target,
+                    captor: rival,
+                },
+                intel: vec![],
+            },
+        );
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.units.push(spy);
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        sim.game.cities.get_mut(home).unwrap().production =
+            Some(Production::Unit("warrior".into()));
+
+        let escape = Obligation::SpyEscape(spy);
+        for with_congress in [false, true] {
+            if with_congress {
+                add_congress_decisions(&mut sim);
+            }
+            let view = sim.player_view().unwrap();
+            let frame = sim.decision_frame().unwrap();
+            assert!(view.obligations().contains(&escape));
+            assert_eq!(view.obligations().len(), 1 + usize::from(with_congress));
+            let mut saw_escape = false;
+            let mut saw_congress = false;
+            for seed in 0..48 {
+                let mut borrowed = RandomPolicy::with_budget(seed, 0);
+                let mut exported = RandomPolicy::with_budget(seed, 0);
+                let order = borrowed
+                    .choose_stock_view(&view, no_export)
+                    .unwrap()
+                    .unwrap();
+                saw_escape |= escape.resolves(&order);
+                saw_congress |= Obligation::Congress.resolves(&order);
+                assert!(view.allows(&order).unwrap());
+                assert_eq!(exported.choose_frame(&frame), Some(order));
+                assert_eq!(borrowed.rng, exported.rng);
+            }
+            assert!(saw_escape);
+            assert_eq!(saw_congress, with_congress);
+        }
     }
 
     #[test]

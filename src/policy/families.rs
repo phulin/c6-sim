@@ -55,9 +55,6 @@ impl RandomPolicy {
         if let ControlFlow::Break(command) = self.choose_borrowed_priority(view)? {
             return Ok(command);
         }
-        if !view.obligations().is_empty() {
-            return Ok(self.choose_remaining(&legacy_actions()?));
-        }
         if !view.is_alive() {
             return Ok(None);
         }
