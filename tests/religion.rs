@@ -190,6 +190,127 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
 }
 
 #[test]
+fn guru_heal_restores_nearby_friendly_units_of_its_religion_and_spends_charges() {
+    use c6_sim::{Command as EngineCommand, Simulator, systems::SystemCommand};
+    use std::sync::Arc;
+
+    let (rules, mut game, city, foreign_city) = fixture();
+    let (actor, ally) = (PlayerId(0), PlayerId(1));
+    let faith = found(&rules, &mut game, city);
+    let other_faith = game.world.religions.insert(Religion {
+        founder: ally,
+        name: "Other Faith".into(),
+        holy_city: Some(foreign_city),
+        ..Default::default()
+    });
+    game.diplomacy.relation_mut(actor, ally).alliance = true;
+    let center = PlotId(0);
+    let wrapped = PlotId(game.board.width - 1);
+    let distant = PlotId(3);
+    assert_eq!(game.board.distance(center, wrapped), Some(1));
+    let guru = add_unit(&mut game, actor, center, "guru", Some(faith), 2);
+    let own = add_unit(&mut game, actor, center, "apostle", Some(faith), 3);
+    let allied = add_unit(&mut game, ally, wrapped, "missionary", Some(faith), 3);
+    let other = add_unit(&mut game, ally, wrapped, "apostle", Some(other_faith), 3);
+    let far = add_unit(&mut game, actor, distant, "missionary", Some(faith), 3);
+    for (id, hp) in [(guru, 41), (own, 80), (allied, 10), (other, 20), (far, 30)] {
+        game.units.get_mut(id).unwrap().hp = hp;
+    }
+    game.systems.religion.initialized_units.insert(guru);
+    let rng = game.rng.clone();
+    let command = Command::Heal { guru };
+    let engine = EngineCommand::System(SystemCommand::Religion(command.clone()));
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    assert!(sim.validate(actor, &engine).is_ok());
+    let report = sim.execute(actor, engine.clone()).unwrap();
+    assert!(report.events.contains(&"religion command completed".into()));
+    assert!(report.movement.is_none());
+    for (id, hp) in [(guru, 81), (own, 100), (allied, 50), (other, 20), (far, 30)] {
+        assert_eq!(sim.game.units.get(id).unwrap().hp, hp);
+    }
+    let unit = sim.game.units.get_mut(guru).unwrap();
+    assert_eq!(unit.charges, 1);
+    assert!(unit.movement.is_empty());
+    assert_eq!(unit.activity, UnitActivity::Active);
+    assert!(sim.execute(actor, engine).is_err());
+
+    sim.game.units.get_mut(guru).unwrap().movement = c6_sim::MovementPoints::from_whole(4);
+    assert_eq!(
+        religion::apply(&sim.rules, &mut sim.game, actor, command),
+        ["religion command completed"]
+    );
+    assert_eq!(sim.game.units.get(allied).unwrap().hp, 90);
+    assert!(!sim.game.units.contains(guru));
+    assert!(!sim.game.players.get(actor).unwrap().units.contains(&guru));
+    assert!(!sim.game.systems.religion.initialized_units.contains(&guru));
+    assert_eq!(sim.game.rng, rng);
+}
+
+#[test]
+fn guru_heal_observation_preserves_private_ally_religion_and_visibility() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+
+    let (rules, mut game, city, _) = fixture();
+    let (actor, ally) = (PlayerId(0), PlayerId(1));
+    let faith = found(&rules, &mut game, city);
+    let adjacent = PlotId(11);
+    let allied = add_unit(&mut game, ally, adjacent, "missionary", Some(faith), 3);
+    let guru = add_unit(&mut game, actor, PlotId(10), "guru", Some(faith), 2);
+    game.units.get_mut(allied).unwrap().hp = 60;
+    let command = Command::Heal { guru };
+    let check = |game: &Game, legal| {
+        assert_eq!(
+            religion::validate(&rules, game, actor, &command).is_ok(),
+            legal
+        );
+        assert_eq!(
+            religion::legal_commands(&rules, game, actor).contains(&command),
+            legal
+        );
+        let view = c6_sim::visibility::observe_with_rules(&rules, game, actor).unwrap();
+        religion::action_options(&rules, &view)
+            .into_iter()
+            .find(|option| {
+                matches!(&option.choices, ActionFamily::Religion(commands) if commands.contains(&command))
+            })
+            .map(|option| option.availability)
+    };
+    assert_eq!(check(&game, false), None);
+    game.diplomacy.relation_mut(actor, ally).alliance = true;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&adjacent);
+    assert_eq!(check(&game, true), None);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(adjacent);
+    let conditional = check(&game, true);
+    assert!(matches!(
+        conditional,
+        Some(Availability::Conditional { .. })
+    ));
+    game.units.get_mut(allied).unwrap().religion = None;
+    assert_eq!(check(&game, false), conditional);
+    let before = serde_json::to_value(&game).unwrap();
+    assert_eq!(
+        religion::apply(&rules, &mut game, actor, command.clone()),
+        [
+            "rejected religion command: guru requires charge and nearby damaged unit of same religion"
+        ]
+    );
+    assert_eq!(serde_json::to_value(&game).unwrap(), before);
+    game.units.get_mut(guru).unwrap().hp = 60;
+    assert_eq!(check(&game, true), Some(Availability::Known));
+}
+
+#[test]
 fn spread_from_a_city_center_requires_current_ownership() {
     use c6_sim::{
         Command as EngineCommand, Simulator,

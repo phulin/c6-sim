@@ -371,6 +371,47 @@ pub(crate) fn prepare_spread(
     })
 }
 
+pub(crate) struct HealPlan {
+    guru: UnitId,
+    targets: Vec<UnitId>,
+}
+
+pub(crate) fn prepare_heal(game: &Game, actor: PlayerId, guru: UnitId) -> Result<HealPlan, String> {
+    living_major(game, actor)?;
+    let unit = unit(game, actor, guru, Some("guru"))?;
+    let requirements = "guru requires charge and nearby damaged unit of same religion";
+    let faith = unit
+        .religion
+        .filter(|_| unit.charges > 0 && !unit.movement.is_empty())
+        .ok_or(requirements)?;
+    let mut targets = Vec::new();
+    let mut damaged = false;
+    for (id, target) in game.units.iter() {
+        if target.religion == Some(faith)
+            && friendly_religious(game, actor, target)
+            && near(game, unit.plot, target.plot, 1)
+        {
+            damaged |= target.hp < 100;
+            targets.push(id);
+        }
+    }
+    if !damaged {
+        return Err(requirements.into());
+    }
+    Ok(HealPlan { guru, targets })
+}
+
+impl HealPlan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        for id in self.targets {
+            let target = game.units.get_mut(id).unwrap();
+            target.hp = (target.hp + 40).min(100);
+        }
+        charge(rules, game, self.guru);
+        vec!["religion command completed".into()]
+    }
+}
+
 struct TheologicalCombatant {
     unit: UnitId,
     owner: PlayerId,
@@ -433,6 +474,9 @@ pub fn validate(
 ) -> Result<(), String> {
     if let Some((kind, unit, city)) = SpreadKind::from_command(cmd) {
         return prepare_spread(game, actor, unit, city, kind).map(|_| ());
+    }
+    if let Command::Heal { guru } = *cmd {
+        return prepare_heal(game, actor, guru).map(|_| ());
     }
     if let Command::TheologicalCombat { attacker, defender } = *cmd {
         return prepare_theological_combat(rules, game, actor, attacker, defender).map(|_| ());
@@ -576,21 +620,7 @@ pub fn validate(
         Command::Spread { .. } | Command::RemoveHeresy { .. } => {
             unreachable!("active spread has a prepared action")
         }
-        Command::Heal { guru } => {
-            let u = unit(game, actor, *guru, Some("guru"))?;
-            if u.charges == 0
-                || u.religion.is_none()
-                || u.movement.is_empty()
-                || !game.units.iter().any(|(_, v)| {
-                    friendly_religious(game, actor, v)
-                        && v.religion == u.religion
-                        && v.hp < 100
-                        && near(game, u.plot, v.plot, 1)
-                })
-            {
-                return Err("guru requires charge and nearby damaged unit of same religion".into());
-            }
-        }
+        Command::Heal { .. } => unreachable!("healing has a prepared action"),
         Command::TheologicalCombat { .. } => unreachable!("combat has a prepared action"),
         Command::Purchase { city, kind } => purchase_allowed(rules, game, actor, *city, kind)?,
     }
@@ -1014,6 +1044,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![format!("rejected religion command: {error}")],
         };
     }
+    if let Command::Heal { guru } = cmd {
+        return match prepare_heal(game, actor, guru) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![format!("rejected religion command: {error}")],
+        };
+    }
     if let Command::TheologicalCombat { attacker, defender } = cmd {
         return match prepare_theological_combat(rules, game, actor, attacker, defender) {
             Ok(plan) => plan.apply(rules, game),
@@ -1143,24 +1179,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Spread { .. } | Command::RemoveHeresy { .. } => {
             unreachable!("active spread has a prepared action")
         }
-        Command::Heal { guru } => {
-            let u = game.units.get(guru).unwrap().clone();
-            let ids: Vec<_> = game
-                .units
-                .iter()
-                .filter(|(_, v)| {
-                    friendly_religious(game, actor, v)
-                        && v.religion == u.religion
-                        && near(game, u.plot, v.plot, 1)
-                })
-                .map(|(id, _)| id)
-                .collect();
-            for id in ids {
-                let v = game.units.get_mut(id).unwrap();
-                v.hp = (v.hp + 40).min(100);
-            }
-            charge(rules, game, guru);
-        }
+        Command::Heal { .. } => unreachable!("healing has a prepared action"),
         Command::TheologicalCombat { .. } => unreachable!("combat has a prepared action"),
         Command::Purchase { .. } => unreachable!("purchase has a prepared action"),
     }

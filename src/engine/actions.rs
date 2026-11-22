@@ -87,6 +87,7 @@ pub(super) enum PreparedAction<'r, C> {
     },
     ReligiousPurchase(crate::religion::PurchasePlan),
     ReligiousSpread(religion::SpreadPlan),
+    GuruHeal(religion::HealPlan),
     TheologicalCombat(religion::TheologicalCombatPlan),
     Condemn(religion::CondemnPlan),
     RecruitGreatPerson(crate::culture::RecruitmentPlan),
@@ -598,6 +599,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return religion::prepare_spread(game, actor, *unit, *city, kind)
                 .map(PreparedAction::ReligiousSpread);
         }
+        Command::System(SystemCommand::Religion(religion::Command::Heal { guru })) => {
+            require(p.alive, "player eliminated")?;
+            return religion::prepare_heal(game, actor, *guru).map(PreparedAction::GuruHeal);
+        }
         Command::System(SystemCommand::Religion(religion::Command::TheologicalCombat {
             attacker,
             defender,
@@ -800,6 +805,9 @@ pub(super) fn apply(
         }
         PreparedAction::ReligiousSpread(plan) => {
             events.extend(plan.apply(rules, game, actor));
+        }
+        PreparedAction::GuruHeal(plan) => {
+            events.extend(plan.apply(rules, game));
         }
         PreparedAction::TheologicalCombat(plan) => {
             events.extend(plan.apply(rules, game));

@@ -442,20 +442,26 @@ pub fn action_options(
                 }
             }
             if u.kind == "guru" {
-                let targets: Vec<_> = o
-                    .units
-                    .iter()
-                    .filter(|(_, t)| {
-                        t.hp < 100
-                            && religious_kind(&t.kind)
-                            && near(u.plot, t.plot)
-                            && (t.owner == o.player_id || v.allied_players.contains(&t.owner))
-                    })
-                    .collect();
-                let known = targets
-                    .iter()
-                    .any(|(_, t)| t.owned.as_ref().is_some_and(|t| t.religion == u.religion));
-                if known || targets.iter().any(|(_, t)| t.owned.is_none()) {
+                let mut known = false;
+                let mut conditional = false;
+                for (_, t) in &o.units {
+                    if t.hp >= 100
+                        || !religious_kind(&t.kind)
+                        || !(t.owner == o.player_id || v.allied_players.contains(&t.owner))
+                        || !near(u.plot, t.plot)
+                    {
+                        continue;
+                    }
+                    match &t.owned {
+                        Some(target) if target.religion == u.religion => {
+                            known = true;
+                            break;
+                        }
+                        None => conditional = true,
+                        _ => {}
+                    }
+                }
+                if known || conditional {
                     add(Command::Heal { guru: *id }, !known)
                 }
             }
