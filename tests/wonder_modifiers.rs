@@ -11,7 +11,7 @@ use c6_sim::{
         City, District, Feature, Game, Improvement, Plot, Production, Terrain, Unit, WonderLayout,
     },
     modifier::{
-        Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind,
+        Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind, Rule,
         Target, Value, wonder_modifiers,
     },
     ordinary_content::{self, CityCondition, WonderEffect},
@@ -517,6 +517,279 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
 }
 
 #[test]
+fn jebel_barkal_stacks_local_and_regional_faith_from_the_built_plot() {
+    let (rules, mut game) = fixture();
+    let out_of_range = city(&mut game, OWNER, 4, 4);
+    let host = city(&mut game, OWNER, 9, 4);
+    let in_range = city(&mut game, OWNER, 17, 4);
+    let rival = city(&mut game, RIVAL, 11, 0);
+    let site = plot(&game, 11, 4);
+    let wonder_plot = claim(&mut game, host, site);
+    wonder_plot.terrain = Terrain::Desert;
+    wonder_plot.hills = true;
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert("iron_working".into());
+    let cities = [host, in_range, out_of_range, rival];
+    let before = cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith);
+    select_wonder(&rules, &mut game, host, "jebel_barkal", site);
+    assert_eq!(
+        cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith),
+        before
+    );
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+
+    assert_eq!(
+        cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith),
+        [before[0] + 800, before[1] + 400, before[2], before[3]]
+    );
+    let contributions: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(host))
+        .map(|source| {
+            (
+                source.wonder,
+                source.city,
+                source.rule_index,
+                source.adjustments.add.yields.faith,
+            )
+        })
+        .collect();
+    assert_eq!(
+        contributions,
+        [
+            ("jebel_barkal", host, Some(0), 400),
+            ("jebel_barkal", host, Some(1), 400),
+        ]
+    );
+
+    let mut legacy = rules.clone();
+    let definition = legacy.wonders.get_mut("jebel_barkal").unwrap();
+    definition.modifier_rules.truncate(1);
+    definition.effects.push(WonderEffect::RegionalFaith {
+        radius: 6,
+        faith: 400,
+    });
+    for recipient in [host, in_range] {
+        let state = game.cities.get_mut(recipient).unwrap();
+        state.amenities_bonus = 5;
+        state.loyalty = 57;
+        assert_eq!(
+            query::city_yields(&rules, &game, recipient),
+            query::city_yields(&legacy, &game, recipient)
+        );
+    }
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    assert_eq!(
+        cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith),
+        [before[0] + 800, before[1], before[2], before[3] + 400]
+    );
+}
+
+#[test]
+fn estadio_amenities_follow_current_owner_and_stack_per_source() {
+    let (mut rules, mut game) = fixture();
+    let distant = city(&mut game, OWNER, 18, 8);
+    let host = city(&mut game, OWNER, 9, 4);
+    let rival = city(&mut game, RIVAL, 1, 0);
+    let stadium = plot(&game, 10, 4);
+    district(
+        &mut game,
+        host,
+        stadium,
+        "entertainment_complex",
+        &["stadium"],
+    );
+    let site = plot(&game, 11, 4);
+    claim(&mut game, host, site);
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .civics
+        .insert("professional_sports".into());
+    let cities = [host, distant, rival];
+    let before = cities.map(|city| query::amenities(&rules, &game, city));
+    select_wonder(&rules, &mut game, host, "estadio_do_maracana", site);
+    assert_eq!(
+        cities.map(|city| query::amenities(&rules, &game, city)),
+        before
+    );
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    assert_eq!(
+        cities.map(|city| query::amenities(&rules, &game, city)),
+        [before[0] + 2, before[1] + 2, before[2]]
+    );
+
+    let mut second = rules.wonders["estadio_do_maracana"].clone();
+    second.effects.push(WonderEffect::EmpireAmenities(3));
+    rules.wonders.insert("second_stadium".into(), second);
+    let second_site = plot(&game, 17, 8);
+    claim(&mut game, distant, second_site).wonder = Some("second_stadium".into());
+    game.world.wonders.insert("second_stadium".into(), distant);
+    assert_eq!(query::amenities(&rules, &game, distant), before[1] + 7);
+    let sources: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(distant))
+        .filter(|source| source.adjustments.add.amenities != 0)
+        .map(|source| (source.wonder, source.city, source.adjustments.add.amenities))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            ("estadio_do_maracana", host, 2),
+            ("second_stadium", distant, 2)
+        ]
+    );
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    assert_eq!(query::amenities(&rules, &game, distant), before[1] + 5);
+    assert_eq!(query::amenities(&rules, &game, rival), before[2] + 2);
+}
+
+#[test]
+fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
+    let (mut rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 9, 4);
+    let friendly = city(&mut game, OWNER, 4, 4);
+    let rival = city(&mut game, RIVAL, 17, 4);
+    let site = plot(&game, 10, 4);
+    claim(&mut game, host, site).terrain = Terrain::Coast;
+    let unassigned = plot(&game, 10, 3);
+    game.board.get_mut(unassigned).unwrap().terrain = Terrain::Coast;
+    let foreign_adjacent = plot(&game, 11, 4);
+    claim(&mut game, rival, foreign_adjacent).terrain = Terrain::Coast;
+    let friendly_lake = plot(&game, 5, 4);
+    claim(&mut game, friendly, friendly_lake).terrain = Terrain::Coast;
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert("military_tactics".into());
+    rules
+        .wonders
+        .get_mut("huey_teocalli")
+        .unwrap()
+        .modifier_rules
+        .push(Rule {
+            recipient: RecipientKind::Plot,
+            conditions: vec![RecipientCondition::SameOwner, RecipientCondition::Lake],
+            operations: vec![Operation::Add(Value::Gold(17))],
+        });
+    let amenity_baseline = ordinary_content::amenities(&rules, &game, host);
+    let tile_baseline = query::worked_plot_yields(&rules, &game, friendly, friendly_lake);
+    select_wonder(&rules, &mut game, host, "huey_teocalli", site);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    let lake_yields = Yields {
+        food: 100,
+        production: 100,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        ordinary_content::amenities(&rules, &game, host),
+        amenity_baseline + 2
+    );
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, friendly, friendly_lake),
+        tile_baseline
+            + Yields {
+                gold: 17,
+                ..lake_yields
+            }
+    );
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, host, unassigned),
+        lake_yields
+    );
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, host, foreign_adjacent),
+        lake_yields
+    );
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, host, unassigned),
+        Yields::ZERO
+    );
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, rival, foreign_adjacent),
+        Yields::ZERO
+    );
+    let open_water = plot(&game, 5, 3);
+    game.board.get_mut(open_water).unwrap().terrain = Terrain::Ocean;
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, friendly, friendly_lake),
+        Yields::ZERO
+    );
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    assert_eq!(
+        ordinary_content::amenities(&rules, &game, host),
+        amenity_baseline + 2
+    );
+    assert_eq!(
+        ordinary_content::plot_yields(&rules, &game, rival, foreign_adjacent),
+        Yields {
+            gold: 17,
+            ..lake_yields
+        }
+    );
+}
+
+#[test]
+fn ruhr_valley_requires_an_operating_mine_or_quarry_in_its_city_context() {
+    let (rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 9, 4);
+    let friendly = city(&mut game, OWNER, 4, 4);
+    let site = plot(&game, 10, 4);
+    claim(&mut game, host, site).wonder = Some("ruhr_valley".into());
+    game.world.wonders.insert("ruhr_valley".into(), host);
+    let tile = plot(&game, 8, 4);
+    claim(&mut game, host, tile);
+
+    let mut legacy = rules.clone();
+    let definition = legacy.wonders.get_mut("ruhr_valley").unwrap();
+    definition.modifier_rules.truncate(1);
+    definition
+        .effects
+        .push(WonderEffect::MineQuarryProduction(100));
+    for (kind, pillaged, amount) in [
+        ("mine", false, 100),
+        ("mine", true, 0),
+        ("quarry", false, 100),
+        ("quarry", true, 0),
+        ("farm", false, 0),
+    ] {
+        game.board.get_mut(tile).unwrap().improvement = Some(Improvement {
+            kind: kind.into(),
+            pillaged,
+        });
+        assert_eq!(
+            ordinary_content::plot_yields(&rules, &game, host, tile).production,
+            amount
+        );
+        assert_eq!(
+            ordinary_content::plot_yields(&rules, &game, friendly, tile).production,
+            0
+        );
+        assert_eq!(
+            query::worked_plot_yields(&rules, &game, host, tile),
+            query::worked_plot_yields(&legacy, &game, host, tile)
+        );
+    }
+}
+
+#[test]
 fn petra_adds_yields_only_to_the_host_citys_owned_desert_without_floodplains() {
     let (rules, mut game) = fixture();
     let other = city(&mut game, OWNER, 4, 4);
@@ -610,9 +883,12 @@ fn stock_local_percent_rules_keep_scope_and_source_attribution() {
                 .iter()
                 .any(|effect| matches!(effect, WonderEffect::CityYieldPercent(..)))
         );
-        assert_eq!(definition.modifier_rules.len(), 1);
-        let rule = &definition.modifier_rules[0];
-        assert_eq!(rule.recipient, RecipientKind::City);
+        let mut city_rules = definition
+            .modifier_rules
+            .iter()
+            .filter(|rule| rule.recipient == RecipientKind::City);
+        let rule = city_rules.next().unwrap();
+        assert!(city_rules.next().is_none());
         assert_eq!(rule.conditions, [RecipientCondition::SameCity]);
         assert_eq!(rule.operations, [Operation::AddPercent(value)]);
     }

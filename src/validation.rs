@@ -765,6 +765,10 @@ fn validate_city_or_plot_condition(
     condition: &RecipientCondition,
 ) -> Result<(), String> {
     match condition {
+        RecipientCondition::OperatingImprovement(kind) => require(
+            rules.improvements.contains_key(kind),
+            "unknown modifier improvement",
+        ),
         RecipientCondition::LoyaltyAtLeast(minimum) => require(
             (0..=100).contains(minimum),
             "modifier Loyalty threshold must be 0 to 100",

@@ -3,7 +3,7 @@ use super::{Condition, Context};
 use crate::{
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, Feature, Game, Plot},
+    model::{City, Feature, Game, Key, Plot},
     ordinary_content::{PolicyEffect, active_policy_definitions, operating_building_definitions},
     rules::{Domain, Ruleset},
     yields::Yields,
@@ -14,11 +14,15 @@ use std::cell::OnceCell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecipientKind {
     City,
+    /// A plot owned by the city owner and assigned to the city.
     Plot,
     Unit,
+    /// A plot assessed using the selected city's owner for source eligibility.
+    /// The plot need not belong to that city or be available to work.
+    PlotInCityContext,
 }
 
-/// A plot is evaluated in the context of the city to which it is assigned.
+/// A plot is evaluated with the supplied city as context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recipient {
     City(CityId),
@@ -33,6 +37,9 @@ pub enum RecipientCondition {
     OtherUnit,
     UnitDomain(Domain),
     ExcludesFeature(Feature),
+    HasFeature(Feature),
+    Lake,
+    OperatingImprovement(Key),
     /// The recipient city's current Loyalty, including the city assigned to a plot.
     LoyaltyAtLeast(i32),
     /// The recipient city differs from its current owner's original capital continent.
@@ -232,10 +239,11 @@ impl<'a> RecipientFacts<'a> {
         let plot_id = explicit_plot.unwrap_or(city.plot);
         let plot = game.board.get(plot_id);
         let kind = if explicit_plot.is_some() {
-            if plot?.owner != Some(city.owner) || !city.territory.contains(&plot_id) {
-                return None;
+            if plot?.owner == Some(city.owner) && city.territory.contains(&plot_id) {
+                RecipientKind::Plot
+            } else {
+                RecipientKind::PlotInCityContext
             }
-            RecipientKind::Plot
         } else {
             RecipientKind::City
         };
@@ -283,6 +291,15 @@ impl<'a> RecipientFacts<'a> {
             RecipientCondition::ExcludesFeature(feature) => {
                 self.plot.is_some_and(|plot| plot.feature != Some(*feature))
             }
+            RecipientCondition::HasFeature(feature) => {
+                self.plot.is_some_and(|plot| plot.feature == Some(*feature))
+            }
+            RecipientCondition::Lake => crate::ordinary_content::is_lake(game, self.location.plot),
+            RecipientCondition::OperatingImprovement(kind) => self.plot.is_some_and(|plot| {
+                plot.improvement
+                    .as_ref()
+                    .is_some_and(|improvement| !improvement.pillaged && improvement.kind == *kind)
+            }),
             RecipientCondition::LoyaltyAtLeast(minimum) => self.city.loyalty >= *minimum,
             RecipientCondition::ForeignContinentFromOriginalCapital => {
                 crate::geography::continent(game, self.city.plot)
@@ -312,7 +329,10 @@ impl<'a> RecipientFacts<'a> {
         source_plot: impl Fn() -> Option<PlotId>,
         rule: &Rule,
     ) -> Option<Adjustments> {
-        (rule.recipient == self.kind
+        let selects_recipient = rule.recipient == self.kind
+            || (rule.recipient == RecipientKind::PlotInCityContext
+                && self.kind == RecipientKind::Plot);
+        (selects_recipient
             && rule.conditions.iter().all(|condition| {
                 self.matches(game, source_city, source_owner, &source_plot, condition)
             }))

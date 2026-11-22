@@ -1,6 +1,8 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
-use crate::modifier::{CityPolicyEffect, city_modifiers, city_policy_effects, plot_modifiers};
+use crate::modifier::{
+    CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,
+};
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -297,9 +299,12 @@ pub fn regional_wonder(
     let Some(c) = game.cities.get(target) else {
         return false;
     };
+    let recipient = RecipientLocation {
+        owner: c.owner,
+        plot: c.plot,
+    };
     wonder_plot(game, source, key)
-        .and_then(|plot| game.board.distance(plot, c.plot))
-        .is_some_and(|distance| distance <= radius)
+        .is_some_and(|plot| recipient.within_radius(&game.board, plot, radius))
 }
 /// City yield percentages from ordinary policies and wonders.
 pub fn city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {

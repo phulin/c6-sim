@@ -45,6 +45,17 @@ fn local_city_yields(operations: Vec<Operation>) -> Rule {
         operations,
     }
 }
+fn plot_yields_in_city_context(
+    scope: RecipientCondition,
+    condition: RecipientCondition,
+    operations: Vec<Operation>,
+) -> Rule {
+    Rule {
+        recipient: RecipientKind::PlotInCityContext,
+        conditions: vec![scope, condition],
+        operations,
+    }
+}
 
 fn build_wonder_rules() -> Vec<WonderRule> {
     vec![
@@ -245,19 +256,12 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, Feature(crate::model::Feature::Rainforest)],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                PreserveFeature(crate::model::Feature::Rainforest),
-                PlotYields {
-                    empire: false,
-                    terrain: None,
-                    feature: Some(crate::model::Feature::Rainforest),
-                    improvement: None,
-                    hills: None,
-                    exclude_floodplains: false,
-                    yields: y(0, 100, 0, 0, 200, 0),
-                },
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![PreserveFeature(crate::model::Feature::Rainforest)],
+            modifier_rules: vec![plot_yields_in_city_context(
+                RecipientCondition::SameCity,
+                RecipientCondition::HasFeature(crate::model::Feature::Rainforest),
+                vec![Add(Value::Production(100)), Add(Value::Culture(200))],
+            )],
             grants: vec![],
         },
         WonderRule {
@@ -338,8 +342,15 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, Flat, AdjacentBuilding("stadium".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![EmpireAmenities(2)],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Culture(600))])],
+            effects: vec![],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Culture(600))]),
+                Rule {
+                    recipient: RecipientKind::City,
+                    conditions: vec![RecipientCondition::SameOwner],
+                    operations: vec![Add(Value::Amenities(2))],
+                },
+            ],
             grants: vec![],
         },
         WonderRule {
@@ -357,27 +368,20 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             ],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                PlotYields {
-                    empire: true,
-                    terrain: None,
-                    feature: Some(crate::model::Feature::Marsh),
-                    improvement: None,
-                    hills: None,
-                    exclude_floodplains: false,
-                    yields: y(0, 100, 0, 200, 0, 0),
-                },
-                PlotYields {
-                    empire: false,
-                    terrain: None,
-                    feature: Some(crate::model::Feature::Floodplains),
-                    improvement: None,
-                    hills: None,
-                    exclude_floodplains: false,
-                    yields: y(0, 100, 0, 100, 0, 0),
-                },
+            effects: vec![],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Science(200))]),
+                plot_yields_in_city_context(
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::HasFeature(crate::model::Feature::Marsh),
+                    vec![Add(Value::Production(100)), Add(Value::Science(200))],
+                ),
+                plot_yields_in_city_context(
+                    RecipientCondition::SameCity,
+                    RecipientCondition::HasFeature(crate::model::Feature::Floodplains),
+                    vec![Add(Value::Production(100)), Add(Value::Science(100))],
+                ),
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Science(200))])],
             grants: vec![],
         },
         WonderRule {
@@ -518,19 +522,16 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, AdjacentDistrict("harbor".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                EngineerChargeGrant,
-                PlotYields {
-                    empire: false,
-                    terrain: Some(crate::model::Terrain::Coast),
-                    feature: None,
-                    improvement: None,
-                    hills: None,
-                    exclude_floodplains: false,
-                    yields: y(0, 0, 0, 100, 100, 100),
-                },
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![EngineerChargeGrant],
+            modifier_rules: vec![plot_yields_in_city_context(
+                RecipientCondition::SameCity,
+                RecipientCondition::Fact(Condition::Terrain(crate::model::Terrain::Coast)),
+                vec![
+                    Add(Value::Science(100)),
+                    Add(Value::Culture(100)),
+                    Add(Value::Faith(100)),
+                ],
+            )],
             grants: vec![],
         },
         WonderRule {
@@ -579,8 +580,12 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Lake, AdjacentLand],
             housing: 0,
             amenities: 0,
-            effects: vec![LakeYields(y(100, 100, 0, 0, 0, 0)), LakeAmenities],
-            modifier_rules: Vec::new(),
+            effects: vec![LakeAmenities],
+            modifier_rules: vec![plot_yields_in_city_context(
+                RecipientCondition::SameOwner,
+                RecipientCondition::Lake,
+                vec![Add(Value::Food(100)), Add(Value::Production(100))],
+            )],
             grants: vec![],
         },
         WonderRule {
@@ -592,14 +597,18 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, Hills, Terrain(crate::model::Terrain::Desert)],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                RegionalFaith {
-                    radius: 6,
-                    faith: 400,
+            effects: vec![Resource("iron".into(), 4)],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Faith(400))]),
+                Rule {
+                    recipient: RecipientKind::City,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::WithinRadius(6),
+                    ],
+                    operations: vec![Add(Value::Faith(400))],
                 },
-                Resource("iron".into(), 4),
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Faith(400))])],
             grants: vec![],
         },
         WonderRule {
@@ -828,8 +837,18 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, River, AdjacentBuilding("factory".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![MineQuarryProduction(100)],
-            modifier_rules: vec![local_city_yields(vec![AddPercent(Value::Production(20))])],
+            effects: vec![],
+            modifier_rules: std::iter::once(local_city_yields(vec![AddPercent(
+                Value::Production(20),
+            )]))
+            .chain(["mine", "quarry"].into_iter().map(|kind| {
+                plot_yields_in_city_context(
+                    RecipientCondition::SameCity,
+                    RecipientCondition::OperatingImprovement(kind.into()),
+                    vec![Add(Value::Production(100))],
+                )
+            }))
+            .collect(),
             grants: vec![],
         },
         WonderRule {
@@ -841,12 +860,16 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, AdjacentDistrict("city_center".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                ReligiousTourism(100),
-                TundraYields(y(100, 100, 0, 0, 100, 0)),
-                GreatWorkSlotsRelics(3),
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![ReligiousTourism(100), GreatWorkSlotsRelics(3)],
+            modifier_rules: vec![plot_yields_in_city_context(
+                RecipientCondition::SameCity,
+                RecipientCondition::Fact(Condition::Terrain(crate::model::Terrain::Tundra)),
+                vec![
+                    Add(Value::Food(100)),
+                    Add(Value::Production(100)),
+                    Add(Value::Culture(100)),
+                ],
+            )],
             grants: vec![],
         },
         WonderRule {
