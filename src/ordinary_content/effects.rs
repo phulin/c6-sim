@@ -325,16 +325,13 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
             }
             CityPolicyEffect::Other { effect, .. } => effect,
         };
-        match effect {
-            PolicyEffect::SuzerainYieldPercent(y) => {
-                let mut local = *y;
-                local.science = 0;
-                local.culture = 0;
-                if local != Yields::ZERO {
-                    out += times(local, suzerains(game, c.owner));
-                }
+        if let PolicyEffect::SuzerainYieldPercent(y) = effect {
+            let mut local = *y;
+            local.science = 0;
+            local.culture = 0;
+            if local != Yields::ZERO {
+                out += times(local, suzerains(game, c.owner));
             }
-            _ => {}
         }
     }
     for (_, source, effect) in wonder_effects(rules, game, c.owner) {
