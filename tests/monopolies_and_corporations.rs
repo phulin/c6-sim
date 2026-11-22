@@ -1,3 +1,5 @@
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::CivilizationSelection,
@@ -97,6 +99,11 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     let center = sim.game.cities.get(city).unwrap().plot;
     let plots = sim.game.board.neighbors(center);
     let [site, vacant, deposit, hub] = plots[..4].try_into().unwrap();
+    assert!(sim.game.board.set_river(center, site, false));
+    let tile = sim.game.board.get_mut(site).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.hills = false;
+    vegetation_fixture::clear_feature(tile);
     for tile in &mut sim.game.board.plots {
         if tile.resource.as_deref() == Some("tea") {
             tile.resource = None;

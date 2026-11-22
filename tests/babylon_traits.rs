@@ -1,6 +1,8 @@
 //! Independent public-rules profile; these checks do not establish native parity.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/vegetation.rs"]
+mod vegetation_fixture;
 use c6_sim::{
     civilization::{self, complete as civ},
     engine::{Command, GameEvent, ProductionSource, Simulator},
@@ -1038,6 +1040,12 @@ fn sacred_places_science_starts_after_the_wonder_completion_settlement() {
         .copied()
         .find(|&p| s.game.board.get(p).unwrap().district.is_none())
         .unwrap();
+    let tile = s.game.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.hills = false;
+    tile.resource = None;
+    vegetation_fixture::clear_feature(tile);
+    c6_sim::visibility::refresh_visibility(&s.rules, &mut s.game);
     complete_on_turn(
         &mut s,
         city,

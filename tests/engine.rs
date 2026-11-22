@@ -243,6 +243,8 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
         .unwrap();
     let tile = s.game.board.get_mut(plot).unwrap();
     tile.terrain = c6_sim::model::Terrain::Desert;
+    tile.hills = false;
+    tile.resource = None;
     tile.feature = Some(c6_sim::model::Feature::Woods);
     tile.original_vegetation =
         c6_sim::model::OriginalVegetation::Intact(c6_sim::model::VegetationKind::Woods);

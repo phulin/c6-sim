@@ -887,9 +887,15 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
         a.production_bank.invested(&production) - b.production_bank.invested(&production),
         200
     );
+    let border_culture = |game: &Game| {
+        let state = &game.systems.city_economy.cities[&city];
+        let spent = (0..state.culture_tiles)
+            .map(|claimed| economy::border_culture_threshold_for_game(game, claimed))
+            .sum::<i32>();
+        state.border_culture + spent
+    };
     assert_eq!(
-        sim.game.systems.city_economy.cities[&city].border_culture
-            - paired.game.systems.city_economy.cities[&city].border_culture,
+        border_culture(&sim.game) - border_culture(&paired.game),
         500
     );
 }

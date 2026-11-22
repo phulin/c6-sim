@@ -396,6 +396,8 @@ fn arena_amenities_raise_the_happiness_contribution_to_loyalty() {
         .unwrap()
         .districts
         .push(entertainment);
+    let balance = query::amenities(&rules, &game, city);
+    game.cities.get_mut(city).unwrap().amenities_bonus += 2 - balance;
 
     assert_eq!(
         query::happiness(&rules, &game, city),

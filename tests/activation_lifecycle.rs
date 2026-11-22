@@ -70,6 +70,7 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
         &rules,
         GameConfig {
             seed: 5,
+            map_seed: Some(2), // Opening sight crosses a continent boundary.
             ..Default::default()
         },
     )
@@ -118,6 +119,7 @@ fn babylon_opening_eureka_finishes_research_before_publication() {
         &rules,
         GameConfig {
             seed: 20,
+            map_seed: Some(45), // Opening sight includes a Natural Wonder.
             major_players: 1,
             city_states: 0,
             barbarians: false,

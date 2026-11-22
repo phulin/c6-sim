@@ -340,6 +340,17 @@ fn ordinary_npc_generation_produces_issuable_nearby_camps() {
     for (_, p) in s.game.players.iter_mut() {
         p.visible.clear();
     }
+    s.game.players.get_mut(A).unwrap().visible = s
+        .game
+        .board
+        .ids()
+        .filter(|&plot| {
+            s.game
+                .board
+                .distance(CENTER, plot)
+                .is_none_or(|distance| !(4..=5).contains(&distance))
+        })
+        .collect();
     for _ in 0..100 {
         npc::on_round(&s.rules, &mut s.game);
         if s.game.world.camps.keys().any(|p| {
