@@ -2,6 +2,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
+    capital::CapitalIdentity,
     civilization::{ContentKind, UniqueContent},
     culture::{self, Slot, Work, WorkKind, WorkLocation},
     diplomacy,
@@ -476,6 +477,14 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
         let (mut r, mut g, city, d) = fixture("greece", "rome", "acropolis");
         g.active_player = NEW;
         g.cities.get_mut(city).unwrap().hp = 1;
+        g.districts.get_mut(d).unwrap().construction = ConstructionStatus::Placed;
+        let district_order = |kind: &str| Production::District {
+            kind: kind.into(),
+            plot: PlotId(66),
+            layout: Default::default(),
+        };
+        bank(&mut g, city, district_order("acropolis"), 97);
+        g.cities.get_mut(city).unwrap().production = Some(district_order("acropolis"));
         let from = g
             .board
             .neighbors(PlotId(65))
@@ -499,6 +508,9 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
             game: g,
         };
         let envoys = sim.game.players.get(NEW).unwrap().unassigned_envoys;
+        let mut rng = sim.game.rng.clone();
+        rng.gameplay.below(13).unwrap();
+        rng.gameplay.below(13).unwrap();
         sim.execute(
             NEW,
             Command::Attack {
@@ -508,7 +520,12 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
             },
         )
         .unwrap();
+        assert_eq!(sim.game.rng, rng);
         assert_eq!(sim.game.districts.get(d).unwrap().kind, "theater_square");
+        let captured = sim.game.cities.get(city).unwrap();
+        assert!(captured.production.is_none());
+        let bank = &captured.production_bank;
+        assert_eq!(bank.invested(&district_order("theater_square")), 97);
         assert_eq!(sim.game.players.get(NEW).unwrap().unassigned_envoys, envoys);
         sim.execute(
             NEW,
@@ -520,8 +537,16 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
         } else {
             "acropolis"
         };
-        assert_eq!(sim.game.districts.get(d).unwrap().kind, expected);
-        assert_eq!(sim.game.districts.get(d).unwrap().construction_cost, 237);
+        let site = sim.game.districts.get(d).unwrap();
+        assert_eq!(site.kind, expected);
+        assert_eq!(site.construction, ConstructionStatus::Placed);
+        assert_eq!(site.construction_cost, 237);
+        let city = sim.game.cities.get(city).unwrap();
+        let retained = &city.production_bank.investments;
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].item, district_order(expected));
+        assert_eq!(retained[0].invested, 97);
+        assert_eq!(retained[0].started_turn, 3);
     }
 }
 #[test]
@@ -714,55 +739,66 @@ fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
 }
 #[test]
 fn rejected_combat_preflights_custom_transfer_before_damage_or_rng() {
-    let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
-    game.active_player = NEW;
-    game.cities.get_mut(city).unwrap().hp = 1;
-    game.districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .install("ordu".into());
-    game.districts
-        .get_mut(district)
-        .unwrap()
-        .buildings
-        .install("stable".into());
-    let plot = game
-        .board
-        .neighbors(PlotId(65))
-        .into_iter()
-        .find(|p| *p != PlotId(66))
-        .unwrap();
-    let attacker = game.units.insert(Unit {
-        owner: NEW,
-        kind: "warrior".into(),
-        plot,
-        hp: 100,
-        movement: c6_sim::MovementPoints::from_whole(4),
-        attacks_remaining: 1,
-        ..Default::default()
-    });
-    game.players.get_mut(NEW).unwrap().units.push(attacker);
-    game.diplomacy.relation_mut(OLD, NEW).at_war = true;
-    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
-    let mut simulator = Simulator {
-        rules: Arc::new(rules),
-        game,
-    };
-    let before = serde_json::to_value(&simulator.game).unwrap();
-    assert!(
-        simulator
-            .execute(
-                NEW,
-                Command::Attack {
-                    attacker,
-                    target: AttackTarget::City(city),
-                    mode: AttackMode::Melee
-                }
-            )
-            .is_err()
-    );
-    assert_eq!(serde_json::to_value(&simulator.game).unwrap(), before);
+    for (unit, mode, city_hp, barbarian, original_capital) in [
+        ("warrior", AttackMode::Melee, 1, false, false),
+        ("warrior", AttackMode::Melee, 200, false, false),
+        ("archer", AttackMode::Ranged, 2, false, false),
+        ("catapult", AttackMode::Bombard, 2, false, false),
+        ("warrior", AttackMode::Melee, 1, true, false),
+        ("warrior", AttackMode::Melee, 1, true, true),
+    ] {
+        let (mut rules, mut game, city, district) = fixture("mongolia", "rome", "encampment");
+        game.active_player = NEW;
+        game.cities.get_mut(city).unwrap().hp = city_hp;
+        if original_capital {
+            game.players.get_mut(OLD).unwrap().capital_identity = Some(CapitalIdentity {
+                first_founded_plot: PlotId(65),
+                domination_city: city,
+            });
+        }
+        if barbarian {
+            game.players.get_mut(NEW).unwrap().kind = PlayerKind::Barbarian;
+        }
+        let buildings = &mut game.districts.get_mut(district).unwrap().buildings;
+        buildings.install("ordu".into());
+        buildings.install("stable".into());
+        let plot = game
+            .board
+            .neighbors(PlotId(65))
+            .into_iter()
+            .find(|p| *p != PlotId(66))
+            .unwrap();
+        let attacker = game.units.insert(Unit {
+            owner: NEW,
+            kind: unit.into(),
+            plot,
+            hp: 100,
+            movement: c6_sim::MovementPoints::from_whole(2),
+            attacks_remaining: 1,
+            ..Default::default()
+        });
+        game.players.get_mut(NEW).unwrap().units.push(attacker);
+        game.diplomacy.relation_mut(OLD, NEW).at_war = true;
+        configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+        let mut simulator = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let command = Command::Attack {
+            attacker,
+            target: AttackTarget::City(city),
+            mode,
+        };
+        let before = simulator.snapshot_json().unwrap();
+        let expected = engine::Error::Invalid("captured building inventory rekey collision".into());
+        assert_eq!(
+            simulator.validate(NEW, &command),
+            Err(expected.clone()),
+            "{unit} at {city_hp} HP, barbarian={barbarian}, original_capital={original_capital}"
+        );
+        assert_eq!(simulator.execute(NEW, command).unwrap_err(), expected);
+        assert_eq!(simulator.snapshot_json().unwrap(), before);
+    }
 }
 #[test]
 fn inherited_placed_site_requires_legal_reselection_and_completes_once_with_recipient_rules() {

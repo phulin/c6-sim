@@ -63,6 +63,7 @@ pub(super) enum PreparedAction<'r, C> {
         attacker: UnitId,
         target: AttackTarget,
         method: crate::tactics::AttackMethod,
+        city_transfer: Option<crate::lifecycle::CityTransfer>,
     },
     FoundCity {
         settler: UnitId,
@@ -269,13 +270,25 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                     return Err("ranged line of sight unconfirmed".into());
                 }
             }
-            if let AttackTarget::City(city) = target {
-                crate::captured_infrastructure::prepare(rules, game, *city, actor)?;
-            }
+            let city_transfer = match target {
+                AttackTarget::City(city)
+                    if *mode == AttackMode::Melee && p.kind != PlayerKind::Barbarian =>
+                {
+                    Some(crate::lifecycle::CityTransfer::prepare(
+                        rules, game, *city, actor,
+                    )?)
+                }
+                AttackTarget::City(city) => {
+                    crate::captured_infrastructure::prepare(rules, game, *city, actor)?;
+                    None
+                }
+                _ => None,
+            };
             return Ok(PreparedAction::Attack {
                 attacker: *attacker,
                 target: *target,
                 method: (*mode).into(),
+                city_transfer,
             });
         }
         Command::FoundCity { settler, name } => {
@@ -840,7 +853,16 @@ pub(super) fn apply(
             attacker,
             target,
             method,
-        } => combat(rules, game, attacker, target, method, &mut events),
+            city_transfer,
+        } => combat(
+            rules,
+            game,
+            attacker,
+            target,
+            method,
+            city_transfer,
+            &mut events,
+        ),
         PreparedAction::FoundCity {
             settler,
             plot,
@@ -1390,6 +1412,7 @@ fn combat(
     id: UnitId,
     target: AttackTarget,
     method: crate::tactics::AttackMethod,
+    city_transfer: Option<crate::lifecycle::CityTransfer>,
     events: &mut Vec<String>,
 ) {
     let attacker = game.units.get(id).unwrap().clone();
@@ -1688,8 +1711,11 @@ fn combat(
                         crate::civilization::conquest::capture_conversion(rules, game, id, c);
                         let fortification_capture =
                             crate::fortifications::capture_plan(rules, game, c, attacker.owner);
-                        super::transfer_city(rules, game, c, attacker.owner)
-                        .expect("combat owners validated");
+                        // Combat changes HP and outer-defense damage, leaving
+                        // ownership, infrastructure and investments intact.
+                        city_transfer
+                            .expect("capturing melee attack has a checked city transfer")
+                            .apply(rules, game);
                         crate::fortifications::military_aftermath(
                             rules,
                             game,
