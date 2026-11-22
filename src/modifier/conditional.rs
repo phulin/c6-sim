@@ -137,6 +137,7 @@ pub(crate) enum WonderChannel {
     FlatYields,
     YieldPercent,
     Amenities,
+    Housing,
     GrowthPercent,
     Loyalty,
     GreatPersonPoints,
@@ -150,6 +151,7 @@ impl WonderChannel {
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
             Self::YieldPercent => matches!(operation, Operation::AddPercent(_)) && value.is_yield(),
             Self::Amenities => matches!(value, Value::Amenities(_)),
+            Self::Housing => matches!(operation, Operation::Add(Value::Housing(_))),
             Self::GrowthPercent => matches!(operation, Operation::AddPercent(Value::Growth(_))),
             Self::Loyalty => matches!(value, Value::Loyalty(_)),
             Self::GreatPersonPoints => operation.great_person_points().is_some(),
@@ -287,7 +289,7 @@ impl Adjustments {
 pub struct WonderModifier<'a> {
     pub wonder: &'a str,
     pub city: CityId,
-    /// Absent for legacy city and plot yield adjustments.
+    /// Absent for legacy direct adjustments.
     pub rule_index: Option<usize>,
     pub adjustments: Adjustments,
 }
@@ -621,16 +623,13 @@ struct WonderSource<'a> {
 }
 
 impl<'a> WonderSource<'a> {
-    fn legacy_yield_modifier(self, yields: Yields) -> WonderModifier<'a> {
+    fn legacy_add_modifier(self, values: Values) -> WonderModifier<'a> {
         WonderModifier {
             wonder: self.key,
             city: self.city,
             rule_index: None,
             adjustments: Adjustments {
-                add: Values {
-                    yields,
-                    ..Values::default()
-                },
+                add: values,
                 ..Adjustments::default()
             },
         }
@@ -743,7 +742,7 @@ pub fn wonder_modifiers<'a>(
     wonder_modifiers_in_channel(rules, game, recipient, WonderChannel::All)
 }
 
-fn wonder_modifiers_in_channel<'a>(
+pub(crate) fn wonder_modifiers_in_channel<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     recipient: Recipient,
@@ -752,15 +751,20 @@ fn wonder_modifiers_in_channel<'a>(
     let facts = RecipientFacts::resolve(rules, game, recipient);
     wonder_sources(rules, game).flat_map(move |source| {
         let flat_yields = matches!(channel, WonderChannel::All | WonderChannel::FlatYields);
+        let housing = matches!(channel, WonderChannel::All | WonderChannel::Housing);
         let legacy_city = facts
             .as_ref()
-            .filter(|facts| {
-                flat_yields
-                    && facts.kind == RecipientKind::City
-                    && facts.city_id == source.city
-                    && source.definition.yields != Yields::ZERO
-            })
-            .map(|_| source.legacy_yield_modifier(source.definition.yields));
+            .filter(|facts| facts.kind == RecipientKind::City && facts.city_id == source.city)
+            .and_then(|_| {
+                let mut values = Values::default();
+                if flat_yields {
+                    values.yields = source.definition.yields;
+                }
+                if housing {
+                    values.housing = source.definition.housing;
+                }
+                (values != Values::default()).then(|| source.legacy_add_modifier(values))
+            });
         let legacy_plot = facts
             .as_ref()
             .filter(|facts| {
@@ -773,7 +777,10 @@ fn wonder_modifiers_in_channel<'a>(
             .flat_map(move |facts| {
                 source.definition.effects.iter().filter_map(move |effect| {
                     let yields = source.legacy_plot_yields(&facts, game, effect)?;
-                    Some(source.legacy_yield_modifier(yields))
+                    Some(source.legacy_add_modifier(Values {
+                        yields,
+                        ..Values::default()
+                    }))
                 })
             });
         let matched =

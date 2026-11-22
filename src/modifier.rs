@@ -20,7 +20,7 @@ pub(crate) use conditional::{
     RecipientLocation, WonderChannel, city_modifiers, city_policy_defense_strength,
     city_policy_effects, city_policy_effects_with_loyalty_facts,
     city_policy_ranged_strike_strength, plot_building_effects, plot_modifiers,
-    regional_building_amenities, wonder_great_person_points,
+    regional_building_amenities, wonder_great_person_points, wonder_modifiers_in_channel,
 };
 pub(crate) use movement::unit_movement_modifier;
 

@@ -1,10 +1,12 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 use c6_sim::{
     capital::CapitalIdentity,
     city_economy,
     civilization::CivilizationSelection,
     culture::{self, Class},
     diplomacy,
-    engine::{self, GameEvent},
+    engine::{self, Command, GameEvent, Simulator},
     environment,
     espionage::{self, Mission, MissionState, Spy},
     geography::ContinentId,
@@ -18,8 +20,9 @@ use c6_sim::{
         Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind, Rule,
         Target, Value, wonder_modifiers,
     },
-    ordinary_content::{self, CityCondition, PolicyEffect, WonderEffect},
+    ordinary_content::{self, CityCondition, PolicyEffect, WonderEffect, WonderGrant},
     production, query,
+    query::housing::{HousingContribution, HousingSource, breakdown},
     rock_bands::{self, Band},
     rules::{Domain, Ruleset},
     setup::{GameConfig, new_game, new_game_with_roster},
@@ -112,6 +115,190 @@ fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: &str, plo
     };
     production::select(rules, game, city, wonder).unwrap();
     production::add(rules, game, city, rules.wonders[kind].cost).unwrap();
+}
+
+#[test]
+fn angkor_wat_grants_population_once_and_housing_to_the_current_owners_cities() {
+    let (rules, mut game) = fixture();
+    let key = "angkor_wat";
+    let home = city(&mut game, OWNER, 4, 4);
+    let host = city(&mut game, OWNER, 9, 4);
+    let rival = city(&mut game, RIVAL, 15, 4);
+    for (owner, home) in [(OWNER, home), (RIVAL, rival)] {
+        game.players.get_mut(owner).unwrap().capital_identity = Some(CapitalIdentity {
+            first_founded_plot: game.cities.get(home).unwrap().plot,
+            domination_city: home,
+        });
+    }
+    let aqueduct = plot(&game, 10, 4);
+    district(&mut game, host, aqueduct, "aqueduct", &[]);
+    let site = plot(&game, 11, 4);
+    claim(&mut game, host, site);
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .civics
+        .insert("medieval_faires".into());
+
+    let population = |game: &Game, id| game.cities.get(id).unwrap().population;
+    let has_wonder_housing = |rules: &Ruleset, game: &Game, id| {
+        breakdown(rules, game, id)
+            .contributions
+            .contains(&HousingContribution {
+                source: HousingSource::Wonder(key),
+                hundredths: 100,
+            })
+    };
+    select_wonder(&rules, &mut game, host, key, site);
+    for id in [home, host, rival] {
+        assert!(!has_wonder_housing(&rules, &game, id));
+        assert_eq!(population(&game, id), 1);
+    }
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    let completion = game.flow.pending_events.pop_back().unwrap();
+    ordinary_content::on_event(&rules, &mut game, &completion);
+    ordinary_content::on_event(&rules, &mut game, &completion);
+    for (id, expected) in [(home, 2), (host, 2), (rival, 1)] {
+        assert_eq!(population(&game, id), expected);
+        assert_eq!(has_wonder_housing(&rules, &game, id), id != rival);
+        assert_eq!(game.cities.get(id).unwrap().housing_bonus, 0);
+    }
+
+    let city_site = plot(&game, 20, 4);
+    let settler = game.units.insert(Unit {
+        owner: OWNER,
+        plot: city_site,
+        kind: "settler".into(),
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    game.players.get_mut(OWNER).unwrap().units.push(settler);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    configuration_fixture::repair(&mut sim, OWNER);
+    sim.execute(
+        OWNER,
+        Command::FoundCity {
+            settler,
+            name: "New city".into(),
+        },
+    )
+    .unwrap();
+    let Simulator { rules, mut game } = sim;
+    let founded = game.board.get(city_site).unwrap().city.unwrap();
+    assert_eq!(population(&game, founded), 1);
+    assert!(has_wonder_housing(&rules, &game, founded));
+    assert_eq!(query::housing(&rules, &game, founded), 3);
+    assert_eq!(
+        city_economy::housing_hundredths(&rules, &game, founded),
+        300
+    );
+    let growth = city_economy::growth_percent(&rules, &game, founded);
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    for (id, expected, has_housing) in [
+        (home, 2, false),
+        (host, 2, true),
+        (rival, 1, true),
+        (founded, 1, false),
+    ] {
+        assert_eq!(population(&game, id), expected);
+        assert_eq!(has_wonder_housing(&rules, &game, id), has_housing);
+    }
+    assert_eq!(
+        city_economy::housing_hundredths(&rules, &game, founded),
+        200
+    );
+    assert!(city_economy::growth_percent(&rules, &game, founded) < growth);
+
+    engine::transfer_city(&rules, &mut game, founded, RIVAL).unwrap();
+    assert_eq!(population(&game, founded), 1);
+    assert!(has_wonder_housing(&rules, &game, founded));
+}
+
+#[test]
+fn local_wonder_housing_matches_serialized_legacy_fields() {
+    let (rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 4, 4);
+    let friendly = city(&mut game, OWNER, 9, 4);
+    let rival = city(&mut game, RIVAL, 15, 4);
+    let mut legacy = rules.clone();
+    let cases = [
+        ("great_bath", 3),
+        ("hanging_gardens", 2),
+        ("temple_of_artemis", 3),
+    ];
+    for (key, amount) in cases {
+        game.world.wonders.insert(key.into(), host);
+        let definition = legacy.wonders.get_mut(key).unwrap();
+        assert_eq!(definition.housing, 0);
+        definition.housing = amount;
+        definition.modifier_rules.retain_mut(|rule| {
+            rule.operations
+                .retain(|op| *op != Operation::Add(Value::Housing(amount)));
+            !rule.operations.is_empty()
+        });
+    }
+    let legacy: Ruleset = serde_json::from_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    for id in [host, friendly, rival] {
+        assert_eq!(breakdown(&rules, &game, id), breakdown(&legacy, &game, id));
+        let adjustments: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(id))
+            .filter(|modifier| modifier.adjustments.add.housing != 0)
+            .map(|modifier| {
+                assert_eq!(modifier.city, host);
+                assert!(modifier.rule_index.is_some());
+                (modifier.wonder, modifier.adjustments.add.housing)
+            })
+            .collect();
+        if id == host {
+            assert_eq!(adjustments, cases);
+        } else {
+            assert!(adjustments.is_empty());
+        }
+    }
+}
+
+#[test]
+fn legacy_wonder_housing_grants_still_apply_once_to_existing_cities() {
+    let (mut rules, mut game) = fixture();
+    let key = "angkor_wat";
+    let definition = rules.wonders.get_mut(key).unwrap();
+    let grant: WonderGrant = serde_json::from_str(r#"{"Housing":1}"#).unwrap();
+    definition.grants.push(grant);
+    definition.modifier_rules.clear();
+    let host = city(&mut game, OWNER, 4, 4);
+    let recipient = city(&mut game, OWNER, 9, 4);
+    let aqueduct = plot(&game, 5, 4);
+    district(&mut game, host, aqueduct, "aqueduct", &[]);
+    let site = plot(&game, 6, 4);
+    claim(&mut game, host, site);
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .civics
+        .insert("medieval_faires".into());
+    select_wonder(&rules, &mut game, host, key, site);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    let completion = game.flow.pending_events.pop_back().unwrap();
+    ordinary_content::on_event(&rules, &mut game, &completion);
+    ordinary_content::on_event(&rules, &mut game, &completion);
+    let later = city(&mut game, OWNER, 15, 4);
+    engine::transfer_city(&rules, &mut game, recipient, RIVAL).unwrap();
+    assert_eq!(game.cities.get(recipient).unwrap().housing_bonus, 1);
+    assert_eq!(game.cities.get(later).unwrap().housing_bonus, 0);
 }
 
 #[test]
@@ -1403,45 +1590,47 @@ fn wonder_points_stack_with_legacy_grants_and_follow_the_captured_city() {
 }
 
 #[test]
-fn wonder_point_rules_reject_percentages_and_non_city_recipients() {
+fn wonder_housing_and_point_rules_reject_percentages_and_non_city_recipients() {
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();
     let points = Value::GreatPersonPoints {
         class: Class::Writer,
         amount: 137,
     };
-    for (recipient, operation, valid) in [
-        (RecipientKind::City, Operation::Add(points), true),
-        (RecipientKind::City, Operation::AddPercent(points), false),
-        (RecipientKind::Plot, Operation::Add(points), false),
-        (
-            RecipientKind::PlotInCityContext,
-            Operation::Add(points),
-            false,
-        ),
-        (RecipientKind::Unit, Operation::Add(points), false),
-    ] {
-        rules.wonders.get_mut("broadway").unwrap().modifier_rules = vec![Rule {
-            recipient,
-            conditions: if recipient == RecipientKind::Unit {
-                vec![
-                    RecipientCondition::SameOwner,
-                    RecipientCondition::UnitDomain(Domain::Sea),
-                ]
+    for value in [Value::Housing(1), points] {
+        for (recipient, operation, valid) in [
+            (RecipientKind::City, Operation::Add(value), true),
+            (RecipientKind::City, Operation::AddPercent(value), false),
+            (RecipientKind::Plot, Operation::Add(value), false),
+            (
+                RecipientKind::PlotInCityContext,
+                Operation::Add(value),
+                false,
+            ),
+            (RecipientKind::Unit, Operation::Add(value), false),
+        ] {
+            rules.wonders.get_mut("broadway").unwrap().modifier_rules = vec![Rule {
+                recipient,
+                conditions: if recipient == RecipientKind::Unit {
+                    vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::UnitDomain(Domain::Sea),
+                    ]
+                } else {
+                    vec![RecipientCondition::SameCity]
+                },
+                operations: vec![operation],
+            }];
+            let result = validate_game(&rules, &game);
+            if valid {
+                result.unwrap();
             } else {
-                vec![RecipientCondition::SameCity]
-            },
-            operations: vec![operation],
-        }];
-        let result = validate_game(&rules, &game);
-        if valid {
-            result.unwrap();
-        } else {
-            let error = result.unwrap_err();
-            assert!(
-                error.contains("wonder") && error.contains("modifier"),
-                "{error}"
-            );
+                let error = result.unwrap_err();
+                assert!(
+                    error.contains("wonder") && error.contains("modifier"),
+                    "{error}"
+                );
+            }
         }
     }
 }

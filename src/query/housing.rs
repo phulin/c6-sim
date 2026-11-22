@@ -5,7 +5,9 @@ use crate::{
     diplomacy::{Promotion, SuzerainAbility},
     ids::*,
     model::{City, District, Game, Terrain},
-    modifier::{Context, Effect, Modifier, Target},
+    modifier::{
+        Context, Effect, Modifier, Recipient, Target, WonderChannel, wonder_modifiers_in_channel,
+    },
     ordinary_content::has_building,
     rules::Ruleset,
 };
@@ -334,18 +336,16 @@ fn sources(evaluation: &mut HousingEvaluator<'_, '_>) {
             }
         }
     }
-    for (key, &id) in &game.world.wonders {
-        if game
-            .cities
-            .get(id)
-            .is_some_and(|source| source.plot == city.plot)
-            && let Some(definition) = rules.wonders.get(key)
-        {
-            evaluation.add(
-                HousingSource::Wonder(key),
-                HousingEffect::Flat(definition.housing),
-            );
-        }
+    for modifier in wonder_modifiers_in_channel(
+        rules,
+        game,
+        Recipient::City(city_id),
+        WonderChannel::Housing,
+    ) {
+        evaluation.add(
+            HousingSource::Wonder(modifier.wonder),
+            HousingEffect::Flat(modifier.adjustments.add.housing),
+        );
     }
     for (index, modifier) in modifiers(rules, game, city.owner, Some(city))
         .into_iter()
