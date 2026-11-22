@@ -1670,7 +1670,8 @@ pub(crate) fn observe_decision(
         culture: Some(culture),
         world_rankings,
         people: Some(crate::culture::observe_people(game, actor)),
-        diplomacy: Some(crate::diplomacy::observe_with_rules(rules, game, actor)),
+        diplomacy: include_borrowed
+            .then(|| crate::diplomacy::observe_with_rules(rules, game, actor)),
         environment: Some(environment),
         rock_bands: Some(crate::rock_bands::observation(rules, game, actor)),
     };

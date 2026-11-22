@@ -1,6 +1,7 @@
 use super::{Activation, RandomPolicy};
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability},
+    diplomacy::DecisionScope as DiplomacyScope,
     engine::{Command, Currency, Error, workers},
     fortifications::FortifiedSiteId,
     ids::{CityId, UnitId},
@@ -28,6 +29,7 @@ enum OptionalKind {
     Espionage,
     Air,
     Religion,
+    Diplomacy,
     Compatibility,
 }
 
@@ -91,7 +93,8 @@ impl RandomPolicy {
         let mut spies = view.optional_espionage_spies().peekable();
         let air = view.air_scopes();
         let mut religion_scopes = view.religion_scopes();
-        let mut kinds = Vec::with_capacity(15);
+        let mut diplomacy_scopes = view.diplomatic_scopes().peekable();
+        let mut kinds = Vec::with_capacity(16);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -133,6 +136,9 @@ impl RandomPolicy {
         }
         if !religion_scopes.is_empty() {
             kinds.push(OptionalKind::Religion);
+        }
+        if diplomacy_scopes.peek().is_some() {
+            kinds.push(OptionalKind::Diplomacy);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -255,6 +261,7 @@ impl RandomPolicy {
                         .map(|order| Command::System(SystemCommand::Air(order)))
                 }),
                 OptionalKind::Religion => self.choose_religion(view, &mut religion_scopes),
+                OptionalKind::Diplomacy => self.choose_diplomacy(view, diplomacy_scopes.by_ref()),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -309,6 +316,30 @@ impl RandomPolicy {
         None
     }
 
+    fn choose_diplomacy(
+        &mut self,
+        view: &PlayerView<'_>,
+        scopes: impl Iterator<Item = DiplomacyScope>,
+    ) -> Option<Command> {
+        let allowed = |command: &Command| self.activation.can_choose_optional(command);
+        let mut scopes: Vec<_> = scopes.collect();
+        while let Some(scope) = draw(&mut self.rng, &mut scopes) {
+            let families = view.diplomatic_scope_options(scope);
+            if let Some(command) =
+                ActionSpace::sample_families(&mut self.rng, families.iter(), &[], |family, rng| {
+                    if matches!(family, ActionFamily::NegotiatedDeal(_)) {
+                        (0..32).filter_map(|_| family.sample(rng)).find(allowed)
+                    } else {
+                        family.sample(rng).filter(allowed)
+                    }
+                })
+            {
+                return Some(command);
+            }
+        }
+        None
+    }
+
     fn choose_compatibility(&mut self, actions: &ActionSpace) -> Option<Command> {
         let families = actions
             .families
@@ -323,7 +354,9 @@ impl RandomPolicy {
                 | ActionFamily::Espionage(_)
                 | ActionFamily::Air(_)
                 | ActionFamily::Religion(_)
-                | ActionFamily::FoundReligion(_) => false,
+                | ActionFamily::FoundReligion(_)
+                | ActionFamily::Diplomacy(_)
+                | ActionFamily::NegotiatedDeal(_) => false,
                 ActionFamily::Tactics(commands) => {
                     commands.iter().any(|command| !borrowed_tactics(command))
                 }
@@ -419,7 +452,6 @@ fn compatibility_member(
     if matches!(
         family,
         ActionFamily::PolicyLoadout(_)
-            | ActionFamily::NegotiatedDeal(_)
             | ActionFamily::CongressBallot(_)
             | ActionFamily::CongressAid(_)
             | ActionFamily::CongressInvitation(_)
@@ -443,6 +475,7 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                 | Command::System(
                     SystemCommand::Trade(_)
                         | SystemCommand::Espionage(_)
+                        | SystemCommand::Diplomacy(_)
                         | SystemCommand::Religion(_)
                         | SystemCommand::SpreadReligion { .. }
                 )
@@ -555,6 +588,78 @@ mod tests {
         (0..)
             .find(|&seed| Rng::new(seed).below(count) == Some(kind))
             .unwrap()
+    }
+
+    #[test]
+    fn stock_optional_diplomacy_samples_a_received_offer_without_compatibility() {
+        use crate::{
+            diplomacy::{self, Command as Diplomatic, Terms},
+            ids::PlayerId,
+            policy::DecisionInputMode,
+        };
+
+        let mut sim = optional_sim(0, false);
+        let actor = sim.game.active_player;
+        let sender = PlayerId(1);
+        let proposer = sim.game.players.get_mut(sender).unwrap();
+        proposer.met.insert(actor);
+        proposer.gold = 1000;
+        diplomacy::apply_checked(
+            &sim.rules,
+            &mut sim.game,
+            sender,
+            Diplomatic::Propose {
+                target: actor,
+                give: Terms {
+                    gold: 100,
+                    ..Default::default()
+                },
+                receive: Terms::default(),
+                duration: 10,
+            },
+        )
+        .unwrap();
+        sim.game.players.get_mut(actor).unwrap().met.remove(&sender);
+        let before = sim.game.rng.clone();
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        let scopes = view.diplomatic_scopes().collect::<Vec<_>>();
+        assert!(matches!(&scopes[..], [DiplomacyScope::Offer(0)]));
+
+        let decline = Command::System(SystemCommand::Diplomacy(Diplomatic::Respond {
+            offer: 0,
+            accept: false,
+        }));
+        let full = session.decision_frame().unwrap();
+        assert!(full.action_space().contains(&decline));
+        let (facts, residual) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(facts.domains.diplomacy.is_none());
+        assert!(!residual.contains(&decline));
+        let seed = seed_for_kind(3, 5);
+        let mut first = RandomPolicy::new(seed);
+        let mut second = RandomPolicy::new(seed);
+        let choose = |policy: &mut RandomPolicy| {
+            policy
+                .choose_stock_view(&view, || panic!("diplomacy requested compatibility"))
+                .unwrap()
+                .unwrap()
+        };
+        let order = choose(&mut first);
+        assert!(matches!(
+            &order,
+            Command::System(SystemCommand::Diplomacy(Diplomatic::Respond {
+                offer: 0,
+                ..
+            }))
+        ));
+        assert_eq!(order, choose(&mut second));
+        assert!(view.allows(&order).unwrap());
+        assert!(full.action_space().contains(&order));
+        assert_eq!(first.rng, second.rng);
+        assert_eq!(session.game().rng, before);
     }
 
     #[test]
@@ -1222,7 +1327,9 @@ mod tests {
                 | ActionFamily::MoveTo(_)
                 | ActionFamily::FoundCity(_)
                 | ActionFamily::Attack(_)
-                | ActionFamily::CityEconomy(_) => false,
+                | ActionFamily::CityEconomy(_)
+                | ActionFamily::Diplomacy(_)
+                | ActionFamily::NegotiatedDeal(_) => false,
                 ActionFamily::Base(commands) => {
                     commands.retain(|command| compatibility_allows(&activation, command));
                     !commands.is_empty()
@@ -1250,7 +1357,7 @@ mod tests {
             assert_eq!(legacy.rng, residual.rng);
         }
 
-        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(6, 7)));
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(7, 8)));
         let command = stock
             .choose_view(&view, |mode| {
                 assert_eq!(mode, DecisionInputMode::StockOptional);
@@ -1424,7 +1531,7 @@ mod tests {
         let (attacker, target) = adjacent_enemy(&mut sim);
 
         let view = sim.player_view().unwrap();
-        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 4)));
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 5)));
         let command = stock
             .choose_view(&view, |_| panic!("attack requested compatibility"))
             .unwrap()
@@ -1657,7 +1764,7 @@ mod tests {
             assert!(view.allows(order).unwrap(), "{order:?}");
         }
         let draw = |offset, view: &PlayerView<'_>| {
-            let seed = seed_for_kind(5 + offset, 11);
+            let seed = seed_for_kind(5 + offset, 12);
             let mut stock = StockPolicy::Random(RandomPolicy::new(seed));
             stock
                 .choose_view(view, |_| panic!("migrated kind requested compatibility"))
@@ -1724,7 +1831,7 @@ mod tests {
         let seed = (0..)
             .find(|&seed| {
                 let mut rng = Rng::new(seed);
-                rng.below(11) == Some(5) && rng.below(1) == Some(0) && rng.below(10) == Some(5)
+                rng.below(12) == Some(5) && rng.below(1) == Some(0) && rng.below(11) == Some(5)
             })
             .unwrap();
         let mut policy = RandomPolicy::new(seed);

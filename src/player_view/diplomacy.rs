@@ -1,7 +1,7 @@
 use super::PlayerView;
 use crate::{
     action_space::{Availability, Family},
-    diplomacy::{BorrowedDiplomacy, Command, GovernorKind},
+    diplomacy::{BorrowedDiplomacy, Command, DecisionScope, GovernorKind},
     ids::PlayerId,
 };
 
@@ -47,6 +47,17 @@ impl PlayerView<'_> {
     pub fn diplomatic_quest_options(&self, recipient: PlayerId) -> Vec<Family> {
         self.diplomacy()
             .map_or_else(Vec::new, |view| view.quest_options(recipient))
+    }
+
+    pub(crate) fn diplomatic_scopes(&self) -> impl Iterator<Item = DecisionScope> + '_ {
+        self.diplomacy()
+            .into_iter()
+            .flat_map(BorrowedDiplomacy::optional_scopes)
+    }
+
+    pub(crate) fn diplomatic_scope_options(&self, scope: DecisionScope) -> Vec<Family> {
+        self.diplomacy()
+            .map_or_else(Vec::new, |view| view.scope_options(scope))
     }
 
     /// Admission and disclosure level for one diplomatic command.

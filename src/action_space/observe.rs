@@ -160,17 +160,17 @@ pub(crate) fn from_observation_with_indexes(
             );
         }
     }
-    if o.domains.diplomacy.is_some() {
-        out.families
-            .extend(crate::diplomacy::action_options(rules, o));
-    } else {
-        missing(
-            &mut out,
-            ActionDomain::Diplomacy,
-            "Owned diplomacy action context was not requested",
-        );
-    }
     if include_borrowed {
+        if o.domains.diplomacy.is_some() {
+            out.families
+                .extend(crate::diplomacy::action_options(rules, o));
+        } else {
+            missing(
+                &mut out,
+                ActionDomain::Diplomacy,
+                "Owned diplomacy action context was not requested",
+            );
+        }
         out.families
             .extend(crate::espionage::action_options(rules, o));
         super::trade::add_trade(&mut out, rules, o);

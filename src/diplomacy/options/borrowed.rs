@@ -2,6 +2,16 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(crate) enum DecisionScope {
+    Offer(u32),
+    Promise(u32),
+    Governor(GovernorKind),
+    Relationship(PlayerId),
+    Deal(PlayerId),
+    QuestRecipient(PlayerId),
+}
+
 pub(crate) struct BorrowedDiplomacy<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
@@ -226,13 +236,40 @@ impl<'a> BorrowedDiplomacy<'a> {
     }
 
     pub(crate) fn peer_options(&self, target: PlayerId) -> Vec<Family> {
-        let mut out = Vec::new();
-        if self.player.kind != PlayerKind::Major {
-            return out;
-        }
-        let Some(facts) = self.peer(target) else {
-            return out;
+        let Some(facts) = self.major_peer(target) else {
+            return Vec::new();
         };
+        let pending = self.pending_proposal(target);
+        let mut out = self.relationship_choices(&facts, pending);
+        if facts.can_propose(pending) {
+            out.push(deal_family(self.deal_options(&facts, None)));
+        }
+        out
+    }
+
+    fn relationship_options(&self, target: PlayerId) -> Vec<Family> {
+        self.major_peer(target).map_or_else(Vec::new, |facts| {
+            self.relationship_choices(&facts, self.pending_proposal(target))
+        })
+    }
+
+    fn deal_option(&self, target: PlayerId) -> Option<Family> {
+        let facts = self.major_peer(target)?;
+        facts
+            .can_propose(self.pending_proposal(target))
+            .then(|| deal_family(self.deal_options(&facts, None)))
+    }
+
+    fn major_peer(&self, target: PlayerId) -> Option<PeerFacts<'a>> {
+        if self.player.kind != PlayerKind::Major {
+            return None;
+        }
+        self.peer(target)
+    }
+
+    fn relationship_choices(&self, facts: &PeerFacts<'_>, pending: bool) -> Vec<Family> {
+        let mut out = Vec::new();
+        let target = facts.target;
         if facts.kind == PlayerKind::CityState {
             city_state_families(
                 &mut out,
@@ -241,19 +278,71 @@ impl<'a> BorrowedDiplomacy<'a> {
                 self.can_levy(target),
             );
         }
-        let pending = self.pending_proposal(target);
         relationship_families(
             &mut out,
-            &facts,
+            facts,
             pending,
             self.mission(self.actor, target),
-            |cause| self.war(&facts, cause),
-            |kind| self.can_request_promise(&facts, kind),
+            |cause| self.war(facts, cause),
+            |kind| self.can_request_promise(facts, kind),
         );
-        if facts.can_propose(pending) {
-            out.push(deal_family(self.deal_options(&facts, None)));
-        }
         out
+    }
+
+    pub(crate) fn optional_scopes(self) -> impl Iterator<Item = DecisionScope> + 'a {
+        let major = self.player.kind == PlayerKind::Major;
+        let offers = self
+            .state()
+            .offers
+            .iter()
+            .enumerate()
+            .filter_map(move |(id, offer)| {
+                (offer.withdrawable(self.actor, self.game.turn, self.player.kind)
+                    || pending_offer_response(self.game, self.actor, offer))
+                .then_some(DecisionScope::Offer(id as u32))
+            });
+        let promises = self
+            .state()
+            .promises
+            .iter()
+            .enumerate()
+            .filter_map(move |(id, promise)| {
+                (major && promise.pending_for(self.actor, self.game.turn))
+                    .then_some(DecisionScope::Promise(id as u32))
+            });
+        let governors = GovernorKind::ALL.into_iter().filter_map(move |kind| {
+            (major
+                && check_governor_leader(&self.player.leader, kind).is_ok()
+                && (self.player.governor_titles > 0
+                    || self.player.governors.iter().any(|g| g.kind == kind.key())))
+            .then_some(DecisionScope::Governor(kind))
+        });
+        let peers = self.player.met.iter().copied().flat_map(move |target| {
+            if major && contact(self.game, self.actor, target) {
+                [
+                    Some(DecisionScope::Relationship(target)),
+                    Some(DecisionScope::Deal(target)),
+                ]
+            } else if !major && validate_quest_recipient(self.game, self.actor, &target).is_ok() {
+                [Some(DecisionScope::QuestRecipient(target)), None]
+            } else {
+                [None; 2]
+            }
+            .into_iter()
+            .flatten()
+        });
+        offers.chain(promises).chain(governors).chain(peers)
+    }
+
+    pub(crate) fn scope_options(&self, scope: DecisionScope) -> Vec<Family> {
+        match scope {
+            DecisionScope::Offer(id) => self.offer_options(id),
+            DecisionScope::Promise(id) => self.promise_options(id),
+            DecisionScope::Governor(kind) => self.governor_options(kind),
+            DecisionScope::QuestRecipient(target) => self.quest_options(target),
+            DecisionScope::Relationship(target) => self.relationship_options(target),
+            DecisionScope::Deal(target) => self.deal_option(target).into_iter().collect(),
+        }
     }
 
     fn state(&self) -> &'a State {
