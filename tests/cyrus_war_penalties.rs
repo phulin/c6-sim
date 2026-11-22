@@ -256,6 +256,7 @@ fn city_state_conquest_and_raze_use_contacts_from_before_capture_visibility() {
     let spare = sim.game.players.get(victim).unwrap().cities[1];
     transfer_city(&sim.rules, &mut sim.game, spare, witness).unwrap();
     sim.game.players.get_mut(victim).unwrap().kind = PlayerKind::CityState;
+    sim.game.systems.environment.carbon = Default::default();
     let late_witness = PlayerId(3);
     sim.game
         .players
