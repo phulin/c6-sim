@@ -358,6 +358,7 @@ fn settle_cities(
     // Share the opening Amenity and Trade Route reads as long as the cities
     // only accrue progress. After a change, query the remaining cities live.
     let mut cached = opening.into_iter();
+    let mut loyalty_transfers = Vec::new();
     for id in cities {
         let Some(c) = game.cities.get(id).filter(|city| city.owner == actor) else {
             cached = Default::default();
@@ -439,24 +440,28 @@ fn settle_cities(
         };
         let border_events = crate::city_economy::settle_borders(rules, game, id, culture);
         let loyalty_before = game.cities.get(id).map(City::loyalty_units);
-        let loyalty_events = crate::diplomacy::settle_city_loyalty_with_food(rules, game, id, food);
+        let loyalty_transfer =
+            crate::diplomacy::record_city_loyalty_with_food(rules, game, id, food);
         let loyalty_changed = game.cities.get(id).map(City::loyalty_units) != loyalty_before;
         // Changed Loyalty can affect Amenity allocation through conditional modifiers.
         if production_changed
             || population_changed
             || !border_events.is_empty()
             || loyalty_changed
-            || !loyalty_events.is_empty()
+            || loyalty_transfer.is_some()
         {
             cached = Default::default();
         }
         events.extend(border_events);
-        events.extend(loyalty_events);
+        loyalty_transfers.extend(loyalty_transfer);
         crate::city_economy::assign_citizens(rules, game, id);
         if !game.flow.pending_events.is_empty() {
             settle_semantic_effects(rules, game, events);
             cached = Default::default();
         }
+    }
+    for transfer in loyalty_transfers {
+        events.extend(transfer.complete(rules, game));
     }
 }
 

@@ -8,7 +8,8 @@ use c6_sim::{
     engine::{self, AttackMode, AttackTarget},
     espionage::{self, Mission, MissionState, Spy},
     ids::*,
-    model::{Era, Game, PlayerKind, Production, Terrain},
+    model::{City, Era, Game, PlayerKind, Production, Terrain, WonderLayout},
+    production,
     rng::Rng,
     systems::SystemCommand,
 };
@@ -65,6 +66,117 @@ fn last_city(founded: bool) -> (Simulator, CityId, UnitId) {
     sim.game.units.get_mut(settler).unwrap().movement = c6_sim::MovementPoints::ZERO;
     support::activate(&mut sim, CHALLENGER);
     (sim, city, settler)
+}
+
+fn neighboring_loyalty_cities() -> (Simulator, CityId, CityId) {
+    let (mut sim, _, _, _, _) = support::fixture();
+    let game = &mut sim.game;
+    game.board.wrap_x = false;
+    let challenger = game.players.get_mut(CHALLENGER).unwrap();
+    challenger.research.selected = Some("pottery".into());
+    challenger.civic_research.selected = Some("code_of_laws".into());
+    challenger.met.insert(OUTGOING);
+    let challenger_city = challenger.cities[0];
+    let state = game.cities.get_mut(challenger_city).unwrap();
+    state.population = 50;
+    state.production = Some(Production::Unit("warrior".into()));
+    let outgoing = game.players.get_mut(OUTGOING).unwrap();
+    outgoing.met.insert(CHALLENGER);
+    for &id in &outgoing.cities {
+        game.cities.get_mut(id).unwrap().population = 1;
+    }
+
+    let rebelling = support::city(game, OUTGOING.0, PlotId(3));
+    let later = support::city(game, OUTGOING.0, PlotId(9));
+    let state = game.cities.get_mut(rebelling).unwrap();
+    state.population = 20;
+    state.food = 5_000;
+    state.set_loyalty(1);
+    let state = game.cities.get_mut(later).unwrap();
+    state.population = 1;
+    state.set_loyalty(1);
+    game.players
+        .get_mut(OUTGOING)
+        .unwrap()
+        .cities
+        .rotate_right(2);
+    (sim, rebelling, later)
+}
+
+#[test]
+fn a_rebelling_city_still_pressures_later_cities_during_its_owners_activation() {
+    let (mut sim, rebelling, later) = neighboring_loyalty_cities();
+    assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, rebelling) < 0);
+    assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, later) > 0);
+    let mut standalone = sim.game.clone();
+    diplomacy::settle_city_loyalty(&sim.rules, &mut standalone, rebelling);
+    assert_ne!(standalone.cities.get(rebelling).unwrap().owner, OUTGOING);
+    assert!(diplomacy::loyalty_change(&sim.rules, &standalone, later) < 0);
+
+    sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
+    let rebelling_owner = sim.game.cities.get(rebelling).unwrap().owner;
+    assert_eq!(
+        sim.game.players.get(rebelling_owner).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    let later = sim.game.cities.get(later).unwrap();
+    assert_eq!(later.owner, OUTGOING);
+    assert!(later.loyalty_units() > City::LOYALTY_SCALE);
+}
+
+#[test]
+fn a_later_city_can_restore_loyalty_before_the_revolt_transfers() {
+    const WONDER: &str = "statue_of_liberty";
+    let (mut sim, rebelling, later) = neighboring_loyalty_cities();
+    let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
+    challenger.civilization = "england".into();
+    challenger.leader = "eleanor".into();
+    let rules = std::sync::Arc::make_mut(&mut sim.rules);
+    let wonder = rules.wonders.get_mut(WONDER).unwrap();
+    wonder.requirements = Default::default();
+    wonder.placement.clear();
+    let cost = wonder.cost;
+    let site = PlotId(8);
+    let game = &mut sim.game;
+    game.cities.get_mut(later).unwrap().territory.insert(site);
+    game.board.get_mut(site).unwrap().owner = Some(OUTGOING);
+    production::select(
+        rules,
+        game,
+        later,
+        Production::Wonder {
+            kind: WONDER.into(),
+            plot: site,
+            layout: WonderLayout::SinglePlot,
+        },
+    )
+    .unwrap();
+    production::add(rules, game, later, cost).unwrap();
+    let mut standalone = game.clone();
+    diplomacy::settle_city_loyalty(rules, &mut standalone, rebelling);
+    assert_eq!(
+        standalone.systems.diplomacy.defections[&rebelling].kind,
+        DefectionKind::CourtOfLove
+    );
+
+    let report = sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
+    assert_eq!(sim.game.world.wonders.get(WONDER), Some(&later));
+    let restored = sim.game.cities.get(rebelling).unwrap();
+    assert_eq!(restored.owner, OUTGOING);
+    assert_eq!(restored.loyalty_units(), City::MAX_LOYALTY_UNITS);
+    assert!(
+        !sim.game
+            .systems
+            .diplomacy
+            .defections
+            .contains_key(&rebelling)
+    );
+    assert!(
+        report
+            .events
+            .iter()
+            .all(|event| !event.contains("rebelled"))
+    );
 }
 
 #[test]
