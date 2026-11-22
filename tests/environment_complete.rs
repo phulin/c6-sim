@@ -1087,12 +1087,10 @@ fn published_fuel_priority_compares_efficiency_stocks_income_and_technology() {
         .insert("uranium".into(), 1);
     assert_eq!(forecast(&g), [("uranium".into(), 1)].into());
 }
-#[test]
-fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
-    use c6_sim::{Command, Simulator, production, query};
-    use std::sync::Arc;
+fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) {
+    use c6_sim::{Command, Simulator};
 
-    let rules = Arc::new(Ruleset::stock());
+    let rules = std::sync::Arc::new(rules);
     let game = new_game(
         &rules,
         GameConfig {
@@ -1112,8 +1110,20 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
         .find(|c| matches!(c, Command::FoundCity { .. }))
         .unwrap();
     sim.execute(actor, found).unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.gold = 10_000;
+    let capital = player.cities[0];
+    (sim, actor, capital)
+}
 
-    let first = sim.game.players.get(actor).unwrap().cities[0];
+#[test]
+fn paid_power_is_replaced_after_owner_income_and_all_city_production() {
+    use c6_sim::{Command, Simulator, production, query};
+
+    let mut rules = Ruleset::stock();
+    rules.technologies.get_mut("pottery").unwrap().cost = 100_000;
+    let (mut sim, actor, first) = owner_power_fixture(rules);
+    let rules = sim.rules.clone();
     let center = sim.game.cities.get(first).unwrap().plot;
     let first_sites: Vec<_> = sim
         .game
@@ -1124,7 +1134,7 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
         .iter()
         .copied()
         .filter(|&p| p != center)
-        .take(3)
+        .take(2)
         .collect();
 
     let unclaimed_land = |p| {
@@ -1153,6 +1163,7 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
         territory: [second_center, second_campus].into(),
         population: 1,
         hp: 200,
+        loyalty: 100,
         ..Default::default()
     });
     sim.game.players.get_mut(actor).unwrap().cities.push(second);
@@ -1187,63 +1198,158 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
         "campus",
         &["research_lab"],
     );
-    place(
+    let industry = place(
         &mut sim.game,
         first,
         first_sites[1],
         "industrial_zone",
-        &["coal_power_plant"],
+        &["factory"],
     );
-    let dam = place(&mut sim.game, first, first_sites[2], "dam", &[]);
 
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.technologies.insert("electricity".into());
-    player.resources.insert("coal".into(), 1);
+    player.technologies.insert("nuclear_fission".into());
+    player.resources.insert("uranium".into(), 1);
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());
-    let hydro = Production::Building("hydroelectric_dam".into());
-    production::select(&rules, &mut sim.game, first, hydro.clone()).unwrap();
-    let cost = query::production_cost_in_city(&rules, &sim.game, first, &hydro).unwrap();
+    let plant = Production::Building("nuclear_power_plant".into());
+    production::select(&rules, &mut sim.game, first, plant.clone()).unwrap();
+    let cost = query::production_cost_in_city(&rules, &sim.game, first, &plant).unwrap();
     production::add(&rules, &mut sim.game, first, cost).unwrap();
-    production::select(
-        &rules,
-        &mut sim.game,
-        second,
-        Production::Unit("scout".into()),
-    )
-    .unwrap();
+    let scout = Production::Unit("scout".into());
+    production::select(&rules, &mut sim.game, second, scout.clone()).unwrap();
+    let science_income = |game: &Game| {
+        query::city_yields(&rules, game, first).science
+            + query::city_yields(&rules, game, second).science
+    };
+    let science_progress = |game: &Game| {
+        game.players
+            .get(actor)
+            .unwrap()
+            .research
+            .invested("pottery")
+    };
+    let production_progress = |game: &Game| {
+        game.cities
+            .get(second)
+            .unwrap()
+            .production_bank
+            .invested(&scout)
+    };
+    let advance = |sim: &mut Simulator| {
+        sim.execute(actor, Command::EndTurn).unwrap();
+        let other = sim.game.active_player;
+        let player = sim.game.players.get_mut(other).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        sim.execute(other, Command::EndTurn).unwrap();
+    };
 
-    let mut projected = sim.game.clone();
-    on_player_turn(&rules, &mut projected, actor);
-    assert_eq!(effective_power(&rules, &projected, first).supplied, 3);
-    assert_eq!(effective_power(&rules, &projected, second).supplied, 1);
-    let pre_completion_science = query::city_yields(&rules, &projected, first).science
-        + query::city_yields(&rules, &projected, second).science;
-    let initial_science = sim
-        .game
-        .players
-        .get(actor)
+    let initial_science = science_progress(&sim.game);
+    let unpowered_science = science_income(&sim.game);
+    let mut before_dispatch = sim.game.clone();
+    before_dispatch
+        .districts
+        .get_mut(industry)
         .unwrap()
-        .research
-        .invested("pottery");
-    assert!(pre_completion_science + initial_science < rules.technologies["pottery"].cost);
+        .buildings
+        .install("nuclear_power_plant".into());
+    // Completion changes regional Production even before the plant supplies Power.
+    let unpowered_production = query::city_yields(&rules, &before_dispatch, second).production;
+    advance(&mut sim);
+    assert_eq!(
+        science_progress(&sim.game) - initial_science,
+        unpowered_science
+    );
+    assert_eq!(production_progress(&sim.game), unpowered_production);
+    assert!(
+        sim.game
+            .districts
+            .get(industry)
+            .unwrap()
+            .buildings
+            .is_installed("nuclear_power_plant")
+    );
+    let dispatch = &sim.game.systems.environment.power_dispatch[&actor];
+    assert_eq!(dispatch.generation[0].source.district, industry);
+    assert_eq!(dispatch.generation[0].fuel_spent, 1);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 0);
+    assert_eq!(effective_power(&rules, &sim.game, second).supplied, 3);
+
+    production::select(&rules, &mut sim.game, first, scout.clone()).unwrap();
+    let initial_science = science_progress(&sim.game);
+    let initial_production = production_progress(&sim.game);
+    let powered_science = science_income(&sim.game);
+    let powered_production = query::city_yields(&rules, &sim.game, second).production;
+    assert!(powered_science > unpowered_science);
+    assert!(powered_production > unpowered_production);
+    advance(&mut sim);
+    assert_eq!(
+        science_progress(&sim.game) - initial_science,
+        powered_science
+    );
+    assert_eq!(
+        production_progress(&sim.game) - initial_production,
+        powered_production
+    );
+    assert_eq!(effective_power(&rules, &sim.game, second).supplied, 0);
+    assert_eq!(sim.game.world.co2, 768);
+}
+
+#[test]
+fn resources_collected_after_income_update_stock_gated_city_yields() {
+    use c6_sim::{
+        Command,
+        ordinary_content::{CityCondition, PolicyEffect},
+        production, query,
+    };
+
+    let mut rules = Ruleset::stock();
+    let policy = rules.policies.get_mut("urban_planning").unwrap();
+    policy.requirements.resource = Some("iron".into());
+    policy.effects.push(PolicyEffect::CityYields(
+        CityCondition::All,
+        Yields {
+            science: 500,
+            ..Yields::ZERO
+        },
+    ));
+    let (mut sim, actor, city) = owner_power_fixture(rules);
+    let scout = Production::Unit("scout".into());
+    production::select(&sim.rules, &mut sim.game, city, scout.clone()).unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("foreign_trade".into());
+    player.civics.insert("code_of_laws".into());
+    player
+        .policies
+        .extend(["urban_planning".into(), "discipline".into()]);
+    let initial_science = player.research.invested("pottery");
+    let without_iron = query::city_yields(&sim.rules, &sim.game, city);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 1);
+    let with_iron = query::city_yields(&sim.rules, &sim.game, city);
+    assert!(with_iron.science > without_iron.science);
+    assert!(with_iron.production > without_iron.production);
 
     sim.execute(actor, Command::EndTurn).unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.resources.remove("iron");
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .resource_income
+        .insert(actor, [("iron".into(), 1)].into());
     let other = sim.game.active_player;
     let player = sim.game.players.get_mut(other).unwrap();
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());
     sim.execute(other, Command::EndTurn).unwrap();
 
-    assert!(
-        sim.game
-            .districts
-            .get(dam)
-            .unwrap()
-            .buildings
-            .is_installed("hydroelectric_dam")
-    );
-    assert_eq!(effective_power(&sim.rules, &sim.game, second).supplied, 3);
     assert_eq!(
         sim.game
             .players
@@ -1252,9 +1358,17 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
             .research
             .invested("pottery")
             - initial_science,
-        pre_completion_science
+        without_iron.science
     );
-    assert_eq!(sim.game.world.co2, 3280);
+    assert_eq!(
+        sim.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .invested(&scout),
+        with_iron.production
+    );
 }
 
 #[test]
@@ -1367,7 +1481,9 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             _ => Terrain::Grassland,
         };
         g.board.cliff_edges.clear();
-        for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+        for (_, player) in g.players.iter_mut() {
+            player.known_cliff_edges.clear();
+        }
         for p in &mut g.board.plots {
             p.terrain = terrain;
             p.river = kind == DisasterKind::Flood;

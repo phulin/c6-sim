@@ -206,11 +206,6 @@ fn settle_owner_economy(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
-    // Power uses the stockpile after strategic resource income and unit upkeep.
-    crate::unit_economy::settle_resources(rules, game, actor);
-    if !game.players.get(actor).unwrap().cities.is_empty() {
-        crate::environment::settle_activation_power(rules, game, actor);
-    }
     // Capture travel speed before production can launch or accelerate an expedition.
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
     let mut opening_cities = settle_owner_income(rules, game, actor, events);
@@ -219,13 +214,44 @@ fn settle_owner_economy(
         opening_cities = OwnerIncome::read(rules, game, actor).cities;
     }
     crate::culture::settle_great_people_points(rules, game, actor);
+    crate::unit_economy::settle_resources(rules, game, actor);
+    if city_yields_depend_on_stock(rules, game, actor) {
+        opening_cities.opening.clear();
+        opening_cities.queries.invalidate_amenities();
+    }
     settle_cities(rules, game, actor, events, opening_cities);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 
     settle_semantic_effects(rules, game, events);
+    // Income and city settlement use the preceding paid Power. Settle new
+    // fuel deliveries with the operating plants and owners after the city pass.
+    if !game.players.get(actor).unwrap().cities.is_empty() {
+        crate::environment::settle_activation_power(rules, game, actor);
+    }
     events.extend(crate::systems::settle_post_city_economy(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     crate::government::finish_settlement(game, actor);
+}
+
+fn city_yields_depend_on_stock(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    let player = game.players.get(actor).unwrap();
+    player.policies.iter().any(|key| {
+        rules
+            .policies
+            .get(key)
+            .is_some_and(|policy| policy.requirements.resource.is_some())
+    }) || player.cities.iter().any(|&id| {
+        let Some(Production::Project(key)) = &game.cities.get(id).unwrap().production else {
+            return false;
+        };
+        rules.projects.get(key).is_some_and(|project| {
+            project.requirements.resource.is_some()
+                && project
+                    .district_economy
+                    .as_ref()
+                    .is_some_and(|economy| economy.conversion.is_some())
+        })
+    })
 }
 
 struct CitySettlement {
