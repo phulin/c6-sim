@@ -3,6 +3,8 @@ use super::*;
 const LEVEL_TWO_EXPERIENCE: u32 = 8000;
 const LEVEL_THREE_EXPERIENCE: u32 = 24000;
 const STANDARD_EUREKA_INTERVAL: u64 = 30;
+pub(crate) const CULTURE_SHARE_DIVISOR: i32 = 10;
+pub(crate) const TOURISM_SHARE_DIVISOR: i32 = 5;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Alliance {
@@ -68,6 +70,9 @@ impl Alliance {
     }
     fn grants_shared_visibility(&self) -> bool {
         self.kind == AllianceKind::Military && self.level() >= 2
+    }
+    fn shares_city_culture(&self) -> bool {
+        self.kind == AllianceKind::Cultural && self.level() >= 3
     }
 }
 
@@ -245,7 +250,18 @@ pub fn alliance_shared_suzerain(game: &Game, actor: PlayerId, cs: PlayerId) -> b
                 .is_some_and(|p| suzerain(game, cs) == Some(p))
     })
 }
-/// Cultural sharing is based on the partner's city subtotal, not the receiving empire.
+pub(crate) fn cultural_alliance_partner(game: &Game, actor: PlayerId) -> Option<PlayerId> {
+    game.systems
+        .diplomacy
+        .alliances
+        .values()
+        .find_map(|alliance| {
+            let partner = alliance.partner(actor)?;
+            (alliance.shares_city_culture() && alliance.active(game)).then_some(partner)
+        })
+}
+
+/// Compute the Level 3 share from supplied city subtotals in hundredths.
 pub fn alliance_culture_sharing(
     game: &Game,
     actor: PlayerId,
@@ -253,10 +269,11 @@ pub fn alliance_culture_sharing(
     city_culture: i32,
     city_tourism: i32,
 ) -> (i32, i32) {
-    if alliance(game, actor, partner)
-        .is_some_and(|a| a.kind == AllianceKind::Cultural && a.level() >= 3)
-    {
-        (city_culture / 10, city_tourism / 5)
+    if alliance(game, actor, partner).is_some_and(Alliance::shares_city_culture) {
+        (
+            city_culture / CULTURE_SHARE_DIVISOR,
+            city_tourism / TOURISM_SHARE_DIVISOR,
+        )
     } else {
         (0, 0)
     }

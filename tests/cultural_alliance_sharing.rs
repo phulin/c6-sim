@@ -1,0 +1,443 @@
+use c6_sim::{
+    civilization::CivilizationSelection,
+    culture::{self, CityBonusKind, Slot, Work, WorkKind},
+    diplomacy::{Alliance, AllianceKind},
+    engine::{Command, Simulator},
+    government::GovernmentPhase,
+    ids::*,
+    model::*,
+    query, religion,
+    rules::{DistrictAdjacencyRule, DistrictAdjacencySource, ProjectDef, Ruleset},
+    setup::{DifficultySettings, GameConfig, GameDifficulty, new_game_with_roster},
+    visibility,
+};
+use std::{num::NonZeroU8, sync::Arc};
+
+const A: PlayerId = PlayerId(0);
+const B: PlayerId = PlayerId(1);
+const C: PlayerId = PlayerId(2);
+const D: PlayerId = PlayerId(3);
+
+fn fixture() -> (Simulator, CityId) {
+    let mut rules = Ruleset::stock();
+    rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
+    rules.improvements.get_mut("mine").unwrap().tourism = 103;
+    rules.projects.insert(
+        "fixture_project".into(),
+        ProjectDef {
+            cost: 1_000_000,
+            ..Default::default()
+        },
+    );
+    let mut game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            width: 26,
+            height: 16,
+            major_players: 4,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+        &vec![
+            CivilizationSelection {
+                civilization: "rome".into(),
+                leader: "trajan".into(),
+            };
+            4
+        ],
+    )
+    .unwrap();
+    for peer in [B, C] {
+        let player = game.players.get_mut(peer).unwrap();
+        player.civics.insert("early_empire".into());
+        player.met.insert(A);
+    }
+    game.players.get_mut(A).unwrap().met.extend([B, C]);
+    let mut sim = Simulator::new(rules.into(), game).unwrap();
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(A, found).unwrap();
+    let home = sim.game.players.get(A).unwrap().cities[0];
+    sim.execute(
+        A,
+        Command::SetProduction {
+            city: home,
+            production: Production::Project("fixture_project".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        A,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        A,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    sim.game.systems.environment.hazards.clear();
+    sim.game.turn = 2;
+    sim.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(A, B),
+        Alliance {
+            a: A,
+            b: B,
+            kind: AllianceKind::Cultural,
+            experience: 23_999,
+            until: 30,
+            boost_elapsed: 0,
+        },
+    );
+    sim.game.diplomacy.relation_mut(A, B).alliance = true;
+    (sim, home)
+}
+
+fn alliance(game: &mut Game) -> &mut Alliance {
+    game.systems
+        .diplomacy
+        .alliances
+        .get_mut(&Diplomacy::key(A, B))
+        .unwrap()
+}
+
+fn neutral_plot(game: &Game) -> PlotId {
+    game.board
+        .ids()
+        .find(|&id| {
+            let plot = game.board.get(id).unwrap();
+            plot.owner.is_none() && plot.wonder.is_none() && plot.terrain == Terrain::Grassland
+        })
+        .unwrap()
+}
+
+fn partner_city(game: &mut Game) -> CityId {
+    let plot = neutral_plot(game);
+    let city = game.cities.insert(City {
+        owner: B,
+        founder: B,
+        plot,
+        population: 1,
+        loyalty: 100,
+        territory: [plot].into(),
+        ..City::default()
+    });
+    let player = game.players.get_mut(B).unwrap();
+    player.cities.push(city);
+    if player.capital.is_none() {
+        player.capital = Some(city);
+    }
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.city = Some(city);
+    tile.feature = None;
+    tile.resource = None;
+    tile.owner = Some(B);
+    city
+}
+
+fn district(game: &mut Game, city: CityId, kind: &str, plot: PlotId) -> DistrictId {
+    let id = game.districts.insert(District {
+        kind: kind.into(),
+        plot,
+        city,
+        ..District::default()
+    });
+    let city = game.cities.get_mut(city).unwrap();
+    city.districts.push(id);
+    city.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(city.owner);
+    tile.district = Some(id);
+    id
+}
+
+fn recurring_culture(sim: &Simulator, actor: PlayerId) -> i32 {
+    query::player_recurring_culture(&sim.rules, &sim.game, actor)
+}
+
+#[test]
+fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
+    let (mut sim, a_city) = fixture();
+    let b_cities = [partner_city(&mut sim.game), partner_city(&mut sim.game)];
+    let rules = Arc::make_mut(&mut sim.rules);
+    let square = rules.districts.get_mut("theater_square").unwrap();
+    square.base_yields.culture = 109;
+    square.adjacency_rules.clear();
+    for city in b_cities {
+        let plot = neutral_plot(&sim.game);
+        district(&mut sim.game, city, "theater_square", plot);
+    }
+    let donor_religion = sim.game.world.religions.insert(Religion {
+        founder: B,
+        name: "Fixture".into(),
+        beliefs: ["lay_ministry".into()].into(),
+        holy_city: Some(b_cities[0]),
+    });
+    sim.game.players.get_mut(B).unwrap().religion = Some(donor_religion);
+    sim.game
+        .cities
+        .get_mut(b_cities[0])
+        .unwrap()
+        .religion_followers
+        .insert(donor_religion, 1);
+    assert_eq!(
+        religion::founder_recurring_yields(&sim.rules, &sim.game, B).culture,
+        100
+    );
+    sim.game.world.difficulty = Some(DifficultySettings {
+        level: GameDifficulty::Deity,
+        human_player: C,
+    });
+
+    let a_local = query::city_yields(&sim.rules, &sim.game, a_city);
+    let b_local = b_cities.map(|city| query::city_yields(&sim.rules, &sim.game, city).culture);
+    let b_total = b_local.iter().map(|&value| i64::from(value)).sum::<i64>();
+    let b_share = b_total / 10;
+    assert!(b_share > b_local.iter().map(|&value| i64::from(value / 10)).sum());
+    let a_percent = query::recurring_culture_percent(&sim.rules, &sim.game, A);
+    let b_percent = query::recurring_culture_percent(&sim.rules, &sim.game, B);
+    assert!(a_percent > 0 && b_percent > 0);
+    let before_c = recurring_culture(&sim, C);
+    let before_science = query::player_recurring_science(&sim.rules, &sim.game, A);
+    let mut level_two = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    let level_two_income = recurring_culture(&level_two, A);
+    assert_eq!(
+        level_two_income,
+        query::apply_recurring_culture(i64::from(a_local.culture), a_percent)
+    );
+
+    alliance(&mut sim.game).experience = 24_000;
+    let expected = query::apply_recurring_culture(i64::from(a_local.culture) + b_share, a_percent);
+    assert_eq!(recurring_culture(&sim, A), expected);
+    assert_eq!(
+        recurring_culture(&sim, B),
+        query::apply_recurring_culture(b_total + 100 + i64::from(a_local.culture / 10), b_percent)
+    );
+    assert_eq!(recurring_culture(&sim, C), before_c);
+    assert_eq!(
+        query::player_recurring_science(&sim.rules, &sim.game, A),
+        before_science
+    );
+    assert_eq!(query::city_yields(&sim.rules, &sim.game, a_city), a_local);
+    sim.execute(A, Command::EndTurn).unwrap();
+    level_two.execute(A, Command::EndTurn).unwrap();
+    let a = sim.game.players.get(A).unwrap();
+    assert_eq!(a.civic_research.invested("code_of_laws"), expected);
+    assert_eq!(
+        sim.game.systems.culture.lifetime_culture[&A],
+        level_two.game.systems.culture.lifetime_culture[&A]
+            + i64::from(expected - level_two_income)
+    );
+    assert_eq!(
+        sim.game.systems.city_economy.cities[&a_city].border_culture,
+        level_two.game.systems.city_economy.cities[&a_city].border_culture
+    );
+}
+
+fn writing(game: &mut Game, owner: PlayerId, city: CityId) {
+    game.systems.culture.works.push(Work {
+        kind: WorkKind::Writing,
+        era: Era::Ancient,
+        name: "Fixture work".into(),
+        creator: "fixture_writer".into(),
+        origin: owner,
+        location: Slot {
+            city,
+            building: "palace".into(),
+            index: 0,
+        }
+        .into(),
+    });
+}
+
+fn mine(game: &mut Game, plot: PlotId) {
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(B);
+    tile.improvement = Some(Improvement {
+        kind: "mine".into(),
+        pillaged: false,
+    });
+}
+
+#[test]
+fn tourism_share_uses_current_city_sources_and_recipient_pressure() {
+    let (mut sim, a_city) = fixture();
+    let b_city = partner_city(&mut sim.game);
+    let other_city = partner_city(&mut sim.game);
+    for city in [b_city, other_city] {
+        let plot = neutral_plot(&sim.game);
+        mine(&mut sim.game, plot);
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .territory
+            .insert(plot);
+    }
+    writing(&mut sim.game, A, a_city);
+    writing(&mut sim.game, B, b_city);
+    let religion = sim.game.world.religions.insert(Religion {
+        founder: B,
+        name: "Fixture".into(),
+        beliefs: Default::default(),
+        holy_city: Some(b_city),
+    });
+    let donor = sim.game.players.get_mut(B).unwrap();
+    donor.religion = Some(religion);
+    donor
+        .technologies
+        .extend(["printing".into(), "computers".into()]);
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civics
+        .insert("environmentalism".into());
+    sim.game
+        .players
+        .get_mut(C)
+        .unwrap()
+        .civics
+        .insert("the_enlightenment".into());
+    sim.game.players.get_mut(C).unwrap().government = "democracy".into();
+
+    let plot = neutral_plot(&sim.game);
+    let neighbor = sim.game.board.neighbors(plot)[0];
+    assert!(sim.game.board.set_river(plot, neighbor, true));
+    district(&mut sim.game, b_city, "campus", plot);
+    let campus = Arc::make_mut(&mut sim.rules)
+        .districts
+        .get_mut("campus")
+        .unwrap();
+    campus.adjacency.science = 107;
+    campus.adjacency_rules = vec![DistrictAdjacencyRule {
+        source: DistrictAdjacencySource::River,
+        per: NonZeroU8::MIN,
+        percent: 100,
+    }];
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .cities
+        .entry(b_city)
+        .or_default()
+        .insert(CityBonusKind::AdjacencyTourism, 1);
+    let kenzo_tourism = culture::tourism_with_rules(&sim.rules, &sim.game, B)
+        - culture::tourism(&sim.rules, &sim.game, B);
+    assert_eq!(kenzo_tourism, 133);
+
+    let owned = culture::tourism_sources(&sim.rules, &sim.game, B);
+    assert_eq!(owned.secular, (206 + 400) * 125 / 100);
+    assert_eq!(owned.religious, 1000);
+    let secular = (owned.secular + i64::from(kenzo_tourism)) / 5;
+    let religious = owned.religious / 5;
+    let own = i64::from(culture::tourism_with_rules(&sim.rules, &sim.game, A));
+    assert_eq!(own, 250);
+
+    // The donor's player-level plot output and accumulated pressure are outside city Tourism.
+    let unassigned = neutral_plot(&sim.game);
+    mine(&mut sim.game, unassigned);
+    culture::accrue_tourism(&mut sim.game, B, C, 12345);
+    let donor_before = culture::tourism_with_rules(&sim.rules, &sim.game, B);
+    assert!(i64::from(donor_before) > owned.secular + owned.religious + i64::from(kenzo_tourism));
+    assert_eq!(
+        culture::tourism_to_with_rules(&sim.rules, &sim.game, A, C),
+        200
+    );
+
+    alliance(&mut sim.game).experience = 24_000;
+    let total = (own + secular + religious) as i32;
+    assert_eq!(culture::tourism_with_rules(&sim.rules, &sim.game, A), total);
+    assert_eq!(
+        culture::tourism_with_rules(&sim.rules, &sim.game, B),
+        donor_before + (own / 5) as i32
+    );
+    assert_eq!(culture::tourism_with_rules(&sim.rules, &sim.game, C), 0);
+    assert_eq!(
+        culture::tourism_sources_in_city(&sim.rules, &sim.game, A, a_city).secular,
+        own
+    );
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, A)
+        .unwrap()
+        .domains
+        .culture
+        .unwrap();
+    assert_eq!(view.tourism, total);
+    assert_eq!(view.works.len(), 1);
+    assert!(view.works.iter().all(|(_, w)| w.origin == A));
+    assert!(view.slots.iter().all(|s| s.city == a_city));
+    assert!(view.lifetime_pressure.is_empty());
+
+    let vs_b = i64::from(total) * 125 / 100;
+    let vs_c = (own + secular + religious / 2) * 80 / 100;
+    assert_eq!(
+        culture::tourism_to_with_rules(&sim.rules, &sim.game, A, B),
+        vs_b
+    );
+    assert_eq!(culture::tourism_to(&sim.rules, &sim.game, A, C), vs_c);
+    sim.execute(A, Command::EndTurn).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.tourism_by_target[&A],
+        [(B, vs_b), (C, vs_c)].into()
+    );
+    assert_eq!(sim.game.systems.culture.tourism_by_target[&B][&C], 12345);
+    assert!(!sim.game.players.get(A).unwrap().met.contains(&D));
+}
+
+#[test]
+fn sharing_follows_ownership_anarchy_war_death_and_expiry() {
+    let (mut sim, _) = fixture();
+    let b_city = partner_city(&mut sim.game);
+    let b_plot = sim.game.cities.get(b_city).unwrap().plot;
+    writing(&mut sim.game, B, b_city);
+    let normal_culture = recurring_culture(&sim, A);
+    alliance(&mut sim.game).experience = 24_000;
+    let shared_culture = recurring_culture(&sim, A);
+    assert!(shared_culture > normal_culture);
+    assert_eq!(culture::tourism(&sim.rules, &sim.game, A), 40);
+
+    let anarchy = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    sim.game.players.get_mut(A).unwrap().government_phase = anarchy.clone();
+    assert_eq!(recurring_culture(&sim, A), 0);
+    sim.game.players.get_mut(A).unwrap().government_phase = GovernmentPhase::Stable;
+    sim.game.players.get_mut(B).unwrap().government_phase = anarchy;
+    assert_eq!(recurring_culture(&sim, A), normal_culture);
+    sim.game.players.get_mut(B).unwrap().government_phase = GovernmentPhase::Stable;
+
+    let assert_inactive = |game| {
+        let changed = Simulator {
+            rules: Arc::clone(&sim.rules),
+            game,
+        };
+        assert_eq!(recurring_culture(&changed, A), normal_culture);
+        assert_eq!(culture::tourism(&changed.rules, &changed.game, A), 0);
+    };
+    let mut expired = sim.game.clone();
+    alliance(&mut expired).until = expired.turn;
+    assert_inactive(expired);
+    let mut war = sim.game.clone();
+    war.diplomacy.relation_mut(A, B).at_war = true;
+    assert_inactive(war);
+    let mut eliminated = sim.game.clone();
+    eliminated.players.get_mut(B).unwrap().alive = false;
+    assert_inactive(eliminated);
+    sim.game.cities.get_mut(b_city).unwrap().owner = C;
+    sim.game.board.get_mut(b_plot).unwrap().owner = Some(C);
+    assert_inactive(sim.game);
+}

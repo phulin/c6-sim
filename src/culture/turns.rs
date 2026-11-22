@@ -1,3 +1,4 @@
+use super::tourism::{adjacency_tourism, tourism_pressure};
 use super::*;
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     crate::culture::turn_upkeep(rules, game, actor);
@@ -8,6 +9,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         return vec![];
     }
     let points = great_people_points_per_turn(rules, game, actor);
+    let sources = std::cell::OnceCell::new();
     let targets: Vec<_> = p
         .met
         .iter()
@@ -19,7 +21,17 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                     .get(id)
                     .is_some_and(|q| q.alive && q.kind == PlayerKind::Major)
         })
-        .map(|target| (target, tourism_to_with_rules(rules, game, actor, target)))
+        .map(|target| {
+            let pressure = tourism_pressure(rules, game, actor, target, || {
+                *sources.get_or_init(|| {
+                    (
+                        tourism_sources(rules, game, actor),
+                        adjacency_tourism(rules, game, actor),
+                    )
+                })
+            });
+            (target, pressure)
+        })
         .collect();
     for (target, amount) in targets {
         accrue_tourism(game, actor, target, amount);
@@ -339,13 +351,17 @@ pub fn validate_state(game: &Game) -> Vec<String> {
         }
         match &w.location {
             WorkLocation::Slotted(slot) => {
-                if !used.insert(slot.clone()) { errors.push("duplicate great work slot".into()); }
+                if !used.insert(slot.clone()) {
+                    errors.push("duplicate great work slot".into());
+                }
                 if !inventory_slots(game, slot.city).contains(slot) || !accepts(slot, w.kind) {
                     errors.push("invalid great work location".into());
                 }
             }
             WorkLocation::Reserve { owner } => {
-                if !game.players.contains(*owner) { errors.push("invalid great work reserve owner".into()); }
+                if !game.players.contains(*owner) {
+                    errors.push("invalid great work reserve owner".into());
+                }
             }
         }
     }

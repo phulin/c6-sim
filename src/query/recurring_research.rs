@@ -1,6 +1,7 @@
-use super::{at_war, city_yields, modifiers};
+use super::{at_war, city_yields, modifiers, owner_city_yields};
 use crate::{
     civilization::{self, complete},
+    diplomacy::{CULTURE_SHARE_DIVISOR, cultural_alliance_partner},
     ids::PlayerId,
     model::Game,
     modifier::{Context, Effect, Target},
@@ -110,21 +111,41 @@ impl<'a> RecurringResearchIncome<'a> {
 
     pub(crate) fn with_city_total(&self, kind: ResearchKind, city_total: i64) -> i32 {
         let (rules, game, actor) = (self.rules, self.game, self.actor);
-        let (civilization, percent) = match kind {
+        let (civilization, alliance, percent) = match kind {
             ResearchKind::Technology => (
-                complete::recurring_science(rules, game, actor),
+                i64::from(complete::recurring_science(rules, game, actor)),
+                0,
                 recurring_science_percent(rules, game, actor),
             ),
             ResearchKind::Civic => (
-                complete::recurring_culture(rules, game, actor),
+                i64::from(complete::recurring_culture(rules, game, actor)),
+                shared_city_culture(rules, game, actor),
                 recurring_culture_percent(rules, game, actor),
             ),
         };
         let national = i64::from(research_yield(kind, self.policy))
             + i64::from(research_yield(kind, self.founder))
-            + i64::from(civilization);
+            + civilization
+            + alliance;
         apply_recurring_science(city_total.saturating_add(national), percent)
     }
+}
+
+fn shared_city_culture(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
+    let Some(partner) = cultural_alliance_partner(game, actor) else {
+        return 0;
+    };
+    let cities: Vec<_> = game
+        .players
+        .get(partner)
+        .into_iter()
+        .flat_map(|p| p.cities.iter().copied())
+        .filter(|&id| game.cities.get(id).is_some_and(|c| c.owner == partner))
+        .collect();
+    let subtotal = owner_city_yields(rules, game, partner, &cities)
+        .map(|(_, yields)| i64::from(yields.culture))
+        .sum::<i64>();
+    subtotal.max(0) / i64::from(CULTURE_SHARE_DIVISOR)
 }
 
 fn research_yield(kind: ResearchKind, yields: Yields) -> i32 {
