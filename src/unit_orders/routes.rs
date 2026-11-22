@@ -72,6 +72,21 @@ pub fn plan_move_to(
     plan_move_to_route(rules, o, id, destination).map(|route| route.plots)
 }
 
+pub(crate) fn validate_move_to_endpoint(
+    origin: PlotId,
+    geometry: HexGeometry,
+    destination: PlotId,
+    charted: impl FnOnce(PlotId) -> bool,
+) -> Result<(), &'static str> {
+    if destination == origin {
+        return Err("unit is already at the Move To destination");
+    }
+    if geometry.hex(destination).is_none() || !charted(destination) {
+        return Err("Move To destination must be a known plot");
+    }
+    Ok(())
+}
+
 pub(crate) fn plan_move_to_route(
     rules: &Ruleset,
     o: &Observation,

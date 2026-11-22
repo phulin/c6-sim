@@ -1686,7 +1686,7 @@ pub fn promotion_level(game: &Game, id: UnitId) -> u32 {
         .unwrap_or_else(|| game.units.get(id).map_or(0, |u| u.promotions.len() as u32))
 }
 
-fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool {
+pub(crate) fn hostile_entry_kind(rules: &Ruleset, mover: &Unit, target_kind: &str) -> bool {
     military(rules, mover)
         && target_kind != "spy"
         && target_kind != "trader"

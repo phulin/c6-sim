@@ -13,6 +13,9 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod observed;
+pub(crate) use observed::Navigation;
+use observed::{Facts, Occupant};
 mod transit;
 pub(crate) use transit::{
     PreparedTransit, TransitBudget, TransitWaypoint, observed_transit_budget,
@@ -631,24 +634,7 @@ pub(crate) fn observed_territorial_entry_allowed(
     unit: &Unit,
     owner: Option<crate::ids::PlayerId>,
 ) -> bool {
-    let exempt = rules
-        .units
-        .get(unit.kind.as_str())
-        .is_some_and(|d| ignores_closed_borders(&unit.kind, d.class))
-        || unit.kind == "archaeologist"
-            && o.unit_movement
-                .get(&id)
-                .is_some_and(|c| c.archaeologist_borders);
-    border_permission(
-        owner.is_none_or(|owner| owner == o.player_id),
-        owner
-            .and_then(|owner| o.known_players.get(&owner))
-            .is_none_or(|p| p.at_war),
-        owner
-            .and_then(|owner| o.known_players.get(&owner))
-            .is_some_and(|p| p.open_borders),
-        exempt,
-    )
+    Facts::Snapshot(o).territorial_entry(rules, unit, o.unit_movement.get(&id), owner)
 }
 
 pub(crate) fn ignores_closed_borders(kind: &str, class: UnitClass) -> bool {
@@ -838,168 +824,157 @@ fn observed_zone_of_control_for(
     to: PlotId,
     target: ZoneOfControlTarget,
 ) -> bool {
-    observation.known_tiles.contains_key(&to)
-        && observation.units.iter().any(|(id, view)| {
-            view.owner != observation.player_id
-                && view.hp > 0
-                && observation.visible.contains(&view.plot)
-                && geometry.distance(view.plot, to) == Some(1)
-                && rules.units.get(&view.kind).is_some_and(|definition| {
-                    let fact = observation.zone_of_control_facts.get(id);
-                    target.source_projects(
-                        definition,
-                        fact == Some(&ZoneOfControlFact::Suppression),
-                        view.embarked,
-                        || {
-                            observation
-                                .known_players
-                                .get(&view.owner)
-                                .is_some_and(|player| player.at_war)
-                        },
-                        |religion| matches!(fact, Some(ZoneOfControlFact::OpposesReligions(opposed)) if opposed.contains(&religion)),
-                    )
-                })
+    fact_zone_of_control(rules, Facts::Snapshot(observation), geometry, to, target)
+}
+
+fn fact_zone_of_control(
+    rules: &Ruleset,
+    facts: Facts<'_>,
+    geometry: HexGeometry,
+    to: PlotId,
+    target: ZoneOfControlTarget,
+) -> bool {
+    if facts.tile(to).is_none() {
+        return false;
+    }
+    let mut adjacent = [PlotId(0); 6];
+    geometry
+        .neighbors_into(to, &mut adjacent)
+        .iter()
+        .copied()
+        .any(|from| {
+            facts.visible(from)
                 && target.crosses_edge(
+                    || facts.river(from, to),
                     || {
-                        observation
-                            .known_river_edges
-                            .contains(&(view.plot.min(to), view.plot.max(to)))
+                        !(facts.deck(rules, from) || facts.deck(rules, to))
+                            || facts.land_edge(rules, from, to)
                     },
-                    || {
-                        !(crate::bridges::observed_deck(rules, observation, view.plot)
-                            || crate::bridges::observed_deck(rules, observation, to))
-                            || crate::bridges::observed_land_edge(rules, observation, view.plot, to)
-                    },
-                    || crate::canals::observed_naval_edge(observation, view.plot, to),
+                    || facts.naval_edge(from, to),
                 )
+                && facts.units_at(rules, from, |occupant| {
+                    occupant.owner != facts.actor()
+                        && occupant.hp > 0
+                        && rules.units.get(occupant.kind).is_some_and(|definition| {
+                            facts.projects_zoc(occupant, definition, target)
+                        })
+                })
         })
 }
 
-/// Missing destination facts keep the order conditional. Each member of an
-/// escort formation must pass the same observed terrain and stacking checks.
-pub(crate) fn observed_member_can_enter<'a>(
-    rules: &Ruleset,
-    o: &Observation,
-    id: UnitId,
-    unit: &Unit,
-    plot: PlotId,
-    occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
-) -> bool {
-    observed_member_landing(rules, o, id, unit, plot, occupants).can_stop()
-}
+type OccupantTest<'a, 'f> = dyn FnMut(Occupant<'a>) -> bool + 'f;
 
 pub(crate) fn observed_member_landing<'a>(
     rules: &Ruleset,
-    o: &Observation,
+    o: &'a Observation,
     id: UnitId,
     unit: &Unit,
     plot: PlotId,
     occupants: impl Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
 ) -> Landing {
-    if !crate::unit_orders::has_route_domain(rules, unit)
-        || crate::cliffs::observed_blocked(rules, o, id, unit, plot)
-    {
+    fact_member_landing(rules, Facts::Snapshot(o), id, unit, plot, |test| {
+        occupants
+            .filter(|(_, view)| view.plot == plot)
+            .map(|(id, view)| Occupant::snapshot(id, view))
+            .any(test)
+    })
+}
+
+fn fact_member_landing<'a>(
+    rules: &Ruleset,
+    facts: Facts<'a>,
+    id: UnitId,
+    unit: &Unit,
+    plot: PlotId,
+    occupants: impl FnOnce(&mut OccupantTest<'a, '_>) -> bool,
+) -> Landing {
+    if !crate::unit_orders::has_route_domain(rules, unit) || facts.cliff(rules, unit, plot) {
         return Landing::Blocked;
     }
-    let Some(tile) = o.known_tiles.get(&plot) else {
+    let Some(tile) = facts.tile(plot) else {
         return Landing::Open;
     };
-    if crate::fortifications::observed_protects(o, tile.owner.unwrap_or(unit.owner), plot)
-        && tile.owner.is_some_and(|owner| owner != unit.owner)
-    {
-        return Landing::Blocked;
-    }
-    if crate::bridges::deck_unit(rules, &unit.kind, unit.embarked)
-        && !crate::query::is_water(tile)
-        && crate::bridges::observed_deck(rules, o, unit.plot)
-        && !crate::bridges::observed_land_edge(rules, o, unit.plot, plot)
-    {
-        return Landing::Blocked;
-    }
-    if o.unit_movement.get(&id).is_some_and(|caps| {
-        caps.domain == crate::rules::Domain::Sea
-            && !crate::canals::observed_naval_edge(o, unit.plot, plot)
-    }) {
-        return Landing::Blocked;
-    }
-    if o.unit_movement.get(&id).is_some_and(|caps| {
-        !(caps.domain == crate::rules::Domain::Land
-            && !unit.embarked
-            && crate::bridges::observed_land_edge(rules, o, unit.plot, plot))
-            && !crate::query::terrain_entry_allowed_with_passage(
-                caps,
-                tile,
-                crate::canals::observed_naval_passage(rules, o, plot),
-            )
-    }) {
-        return Landing::Blocked;
-    }
-    if !o.visible.contains(&plot) {
-        return Landing::Open;
-    }
     let Some(def) = rules.units.get(unit.kind.as_str()) else {
-        return Landing::Open;
+        return Landing::Blocked;
     };
-    if o.geography
-        .wonders
-        .values()
-        .any(|w| w.tiles.contains(&plot) && !crate::geography::definition(w.kind).passable)
-        || o.cities
-            .iter()
-            .any(|(_, city)| city.plot == plot && city.owner != o.player_id)
-        || !observed_territorial_entry_allowed(rules, o, id, unit, tile.owner)
+    let caps = facts.capabilities(rules, id);
+    let deck_edge =
+        def.domain == Domain::Land && !unit.embarked && facts.land_edge(rules, unit.plot, plot);
+    if facts.protected(tile, plot)
+        || def.domain == Domain::Land
+            && !unit.embarked
+            && !super::is_water(tile)
+            && facts.deck(rules, unit.plot)
+            && !deck_edge
+        || def.domain == Domain::Sea && !facts.naval_edge(unit.plot, plot)
+        || !deck_edge
+            && caps.as_ref().is_some_and(|caps| {
+                !super::terrain_entry_allowed_with_passage(
+                    caps,
+                    tile,
+                    facts.naval_passage(rules, plot),
+                )
+            })
     {
         return Landing::Blocked;
     }
-    let mut occupants = occupants
-        .filter(|&(other, v)| other != id && v.plot == plot)
-        .peekable();
-    let mut people = o
-        .great_person_occupants
-        .iter()
-        .filter(|p| p.plot == plot)
-        .peekable();
-    if occupants.peek().is_none() && people.peek().is_none() {
+    if !facts.visible(plot) {
         return Landing::Open;
     }
-    let embarked = observed_embarked_after(rules, o, unit, plot).unwrap_or(false);
-    let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
-    let bridge_deck = crate::bridges::observed_deck(rules, o, plot);
-    let arriving_on_deck = def.domain == Domain::Land && !embarked;
-    let mut landing = Landing::Open;
-    let surface = bridge_deck.then_some(arriving_on_deck);
-    for person in people {
-        let hostile = o
-            .known_players
-            .get(&person.owner)
-            .is_some_and(|player| player.at_war);
-        landing = landing.combine(person.landing(mover, def, unit.owner, surface, hostile));
-        if landing == Landing::Blocked {
-            return landing;
-        }
+    if facts
+        .wonder(plot)
+        .is_some_and(|wonder| !crate::geography::definition(wonder).passable)
+        || facts.foreign_city(plot, tile)
+        || !facts.territorial_entry(rules, unit, caps.as_ref(), tile.owner)
+    {
+        return Landing::Blocked;
     }
-    for (_, view) in occupants {
-        if bridge_deck
-            && arriving_on_deck != crate::bridges::deck_unit(rules, &view.kind, view.embarked)
+    let embarked = def.domain == Domain::Land
+        && def.class != UnitClass::GiantDeathRobot
+        && super::is_water(tile)
+        && !deck_edge;
+    let mover = super::OccupancyLayer::new(def.domain, def.class, embarked);
+    let arriving_on_deck = def.domain == Domain::Land && !embarked;
+    let surface = facts.deck(rules, plot).then_some(arriving_on_deck);
+    let mut landing = Landing::Open;
+    if facts.people_at(plot, |person| {
+        landing = landing.combine(person.landing(
+            mover,
+            def,
+            unit.owner,
+            surface,
+            facts.at_war(person.owner),
+        ));
+        landing == Landing::Blocked
+    }) {
+        return Landing::Blocked;
+    }
+    occupants(&mut |other| {
+        if other.id == id
+            || surface.is_some_and(|land| {
+                land != crate::bridges::deck_unit(rules, other.kind, other.embarked)
+            })
         {
-            continue;
+            return false;
         }
-        let hostile = o
-            .known_players
-            .get(&view.owner)
-            .is_some_and(|player| player.at_war);
+        let hostile = facts.at_war(other.owner);
+        let water = super::is_water(tile);
+        let hostile_entry = hostile
+            && (!unit.embarked || !water)
+            && (tactics::hostile_entry_kind(rules, unit, other.kind)
+                || other.grounded_at_airfield
+                    && !water
+                    && crate::air::blocking_surface_unit(rules, &unit.kind));
         landing = landing.combine(super::occupancy_landing(
             mover,
-            super::OccupancyLayer::for_unit(rules, &view.kind, view.embarked),
-            view.owner == o.player_id,
+            super::OccupancyLayer::for_unit(rules, other.kind, other.embarked),
+            other.owner == facts.actor(),
             hostile,
-            hostile && crate::tactics::observed_hostile_entry_for(rules, o, id, unit, view),
-            view.kind == "spy",
+            hostile_entry,
+            other.kind == "spy",
         ));
-        if landing == Landing::Blocked {
-            break;
-        }
-    }
+        landing == Landing::Blocked
+    });
     landing
 }
 
@@ -1013,12 +988,40 @@ fn observed_step_cost(
     tunnel: impl Fn() -> bool,
 ) -> Option<StepCost> {
     let profile = *observation.movement_cost_profiles.get(&id)?;
-    observed_step_cost_with_profile(rules, observation, unit, to, adjacent, tunnel, profile)
+    fact_step_cost(
+        rules,
+        Facts::Snapshot(observation),
+        unit,
+        to,
+        adjacent,
+        tunnel,
+        profile,
+    )
 }
 
 fn observed_step_cost_with_profile(
     rules: &Ruleset,
     observation: &Observation,
+    unit: &Unit,
+    to: PlotId,
+    adjacent: bool,
+    tunnel: impl Fn() -> bool,
+    profile: MovementCostProfile,
+) -> Option<StepCost> {
+    fact_step_cost(
+        rules,
+        Facts::Snapshot(observation),
+        unit,
+        to,
+        adjacent,
+        tunnel,
+        profile,
+    )
+}
+
+fn fact_step_cost(
+    rules: &Ruleset,
+    facts: Facts<'_>,
     unit: &Unit,
     to: PlotId,
     adjacent: bool,
@@ -1034,7 +1037,7 @@ fn observed_step_cost_with_profile(
     if !adjacent && tunnel() {
         return Some(tunnel_cost);
     }
-    let step = observed_step_terrain(rules, observation, unit, to, profile)?;
+    let step = fact_step_terrain(rules, facts, unit, to, profile)?;
     let ordinary = step_cost(unit, profile, &step, false);
     if ordinary.price > MovementPoints::from_whole(2) && tunnel() {
         Some(tunnel_cost)
@@ -1060,38 +1063,26 @@ pub(crate) fn observed_direct_terrain_price(
     }
     let capabilities = observation.unit_movement.get(&id)?;
     let profile = *observation.movement_cost_profiles.get(&id)?;
-    let step = observed_step_terrain(rules, observation, unit, to, profile)?;
+    let step = fact_step_terrain(rules, Facts::Snapshot(observation), unit, to, profile)?;
     step.direct_entry_allowed(capabilities)
         .then(|| step_cost(unit, profile, &step, false).price)
 }
 
-fn observed_step_terrain<'a>(
+fn fact_step_terrain<'a>(
     rules: &Ruleset,
-    observation: &'a Observation,
+    facts: Facts<'a>,
     unit: &Unit,
     to: PlotId,
     profile: MovementCostProfile,
 ) -> Option<StepTerrain<'a>> {
     Some(StepTerrain {
-        from: observation.known_tiles.get(&unit.plot)?,
-        to: observation.known_tiles.get(&to)?,
-        river_crossing: observation
-            .known_river_edges
-            .contains(&(unit.plot.min(to), unit.plot.max(to))),
-        natural_wonder: observation
-            .geography
-            .wonders
-            .values()
-            .find(|wonder| wonder.tiles.contains(&to))
-            .map(|wonder| wonder.kind),
-        embark_facility: observation.embark_facilities.contains(&unit.plot)
-            || observation.embark_facilities.contains(&to),
-        deck_edge: !profile.naval
-            && !unit.embarked
-            && crate::bridges::observed_land_edge(rules, observation, unit.plot, to),
-        from_deck: !profile.naval
-            && !unit.embarked
-            && crate::bridges::observed_deck(rules, observation, unit.plot),
+        from: facts.tile(unit.plot)?,
+        to: facts.tile(to)?,
+        river_crossing: facts.river(unit.plot, to),
+        natural_wonder: facts.wonder(to),
+        embark_facility: facts.embark_facility(unit.plot) || facts.embark_facility(to),
+        deck_edge: !profile.naval && !unit.embarked && facts.land_edge(rules, unit.plot, to),
+        from_deck: !profile.naval && !unit.embarked && facts.deck(rules, unit.plot),
     })
 }
 
@@ -1124,23 +1115,17 @@ pub(crate) fn observed_route_step(
     if cost.strict && future_full < cost.price {
         return None;
     }
-    let embarked = observed_embarked_after(rules, observation, unit, to)?;
+    let embarked = fact_embarked_after(rules, Facts::Snapshot(observation), unit, to)?;
     Some((cost.price, embarked))
 }
 
-fn observed_embarked_after(
-    rules: &Ruleset,
-    observation: &Observation,
-    unit: &Unit,
-    to: PlotId,
-) -> Option<bool> {
+fn fact_embarked_after(rules: &Ruleset, facts: Facts<'_>, unit: &Unit, to: PlotId) -> Option<bool> {
     let definition = rules.units.get(unit.kind.as_str())?;
     Some(
         definition.domain == crate::rules::Domain::Land
             && definition.class != UnitClass::GiantDeathRobot
-            && super::is_water(observation.known_tiles.get(&to)?)
-            && (unit.embarked
-                || !crate::bridges::observed_land_edge(rules, observation, unit.plot, to)),
+            && super::is_water(facts.tile(to)?)
+            && (unit.embarked || !facts.land_edge(rules, unit.plot, to)),
     )
 }
 
@@ -1152,145 +1137,390 @@ pub fn observed_affordability(
     id: UnitId,
     to: PlotId,
 ) -> Affordability {
-    let own_unit = |id| {
-        observation
-            .units
-            .iter()
-            .find(|(candidate, _)| *candidate == id)
-            .and_then(|(_, view)| view.owned.as_deref())
-            .filter(|unit| unit.owner == observation.player_id)
-    };
-    let Some(unit) = own_unit(id) else {
+    let facts = Facts::Snapshot(observation);
+    let Some(unit) = facts.owned_unit(id) else {
         return Affordability::Unaffordable;
     };
-    let Some(geometry) =
-        HexGeometry::new(observation.width, observation.height, observation.wrap_x)
-    else {
-        return Affordability::Unresolved;
-    };
-    observed_affordability_for(rules, observation, (id, unit), to, geometry, own_unit)
-}
-
-pub(crate) fn observed_affordability_for<'a>(
-    rules: &Ruleset,
-    observation: &Observation,
-    (id, unit): (UnitId, &Unit),
-    to: PlotId,
-    geometry: HexGeometry,
-    own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
-) -> Affordability {
     if !crate::unit_orders::has_route_domain(rules, unit) {
         return Affordability::Unaffordable;
     }
-    let current_tile = |plot| {
-        observation
-            .visible
-            .contains(&plot)
-            .then(|| observation.known_tiles.get(&plot))
-            .flatten()
+    let Some(geometry) = facts.geometry() else {
+        return Affordability::Unresolved;
     };
-    let cost = |id, unit: &Unit| {
-        let tunnel = || {
-            observation
-                .unit_movement
-                .get(&id)
-                .is_some_and(|caps| caps.domain == Domain::Land)
-                && observed_tunnel(observation, unit.plot, to)
-        };
-        let adjacent = geometry.distance(unit.plot, to) == Some(1);
-        let known_jump = !adjacent && tunnel();
-        if !known_jump {
-            current_tile(unit.plot)?;
-            current_tile(to)?;
-        }
-        observed_step_cost(rules, observation, id, unit, to, adjacent, || {
-            known_jump || adjacent && tunnel()
-        })
+    let escort = facts.escort(id);
+    let query = StepQuery {
+        rules,
+        facts,
+        geometry,
+        id,
+        unit,
+        group: escort.ok().flatten(),
     };
-    let full = |id, unit: &Unit| {
-        unit.movement_start.or_else(|| {
-            observation
-                .owned_unit_stats
-                .get(&id)
-                .map(|stats| stats.movement)
-        })
-    };
-    let affordability = |cost, id, unit: &Unit| {
-        if unit.movement.is_empty() {
-            return Affordability::Unaffordable;
-        }
-        let Some(delta) =
-            current_tile(unit.plot)
-                .zip(current_tile(to))
-                .and_then(|(from, destination)| {
-                    observed_movement_delta(observation, unit.owner, from, destination)
-                })
-        else {
-            return Affordability::Unresolved;
-        };
-        member_affordability(
-            cost,
-            unit.movement.with_whole_bonus(delta),
-            full(id, unit).map(|allowance| allowance.with_whole_bonus(delta)),
+    let adjacent = geometry.distance(unit.plot, to) == Some(1);
+    let tunnels = fact_tunnel_exits(facts, geometry, unit.plot, rules, id);
+    let assessed = query
+        .affordability(
+            to,
+            |id| facts.owned_unit(id),
+            adjacent,
+            tunnels.contains(&to),
+            false,
         )
-    };
-    if crate::cliffs::observed_blocked(rules, observation, id, unit, to) {
-        return Affordability::Unaffordable;
+        .affordability();
+    if escort.is_err() {
+        assessed.and(Affordability::Unresolved)
+    } else {
+        assessed
     }
-    let own = cost(id, unit);
-    let own_affordability = affordability(own, id, unit);
-    let Some(tactics) = &observation.domains.tactics else {
-        return own_affordability.and(Affordability::Unresolved);
-    };
-    let group = match crate::tactics::escort_group_from(&tactics.units, id) {
-        Ok(Some(group)) => group,
-        Ok(None) => return own_affordability,
-        Err(_) => return own_affordability.and(Affordability::Unresolved),
-    };
-    let mut combined = own;
-    let mut members = Vec::with_capacity(group.companions.len() + 1);
-    for member in group.members() {
-        let Some(peer) = own_unit(member) else {
-            return own_affordability.and(Affordability::Unresolved);
-        };
-        if peer.plot != unit.plot
-            || crate::cliffs::observed_blocked(rules, observation, member, peer, to)
-            || peer.movement.is_empty()
-            || geometry.distance(peer.plot, to) != Some(1)
-                && !observed_tunnel(observation, peer.plot, to)
-        {
-            return Affordability::Unaffordable;
-        }
-        if member != id {
-            combined = combined
-                .zip(cost(member, peer))
-                .map(|(old, next)| old.combine(next));
-        }
-        members.push((member, peer));
+}
+
+#[derive(Clone, Copy)]
+struct StepQuery<'a, 'r> {
+    rules: &'r Ruleset,
+    facts: Facts<'a>,
+    geometry: HexGeometry,
+    id: UnitId,
+    unit: &'a Unit,
+    group: Option<tactics::EscortGroup<'a>>,
+}
+
+impl<'a> StepQuery<'a, '_> {
+    fn members(self) -> impl Iterator<Item = UnitId> {
+        self.group
+            .into_iter()
+            .flat_map(tactics::EscortGroup::members)
+            .chain((self.group.is_none()).then_some(self.id))
     }
-    let future = |(_, peer)| {
-        observed_embarked_after(rules, observation, peer, to).map(|embarked| (peer, embarked))
-    };
-    let future_members: Option<Vec<_>> = members.iter().copied().map(future).collect();
-    let landing = match future_members {
-        Some(future)
-            if !crate::tactics::compatible_escort_members(
-                rules,
-                future[0].0,
-                future[0].1,
-                future[1..].iter().copied(),
-            ) =>
-        {
-            Affordability::Unaffordable
-        }
-        Some(_) => Affordability::Affordable,
-        None => Affordability::Unresolved,
-    };
-    members
-        .into_iter()
-        .fold(own_affordability.and(landing), |result, (member, peer)| {
-            result.and(affordability(combined, member, peer))
+
+    fn co_located(self, own_unit: impl Fn(UnitId) -> Option<&'a Unit>) -> bool {
+        self.group.is_none_or(|group| {
+            group.members().all(|peer| {
+                own_unit(peer).map_or(matches!(self.facts, Facts::Snapshot(_)), |unit| {
+                    unit.plot == self.unit.plot
+                })
+            })
         })
+    }
+
+    fn assess(
+        self,
+        to: PlotId,
+        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+        occupants: impl Fn(&mut OccupantTest<'a, '_>) -> bool,
+        tunnels: &BTreeSet<PlotId>,
+        quote_remaining: bool,
+    ) -> StepAssessment {
+        if self.unit.movement.is_empty()
+            || self.geometry.hex(to).is_none()
+            || self.unit.plot == to
+            || !self.co_located(&own_unit)
+        {
+            return StepAssessment::Blocked;
+        }
+        let adjacent = self.geometry.distance(self.unit.plot, to) == Some(1);
+        let tunnel = tunnels.contains(&to);
+        if !adjacent && !tunnel {
+            return StepAssessment::Blocked;
+        }
+        let complete = self.members().all(|peer| own_unit(peer).is_some());
+        if complete && !self.escort_compatible(&own_unit, |unit| Some(unit.embarked)) {
+            return StepAssessment::Blocked;
+        }
+        if self.members().any(|member| {
+            own_unit(member).is_some_and(|unit| {
+                unit.movement.is_empty()
+                    || !adjacent
+                        && !self
+                            .rules
+                            .units
+                            .get(unit.kind.as_str())
+                            .is_some_and(|definition| definition.domain == Domain::Land)
+                    || !fact_member_landing(self.rules, self.facts, member, unit, to, &occupants)
+                        .can_stop()
+            })
+        }) {
+            return StepAssessment::Blocked;
+        }
+        self.affordability(to, &own_unit, adjacent, tunnel, quote_remaining)
+    }
+
+    fn escort_compatible(
+        self,
+        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+        embarked_after: impl Fn(&Unit) -> Option<bool>,
+    ) -> bool {
+        let Some(group) = self.group else {
+            return true;
+        };
+        let at = |id| {
+            let unit = own_unit(id)?;
+            Some((unit, embarked_after(unit)?))
+        };
+        let Some((anchor, embarked)) = at(group.anchor) else {
+            return false;
+        };
+        if group.companions.iter().any(|&peer| at(peer).is_none()) {
+            return false;
+        }
+        tactics::compatible_escort_members(
+            self.rules,
+            anchor,
+            embarked,
+            group.companions.iter().copied().filter_map(at),
+        )
+    }
+
+    fn affordability(
+        self,
+        to: PlotId,
+        own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+        adjacent: bool,
+        tunnel: bool,
+        quote_remaining: bool,
+    ) -> StepAssessment {
+        if !self.co_located(&own_unit)
+            || self.members().any(|id| {
+                own_unit(id).is_some_and(|member| {
+                    member.movement.is_empty() || self.facts.cliff(self.rules, member, to)
+                })
+            })
+        {
+            return StepAssessment::Blocked;
+        }
+        let current = self.facts.visible(self.unit.plot) && self.facts.visible(to);
+        let cost = |member| {
+            let unit = own_unit(member)?;
+            let tunnel = tunnel
+                && self
+                    .facts
+                    .capabilities(self.rules, member)
+                    .is_some_and(|caps| caps.domain == Domain::Land);
+            if adjacent && !current || !adjacent && !tunnel {
+                return None;
+            }
+            let profile = self.facts.profile(self.rules, member)?;
+            let mut cost = fact_step_cost(
+                self.rules,
+                self.facts,
+                unit,
+                to,
+                adjacent,
+                || tunnel,
+                profile,
+            )?;
+            if quote_remaining && profile.affected_by_zone_of_control {
+                cost.stop |= self
+                    .facts
+                    .tile(to)
+                    .and_then(|tile| {
+                        let definition = self.rules.units.get(unit.kind.as_str())?;
+                        let deck = !profile.naval
+                            && !unit.embarked
+                            && self.facts.land_edge(self.rules, unit.plot, to);
+                        ZoneOfControlTarget::target(
+                            definition,
+                            unit,
+                            super::is_water(tile) && !deck,
+                        )
+                    })
+                    .is_some_and(|target| {
+                        fact_zone_of_control(self.rules, self.facts, self.geometry, to, target)
+                    });
+            }
+            Some(cost)
+        };
+        let complete = self.group.is_none() || self.members().all(|peer| own_unit(peer).is_some());
+        let combined = if complete {
+            let mut roster = self.members();
+            roster.next().and_then(cost).and_then(|first| {
+                roster.try_fold(first, |combined, member| {
+                    Some(combined.combine(cost(member)?))
+                })
+            })
+        } else {
+            cost(self.id)
+        };
+        if complete
+            && self.group.is_some()
+            && self.facts.tile(to).is_some()
+            && !self.escort_compatible(&own_unit, |peer| {
+                fact_embarked_after(self.rules, self.facts, peer, to)
+            })
+        {
+            return StepAssessment::Blocked;
+        }
+        let delta = current
+            .then(|| {
+                self.facts.movement_delta(
+                    self.unit.owner,
+                    self.facts.tile(self.unit.plot)?,
+                    self.facts.tile(to)?,
+                )
+            })
+            .flatten();
+        let mut result = Affordability::Affordable;
+        let mut remaining = None;
+        for (id, unit) in self
+            .members()
+            .filter_map(|id| own_unit(id).map(|unit| (id, unit)))
+        {
+            let Some(delta) = delta else {
+                return StepAssessment::Conditional;
+            };
+            let full = unit
+                .movement_start
+                .or_else(|| self.facts.full_movement(self.rules, id));
+            let budget = unit.movement.with_whole_bonus(delta);
+            result = result.and(member_affordability(
+                combined,
+                budget,
+                full.map(|allowance| allowance.with_whole_bonus(delta)),
+            ));
+            if id == self.id {
+                remaining = combined.map(|cost| cost.remaining(budget));
+            }
+        }
+        match result {
+            Affordability::Unaffordable => StepAssessment::Blocked,
+            _ if !complete => StepAssessment::Conditional,
+            Affordability::Unresolved => StepAssessment::Conditional,
+            Affordability::Affordable => remaining
+                .map_or(StepAssessment::Conditional, |remaining| {
+                    StepAssessment::Known { remaining }
+                }),
+        }
+    }
+
+    fn move_to_suggestions(self) -> Vec<PlotId> {
+        let Some(caps) = self.facts.capabilities(self.rules, self.id) else {
+            return vec![];
+        };
+        let origin = self.unit.plot;
+        let mut first = [PlotId(0); 6];
+        let neighbors = self.geometry.neighbors_into(origin, &mut first);
+        neighbors
+            .iter()
+            .copied()
+            .chain(neighbors.iter().flat_map(|&plot| {
+                let mut adjacent = [PlotId(0); 6];
+                let len = self.geometry.neighbors_into(plot, &mut adjacent).len();
+                adjacent.into_iter().take(len)
+            }))
+            .filter(|&plot| {
+                crate::unit_orders::validate_move_to_endpoint(origin, self.geometry, plot, |plot| {
+                    self.facts.tile(plot).is_some()
+                })
+                .is_ok()
+                    && self.facts.visible(plot)
+                    && self.facts.tile(plot).is_some_and(|tile| {
+                        (tile.city.is_none() || tile.owner == Some(self.facts.actor()))
+                            && (super::terrain_entry_allowed_with_passage(
+                                &caps,
+                                tile,
+                                caps.domain == Domain::Sea
+                                    && self.facts.naval_passage(self.rules, plot),
+                            ) || caps.domain == Domain::Land
+                                && self.facts.deck(self.rules, plot))
+                    })
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StepAssessment {
+    Blocked,
+    Conditional,
+    /// Remaining movement with the disclosed Zone of Control applied.
+    Known {
+        remaining: MovementPoints,
+    },
+}
+
+impl StepAssessment {
+    fn affordability(self) -> Affordability {
+        match self {
+            Self::Blocked => Affordability::Unaffordable,
+            Self::Conditional => Affordability::Unresolved,
+            Self::Known { .. } => Affordability::Affordable,
+        }
+    }
+}
+
+pub(crate) fn observed_navigation<'a, I>(
+    rules: &Ruleset,
+    observation: &'a Observation,
+    (id, unit): (UnitId, &'a Unit),
+    own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+    occupants: impl Fn(PlotId) -> I,
+) -> (Vec<PlotId>, Vec<PlotId>)
+where
+    I: Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
+{
+    let facts = Facts::Snapshot(observation);
+    let Some(geometry) = facts.geometry() else {
+        return (vec![], vec![]);
+    };
+    // Partial older exports can omit the group or one of its owned members.
+    let group = facts.escort(id).ok().flatten();
+    snapshot_navigation(
+        StepQuery {
+            rules,
+            facts,
+            geometry,
+            id,
+            unit,
+            group,
+        },
+        own_unit,
+        occupants,
+    )
+}
+
+fn snapshot_navigation<'a, I>(
+    query: StepQuery<'a, '_>,
+    own_unit: impl Fn(UnitId) -> Option<&'a Unit>,
+    occupants: impl Fn(PlotId) -> I,
+) -> (Vec<PlotId>, Vec<PlotId>)
+where
+    I: Iterator<Item = (UnitId, &'a crate::visibility::UnitView)>,
+{
+    if !query.co_located(&own_unit) {
+        return (vec![], vec![]);
+    }
+    let suggestions = query.move_to_suggestions();
+    if query.unit.movement.is_empty() {
+        return (vec![], suggestions);
+    }
+    let tunnels = fact_tunnel_exits(
+        query.facts,
+        query.geometry,
+        query.unit.plot,
+        query.rules,
+        query.id,
+    );
+    let adjacent = query.geometry.neighbors(query.unit.plot);
+    let destinations = adjacent
+        .iter()
+        .copied()
+        .chain(tunnels.iter().copied().filter(|to| !adjacent.contains(to)))
+        .filter(|&to| {
+            query.assess(
+                to,
+                &own_unit,
+                |test| {
+                    occupants(to)
+                        .map(|(id, view)| Occupant::snapshot(id, view))
+                        .any(test)
+                },
+                &tunnels,
+                false,
+            ) != StepAssessment::Blocked
+        })
+        .collect();
+    (destinations, suggestions)
 }
 
 fn observed_movement_delta(
@@ -1347,12 +1577,28 @@ fn known_tunnel(game: &Game, owner: crate::ids::PlayerId, from: PlotId, to: Plot
             .contains(&to)
     })
 }
-fn observed_tunnel(observation: &Observation, from: PlotId, to: PlotId) -> bool {
-    crate::hex::HexGeometry::new(observation.width, observation.height, observation.wrap_x)
-        .is_some_and(|geometry| {
-            crate::movement::tunnel_exits(geometry, from, |id| observation.known_tiles.get(&id))
-                .contains(&to)
+fn fact_tunnel_exits(
+    facts: Facts<'_>,
+    geometry: HexGeometry,
+    origin: PlotId,
+    rules: &Ruleset,
+    id: UnitId,
+) -> BTreeSet<PlotId> {
+    let mut adjacent = [PlotId(0); 6];
+    if !geometry
+        .neighbors_into(origin, &mut adjacent)
+        .iter()
+        .any(|&plot| facts.tile(plot).is_some_and(crate::movement::tunnel_portal))
+        || !facts
+            .capabilities(rules, id)
+            .is_some_and(|caps| caps.domain == Domain::Land)
+        || !facts.tile(origin).is_some_and(|tile| {
+            !super::is_water(tile) && tile.terrain != crate::model::Terrain::Mountain
         })
+    {
+        return BTreeSet::new();
+    }
+    crate::movement::tunnel_exits(geometry, origin, |id| facts.tile(id))
 }
 /// Adjacent orders plus tunnel exits derived only from actor knowledge. Unknown
 /// components never disclose hidden portals or unexplored destinations.
@@ -1380,10 +1626,8 @@ pub(crate) fn observed_destinations_for(
     geometry: HexGeometry,
 ) -> Vec<PlotId> {
     let mut destinations = geometry.neighbors(origin);
-    if observation
-        .unit_movement
-        .get(&id)
-        .is_some_and(|caps| caps.domain == Domain::Land)
+    let caps = observation.unit_movement.get(&id);
+    if caps.is_some_and(|caps| caps.domain == Domain::Land)
         && observation
             .known_tiles
             .get(&origin)

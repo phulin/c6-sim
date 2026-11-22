@@ -10,7 +10,7 @@ use crate::{
 mod hold_placement;
 mod routes;
 pub use routes::plan_move_to;
-pub(crate) use routes::{plan_exploration_route, plan_move_to_route};
+pub(crate) use routes::{plan_exploration_route, plan_move_to_route, validate_move_to_endpoint};
 
 pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
     unit.kind != "spy"
@@ -151,17 +151,11 @@ fn prepare_route(
         return Err("movement requires all escort members on the same tile".into());
     }
     if let StandingOrder::MoveTo { destination } = order {
-        if destination == unit.plot {
-            return Err("unit is already at the Move To destination".into());
-        }
-        if game.board.get(destination).is_none()
-            || !game
-                .players
+        validate_move_to_endpoint(unit.plot, game.board.geometry(), destination, |plot| {
+            game.players
                 .get(unit.owner)
-                .is_some_and(|player| player.known_plots.contains_key(&destination))
-        {
-            return Err("Move To destination must be a known plot".into());
-        }
+                .is_some_and(|player| player.known_plots.contains_key(&plot))
+        })?;
     }
     Ok(OrderEffect::Route(order))
 }

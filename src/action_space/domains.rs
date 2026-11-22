@@ -3,13 +3,12 @@ use super::*;
 use crate::{
     model::{PlayerKind, Terrain},
     query::movement,
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Ruleset, UnitClass},
     visibility::Observation,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
-    let geometry = crate::hex::HexGeometry::new(o.width, o.height, o.wrap_x);
     let mut units_by_id = BTreeMap::new();
     let mut occupants = BTreeMap::<_, Vec<_>>::new();
     for (id, view) in &o.units {
@@ -32,117 +31,44 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         let Some(def) = rules.units.get(u.kind.as_str()) else {
             continue;
         };
-        let Some(capabilities) = o.unit_movement.get(id) else {
+        if !o.unit_movement.contains_key(id) {
             super::observe::missing(
                 out,
                 ActionDomain::Navigation,
                 "Owned movement capabilities were not requested",
             );
             continue;
-        };
-        let group = o.domains.tactics.as_ref().and_then(|t| {
-            crate::tactics::escort_group_from(&t.units, *id)
-                .ok()
-                .flatten()
-        });
-        let formation_can_move = group.is_none_or(|group| {
-            group
-                .members()
-                .all(|peer| own_unit(peer).is_none_or(|unit| unit.plot == u.plot))
-        });
-        // Local endpoint suggestions require only a two-ring geometry lookup.
-        // Route search runs on demand for the chosen unit and destination.
-        if let Some(geometry) = geometry
-            && formation_can_move
-        {
-            let mut neighbor_buffer = [PlotId(0); 6];
-            let neighbors = geometry.neighbors_into(u.plot, &mut neighbor_buffer);
-            let destinations: BTreeSet<_> = neighbors
-                .iter()
-                .copied()
-                .chain(neighbors.iter().flat_map(|&plot| {
-                    let mut adjacent = [PlotId(0); 6];
-                    let len = geometry.neighbors_into(plot, &mut adjacent).len();
-                    adjacent.into_iter().take(len)
-                }))
-                .filter(|&plot| {
-                    plot != u.plot
-                        && o.visible.contains(&plot)
-                        && o.known_tiles.get(&plot).is_some_and(|tile| {
-                            (tile.city.is_none() || tile.owner == Some(o.player_id))
-                                && (crate::query::terrain_entry_allowed_with_passage(
-                                    capabilities,
-                                    tile,
-                                    def.domain == Domain::Sea
-                                        && crate::canals::observed_naval_passage(rules, o, plot),
-                                ) || def.domain == Domain::Land
-                                    && crate::bridges::observed_deck(rules, o, plot))
-                        })
-                })
-                .collect();
-            if !destinations.is_empty() {
-                out.push(
-                    ActionFamily::MoveTo(NavigationOptions {
-                        unit: *id,
-                        destinations: destinations.into_iter().collect(),
-                    }),
-                    Availability::Conditional {
-                        reason: "Move To may stop if the route is obstructed".into(),
-                    },
-                    vec![],
-                );
-            }
+        }
+        let (destinations, suggestions) =
+            movement::observed_navigation(rules, o, (*id, u), own_unit, |plot| {
+                occupants.get(&plot).into_iter().flatten().copied()
+            });
+        if !suggestions.is_empty() {
+            out.push(
+                ActionFamily::MoveTo(NavigationOptions {
+                    unit: *id,
+                    destinations: suggestions,
+                }),
+                Availability::Conditional {
+                    reason: "Move To may stop if the route is obstructed".into(),
+                },
+                vec![],
+            );
         }
         if u.movement.is_empty() {
             continue;
         }
-        if let Some(geometry) = geometry
-            && formation_can_move
-            && let Some(observed_unit) = own_unit(*id)
-        {
-            let destinations =
-                movement::observed_destinations_for(o, *id, observed_unit.plot, geometry)
-                    .into_iter()
-                    .filter(|plot| {
-                        let occupants = occupants.get(plot).into_iter().flatten().copied();
-                        let can_enter = |member, unit| {
-                            movement::observed_member_can_enter(
-                                rules,
-                                o,
-                                member,
-                                unit,
-                                *plot,
-                                occupants.clone(),
-                            )
-                        };
-                        can_enter(*id, u)
-                            && group.is_none_or(|group| {
-                                group.members().all(|peer| {
-                                    own_unit(peer).is_none_or(|unit| can_enter(peer, unit))
-                                })
-                            })
-                            && movement::observed_affordability_for(
-                                rules,
-                                o,
-                                (*id, observed_unit),
-                                *plot,
-                                geometry,
-                                own_unit,
-                            ) != movement::Affordability::Unaffordable
-                    })
-                    .collect::<Vec<_>>();
-            if !destinations.is_empty() {
-                out.push(
-                    ActionFamily::Navigation(NavigationOptions {
-                        unit: *id,
-                        destinations,
-                    }),
-                    Availability::Conditional {
-                        reason: "Movement order resolution may reveal an obstruction or stop at inaccessible terrain".into(),
-                    },
-                    vec![],
-                );
-            }
+        if !destinations.is_empty() {
+            out.push(
+                ActionFamily::Navigation(NavigationOptions {
+                    unit: *id,
+                    destinations,
+                }),
+                Availability::Conditional {
+                    reason: "Movement order resolution may reveal an obstruction or stop at inaccessible terrain".into(),
+                },
+                vec![],
+            );
         }
         if def.can_found
             && (o.player.policies.is_empty() || o.domains.ordinary_content.is_some())

@@ -1,9 +1,11 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 use crate::{
+    MovementPoints,
     action_space::{ActionSpace, FoundCityOptions, NameConstraint, from_observation},
     engine::{Command, Error, Obligation, observed_obligations},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{City, Game, Phase, Player, PlayerKind, Plot, Unit},
+    query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
     visibility::{Observation, observe_with_rules},
@@ -118,12 +120,19 @@ impl<'g> PlayerView<'g> {
 
     /// Check the order against the player's decision facts. Optional or hidden
     /// infrastructure checks during execution can still reject an admitted order.
+    /// Commands without a borrowed assessment use the exported mask.
     pub fn allows(&self, command: &Command) -> Result<bool, Error> {
         match command {
             Command::FoundCity { settler, name } => Ok(self.can_offer_founding()
                 && self.owned_unit(*settler).is_some_and(|unit| {
                     self.founder_available(*settler, unit) && city_name_constraint().contains(name)
                 })),
+            Command::MoveUnit { unit, to } => Ok(self
+                .navigation(*unit)
+                .is_some_and(|navigation| navigation.accepts_step(*to))),
+            Command::MoveTo { unit, destination } => Ok(self
+                .navigation(*unit)
+                .is_some_and(|navigation| navigation.accepts_move_to(*destination))),
             Command::EndTurn => Ok(self.can_end_turn()),
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
@@ -153,6 +162,46 @@ impl<'g> PlayerView<'g> {
             self.obligations(),
             self.research,
         )
+    }
+
+    /// Selectable adjacent destinations and known tunnel exits for one owned unit.
+    pub fn move_unit_destinations(&self, unit: UnitId) -> Vec<PlotId> {
+        self.navigation(unit)
+            .map_or_else(Vec::new, |navigation| navigation.destinations())
+    }
+
+    /// Estimated remaining movement after an admitted step using disclosed facts.
+    /// An unpriced step or unavailable order has no estimate.
+    pub fn move_unit_remaining(&self, unit: UnitId, to: PlotId) -> Option<MovementPoints> {
+        match self.navigation(unit)?.step(to) {
+            StepAssessment::Known { remaining } => Some(remaining),
+            StepAssessment::Blocked | StepAssessment::Conditional => None,
+        }
+    }
+
+    /// Nearby visible endpoints for suggesting a persistent Move To order.
+    pub fn move_to_suggestions(&self, unit: UnitId) -> Vec<PlotId> {
+        self.navigation(unit)
+            .map_or_else(Vec::new, |navigation| navigation.move_to_suggestions())
+    }
+
+    /// All charted Move To endpoints for one owned unit, in plot order.
+    pub fn move_to_endpoints(&self, unit: UnitId) -> impl Iterator<Item = PlotId> + '_ {
+        self.navigation(unit)
+            .into_iter()
+            .flat_map(Navigation::charted_endpoints)
+    }
+
+    fn navigation(&self, unit: UnitId) -> Option<Navigation<'g>> {
+        if !self.is_alive()
+            || self
+                .obligations()
+                .iter()
+                .any(|need| need.priority().blocking_message().is_some())
+        {
+            return None;
+        }
+        Navigation::new(self.rules, self.game, self.actor, unit).ok()
     }
 
     /// End Turn can be offered when the actor has resolved all obligations.
