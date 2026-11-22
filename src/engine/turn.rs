@@ -2,7 +2,7 @@ use super::{
     events::{finish_if_no_surviving_majors, publish_decisions, settle_semantic_effects},
     *,
 };
-use crate::{query, research::ResearchKind};
+use crate::{query, research::ResearchKind, yields::Yields};
 pub(super) fn end_turn(
     rules: &Ruleset,
     game: &mut Game,
@@ -150,6 +150,12 @@ fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: 
     crate::government::finish_settlement(game, actor);
 }
 
+struct CitySettlement {
+    id: CityId,
+    yields: Yields,
+    selected_production_yield: i32,
+}
+
 fn settle_cities_and_income(
     rules: &Ruleset,
     game: &mut Game,
@@ -174,28 +180,35 @@ fn settle_cities_and_income(
     }
     // Freeze city yields and production rates before growth and completion change
     // the luxury assignment, power network, or other inputs.
-    let work: Vec<_> = query::owner_city_yields(rules, game, actor, &cities)
-        .map(|(id, yields)| {
-            let production = query::production_yield(rules, game, id, yields.production);
-            (id, yields, production)
+    let settlements: Vec<_> = query::owner_city_yields(rules, game, actor, &cities)
+        .map(|(id, yields)| CitySettlement {
+            id,
+            yields,
+            selected_production_yield: query::production_yield(rules, game, id, yields.production),
         })
         .collect();
     let policy = crate::ordinary_content::policy_recurring_yields(rules, game, actor);
     let (city_science, city_culture) =
-        work.iter()
-            .fold((0i64, 0i64), |(science, culture), (_, yields, _)| {
+        settlements
+            .iter()
+            .fold((0i64, 0i64), |(science, culture), settlement| {
                 (
-                    science + i64::from(yields.science),
-                    culture + i64::from(yields.culture),
+                    science + i64::from(settlement.yields.science),
+                    culture + i64::from(settlement.yields.culture),
                 )
             });
     let research_income = query::RecurringResearchIncome::new(rules, game, actor, policy);
     let science = research_income.with_city_total(ResearchKind::Technology, city_science);
     let culture = research_income.with_city_total(ResearchKind::Civic, city_culture);
     let siphon_assignments = crate::espionage::SiphonAssignments::for_owner(game, actor);
-    let mut total = crate::yields::Yields::ZERO;
+    let mut total = Yields::ZERO;
     let mut siphon_losses = 0u32;
-    for (id, yields, production_yield) in work {
+    for CitySettlement {
+        id,
+        yields,
+        selected_production_yield,
+    } in settlements
+    {
         if !game.cities.contains(id) {
             continue;
         }
@@ -242,7 +255,7 @@ fn settle_cities_and_income(
                 .is_some_and(|p| crate::fortifications::recovery(rules, p))
                 && crate::fortifications::recovery_gate(rules, game, id).is_err();
             if !paused {
-                crate::production::add(rules, game, id, production_yield.max(0))
+                crate::production::add(rules, game, id, selected_production_yield.max(0))
                     .expect("valid production bank");
             }
         }

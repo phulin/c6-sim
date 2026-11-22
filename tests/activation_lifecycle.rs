@@ -4,15 +4,21 @@ use c6_sim::{
     geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{PlayerKind, Production, Terrain, Unit},
-    ordinary_content::{PendingUnitGrant, pending_unit_grants},
-    rules::Ruleset,
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+    ordinary_content::{PendingUnitGrant, WonderPlacement, pending_unit_grants},
+    production, query,
+    rules::{Ruleset, WonderDef},
     setup::{GameConfig, new_game, new_game_with_roster},
     visibility,
 };
 use std::sync::Arc;
 
 fn fixture(major_players: u32, city_states: u32) -> Simulator {
-    let rules = Arc::new(Ruleset::stock());
+    fixture_with_rules(Ruleset::stock(), major_players, city_states)
+}
+
+fn fixture_with_rules(rules: Ruleset, major_players: u32, city_states: u32) -> Simulator {
+    let rules = Arc::new(rules);
     let game = new_game(
         &rules,
         GameConfig {
@@ -363,7 +369,9 @@ fn district_completion_grant_counts_in_same_turn_great_person_upkeep() {
             city,
             production: Production::District {
                 kind: "campus".into(),
-                plot, layout: Default::default() },
+                plot,
+                layout: Default::default(),
+            },
         },
     )
     .unwrap();
@@ -388,6 +396,139 @@ fn district_completion_grant_counts_in_same_turn_great_person_upkeep() {
     assert_eq!(
         sim.snapshot_json().unwrap(),
         resumed.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn regional_wonder_output_starts_accruing_at_the_next_settlement() {
+    const WONDER: &str = "regional_workshop";
+    const CIVIC: &str = "code_of_laws";
+    let mut rules = Ruleset::stock();
+    rules.wonders.insert(
+        WONDER.into(),
+        WonderDef {
+            name: "Regional Workshop".into(),
+            cost: 2_000,
+            placement: vec![WonderPlacement::Land],
+            modifier_rules: vec![Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::WithinRadius(6),
+                ],
+                operations: vec![
+                    Operation::Add(Value::Production(300)),
+                    Operation::Add(Value::Culture(300)),
+                ],
+            }],
+            ..Default::default()
+        },
+    );
+    let mut sim = fixture_with_rules(rules, 1, 0);
+    let actor = PlayerId(0);
+    let founder = settler(&sim, actor);
+    let host = found_city(&mut sim, actor, founder);
+    let center = sim.game.cities.get(host).unwrap().plot;
+    let recipient_site = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            sim.game.board.distance(center, plot) == Some(4)
+                && query::is_passable_land(sim.game.board.get(plot).unwrap())
+                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
+        })
+        .unwrap();
+    let founder = sim.game.units.insert(Unit {
+        owner: actor,
+        kind: "settler".into(),
+        plot: recipient_site,
+        hp: 100,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    sim.game.players.get_mut(actor).unwrap().units.push(founder);
+    let recipient = found_city(&mut sim, actor, founder);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().cities,
+        [host, recipient]
+    );
+    select_research(&mut sim, actor);
+
+    let wonder = sim
+        .game
+        .cities
+        .get(host)
+        .unwrap()
+        .territory
+        .iter()
+        .map(|&plot| Production::Wonder {
+            kind: WONDER.into(),
+            plot,
+            layout: Default::default(),
+        })
+        .find(|item| query::can_produce(&sim.rules, &sim.game, host, item).is_ok())
+        .unwrap();
+    let warrior = Production::Unit("warrior".into());
+    for (city, production) in [(host, wonder.clone()), (recipient, warrior.clone())] {
+        sim.execute(actor, Command::SetProduction { city, production })
+            .unwrap();
+    }
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, host, &wonder).unwrap();
+    production::add(&sim.rules, &mut sim.game, host, cost).unwrap();
+
+    let rates = |sim: &Simulator| {
+        let yields = query::city_yields(&sim.rules, &sim.game, recipient);
+        (
+            query::production_yield(&sim.rules, &sim.game, recipient, yields.production),
+            query::player_recurring_culture(&sim.rules, &sim.game, actor),
+        )
+    };
+    let investments = |sim: &Simulator| {
+        (
+            sim.game
+                .cities
+                .get(recipient)
+                .unwrap()
+                .production_bank
+                .invested(&warrior),
+            sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .civic_research
+                .invested(CIVIC),
+        )
+    };
+    let (production, culture) = rates(&sim);
+    let (initial_work, initial_culture) = investments(&sim);
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.world.wonders.get(WONDER), Some(&host));
+    assert_eq!(
+        investments(&sim),
+        (initial_work + production, initial_culture + culture)
+    );
+
+    let frame = sim.decision_frame().unwrap();
+    assert_eq!((frame.turn(), frame.player()), (2, actor));
+    let (next_production, next_culture) = rates(&sim);
+    assert!(next_production > production);
+    assert!(next_culture > culture);
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city: host,
+            production: warrior.clone(),
+        },
+    )
+    .unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(
+        investments(&sim),
+        (
+            initial_work + production + next_production,
+            initial_culture + culture + next_culture
+        )
     );
 }
 
@@ -458,6 +599,7 @@ fn settler(sim: &Simulator, actor: PlayerId) -> UnitId {
 }
 
 fn found_city(sim: &mut Simulator, actor: PlayerId, settler: UnitId) -> CityId {
+    let plot = sim.game.units.get(settler).unwrap().plot;
     sim.execute(
         actor,
         Command::FoundCity {
@@ -466,5 +608,5 @@ fn found_city(sim: &mut Simulator, actor: PlayerId, settler: UnitId) -> CityId {
         },
     )
     .unwrap();
-    sim.game.players.get(actor).unwrap().cities[0]
+    sim.game.board.get(plot).unwrap().city.unwrap()
 }

@@ -10,7 +10,9 @@ Stores use typed integer IDs and preserve removed IDs as tombstones. Entity life
 
 The public command boundary checks the actor and prepares an operation before changing state. Preparation can borrow a domain's shared assessment for prices, reachability, requirements or effects. The prepared operation applies authoritative changes and emits typed events such as `ProductionCompleted`, `ResearchCompleted` and `CityCaptured`. The resolver settles semantic effects, reconciles entities, refreshes visibility and evaluates research triggers before publishing decisions. Report text describes the result and never controls rules.
 
-An activation ends through an explicit command. Settlement evaluates current city work and completes commitments, applies recurring income and upkeep, and advances time and readiness. Some systems, including passive religious pressure, Loyalty and climate, settle at the round boundary. Standing orders can continue through their explicit activation rules. The initial activation, each command and a resumed game all expose the current obligations to the acting policy.
+An activation ends through an explicit command. Settlement reconciles the acting player's orders and advances eligible queues. It samples city yields, selected-item Production rates and empire recurring research income before any city grows or completes Production. Gold maintenance uses the units and buildings present after city Production. Production and research completion effects then settle before recurring system upkeep such as Great Person points.
+
+Settlement advances time and readiness. Some systems, including passive religious pressure, Loyalty and climate, settle at the round boundary. Standing orders can continue through their explicit activation rules. The initial activation, each command and a resumed game all expose the current obligations to the acting policy.
 
 All choices for major civilizations belong to external policies. Required decisions such as city dispositions, research choices, policy repair and ballots remain pending at their gameplay boundary. City-states, barbarians and free cities use explicit NPC policies.
 
