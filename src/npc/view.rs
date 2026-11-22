@@ -301,6 +301,164 @@ impl<'a> PolicyFacts<'a> {
             }))
     }
 
+    pub(super) fn scout_origin(&self, id: UnitId) -> Option<PlotId> {
+        match self {
+            Self::Observed(o) => o.units.iter().find_map(|(unit_id, unit)| {
+                (*unit_id == id && unit.owner == o.player_id).then_some(unit.plot)
+            }),
+            Self::Borrowed(_) => self.owned_unit(id).map(|unit| unit.plot),
+        }
+    }
+
+    pub(super) fn scout_capabilities(
+        &self,
+        id: UnitId,
+    ) -> Option<crate::query::MovementCapabilities> {
+        match self {
+            Self::Observed(o) => o.unit_movement.get(&id).copied(),
+            Self::Borrowed(facts) => {
+                self.owned_unit(id)?;
+                crate::query::movement_capabilities(facts.rules, facts.game, id)
+            }
+        }
+    }
+
+    pub(super) fn scout_occupied_plots(&self) -> BTreeSet<PlotId> {
+        match self {
+            Self::Observed(o) => o.units.iter().map(|(_, unit)| unit.plot).collect(),
+            Self::Borrowed(facts) => facts
+                .player
+                .units
+                .iter()
+                .filter_map(|&id| self.owned_unit(id).map(|unit| unit.plot))
+                .chain(facts.entities.into_iter().flat_map(|entities| {
+                    entities
+                        .units
+                        .current_entries()
+                        .map(|(_, unit)| unit.plot)
+                        .filter(|plot| facts.player.visible.contains(plot))
+                }))
+                .collect(),
+        }
+    }
+
+    pub(super) fn scout_blocked_plots(&self) -> BTreeSet<PlotId> {
+        let mut blocked = BTreeSet::new();
+        match self {
+            Self::Observed(o) => {
+                blocked.extend(
+                    o.cities
+                        .iter()
+                        .filter(|(_, city)| city.owner != o.player_id)
+                        .map(|(_, city)| city.plot),
+                );
+                if let Some(tactics) = &o.domains.tactics {
+                    blocked.extend(
+                        tactics
+                            .fortified_sites
+                            .values()
+                            .filter(|site| site.owner != o.player_id && site.inner_hp > 0)
+                            .map(|site| site.plot),
+                    );
+                }
+                for wonder in o.geography.wonders.values() {
+                    if !crate::geography::definition(wonder.kind).passable {
+                        blocked.extend(&wonder.tiles);
+                    }
+                }
+            }
+            Self::Borrowed(facts) => {
+                if let Some(entities) = facts.entities {
+                    blocked.extend(
+                        entities
+                            .cities
+                            .current_entries()
+                            .map(|(_, city)| city.plot)
+                            .filter(|plot| facts.player.visible.contains(plot)),
+                    );
+                    blocked.extend(entities.districts.current_entries().filter_map(
+                        |(id, district)| (facts.foreign_fort_hp(id)? > 0).then_some(district.plot),
+                    ));
+                }
+                let geography = &facts.game.systems.geography;
+                if let Some(knowledge) = geography.knowledge.get(&facts.actor) {
+                    for wonder in knowledge
+                        .wonders
+                        .iter()
+                        .filter_map(|id| geography.wonders.get(id))
+                    {
+                        if !crate::geography::definition(wonder.kind).passable {
+                            blocked.extend(wonder.tiles.intersection(&facts.player.discovered));
+                        }
+                    }
+                }
+            }
+        }
+        blocked
+    }
+
+    pub(super) fn scout_cliff_blocks(&self, from: PlotId, to: PlotId) -> bool {
+        let edge = crate::cliffs::edge(from, to);
+        let cliffs = match self {
+            Self::Observed(o) => &o.known_cliff_edges,
+            Self::Borrowed(facts) => &facts.player.known_cliff_edges,
+        };
+        if cliffs.get(&edge) != Some(&true) {
+            return false;
+        }
+        let water = |plot| self.known_plot(plot).is_some_and(crate::query::is_water);
+        match self {
+            Self::Observed(o) => {
+                crate::cliffs::observed_surface_blocked(o, from, to, water(from), water(to))
+            }
+            Self::Borrowed(facts) => crate::cliffs::known_surface_blocked(
+                facts.game,
+                facts.actor,
+                from,
+                to,
+                water(from),
+                water(to),
+            ),
+        }
+    }
+
+    pub(super) fn scout_naval_edge(&self, from: PlotId, to: PlotId) -> bool {
+        match self {
+            Self::Observed(o) => crate::canals::observed_naval_edge(o, from, to),
+            Self::Borrowed(facts) => {
+                let ports = |plot| {
+                    let Some(tile) = self.known_plot(plot) else {
+                        return crate::traversal::Ports::Unknown;
+                    };
+                    let district = tile
+                        .district
+                        .and_then(|id| facts.game.districts.get(id))
+                        .filter(|district| {
+                            facts.player.visible.contains(&district.plot)
+                                || facts
+                                    .game
+                                    .cities
+                                    .get(district.city)
+                                    .is_some_and(|city| city.owner == facts.actor)
+                        });
+                    let wonder = facts.game.world.wonder_sites.get(&plot).filter(|site| {
+                        facts.player.visible.contains(&plot)
+                            || facts
+                                .game
+                                .cities
+                                .get(site.city)
+                                .is_some_and(|city| city.owner == facts.actor)
+                    });
+                    crate::canals::disclosed_ports(
+                        district.map(|district| &district.layout),
+                        wonder.map(|site| &site.layout),
+                    )
+                };
+                ports(from).admits(to) && ports(to).admits(from)
+            }
+        }
+    }
+
     pub(crate) fn attack_target_hp(&self, target: AttackTarget) -> Option<i32> {
         match self {
             Self::Observed(o) => match target {
@@ -329,24 +487,28 @@ impl<'a> PolicyFacts<'a> {
                         let city = entities.cities.current(id)?;
                         facts.player.visible.contains(&city.plot).then_some(city.hp)
                     }
-                    AttackTarget::District(id) => {
-                        let district = entities.districts.current(id)?;
-                        if !facts.player.visible.contains(&district.plot) {
-                            return None;
-                        }
-                        // The fortification bar is public for a current, still visible site.
-                        crate::fortifications::observe_site(
-                            facts.rules,
-                            facts.game,
-                            crate::fortifications::FortifiedSiteId::District(id),
-                            facts.actor,
-                        )
-                        .filter(|site| site.owner == district.owner && site.plot == district.plot)
-                        .map(|site| site.inner_hp)
-                    }
+                    AttackTarget::District(id) => facts.foreign_fort_hp(id),
                 }
             }
         }
+    }
+}
+
+impl BorrowedPolicyFacts<'_> {
+    fn foreign_fort_hp(&self, id: crate::ids::DistrictId) -> Option<i32> {
+        let district = self.entities?.districts.current(id)?;
+        if !self.player.visible.contains(&district.plot) {
+            return None;
+        }
+        // The fortification bar is public for a current, still visible site.
+        crate::fortifications::observe_site(
+            self.rules,
+            self.game,
+            crate::fortifications::FortifiedSiteId::District(id),
+            self.actor,
+        )
+        .filter(|site| site.owner == district.owner && site.plot == district.plot)
+        .map(|site| site.inner_hp)
     }
 }
 

@@ -203,7 +203,12 @@ fn research_and_civic_ties_match_export_order_and_activation() {
         .filter(|c| view.obligations().iter().any(|o| o.resolves(c)))
         .collect();
     let sample = NpcPolicy::new(0);
-    assert_eq!(sample.borrowed_choices(&view), Some(choices));
+    assert_eq!(
+        sample
+            .borrowed_choices(&view)
+            .map(|choices| choices.commands),
+        Some(choices)
+    );
     for seed in 0..16 {
         let mut legacy = NpcPolicy::new(seed);
         let mut borrowed = NpcPolicy::new(seed);
@@ -475,7 +480,12 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         for seed in 0..16 {
             let mut legacy = NpcPolicy::new(seed);
             let mut borrowed = NpcPolicy::new(seed);
-            assert_eq!(borrowed.borrowed_choices(&view), Some(expected.clone()));
+            assert_eq!(
+                borrowed
+                    .borrowed_choices(&view)
+                    .map(|choices| choices.commands),
+                Some(expected.clone())
+            );
             assert_eq!(
                 borrowed
                     .choose_stock_view(&view, || panic!("stationary defense built a frame"))
@@ -489,9 +499,19 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         for command in &expected {
             used.activation.record(command);
         }
-        assert!(used.borrowed_choices(&view).is_none());
+        if let Some(choices) = used.borrowed_choices(&view) {
+            assert!(
+                choices
+                    .commands
+                    .iter()
+                    .all(|command| !is_defensive(command))
+            );
+        }
         used.activation.current = Some((view.turn().saturating_sub(1), view.player()));
-        assert_eq!(used.borrowed_choices(&view), Some(expected));
+        assert_eq!(
+            used.borrowed_choices(&view).map(|choices| choices.commands),
+            Some(expected)
+        );
     }
 
     session
@@ -499,8 +519,306 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         .unwrap();
     let view = session.player_view().unwrap();
     assert!(selectable_defensive_strikes(&view).next().is_some());
-    assert!(NpcPolicy::new(0).borrowed_choices(&view).is_none());
+    let frame = session.decision_frame().unwrap();
+    let mut legacy = NpcPolicy::new(0);
+    let mut borrowed = NpcPolicy::new(0);
+    assert_eq!(
+        borrowed
+            .choose_stock_view(&view, || panic!("active defense built a frame"))
+            .unwrap(),
+        legacy.choose_frame(&frame),
+    );
+    assert_same_state(&legacy, &borrowed);
     drop(session);
     let view = sim.player_view().unwrap();
     assert!(!view.has_published_sightings());
+}
+
+fn flat_npc_fixture(kind: PlayerKind) -> (Simulator, PlayerId) {
+    let mut sim = fixture();
+    let actor = actor_of(&sim, kind);
+    sim.game.active_player = actor;
+    sim.game.board.plots.fill(Default::default());
+    sim.game.board.cliff_edges.clear();
+    sim.game.board.river_edges.clear();
+    sim.game.world.wonder_sites.clear();
+    sim.game.world.camps.clear();
+    sim.game.systems.geography = Default::default();
+    sim.game.systems.npc = Default::default();
+    sim.game.systems.tactics = Default::default();
+    sim.game.systems.environment.hazards.clear();
+    sim.game.units = Default::default();
+    sim.game.cities = Default::default();
+    sim.game.districts = Default::default();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.units.clear();
+        player.cities.clear();
+        player.known_plots.clear();
+        player.known_cliff_edges.clear();
+        player.visible.clear();
+        player.discovered.clear();
+    }
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    (sim, actor)
+}
+
+fn place_npc_unit(
+    sim: &mut Simulator,
+    owner: PlayerId,
+    plot: PlotId,
+    kind: &str,
+    hp: i32,
+) -> UnitId {
+    let id = sim.game.units.insert(Unit {
+        owner,
+        plot,
+        kind: kind.into(),
+        hp,
+        movement: MovementPoints::from_whole(2),
+        attacks_remaining: 1,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(owner).unwrap().units.push(id);
+    id
+}
+
+fn compare_borrowed(sim: &Simulator, expected: &[Command]) {
+    let view = sim.player_view().unwrap().with_published_sightings(true);
+    let frame = sim.decision_frame().unwrap();
+    let facts = PolicyFacts::Observed(frame.observation());
+    let representative = frame.action_space().representative_commands();
+    let mandatory = |command: &Command| {
+        frame
+            .obligations()
+            .iter()
+            .any(|need| need.resolves(command))
+    };
+    let required = representative.iter().any(mandatory);
+    let mut oracle = NpcPolicy::new(0);
+    oracle.activation.begin(view.turn(), view.player());
+    let offered: Vec<_> = representative
+        .iter()
+        .filter(|command| {
+            if required {
+                mandatory(command)
+            } else {
+                oracle.optional(&facts, command)
+            }
+        })
+        .collect();
+    let routes = ScoutRoutes::for_choices(&facts, offered.iter().copied());
+    let highest = offered
+        .iter()
+        .map(|command| NpcPolicy::score(&facts, command, &routes))
+        .max();
+    let winners: Vec<_> = offered
+        .into_iter()
+        .filter(|command| Some(NpcPolicy::score(&facts, command, &routes)) == highest)
+        .cloned()
+        .collect();
+    assert_eq!(winners, expected);
+    for seed in 0..16 {
+        let mut legacy = NpcPolicy::new(seed);
+        let mut borrowed = NpcPolicy::new(seed);
+        let selected = borrowed
+            .choose_stock_view(&view, || {
+                panic!("confirmed ordinary NPC choice built a frame")
+            })
+            .unwrap();
+        assert_eq!(selected, legacy.choose_frame(&frame));
+        assert_same_state(&legacy, &borrowed);
+    }
+}
+
+#[test]
+fn borrowed_returning_scout_uses_the_longer_charted_outpost_route() {
+    use crate::{hex::Hex, model::Terrain, npc::RaidTarget};
+
+    let (mut sim, barbarian) = flat_npc_fixture(PlayerKind::Barbarian);
+    let geometry = sim.game.board.geometry();
+    let at = |dq, dr| {
+        geometry
+            .id_at(Hex {
+                q: 5 + dq,
+                r: 6 + dr,
+            })
+            .unwrap()
+    };
+    let origin = at(0, 0);
+    let home = at(4, 0);
+    let dead_end = at(1, 0);
+    let path = [(0, -1), (1, -2), (2, -2), (3, -2), (4, -2), (4, -1)].map(|(q, r)| at(q, r));
+    for tile in &mut sim.game.board.plots {
+        tile.terrain = Terrain::Mountain;
+    }
+    for plot in [origin, home, dead_end].into_iter().chain(path) {
+        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
+    let target = authored_city(&mut sim, PlayerId(0), at(0, 4));
+    crate::npc::place_camp(&mut sim.game, home).unwrap();
+    let scout = place_npc_unit(&mut sim, barbarian, origin, "scout", 100);
+    sim.game.systems.npc.units.insert(
+        scout,
+        CampUnit {
+            home,
+            role: Role::Scout {
+                report: Some(RaidTarget {
+                    city: target,
+                    plot: at(0, 4),
+                }),
+            },
+        },
+    );
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    for plot in path.into_iter().chain([home]) {
+        player.discovered.insert(plot);
+        player
+            .known_plots
+            .insert(plot, sim.game.board.get(plot).unwrap().clone());
+    }
+    // Hidden terrain can change without affecting the charted continuation.
+    assert!(!player.visible.contains(&path[3]));
+    let nearer = Command::MoveUnit {
+        unit: scout,
+        to: dead_end,
+    };
+    let farther = Command::MoveUnit {
+        unit: scout,
+        to: path[0],
+    };
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&nearer)
+    );
+    assert!(geometry.distance(origin, home) < geometry.distance(path[0], home));
+
+    sim.game.board.get_mut(path[3]).unwrap().terrain = Terrain::Ocean;
+    compare_borrowed(&sim, std::slice::from_ref(&farther));
+
+    // A charted but undisclosed change removes the detour once learned.
+    let player = sim.game.players.get_mut(barbarian).unwrap();
+    player.known_plots.remove(&path[3]);
+    player.discovered.remove(&path[3]);
+    compare_borrowed(&sim, &[nearer]);
+}
+
+#[test]
+fn borrowed_raider_attacks_tie_in_exported_attacker_and_target_order() {
+    use crate::engine::AttackMode;
+
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Barbarian);
+    let origin = PlotId(4 * sim.game.board.width + 5);
+    let neighbors = sim.game.board.neighbors(origin);
+    let first = place_npc_unit(&mut sim, actor, origin, "warrior", 100);
+    let second = place_npc_unit(&mut sim, actor, neighbors[0], "warrior", 100);
+    let shared = sim
+        .game
+        .board
+        .neighbors(neighbors[0])
+        .into_iter()
+        .find(|plot| neighbors.contains(plot) && *plot != neighbors[0])
+        .unwrap();
+    let target = place_npc_unit(&mut sim, PlayerId(0), shared, "warrior", 25);
+    let second_target = place_npc_unit(&mut sim, PlayerId(0), neighbors[3], "warrior", 25);
+    sim.game.players.get_mut(actor).unwrap().units.reverse();
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let attack = |attacker, target| Command::Attack {
+        attacker,
+        mode: AttackMode::Melee,
+        target: AttackTarget::Unit(target),
+    };
+    compare_borrowed(
+        &sim,
+        &[
+            attack(first, target),
+            attack(first, second_target),
+            attack(second, target),
+        ],
+    );
+}
+
+#[test]
+fn city_state_production_joins_the_optional_npc_ranking() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
+    let city_plot = PlotId(4 * sim.game.board.width + 5);
+    let first = authored_city(&mut sim, actor, city_plot);
+    let second = authored_city(&mut sim, actor, PlotId(city_plot.0 + 8));
+    sim.game.players.get_mut(actor).unwrap().cities.reverse();
+    place_npc_unit(&mut sim, actor, city_plot, "warrior", 100);
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    assert!(sim.player_view().unwrap().obligations().is_empty());
+    let builder = |city| Command::SetProduction {
+        city,
+        production: Production::Unit("builder".into()),
+    };
+    compare_borrowed(&sim, &[builder(first), builder(second)]);
+}
+
+#[test]
+fn npc_policy_can_resolve_normal_required_production_on_an_authored_major() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::Major);
+    let plot = PlotId(4 * sim.game.board.width + 5);
+    let city = authored_city(&mut sim, actor, plot);
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    assert_eq!(
+        sim.player_view().unwrap().obligations(),
+        [Obligation::Production(city)]
+    );
+    compare_borrowed(
+        &sim,
+        &[Command::SetProduction {
+            city,
+            production: Production::Unit("builder".into()),
+        }],
+    );
+    sim.game.players.get_mut(actor).unwrap().research.selected = None;
+    let view = sim.player_view().unwrap();
+    assert_eq!(
+        view.obligations(),
+        [Obligation::Research, Obligation::Production(city)]
+    );
+    let research = view.research_options(crate::research::ResearchKind::Technology);
+    assert!(!research.is_empty());
+    compare_borrowed(&sim, &research);
+}
+
+#[test]
+fn npc_falls_back_when_citizen_and_other_zero_score_orders_can_win() {
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
+    sim.game.players.get_mut(actor).unwrap().met.clear();
+    let plot = PlotId(4 * sim.game.board.width + 5);
+    let city = authored_city(&mut sim, actor, plot);
+    sim.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    let view = sim.player_view().unwrap().with_published_sightings(true);
+    let frame = sim.decision_frame().unwrap();
+    assert!(frame.action_space().contains(&Command::EndTurn));
+    assert!(frame.action_space().representative_commands().iter().any(
+        |command| matches!(command, Command::SetCitizenFocus { city: id, .. } if *id == city)
+    ));
+    let mut selected_citizens = false;
+    for seed in 0..24 {
+        let mut legacy = NpcPolicy::new(seed);
+        let mut borrowed = NpcPolicy::new(seed);
+        let selected = borrowed
+            .choose_stock_view(&view, || {
+                let observation = view.export()?;
+                let space = view.action_space_for(&observation);
+                Ok((observation, space))
+            })
+            .unwrap();
+        selected_citizens |=
+            matches!(selected, Some(Command::SetCitizenFocus { city: id, .. }) if id == city);
+        assert_eq!(selected, legacy.choose_frame(&frame));
+        assert_same_state(&legacy, &borrowed);
+        assert!(borrowed.borrowed_choices(&view).is_none());
+    }
+    assert!(selected_citizens);
 }

@@ -1,3 +1,5 @@
+mod borrowed;
+
 use super::{Activation, DecisionFrame, Policy};
 use crate::{
     action_space::{ActionSpace, resolves},
@@ -160,92 +162,13 @@ impl NpcPolicy {
             self.activation.begin(view.turn(), view.player());
             return Ok(self.choose_best(
                 &view.npc_policy_facts(),
-                choices.iter(),
-                &ScoutRoutes::default(),
+                choices.commands.iter(),
+                &choices.routes,
             ));
         }
         let (observation, actions) = legacy_inputs()?;
         self.activation.begin(view.turn(), view.player());
         Ok(self.choose_available(&observation, &actions, &actions.obligations))
-    }
-
-    fn borrowed_choices(&self, view: &PlayerView<'_>) -> Option<Vec<Command>> {
-        if !view.is_alive() {
-            return Some(Vec::new());
-        }
-        let obligations = view.obligations();
-        if obligations.is_empty()
-            && self.activation.current == Some((view.turn(), view.player()))
-            && self.activation.count >= self.activation.budget
-        {
-            // Budgeted End Turn still enters the scoring and selection pass.
-            return Some(view.end_turn_option().into_iter().collect());
-        }
-        if let Some(captures) = view.captured_city_options() {
-            return Some(captures);
-        }
-        if obligations.is_empty() {
-            return self.borrowed_defensive_strikes(view);
-        }
-        if obligations
-            .iter()
-            .any(|need| !matches!(need, Obligation::Research | Obligation::Civic))
-        {
-            return None;
-        }
-        let mut research = Vec::new();
-        for kind in ResearchKind::ALL {
-            let need = match kind {
-                ResearchKind::Technology => Obligation::Research,
-                ResearchKind::Civic => Obligation::Civic,
-            };
-            if obligations.contains(&need) {
-                let commands = view.research_options(kind);
-                // The first direct selection creates this track's family
-                // before destination choices are appended to it.
-                if !commands.first().is_some_and(|command| {
-                    matches!(
-                        command,
-                        Command::ChooseResearch { .. } | Command::ChooseCivic { .. }
-                    )
-                }) {
-                    return None;
-                }
-                research.extend(
-                    commands
-                        .into_iter()
-                        .filter(|command| need.resolves(command)),
-                );
-            }
-        }
-        Some(research)
-    }
-
-    fn borrowed_defensive_strikes(&self, view: &PlayerView<'_>) -> Option<Vec<Command>> {
-        if view.kind() == PlayerKind::Major || !view.has_published_sightings() {
-            return None;
-        }
-        let facts = view.npc_policy_facts();
-        if !facts.has_cities() {
-            return None;
-        }
-        view.entity_knowledge()?.units.current_entries().next()?;
-        // Valid games keep each owner's roster complete. The managed
-        // publication gate also ensures current public sightings.
-        if view
-            .owned_units()
-            .any(|(id, unit)| unit.hp > 0 && unit_ready(&facts, id))
-        {
-            return None;
-        }
-        // Ordinary NPCs have no Found City choices. With no ready unit, moves,
-        // attacks, and captures are filtered, leaving strikes as the highest
-        // scoring choice everywhere they are available.
-        let current_activation = self.activation.current == Some((view.turn(), view.player()));
-        let choices: Vec<_> = selectable_defensive_strikes(view)
-            .filter(|command| !current_activation || self.activation.unused(command))
-            .collect();
-        (!choices.is_empty()).then_some(choices)
     }
 
     fn choose_available(
@@ -270,11 +193,15 @@ impl NpcPolicy {
                 }
             })
             .collect();
-        let routes = ScoutRoutes::for_choices(o, choices.iter().copied());
+        let routes = ScoutRoutes::for_choices(&facts, choices.iter().copied());
         self.choose_best(&facts, choices, &routes)
     }
 
     fn optional(&self, facts: &PolicyFacts<'_>, command: &Command) -> bool {
+        self.optional_useful(facts, command) && self.activation.unused(command)
+    }
+
+    fn optional_useful(&self, facts: &PolicyFacts<'_>, command: &Command) -> bool {
         let useful = match command {
             Command::SetProduction { city, .. } => facts.needs_production(*city),
             Command::EditProductionQueue { .. } | Command::CancelResearchDestination { .. } => {
@@ -290,7 +217,7 @@ impl NpcPolicy {
             } if matches!(facts.kind(), PlayerKind::CityState | PlayerKind::FreeCities) => false,
             _ => true,
         };
-        useful && npc_unit_ready(facts, command) && self.activation.unused(command)
+        useful && npc_unit_ready(facts, command)
     }
 
     fn choose_best<'a>(

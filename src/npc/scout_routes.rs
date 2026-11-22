@@ -1,11 +1,10 @@
-use super::UnitMission;
+use super::{PolicyFacts, UnitMission};
 use crate::{
     engine::Command,
     hex::HexGeometry,
     ids::{PlotId, UnitId},
-    query::{MovementCapabilities, is_water, terrain_entry_allowed},
+    query::{MovementCapabilities, terrain_entry_allowed},
     rules::Domain,
-    visibility::Observation,
 };
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
@@ -20,90 +19,66 @@ struct Obstacles {
 }
 
 impl Obstacles {
-    fn passable(&self, o: &Observation, caps: &MovementCapabilities, plot: PlotId) -> bool {
+    fn passable(&self, facts: &PolicyFacts<'_>, caps: &MovementCapabilities, plot: PlotId) -> bool {
         !self.blocked.contains(&plot)
-            && o.known_tiles
-                .get(&plot)
+            && facts
+                .known_plot(plot)
                 .is_some_and(|tile| terrain_entry_allowed(caps, tile))
     }
 }
 
 impl ScoutRoutes {
     pub(crate) fn for_choices<'a>(
-        o: &Observation,
+        facts: &PolicyFacts<'_>,
         choices: impl Iterator<Item = &'a Command>,
     ) -> Self {
-        let Some(npc) = &o.domains.npc else {
-            return Self::default();
-        };
-        let Some(geometry) = HexGeometry::new(o.width, o.height, o.wrap_x) else {
+        let Some(geometry) = facts.geometry() else {
             return Self::default();
         };
         let mut offered = BTreeMap::<_, BTreeSet<_>>::new();
         for command in choices {
             if let Command::MoveUnit { unit, to } = command
-                && let Some(UnitMission::Scout { return_to }) = npc.missions.get(unit)
+                && let Some(UnitMission::Scout { return_to }) = facts.mission(*unit)
             {
-                offered.entry((*unit, *return_to)).or_default().insert(*to);
+                offered.entry((*unit, return_to)).or_default().insert(*to);
             }
         }
         offered.retain(|(_, home), destinations| {
             home.is_some()
                 || destinations.len() > 1
                     && !destinations.iter().any(|&plot| {
-                        !o.known_tiles.contains_key(&plot) || borders_unknown(o, geometry, plot)
+                        facts.known_plot(plot).is_none() || borders_unknown(facts, geometry, plot)
                     })
         });
         if offered.is_empty() {
             return Self::default();
         }
 
-        let mut blocked: BTreeSet<_> = o
-            .cities
-            .iter()
-            .filter(|(_, city)| city.owner != o.player_id)
-            .map(|(_, city)| city.plot)
-            .collect();
-        if let Some(tactics) = &o.domains.tactics {
-            blocked.extend(
-                tactics
-                    .fortified_sites
-                    .values()
-                    .filter(|site| site.owner != o.player_id && site.inner_hp > 0)
-                    .map(|site| site.plot),
-            );
-        }
-        for wonder in o.geography.wonders.values() {
-            if !crate::geography::definition(wonder.kind).passable {
-                blocked.extend(&wonder.tiles);
-            }
-        }
         let obstacles = Obstacles {
-            occupied: o.units.iter().map(|(_, unit)| unit.plot).collect(),
-            blocked,
+            occupied: facts.scout_occupied_plots(),
+            blocked: facts.scout_blocked_plots(),
         };
 
         let mut preferred = BTreeMap::new();
         for ((unit, home), destinations) in offered {
-            let (Some(caps), Some((_, scout))) = (
-                o.unit_movement.get(&unit),
-                o.units
-                    .iter()
-                    .find(|(id, scout)| *id == unit && scout.owner == o.player_id),
-            ) else {
+            let (Some(caps), Some(origin)) =
+                (facts.scout_capabilities(unit), facts.scout_origin(unit))
+            else {
                 continue;
             };
             let best = match home {
                 Some(home) => return_steps(
-                    o,
+                    facts,
                     geometry,
-                    caps,
-                    scout.plot,
+                    &caps,
+                    origin,
                     home,
                     &destinations,
                     &obstacles,
                 ),
-                None => exploration_steps(o, geometry, caps, scout.plot, &destinations, &obstacles),
+                None => {
+                    exploration_steps(facts, geometry, &caps, origin, &destinations, &obstacles)
+                }
             };
             if !best.is_empty() {
                 preferred.insert(unit, best);
@@ -117,25 +92,21 @@ impl ScoutRoutes {
     }
 }
 
-fn open_edge(o: &Observation, caps: &MovementCapabilities, from: PlotId, to: PlotId) -> bool {
+fn open_edge(
+    facts: &PolicyFacts<'_>,
+    caps: &MovementCapabilities,
+    from: PlotId,
+    to: PlotId,
+) -> bool {
     match caps.domain {
-        Domain::Land => {
-            o.known_cliff_edges.get(&crate::cliffs::edge(from, to)) != Some(&true)
-                || !crate::cliffs::observed_surface_blocked(
-                    o,
-                    from,
-                    to,
-                    is_water(&o.known_tiles[&from]),
-                    is_water(&o.known_tiles[&to]),
-                )
-        }
-        Domain::Sea => crate::canals::observed_naval_edge(o, from, to),
+        Domain::Land => !facts.scout_cliff_blocks(from, to),
+        Domain::Sea => facts.scout_naval_edge(from, to),
         Domain::Air => false,
     }
 }
 
 fn return_steps(
-    o: &Observation,
+    facts: &PolicyFacts<'_>,
     geometry: HexGeometry,
     caps: &MovementCapabilities,
     origin: PlotId,
@@ -148,7 +119,7 @@ fn return_steps(
     let enterable = |plot| {
         plot != origin
             && (!obstacles.occupied.contains(&plot) || offered.contains(&plot))
-            && obstacles.passable(o, caps, plot)
+            && obstacles.passable(facts, caps, plot)
     };
 
     // Search back from the report ring. The first layer with an offered move
@@ -175,7 +146,7 @@ fn return_steps(
                 geometry
                     .neighbors(to)
                     .into_iter()
-                    .filter(move |&from| enterable(from) && open_edge(o, caps, from, to))
+                    .filter(move |&from| enterable(from) && open_edge(facts, caps, from, to))
             })
             .filter(|&plot| visited.insert(plot))
             .collect();
@@ -183,16 +154,16 @@ fn return_steps(
     }
 }
 
-fn borders_unknown(o: &Observation, geometry: HexGeometry, plot: PlotId) -> bool {
+fn borders_unknown(facts: &PolicyFacts<'_>, geometry: HexGeometry, plot: PlotId) -> bool {
     let mut neighbors = [PlotId(0); 6];
     geometry
         .neighbors_into(plot, &mut neighbors)
         .iter()
-        .any(|neighbor| !o.known_tiles.contains_key(neighbor))
+        .any(|neighbor| facts.known_plot(*neighbor).is_none())
 }
 
 fn exploration_steps(
-    o: &Observation,
+    facts: &PolicyFacts<'_>,
     geometry: HexGeometry,
     caps: &MovementCapabilities,
     origin: PlotId,
@@ -212,7 +183,7 @@ fn exploration_steps(
         let frontier: Vec<_> = layer
             .iter()
             .copied()
-            .filter(|&plot| borders_unknown(o, geometry, plot))
+            .filter(|&plot| borders_unknown(facts, geometry, plot))
             .collect();
         if !frontier.is_empty() {
             layer = frontier;
@@ -226,8 +197,8 @@ fn exploration_steps(
             for &next in geometry.neighbors_into(plot, &mut adjacent) {
                 if let Entry::Vacant(entry) = reached.entry(next)
                     && !obstacles.occupied.contains(&next)
-                    && obstacles.passable(o, caps, next)
-                    && open_edge(o, caps, plot, next)
+                    && obstacles.passable(facts, caps, next)
+                    && open_edge(facts, caps, plot, next)
                 {
                     entry.insert(steps);
                     next_layer.push(next);
@@ -244,7 +215,7 @@ fn exploration_steps(
             for &from in geometry.neighbors_into(to, &mut adjacent) {
                 if let Entry::Occupied(entry) = reached.entry(from)
                     && *entry.get() == previous_step
-                    && open_edge(o, caps, from, to)
+                    && open_edge(facts, caps, from, to)
                 {
                     entry.remove();
                     next_layer.push(from);

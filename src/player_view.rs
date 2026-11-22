@@ -2,6 +2,7 @@
 mod air;
 mod diplomacy;
 mod espionage;
+mod npc;
 mod religion;
 mod required_systems;
 use crate::{
