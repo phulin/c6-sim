@@ -2,10 +2,11 @@ use super::{Activation, DecisionFrame, Policy};
 use crate::{
     action_space::{ActionSpace, resolves},
     engine::{AttackTarget, Command, Decision, Error, Obligation},
+    fortifications::FortifiedSiteId,
     ids::UnitId,
     model::{PlayerKind, Production},
     npc::{PolicyFacts, ScoutRoutes, UnitMission},
-    player_view::PlayerView,
+    player_view::{PlayerView, TacticalAvailability},
     research::ResearchKind,
     rng::Rng,
     visibility::Observation,
@@ -229,15 +230,19 @@ impl NpcPolicy {
             return None;
         }
         view.entity_knowledge()?.units.current_entries().next()?;
-        if view.npc_living_units().any(|id| unit_ready(&facts, id)) {
+        // Valid games keep each owner's roster complete. The managed
+        // publication gate also ensures current public sightings.
+        if view
+            .owned_units()
+            .any(|(id, unit)| unit.hp > 0 && unit_ready(&facts, id))
+        {
             return None;
         }
         // Ordinary NPCs have no Found City choices. With no ready unit, moves,
         // attacks, and captures are filtered, leaving strikes as the highest
         // scoring choice everywhere they are available.
         let current_activation = self.activation.current == Some((view.turn(), view.player()));
-        let choices: Vec<_> = view
-            .npc_selectable_defensive_strikes()
+        let choices: Vec<_> = selectable_defensive_strikes(view)
             .filter(|command| !current_activation || self.activation.unused(command))
             .collect();
         (!choices.is_empty()).then_some(choices)
@@ -333,6 +338,46 @@ impl Policy for NpcPolicy {
         self.activation.begin(decision.turn, decision.player);
         self.choose_available(observation, &decision.action_space, &decision.mandatory)
     }
+}
+
+fn selectable_defensive_strikes<'a>(
+    view: &'a PlayerView<'_>,
+) -> impl Iterator<Item = Command> + 'a {
+    use crate::{systems::SystemCommand, tactics::Command as Tactical};
+
+    let mut sites: Vec<_> = view
+        .owned_districts()
+        .filter_map(|(id, district)| {
+            district
+                .fortification
+                .is_some()
+                .then_some(FortifiedSiteId::District(id))
+        })
+        .chain(view.owned_cities().map(|(id, _)| FortifiedSiteId::City(id)))
+        .collect();
+    // The tactical export appends selectable district strikes first, then
+    // city strikes. Within each site, the targets are in ascending ID order.
+    sites.sort_unstable_by_key(|site| match site {
+        FortifiedSiteId::District(id) => (0, id.0),
+        FortifiedSiteId::City(id) => (1, id.0),
+    });
+    sites.into_iter().flat_map(|site| {
+        view.defensive_strike_options(site)
+            .into_iter()
+            .filter_map(move |choice| {
+                if choice.availability != TacticalAvailability::Conditional {
+                    return None;
+                }
+                let target = choice.target;
+                let tactical = match site {
+                    FortifiedSiteId::District(district) => {
+                        Tactical::DistrictRangedAttack { district, target }
+                    }
+                    FortifiedSiteId::City(city) => Tactical::CityRangedAttack { city, target },
+                };
+                Some(Command::System(SystemCommand::Tactics(tactical)))
+            })
+    })
 }
 
 // NPCs alone suppress attention to waiting units. External policies retain all choices.

@@ -211,45 +211,6 @@ impl<'g> PlayerView<'g> {
         })
     }
 
-    pub(crate) fn npc_living_units(&self) -> impl Iterator<Item = UnitId> {
-        self.game
-            .units
-            .iter()
-            .filter_map(|(id, unit)| (unit.owner == self.actor && unit.hp > 0).then_some(id))
-    }
-
-    pub(crate) fn npc_selectable_defensive_strikes(&self) -> impl Iterator<Item = Command> + '_ {
-        use crate::systems::SystemCommand;
-        use crate::tactics::Command as Tactical;
-
-        let districts = self.game.districts.iter().filter_map(|(id, district)| {
-            (district.fortification.is_some() && self.owned_city(district.city).is_some())
-                .then_some(FortifiedSiteId::District(id))
-        });
-        let cities = self.game.cities.iter().filter_map(|(id, city)| {
-            (city.owner == self.actor).then_some(FortifiedSiteId::City(id))
-        });
-        // The tactical export appends selectable district strikes first, then
-        // city strikes. Within each site, the targets are in ascending ID order.
-        districts.chain(cities).flat_map(|site| {
-            self.defensive_strike_options(site)
-                .into_iter()
-                .filter_map(move |choice| {
-                    if choice.availability != TacticalAvailability::Conditional {
-                        return None;
-                    }
-                    let target = choice.target;
-                    let order = match site {
-                        FortifiedSiteId::District(district) => {
-                            Tactical::DistrictRangedAttack { district, target }
-                        }
-                        FortifiedSiteId::City(city) => Tactical::CityRangedAttack { city, target },
-                    };
-                    Some(Command::System(SystemCommand::Tactics(order)))
-                })
-        })
-    }
-
     pub(crate) fn npc_policy_facts(&self) -> crate::npc::PolicyFacts<'_> {
         crate::npc::PolicyFacts::borrowed(
             self.rules,

@@ -388,7 +388,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         tile.district = Some(district);
         tile.owner = Some(actor);
     }
-    let mut add_warrior = |owner, plot| {
+    fn add_warrior(sim: &mut Simulator, owner: PlayerId, plot: PlotId) -> UnitId {
         let id = sim.game.units.insert(Unit {
             owner,
             plot,
@@ -399,10 +399,10 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         });
         sim.game.players.get_mut(owner).unwrap().units.push(id);
         id
-    };
-    let garrison = add_warrior(actor, center);
-    add_warrior(rival, neighbors[1]);
-    add_warrior(rival, neighbors[2]);
+    }
+    let garrison = add_warrior(&mut sim, actor, center);
+    add_warrior(&mut sim, rival, neighbors[1]);
+    add_warrior(&mut sim, rival, neighbors[2]);
     crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
 
     let is_defensive = |c: &Command| {
@@ -413,10 +413,33 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
             ))
         )
     };
+    let before: Vec<_> = sim
+        .decision_frame()
+        .unwrap()
+        .action_space()
+        .representative_commands()
+        .into_iter()
+        .filter(is_defensive)
+        .collect();
+    let board = &sim.game.board;
+    let distant: Vec<_> = (0..board.width * board.height)
+        .map(PlotId)
+        .filter(|&plot| {
+            board
+                .distance(center, plot)
+                .is_some_and(|distance| distance > 8)
+        })
+        .take(96)
+        .collect();
+    assert_eq!(distant.len(), 96);
+    for plot in distant {
+        add_warrior(&mut sim, rival, plot);
+    }
+
     sim.game.units.get_mut(garrison).unwrap().standing_order = StandingOrder::Fortify;
     {
         let view = sim.player_view().unwrap();
-        assert!(view.npc_selectable_defensive_strikes().next().is_some());
+        assert!(selectable_defensive_strikes(&view).next().is_some());
         assert!(NpcPolicy::new(0).borrowed_choices(&view).is_none());
     }
     sim.game.units.get_mut(garrison).unwrap().standing_order = StandingOrder::None;
@@ -433,6 +456,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         .into_iter()
         .filter(is_defensive)
         .collect();
+    assert_eq!(expected, before);
     assert!(matches!(
         expected.first(),
         Some(Command::System(SystemCommand::Tactics(
@@ -474,7 +498,7 @@ fn published_stationary_defense_preserves_selectable_strike_ties() {
         .execute(actor, Command::WakeUnit { unit: garrison })
         .unwrap();
     let view = session.player_view().unwrap();
-    assert!(view.npc_selectable_defensive_strikes().next().is_some());
+    assert!(selectable_defensive_strikes(&view).next().is_some());
     assert!(NpcPolicy::new(0).borrowed_choices(&view).is_none());
     drop(session);
     let view = sim.player_view().unwrap();
