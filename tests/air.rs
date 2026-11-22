@@ -1538,6 +1538,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
     .unwrap();
     owner_activation::next_activation(&mut sim, actor);
     assert!(sim.game.systems.air.arsenals[&actor].manhattan);
+    let initial_uranium = sim.game.players.get(actor).unwrap().resources["uranium"];
     sim.execute(
         actor,
         Core::SetProduction {
@@ -1557,7 +1558,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
     assert_eq!(sim.game.systems.air.arsenals[&actor].nuclear, 1);
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources["uranium"],
-        90
+        initial_uranium - 10
     );
     let json = sim.snapshot_json().unwrap();
     let loaded = Simulator::from_snapshot_json(rules, &json).unwrap();
