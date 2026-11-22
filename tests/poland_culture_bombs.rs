@@ -374,6 +374,7 @@ fn bomb_destroys_unfinished_sites_and_only_their_investment() {
             invested: 70,
             completion_overflow: None,
             upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
             started_turn: 0,
         });
     }

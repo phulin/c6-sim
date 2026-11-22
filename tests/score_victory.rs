@@ -586,6 +586,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
             invested: 600,
             completion_overflow: None,
             upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
             started_turn: sim.game.turn,
         });
     let hidden_owner = sim.game.players.get_mut(B).unwrap();

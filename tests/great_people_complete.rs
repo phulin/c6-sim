@@ -775,6 +775,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                     invested: 0,
                     completion_overflow: None,
                     upfront_resources: Default::default(),
+                    pending_unit_carbon_payer: None,
                     started_turn: g.turn,
                 });
         }
@@ -1288,6 +1289,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
             invested: 0,
             completion_overflow: None,
             upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
             started_turn: g.turn,
         });
     activate(&r, &mut g, id, Target::City(c));
@@ -1859,6 +1861,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
             invested: 50000,
             completion_overflow: None,
             upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
             started_turn: g.turn,
         });
     let mut trace = vec![];

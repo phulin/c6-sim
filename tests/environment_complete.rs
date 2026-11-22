@@ -1972,6 +1972,77 @@ fn carbon_recapture_credit_survives_zero_and_offsets_later_emissions() {
 }
 
 #[test]
+fn carbon_footprint_carries_fractional_fuel_per_resource_across_rounds_and_loads() {
+    let (rules, mut game, actor, _, _) = fixture();
+    game.turn += 1;
+    record_unit_resource_burn(&mut game, actor, "coal", 1);
+    record_unit_resource_burn(&mut game, actor, "oil", 1);
+    on_round(&rules, &mut game);
+    assert_eq!(cumulative_carbon_footprint(&game, actor), 0);
+    assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 0);
+    let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("advanced_power_cells".into());
+    game.turn += 1;
+    record_unit_resource_burn(&mut game, actor, "coal", 2);
+    record_unit_resource_burn(&mut game, actor, "oil", 1);
+    on_round(&rules, &mut game);
+    assert_eq!(cumulative_carbon_footprint(&game, actor), 3);
+    assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 3);
+
+    record_unit_resource_burn(&mut game, actor, "oil", 1);
+    record_unit_resource_burn(&mut game, actor, "uranium", 3);
+    on_round(&rules, &mut game);
+    assert_eq!(cumulative_carbon_footprint(&game, actor), 5);
+    assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 3);
+    game.turn += 1;
+    on_round(&rules, &mut game);
+    assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 2);
+    game.turn += 1;
+    record_unit_resource_burn(&mut game, actor, "uranium", 1);
+    on_round(&rules, &mut game);
+    assert_eq!(cumulative_carbon_footprint(&game, actor), 6);
+    assert_eq!(carbon_round_sample(&game).unwrap().changes[&actor], 1);
+}
+
+#[test]
+fn carbon_sample_speed_scales_before_sequestration_and_averages_signed_living_changes() {
+    let (rules, mut game, actor, city, _) = fixture();
+    game.turn += 1;
+    game.systems.environment.speed_percent = 67;
+    let peers: Vec<_> = game
+        .players
+        .iter()
+        .filter_map(|(id, p)| (id != actor && p.kind == PlayerKind::Major).then_some(id))
+        .collect();
+    record_resource_burn(&mut game, peers[2], "coal", 100);
+    game.players.get_mut(peers[2]).unwrap().alive = false;
+    record_resource_burn(&mut game, actor, "coal", 9);
+    project_completed(&mut game, actor, city, "carbon_recapture");
+    record_resource_burn(&mut game, peers[0], "oil", 1);
+    on_round(&rules, &mut game);
+    assert_eq!(cumulative_carbon_footprint(&game, actor), -6);
+    let sample = carbon_round_sample(&game).unwrap();
+    assert_eq!(sample.turn, game.turn);
+    assert_eq!(
+        sample.changes,
+        [(actor, -6), (peers[0], 2), (peers[1], 0)].into()
+    );
+    assert_eq!(sample.mean, -1);
+
+    game.turn += 1;
+    on_round(&rules, &mut game);
+    let sample = carbon_round_sample(&game).unwrap();
+    assert_eq!(sample.mean, 0);
+    assert_eq!(sample.changes[&actor], 0);
+    assert_eq!(cumulative_carbon_footprint(&game, actor), -6);
+}
+
+#[test]
 fn higher_climate_phase_is_published_before_active_weather_damage() {
     let (rules, mut game, _, _, _) = fixture();
     game.systems.environment.co2_per_point = 250_000;

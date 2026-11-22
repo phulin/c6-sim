@@ -1058,6 +1058,7 @@ fn malformed_formation_investments_are_rejected_by_snapshot_validation() {
             invested: 0,
             completion_overflow: None,
             upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
             started_turn: s.game.turn,
         });
     assert!(c6_sim::validation::validate_game(&s.rules, &s.game).is_err());

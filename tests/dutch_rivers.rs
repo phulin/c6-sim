@@ -323,6 +323,7 @@ fn harbor_completion_destroys_only_affected_unfinished_commitments() {
             invested: 70,
             completion_overflow: None,
             upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
             started_turn: 0,
         });
     }

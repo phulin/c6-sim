@@ -19,6 +19,7 @@ use std::ops::RangeInclusive;
 mod disasters;
 pub use disasters::*;
 mod ages;
+mod carbon;
 mod forest_fires;
 mod meteors;
 mod power;
@@ -26,6 +27,12 @@ mod reactors;
 mod scheduler;
 mod volcanoes;
 pub use ages::*;
+pub use carbon::{
+    CarbonLedger, CarbonRoundSample, carbon_round_sample, cumulative_carbon_footprint,
+};
+pub(crate) use carbon::{
+    CarbonUsage, is_carbon_fuel, record_carbon_payment, record_carbon_use, sample_carbon_round,
+};
 pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
@@ -219,6 +226,8 @@ pub struct State {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub volcano_active_until: BTreeMap<PlotId, u32>,
     pub emissions: BTreeMap<PlayerId, i32>,
+    #[serde(skip_serializing_if = "CarbonLedger::is_empty")]
+    pub carbon: CarbonLedger,
     pub eras: BTreeMap<PlayerId, PlayerEra>,
     pub events: Vec<Event>,
     pub climate_phase: u8,
@@ -1464,6 +1473,7 @@ fn update_world_era_countdown(game: &mut Game) -> Option<Era> {
 }
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    sample_carbon_round(game);
     let phase = climate_phase_for_emissions(game);
     if phase > game.systems.environment.climate_phase {
         if game.systems.environment.climate_phase == 0 {
@@ -1594,6 +1604,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         return Err("forest fire tile is missing hazard metadata".into());
     }
     validate_dispatches(game)?;
+    carbon::validate_carbon(game)?;
     if state.speed_percent > 1000
         || state.co2_per_point < 0
         || state.weather.iter().any(|w| {

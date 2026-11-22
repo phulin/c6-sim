@@ -44,6 +44,7 @@ fn entry(item: Production, invested: i32) -> ProductionInvestment {
         invested,
         completion_overflow: None,
         upfront_resources: BTreeMap::new(),
+        pending_unit_carbon_payer: None,
         started_turn: 0,
     }
 }

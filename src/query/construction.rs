@@ -2409,15 +2409,19 @@ fn can_recruit_successor(
 }
 
 fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
-    let invested = city
-        .production_bank
-        .investment(item)
-        .map(|entry| entry.invested);
+    let investment = city.production_bank.investment(item);
+    let invested = investment.map(|entry| entry.invested);
     match method {
         AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit => false,
         AcquisitionMethod::Purchase { .. } => true,
         AcquisitionMethod::Selection => invested.is_none_or(|work| work < 0),
-        AcquisitionMethod::QueuePromotion => invested.unwrap_or(0) <= 0,
+        AcquisitionMethod::QueuePromotion => investment.is_none_or(|entry| {
+            entry.invested <= 0
+                && !entry
+                    .upfront_resources
+                    .keys()
+                    .any(|key| crate::environment::is_carbon_fuel(key))
+        }),
         // A banked investment covers one order. Further copies need fresh admission.
         AcquisitionMethod::Queue => {
             invested.is_none_or(|work| work < 0)

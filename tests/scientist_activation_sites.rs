@@ -200,6 +200,7 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
                 invested: 1_000_000,
                 completion_overflow: None,
                 upfront_resources: Default::default(),
+                pending_unit_carbon_payer: None,
                 started_turn: sim.game.turn,
             });
         let host = serde_json::to_value(sim.game.players.get(HOST).unwrap()).unwrap();

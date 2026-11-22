@@ -300,7 +300,7 @@ pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) ->
             .resources
             .get_mut(&resource)
             .expect("fuel was available") -= amount;
-        record_resource_burn(game, actor, &resource, amount);
+        record_carbon_use(game, actor, &resource, amount, CarbonUsage::Building);
     }
     let first_recipient = dispatch
         .generation
@@ -755,10 +755,7 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         }
     }
     if project == "carbon_recapture" {
-        let amount = 50_000;
-        let personal = game.systems.environment.emissions.entry(actor).or_default();
-        *personal = personal.saturating_sub(amount);
-        game.world.co2 = game.world.co2.saturating_sub(amount);
+        carbon::sequester_carbon(game, actor, 50_000);
         crate::congress::add_favor(game, actor, 30);
     }
     if let Some(plant) = crate::congress::decommissioned_plant(project) {
@@ -857,48 +854,14 @@ fn project_allowed_in_districts<'a, I: Iterator<Item = &'a District>>(
         _ => true,
     }
 }
-/// Consumption emissions shared with rail construction and resource upkeep hooks.
-/// Public raw carbon units per resource for a power plant (unit upkeep uses half).
+/// Record fuel paid for railroad construction.
 pub fn record_resource_burn(game: &mut Game, actor: PlayerId, resource: &str, amount: i32) {
-    if amount <= 0 {
-        return;
-    }
-    let weight = match resource {
-        "coal" => 3280,
-        "oil" => 1960,
-        "uranium" => 768,
-        _ => 0,
-    };
-    let emissions = amount.saturating_mul(weight);
-    let personal = game.systems.environment.emissions.entry(actor).or_default();
-    *personal = personal.saturating_add(emissions);
-    game.world.co2 = game.world.co2.saturating_add(emissions);
+    record_carbon_use(game, actor, resource, amount, CarbonUsage::Route);
 }
 
-/// Unit resource upkeep emits half the carbon of generating power from that fuel.
+/// Record fuel paid for unit resource upkeep.
 pub fn record_unit_resource_burn(game: &mut Game, actor: PlayerId, resource: &str, amount: i32) {
-    if amount <= 0 {
-        return;
-    }
-    let weight = match resource {
-        "coal" => 1640,
-        "oil" => 980,
-        "uranium" => 384,
-        _ => 0,
-    };
-    let weight = if game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.technologies.contains("advanced_power_cells"))
-    {
-        weight / 2
-    } else {
-        weight
-    };
-    let emissions = amount.saturating_mul(weight);
-    let personal = game.systems.environment.emissions.entry(actor).or_default();
-    *personal = personal.saturating_add(emissions);
-    game.world.co2 = game.world.co2.saturating_add(emissions);
+    record_carbon_use(game, actor, resource, amount, CarbonUsage::Unit);
 }
 
 pub fn coastal_lowland_count(game: &Game, city: CityId) -> u32 {

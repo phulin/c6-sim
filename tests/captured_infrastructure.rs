@@ -128,6 +128,7 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
             started_turn: 3,
             completion_overflow: None,
             upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
         });
 }
 #[test]

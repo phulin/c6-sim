@@ -410,6 +410,88 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
     );
 }
 
+#[test]
+fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
+    let (mut sim, actor, city) = fixture();
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .resource_cost
+        .as_mut()
+        .unwrap()
+        .resource = "oil".into();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.resources.insert("oil".into(), 60);
+    player.technologies.insert("advanced_power_cells".into());
+    player.civics.insert("mercenaries".into());
+    player.gold = 100_000;
+    let warrior = player
+        .units
+        .iter()
+        .copied()
+        .find(|&id| sim.game.units.get(id).unwrap().kind == "warrior")
+        .unwrap();
+    let initial_footprint = c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor);
+    let footprint = |sim: &Simulator| {
+        c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor) - initial_footprint
+    };
+    let order = Production::Unit("swordsman".into());
+    let select = Command::SetProduction {
+        city,
+        production: order.clone(),
+    };
+    sim.execute(actor, select.clone()).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 0).unwrap();
+    assert_eq!(footprint(&sim), 0);
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+    let saved = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    sim.execute(actor, select).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
+    assert_eq!(footprint(&sim), 9);
+    production::sabotage(&mut sim.game, city);
+    production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
+    assert_eq!(footprint(&sim), 9);
+
+    let purchase = Command::Purchase {
+        city,
+        item: order,
+        currency: Currency::Gold,
+    };
+    sim.execute(actor, purchase).unwrap();
+    assert_eq!(footprint(&sim), 19);
+    configuration_fixture::select(&mut sim, actor, &["retinues"]);
+    sim.game.units.get_mut(warrior).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    let upgrade = Command::UpgradeUnit { unit: warrior };
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("oil".into(), 9);
+    assert!(sim.execute(actor, upgrade.clone()).is_err());
+    assert_eq!(footprint(&sim), 19);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("oil".into(), 10);
+    upgrade_replacement::upgrade(&mut sim, actor, warrior);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
+    assert_eq!(footprint(&sim), 23);
+}
+
 fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
     configuration_fixture::repair(sim, actor);
     let p = sim.game.players.get_mut(actor).unwrap();
@@ -817,6 +899,10 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     assert!(power.demand > 0);
     assert_eq!(power.supplied, 0);
     assert_eq!(sim.game.world.co2, 980);
+    assert_eq!(
+        c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
+        0
+    );
     assert_eq!(sim.game.units.get(first).unwrap().hp, 65);
     for tank in [first, second, third] {
         assert_eq!(
@@ -840,6 +926,10 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     ready_to_settle(&mut sim, actor, city);
     next_activation(&mut sim, actor);
     assert_eq!(sim.game.world.co2, 980 + 4 * 490);
+    assert_eq!(
+        c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
+        1
+    );
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, first),

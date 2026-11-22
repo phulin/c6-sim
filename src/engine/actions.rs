@@ -1315,6 +1315,14 @@ pub(super) fn apply(
                 Currency::Gold => p.gold -= currency_cost,
                 Currency::Faith => p.faith -= currency_cost,
             }
+            if matches!(item, Production::Unit(_)) {
+                crate::environment::record_carbon_payment(
+                    game,
+                    actor,
+                    resource_payment.as_ref(),
+                    crate::environment::CarbonUsage::Unit,
+                );
+            }
             complete_production(
                 rules,
                 game,
@@ -1330,6 +1338,12 @@ pub(super) fn apply(
             let player = game.players.get_mut(actor).unwrap();
             crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
                 .expect("upgrade quote is still funded");
+            crate::environment::record_carbon_payment(
+                game,
+                actor,
+                plan.quote.resource.as_ref(),
+                crate::environment::CarbonUsage::Unit,
+            );
             let replacement = replace_upgraded_unit(rules, game, unit, plan.target);
             events.push(format!(
                 "Unit {} upgraded to unit {}",

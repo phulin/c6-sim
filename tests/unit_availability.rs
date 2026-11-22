@@ -946,6 +946,7 @@ fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
         invested: 999,
         completion_overflow: None,
         upfront_resources: [("iron".into(), 30)].into(),
+        pending_unit_carbon_payer: None,
         started_turn: s.game.turn,
     });
 
@@ -1032,6 +1033,7 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
                 invested: 77,
                 completion_overflow: None,
                 upfront_resources: [("niter".into(), 40)].into(),
+                pending_unit_carbon_payer: None,
                 started_turn: s.game.turn,
             });
         }

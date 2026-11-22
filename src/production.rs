@@ -3,7 +3,10 @@
 //! A selected target is an external policy decision; changing it never moves
 //! another target's investment. Placed districts own their historical cost.
 //! Each investment owns its work and any strategic acquisition payments.
-use crate::model::{Key, Production};
+use crate::{
+    ids::PlayerId,
+    model::{Key, Production},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -45,6 +48,9 @@ pub struct ProductionInvestment {
     pub completion_overflow: Option<i32>,
     /// Historical acquisition payment. Resuming never charges it again.
     pub upfront_resources: BTreeMap<Key, i32>,
+    /// The payer of a unit's fuel receipt awaiting its first positive work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_unit_carbon_payer: Option<PlayerId>,
     pub started_turn: u32,
 }
 
@@ -169,6 +175,13 @@ impl ProductionBank {
                 .is_some_and(|amount| amount < 0 || entry.invested < 0)
                 || (entry.invested < 0 && !matches!(entry.item, Production::Unit(_)))
                 || entry.upfront_resources.values().any(|amount| *amount <= 0)
+                || (entry.pending_unit_carbon_payer.is_some()
+                    && (entry.invested > 0
+                        || !matches!(entry.item, Production::Unit(_))
+                        || !entry
+                            .upfront_resources
+                            .keys()
+                            .any(|key| crate::environment::is_carbon_fuel(key))))
             {
                 return Err("invalid production investment amount".into());
             }
@@ -211,6 +224,7 @@ mod tests {
                     invested,
                     completion_overflow: None,
                     upfront_resources: BTreeMap::new(),
+                    pending_unit_carbon_payer: None,
                     started_turn: 0,
                 }],
                 overflow: prior,
