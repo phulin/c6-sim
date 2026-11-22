@@ -298,7 +298,12 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         SpecialtyKinds => evaluation
             .districts()
             .iter()
-            .filter(|d| rules.districts.get(&d.kind).is_some_and(|d| d.specialty))
+            .filter(|d| {
+                rules
+                    .districts
+                    .get(d.kind.as_str())
+                    .is_some_and(|d| d.specialty)
+            })
             .map(|d| base(rules, &d.kind))
             .collect::<BTreeSet<_>>()
             .len() as u32,
@@ -504,7 +509,7 @@ pub(super) fn matches(evaluation: &Evaluation<'_>, condition: &Condition) -> boo
                             && crate::production::district_completed(district)
                             && rules
                                 .districts
-                                .get(&district.kind)
+                                .get(district.kind.as_str())
                                 .is_some_and(|definition| definition.specialty)
                     })
                 })

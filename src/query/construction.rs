@@ -12,7 +12,9 @@ use crate::model::Terrain as TileTerrain;
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
 use crate::rules::{
-    compiled_buildings::IndexedBuilding, compiled_construction::ConstructionCatalog,
+    compiled_buildings::IndexedBuilding,
+    compiled_construction::ConstructionCatalog,
+    compiled_districts::{CompiledDistricts, DistrictTypeId},
 };
 use crate::space_race::{ExpeditionDestination, SpaceProject, expedition_destination};
 use crate::unit_economy::{self, ResourcePayment};
@@ -917,18 +919,28 @@ struct DistrictFacts<'a> {
     construction_cost: Option<i32>,
     city: CityId,
     kind: &'a str,
+    installed_kind: Option<DistrictTypeId>,
     pillaged: bool,
     buildings: Option<&'a BuildingInventory>,
     plot: PlotId,
 }
 impl<'a> DistrictFacts<'a> {
     fn from_district(d: &'a District, owned: bool) -> Self {
+        Self::from_installed(d, owned, None)
+    }
+
+    fn from_installed(
+        d: &'a District,
+        owned: bool,
+        districts: Option<&CompiledDistricts<'_>>,
+    ) -> Self {
         Self {
             layout: &d.layout,
             construction: d.construction,
             construction_cost: owned.then_some(d.construction_cost),
             city: d.city,
-            kind: &d.kind,
+            kind: d.kind.as_str(),
+            installed_kind: districts.and_then(|districts| districts.id_for(&d.kind)),
             pillaged: d.pillaged,
             buildings: owned.then_some(&d.buildings),
             plot: d.plot,
@@ -1174,11 +1186,14 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
         rivers: OnceCell::new(),
     }
 }
-fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
+fn observed_map<'a>(
+    o: &'a Observation,
+    catalog: Option<&CompiledDistricts<'_>>,
+) -> Option<PlacementMap<'a>> {
     let mut districts: BTreeMap<_, _> = o
         .owned_districts
         .iter()
-        .map(|(id, d)| (*id, DistrictFacts::from_district(d, true)))
+        .map(|(id, d)| (*id, DistrictFacts::from_installed(d, true, catalog)))
         .collect();
     if let Some(tactics) = &o.domains.tactics {
         for (id, d) in &tactics.visible_districts {
@@ -1188,6 +1203,7 @@ fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
                 construction_cost: None,
                 city: d.city,
                 kind: &d.kind,
+                installed_kind: catalog.and_then(|catalog| catalog.resolve(&d.kind)),
                 pillaged: d.pillaged,
                 buildings: None,
                 plot: d.plot,
@@ -1406,26 +1422,26 @@ struct DistrictDiscovery<'a> {
 }
 
 struct DisclosedDistrict<'a> {
+    id: DistrictTypeId,
     def: &'a DistrictDef,
     family: Option<&'a str>,
 }
 
 impl<'a> DistrictDiscovery<'a> {
-    fn new(content: &ContentAccess<'a>) -> Self {
+    fn new(content: &ContentAccess<'a>, districts: &CompiledDistricts<'a>) -> Self {
         use civilization::traits::{Trait, has, specialty_district_capacity_bonus};
         let (rules, player) = (content.rules, content.player);
         Self {
-            unlocked: rules
-                .districts
+            unlocked: districts
                 .iter()
-                .filter(|(kind, def)| {
-                    kind.as_str() != "city_center"
+                .filter(|(_, kind, def)| {
+                    *kind != "city_center"
                         && district_unlock(content, kind, &def.requirements).is_ok()
                 })
-                .map(|(kind, def)| {
+                .map(|(id, kind, def)| {
                     let family =
                         civilization::infrastructure::root(rules, ContentKind::District, kind).ok();
-                    (kind.as_str(), DisclosedDistrict { def, family })
+                    (kind, DisclosedDistrict { id, def, family })
                 })
                 .collect(),
             hallstatt: has(rules, player, Trait::Hallstatt),
@@ -1438,7 +1454,7 @@ impl<'a> DistrictDiscovery<'a> {
 
 struct CityDistrictDiscovery<'a> {
     catalog: &'a DistrictDiscovery<'a>,
-    placed: BTreeMap<(PlotId, &'a str), DistrictId>,
+    placed: BTreeMap<(PlotId, DistrictTypeId), DistrictId>,
     present_families: BTreeSet<&'a str>,
     specialty_count: usize,
 }
@@ -1449,21 +1465,26 @@ impl<'a> CityDistrictDiscovery<'a> {
         rules: &'a Ruleset,
         map: &PlacementMap<'a>,
         city: CityId,
+        compiled: &CompiledDistricts<'a>,
     ) -> Self {
         let mut placed = BTreeMap::new();
         let mut present_families = BTreeSet::new();
         let mut specialty_count = 0;
         for (&id, d) in map.districts.iter().filter(|(_, d)| d.city == city) {
-            if d.construction == ConstructionStatus::Placed {
+            if d.construction == ConstructionStatus::Placed
+                && let Some(kind) = d.installed_kind
+            {
                 // Keep the first district in stable ID order, as a scan would.
-                placed.entry((d.plot, d.kind)).or_insert(id);
+                placed.entry((d.plot, kind)).or_insert(id);
             }
             if let Ok(family) =
                 civilization::infrastructure::root(rules, ContentKind::District, d.kind)
             {
                 present_families.insert(family);
             }
-            if rules.districts.get(d.kind).is_some_and(|def| def.specialty) {
+            if d.installed_kind
+                .is_some_and(|kind| compiled.definition(kind).specialty)
+            {
                 specialty_count += 1;
             }
         }
@@ -1624,7 +1645,7 @@ fn district_placement<'a>(
                 })
                 .map(|(&id, _)| id)
         },
-        |d| d.placed.get(&(plot, kind)).copied(),
+        |d| disclosed.and_then(|kind| d.placed.get(&(plot, kind.id)).copied()),
     );
     if let Some(id) = placed {
         if map.contaminated.contains(&plot) {
@@ -2986,7 +3007,7 @@ impl<'a> GreatPersonPlacement<'a> {
 
     pub(crate) fn observed(rules: &Ruleset, o: &'a Observation) -> Option<Self> {
         Some(Self {
-            map: observed_map(o)?,
+            map: observed_map(o, None)?,
             occupants: observed_deployment_occupants(rules, o),
         })
     }
@@ -3435,7 +3456,7 @@ pub(crate) fn observed_deployment(
     key: &str,
 ) -> Option<bool> {
     let definition = rules.units.get(key)?;
-    let map = observed_map(o)?;
+    let map = observed_map(o, None)?;
     let occupants = observed_deployment_occupants(rules, o);
     let slot = if definition.domain == Domain::Air {
         let Some(facts) = o
@@ -3502,7 +3523,14 @@ pub(crate) fn observed_production_options_with_catalog(
     if cities.peek().is_none() {
         return Vec::new();
     }
-    let Some(map) = observed_map(o) else {
+    let standalone_districts;
+    let compiled_districts = if let Some(catalog) = catalog {
+        catalog.districts()
+    } else {
+        standalone_districts = CompiledDistricts::new(rules, None);
+        &standalone_districts
+    };
+    let Some(map) = observed_map(o, Some(compiled_districts)) else {
         return Vec::new();
     };
     let content = ContentAccess::indexed(rules, &o.player);
@@ -3512,7 +3540,7 @@ pub(crate) fn observed_production_options_with_catalog(
     let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
     // These gates apply to new sites and to existing commitments. Apply them
     // once per observation before expanding each catalog key across territory.
-    let district_discovery = DistrictDiscovery::new(&content);
+    let district_discovery = DistrictDiscovery::new(&content, compiled_districts);
     let wonders: Vec<_> = rules
         .wonders
         .iter()
@@ -3535,7 +3563,8 @@ pub(crate) fn observed_production_options_with_catalog(
         .unwrap_or(ExpeditionDestination::STANDARD);
     let mut out = Vec::new();
     for (city, c, cf) in cities {
-        let city_districts = CityDistrictDiscovery::new(&district_discovery, rules, &map, *city);
+        let city_districts =
+            CityDistrictDiscovery::new(&district_discovery, rules, &map, *city, compiled_districts);
         let context = ConstructionContext {
             content: &content,
             city_id: *city,
@@ -3557,11 +3586,9 @@ pub(crate) fn observed_production_options_with_catalog(
                         plot,
                         layout: DistrictLayout::SinglePlot,
                     });
-                } else if let Some(d) = map
-                    .districts
-                    .values()
-                    .find(|d| d.plot == plot && d.city == *city && d.kind == kind)
-                {
+                } else if let Some(d) = map.districts.values().find(|d| {
+                    d.plot == plot && d.city == *city && d.installed_kind == Some(district.id)
+                }) {
                     items.push(Production::District {
                         kind: kind.into(),
                         plot,
@@ -3946,6 +3973,7 @@ mod tests {
             let names = bound.bind_building_types(rules);
             let compiled = DecisionRules::new(
                 rules,
+                bound.bind_district_types(rules),
                 UnitTypeNames::new(rules),
                 Domains::new(rules),
                 ResourceTypeNames::new(rules),
@@ -4023,6 +4051,7 @@ mod tests {
             let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
             let compiled = DecisionRules::new(
                 rules,
+                crate::rules::compiled_districts::DistrictTypeNames::new(rules),
                 UnitTypeNames::new(rules),
                 Domains::new(rules),
                 Arc::clone(&resource_names),
@@ -4150,6 +4179,7 @@ mod tests {
         let resource_names = sim.game.bind_resource_types(rules);
         let compiled = DecisionRules::new(
             rules,
+            crate::rules::compiled_districts::DistrictTypeNames::new(rules),
             UnitTypeNames::new(rules),
             Domains::new(rules),
             resource_names,
@@ -4229,7 +4259,8 @@ mod tests {
         let game = new_game(&rules, GameConfig::default()).unwrap();
         let player = game.players.get(game.active_player).unwrap();
         let content = ContentAccess::indexed(&rules, player);
-        let catalog = DistrictDiscovery::new(&content);
+        let compiled = CompiledDistricts::new(&rules, None);
+        let catalog = DistrictDiscovery::new(&content, &compiled);
         let mut map = truth_map(&game);
         let city = CityId(0);
         let plot = PlotId(5);
@@ -4239,6 +4270,7 @@ mod tests {
             construction_cost: None,
             city,
             kind,
+            installed_kind: compiled.resolve(kind),
             pillaged: false,
             buildings: None,
             plot,
@@ -4265,10 +4297,10 @@ mod tests {
                 district(CityId(1), "campus", ConstructionStatus::Placed),
             ),
         ]);
-        let discovery = CityDistrictDiscovery::new(&catalog, &rules, &map, city);
+        let discovery = CityDistrictDiscovery::new(&catalog, &rules, &map, city, &compiled);
         assert_eq!(
             discovery.placed,
-            BTreeMap::from([((plot, "campus"), DistrictId(2))])
+            BTreeMap::from([((plot, compiled.resolve("campus").unwrap()), DistrictId(2))])
         );
         assert_eq!(discovery.present_families, BTreeSet::from(["campus"]));
         assert_eq!(discovery.specialty_count, 4);

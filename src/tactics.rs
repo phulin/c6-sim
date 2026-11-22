@@ -1374,7 +1374,7 @@ pub(crate) fn observe_movement(rules: &Ruleset, game: &Game, actor: PlayerId) ->
                         construction: d.construction,
                         city: d.city,
                         plot: d.plot,
-                        kind: d.kind.clone(),
+                        kind: d.kind.to_string(),
                         pillaged: d.pillaged,
                     },
                 )

@@ -100,7 +100,7 @@ fn counts(
                 }
                 if !rules
                     .districts
-                    .get(&d.kind)
+                    .get(d.kind.as_str())
                     .is_some_and(|def| def.discount_count)
                 {
                     continue;

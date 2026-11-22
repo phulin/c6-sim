@@ -89,7 +89,7 @@ pub fn land_formation_facility(rules: &Ruleset, game: &Game, city: CityId) -> bo
             .any(|d| {
                 rules
                     .districts
-                    .get(&d.kind)
+                    .get(d.kind.as_str())
                     .is_some_and(|def| def.land_formation_training)
                     && crate::production::district_operational(d)
             })

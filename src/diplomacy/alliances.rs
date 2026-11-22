@@ -396,7 +396,7 @@ pub(super) fn advance_alliances(rules: &Ruleset, game: &mut Game) {
                         .filter_map(|(_, d)| {
                             match rules
                                 .unique_content
-                                .get(&d.kind)
+                                .get(d.kind.as_str())
                                 .and_then(|u| u.replaces.as_deref())
                                 .unwrap_or(&d.kind)
                             {

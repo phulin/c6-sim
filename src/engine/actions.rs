@@ -2554,7 +2554,7 @@ pub(super) fn complete_production(
                             game.world.start_era,
                         ),
                         city,
-                        kind: kind.clone(),
+                        kind: (&kind).into(),
                         plot,
                         ..District::default()
                     });

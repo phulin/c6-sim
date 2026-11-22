@@ -473,7 +473,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             d.fortification.is_some()
                 == rules
                     .districts
-                    .get(&d.kind)
+                    .get(d.kind.as_str())
                     .is_some_and(|def| def.defensible),
             "district fortification role missing or unexpected",
         )?;
@@ -488,7 +488,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
 
         let city = game.cities.get(d.city).ok_or("missing district city")?;
         require(
-            rules.districts.contains_key(&d.kind)
+            rules.districts.contains_key(d.kind.as_str())
                 && d.construction_cost >= 0
                 && (d.kind != "city_center" || crate::production::district_completed(d))
                 && city.territory.contains(&d.plot)

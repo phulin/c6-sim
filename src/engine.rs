@@ -517,6 +517,7 @@ impl Simulator {
             crate::district_pricing::initialize(&rules, &mut game);
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
+        game.bind_district_types(&rules);
         game.bind_unit_types(&rules);
         game.bind_resource_types(&rules);
         game.bind_building_types(&rules);
@@ -583,6 +584,7 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
+        let district_names = self.game.bind_district_types(&self.rules);
         let unit_names = self.game.bind_unit_types(&self.rules);
         let resource_names = self.game.bind_resource_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
@@ -591,6 +593,7 @@ impl Simulator {
             game: &mut self.game,
             compiled_rules: DecisionRules::new(
                 &self.rules,
+                district_names,
                 unit_names,
                 research.domains(),
                 resource_names,

@@ -173,7 +173,7 @@ pub(super) fn apply_investment(
                     game.world.start_era,
                 ),
                 city,
-                kind: kind.clone(),
+                kind: kind.into(),
                 plot: *plot,
                 ..District::default()
             });
@@ -512,7 +512,7 @@ pub(crate) fn district_order_removed(
     item: &Production,
 ) -> bool {
     match item {
-        Production::District { kind, plot, .. } => *kind == district.kind && *plot == district.plot,
+        Production::District { kind, plot, .. } => district.kind == *kind && *plot == district.plot,
         Production::Repair(target) => target.district() == id,
         Production::Building(key) => rules.buildings.get(key).is_some_and(|d| {
             crate::civilization::infrastructure::same_family(
@@ -827,7 +827,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             };
             if !district_completed(d) {
                 let target = Production::District {
-                    kind: d.kind.clone(),
+                    kind: d.kind.to_string(),
                     plot: d.plot,
                     layout: d.layout.clone(),
                 };

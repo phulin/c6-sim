@@ -133,7 +133,7 @@ pub(crate) fn city_district_yields<'a>(
                 }
                 DistrictYieldRecipient::UnpillagedSpecialty => rules
                     .districts
-                    .get(&district.kind)
+                    .get(district.kind.as_str())
                     .is_some_and(|def| def.specialty),
             };
             if eligible {

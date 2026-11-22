@@ -179,7 +179,7 @@ pub fn specialty_district_count(rules: &Ruleset, game: &Game, city: CityId) -> u
             crate::production::district_operational(d)
                 && rules
                     .districts
-                    .get(&d.kind)
+                    .get(d.kind.as_str())
                     .is_some_and(|def| def.specialty)
         })
         .count() as u32

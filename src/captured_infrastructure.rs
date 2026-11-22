@@ -185,10 +185,10 @@ fn prepare_validated(
         if crate::ordinary_content::government_plaza_district(rules, &district.kind)
             || district.kind != family
                 && kind != family
-                && kind != district.kind
+                && kind != district.kind.as_str()
                 && rules
                     .unique_content
-                    .get(&district.kind)
+                    .get(district.kind.as_str())
                     .is_some_and(|u| !owns(player, u))
         {
             removed.push(id);
@@ -298,8 +298,10 @@ pub(crate) fn apply(rules: &Ruleset, game: &mut Game, plan: Plan) -> BTreeMap<St
     }
     let mut building_keys = BTreeMap::new();
     for site in plan.sites {
+        let mut kind = site.kind.into();
+        game.bind_district_kind(&mut kind);
         let d = game.districts.get_mut(site.id).unwrap();
-        d.kind = site.kind;
+        d.kind = kind;
         d.buildings.rekey(&site.buildings);
         building_keys.extend(site.buildings);
     }

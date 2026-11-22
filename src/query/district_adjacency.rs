@@ -124,7 +124,7 @@ pub(super) fn ordinary_adjacency<'a>(
     }
     // A source such as the Government Plaza contributes in addition to its usual district count.
     out.contribution = neighbors()
-        .filter_map(|n| rules.districts.get(&n.district?.kind))
+        .filter_map(|n| rules.districts.get(n.district?.kind.as_str()))
         .map(|d| d.adjacency_contribution_percent)
         .fold(0, i32::saturating_add);
     let pantheon_yields = pantheon_modifiers

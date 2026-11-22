@@ -341,7 +341,7 @@ fn landing_restriction(
         (city, true)
     } else {
         let district = game.districts.get(tile.district?)?;
-        if !rules.districts.get(&district.kind)?.defensible {
+        if !rules.districts.get(district.kind.as_str())?.defensible {
             return None;
         }
         (

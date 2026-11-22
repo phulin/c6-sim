@@ -1042,7 +1042,7 @@ pub(super) fn pillage_flood_building(rules: &Ruleset, district: &mut District) -
     if matches!(district.kind.as_str(), "city_center" | "wonder")
         || rules
             .districts
-            .get(&district.kind)
+            .get(district.kind.as_str())
             .is_some_and(|definition| definition.defensible)
     {
         return false;

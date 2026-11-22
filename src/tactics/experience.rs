@@ -286,7 +286,7 @@ pub(crate) fn training_movement_instruction(
             let naval = if unit.domain == Domain::Sea {
                 let bonus = rules
                     .districts
-                    .get(&d.kind)
+                    .get(d.kind.as_str())
                     .map_or(0, |def| def.naval_training_movement);
                 if d.kind == "royal_navy_dockyard" && bonus > 0 {
                     named = Some((PermanentUnitAbility::RoyalNavyDockyardMovement, bonus));

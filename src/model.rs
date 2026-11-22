@@ -1,5 +1,5 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
-pub use crate::rules::compiled_units::UnitKind;
+pub use crate::rules::{compiled_districts::DistrictKind, compiled_units::UnitKind};
 use crate::{
     hex::Board,
     ids::*,
@@ -9,6 +9,7 @@ use crate::{
     rules::{
         Ruleset,
         compiled_buildings::{BuildingNames, BuildingTypeId},
+        compiled_districts::DistrictTypeNames,
         compiled_units::UnitTypeNames,
     },
     store::Store,
@@ -513,7 +514,7 @@ pub struct District {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub construction_cost_is_fixed: bool,
     pub city: CityId,
-    pub kind: Key,
+    pub kind: DistrictKind,
     pub plot: PlotId,
     pub buildings: BuildingInventory,
     pub pillaged: bool,
@@ -1320,11 +1321,33 @@ impl Game {
         }
     }
 
+    pub(crate) fn bind_district_types(&mut self, rules: &Ruleset) -> Arc<DistrictTypeNames> {
+        let names = match &self.systems.district_types {
+            Some(names) if names.matches(rules) => Arc::clone(names),
+            _ => {
+                let names = DistrictTypeNames::new(rules);
+                self.systems.district_types = Some(Arc::clone(&names));
+                names
+            }
+        };
+        for (_, district) in self.districts.iter_mut() {
+            district.kind.bind(&names);
+        }
+        names
+    }
+
     pub(crate) fn insert_district(&mut self, mut district: District) -> DistrictId {
+        self.bind_district_kind(&mut district.kind);
         if let Some(names) = &self.systems.building_names {
             district.buildings.bind(names);
         }
         self.districts.insert(district)
+    }
+
+    pub(crate) fn bind_district_kind(&self, kind: &mut DistrictKind) {
+        if let Some(names) = &self.systems.district_types {
+            kind.bind(names);
+        }
     }
 
     pub(crate) fn bind_unit_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {

@@ -459,7 +459,7 @@ fn tourism_sources_in(
         .filter(|(_, d)| !d.pillaged && included(d.city) && owned(game, actor, d.city))
     {
         if crate::production::district_operational(d)
-            && rules.districts.contains_key(&d.kind)
+            && rules.districts.contains_key(d.kind.as_str())
             && bakuhan_capital.is_some_and(|capital| {
                 game.cities.get(d.city).is_some_and(|city| {
                     game.board
@@ -481,7 +481,7 @@ fn tourism_sources_in(
             && crate::production::district_operational(d)
             && rules
                 .districts
-                .get(&d.kind)
+                .get(d.kind.as_str())
                 .is_some_and(|def| def.flight_culture_adjacency_tourism)
         {
             out.secular += i64::from(

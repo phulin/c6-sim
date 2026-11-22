@@ -157,13 +157,13 @@ impl ScoreBreakdown {
             self.districts += u64::from(
                 rules
                     .districts
-                    .get(&district.kind)
+                    .get(district.kind.as_str())
                     .is_some_and(|def| def.specialty),
             );
             self.unique_districts += u64::from(
                 rules
                     .unique_content
-                    .get(&district.kind)
+                    .get(district.kind.as_str())
                     .filter(|content| content.kind == ContentKind::District)
                     .and_then(|content| content.replaces.as_deref())
                     .is_some_and(|base| {
@@ -173,7 +173,7 @@ impl ScoreBreakdown {
                                 owner,
                                 ContentKind::District,
                                 base,
-                            ) == district.kind
+                            ) == district.kind.as_str()
                     }),
             );
             self.buildings += district

@@ -13,11 +13,13 @@ use std::collections::BTreeMap;
 
 pub(crate) mod compiled_buildings;
 pub(crate) mod compiled_construction;
+pub(crate) mod compiled_districts;
 pub(crate) mod compiled_units;
 
 /// Immutable installed definitions compiled for managed decisions.
 pub(crate) struct DecisionRules<'r> {
     installed: &'r Ruleset,
+    pub(crate) districts: compiled_districts::CompiledDistricts<'r>,
     pub(crate) units: compiled_units::CompiledUnits<'r>,
     building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
     construction: compiled_construction::CompiledConstruction<'r>,
@@ -26,6 +28,7 @@ pub(crate) struct DecisionRules<'r> {
 impl<'r> DecisionRules<'r> {
     pub(crate) fn new(
         rules: &'r Ruleset,
+        district_names: std::sync::Arc<compiled_districts::DistrictTypeNames>,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
         research_domains: Domains,
         resource_names: std::sync::Arc<ResourceTypeNames>,
@@ -35,6 +38,7 @@ impl<'r> DecisionRules<'r> {
             compiled_construction::CompiledConstruction::new(rules, research_domains, resource_names);
         Self {
             installed: rules,
+            districts: compiled_districts::CompiledDistricts::new(rules, Some(district_names)),
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
             construction,
             building_names,

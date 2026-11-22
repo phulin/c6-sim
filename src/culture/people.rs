@@ -2414,7 +2414,7 @@ pub fn person_trade_yields(
                 game.districts
                     .get(**d)
                     .filter(|d| crate::production::district_completed(d))
-                    .and_then(|d| rules.districts.get(&d.kind))
+                    .and_then(|d| rules.districts.get(d.kind.as_str()))
                     .is_some_and(|d| d.specialty)
             })
             .count() as i32;
@@ -3055,7 +3055,7 @@ pub(super) fn person_expenditure_city(
                 .iter()
                 .filter_map(|id| game.districts.get(*id))
                 .filter(|d| d.city == city && crate::production::district_operational(d))
-                .filter_map(|d| rules.districts.get(&d.kind))
+                .filter_map(|d| rules.districts.get(d.kind.as_str()))
                 .map(|d| d.great_person_expenditure_tiles)
                 .max()
                 .unwrap_or(0);
@@ -3572,7 +3572,7 @@ pub fn city_great_people_points(
         else {
             continue;
         };
-        if let Some(def) = rules.districts.get(&d.kind) {
+        if let Some(def) = rules.districts.get(d.kind.as_str()) {
             for (class, n) in &def.great_people_points {
                 *points.entry(*class).or_default() += n + oracle;
             }

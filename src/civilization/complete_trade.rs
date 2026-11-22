@@ -120,7 +120,11 @@ pub fn trade_yields(r: &Ruleset, g: &Game, origin: CityId, destination: CityId) 
             .districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .filter(|d| r.districts.get(&d.kind).is_some_and(|d| d.specialty))
+            .filter(|d| {
+                r.districts
+                    .get(d.kind.as_str())
+                    .is_some_and(|d| d.specialty)
+            })
             .count() as i32;
         out += y(0, 0, 3 * n, 0, 0, 0);
     }
@@ -129,7 +133,11 @@ pub fn trade_yields(r: &Ruleset, g: &Game, origin: CityId, destination: CityId) 
             .districts
             .iter()
             .filter_map(|id| g.districts.get(*id))
-            .filter(|d| r.districts.get(&d.kind).is_some_and(|d| d.specialty))
+            .filter(|d| {
+                r.districts
+                    .get(d.kind.as_str())
+                    .is_some_and(|d| d.specialty)
+            })
             .count() as i32;
         if !foreign {
             out += y(0, 0, 2 * districts, districts, districts, 0);

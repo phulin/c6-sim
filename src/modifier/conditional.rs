@@ -1760,7 +1760,7 @@ impl<'a> RecipientFacts<'a> {
                             .filter(|district| {
                                 rules
                                     .districts
-                                    .get(&district.kind)
+                                    .get(district.kind.as_str())
                                     .is_some_and(|def| def.specialty)
                             })
                             .take(minimum)
@@ -1780,7 +1780,7 @@ impl<'a> RecipientFacts<'a> {
                                 crate::production::district_completed(district)
                                     && rules
                                         .districts
-                                        .get(&district.kind)
+                                        .get(district.kind.as_str())
                                         .is_some_and(|definition| definition.specialty)
                             })
                     })

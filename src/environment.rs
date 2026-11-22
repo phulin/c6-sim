@@ -898,7 +898,7 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
                 if dedication == Some(Dedication::Monumentality)
                     && rules
                         .districts
-                        .get(&d.kind)
+                        .get(d.kind.as_str())
                         .is_some_and(|def| def.specialty)
                 {
                     milestones.push((format!("dedication-district:{}", id.0), 1));

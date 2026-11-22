@@ -4,7 +4,7 @@ use crate::{model::District, rules::Ruleset, yields::Yields};
 pub(super) fn jobs(rules: &Ruleset, district: &District) -> (u32, Yields) {
     let Some(baseline) = rules
         .districts
-        .get(&district.kind)
+        .get(district.kind.as_str())
         .and_then(|d| d.specialist_yields)
     else {
         return (0, Yields::ZERO);

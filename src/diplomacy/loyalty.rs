@@ -246,7 +246,7 @@ fn loyalty_breakdown_with_facts(
                     .iter()
                     .filter_map(|id| game.districts.get(*id))
                     .filter(|d| d.city == city && crate::production::district_operational(d))
-                    .filter_map(|d| rules.districts.get(&d.kind))
+                    .filter_map(|d| rules.districts.get(d.kind.as_str()))
                     .map(|d| d.foreign_continent_loyalty)
                     .sum()
             }),

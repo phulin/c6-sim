@@ -541,6 +541,7 @@ mod tests {
         ]);
         let compiled = DecisionRules::new(
             &rules,
+            crate::rules::compiled_districts::DistrictTypeNames::new(&rules),
             UnitTypeNames::new(&rules),
             Domains::new(&rules),
             ResourceTypeNames::new(&rules),

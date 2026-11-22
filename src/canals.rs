@@ -157,7 +157,7 @@ pub(crate) fn place_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: 
     for side in &plan.districts {
         let id = game.insert_district(District {
             city,
-            kind: side.kind.clone(),
+            kind: (&side.kind).into(),
             plot: side.plot,
             layout: DistrictLayout::NavalPassage { ports: side.ports },
             construction: crate::production::ConstructionStatus::Placed,

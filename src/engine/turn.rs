@@ -708,7 +708,7 @@ fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: Plo
                             && crate::production::district_operational(district)
                             && rules
                                 .districts
-                                .get(&district.kind)
+                                .get(district.kind.as_str())
                                 .is_some_and(|definition| definition.naval_full_heal)
                     })
                 })

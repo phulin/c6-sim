@@ -6,6 +6,9 @@ pub struct SystemsState {
     #[serde(skip)]
     pub(crate) building_names:
         Option<std::sync::Arc<crate::rules::compiled_buildings::BuildingNames>>,
+    #[serde(skip)]
+    pub(crate) district_types:
+        Option<std::sync::Arc<crate::rules::compiled_districts::DistrictTypeNames>>,
     pub district_pricing: crate::district_pricing::State,
     #[serde(default)]
     pub bankruptcy: crate::bankruptcy::State,

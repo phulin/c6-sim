@@ -211,9 +211,9 @@ fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
             } else {
                 rules
                     .unique_content
-                    .get(&d.kind)
-                    .and_then(|u| u.replaces.as_ref())
-                    .unwrap_or(&d.kind)
+                    .get(d.kind.as_str())
+                    .and_then(|u| u.replaces.as_deref())
+                    .unwrap_or(d.kind.as_str())
             };
             Some(DistrictIntel {
                 district,

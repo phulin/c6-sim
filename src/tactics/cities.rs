@@ -98,7 +98,7 @@ pub fn city_defense_strength(rules: &Ruleset, game: &Game, city: CityId) -> i32 
             !matches!(
                 rules
                     .unique_content
-                    .get(&d.kind)
+                    .get(d.kind.as_str())
                     .and_then(|u| u.replaces.as_deref())
                     .unwrap_or(&d.kind),
                 "city_center" | "preserve" | "aqueduct" | "canal" | "dam"

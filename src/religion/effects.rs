@@ -528,7 +528,7 @@ fn holy_ground_strength(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
             } else {
                 let base = rules
                     .districts
-                    .get(&site.kind)
+                    .get(site.kind.as_str())
                     .map_or(0, |def| def.base_yields.faith);
                 base.saturating_add(
                     crate::query::placed_district_adjacency(rules, game, site).faith,

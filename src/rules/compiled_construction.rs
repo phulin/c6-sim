@@ -167,6 +167,10 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         }
     }
 
+    pub(crate) fn districts(&self) -> &super::compiled_districts::CompiledDistricts<'r> {
+        &self.rules.districts
+    }
+
     fn meets_resource_requirement(
         &self,
         player: &Player,
@@ -312,6 +316,7 @@ mod tests {
         let research = Compiled::new(&rules, &game);
         let decision_rules = DecisionRules::new(
             &rules,
+            crate::rules::compiled_districts::DistrictTypeNames::new(&rules),
             UnitTypeNames::new(&rules),
             research.domains(),
             ResourceTypeNames::new(&rules),

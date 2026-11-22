@@ -277,7 +277,10 @@ pub fn initialize_district(rules: &Ruleset, game: &mut Game, id: DistrictId) {
     let Some(d) = game.districts.get(id) else {
         return;
     };
-    let defensible = rules.districts.get(&d.kind).is_some_and(|d| d.defensible);
+    let defensible = rules
+        .districts
+        .get(d.kind.as_str())
+        .is_some_and(|d| d.defensible);
     let complete = crate::production::district_completed(d);
     let injury = game
         .cities

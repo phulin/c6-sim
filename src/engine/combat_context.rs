@@ -88,7 +88,7 @@ fn defensible_site(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
                     crate::production::district_operational(district)
                         && rules
                             .districts
-                            .get(&district.kind)
+                            .get(district.kind.as_str())
                             .is_some_and(|d| d.defensible)
                 })
     })

@@ -126,10 +126,10 @@ fn unit_production_total(
             // including duplicates in synthetic worlds.
             if !activated.iter().any(|a: &ActivatedSource| {
                 a.city_plot == source_city.plot
-                    && matches!(&a.source, Source::District(kind) if kind == &district.kind)
+                    && matches!(&a.source, Source::District(kind) if kind == district.kind.as_str())
             }) {
                 activated.push(ActivatedSource {
-                    source: Source::District(district.kind.clone()),
+                    source: Source::District(district.kind.to_string()),
                     city_plot: source_city.plot,
                     quantity: 1,
                 });

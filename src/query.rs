@@ -216,7 +216,10 @@ fn non_luxury_amenities_with_modifiers(
         if let Some(d) = game.districts.get(*id)
             && crate::production::district_operational(d)
         {
-            total += rules.districts.get(&d.kind).map_or(0, |d| d.amenities);
+            total += rules
+                .districts
+                .get(d.kind.as_str())
+                .map_or(0, |d| d.amenities);
             for b in d.operating_buildings() {
                 total += rules.buildings.get(b).map_or(0, |b| b.amenities);
             }
@@ -635,7 +638,7 @@ pub(crate) fn owner_gold_maintenance(rules: &Ruleset, game: &Game, owner: Player
                 .filter(|district| district.city == city_id)
         }) {
             if crate::production::district_operational(district)
-                && let Some(definition) = rules.districts.get(&district.kind)
+                && let Some(definition) = rules.districts.get(district.kind.as_str())
                 && definition.maintenance > 0
                 && paid_types.insert(district.kind.as_str())
             {
@@ -887,7 +890,7 @@ fn city_yield_inputs<'a>(
         if let Some(d) = game.districts.get(*id)
             && crate::production::district_operational(d)
         {
-            if let Some(def) = rules.districts.get(&d.kind) {
+            if let Some(def) = rules.districts.get(d.kind.as_str()) {
                 additions += def.base_yields;
             }
             additions += district_adjacency(rules, game, d.plot, &d.kind);
@@ -895,10 +898,10 @@ fn city_yield_inputs<'a>(
                 if let Some(def) = rules.buildings.get(b) {
                     let family = rules
                         .unique_content
-                        .get(&d.kind)
+                        .get(d.kind.as_str())
                         .and_then(|u| u.replaces.as_deref())
                         .unwrap_or(&d.kind);
-                    if let Some(district) = rules.districts.get(&d.kind) {
+                    if let Some(district) = rules.districts.get(d.kind.as_str()) {
                         additions += district.building_bonus_yields;
                     }
                     additions += apply_yield_percent(
