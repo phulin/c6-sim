@@ -33,12 +33,18 @@ Gain Sources creates a network for that owner and city for 24 Standard-speed rou
 | Disrupt Rocketry | Pillage the Spaceport. Dependent space projects stop gaining work and keep their existing investment for repair and resume. |
 | Sabotage Production | Put the district's buildings into the existing pillaged-building inventory. Retain the district and existing production investments. |
 | Breach Dam | Pillage the dam and run the existing river flood transition at severity two. |
-| Recruit Partisans | Pillage the neighborhood and spawn up to a gameplay-RNG-selected two to four era-appropriate barbarian anti-cavalry units in available adjacent land. |
+| Recruit Partisans | Pillage the targeted Neighborhood on success. Where deployment is possible, draw a cap of two to four era-appropriate Barbarian anti-cavalry units and place them on eligible adjacent land. |
 | Foment Unrest | Remove 20 Loyalty plus 5 per rank from an eligible foreign major city. |
 | Neutralize Governor | Remove an established governor and block reassignment for seven Standard-speed rounds plus one per rank. The owner then chooses where to assign the recovered governor. |
 | Fabricate Scandal | In a non-suzerained city-state, remove three actual envoys plus one per rank from its top rival by effective envoys, breaking ties by player ID. |
 
 Eureka and Great Work targets are chosen during resolution. City governor status, inventory, and research remain hidden from legality queries. An operation may fail if it rolls successfully and has no eligible effect. Zombie Defense operations require a separate mode. [Espionage mission reference](https://civilization.fandom.com/wiki/Espionage_(Civ6)) [Envoys](https://www.civilopedia.net/en-US/gathering-storm/concepts/citystates_4/)
+
+### Recruit Partisans
+
+A successful operation pillages the targeted Neighborhood even when no units can deploy. The simulator draws a deployment count only if it has a Barbarian faction, an eligible land anti-cavalry unit for the current World Era, and at least one adjacent passable land tile outside a City Center that is free of non-Spy units. The attacker learns of its own mission's damage immediately. Reconnaissance blocks new Recruit Partisans assignments in the city while any completed Neighborhood there is pillaged. Normal district repairs restore availability when the Spy next updates its reconnaissance. [October 2020 update](https://store.steampowered.com/news/posts/?appids=289070&enddate=1604937618&feed=steam_community_announcements#:~:text=Recruit%20Partisans%20mission%20now%20pillages) [January 2021 update](https://store.steampowered.com/news/posts/?appids=289070&enddate=1614272765&feed=steam_community_announcements#:~:text=Recruit%20Partisans%20spy%20operation)
+
+With No Barbarians selected at setup, the simulator applies the pillage and skips deployment because the match has no Barbarian faction. The community wiki describes skipped deployment in that setting. Players have also reported possible spy partisans with No Barbarians enabled, so the original game's behavior under that setting remains uncertain. [Espionage wiki](https://civilization.fandom.com/wiki/Espionage_(Civ6)#Espionage_Missions) [2024 player discussion](https://www.reddit.com/r/CivVI/comments/1gffp9n/) [2025 player discussion](https://www.reddit.com/r/CivVI/comments/1nlxup2/)
 
 ### Foment Unrest
 

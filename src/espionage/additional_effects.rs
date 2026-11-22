@@ -34,7 +34,7 @@ impl Operation {
             Mission::BreachDam => self.district.is_some_and(|d| breach_dam(rules, game, d)),
             Mission::RecruitPartisans => self
                 .district
-                .is_some_and(|d| recruit_partisans(rules, game, d)),
+                .is_some_and(|d| recruit_partisans(rules, game, actor, self.city, d)),
             Mission::FomentUnrest => {
                 let Some(city) = game.cities.get(self.city) else {
                     return false;
@@ -205,35 +205,56 @@ fn breach_dam(rules: &Ruleset, game: &mut Game, district: DistrictId) -> bool {
     true
 }
 
-fn recruit_partisans(rules: &Ruleset, game: &mut Game, district: DistrictId) -> bool {
-    let Some(barbarian) = crate::npc::barbarian(game) else {
+fn recruit_partisans(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    district: DistrictId,
+) -> bool {
+    if !pillage_district(game, district) {
         return false;
+    }
+    // Earlier spies may already have reconnoitered the city this turn.
+    for spy in game.systems.espionage.spies.values_mut().filter(|spy| {
+        spy.owner == actor && location(&spy.status).is_some_and(|(host, _)| host == city)
+    }) {
+        spy.intel.retain(|site| site.kind != "neighborhood");
+    }
+    let plot = game.districts.get(district).unwrap().plot;
+    spawn_partisans(rules, game, plot);
+    true
+}
+
+fn spawn_partisans(rules: &Ruleset, game: &mut Game, plot: PlotId) {
+    let Some(barbarian) = crate::npc::barbarian(game) else {
+        return;
     };
     let Some(kind) = crate::npc::partisan_kind(rules, game.world.era) else {
-        return false;
+        return;
     };
-    let plot = game.districts.get(district).unwrap().plot;
     let slots: Vec<_> = game
         .board
         .neighbors(plot)
         .into_iter()
         .filter(|&plot| {
-            game.board.get(plot).is_some_and(|p| {
-                !crate::query::is_water(p) && p.terrain != Terrain::Mountain && p.city.is_none()
-            }) && !game
-                .units
-                .iter()
-                .any(|(_, unit)| unit.kind != "spy" && unit.plot == plot)
+            game.board
+                .get(plot)
+                .is_some_and(|p| crate::query::is_passable_land(p) && p.city.is_none())
+                && crate::geography::passable(game, plot)
+                && !game
+                    .units
+                    .iter()
+                    .any(|(_, unit)| unit.kind != "spy" && unit.plot == plot)
         })
         .collect();
     if slots.is_empty() {
-        return false;
+        return;
     }
     let count = 2 + game.rng.gameplay.below(3).unwrap() as usize;
     for plot in slots.into_iter().take(count) {
         crate::engine::create_unit(rules, game, barbarian, kind, plot);
     }
-    pillage_district(game, district)
 }
 
 fn scandal(

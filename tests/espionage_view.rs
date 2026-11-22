@@ -450,6 +450,159 @@ fn engine_prepared_mission_and_snapshot_continuation_keep_rng_and_effects() {
 }
 
 #[test]
+fn recruit_partisans_blocks_both_neighborhoods_until_repair_with_no_deployment() {
+    use c6_sim::{
+        Command as EngineCommand, Simulator, geography,
+        systems::SystemCommand,
+        tactics::{RepairTarget, repair_cost},
+    };
+    let (rules, mut game, waiting_spy, home, away, target) = fixture();
+    let actor = PlayerId(0);
+    let defender = PlayerId(1);
+    let target_plot = game.districts.get(target).unwrap().plot;
+    game.districts.get_mut(target).unwrap().kind = "neighborhood".into();
+    game.board.get_mut(target_plot).unwrap().district = Some(target);
+    let second_plot = PlotId(4);
+    let second = game.districts.insert(District {
+        city: away,
+        kind: "neighborhood".into(),
+        plot: second_plot,
+        ..Default::default()
+    });
+    game.cities.get_mut(away).unwrap().districts.push(second);
+    game.board.get_mut(second_plot).unwrap().district = Some(second);
+
+    let neighbors: Vec<_> = game
+        .board
+        .neighbors(target_plot)
+        .into_iter()
+        .filter(|&plot| game.board.get(plot).unwrap().city.is_none())
+        .collect();
+    let [occupied, wonder, water @ ..] = neighbors.as_slice() else {
+        panic!("Neighborhood requires adjacent deployment blockers");
+    };
+    let warrior = game.units.insert(Unit {
+        owner: defender,
+        plot: *occupied,
+        kind: "warrior".into(),
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(defender).unwrap().units.push(warrior);
+    game.systems.geography.wonders.insert(
+        geography::WonderId(u32::MAX),
+        geography::WonderInstance {
+            kind: geography::NaturalWonder::TsingyDeBemaraha,
+            tiles: [*wonder].into(),
+        },
+    );
+    for &plot in water {
+        game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    }
+
+    let active_spy = game.units.insert(Unit {
+        owner: actor,
+        plot: game.cities.get(home).unwrap().plot,
+        kind: "spy".into(),
+        hp: 100,
+        ..Default::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(active_spy);
+    establish(&rules, &mut game, waiting_spy, away);
+    establish(&rules, &mut game, active_spy, away);
+    let start = |spy, district| Command::Start {
+        spy,
+        mission: Mission::RecruitPartisans,
+        district: Some(district),
+    };
+    let command = |choice| EngineCommand::System(SystemCommand::Espionage(choice));
+    let waiting_choices = [start(waiting_spy, target), start(waiting_spy, second)];
+    let mut sim = Simulator {
+        rules: std::sync::Arc::new(rules),
+        game,
+    };
+    assert!(
+        waiting_choices
+            .iter()
+            .all(|choice| choices(&sim.rules, &sim.game, actor).contains(choice))
+    );
+    sim.execute(actor, command(start(active_spy, target)))
+        .unwrap();
+    let MissionState::Active { due, .. } = sim.game.systems.espionage.spies[&active_spy].status
+    else {
+        panic!("Recruit Partisans did not begin");
+    };
+    sim.game.rng.gameplay = (0..1000)
+        .find_map(|seed| {
+            let mut rng = c6_sim::rng::Rng::new(seed);
+            (rng.below(100).unwrap() < 5 && (20..45).contains(&rng.below(100).unwrap()))
+                .then(|| c6_sim::rng::Rng::new(seed))
+        })
+        .unwrap();
+    sim.game.turn = due - 1;
+    assert!(espionage::on_player_turn(&sim.rules, &mut sim.game, actor).is_empty());
+    assert!(!sim.game.districts.get(target).unwrap().pillaged);
+    sim.game.turn = due;
+    let events = espionage::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("success=true, detected=false")),
+        "{events:?}"
+    );
+    assert!(sim.game.districts.get(target).unwrap().pillaged);
+    assert!(!sim.game.districts.get(second).unwrap().pillaged);
+    assert_eq!(sim.game.units.len(), 3);
+    assert_eq!(sim.game.units.get(active_spy).unwrap().hp, 100);
+    assert_eq!(
+        sim.game.systems.espionage.spies[&active_spy].status,
+        MissionState::Ready {
+            city: away,
+            owner: defender
+        }
+    );
+    for refresh in [false, true] {
+        if refresh {
+            sim.game.turn += 1;
+            espionage::on_player_turn(&sim.rules, &mut sim.game, actor);
+        }
+        let offered = choices(&sim.rules, &sim.game, actor);
+        for choice in &waiting_choices {
+            assert!(!offered.contains(choice));
+            assert!(sim.execute(actor, command(choice.clone())).is_err());
+        }
+    }
+
+    let repair = RepairTarget::District(target);
+    sim.game.active_player = defender;
+    sim.execute(
+        defender,
+        EngineCommand::SetProduction {
+            city: away,
+            production: Production::Repair(repair.clone()),
+        },
+    )
+    .unwrap();
+    let cost = repair_cost(&sim.rules, &sim.game, away, &repair).unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, away, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        away,
+        &mut vec![]
+    ));
+    assert!(!sim.game.districts.get(target).unwrap().pillaged);
+    sim.game.active_player = actor;
+    sim.game.turn += 1;
+    espionage::on_player_turn(&sim.rules, &mut sim.game, actor);
+    let offered = choices(&sim.rules, &sim.game, actor);
+    for choice in waiting_choices {
+        assert!(offered.contains(&choice));
+        sim.validate(actor, &command(choice)).unwrap();
+    }
+}
+
+#[test]
 fn friendship_and_alliance_restrictions_agree_without_revealing_hidden_targets() {
     let (r, mut g, spy, _, away, district) = fixture();
     let actor = PlayerId(0);

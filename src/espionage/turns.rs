@@ -202,18 +202,44 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
 }
 
 fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
+    let neighborhood = |district: &District| {
+        crate::civilization::is_kind(
+            rules,
+            crate::civilization::ContentKind::District,
+            &district.kind,
+            "neighborhood",
+        )
+    };
+    let neighborhood_pillaged = game.cities.get(city).is_some_and(|city| {
+        city.districts.iter().any(|&id| {
+            game.districts.get(id).is_some_and(|district| {
+                district.pillaged
+                    && crate::production::district_completed(district)
+                    && neighborhood(district)
+            })
+        })
+    });
     let intel = game
         .districts
         .iter()
         .filter(|(_, d)| d.city == city && crate::production::district_operational(d))
-        .map(|(district, d)| DistrictIntel {
-            district,
-            kind: rules
-                .unique_content
-                .get(&d.kind)
-                .and_then(|u| u.replaces.as_ref())
-                .unwrap_or(&d.kind)
-                .clone(),
+        .filter_map(|(district, d)| {
+            let kind = if neighborhood(d) {
+                if neighborhood_pillaged {
+                    return None;
+                }
+                "neighborhood"
+            } else {
+                rules
+                    .unique_content
+                    .get(&d.kind)
+                    .and_then(|u| u.replaces.as_ref())
+                    .unwrap_or(&d.kind)
+            };
+            Some(DistrictIntel {
+                district,
+                kind: kind.into(),
+            })
         })
         .collect();
     let s = game.systems.espionage.spies.get_mut(&id).unwrap();

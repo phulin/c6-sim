@@ -13,6 +13,11 @@ use c6_sim::{
 };
 use std::sync::Arc;
 fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
+    fixture_with_barbarians(true)
+}
+fn fixture_with_barbarians(
+    barbarians: bool,
+) -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
     let mut r = stock_ruleset();
     espionage::install_rules(&mut r);
     let mut g = new_game(
@@ -20,7 +25,7 @@ fn fixture() -> (Ruleset, Game, UnitId, CityId, CityId, DistrictId) {
         GameConfig {
             major_players: 2,
             city_states: 0,
-            barbarians: true,
+            barbarians,
             ..Default::default()
         },
     )
@@ -647,21 +652,96 @@ fn mission_effects_rng_and_promotion() {
                 assert_eq!(g.units.get(spy).unwrap().hp, 20);
             }
             Mission::RecruitPartisans => {
-                assert!(g.units.len() > unit_count);
                 assert!(g.districts.get(d).unwrap().pillaged);
-                assert!(
-                    g.units
-                        .iter()
-                        .filter(|(id, _)| *id != spy)
-                        .all(|(_, unit)| r.units[&unit.kind].class
-                            == c6_sim::rules::UnitClass::AntiCavalry)
-                );
+                let mut spawn_rng = before.gameplay;
+                spawn_rng.below(100).unwrap();
+                let count = 2 + spawn_rng.below(3).unwrap() as usize;
+                let slots: Vec<_> = g
+                    .board
+                    .neighbors(g.districts.get(d).unwrap().plot)
+                    .into_iter()
+                    .filter(|&plot| {
+                        g.board.get(plot).unwrap().city.is_none()
+                            && c6_sim::geography::passable(&g, plot)
+                    })
+                    .take(count)
+                    .collect();
+                assert!(!slots.is_empty());
+                assert_eq!(g.units.len() - unit_count, slots.len());
+                for (unit, plot) in g
+                    .units
+                    .iter()
+                    .filter(|(id, _)| *id != spy)
+                    .map(|(_, u)| u)
+                    .zip(slots)
+                {
+                    assert_eq!(unit.plot, plot);
+                    assert_eq!(
+                        g.players.get(unit.owner).unwrap().kind,
+                        PlayerKind::Barbarian
+                    );
+                    assert_eq!(
+                        r.units[&unit.kind].class,
+                        c6_sim::rules::UnitClass::AntiCavalry
+                    );
+                }
             }
             _ => {
                 assert!(g.districts.get(d).unwrap().pillaged);
                 assert_eq!(c6_sim::production::progress(&g, away), 9000);
             }
         }
+    }
+}
+#[test]
+fn recruit_partisans_pillages_without_a_barbarian_faction_or_eligible_unit() {
+    for barbarians in [false, true] {
+        let (mut rules, mut game, spy, _, away, district) = fixture_with_barbarians(barbarians);
+        if barbarians {
+            rules
+                .units
+                .retain(|_, unit| unit.class != c6_sim::rules::UnitClass::AntiCavalry);
+        }
+        game.districts.get_mut(district).unwrap().kind = "neighborhood".into();
+        let actor = PlayerId(0);
+        establish(&rules, &mut game, spy, away);
+        let start = Command::Start {
+            spy,
+            mission: Mission::RecruitPartisans,
+            district: Some(district),
+        };
+        act(&rules, &mut game, actor, start.clone());
+        let MissionState::Active { due, .. } = game.systems.espionage.spies[&spy].status else {
+            panic!("Recruit Partisans did not begin");
+        };
+        assert_eq!(due, game.turn + 8);
+        game.rng.gameplay = (0..1000)
+            .find_map(|seed| {
+                let mut rng = c6_sim::rng::Rng::new(seed);
+                (rng.below(100).unwrap() < 5 && (20..45).contains(&rng.below(100).unwrap()))
+                    .then(|| c6_sim::rng::Rng::new(seed))
+            })
+            .unwrap();
+        let mut expected_rng = game.rng.clone();
+        expected_rng.gameplay.below(100).unwrap(); // Mission success.
+        expected_rng.gameplay.below(100).unwrap(); // Detection after success.
+        let promotions = espionage::PROMOTIONS.len() as u32;
+        for choices in (promotions - 2..=promotions).rev() {
+            expected_rng.gameplay.below(choices).unwrap();
+        }
+        game.turn = due;
+        let events = espionage::on_player_turn(&rules, &mut game, actor);
+        assert!(
+            events
+                .iter()
+                .any(|event| event.contains("success=true, detected=false")),
+            "{events:?}"
+        );
+        assert_eq!(game.rng, expected_rng);
+        assert_eq!(game.units.len(), 1);
+        assert!(game.districts.get(district).unwrap().pillaged);
+        assert_eq!(game.systems.espionage.spies[&spy].level, 1);
+        assert!(espionage::validate(&rules, &game, actor, &start).is_err());
     }
 }
 #[test]
