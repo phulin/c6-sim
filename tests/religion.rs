@@ -1029,7 +1029,7 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
         query,
         rules::BeliefDef,
     };
-    let (mut r, mut g, _, _) = fixture();
+    let (mut r, mut g, city, _) = fixture();
     let owner = PlayerId(0);
     let rival = PlayerId(1);
     let plot = PlotId(12);
@@ -1085,6 +1085,32 @@ fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
     g.board.get_mut(plot).unwrap().owner = Some(rival);
     assert_eq!(religion::plot_yields(&r, &g, owner, plot), Yields::ZERO);
     assert_eq!(religion::plot_yields(&r, &g, rival, plot).culture, 100);
+
+    g.board.get_mut(plot).unwrap().owner = Some(owner);
+    let holy_site = g.cities.get(city).unwrap().districts[0];
+    let holy_site_plot = g.districts.get(holy_site).unwrap().plot;
+    g.board.get_mut(holy_site_plot).unwrap().river = true;
+    let plot_rule = r.beliefs["god_of_the_sea"].modifier_rules[0].clone();
+    let mut housing_rule = r.beliefs["river_goddess"].modifier_rules[0].clone();
+    housing_rule.operations = vec![Add(Value::Housing(4))];
+    for key in ["river_goddess", "divine_spark"] {
+        r.beliefs.get_mut(key).unwrap().modifier_rules = vec![plot_rule.clone()];
+        g.players.get_mut(owner).unwrap().pantheon = Some(key.into());
+        assert_eq!(religion::plot_yields(&r, &g, owner, plot).gold, 175);
+        if key == "river_goddess" {
+            assert_eq!(religion::housing(&r, &g, city), 2);
+            assert_eq!(religion::amenities(&r, &g, city), 2);
+            r.beliefs
+                .get_mut(key)
+                .unwrap()
+                .modifier_rules
+                .push(housing_rule.clone());
+            assert_eq!(religion::housing(&r, &g, city), 4);
+            assert_eq!(religion::amenities(&r, &g, city), 2);
+        } else {
+            assert_eq!(religion::great_person_bonus(&r, &g, city, "prophet"), 100);
+        }
+    }
 }
 #[test]
 fn pantheon_plot_alternatives_apply_a_single_grant() {
@@ -1274,7 +1300,7 @@ fn founder_benefits_and_worship_category_are_exclusive() {
 }
 #[test]
 fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
-    let (r, mut g, a, _) = fixture();
+    let (mut r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
     let plot = g.cities.get(a).unwrap().plot;
     let neighbor = g.board.neighbors(plot)[0];
@@ -1305,6 +1331,27 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
     let gold = g.players.get(PlayerId(0)).unwrap().gold;
     religion::on_player_turn(&r, &mut g, PlayerId(0));
     assert_eq!(g.players.get(PlayerId(0)).unwrap().gold - gold, 300);
+
+    let campus = g.districts.insert(District {
+        city: a,
+        kind: "campus".into(),
+        plot: g.board.neighbors(plot)[1],
+        ..Default::default()
+    });
+    let city = g.cities.get_mut(a).unwrap();
+    city.districts.push(campus);
+    city.religion_followers = [(faith, city.population)].into();
+    g.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .insert("zen_meditation".into());
+    let building_rule = r.beliefs["feed_the_world"].modifier_rules[0].clone();
+    r.beliefs.get_mut("zen_meditation").unwrap().modifier_rules = vec![building_rule];
+    assert_eq!(religion::amenities(&r, &g, a), 1);
+    assert_eq!(religion::housing(&r, &g, a), 6);
+    assert_eq!(religion::city_yields(&r, &g, a).food, 900);
 }
 #[test]
 fn current_worship_upkeep_applies_without_a_founded_religion_and_age_survives_capture() {

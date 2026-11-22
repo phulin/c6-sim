@@ -266,15 +266,6 @@ fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
     }
 }
 
-fn city_belief_rules<'a>(key: &str, definition: &'a BeliefDef) -> &'a [Rule] {
-    // Older stock definitions lack a declaration for the direct city effect.
-    if definition.modifier_rules.is_empty() {
-        stock_city_belief_rules(key)
-    } else {
-        &definition.modifier_rules
-    }
-}
-
 pub fn install_rules(rules: &mut Ruleset) {
     // Remove legacy placeholder effects for choices this implementation rejects.
     for belief in unsupported_beliefs() {
@@ -471,9 +462,16 @@ fn selected_city_rules<'a>(
     belief: &'a BeliefDef,
     selects: fn(Operation) -> bool,
 ) -> impl Iterator<Item = &'a Rule> + use<'a> {
-    city_belief_rules(key, belief).iter().filter(move |rule| {
+    let selects_rule = move |rule: &&Rule| {
         rule.recipient == RecipientKind::City && rule.operations.iter().copied().any(selects)
-    })
+    };
+    let mut remaining = belief.modifier_rules.iter();
+    let first = remaining.find(selects_rule);
+    // Legacy definitions may declare other effects while relying on this stock city channel.
+    if first.is_none() {
+        remaining = stock_city_belief_rules(key).iter();
+    }
+    first.into_iter().chain(remaining.filter(selects_rule))
 }
 
 fn pantheon_city_rules<'a>(

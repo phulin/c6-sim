@@ -809,7 +809,7 @@ pub struct BeliefDef {
     /// Catalog Pantheons may grant owned-plot yields, local Housing and Amenities,
     /// or local Great Person points. Catalog Follower Beliefs may grant flat yields
     /// and Housing from operating buildings or Amenities from placed specialty districts.
-    /// Older definitions with no typed rules may use stock effects.
+    /// Older definitions may use stock effects for omitted city channels or an empty plot rule list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifier_rules: Vec<Rule>,
 }
