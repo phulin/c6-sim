@@ -23,16 +23,42 @@ pub struct CivilizationDef {
     pub default_leader: Key,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_bias: Option<StartBias>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub start_biases: Vec<TieredStartBias>,
     pub abilities: Vec<Ability>,
     pub modifiers: Vec<Modifier>,
     pub unsupported: Vec<String>,
 }
 /// A geographic preference for a civilization's land start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartBias {
     /// Prefer a land site next to navigable Coast terrain.
     Coast,
+    River,
+    Terrain {
+        terrain: Terrain,
+        hills: Option<bool>,
+    },
+    Feature(Feature),
+    Resource(Key),
+}
+
+/// Numbered from the strongest bias to the weakest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartBiasTier {
+    One,
+    Two,
+    Three,
+    Four,
+    Five,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TieredStartBias {
+    pub tier: StartBiasTier,
+    pub target: StartBias,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

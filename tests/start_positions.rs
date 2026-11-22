@@ -1,6 +1,6 @@
 use c6_sim::{
     Simulator,
-    civilization::{CivilizationSelection, StartBias},
+    civilization::{CivilizationSelection, StartBias, StartBiasTier},
     ids::PlotId,
     model::{Feature, Game, PlayerKind, Terrain},
     query::{is_passable_land, is_water, tile_yields},
@@ -310,19 +310,23 @@ fn first_ring_deposit_tuning_respects_the_resolved_resources_setting() {
 fn authored_coast_bias_favors_viable_shores_without_changing_generated_water() {
     let rules = Ruleset::stock();
     let mut neutral = rules.clone();
-    let roster = [
-        ("england", "victoria"),
-        ("japan", "hojo_tokimune"),
-        ("norway", "harald_hardrada"),
-    ]
-    .map(|(civilization, leader)| {
-        let definition = neutral.civilizations.get_mut(civilization).unwrap();
-        assert_eq!(definition.start_bias.take(), Some(StartBias::Coast));
-        CivilizationSelection {
-            civilization: civilization.into(),
-            leader: leader.into(),
-        }
-    });
+    let roster =
+        [
+            ("england", "victoria"),
+            ("japan", "hojo_tokimune"),
+            ("norway", "harald_hardrada"),
+        ]
+        .map(|(civilization, leader)| {
+            let definition = neutral.civilizations.get_mut(civilization).unwrap();
+            assert!(definition.start_biases.iter().any(|bias| {
+                bias.target == StartBias::Coast && bias.tier == StartBiasTier::Three
+            }));
+            definition.start_biases.clear();
+            CivilizationSelection {
+                civilization: civilization.into(),
+                leader: leader.into(),
+            }
+        });
     for map_profile in [
         MapProfile::Continents,
         MapProfile::IslandPlates,

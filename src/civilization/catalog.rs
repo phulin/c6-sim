@@ -1,7 +1,7 @@
 //! Broad official identity catalog with bounded, public-documentation-based mechanics.
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
 use crate::{
-    civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, StartBias, UniqueContent},
+    civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent},
     model::{Feature, Terrain},
     modifier::{
         Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
@@ -10,6 +10,8 @@ use crate::{
     rules::*,
     yields::Yields,
 };
+mod start_biases;
+
 fn y(food: i32, production: i32, gold: i32, science: i32, culture: i32, faith: i32) -> Yields {
     Yields {
         food: food * 100,
@@ -346,8 +348,7 @@ pub fn register(r: &mut Ruleset) {
             CivilizationDef {
                 name: name.into(),
                 default_leader: leader.into(),
-                start_bias: matches!(id, "england" | "japan" | "norway")
-                    .then_some(StartBias::Coast),
+                start_biases: start_biases::civilization(id),
                 unsupported: vec![unsupported.into()],
                 ..CivilizationDef::default()
             },

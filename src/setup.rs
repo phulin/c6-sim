@@ -390,17 +390,21 @@ fn seed_start_rivers(
     start_banks
 }
 
+fn floodplain_terrain(tile: &Plot) -> bool {
+    !tile.hills
+        && matches!(
+            tile.terrain,
+            Terrain::Grassland | Terrain::Plains | Terrain::Desert
+        )
+        && tile.feature.is_none()
+        && tile.resource.is_none()
+}
+
 fn seed_floodplains(game: &mut Game, starts: &[PlotId], start_banks: &BTreeSet<PlotId>) {
     let seed = game.map_seed.unwrap_or(game.seed);
     let eligible = |game: &Game, plot: PlotId| {
         let tile = game.board.get(plot).unwrap();
-        !tile.hills
-            && matches!(
-                tile.terrain,
-                Terrain::Grassland | Terrain::Plains | Terrain::Desert
-            )
-            && tile.feature.is_none()
-            && tile.resource.is_none()
+        floodplain_terrain(tile)
             && tile.city.is_none()
             && tile.district.is_none()
             && tile.improvement.is_none()
@@ -497,7 +501,7 @@ pub fn new_game_with_roster(
         }
     };
     rules.units.get("settler").ok_or("rules missing settler")?;
-    let warrior = rules.units.get("warrior").ok_or("rules missing warrior")?;
+    rules.units.get("warrior").ok_or("rules missing warrior")?;
     if config.monopolies_and_corporations {
         for (defined, name) in [
             (rules.improvements.contains_key("industry"), "Industry"),
@@ -565,7 +569,7 @@ pub fn new_game_with_roster(
     let offset = rng.map.below(area).unwrap();
     let mainland = (config.map_profile == MapProfile::Terra)
         .then(|| map_profiles::largest_landmass(&board, &mask));
-    let preferences: Vec<_> = roster
+    let mut preferences: Vec<_> = roster
         .iter()
         .enumerate()
         .map(|(index, selection)| {
@@ -583,18 +587,43 @@ pub fn new_game_with_roster(
                 leader: selection.leader.clone(),
                 ..Player::default()
             };
+            let civilization = &rules.civilizations[&selection.civilization];
             Ok(start_positions::StartPreference {
-                bias: rules.civilizations[&selection.civilization].start_bias,
+                biases: &civilization.start_biases,
+                legacy_bias: civilization.start_bias.as_ref(),
                 opening_plots: start_era::opening_plot_count(rules, &player, units)?,
             })
         })
         .collect::<Result<_, String>>()?;
+    let city_state_roster = game_difficulty::city_state_roster(config.start_era, difficulty);
+    if config.city_states > 0
+        && city_state_roster.founding_trader
+        && !rules.units.contains_key("trader")
+    {
+        return Err("this Start Era requires a Trader for City-States".into());
+    }
+    for index in 0..config.city_states as usize {
+        let key = city_states
+            .as_ref()
+            .map_or("city_state", |states| states[index].key);
+        let player = Player {
+            kind: PlayerKind::CityState,
+            civilization: key.into(),
+            ..Player::default()
+        };
+        preferences.push(start_positions::StartPreference {
+            biases: start_positions::city_state_biases(key),
+            opening_plots: start_era::opening_plot_count(rules, &player, &city_state_roster.units)?,
+            ..Default::default()
+        });
+    }
     let starts = start_positions::choose_land_starts(
         &board,
         &preferences,
-        count as usize,
+        roster.len(),
         mainland.as_deref(),
         offset,
+        config.map_seed.unwrap_or(config.seed),
     )?;
     start_positions::balance_land_starts(&mut board, rules, &starts);
     crate::cliffs::generate(&mut board, &mut rng.map);
@@ -792,18 +821,18 @@ pub fn new_game_with_roster(
             t.city = Some(city);
             t.district = Some(district);
             crate::capital::city_founded(&mut game, owner, city);
-            crate::lifecycle::insert_unit(
+            start_era::place_roster(
+                rules,
                 &mut game,
-                Unit {
-                    owner,
-                    kind: "warrior".into(),
-                    plot: *start,
-                    hp: 100,
-                    movement: crate::MovementPoints::from_whole(warrior.movement),
-                    attacks_remaining: 1,
-                    ..Unit::default()
-                },
-            );
+                owner,
+                *start,
+                &starts,
+                &city_state_roster.units,
+                false,
+            )?;
+            if city_state_roster.founding_trader {
+                crate::ordinary_content::grant_units(rules, &mut game, owner, city, "trader", 1);
+            }
         }
     }
     if config.barbarians {
@@ -825,9 +854,7 @@ pub fn new_game_with_roster(
         .iter()
         .flat_map(|&start| std::iter::once(start).chain(game.board.neighbors(start)))
         .collect();
-    if !config.start_era.is_ancient() || difficulty.is_some() {
-        wonder_reservations.extend(game.units.iter().map(|(_, u)| u.plot));
-    }
+    wonder_reservations.extend(game.units.iter().map(|(_, u)| u.plot));
     if inland_sea || lakes || seven_seas {
         // Keep the land perimeter intact when placing natural lake wonders.
         let (width, height) = (game.board.width, game.board.height);

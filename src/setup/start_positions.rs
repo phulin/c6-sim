@@ -1,6 +1,6 @@
 use crate::{
-    civilization::StartBias,
-    hex::Board,
+    civilization::{StartBias, StartBiasTier, TieredStartBias},
+    hex::{Board, Hex},
     ids::PlotId,
     model::{Feature, Plot, Terrain},
     query::{is_navigable_water, is_passable_land, terrain_feature_yields},
@@ -51,10 +51,10 @@ impl StartPosition {
         for &start in starts {
             let ring = workable_ring(board, start);
             add_hills(board, rules, &ring, 2);
-            add_food(board, rules, &ring, 1, deposit_limit);
+            add_food(board, rules, start, &ring, 1, deposit_limit);
             if self == Self::Legendary {
                 add_hills(board, rules, &ring, 4);
-                add_food(board, rules, &ring, 2, deposit_limit + 1);
+                add_food(board, rules, start, &ring, 2, deposit_limit + 1);
             }
         }
     }
@@ -62,12 +62,118 @@ impl StartPosition {
 
 const MIN_START_SPACING: u32 = 4;
 const MIN_WORKABLE_LAND: usize = 2;
-const COAST_PREFERENCE: u32 = 24;
+const BIAS_RADIUS: i32 = 3;
+const TIER_COUNT: usize = 5;
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct StartPreference {
-    pub bias: Option<StartBias>,
+pub(super) struct StartPreference<'a> {
+    pub biases: &'a [TieredStartBias],
+    pub legacy_bias: Option<&'a StartBias>,
     pub opening_plots: usize,
+}
+
+impl StartPreference<'_> {
+    fn biases(&self) -> impl Iterator<Item = (StartBiasTier, &StartBias)> {
+        self.biases
+            .iter()
+            .map(|bias| (bias.tier, &bias.target))
+            .chain(
+                self.legacy_bias
+                    .map(|target| (StartBiasTier::Three, target)),
+            )
+    }
+
+    fn priority(&self) -> Option<StartBiasTier> {
+        self.biases().map(|(tier, _)| tier).min()
+    }
+
+    fn prefers_terrain(&self, tile: &Plot) -> bool {
+        self.biases()
+            .any(|(_, bias)| matches!(bias, StartBias::Terrain { .. }) && matches_tile(bias, tile))
+    }
+}
+
+pub(super) fn city_state_biases(key: &str) -> &'static [TieredStartBias] {
+    const COAST: TieredStartBias = TieredStartBias {
+        tier: StartBiasTier::One,
+        target: StartBias::Coast,
+    };
+    const DESERT: TieredStartBias = TieredStartBias {
+        tier: StartBiasTier::One,
+        target: StartBias::Terrain {
+            terrain: Terrain::Desert,
+            hills: Some(false),
+        },
+    };
+    match key {
+        "mogadishu" | "nan_madol" | "rapa_nui" => &[COAST],
+        "nazca" => &[DESERT],
+        _ => &[],
+    }
+}
+
+fn matches_tile(bias: &StartBias, tile: &Plot) -> bool {
+    match bias {
+        StartBias::Terrain { terrain, hills } => {
+            tile.terrain == *terrain && hills.is_none_or(|hills| tile.hills == hills)
+        }
+        StartBias::Feature(feature) => tile.feature == Some(*feature),
+        StartBias::Resource(key) => tile.resource.as_ref() == Some(key),
+        StartBias::Coast | StartBias::River => false,
+    }
+}
+
+fn bias_score(
+    board: &Board,
+    site: &StartSite,
+    preference: StartPreference<'_>,
+    map_seed: u64,
+) -> [u32; TIER_COUNT] {
+    let mut score = [0; TIER_COUNT];
+    let mut neighborhood = None;
+    for (tier, target) in preference.biases() {
+        let value = match target {
+            StartBias::Coast => u32::from(site.coast),
+            StartBias::River => u32::from(board.get(site.plot).unwrap().river),
+            _ => neighborhood
+                .get_or_insert_with(|| bias_neighborhood(board, site.plot))
+                .iter()
+                .filter_map(|&(plot, weight)| {
+                    let tile = board.get(plot)?;
+                    let floodplain = matches!(target, StartBias::Feature(Feature::Floodplains))
+                        && tile.river
+                        && super::floodplain_terrain(tile)
+                        && super::floodplain_rank(map_seed, plot).is_multiple_of(2);
+                    (matches_tile(target, tile) || floodplain).then_some(weight)
+                })
+                .sum(),
+        };
+        score[tier as usize] += value;
+    }
+    score
+}
+
+fn bias_neighborhood(board: &Board, plot: PlotId) -> Vec<(PlotId, u32)> {
+    let geometry = board.geometry();
+    let center = geometry.hex(plot).unwrap();
+    let mut neighborhood = Vec::with_capacity(36);
+    for dq in -BIAS_RADIUS..=BIAS_RADIUS {
+        let low = (-BIAS_RADIUS).max(-dq - BIAS_RADIUS);
+        let high = BIAS_RADIUS.min(-dq + BIAS_RADIUS);
+        for dr in low..=high {
+            if let Some(neighbor) = geometry.id_at(Hex {
+                q: center.q + dq,
+                r: center.r + dr,
+            }) && neighbor != plot
+            {
+                let weight = BIAS_RADIUS as u32 + 1 - geometry.distance(plot, neighbor).unwrap();
+                neighborhood.push((neighbor, weight));
+            }
+        }
+    }
+    neighborhood.sort_unstable();
+    neighborhood.dedup();
+    neighborhood
 }
 
 struct StartSite {
@@ -80,11 +186,13 @@ struct StartSite {
 
 pub(super) fn choose_land_starts(
     board: &Board,
-    preferences: &[StartPreference],
-    count: usize,
+    preferences: &[StartPreference<'_>],
+    major_count: usize,
     mainland: Option<&[bool]>,
     offset: u32,
+    map_seed: u64,
 ) -> Result<Vec<PlotId>, String> {
+    let count = preferences.len();
     let area = board.plots.len() as u32;
     let max_opening_plots = preferences
         .iter()
@@ -95,7 +203,7 @@ pub(super) fn choose_land_starts(
         .filter_map(|i| {
             let plot = PlotId((i + offset) % area);
             let center = board.get(plot)?;
-            if !matches!(center.terrain, Terrain::Grassland | Terrain::Plains) {
+            if !is_passable_land(center) {
                 return None;
             }
             let mut land = 0;
@@ -133,52 +241,69 @@ pub(super) fn choose_land_starts(
         })
         .collect();
 
+    let mut biased_order: Vec<_> = (0..count).collect();
+    biased_order.sort_by_key(|&index| {
+        (
+            index >= major_count,
+            preferences[index]
+                .priority()
+                .map_or(TIER_COUNT, |tier| tier as usize),
+        )
+    });
     let mut farthest = 0;
-    // Greedy placement normally finishes in one pass. On tight maps try other
-    // seeded starting points and let spacing take precedence over the bias.
+    // On tight maps retry by spacing in seeded order so a bias cannot veto setup.
     for attempt in 0..4 {
-        let coast_preference = if attempt == 0 { COAST_PREFERENCE } else { 0 };
         let shift = sites.len() * attempt / 4;
         let mut distances = vec![board.width + board.height; sites.len()];
-        let mut starts = Vec::with_capacity(count);
-        for index in 0..count {
-            let major = index < preferences.len();
-            let preference = preferences.get(index).copied().unwrap_or_default();
+        let mut starts = vec![None; count];
+        for (seat, &biased_index) in biased_order.iter().enumerate() {
+            let index = if attempt == 0 { biased_index } else { seat };
+            let major = index < major_count;
+            let preference = preferences[index];
             let best = (shift..sites.len())
                 .chain(0..shift)
                 .filter(|&i| {
+                    let site = &sites[i];
+                    let center = board.get(site.plot).unwrap();
                     distances[i] >= MIN_START_SPACING
-                        && (!major || sites[i].mainland)
-                        && sites[i].opening_plots >= preference.opening_plots
+                        && (!major || site.mainland)
+                        && site.opening_plots >= preference.opening_plots
+                        && (matches!(center.terrain, Terrain::Grassland | Terrain::Plains)
+                            || (attempt == 0 && preference.prefers_terrain(center)))
                 })
                 .max_by_key(|&i| {
                     let site = &sites[i];
-                    let coast = preference.bias == Some(StartBias::Coast) && site.coast;
-                    let bias = u32::from(coast) * coast_preference;
+                    let bias = if attempt == 0 {
+                        bias_score(board, site, preference, map_seed)
+                    } else {
+                        [0; TIER_COUNT]
+                    };
                     (
-                        10 * distances[i] + site.quality + bias,
+                        bias,
+                        10 * distances[i] + site.quality,
                         Reverse(if i < shift { i + sites.len() } else { i }),
                     )
                 });
             let Some(i) = best else { break };
             let start = sites[i].plot;
-            starts.push(start);
+            starts[index] = Some(start);
             for (site, nearest) in sites.iter().zip(&mut distances) {
                 *nearest = (*nearest).min(board.distance(start, site.plot).unwrap());
             }
         }
-        if starts.len() == count
+        if let Some(starts) = starts.iter().copied().collect::<Option<Vec<_>>>()
             && super::start_era::openings_fit(
                 board,
                 &starts,
-                preferences.iter().map(|p| p.opening_plots),
+                preferences.iter().map(|p| p.opening_plots.max(1)),
             )
         {
             return Ok(starts);
         }
-        farthest = farthest.max(starts.len());
+        let placed_majors = starts[..major_count].iter().flatten().count();
+        farthest = farthest.max(placed_majors);
     }
-    Err(if mainland.is_some() && farthest < preferences.len() {
+    Err(if mainland.is_some() && farthest < major_count {
         "unable to place separated Terra major starts on the largest landmass. Try a larger map, fewer major players, or a different seed."
     } else {
         "unable to place separated starts with workable land nearby. Try a larger map, fewer players, or a different seed."
@@ -280,14 +405,23 @@ fn add_hills(board: &mut Board, rules: &Ruleset, ring: &[PlotId], target: usize)
     }
 }
 
-fn add_food(board: &mut Board, rules: &Ruleset, ring: &[PlotId], target: usize, limit: usize) {
-    let mut occupied = 0;
-    let mut food_rich = 0;
-    for &id in ring {
-        let plot = board.get(id).unwrap();
-        occupied += usize::from(plot.resource.is_some());
-        food_rich += usize::from(opening_land_yields(rules, plot).food >= 300);
-    }
+fn add_food(
+    board: &mut Board,
+    rules: &Ruleset,
+    start: PlotId,
+    ring: &[PlotId],
+    target: usize,
+    limit: usize,
+) {
+    let occupied = board
+        .neighbors(start)
+        .into_iter()
+        .filter(|&id| board.get(id).unwrap().resource.is_some())
+        .count();
+    let food_rich = ring
+        .iter()
+        .filter(|&&id| opening_land_yields(rules, board.get(id).unwrap()).food >= 300)
+        .count();
     let mut needed = target
         .saturating_sub(food_rich)
         .min(limit.saturating_sub(occupied));
@@ -326,10 +460,11 @@ fn add_food(board: &mut Board, rules: &Ruleset, ring: &[PlotId], target: usize, 
 mod tests {
     use super::*;
 
-    fn coastal() -> StartPreference {
+    fn coastal() -> StartPreference<'static> {
         StartPreference {
-            bias: Some(StartBias::Coast),
+            legacy_bias: Some(&StartBias::Coast),
             opening_plots: 1,
+            ..Default::default()
         }
     }
 
@@ -337,10 +472,97 @@ mod tests {
     fn coast_preference_can_use_inland_sites() {
         let board = Board::new(12, 8, true, Plot::default());
         let inland =
-            choose_land_starts(&board, &[StartPreference::default(); 2], 2, None, 37).unwrap();
+            choose_land_starts(&board, &[StartPreference::default(); 2], 2, None, 37, 0).unwrap();
         assert_eq!(
-            choose_land_starts(&board, &[coastal(); 2], 2, None, 37).unwrap(),
+            choose_land_starts(&board, &[coastal(); 2], 2, None, 37, 0).unwrap(),
             inland,
+        );
+    }
+
+    #[test]
+    fn strongest_tier_gets_first_choice_and_placement_keeps_seat_order() {
+        let mut board = Board::new(12, 8, false, Plot::default());
+        let only_coast = PlotId(0);
+        board.get_mut(only_coast).unwrap().terrain = Terrain::Coast;
+        let river = PlotId(90);
+        board.set_river(river, PlotId(91), true);
+        let weak = [TieredStartBias {
+            tier: StartBiasTier::Three,
+            target: StartBias::Coast,
+        }];
+        let strong = [
+            TieredStartBias {
+                tier: StartBiasTier::One,
+                target: StartBias::Coast,
+            },
+            TieredStartBias {
+                tier: StartBiasTier::Two,
+                target: StartBias::River,
+            },
+        ];
+        let preferences = [&weak[..], &strong[..]].map(|biases| StartPreference {
+            biases,
+            ..Default::default()
+        });
+        let starts =
+            choose_land_starts(&board, &preferences, preferences.len(), None, 0, 0).unwrap();
+        assert!(!board.neighbors(starts[0]).contains(&only_coast));
+        assert!(board.neighbors(starts[1]).contains(&only_coast));
+        assert!(!board.has_river(starts[1]));
+        assert!(board.distance(starts[0], starts[1]).unwrap() >= MIN_START_SPACING);
+    }
+
+    #[test]
+    fn preference_uses_neighboring_resources_and_features() {
+        let mut board = Board::new(15, 10, false, Plot::default());
+        let horses = PlotId(40);
+        board.get_mut(horses).unwrap().resource = Some("horses".into());
+        let rainforest = PlotId(109);
+        board.get_mut(rainforest).unwrap().feature = Some(Feature::Rainforest);
+        let horse_bias = [TieredStartBias {
+            tier: StartBiasTier::Two,
+            target: StartBias::Resource("horses".into()),
+        }];
+        let rainforest_bias = [TieredStartBias {
+            tier: StartBiasTier::Two,
+            target: StartBias::Feature(Feature::Rainforest),
+        }];
+        let preferences = [&horse_bias[..], &rainforest_bias[..]].map(|biases| StartPreference {
+            biases,
+            ..Default::default()
+        });
+        let starts =
+            choose_land_starts(&board, &preferences, preferences.len(), None, 0, 0).unwrap();
+        assert_eq!(board.distance(starts[0], horses), Some(1));
+        assert_eq!(board.distance(starts[1], rainforest), Some(1));
+    }
+
+    #[test]
+    fn tundra_bias_favors_cold_land_while_balancing_the_city_center() {
+        let rules = Ruleset::stock();
+        let mut board = Board::new(12, 8, false, Plot::default());
+        for index in 0..24 {
+            board.get_mut(PlotId(index)).unwrap().terrain = Terrain::Tundra;
+        }
+        let tundra = [TieredStartBias {
+            tier: StartBiasTier::One,
+            target: StartBias::Terrain {
+                terrain: Terrain::Tundra,
+                hills: None,
+            },
+        }];
+        let preference = StartPreference {
+            biases: &tundra,
+            ..Default::default()
+        };
+        let starts = choose_land_starts(&board, &[preference], 1, None, 48, 0).unwrap();
+        balance_land_starts(&mut board, &rules, &starts);
+        assert_eq!(board.get(starts[0]).unwrap().terrain, Terrain::Grassland);
+        assert!(
+            board
+                .neighbors(starts[0])
+                .iter()
+                .any(|&id| { board.get(id).unwrap().terrain == Terrain::Tundra })
         );
     }
 
@@ -368,7 +590,7 @@ mod tests {
         reef.feature = Some(Feature::Reef);
         let undisturbed = serde_json::to_value(&board.plots[ring[3].0 as usize]).unwrap();
 
-        let starts = choose_land_starts(&board, &[coastal()], 1, None, 0).unwrap();
+        let starts = choose_land_starts(&board, &[coastal()], 1, None, 0, 0).unwrap();
         assert_eq!(starts, [start]);
         balance_land_starts(&mut board, &rules, &starts);
         StartPosition::Legendary.enrich(&mut board, &rules, &starts, 2);

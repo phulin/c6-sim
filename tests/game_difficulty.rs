@@ -252,6 +252,126 @@ fn found_capital(sim: &mut Simulator, actor: PlayerId) -> CityId {
 }
 
 #[test]
+fn high_difficulty_city_states_deploy_ancient_warriors_on_separate_plots() {
+    let rules = Arc::new(Ruleset::stock());
+    for (difficulty, count) in [
+        (None, 2),
+        (Some(GameDifficulty::Settler), 2),
+        (Some(GameDifficulty::Prince), 2),
+        (Some(GameDifficulty::King), 2),
+        (Some(GameDifficulty::Emperor), 3),
+        (Some(GameDifficulty::Immortal), 4),
+        (Some(GameDifficulty::Deity), 5),
+    ] {
+        let game = game(&rules, config(difficulty));
+        let player = game.players.get(CITY_STATE).unwrap();
+        let city = game.cities.get(player.cities[0]).unwrap();
+        let units: Vec<_> = player
+            .units
+            .iter()
+            .map(|&id| game.units.get(id).unwrap())
+            .collect();
+        let occupied: BTreeSet<_> = units.iter().map(|u| u.plot).collect();
+        assert_eq!(units.len(), count, "{difficulty:?}");
+        assert_eq!(occupied.len(), count, "{difficulty:?}");
+        assert!(occupied.contains(&city.plot));
+        assert!(units.iter().all(|unit| {
+            unit.kind == "warrior" && game.board.distance(unit.plot, city.plot).unwrap() <= 2
+        }));
+        Simulator::new(rules.clone(), game).unwrap();
+    }
+}
+
+#[test]
+fn later_city_state_openings_get_era_units_and_the_city_center_trader() {
+    use GameDifficulty::{Deity, Emperor, Immortal, Prince};
+    use StartEra::*;
+    let rules = Arc::new(Ruleset::stock());
+    type OpeningCase = (StartEra, GameDifficulty, &'static [(&'static str, usize)]);
+    let cases: [OpeningCase; 7] = [
+        (Classical, Deity, &[("warrior", 4), ("spearman", 1)]),
+        (
+            Medieval,
+            Emperor,
+            &[
+                ("builder", 1),
+                ("spearman", 1),
+                ("archer", 1),
+                ("swordsman", 1),
+            ],
+        ),
+        (
+            Renaissance,
+            Prince,
+            &[("builder", 1), ("pikeman", 1), ("crossbowman", 1)],
+        ),
+        (
+            Industrial,
+            Immortal,
+            &[
+                ("builder", 1),
+                ("pike_and_shot", 1),
+                ("crossbowman", 1),
+                ("musketman", 2),
+                ("trader", 1),
+            ],
+        ),
+        (
+            Modern,
+            Prince,
+            &[
+                ("builder", 1),
+                ("pike_and_shot", 1),
+                ("field_cannon", 1),
+                ("trader", 1),
+            ],
+        ),
+        (
+            Atomic,
+            Prince,
+            &[
+                ("builder", 1),
+                ("infantry", 1),
+                ("field_cannon", 1),
+                ("trader", 1),
+            ],
+        ),
+        (
+            Information,
+            Deity,
+            &[
+                ("builder", 1),
+                ("infantry", 4),
+                ("machine_gun", 1),
+                ("trader", 1),
+            ],
+        ),
+    ];
+    for (start_era, difficulty, roster) in cases {
+        let game = game(
+            &rules,
+            GameConfig {
+                start_era,
+                ..config(Some(difficulty))
+            },
+        );
+        let player = game.players.get(CITY_STATE).unwrap();
+        assert_eq!(
+            player.units.len(),
+            roster.iter().map(|(_, count)| count).sum::<usize>()
+        );
+        for (kind, count) in roster {
+            assert_eq!(
+                unit_count(&game, CITY_STATE, kind),
+                *count,
+                "{start_era:?} {kind}"
+            );
+        }
+        Simulator::new(rules.clone(), game).unwrap();
+    }
+}
+
+#[test]
 fn prince_recurring_yields_apply_to_production_and_settlement() {
     let mut rules = Ruleset::stock();
     rules

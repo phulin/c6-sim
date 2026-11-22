@@ -1919,7 +1919,12 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
 
 #[test]
 fn resource_density_scales_all_three_classes_across_map_profiles() {
-    let rules = Ruleset::stock();
+    let mut rules = Ruleset::stock();
+    // Compare deposition on the same starting sites. Resource start biases can
+    // otherwise change which plots the setup process balances.
+    for civilization in rules.civilizations.values_mut() {
+        civilization.start_biases.clear();
+    }
     for map_profile in [
         MapProfile::Continents,
         MapProfile::ContinentsAndIslands,

@@ -154,6 +154,7 @@ fn opening_boosts_use_scaled_research_credit_without_gameplay_completion_rewards
     let config = GameConfig {
         start_era: StartEra::Classical,
         game_speed: GameSpeed::Online,
+        natural_wonder_pool: Some(Vec::new()),
         ..GameConfig::default()
     };
     let game = fixture(&rules, config.clone(), ("rome", "trajan")).unwrap();

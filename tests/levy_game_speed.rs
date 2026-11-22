@@ -15,7 +15,7 @@ const ACTOR: PlayerId = PlayerId(0);
 const RIVAL: PlayerId = PlayerId(1);
 const CITY_STATE: PlayerId = PlayerId(2);
 
-fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 2]) {
+fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 3]) {
     let mut rules = stock_ruleset();
     rules.units.get_mut("warrior").unwrap().cost = 4001;
     rules.units.get_mut("slinger").unwrap().cost = 3504;
@@ -43,7 +43,9 @@ fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 2]) {
     actor.leader = "trajan".into();
     diplomacy::grant_envoys(&rules, &mut game, ACTOR, CITY_STATE, 3);
 
-    let warrior = game.players.get(CITY_STATE).unwrap().units[0];
+    let [warrior, second_warrior] = game.players.get(CITY_STATE).unwrap().units[..] else {
+        panic!("expected two starting Warriors");
+    };
     let center = game.units.get(warrior).unwrap().plot;
     let plot = game
         .board
@@ -69,7 +71,7 @@ fn fixture(speed: GameSpeed) -> (Simulator, [UnitId; 2]) {
         .push(slinger);
     (
         Simulator::new(rules.into(), game).unwrap(),
-        [warrior, slinger],
+        [warrior, second_warrior, slinger],
     )
 }
 
@@ -92,16 +94,16 @@ fn assert_levy_offer(sim: &Simulator, price: Option<i32>) {
 #[test]
 fn levy_quotes_and_saved_terms_scale_at_each_game_speed() {
     for (speed, price, duration) in [
-        (GameSpeed::Online, 3752, 15),
-        (GameSpeed::Quick, 5028, 20),
-        (GameSpeed::Standard, 7505, 30),
-        (GameSpeed::Epic, 11257, 45),
-        (GameSpeed::Marathon, 22515, 90),
+        (GameSpeed::Online, 5753, 15),
+        (GameSpeed::Quick, 7709, 20),
+        (GameSpeed::Standard, 11506, 30),
+        (GameSpeed::Epic, 17259, 45),
+        (GameSpeed::Marathon, 34518, 90),
     ] {
         let (mut sim, units) = fixture(speed);
         assert_eq!(
             diplomacy::levy_cost(&sim.rules, &sim.game, CITY_STATE),
-            7505
+            11506
         );
         assert_eq!(
             diplomacy::levy_price(&sim.rules, &sim.game, ACTOR, CITY_STATE),
@@ -149,7 +151,7 @@ fn levy_quotes_and_saved_terms_scale_at_each_game_speed() {
         for id in units {
             assert_eq!(sim.game.units.get(id).unwrap().owner, CITY_STATE);
         }
-        let slinger = sim.game.units.get(units[1]).unwrap();
+        let slinger = sim.game.units.get(units[2]).unwrap();
         assert_eq!((slinger.hp, slinger.experience), (77, 12));
     }
 }
@@ -160,12 +162,12 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
     actor.civilization = "sumeria".into();
     actor.leader = "gilgamesh".into();
-    actor.gold = 2514;
+    actor.gold = 3854;
     assert_eq!(
         diplomacy::levy_price(&sim.rules, &sim.game, ACTOR, CITY_STATE),
-        2514
+        3854
     );
-    assert_levy_offer(&sim, Some(2514));
+    assert_levy_offer(&sim, Some(3854));
     let expires = sim.game.turn + 20;
     sim.execute(ACTOR, levy_command()).unwrap();
 
@@ -180,7 +182,7 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
     let levy = &sim.game.systems.diplomacy.levies[0];
     assert_eq!(
         (levy.paid, levy.expires, levy.returned),
-        (2514, expires, false)
+        (3854, expires, false)
     );
 
     diplomacy::apply_checked(
@@ -197,7 +199,7 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
     let levy = &sim.game.systems.diplomacy.levies[0];
     assert_eq!(
         (levy.paid, levy.expires, levy.returned),
-        (2514, expires, true)
+        (3854, expires, true)
     );
     assert_eq!(sim.game.players.get(ACTOR).unwrap().gold, 0);
     assert_eq!(sim.game.players.get(CITY_STATE).unwrap().units, units);
@@ -207,7 +209,7 @@ fn discounted_levy_keeps_its_paid_terms_when_suzerainty_ends_early() {
 #[test]
 fn levy_commands_finish_diplomacy_and_keep_public_reports() {
     let (mut sim, units) = fixture(GameSpeed::Quick);
-    sim.game.players.get_mut(ACTOR).unwrap().gold = 5028;
+    sim.game.players.get_mut(ACTOR).unwrap().gold = 7709;
     sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = true;
     let mut checked = sim.game.clone();
     let mut raw = sim.game.clone();
@@ -241,7 +243,7 @@ fn levy_commands_finish_diplomacy_and_keep_public_reports() {
     for game in [&sim.game, &checked, &raw, &helper] {
         assert_eq!(game.players.get(ACTOR).unwrap().gold, 0);
         let record = &game.systems.diplomacy.levies[0];
-        assert_eq!((record.paid, record.expires), (5028, game.turn + 20));
+        assert_eq!((record.paid, record.expires), (7709, game.turn + 20));
         assert_eq!(record.units, units);
     }
 }

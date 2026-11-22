@@ -44,7 +44,7 @@ Choose a preset with `--game-speed`. Game Speed scales many costs, thresholds, r
 
 With no explicit difficulty, major civilizations use symmetric rules. Set `--difficulty` to Settler, Chieftain, Warlord, Prince, King, Emperor, Immortal or Deity to apply asymmetric bonuses. Use lowercase keys on the command line. `--difficulty-human ID` designates the human-side major player by zero-based roster index. It defaults to player 0. All seats still use external policies.
 
-Lower settings favor the human side in unit combat and camp rewards. Higher settings give opponents bonuses to combat, recurring yields and Ancient opening units and boosts. Later starts retain their era packages and ongoing difficulty adjustments. Difficulty also changes Barbarian Outpost raid schedules. Exact modifiers and deployment rules are in the [difficulty implementation](../src/setup/game_difficulty.rs). [Game Difficulty reference](https://civilization.fandom.com/wiki/Difficulty_level_(Civ6))
+Lower settings favor the human side in unit combat and camp rewards. Higher settings give opponents bonuses to combat, recurring yields and Ancient opening units and boosts. City-States receive an era-specific opening roster. Emperor, Immortal and Deity add one, two and three military units respectively. Immortal and Deity also give City-States Ancient Walls. Difficulty and Game Speed adjust Barbarian Outpost raid schedules. [Difficulty rules](../src/setup/game_difficulty.rs) · [Gathering Storm patch notes](https://support.civilization.com/hc/en-us/articles/37662702532499-Patch-Notes-April-2-2019)
 
 ## Batches and JSON output
 

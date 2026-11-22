@@ -1,5 +1,5 @@
 //! Game Difficulty configuration. See `docs/getting-started.md#game-difficulty`.
-use super::GameConfig;
+use super::{GameConfig, StartEra};
 use crate::{
     civilization::{self, ContentKind},
     ids::{CityId, PlayerId},
@@ -90,6 +90,70 @@ impl GameDifficulty {
 
     pub(super) fn city_state_walls(self) -> bool {
         matches!(self, Self::Immortal | Self::Deity)
+    }
+}
+
+pub(super) struct CityStateRoster {
+    pub units: Vec<(&'static str, u32)>,
+    pub founding_trader: bool,
+}
+
+pub(super) fn city_state_roster(
+    start: StartEra,
+    difficulty: Option<DifficultySettings>,
+) -> CityStateRoster {
+    use StartEra::*;
+    let (units, extra_unit, founding_trader): (&[(&str, u32)], &str, bool) = match start {
+        Ancient => (&[("warrior", 2)], "warrior", false),
+        Classical => (&[("warrior", 1), ("spearman", 1)], "warrior", false),
+        Medieval => (
+            &[("builder", 1), ("spearman", 1), ("archer", 1)],
+            "swordsman",
+            false,
+        ),
+        Renaissance => (
+            &[("builder", 1), ("pikeman", 1), ("crossbowman", 1)],
+            "swordsman",
+            false,
+        ),
+        Industrial => (
+            &[("builder", 1), ("pike_and_shot", 1), ("crossbowman", 1)],
+            "musketman",
+            true,
+        ),
+        Modern => (
+            &[("builder", 1), ("pike_and_shot", 1), ("field_cannon", 1)],
+            "musketman",
+            true,
+        ),
+        Atomic => (
+            &[("builder", 1), ("infantry", 1), ("field_cannon", 1)],
+            "infantry",
+            true,
+        ),
+        Information => (
+            &[("builder", 1), ("infantry", 1), ("machine_gun", 1)],
+            "infantry",
+            true,
+        ),
+    };
+    let extra = match difficulty.map(|settings| settings.level) {
+        Some(GameDifficulty::Emperor) => 1,
+        Some(GameDifficulty::Immortal) => 2,
+        Some(GameDifficulty::Deity) => 3,
+        _ => 0,
+    };
+    let mut units = units.to_vec();
+    if extra > 0 {
+        if let Some((_, count)) = units.iter_mut().find(|(unit, _)| *unit == extra_unit) {
+            *count += extra;
+        } else {
+            units.push((extra_unit, extra));
+        }
+    }
+    CityStateRoster {
+        units,
+        founding_trader,
     }
 }
 
