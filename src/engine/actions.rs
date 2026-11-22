@@ -79,7 +79,7 @@ pub(super) enum PreparedAction<'r, C> {
     Airlift {
         plan: crate::air::AirliftPlan,
     },
-    Rebase(crate::air::RebasePlan),
+    AirFlight(crate::air::FlightPlan),
     Paradrop {
         attempt: MovementAttempt,
         plan: crate::tactics::ParadropPlan,
@@ -513,13 +513,14 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             let plan = crate::air::prepare_airlift(rules, game, actor, *unit, *airport, *plot)?;
             return Ok(PreparedAction::Airlift { plan });
         }
-        Command::System(crate::systems::SystemCommand::Air(crate::air::Command::Rebase {
-            unit,
-            base,
-        })) => {
+        Command::System(crate::systems::SystemCommand::Air(
+            cmd @ (crate::air::Command::Rebase { .. }
+            | crate::air::Command::Patrol { .. }
+            | crate::air::Command::ReturnToBase { .. }),
+        )) => {
             require(p.alive, "player eliminated")?;
-            return crate::air::prepare_rebase(rules, game, actor, *unit, *base)
-                .map(PreparedAction::Rebase);
+            return crate::air::prepare_flight(rules, game, actor, cmd)
+                .map(PreparedAction::AirFlight);
         }
         Command::System(crate::systems::SystemCommand::Tactics(
             crate::tactics::Command::Paradrop { unit, to },
@@ -769,8 +770,8 @@ pub(super) fn apply(
         PreparedAction::Airlift { plan } => {
             events.extend(crate::air::apply_airlift(rules, game, plan));
         }
-        PreparedAction::Rebase(plan) => {
-            events.extend(crate::air::apply_rebase(rules, game, plan));
+        PreparedAction::AirFlight(plan) => {
+            events.extend(crate::air::apply_flight(rules, game, plan));
         }
         PreparedAction::Paradrop { attempt, plan } => {
             events.extend(crate::tactics::apply_paradrop(rules, game, plan));

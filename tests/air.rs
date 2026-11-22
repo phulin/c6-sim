@@ -447,7 +447,23 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
             .action_space()
             .contains(&order)
     );
-    assert!(sim.validate(actor, &order).is_err());
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    let message = "fighter patrol needs a visible owned, neutral or allied destination in range";
+    let error = c6_sim::engine::Error::Invalid(message.into());
+    assert_eq!(
+        air::validate(&sim.rules, &sim.game, actor, &patrol),
+        Err(message.into())
+    );
+    assert_eq!(sim.validate(actor, &order), Err(error.clone()));
+    assert_eq!(sim.execute(actor, order.clone()).unwrap_err(), error);
+    assert_eq!(
+        air::apply(&sim.rules, &mut sim.game, actor, patrol.clone()),
+        [message]
+    );
+    assert!(
+        serde_json::to_vec(&sim.game).unwrap() == before,
+        "rejected Patrol changed game state"
+    );
     sim.game
         .players
         .get_mut(actor)
@@ -456,9 +472,21 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
         .insert(plot);
 
     let before = sim.game.rng.clone();
-    sim.execute(actor, order.clone()).unwrap();
+    let fighter_unit = sim.game.units.get_mut(fighter).unwrap();
+    fighter_unit.activity = UnitActivity::Idle;
+    fighter_unit.standing_order = StandingOrder::Sleep;
+    let report = sim.execute(actor, order.clone()).unwrap();
     assert_eq!(sim.game.units.get(fighter).unwrap().plot, plot);
     assert!(sim.game.units.get(fighter).unwrap().movement.is_empty());
+    let fighter_unit = sim.game.units.get(fighter).unwrap();
+    assert_eq!(fighter_unit.activity, UnitActivity::Active);
+    assert_eq!(fighter_unit.standing_order, StandingOrder::None);
+    assert_eq!(fighter_unit.attacks_remaining, 1);
+    assert!(report.movement.is_none());
+    assert_eq!(
+        report.events.first().map(String::as_str),
+        Some("air operation completed (approximate rules)")
+    );
     assert_eq!(
         sim.game.systems.air.aircraft[&fighter].base,
         Base::City(home)
@@ -494,6 +522,91 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
     assert!(!air::legal_commands(&sim.rules, &sim.game, actor).contains(&patrol));
     assert!(sim.execute(actor, order).is_err());
     air::validate_state(&sim.rules, &sim.game).unwrap();
+}
+
+#[test]
+fn return_to_base_rechecks_home_access_and_preserves_remaining_movement() {
+    let (mut sim, _, _) = recovery_fixture();
+    let actor = PlayerId(0);
+    let home = PlotId(1);
+    sim.game.board.get_mut(home).unwrap().improvement = Some(Improvement {
+        kind: "airstrip".into(),
+        pillaged: false,
+    });
+    let fighter = unit(&mut sim.game, actor.0, "biplane", home.0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        Command::Patrol {
+            unit: fighter,
+            plot: PlotId(2),
+        },
+    );
+    let return_to_base = Command::ReturnToBase { unit: fighter };
+    let order = Core::System(SystemCommand::Air(return_to_base.clone()));
+    assert!(sim.game.units.get(fighter).unwrap().movement.is_empty());
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+
+    let blocker = unit(&mut sim.game, 1, "warrior", home.0);
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    let message = "aircraft is not patrolling";
+    let error = c6_sim::engine::Error::Invalid(message.into());
+    assert_eq!(
+        air::validate(&sim.rules, &sim.game, actor, &return_to_base),
+        Err(message.into())
+    );
+    assert_eq!(sim.validate(actor, &order), Err(error.clone()));
+    assert_eq!(sim.execute(actor, order.clone()).unwrap_err(), error);
+    assert_eq!(
+        air::apply(&sim.rules, &mut sim.game, actor, return_to_base.clone()),
+        [message]
+    );
+    assert!(
+        serde_json::to_vec(&sim.game).unwrap() == before,
+        "rejected Return to Base changed game state"
+    );
+
+    sim.game.units.get_mut(blocker).unwrap().plot = PlotId(4);
+    let rng = sim.game.rng.clone();
+    for movement in [c6_sim::MovementPoints::ZERO, c6_sim::MovementPoints::ONE] {
+        let mut trial = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        let aircraft = trial.game.units.get_mut(fighter).unwrap();
+        aircraft.movement = movement;
+        aircraft.activity = UnitActivity::Idle;
+        aircraft.standing_order = StandingOrder::Sleep;
+        let mut direct = trial.game.clone();
+        let events = air::apply(&trial.rules, &mut direct, actor, return_to_base.clone());
+        assert_eq!(events, ["air operation completed (approximate rules)"]);
+        let report = trial.execute(actor, order.clone()).unwrap();
+        assert!(report.movement.is_none());
+        assert!(report.events.starts_with(&events));
+        for game in [&trial.game, &direct] {
+            let aircraft = game.units.get(fighter).unwrap();
+            assert_eq!(aircraft.plot, home);
+            assert_eq!(aircraft.movement, movement);
+            assert_eq!(aircraft.activity, UnitActivity::Active);
+            assert_eq!(aircraft.standing_order, StandingOrder::None);
+            assert_eq!(aircraft.attacks_remaining, 1);
+            assert_eq!(
+                game.systems.air.aircraft[&fighter],
+                air::Aircraft {
+                    base: Base::Airstrip(home),
+                    patrol: None,
+                }
+            );
+            assert_eq!(game.rng, rng);
+            air::validate_state(&trial.rules, game).unwrap();
+        }
+    }
 }
 
 #[test]
