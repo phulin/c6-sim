@@ -27,6 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
+pub(crate) mod player;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PurchaseItem {
     Unit(UnitOrder),
@@ -386,21 +388,56 @@ fn project_gate(
     }
     Ok(())
 }
+#[derive(Clone, Copy)]
+enum QuoteCurrencies {
+    Both,
+    Only(Currency),
+    Neither,
+}
+impl QuoteCurrencies {
+    fn includes(self, currency: Currency) -> bool {
+        match self {
+            Self::Both => true,
+            Self::Only(requested) => requested == currency,
+            Self::Neither => false,
+        }
+    }
+}
+
 fn city_facts<'a>(
     quotes: &super::PurchaseQuotes<'_>,
     city: CityId,
     items: impl IntoIterator<Item = &'a Production>,
     catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Option<CityConstructionFacts> {
-    let (rules, game) = (quotes.rules, quotes.game);
-    game.cities.get(city)?;
+    quotes.game.cities.get(city)?;
     let city_quotes = quotes.for_city(city);
+    Some(city_order_facts(
+        quotes,
+        city,
+        city_quotes.as_ref(),
+        items,
+        QuoteCurrencies::Both,
+    ))
+}
+
+fn city_order_facts<'a>(
+    quotes: &super::PurchaseQuotes<'_>,
+    city: CityId,
+    city_quotes: Option<&super::CityPurchaseQuotes<'_, '_>>,
+    items: impl IntoIterator<Item = &'a Production>,
+    currencies: QuoteCurrencies,
+) -> CityConstructionFacts {
+    let (rules, game) = (quotes.rules, quotes.game);
+    let gold_requested = currencies.includes(Currency::Gold);
+    let faith_requested = currencies.includes(Currency::Faith);
     let mut unit_recruitment = Vec::new();
     let mut building_restrictions = Vec::new();
     let mut project_restrictions = Vec::new();
     let mut prices = Vec::new();
     // The observation catalog groups all formations of each unit kind.
     let mut last_unit_gate = None::<(&str, Result<(), RecruitmentDenial>)>;
+    let mut has_units = false;
     let mut unit_terms = None;
     let air_training = OnceCell::new();
     let wall_upgrade = OnceCell::new();
@@ -409,6 +446,7 @@ fn city_facts<'a>(
     for item in items {
         match item {
             Production::Unit(k) => {
+                has_units = true;
                 let kind = k.as_str();
                 let gate = match last_unit_gate {
                     Some((previous, ref gate)) if previous == kind => gate,
@@ -435,13 +473,17 @@ fn city_facts<'a>(
                     })
                     .map_err(RecruitmentDenial::from_static)
                 });
-                if recruitment.is_ok() {
+                if recruitment.is_ok() && (gold_requested || faith_requested) {
                     let [gold, faith] = unit_terms.get_or_insert_with(|| {
                         city_quotes.as_ref().map_or([None, None], |quotes| {
                             let unit = rules.units.get(kind);
                             [
-                                quotes.unit_terms(kind, unit, false),
-                                quotes.unit_terms(kind, unit, true),
+                                gold_requested
+                                    .then(|| quotes.unit_terms(kind, unit, false))
+                                    .flatten(),
+                                faith_requested
+                                    .then(|| quotes.unit_terms(kind, unit, true))
+                                    .flatten(),
                             ]
                         })
                     });
@@ -460,17 +502,19 @@ fn city_facts<'a>(
                     k.clone(),
                     building_gate(rules, game, city, k, &wall_upgrade),
                 ));
-                prices.push((
-                    PurchaseItem::Building(k.clone()),
-                    PurchasePrices {
-                        gold: city_quotes
-                            .as_ref()
-                            .and_then(|quotes| quotes.cost(item, false)),
-                        faith: city_quotes
-                            .as_ref()
-                            .and_then(|quotes| quotes.cost(item, true)),
-                    },
-                ));
+                if gold_requested || faith_requested {
+                    prices.push((
+                        PurchaseItem::Building(k.clone()),
+                        PurchasePrices {
+                            gold: city_quotes
+                                .filter(|_| gold_requested)
+                                .and_then(|quotes| quotes.cost(item, false)),
+                            faith: city_quotes
+                                .filter(|_| faith_requested)
+                                .and_then(|quotes| quotes.cost(item, true)),
+                        },
+                    ));
+                }
             }
             Production::Project(k) => {
                 let definition = project_definition(rules, catalog, k);
@@ -484,20 +528,22 @@ fn city_facts<'a>(
     }
     // The observation catalog is already in key order within each map.
     // Collect the entries at once so the maps can be built in bulk.
-    Some(CityConstructionFacts {
-        resource_retained_percent: Some(unit_economy::adapter::acquisition_retained_percent(
-            game, city,
-        )),
-        has_military_academy: city_quotes
-            .as_ref()
-            .is_some_and(super::CityPurchaseQuotes::has_military_academy),
-        extra_specialty_districts: extra_specialty_districts(game, city),
+    CityConstructionFacts {
+        resource_retained_percent: (has_units || matches!(currencies, QuoteCurrencies::Both))
+            .then(|| unit_economy::adapter::acquisition_retained_percent(game, city)),
+        has_military_academy: (has_units || matches!(currencies, QuoteCurrencies::Both))
+            && city_quotes.is_some_and(super::CityPurchaseQuotes::has_military_academy),
+        extra_specialty_districts: if matches!(currencies, QuoteCurrencies::Both) {
+            extra_specialty_districts(game, city)
+        } else {
+            0
+        },
         unit_recruitment: unit_recruitment.into_iter().collect(),
         building_restrictions: building_restrictions.into_iter().collect(),
         project_restrictions: project_restrictions.into_iter().collect(),
         prices: prices.into_iter().collect(),
         ..Default::default()
-    })
+    }
 }
 
 fn extra_specialty_districts(game: &Game, city: CityId) -> u32 {
@@ -684,6 +730,7 @@ fn non_spatial_catalog<'a, 'b>(
     rules: &'a Ruleset,
     content: Option<&'b ContentAccess<'a>>,
     catalog: Option<&'b ConstructionCatalog<'_, 'a>>,
+    category: Option<player::ConstructionCategory>,
 ) -> impl Iterator<Item = (Production, CatalogDefinition<'b, 'a>)> + 'b
 where
     'a: 'b,
@@ -694,7 +741,10 @@ where
     let compiled = catalog
         .zip(content)
         .map(|(catalog, content)| (catalog, content.player));
-    let authored_units = compiled.is_none().then(|| {
+    let units = category.is_none_or(|kind| kind == player::ConstructionCategory::Units);
+    let buildings = category.is_none_or(|kind| kind == player::ConstructionCategory::Buildings);
+    let projects = category.is_none_or(|kind| kind == player::ConstructionCategory::Projects);
+    let authored_units = (compiled.is_none() && units).then(|| {
         rules.units.iter().filter_map(move |(key, def)| {
             content
                 .is_none_or(|content| {
@@ -713,12 +763,12 @@ where
                 .then_some((key.as_str(), def))
         })
     });
-    let authored_buildings = compiled.is_none().then(|| {
+    let authored_buildings = (compiled.is_none() && buildings).then(|| {
         rules.buildings.iter().filter_map(move |(key, def)| {
             prerequisites_met(&def.requirements).then_some(key.as_str())
         })
     });
-    let authored_projects = compiled.is_none().then(|| {
+    let authored_projects = (compiled.is_none() && projects).then(|| {
         rules.projects.iter().filter_map(move |(key, def)| {
             prerequisites_met(&def.requirements).then_some(key.as_str())
         })
@@ -740,6 +790,7 @@ where
         .chain(
             compiled
                 .into_iter()
+                .filter(move |_| units)
                 .flat_map(|(catalog, player)| catalog.eligible_units(player))
                 .flat_map(|(kind, def)| {
                     crate::formation_production::orders(kind).map(move |order| {
@@ -762,6 +813,7 @@ where
         .chain(
             compiled
                 .into_iter()
+                .filter(move |_| buildings)
                 .flat_map(|(catalog, player)| catalog.eligible_buildings(player))
                 .map(|building| {
                     (
@@ -779,6 +831,7 @@ where
         .chain(
             compiled
                 .into_iter()
+                .filter(move |_| projects)
                 .flat_map(|(catalog, player)| catalog.eligible_projects(player))
                 .map(|(kind, definition)| {
                     (
@@ -814,7 +867,7 @@ fn observe_catalog_facts(
     let items = OnceCell::new();
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items = items.get_or_init(|| {
-            non_spatial_catalog(rules, content, catalog)
+            non_spatial_catalog(rules, content, catalog, None)
                 .map(|(item, _)| item)
                 .collect::<Vec<_>>()
         });
@@ -941,6 +994,7 @@ enum Tiles<'a> {
         discovered: &'a BTreeSet<PlotId>,
     },
 }
+#[derive(Clone, Copy)]
 struct DistrictFacts<'a> {
     layout: &'a DistrictLayout,
     construction: ConstructionStatus,
@@ -3569,7 +3623,8 @@ pub(crate) fn observed_production_options_with_catalog(
     let content = ContentAccess::indexed(rules, &o.player);
     // Apply the owner-wide prerequisites before expanding the catalog into
     // per-city candidates.
-    let non_spatial_items: Vec<_> = non_spatial_catalog(rules, Some(&content), catalog).collect();
+    let non_spatial_items: Vec<_> =
+        non_spatial_catalog(rules, Some(&content), catalog, None).collect();
     let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
     // These gates apply to new sites and to existing commitments. Apply them
     // once per observation before expanding each catalog key across territory.
@@ -3931,6 +3986,7 @@ mod tests {
         setup::{GameConfig, StartEra, new_game},
     };
     use std::sync::Arc;
+
 
     #[test]
     fn managed_building_construction_matches_named_and_foreign_inventories() {
