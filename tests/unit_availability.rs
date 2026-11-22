@@ -244,6 +244,74 @@ fn custom_cutoffs_are_independent_or_conditions_and_serde_defaults_are_unknown()
 }
 
 #[test]
+fn stale_recruitment_keeps_unknown_local_gates_for_available_replacements() {
+    use c6_sim::action_space::Availability;
+
+    let (mut s, actor, city, _) = fixture();
+    let rules = Arc::make_mut(&mut s.rules);
+    let replacement = "custom_scout";
+    let mut def = rules.units["scout"].clone();
+    def.requirements.technology = Some("pottery".into());
+    def.obsolete_civic = Some("craftsmanship".into());
+    def.upgrades_to = None;
+    rules.units.insert(replacement.into(), def);
+    rules.unique_content.insert(
+        replacement.into(),
+        UniqueContent {
+            constructible: true,
+            kind: ContentKind::Unit,
+            civilization: Some("america".into()),
+            leader: None,
+            replaces: Some("scout".into()),
+        },
+    );
+    let order = |kind| UnitOrder::new(kind, UnitFormation::CorpsOrFleet);
+    let append = |kind| Command::EditProductionQueue {
+        city,
+        edit: QueueEdit::Append {
+            item: Production::Unit(order(kind)),
+        },
+    };
+    s.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("builder".into()));
+    let mut view = observe_with_rules(&s.rules, &s.game, actor).unwrap();
+    let facts = view
+        .construction
+        .as_mut()
+        .unwrap()
+        .cities
+        .get_mut(&city)
+        .unwrap();
+    for kind in ["scout", replacement] {
+        facts.unit_recruitment.remove(&order(kind));
+    }
+    view.player.technologies.remove("pottery");
+    view.player.civics.remove("craftsmanship");
+    for (technology, civic, should_offer) in [
+        (None, None, false),
+        (Some("pottery"), None, true),
+        (None, Some("craftsmanship"), false),
+    ] {
+        view.player
+            .technologies
+            .extend(technology.map(str::to_owned));
+        view.player.civics.extend(civic.map(str::to_owned));
+        let families = query::construction::observed_production_options(&s.rules, &view);
+        let choice = |kind| {
+            let command = append(kind);
+            families
+                .iter()
+                .find(|family| family.choices.contains(&command))
+                .map(|family| &family.availability)
+        };
+        assert_eq!(choice("scout"), None);
+        let expected = should_offer.then(|| Availability::Conditional {
+            reason: "own construction context unavailable".into(),
+        });
+        assert_eq!(choice(replacement), expected.as_ref());
+    }
+}
+
+#[test]
 fn quest_offers_use_actual_identity_unlock_and_trainability_without_affordability() {
     let (mut s, actor, city, cs) = fixture();
     let rules = Arc::make_mut(&mut s.rules);

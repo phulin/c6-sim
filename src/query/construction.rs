@@ -1070,7 +1070,7 @@ pub(crate) fn confirm_spatial_acquisition(
             faith: currency == Currency::Faith,
         }
     });
-    let assessment = eligibility(&context, item, method)?;
+    let assessment = eligibility(&context, item, method, None)?;
     match assessment.uncertain {
         Some(reason) => Err(format!("construction placement unconfirmed: {reason}")),
         None => Ok(()),
@@ -1947,6 +1947,8 @@ fn eligibility(
     context: &ConstructionContext<'_>,
     item: &Production,
     method: AcquisitionMethod,
+    // Catalog unit definitions have passed owner availability and prerequisites.
+    owner_available_unit: Option<&UnitDef>,
 ) -> Result<AcquisitionAssessment, String> {
     let ConstructionContext {
         content,
@@ -1981,7 +1983,9 @@ fn eligibility(
     }
     let requirements = match item {
         Production::Unit(k) => {
-            let d = rules.units.get(k.as_str()).ok_or("unknown unit")?;
+            let d = owner_available_unit
+                .or_else(|| rules.units.get(k.as_str()))
+                .ok_or("unknown unit")?;
             match (d.acquisition, method) {
                 (UnitAcquisition::Specialized, _) => {
                     return Err("unit requires its specialized acquisition action".into());
@@ -2016,16 +2020,18 @@ fn eligibility(
                         .into(),
                 );
             }
-            let available = unit_economy::availability_with_content(content, k.as_str())
-                .ok_or("unknown unit")?;
-            if !available.owned_identity {
-                return Err("unit unavailable to this civilization".into());
-            }
-            if available.hard_obsolete {
-                return Err("unit permanently obsolete".into());
-            }
-            if !available.unlocked {
-                return Err("unit research requirements missing".into());
+            if owner_available_unit.is_none() {
+                let available = unit_economy::availability_with_content(content, k.as_str())
+                    .ok_or("unknown unit")?;
+                if !available.owned_identity {
+                    return Err("unit unavailable to this civilization".into());
+                }
+                if available.hard_obsolete {
+                    return Err("unit permanently obsolete".into());
+                }
+                if !available.unlocked {
+                    return Err("unit research requirements missing".into());
+                }
             }
             if d.can_found && (player.kind != PlayerKind::Major || c.population < 2) {
                 return Err("settler requires major civilization and population two".into());
@@ -2348,7 +2354,7 @@ fn eligibility(
             return Ok(assessment);
         }
     };
-    if !super::requirements_met(player, requirements) {
+    if owner_available_unit.is_none() && !super::requirements_met(player, requirements) {
         return Err("acquisition prerequisites unmet".into());
     }
     if let AcquisitionMethod::Purchase { faith } = method
@@ -2793,7 +2799,7 @@ fn truth_acquisition_assessment(
         fundable_successors: Some(&successors),
         district_discovery: None,
     };
-    let assessment = eligibility(&context, item, method)?;
+    let assessment = eligibility(&context, item, method, None)?;
     if let Some(reason) = assessment.uncertain {
         return Err(format!("incomplete placement context: {reason}"));
     }
@@ -3091,22 +3097,28 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
     let non_spatial_items: Vec<_> = rules
         .units
         .iter()
-        .filter(|(_, def)| prerequisites_met(&def.requirements))
-        .flat_map(|(key, _)| crate::formation_production::orders(key))
-        .map(Production::Unit)
+        .filter(|(key, def)| {
+            prerequisites_met(&def.requirements)
+                && unit_economy::availability_with_content(&content, key)
+                    .is_some_and(unit_economy::UnitAvailability::can_acquire)
+        })
+        .flat_map(|(key, def)| {
+            crate::formation_production::orders(key)
+                .map(move |order| (Production::Unit(order), Some(def)))
+        })
         .chain(
             rules
                 .buildings
                 .iter()
                 .filter(|(_, def)| prerequisites_met(&def.requirements))
-                .map(|(key, _)| Production::Building(key.clone())),
+                .map(|(key, _)| (Production::Building(key.clone()), None)),
         )
         .chain(
             rules
                 .projects
                 .iter()
                 .filter(|(_, def)| prerequisites_met(&def.requirements))
-                .map(|(key, _)| Production::Project(key.clone())),
+                .map(|(key, _)| (Production::Project(key.clone()), None)),
         )
         .collect();
     // These gates apply to new sites and to existing commitments. Apply them
@@ -3240,7 +3252,8 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             queue_edits.push(edit_queue(QueueEdit::Remove { index }));
             let item = &queue[usize::from(index)];
             if can_swap_active(rules, c, item)
-                && let Ok(assessment) = eligibility(&context, item, AcquisitionMethod::Selection)
+                && let Ok(assessment) =
+                    eligibility(&context, item, AcquisitionMethod::Selection, None)
                 && assessment.uncertain.is_none()
             {
                 queue_edits.push(edit_queue(QueueEdit::SwapActive { index }));
@@ -3253,20 +3266,29 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         }
         if c.production.is_none()
             && let Some(head) = queue.first()
-            && let Ok(assessment) = eligibility(&context, head, AcquisitionMethod::Selection)
+            && let Ok(assessment) = eligibility(&context, head, AcquisitionMethod::Selection, None)
             && assessment.uncertain.is_none()
         {
             queue_edits.push(edit_queue(QueueEdit::Retry));
         }
         let starting = c.production.is_none() && queue.is_empty();
-        for item in non_spatial_items.iter().chain(&items) {
+        for (item, owner_available_unit) in non_spatial_items
+            .iter()
+            .map(|(item, unit)| (item, *unit))
+            .chain(items.iter().map(|item| (item, None)))
+        {
             let spatial = spatial_site(item).is_some();
             let can_append = check_append(rules, c, item).is_ok();
             let append_order = || edit_queue(QueueEdit::Append { item: item.clone() });
             if can_append
                 && !starting
                 && !spatial
-                && let Ok(assessment) = eligibility(&context, item, AcquisitionMethod::Queue)
+                && let Ok(assessment) = eligibility(
+                    &context,
+                    item,
+                    AcquisitionMethod::Queue,
+                    owner_available_unit,
+                )
             {
                 if let Some(reason) = assessment.uncertain {
                     out.push(Family {
@@ -3312,7 +3334,8 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                 {
                     continue;
                 }
-                let Ok(assessment) = eligibility(&context, item, method) else {
+                let Ok(assessment) = eligibility(&context, item, method, owner_available_unit)
+                else {
                     continue;
                 };
                 let mut uncertain = assessment.uncertain;
