@@ -832,8 +832,9 @@ fn borrowed_tactical_pillage_preserves_base_worker_ties() {
         tactics::{Command as Tactical, PillageTarget},
     };
 
-    let (mut sim, actor) = flat_npc_fixture(PlayerKind::FreeCities);
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
     let rival = actor_of(&sim, PlayerKind::Major);
+    sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
     let work = PlotId(27);
     let spoil = PlotId(28);
     let builder = place_npc_unit(&mut sim, actor, work, "builder", 100);
