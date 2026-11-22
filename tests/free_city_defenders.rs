@@ -53,8 +53,10 @@ fn last_city(founded: bool) -> (Simulator, CityId, UnitId) {
             domination_city: city,
         });
     } else {
-        // A player can obtain a city through transfer before founding their own.
-        sim.game.cities.get_mut(city).unwrap().founder = CHALLENGER;
+        // Both cities were acquired through transfer before the player founded one.
+        for acquired in [city, spare] {
+            sim.game.cities.get_mut(acquired).unwrap().founder = CHALLENGER;
+        }
     }
     let settler = support::unit(&mut sim, OUTGOING.0, "settler", PlotId(100));
     sim.game.units.get_mut(settler).unwrap().movement = c6_sim::MovementPoints::ZERO;
