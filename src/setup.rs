@@ -501,7 +501,8 @@ pub fn new_game_with_roster(
             }
         }
     }
-    let mut board = Board::new(config.width, config.height, !inland_sea, Plot::default());
+    let wrap_x = !inland_sea && config.map_profile != MapProfile::TiltedAxis;
+    let mut board = Board::new(config.width, config.height, wrap_x, Plot::default());
     let mask = map_profiles::generate_land_mask(
         &board,
         &mut rng.map,
@@ -510,6 +511,8 @@ pub fn new_game_with_roster(
     );
     map_options::generate_terrain(&mut board, &mask, &config, &mut rng.map);
     let mut resources = resource_options::ResourceDistribution::new(config.resources, &rng.map);
+    let projection =
+        map_options::LatitudeProjection::new(config.map_profile, board.width, board.height);
     for id in board.ids().collect::<Vec<_>>() {
         if board.get(id).unwrap().terrain == Terrain::Ocean
             && (lakes
@@ -531,11 +534,10 @@ pub fn new_game_with_roster(
         }
         // Independent map profile: ordinary reefs on 12% of coast plots within
         // 55 degrees of the equator. Generated before resource eligibility checks.
-        let row = id.0 / config.width;
-        let latitude = (2 * i64::from(row) - i64::from(config.height - 1)).unsigned_abs() * 100
-            / u64::from(config.height - 1);
-        if board.get(id).unwrap().terrain == Terrain::Coast
-            && latitude <= 61
+        let tile = board.get(id).unwrap();
+        if tile.terrain == Terrain::Coast
+            && tile.feature.is_none()
+            && projection.reef_latitude(id) <= 61
             && rng.map.below(100).unwrap() < 12
         {
             let plot = board.get_mut(id).unwrap();

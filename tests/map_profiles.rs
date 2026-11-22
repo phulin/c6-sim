@@ -1207,6 +1207,150 @@ fn continents_and_islands_supports_small_and_wide_boards() {
 }
 
 #[test]
+fn tilted_axis_has_a_frozen_water_pole_and_nonwrapping_continents() {
+    let rules = Ruleset::stock();
+    let mut maps_with_multiple_large_continents = 0;
+    let mut maps_with_islands = 0;
+    let mut maps_with_corner_ice = 0;
+    for seed in [1, 5, 9, 13, 21, 34, 42, 91] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                map_profile: MapProfile::TiltedAxis,
+                map_seed: Some(seed),
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let board = &game.board;
+        let (width, height) = (board.width, board.height);
+        let center = PlotId(width * (height / 2) + width / 2);
+        let west = PlotId(width * (height / 2));
+        let east = PlotId(west.0 + width - 1);
+        assert!(!board.wrap_x);
+        assert_eq!(board.distance(west, east), Some(width - 1));
+        assert!(!board.neighbors(west).contains(&east));
+        assert!(
+            std::iter::once(center)
+                .chain(board.neighbors(center))
+                .all(|p| {
+                    let tile = board.get(p).unwrap();
+                    is_water(tile)
+                        && tile.feature == Some(Feature::Ice)
+                        && tile.resource.is_none()
+                        && natural_wonder_at(&game, p).is_none()
+                })
+        );
+        let land = land_components(board);
+        if land
+            .get(1)
+            .is_some_and(|&size| size >= board.plots.len() / 24)
+        {
+            maps_with_multiple_large_continents += 1;
+        }
+        if land
+            .iter()
+            .skip(2)
+            .any(|&size| size >= 2 && size * 10 < land[0])
+        {
+            maps_with_islands += 1;
+        }
+        if [
+            PlotId(0),
+            PlotId(width - 1),
+            PlotId(width * (height - 1)),
+            PlotId(width * height - 1),
+        ]
+        .into_iter()
+        .any(|p| board.get(p).unwrap().feature == Some(Feature::Ice))
+        {
+            maps_with_corner_ice += 1;
+        }
+        assert_balanced_starts(&rules, &game, 7);
+    }
+    assert!(
+        maps_with_multiple_large_continents >= 4,
+        "{maps_with_multiple_large_continents}"
+    );
+    assert!(maps_with_islands >= 4, "{maps_with_islands}");
+    assert!(maps_with_corner_ice >= 4, "{maps_with_corner_ice}");
+}
+
+#[test]
+fn tilted_axis_temperature_and_sea_level_preserve_the_polar_sea_and_playable_starts() {
+    let rules = Ruleset::stock();
+    for (width, height, major_players, city_states) in
+        [(36, 24, 4, 3), (24, 18, 3, 2), (48, 32, 6, 4)]
+    {
+        for seed in [1, 17, 42] {
+            let generate = |temperature, sea_level| {
+                new_game(
+                    &rules,
+                    GameConfig {
+                        map_profile: MapProfile::TiltedAxis,
+                        map_seed: Some(seed),
+                        width,
+                        height,
+                        major_players,
+                        city_states,
+                        temperature,
+                        sea_level,
+                        world_age: WorldAge::New,
+                        rainfall: Rainfall::Wet,
+                        resources: Resources::Abundant,
+                        natural_wonder_pool: Some(vec![]),
+                        ..GameConfig::default()
+                    },
+                )
+                .unwrap_or_else(|error| {
+                    panic!("{width}x{height} seed {seed}, {temperature:?}/{sea_level:?}: {error}")
+                })
+            };
+
+            let cold = generate(Temperature::Cold, SeaLevel::High);
+            let standard = generate(Temperature::Standard, SeaLevel::Standard);
+            let hot = generate(Temperature::Hot, SeaLevel::Low);
+            for game in [&cold, &standard, &hot] {
+                assert_balanced_starts(&rules, game, (major_players + city_states) as usize);
+                let center = PlotId(width * (height / 2) + width / 2);
+                assert_eq!(game.board.get(center).unwrap().feature, Some(Feature::Ice));
+                assert!(
+                    game.board
+                        .plots
+                        .iter()
+                        .any(|p| p.feature == Some(Feature::Reef))
+                );
+            }
+            let count_ice = |game: &Game| {
+                game.board
+                    .plots
+                    .iter()
+                    .filter(|p| p.feature == Some(Feature::Ice))
+                    .count()
+            };
+            assert!(count_ice(&cold) > count_ice(&hot));
+            let count_land = |game: &Game| game.board.plots.iter().filter(|p| !is_water(p)).count();
+            assert!(count_land(&cold) < count_land(&standard));
+            assert!(count_land(&standard) < count_land(&hot));
+            for ((high, standard), low) in cold
+                .board
+                .plots
+                .iter()
+                .zip(&standard.board.plots)
+                .zip(&hot.board.plots)
+            {
+                if !is_water(high) {
+                    assert!(!is_water(standard));
+                }
+                if !is_water(standard) {
+                    assert!(!is_water(low));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
     let rules = Ruleset::stock();
     let config = GameConfig::default();
@@ -1230,6 +1374,7 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
         (MapProfile::SevenSeas, "seven-seas"),
         (MapProfile::SmallContinents, "small-continents"),
         (MapProfile::Primordial, "primordial"),
+        (MapProfile::TiltedAxis, "tilted-axis"),
     ] {
         let config = GameConfig {
             map_profile,
@@ -1255,6 +1400,7 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
         MapProfile::SevenSeas,
         MapProfile::SmallContinents,
         MapProfile::Primordial,
+        MapProfile::TiltedAxis,
     ] {
         assert_map_random_seed_reproduces_geography(&rules, map_profile);
     }
@@ -1412,6 +1558,7 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         MapProfile::SevenSeas,
         MapProfile::SmallContinents,
         MapProfile::Primordial,
+        MapProfile::TiltedAxis,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1565,6 +1712,7 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
         MapProfile::SevenSeas,
         MapProfile::SmallContinents,
         MapProfile::Primordial,
+        MapProfile::TiltedAxis,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1614,6 +1762,7 @@ fn resource_density_scales_all_three_classes_across_map_profiles() {
         MapProfile::Terra,
         MapProfile::SevenSeas,
         MapProfile::SmallContinents,
+        MapProfile::TiltedAxis,
     ] {
         let mut counts = [[0; 3]; 3];
         for seed in [1, 42] {
@@ -1865,6 +2014,7 @@ fn cli_selects_profiles_for_new_games() {
         "seven-seas",
         "small-continents",
         "primordial",
+        "tilted-axis",
     ] {
         let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
         assert!(
@@ -1884,7 +2034,8 @@ fn cli_selects_profiles_for_new_games() {
     assert!(String::from_utf8_lossy(&help.stdout).contains("|terra"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|inland-sea|lakes"));
     assert!(
-        String::from_utf8_lossy(&help.stdout).contains("|seven-seas|small-continents|primordial")
+        String::from_utf8_lossy(&help.stdout)
+            .contains("|seven-seas|small-continents|primordial|tilted-axis")
     );
     let incompatible = run(&["--map-profile", "inland-sea", "--sea-level", "high"]);
     assert!(!incompatible.status.success());

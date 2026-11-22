@@ -1,5 +1,5 @@
 use crate::{
-    model::{Plot, Terrain},
+    model::{Feature, Plot, Terrain},
     rng::Rng,
     rules::Ruleset,
 };
@@ -71,7 +71,7 @@ impl ResourceDistribution {
     }
 
     pub(super) fn place(&mut self, plot: &mut Plot, rules: &Ruleset, map: &mut Rng) {
-        if plot.terrain == Terrain::Mountain {
+        if plot.terrain == Terrain::Mountain || plot.feature == Some(Feature::Ice) {
             return;
         }
         let roll = map.below(100).unwrap();

@@ -19,6 +19,7 @@ pub enum MapProfile {
     SevenSeas,
     SmallContinents,
     Primordial,
+    TiltedAxis,
 }
 
 impl FromStr for MapProfile {
@@ -38,8 +39,9 @@ impl FromStr for MapProfile {
             "seven-seas" => Ok(Self::SevenSeas),
             "small-continents" => Ok(Self::SmallContinents),
             "primordial" => Ok(Self::Primordial),
+            "tilted-axis" => Ok(Self::TiltedAxis),
             _ => Err(
-                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, inland-sea, lakes, seven-seas, small-continents, or primordial",
+                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, inland-sea, lakes, seven-seas, small-continents, primordial, or tilted-axis",
             ),
         }
     }
@@ -109,6 +111,7 @@ pub(super) fn generate_land_mask(
         MapProfile::SevenSeas => seven_seas(board, rng, adjustment),
         MapProfile::SmallContinents => small_continents(board, rng, adjustment),
         MapProfile::Primordial => primordial(board, rng, adjustment),
+        MapProfile::TiltedAxis => tilted_axis(board, rng, adjustment),
     }
 }
 
@@ -221,9 +224,10 @@ impl GrowthTargets {
     }
 }
 
-/// Interpolated random heights on a cylindrical grid. The last column blends
-/// back into the first, and odd rows sample half a tile farther east.
+/// Interpolated random heights. On wrapping boards the last column blends
+/// back into the first. Odd rows sample half a tile farther east.
 struct ValueNoise {
+    column_cells: u32,
     columns: u32,
     rows: u32,
     heights: Vec<i32>,
@@ -234,12 +238,14 @@ impl ValueNoise {
 
     fn new(board: &Board, cells: u32, rng: &mut Rng) -> Self {
         let short_side = board.width.min(board.height);
-        let columns = (cells * board.width / short_side).min(board.width / 2);
+        let column_cells = (cells * board.width / short_side).min(board.width / 2);
+        let columns = column_cells + u32::from(!board.wrap_x);
         let rows = (cells * board.height / short_side).min(board.height / 2);
         let heights = (0..columns * (rows + 1))
             .map(|_| rng.below(16_384).unwrap() as i32 - 8192)
             .collect();
         Self {
+            column_cells,
             columns,
             rows,
             heights,
@@ -247,7 +253,7 @@ impl ValueNoise {
     }
 
     fn sample(&self, board: &Board, x: u32, y: u32) -> i32 {
-        let (left, x_weight) = Self::axis(2 * x + (y & 1), self.columns, 2 * board.width);
+        let (left, x_weight) = Self::axis(2 * x + (y & 1), self.column_cells, 2 * board.width);
         let (top, y_weight) = Self::axis(y, self.rows, board.height);
         let right = (left + 1) % self.columns;
         let height = |x, y| self.heights[(y * self.columns + x) as usize];
@@ -305,6 +311,36 @@ fn primordial(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
         // the broad landmasses and the deeper water between them intact.
         let island_height = 2 * continent + shelf + 6 * summit - 24_000;
         mainland_height.max(island_height)
+    })
+}
+
+/// The map is a bounded projection. Distances are in percent of each
+/// half-axis, with the hex centers offset half a tile on odd rows.
+pub(super) fn polar_radius(width: u32, height: u32, x: u32, y: u32) -> u64 {
+    let dx =
+        u64::from((4 * x + 2 * (y & 1) + 1).abs_diff(2 * width)) * 100 / (2 * u64::from(width));
+    let dy = u64::from((2 * y + 1).abs_diff(height)) * 100 / u64::from(height);
+    (dx * dx + dy * dy).isqrt()
+}
+
+fn tilted_axis(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
+    let grain = 2 + rng.below(2).unwrap();
+    let standard = 47 + rng.below(7).unwrap();
+    let continents = ValueNoise::new(board, grain, rng);
+    let shelves = ValueNoise::new(board, 2 * grain, rng);
+    let shores = ValueNoise::new(board, 4 * grain, rng);
+    land_at_waterline(board, standard, adjustment, |x, y| {
+        let radius = polar_radius(board.width, board.height, x, y);
+        if radius <= 22 {
+            return i32::MIN;
+        }
+        // Depress the floor of the polar sea and its shelf. The broad heights
+        // form continents around that basin, while finer relief creates islands.
+        let polar_sea = 700 * 40_u64.saturating_sub(radius) as i32;
+        5 * continents.sample(board, x, y)
+            + 3 * shelves.sample(board, x, y)
+            + 2 * shores.sample(board, x, y)
+            - polar_sea
     })
 }
 

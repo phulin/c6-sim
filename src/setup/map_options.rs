@@ -1,6 +1,7 @@
-use super::GameConfig;
+use super::{GameConfig, MapProfile, map_profiles::polar_radius};
 use crate::{
     hex::Board,
+    ids::PlotId,
     model::{Feature, Terrain},
     rng::Rng,
 };
@@ -136,6 +137,68 @@ impl FromStr for Temperature {
     }
 }
 
+pub(super) struct LatitudeProjection {
+    profile: MapProfile,
+    width: u32,
+    height: u32,
+}
+
+impl LatitudeProjection {
+    const CAP_RADIUS: u64 = 14;
+    const EQUATOR_RADIUS: u64 = 81;
+
+    pub(super) fn new(profile: MapProfile, width: u32, height: u32) -> Self {
+        Self {
+            profile,
+            width,
+            height,
+        }
+    }
+
+    fn polar_radius(&self, id: PlotId) -> Option<u64> {
+        (self.profile == MapProfile::TiltedAxis).then(|| {
+            polar_radius(
+                self.width,
+                self.height,
+                id.0 % self.width,
+                id.0 / self.width,
+            )
+        })
+    }
+
+    fn polar_latitude(radius: u64) -> u64 {
+        // Climate warms outward from the central polar cap to an equatorial
+        // ring, then cools again towards the distant corners of the board.
+        if radius <= Self::EQUATOR_RADIUS {
+            100 - radius.saturating_sub(Self::CAP_RADIUS) * 100
+                / (Self::EQUATOR_RADIUS - Self::CAP_RADIUS)
+        } else {
+            ((radius - Self::EQUATOR_RADIUS) * 100 / 53).min(100)
+        }
+    }
+
+    fn latitude(&self, id: PlotId, span: u32) -> u64 {
+        if let Some(radius) = self.polar_radius(id) {
+            Self::polar_latitude(radius)
+        } else {
+            let row = i64::from(id.0 / self.width);
+            (2 * row - i64::from(self.height - 1)).unsigned_abs() * 100 / u64::from(span)
+        }
+    }
+
+    pub(super) fn reef_latitude(&self, id: PlotId) -> u64 {
+        // Preserve the legacy cylindrical reef boundary at the first and last rows.
+        self.latitude(id, self.height - 1)
+    }
+
+    fn sea_ice(&self, id: PlotId, snow_line: u64, terrain_roll: u32) -> bool {
+        self.polar_radius(id).is_some_and(|radius| {
+            radius <= Self::CAP_RADIUS
+                || Self::polar_latitude(radius) > snow_line && terrain_roll < 55
+        })
+    }
+}
+
 const STANDARD_SNOW_LINE: u64 = 88;
 const STANDARD_MOUNTAIN_CHANCE: u32 = 6;
 
@@ -153,16 +216,18 @@ pub(super) fn generate_terrain(
     let (snow_line, tundra_line, desert_chance) =
         config.temperature.bands(extra.below(3).unwrap() as usize);
     let (forest_chance, marsh_chance) = config.rainfall.chances(extra.below(3).unwrap() as usize);
-    let width = board.width as usize;
-    let height = i64::from(board.height);
+    let projection = LatitudeProjection::new(config.map_profile, board.width, board.height);
     for (i, (plot, &is_land)) in board.plots.iter_mut().zip(mask).enumerate() {
+        let id = PlotId(i as u32);
         let terrain_roll = map.below(100).unwrap();
         if !is_land {
             plot.terrain = Terrain::Ocean;
+            if projection.sea_ice(id, snow_line, terrain_roll) {
+                plot.feature = Some(Feature::Ice);
+            }
             continue;
         }
-        let row = (i / width) as i64;
-        let latitude = (2 * row - (height - 1)).unsigned_abs() * 100 / height as u64;
+        let latitude = projection.latitude(id, board.height);
         let elevation_rng = if latitude <= STANDARD_SNOW_LINE {
             &mut *map
         } else {
