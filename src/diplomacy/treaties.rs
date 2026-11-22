@@ -1656,25 +1656,15 @@ pub(crate) fn record_city_occupation(
         return;
     }
     let amount = city_disposition_grievances(game, attacker, city, previous, false);
-    let occupation = Occupation {
-        occupier: attacker,
-        victim: previous,
-        grievances: amount,
-    };
+    game.systems.diplomacy.occupations.insert(
+        city,
+        Occupation {
+            occupier: attacker,
+            victim: previous,
+            grievances: amount,
+        },
+    );
     add_city_disposition_grievances(game, previous, attacker, amount, "city occupied");
-    // A peace offer may be accepted while the city's disposition is pending.
-    // The city was unavailable for transfer in that offer, so Keep cedes it.
-    let ceded_at_peace = !crate::systems::is_at_war(game, attacker, previous)
-        && game.systems.diplomacy.treaties.iter().any(|treaty| {
-            treaty.terms.peace
-                && treaty.until > game.turn
-                && Diplomacy::key(treaty.from, treaty.to) == Diplomacy::key(attacker, previous)
-        });
-    if ceded_at_peace {
-        settle_occupation(game, city, occupation, false);
-    } else {
-        game.systems.diplomacy.occupations.insert(city, occupation);
-    }
 }
 
 pub(crate) fn record_city_raze(
@@ -1872,33 +1862,29 @@ fn settle_occupations(game: &mut Game, offer: &Offer) {
         } else {
             offer.receive.cities.contains(&city)
         };
-        settle_occupation(game, city, occupation, returned);
-    }
-}
-
-fn settle_occupation(game: &mut Game, city: CityId, occupation: Occupation, returned: bool) {
-    if returned {
-        let mut reduction = occupation.grievances;
-        for g in &mut game.systems.diplomacy.grievances {
-            if g.victim == occupation.victim && g.offender == occupation.occupier {
-                let n = reduction.min(g.remaining);
-                g.remaining -= n;
-                reduction -= n;
+        if returned {
+            let mut reduction = occupation.grievances;
+            for g in &mut game.systems.diplomacy.grievances {
+                if g.victim == occupation.victim && g.offender == occupation.occupier {
+                    let n = reduction.min(g.remaining);
+                    g.remaining -= n;
+                    reduction -= n;
+                }
             }
+        } else {
+            add_grievances(
+                game,
+                occupation.victim,
+                occupation.occupier,
+                occupation.grievances,
+                "city ceded at peace",
+            );
         }
-    } else {
-        add_city_disposition_grievances(
-            game,
-            occupation.victim,
-            occupation.occupier,
-            occupation.grievances,
-            "city ceded at peace",
-        );
+        if let Some(c) = game.cities.get_mut(city) {
+            c.occupied = false;
+        }
+        game.systems.diplomacy.occupations.remove(&city);
     }
-    if let Some(c) = game.cities.get_mut(city) {
-        c.occupied = false;
-    }
-    game.systems.diplomacy.occupations.remove(&city);
 }
 /// Executes a war obligation already accepted through a treaty or emergency.
 /// This is a rules transition, not an alternate external declaration command.

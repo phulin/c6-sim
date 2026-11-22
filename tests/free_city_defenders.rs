@@ -8,7 +8,7 @@ use c6_sim::{
     engine::{self, AttackMode, AttackTarget},
     espionage::{self, Mission, MissionState, Spy},
     ids::*,
-    model::{Era, Game, PlayerKind, Terrain},
+    model::{Era, Game, PlayerKind, Production, Terrain},
     rng::Rng,
     systems::SystemCommand,
 };
@@ -67,6 +67,13 @@ fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
     for founded in [true, false] {
         let (mut sim, city, settler) = last_city(founded);
         assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, city) < 0);
+        let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
+        challenger.research.selected = Some("pottery".into());
+        challenger.civic_research.selected = Some("code_of_laws".into());
+        for &city in &challenger.cities {
+            sim.game.cities.get_mut(city).unwrap().production =
+                Some(Production::Unit("warrior".into()));
+        }
         let outcome = sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
         let recipient = sim.game.cities.get(city).unwrap().owner;
         assert_eq!(
@@ -80,16 +87,12 @@ fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
         assert_eq!(former.alive, !founded);
         if founded {
             assert_eq!(sim.game.active_player, recipient);
+            assert_eq!(outcome.next_player, Some(recipient));
             assert!(former.units.is_empty());
             assert!(!sim.game.units.contains(settler));
-            assert!(
-                !outcome
-                    .events
-                    .iter()
-                    .any(|event| event == &format!("Turn {} player {}", sim.game.turn, OUTGOING.0))
-            );
         } else {
             assert_eq!(sim.game.active_player, OUTGOING);
+            assert_eq!(outcome.next_player, Some(OUTGOING));
             assert_eq!(former.units, [settler]);
             assert!(sim.game.units.get(settler).unwrap().movement > c6_sim::MovementPoints::ZERO);
         }

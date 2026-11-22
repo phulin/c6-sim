@@ -17,7 +17,7 @@ fn fixture(cyrus: bool) -> (Simulator, CityId, UnitId) {
     let mut game = new_game(
         &rules,
         GameConfig {
-            major_players: 3,
+            major_players: 4,
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
@@ -256,16 +256,13 @@ fn city_state_conquest_and_raze_use_contacts_from_before_capture_visibility() {
     let spare = sim.game.players.get(victim).unwrap().cities[1];
     transfer_city(&sim.rules, &mut sim.game, spare, witness).unwrap();
     sim.game.players.get_mut(victim).unwrap().kind = PlayerKind::CityState;
-    let late_witness = sim.game.players.insert(Player {
-        name: "Late witness".into(),
-        alive: true,
-        kind: PlayerKind::Major,
-        civilization: "rome".into(),
-        leader: "trajan".into(),
-        government: "chiefdom".into(),
-        government_history: c6_sim::government::initial_history("chiefdom"),
-        ..Default::default()
-    });
+    let late_witness = PlayerId(3);
+    sim.game
+        .players
+        .get_mut(late_witness)
+        .unwrap()
+        .met
+        .remove(&victim);
     sim.game.diplomacy.relation_mut(victim, captor).at_war = true;
     sim.game
         .diplomacy
@@ -470,7 +467,7 @@ fn peace_ceding_retains_normalized_occupation_cost() {
 }
 
 #[test]
-fn keeping_after_accepting_peace_charges_cession_and_clears_occupation() {
+fn pending_capture_blocks_peace_until_the_disposition_is_resolved() {
     let (mut sim, city, unit) = fixture(true);
     declare(&mut sim);
     sim.game.turn += 10;
@@ -491,18 +488,21 @@ fn keeping_after_accepting_peace_charges_cession_and_clears_occupation() {
     .unwrap();
     sim.game.active_player = PlayerId(0);
     capture(&mut sim, city, unit);
-    sim.execute(
-        PlayerId(0),
-        Command::System(SystemCommand::Diplomacy(d::Command::Respond {
-            offer: 0,
-            accept: true,
-        })),
-    )
-    .unwrap();
-    assert_eq!(balance(&sim), 100);
-    assert!(sim.game.systems.pending_captures.contains_key(&city));
+    let accept = Command::System(SystemCommand::Diplomacy(d::Command::Respond {
+        offer: 0,
+        accept: true,
+    }));
+    let pending = sim.snapshot_json().unwrap();
+    assert_eq!(
+        sim.execute(PlayerId(0), accept.clone()).unwrap_err(),
+        c6_sim::engine::Error::Invalid(
+            "resolve captured city disposition before other actions".into()
+        ),
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), pending);
 
     resolve(&mut sim, city, CaptureDisposition::Keep);
+    sim.execute(PlayerId(0), accept).unwrap();
 
     assert_eq!(event_cost(&sim, "city occupied"), 20);
     assert_eq!(event_cost(&sim, "city ceded at peace"), 20);
