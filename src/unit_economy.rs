@@ -81,22 +81,22 @@ pub(crate) fn availability_with_content(
     })
 }
 
-/// Strategically fundable successors of the same military formation rank.
+/// Strategically fundable successors for fresh training at the same rank.
 /// City recruitment gates are checked separately by the acquisition caller.
-pub(crate) fn fundable_successors(
+pub(crate) fn fundable_training_successors(
     content: &ContentAccess<'_>,
     order: &UnitOrder,
     retained: i32,
     speed_percent: u32,
 ) -> Vec<UnitOrder> {
     let (rules, player) = (content.rules, content.player);
-    let military = |def: &UnitDef| {
-        !matches!(
-            def.class,
-            UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-        )
-    };
-    let Some(source) = rules.units.get(order.as_str()).filter(|def| military(def)) else {
+    let has_training_progression =
+        |class| !matches!(class, UnitClass::Civilian | UnitClass::Religious);
+    let Some(source) = rules
+        .units
+        .get(order.as_str())
+        .filter(|def| has_training_progression(def.class))
+    else {
         return Vec::new();
     };
     let mut current = source;
@@ -114,7 +114,11 @@ pub(crate) fn fundable_successors(
             break;
         }
         current = &rules.units[next];
-        if state.can_train() && current.domain == source.domain && military(current) {
+        if state.can_train()
+            && current.domain == source.domain
+            && has_training_progression(current.class)
+            && (current.class == UnitClass::Support) == (source.class == UnitClass::Support)
+        {
             let successor = UnitOrder::new(next, order.formation);
             let payment = crate::formation_production::resource_cost_at_speed(
                 current,

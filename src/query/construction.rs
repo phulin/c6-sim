@@ -1735,6 +1735,7 @@ fn can_recruit_successor(
         return false;
     }
     match method {
+        AcquisitionMethod::Purchase { .. } if def.class == UnitClass::Support => false,
         AcquisitionMethod::Purchase { faith } => city_facts
             .prices
             .get(&key)
@@ -1777,7 +1778,7 @@ pub(crate) fn has_unit_order_for_quest(
                     return false;
                 }
                 let successors =
-                    unit_economy::fundable_successors(content, &order, retained, speed);
+                    unit_economy::fundable_training_successors(content, &order, retained, speed);
                 if successors.is_empty() {
                     return true;
                 }
@@ -1938,7 +1939,7 @@ fn eligibility(
                 let successors = if let Some(projected) = context.fundable_successors {
                     projected
                 } else {
-                    derived = unit_economy::fundable_successors(
+                    derived = unit_economy::fundable_training_successors(
                         content,
                         k,
                         retained,
@@ -2616,7 +2617,7 @@ fn truth_acquisition_assessment(
         && new_unit_commitment(c, item, method)
     {
         let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
-        unit_economy::fundable_successors(&content, order, retained, speed_percent)
+        unit_economy::fundable_training_successors(&content, order, retained, speed_percent)
     } else {
         Vec::new()
     };

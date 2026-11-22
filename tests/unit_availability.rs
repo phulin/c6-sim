@@ -1161,3 +1161,136 @@ fn canonical_round_reconciles_imported_unavailable_production_and_quest() {
             .contains(&(cs, actor, s.game.world.era))
     );
 }
+
+#[test]
+fn stock_support_progression_supersedes_fresh_training() {
+    for (old, next) in [
+        ("battering_ram", "siege_tower"),
+        ("siege_tower", "medic"),
+        ("medic", "supply_convoy"),
+        ("observation_balloon", "drone"),
+        ("anti_air_gun", "mobile_sam"),
+    ] {
+        let (mut s, actor, city, _) = fixture();
+        unlock(&mut s, actor, old);
+        let previous = Production::Unit(old.into());
+        let successor = Production::Unit(next.into());
+        let train = |item: &Production| Command::SetProduction {
+            city,
+            production: item.clone(),
+        };
+        assert!(observed(&s, actor, &train(&previous)), "{old}");
+        assert!(!observed(&s, actor, &train(&successor)), "{next}");
+
+        unlock(&mut s, actor, next);
+        assert!(available(&s, actor, old).can_train(), "{old}");
+        assert!(!observed(&s, actor, &train(&previous)), "{old}");
+        assert!(observed(&s, actor, &train(&successor)), "{next}");
+        let before = s.snapshot_json().unwrap();
+        assert!(s.execute(actor, train(&previous)).is_err(), "{old}");
+        assert_eq!(s.snapshot_json().unwrap(), before);
+        s.execute(actor, train(&successor)).unwrap();
+
+        let purchase = Command::Purchase {
+            city,
+            item: previous,
+            currency: Currency::Gold,
+        };
+        assert!(observed(&s, actor, &purchase), "{old}");
+        s.execute(actor, purchase).unwrap();
+    }
+}
+
+#[test]
+fn support_supersession_needs_successor_stock_and_operating_local_building() {
+    let (mut s, actor, city, _) = fixture();
+    let drone = Arc::make_mut(&mut s.rules).units.get_mut("drone").unwrap();
+    drone.required_local_building = Some("monument".into());
+    drone.resource_cost = Some(unit_economy::UnitResourceCost {
+        resource: "aluminum".into(),
+        acquisition: 20,
+        upkeep: 0,
+    });
+    unlock(&mut s, actor, "observation_balloon");
+    unlock(&mut s, actor, "drone");
+    let center = s.game.cities.get(city).unwrap().districts[0];
+    let balloon = Production::Unit("observation_balloon".into());
+    let drone = Production::Unit("drone".into());
+    for (monument, aluminum, usable) in [(false, 20, false), (true, 19, false), (true, 20, true)] {
+        if monument {
+            s.game
+                .districts
+                .get_mut(center)
+                .unwrap()
+                .buildings
+                .install("monument".into());
+        }
+        s.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("aluminum".into(), aluminum);
+        for (item, expected) in [(&balloon, !usable), (&drone, usable)] {
+            assert_eq!(
+                query::can_produce(&s.rules, &s.game, city, item).is_ok(),
+                expected
+            );
+            let command = Command::SetProduction {
+                city,
+                production: item.clone(),
+            };
+            assert_eq!(observed(&s, actor, &command), expected);
+        }
+    }
+}
+
+#[test]
+fn superseded_support_queue_rejects_fresh_copies_and_keeps_banked_work() {
+    let (mut s, actor, city, _) = fixture();
+    let balloon = Production::Unit("observation_balloon".into());
+    let scout = Production::Unit("scout".into());
+    let select = |item| Command::SetProduction {
+        city,
+        production: item,
+    };
+    let edit = |edit| Command::EditProductionQueue { city, edit };
+    let append = edit(QueueEdit::Append {
+        item: balloon.clone(),
+    });
+    unlock(&mut s, actor, "observation_balloon");
+    s.execute(actor, select(scout)).unwrap();
+    s.execute(actor, append.clone()).unwrap();
+    let mut banked =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    banked
+        .execute(actor, edit(QueueEdit::SwapActive { index: 0 }))
+        .unwrap();
+    production::add(&banked.rules, &mut banked.game, city, 123).unwrap();
+    banked
+        .execute(actor, edit(QueueEdit::SwapActive { index: 0 }))
+        .unwrap();
+
+    unlock(&mut s, actor, "drone");
+    assert!(!observed(&s, actor, &append));
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(actor, append.clone()).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    s.execute(actor, edit(QueueEdit::RemoveActive)).unwrap();
+    assert!(
+        production::queue_head_status(&s.rules, &s.game, city)
+            .unwrap()
+            .is_err()
+    );
+    assert_eq!(
+        s.game.cities.get(city).unwrap().production_bank.queue,
+        vec![balloon]
+    );
+
+    unlock(&mut banked, actor, "drone");
+    assert!(!observed(&banked, actor, &append));
+    let swap = edit(QueueEdit::SwapActive { index: 0 });
+    assert!(observed(&banked, actor, &swap));
+    banked.execute(actor, swap).unwrap();
+    assert_eq!(production::progress(&banked.game, city), 123);
+}
