@@ -189,18 +189,22 @@ pub fn majority(city: &City) -> Option<ReligionId> {
         .iter()
         .find_map(|(&id, &n)| (n > city.population / 2).then_some(id))
 }
+
+fn empire_cities(game: &Game, actor: PlayerId) -> impl Iterator<Item = &City> {
+    game.players
+        .get(actor)
+        .into_iter()
+        .flat_map(|player| &player.cities)
+        .filter_map(|id| game.cities.get(*id))
+        .filter(move |city| city.owner == actor)
+}
+
 /// Faith followed by strictly more than half of the player's currently owned cities.
 /// Separate from founded faith and from an individual religious unit's faith.
 pub fn empire_majority(game: &Game, actor: PlayerId) -> Option<ReligionId> {
-    let player = game.players.get(actor)?;
     let mut counts = BTreeMap::new();
     let mut total = 0;
-    for city in player
-        .cities
-        .iter()
-        .filter_map(|id| game.cities.get(*id))
-        .filter(|city| city.owner == actor)
-    {
+    for city in empire_cities(game, actor) {
         total += 1;
         if let Some(religion) = majority(city) {
             *counts.entry(religion).or_insert(0) += 1;
@@ -210,6 +214,17 @@ pub fn empire_majority(game: &Game, actor: PlayerId) -> Option<ReligionId> {
         .into_iter()
         .find_map(|(religion, n)| (n > total / 2).then_some(religion))
 }
+
+pub(crate) fn has_empire_majority(game: &Game, actor: PlayerId, faith: ReligionId) -> bool {
+    let mut matching = 0;
+    let mut total = 0;
+    for city in empire_cities(game, actor) {
+        total += 1;
+        matching += usize::from(majority(city) == Some(faith));
+    }
+    matching > total / 2
+}
+
 fn near(game: &Game, a: PlotId, b: PlotId, radius: u32) -> bool {
     game.board.distance(a, b).is_some_and(|n| n <= radius)
 }

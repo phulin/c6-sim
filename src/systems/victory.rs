@@ -15,7 +15,7 @@ pub(crate) fn domination_capital_holder(game: &Game, claimant: &Player) -> Optio
 
 /// All satisfied conditions in deterministic player/condition order, independent of activation.
 pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
-    evaluate_victories(rules, game, VictoryCheck::All)
+    evaluate_victories(rules, game, None)
 }
 
 /// Diplomatic Victory is adjudicated only for the player whose activation is starting.
@@ -24,37 +24,46 @@ pub(crate) fn victories_at_activation(
     game: &Game,
     next: PlayerId,
 ) -> Vec<Victory> {
-    evaluate_victories(rules, game, VictoryCheck::Activation(next))
+    evaluate_victories(rules, game, Some(next))
 }
 
-pub(crate) fn victory_after_action(rules: &Ruleset, game: &Game) -> Option<Victory> {
-    evaluate_victories(rules, game, VictoryCheck::Action)
-        .into_iter()
-        .next()
+pub(crate) fn victory_after_action(game: &Game) -> Option<Victory> {
+    let (domination_owner, prevailing_religion) = competitive_conditions(game, has_rivals(game));
+    if domination_owner.is_none() && prevailing_religion.is_none() {
+        return None;
+    }
+    major_players(game)
+        .filter(|(_, p)| p.alive)
+        .find_map(|(id, p)| {
+            let kind = if domination_owner == Some(id) {
+                VictoryKind::Domination
+            } else if p.religion.is_some() && p.religion == prevailing_religion {
+                VictoryKind::Religion
+            } else {
+                return None;
+            };
+            Some(Victory {
+                player: id,
+                kind,
+                turn: game.turn,
+            })
+        })
 }
 
-enum VictoryCheck {
-    All,
-    Activation(PlayerId),
-    Action,
-}
-
-fn evaluate_victories(rules: &Ruleset, game: &Game, check: VictoryCheck) -> Vec<Victory> {
-    let enabled = |kind| {
-        (!matches!(check, VictoryCheck::Action)
-            || matches!(kind, VictoryKind::Domination | VictoryKind::Religion))
-            && game.world.victory_conditions.is_enabled(kind)
-    };
-    let expedition_destination = crate::space_race::expedition_destination(game);
-    let majors: Vec<_> = game
-        .players
+fn major_players(game: &Game) -> impl Iterator<Item = (PlayerId, &Player)> {
+    game.players
         .iter()
         .filter(|(_, p)| p.kind == PlayerKind::Major)
-        .collect();
-    let competing = majors.len() >= 2;
+}
+
+fn has_rivals(game: &Game) -> bool {
+    major_players(game).nth(1).is_some()
+}
+
+fn competitive_conditions(game: &Game, competing: bool) -> (Option<PlayerId>, Option<ReligionId>) {
+    let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
     let domination_owner = if competing && enabled(VictoryKind::Domination) {
-        let mut holders = majors
-            .iter()
+        let mut holders = major_players(game)
             .filter(|(_, p)| is_domination_claimant(p))
             .map(|(_, p)| domination_capital_holder(game, p));
         holders
@@ -64,26 +73,38 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, check: VictoryCheck) -> Vec<
     } else {
         None
     };
-    let prevailing_religion = if competing
-        && enabled(VictoryKind::Religion)
-        && majors.iter().any(|(_, p)| p.alive && p.religion.is_some())
-    {
-        let mut faiths = majors
-            .iter()
-            .filter(|(_, p)| p.alive)
-            .map(|(id, _)| crate::religion::empire_majority(game, *id));
-        faiths
-            .next()
-            .flatten()
-            .filter(|&faith| faiths.all(|other| other == Some(faith)))
+    let prevailing_religion = if competing && enabled(VictoryKind::Religion) {
+        prevailing_religion(game)
     } else {
         None
     };
-    let mut result = vec![];
-    for &(id, p) in &majors {
-        if !p.alive {
-            continue;
-        }
+    (domination_owner, prevailing_religion)
+}
+
+fn prevailing_religion(game: &Game) -> Option<ReligionId> {
+    let living = || major_players(game).filter(|(_, p)| p.alive);
+    if !living().any(|(_, p)| p.religion.is_some()) {
+        return None;
+    }
+    let mut civilizations = living();
+    let (first, _) = civilizations.next()?;
+    let faith = crate::religion::empire_majority(game, first)?;
+    civilizations
+        .all(|(id, _)| crate::religion::has_empire_majority(game, id, faith))
+        .then_some(faith)
+}
+
+fn evaluate_victories(
+    rules: &Ruleset,
+    game: &Game,
+    diplomatic_candidate: Option<PlayerId>,
+) -> Vec<Victory> {
+    let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
+    let expedition_destination = crate::space_race::expedition_destination(game);
+    let competing = has_rivals(game);
+    let (domination_owner, prevailing_religion) = competitive_conditions(game, competing);
+    let mut result = Vec::new();
+    for (id, p) in major_players(game).filter(|(_, p)| p.alive) {
         let mut won = Vec::new();
         if domination_owner == Some(id) {
             won.push(VictoryKind::Domination);
@@ -102,7 +123,7 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, check: VictoryCheck) -> Vec<
         }
         if enabled(VictoryKind::Diplomacy)
             && p.diplomatic_victory_points >= DIPLOMATIC_VICTORY_POINT_GOAL
-            && !matches!(check, VictoryCheck::Activation(next) if next != id)
+            && diplomatic_candidate.is_none_or(|next| next == id)
         {
             won.push(VictoryKind::Diplomacy);
         }
@@ -117,9 +138,10 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, check: VictoryCheck) -> Vec<
     if enabled(VictoryKind::Score)
         && result.is_empty()
         && game.world.turn_limit_reached(game.turn)
-        && let Some((id, _)) = scoring_breakdowns(rules, game, majors.iter().map(|(id, _)| *id))
-            .into_iter()
-            .max_by_key(|(id, score)| (score.ranking_key(), std::cmp::Reverse(*id)))
+        && let Some((id, _)) =
+            scoring_breakdowns(rules, game, major_players(game).map(|(id, _)| id))
+                .into_iter()
+                .max_by_key(|(id, score)| (score.ranking_key(), std::cmp::Reverse(*id)))
     {
         result.push(Victory {
             player: id,
