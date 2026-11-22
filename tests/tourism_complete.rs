@@ -848,6 +848,54 @@ fn art_theming_categories_creators_and_cooldown() {
     assert!(!culture::themed(&g, c, "art_museum"));
 }
 #[test]
+fn art_museum_yields_use_physical_slot_order_and_live_theming() {
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let museum = "art_museum";
+    let plot = PlotId(102);
+    let artist = "kamal_ud_din_behzad";
+    let kind = WorkKind::Art(ArtKind::Landscape);
+    district(&mut game, city, "theater_square", plot, &[museum]);
+    for (slot, creator) in [(2, artist), (0, artist), (1, "other_artist")] {
+        game.systems
+            .culture
+            .works
+            .push(work(city, museum, slot, kind, creator, actor));
+    }
+    let yields = |game: &Game| {
+        (
+            culture::city_yields(&rules, game, city).culture,
+            culture::tourism_sources_in_city(&rules, game, actor, city).secular,
+            culture::tourism_sources(&rules, game, actor).secular,
+        )
+    };
+    assert!(!culture::themed(&game, city, museum));
+    assert_eq!(yields(&game), (700, 700, 700));
+
+    let leader = &mut game.players.get_mut(actor).unwrap().leader;
+    let original_leader = std::mem::replace(leader, "kristina".into());
+    assert!(culture::themed(&game, city, museum));
+    assert_eq!(yields(&game), (1400, 1400, 1400));
+    game.players.get_mut(actor).unwrap().leader = original_leader;
+
+    // A destroyed record leaves the theming count and still occupies an earlier
+    // slot for the repeat-artist check. Replacing it restores natural theming.
+    game.systems.culture.destroyed_works.insert(1);
+    assert!(!culture::themed(&game, city, museum));
+    assert_eq!(yields(&game), (400, 300, 300));
+    game.systems
+        .culture
+        .works
+        .push(work(city, museum, 0, kind, "replacement_artist", actor));
+    assert!(culture::themed(&game, city, museum));
+    assert_eq!(yields(&game), (1400, 1000, 1000));
+
+    let district = game.board.get(plot).unwrap().district.unwrap();
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert!(culture::themed(&game, city, museum));
+    assert_eq!(yields(&game), (0, 0, 0));
+}
+#[test]
 fn artifacts_must_fill_museum_and_distinct_origins_theme() {
     let (_, mut g, c, _) = fixture();
     district(

@@ -16,52 +16,62 @@ pub fn themed(game: &Game, city: CityId, building: &str) -> bool {
         .map(|(_, w)| w)
         .filter(|w| w.location.city() == Some(city) && w.location.building() == Some(building))
         .collect();
-    let capacity = slots(game, city)
-        .iter()
-        .filter(|s| s.building == building)
-        .count();
-    if game
-        .cities
-        .get(city)
-        .and_then(|c| game.players.get(c.owner))
-        .is_some_and(|p| p.leader == "kristina")
-        && works.len() == capacity
+    collection_themed(game, city, building, &works, || {
+        slot_capacity(&slots(game, city), building)
+    })
+}
+
+fn slot_capacity(slots: &[Slot], building: &str) -> usize {
+    slots.iter().filter(|s| s.building == building).count()
+}
+
+fn collection_themed(
+    game: &Game,
+    city: CityId,
+    building: &str,
+    works: &[&Work],
+    capacity: impl FnOnce() -> usize,
+) -> bool {
+    if naturally_themed(building, works) {
+        return true;
+    }
+    works.len() >= 2
+        && game
+            .cities
+            .get(city)
+            .and_then(|c| game.players.get(c.owner))
+            .is_some_and(|p| p.leader == "kristina")
         && ((matches!(
             building,
             "art_museum"
                 | "archaeological_museum"
                 | "queens_bibliotheque"
                 | "national_history_museum"
-        ) && capacity >= 3)
-            || (game.world.wonders.get(building) == Some(&city) && capacity >= 2))
-    {
-        return true;
-    }
-    if works.len() != 3 {
+        ) && works.len() >= 3)
+            || game.world.wonders.get(building) == Some(&city))
+        && works.len() == capacity()
+}
+
+fn naturally_themed(building: &str, works: &[&Work]) -> bool {
+    let [first, second, third] = works else {
         return false;
-    }
+    };
     match building {
         "art_museum" => {
-            works.iter().all(|w| {
-                matches!(w.kind, WorkKind::Art(k) if k != ArtKind::Unclassified)
-                    && w.kind == works[0].kind
-            }) && works
-                .iter()
-                .map(|w| &w.creator)
-                .collect::<BTreeSet<_>>()
-                .len()
-                == 3
+            matches!(first.kind, WorkKind::Art(k) if k != ArtKind::Unclassified)
+                && second.kind == first.kind
+                && third.kind == first.kind
+                && first.creator != second.creator
+                && first.creator != third.creator
+                && second.creator != third.creator
         }
         "archaeological_museum" => {
             works
                 .iter()
-                .all(|w| w.kind == WorkKind::Artifact && w.era == works[0].era)
-                && works
-                    .iter()
-                    .map(|w| w.origin)
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    == 3
+                .all(|w| w.kind == WorkKind::Artifact && w.era == first.era)
+                && first.origin != second.origin
+                && first.origin != third.origin
+                && second.origin != third.origin
         }
         _ => false,
     }
@@ -88,21 +98,89 @@ fn work_base_yields(w: &Work) -> (i32, i32, i32) {
         _ => work_yields(w.kind),
     }
 }
-fn effective_work_yields(game: &Game, w: &Work) -> (i32, i32, i32) {
-    let Some(slot) = w.location.slot() else { return (0, 0, 0); };
-    if matches!(w.kind, WorkKind::Art(_))
-        && w.location.building() == Some("art_museum")
-        && game.systems.culture.works.iter().any(|other| {
-            other.location.slot().is_some_and(|other_slot| other_slot.city == slot.city
-                && other_slot.building == slot.building
-                && other.creator == w.creator
-                && other_slot.index < slot.index)
-        })
-    {
-        (100, 100, 0)
-    } else {
-        work_base_yields(w)
+#[derive(Default)]
+struct WorkCollection<'a> {
+    operational: bool,
+    live: Vec<&'a Work>,
+    first_creator_slot: BTreeMap<&'a str, u8>,
+    themed: bool,
+}
+
+struct WorkYieldFacts<'a> {
+    id: u32,
+    slot: &'a Slot,
+    kind: WorkKind,
+    theming: i32,
+    yields: (i32, i32, i32),
+}
+
+fn work_yield_facts(
+    game: &Game,
+    includes_city: impl Fn(CityId) -> bool,
+) -> impl Iterator<Item = WorkYieldFacts<'_>> {
+    let culture = &game.systems.culture;
+    let mut collections = BTreeMap::<_, WorkCollection<'_>>::new();
+    let mut live = Vec::new();
+    for (id, work) in culture.works.iter().enumerate() {
+        let Some(slot) = work.location.slot().filter(|s| includes_city(s.city)) else {
+            continue;
+        };
+        let key = slot.building.as_str();
+        let collection = collections
+            .entry((slot.city, key))
+            .or_insert_with(|| WorkCollection {
+                operational: building(game, slot.city, key),
+                ..Default::default()
+            });
+        if !collection.operational {
+            continue;
+        }
+        // The same-artist reduction uses earlier physical slots, including
+        // destroyed records. Theming and yields use only live works.
+        if key == "art_museum" {
+            let first = collection
+                .first_creator_slot
+                .entry(work.creator.as_str())
+                .or_insert(slot.index);
+            *first = (*first).min(slot.index);
+        }
+        if !culture.destroyed_works.contains(&(id as u32)) {
+            collection.live.push(work);
+            live.push((id as u32, work, slot));
+        }
     }
+
+    let mut city_slots = BTreeMap::new();
+    for (&(city, key), collection) in &mut collections {
+        collection.themed = collection_themed(game, city, key, &collection.live, || {
+            slot_capacity(
+                city_slots.entry(city).or_insert_with(|| slots(game, city)),
+                key,
+            )
+        });
+    }
+
+    // Keep the original Work ID order for per-work yield and Tourism arithmetic.
+    live.into_iter().map(move |(id, work, slot)| {
+        let collection = &collections[&(slot.city, slot.building.as_str())];
+        let yields = if matches!(work.kind, WorkKind::Art(_))
+            && collection
+                .first_creator_slot
+                .get(work.creator.as_str())
+                .is_some_and(|&first| first < slot.index)
+        {
+            (100, 100, 0)
+        } else {
+            work_base_yields(work)
+        };
+        WorkYieldFacts {
+            id,
+            slot,
+            kind: work.kind,
+            theming: if collection.themed { 2 } else { 1 },
+            yields,
+        }
+    })
 }
 fn reliquaries(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     if crate::religion::follower_belief_active(rules, game, city, "reliquaries") {
@@ -113,23 +191,18 @@ fn reliquaries(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let mut out = crate::culture::person_city_yields(rules, game, city);
-    for (id, w) in game
-        .systems
-        .culture
-        .works
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !game.systems.culture.destroyed_works.contains(&(*i as u32)))
-        .filter(|(_, w)| w.location.city() == Some(city) && w.location.building().is_some_and(|key| building(game, city, key)))
+    if game.systems.culture.works.is_empty() {
+        return out;
+    }
+    for WorkYieldFacts {
+        id,
+        kind,
+        theming: m,
+        yields: (c, _, f),
+        ..
+    } in work_yield_facts(game, |id| id == city)
     {
-        let slot = w.location.slot().unwrap();
-        out += product_yields(game, id as u32);
-        let (c, _, f) = effective_work_yields(game, w);
-        let m = if themed(game, city, &slot.building) {
-            2
-        } else {
-            1
-        };
+        out += product_yields(game, id);
         out.culture += c * m;
         if let Some(owner) = game
             .cities
@@ -139,7 +212,7 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
             use crate::civilization::traits::{Trait, has};
             if has(rules, owner, Trait::Nkisi)
                 && matches!(
-                    w.kind,
+                    kind,
                     WorkKind::Relic | WorkKind::Artifact | WorkKind::Art(ArtKind::Sculpture)
                 )
             {
@@ -150,25 +223,25 @@ pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
                 out.gold += 400 * m;
                 out.faith += 100
                     * m
-                    * if w.kind == WorkKind::Relic {
+                    * if kind == WorkKind::Relic {
                         reliquaries(rules, game, city)
                     } else {
                         1
                     };
             }
-            if has(rules, owner, Trait::LithuanianUnion) && w.kind == WorkKind::Relic {
+            if has(rules, owner, Trait::LithuanianUnion) && kind == WorkKind::Relic {
                 out.gold += 400;
                 out.culture += 200;
                 out.faith += 200;
             }
-            if owner.leader == "sundiata_keita" && w.kind == WorkKind::Writing {
+            if owner.leader == "sundiata_keita" && kind == WorkKind::Writing {
                 out.gold += 400;
                 out.production += 200;
             }
         }
         out.faith += f
             * m
-            * if w.kind == WorkKind::Relic {
+            * if kind == WorkKind::Relic {
                 reliquaries(rules, game, city)
             } else {
                 1
@@ -270,52 +343,37 @@ fn tourism_sources_in(
             _ => {}
         }
     }
-    for (index, w) in game.systems.culture.works.iter().enumerate() {
-        if game
-            .systems
-            .culture
-            .destroyed_works
-            .contains(&(index as u32))
-        {
-            continue;
-        }
-        let Some(slot) = w.location.slot() else {
-            continue;
-        };
-        if !included(slot.city)
-            || w.location.owner(game) != Some(actor)
-            || !building(game, slot.city, &slot.building)
-        {
-            continue;
-        }
-        let base = i64::from(effective_work_yields(game, w).1);
-        let theming = if themed(game, slot.city, &slot.building) {
-            2
-        } else {
-            1
-        };
+    for WorkYieldFacts {
+        slot,
+        kind,
+        theming,
+        yields: (_, base, _),
+        ..
+    } in work_yield_facts(game, |city| included(city) && owned(game, actor, city))
+    {
+        let base = i64::from(base);
         let mut percent = 100
             + i64::from(crate::diplomacy::great_work_tourism_percent(
-                game, slot.city, w.kind,
+                game, slot.city, kind,
             ));
-        match w.kind {
+        match kind {
             WorkKind::Art(_) | WorkKind::Artifact => percent += i64::from(art_tourism),
             WorkKind::Music => percent += i64::from(music_tourism),
             WorkKind::Writing if p.technologies.contains("printing") => percent += 100,
             _ => {}
         }
-        if w.kind == WorkKind::Artifact {
+        if kind == WorkKind::Artifact {
             percent += i64::from(empire_bonus(game, actor, EmpireBonusKind::ArtifactTourism));
         }
-        if w.kind == WorkKind::Relic {
+        if kind == WorkKind::Relic {
             // Reliquaries and local Religious Tourism bonuses both modify the base.
             percent += i64::from(reliquaries(rules, game, slot.city) - 1) * 100;
             if let Some(bonuses) = city_bonuses.get(&slot.city) {
                 percent += bonuses.religious + bonuses.relics;
             }
         }
-        let local = base * theming * percent / 100;
-        let n = match work_tourism_effect(game, w.kind) {
+        let local = base * i64::from(theming) * percent / 100;
+        let n = match work_tourism_effect(game, kind) {
             Some(WorkTourismEffect::BasePercent(bonus)) => local + base * i64::from(bonus) / 100,
             Some(WorkTourismEffect::OutputPercent(bonus)) => {
                 local.saturating_mul(100 + i64::from(bonus)) / 100
@@ -323,7 +381,7 @@ fn tourism_sources_in(
             Some(WorkTourismEffect::Prohibited) => continue,
             None => local,
         };
-        if w.kind == WorkKind::Relic {
+        if kind == WorkKind::Relic {
             out.religious += n;
         } else {
             out.secular += n;
