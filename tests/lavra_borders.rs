@@ -151,7 +151,7 @@ fn recruitment_is_free_of_expansion_and_each_work_charge_expands_once() {
     let investment = serde_json::to_string(&sim.game.systems.city_economy).unwrap();
     let rng = sim.game.rng.clone();
     for index in 0..2 {
-        culture::turn_upkeep(&sim.rules, &mut sim.game, actor);
+        culture::refresh_people_movement(&sim.rules, &mut sim.game, actor);
         let expected = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
         execute(
             &mut sim,
@@ -200,7 +200,7 @@ fn artist_and_musician_charge_paths_and_military_retirement_expand() {
         let size = sim.game.cities.get(city).unwrap().territory.len();
         for index in 0..charges {
             let actor = sim.game.active_player;
-            culture::turn_upkeep(&sim.rules, &mut sim.game, actor);
+            culture::refresh_people_movement(&sim.rules, &mut sim.game, actor);
             let (building, slot_index) = if key == "ludwig_van_beethoven" && index == 1 {
                 let center = sim.game.cities.get(city).unwrap().plot;
                 culture::move_person_to(
@@ -315,7 +315,7 @@ fn snapshot_continuation_is_deterministic() {
     let (mut sim, city, _, theater) = fixture();
     writing(&mut sim, city, theater, "homer");
     let actor = sim.game.active_player;
-    culture::turn_upkeep(&sim.rules, &mut sim.game, actor);
+    culture::refresh_people_movement(&sim.rules, &mut sim.game, actor);
     let json = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
     for s in [&mut sim, &mut restored] {
