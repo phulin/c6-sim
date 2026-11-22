@@ -232,7 +232,7 @@ fn typed_and_legacy_upgrade_discounts_share_rounding_and_independent_caps() {
         )
     };
     let typed = quote(&rules);
-    assert_eq!(typed.gold, 4_125);
+    assert_eq!(typed.gold, 2_500);
     // Quick speed gives 13 Iron, the card rounds 6.5 up to 7, and the levy rounds 5.25 up to 6.
     assert_eq!(typed.resource.as_ref().unwrap().amount, 6);
 
@@ -259,7 +259,7 @@ fn typed_and_legacy_upgrade_discounts_share_rounding_and_independent_caps() {
         },
     );
     let free = quote(&rules);
-    assert_eq!(free.gold, 0);
+    assert_eq!(free.gold, 1_000);
     assert!(free.resource.is_none());
 }
 

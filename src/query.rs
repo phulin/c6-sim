@@ -2049,6 +2049,13 @@ pub(crate) fn scale_production_cost(cost: i32, percent: u32) -> i32 {
     (i64::from(cost) * i64::from(percent) / 100).clamp(1, i64::from(i32::MAX)) as i32
 }
 
+pub(crate) fn unit_production_cost_basis(unit: &UnitDef, order: &UnitOrder, percent: i32) -> i32 {
+    apply_percent(
+        crate::formation_production::production_cost(unit.cost, order),
+        percent,
+    )
+}
+
 /// Current cost before game speed. District sites retain this basis for repairs and purchases.
 pub(crate) fn production_cost_basis(
     rules: &Ruleset,
@@ -2072,8 +2079,9 @@ pub(crate) fn production_cost_basis(
         }
     } else if let Production::Unit(key) = item {
         let owner = game.cities.get(city)?.owner;
-        Some(apply_percent(
-            production_cost(rules, item)?,
+        Some(unit_production_cost_basis(
+            rules.units.get(&key.kind)?,
+            key,
             crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.as_str()),
         ))
     } else if let Production::Project(key) = item

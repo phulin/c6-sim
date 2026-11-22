@@ -85,13 +85,14 @@ fn plan(sim: &Simulator, actor: PlayerId, unit: UnitId) -> Result<(String, Upgra
     let policies = c6_sim::ordinary_content::active_policy_keys(&sim.rules, &sim.game, actor)
         .cloned()
         .collect();
-    unit_economy::plan_upgrade(
+    unit_economy::plan_upgrade_at_speed(
         &sim.rules,
         sim.game.units.get(unit).unwrap(),
         sim.game.players.get(actor).unwrap(),
         true,
         &policies,
         unit_economy::adapter::upgrade_facts(&sim.game, unit),
+        c6_sim::environment::speed_percent(&sim.game),
     )
     .map(|p| (p.target.into(), p.quote))
 }
@@ -486,7 +487,8 @@ fn endpoint_resources_and_formation_discounts_are_applied_once() {
         assert_eq!(
             quote.gold,
             (1000 + 2 * (sim.rules.units["musketman"].cost - sim.rules.units["warrior"].cost)) * 3
-                / 2
+                / 1000
+                * 500
         );
         assert_eq!(quote.resource.is_none(), same_resource);
         let iron = sim.game.players.get(actor).unwrap().resources["iron"];
@@ -592,4 +594,82 @@ fn snapshot_continuation_uses_identical_target_quote_result_and_exemption() {
         restored.snapshot_json().unwrap()
     );
     assert!(unit_economy::adapter::upgrade_facts(&sim.game, unit).resource_exempt);
+}
+
+#[test]
+fn field_upgrade_uses_current_production_prices_at_game_speed() {
+    use c6_sim::{model::Production, ordinary_content::PolicyEffect, setup::GameSpeed};
+    let (mut sim, actor, unit) = fixture();
+    sim.game.systems.environment.speed_percent = GameSpeed::Quick.percent();
+    unlock(&mut sim, actor, &["swordsman"]);
+    let rules = Arc::make_mut(&mut sim.rules);
+    let policy = rules.policies.get_mut("discipline").unwrap();
+    policy.requirements = Default::default();
+    policy.eligibility = Default::default();
+    policy.effects = vec![PolicyEffect::UnitProductionCostPercent(100)];
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .policies
+        .insert("discipline".into());
+    configuration_fixture::repair(&mut sim, actor);
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let cost = |kind: &str| {
+        c6_sim::query::production_cost_in_city(
+            &sim.rules,
+            &sim.game,
+            city,
+            &Production::Unit(kind.into()),
+        )
+        .unwrap()
+    };
+    let expected = (670 + 2 * (cost("swordsman") - cost("warrior"))) / 500 * 500;
+    assert_eq!(expected, 14_000);
+    sim.game.players.get_mut(actor).unwrap().gold = expected - 1;
+    rejects_atomically(&mut sim, actor, unit, "insufficient gold");
+    sim.game.players.get_mut(actor).unwrap().gold = expected;
+    admitted(&sim, actor, unit, true);
+    assert_eq!(plan(&sim, actor, unit).unwrap().1.gold, expected);
+    sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+}
+
+#[test]
+fn minimum_gold_precedes_levy_discount_and_final_rounding() {
+    use c6_sim::setup::GameSpeed;
+    for (levied, expected) in [(false, 1_500), (true, 0)] {
+        let (mut sim, actor, unit) = fixture();
+        sim.game.systems.environment.speed_percent = GameSpeed::Online.percent();
+        unlock(&mut sim, actor, &["swordsman"]);
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules.units.get_mut("swordsman").unwrap().cost = rules.units["warrior"].cost;
+        if levied {
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.civilization = "hungary".into();
+            player.leader = "matthias_corvinus".into();
+            let city_state = sim.game.players.ids().find(|id| *id != actor).unwrap();
+            sim.game
+                .systems
+                .diplomacy
+                .levies
+                .push(c6_sim::diplomacy::ArmyLevy {
+                    city_state,
+                    controller: actor,
+                    units: vec![unit],
+                    expires: sim.game.turn + 30,
+                    paid: 10,
+                    returned: false,
+                });
+        }
+        if expected != 0 {
+            sim.game.players.get_mut(actor).unwrap().gold = expected - 1;
+            rejects_atomically(&mut sim, actor, unit, "insufficient gold");
+        }
+        sim.game.players.get_mut(actor).unwrap().gold = expected;
+        admitted(&sim, actor, unit, true);
+        assert_eq!(plan(&sim, actor, unit).unwrap().1.gold, expected);
+        sim.execute(actor, Command::UpgradeUnit { unit }).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    }
 }

@@ -357,7 +357,7 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
         let cost = cost * i32::from(formation_size);
         visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let command = Command::UpgradeUnit { unit };
-        let standard = unit_economy::upgrade_quote(
+        let quote = unit_economy::upgrade_quote_at_speed(
             &sim.rules.units["warrior"],
             &sim.rules.units["swordsman"],
             UpgradeDiscount::default(),
@@ -365,8 +365,9 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
                 formation_size,
                 ..Default::default()
             },
+            speed.percent(),
         );
-        sim.game.players.get_mut(actor).unwrap().gold = standard.gold;
+        sim.game.players.get_mut(actor).unwrap().gold = quote.gold;
         set_iron(&mut sim, actor, cost - 1);
         assert!(!offered(&sim, actor, &command));
         rejected_without_payment(&mut sim, actor, &command);

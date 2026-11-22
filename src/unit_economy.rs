@@ -308,7 +308,7 @@ pub fn upgrade_quote(
     upgrade_quote_at_speed(old, next, discount, facts, 100)
 }
 
-/// Field upgrade quote with speed-aware strategic spending.
+/// Field upgrade quote at Game Speed before owner-specific production changes.
 pub fn upgrade_quote_at_speed(
     old: &UnitDef,
     next: &UnitDef,
@@ -316,16 +316,28 @@ pub fn upgrade_quote_at_speed(
     facts: UpgradeFacts,
     speed_percent: u32,
 ) -> UpgradeQuote {
-    let size = i32::from(facts.formation_size.clamp(1, 3));
-    // Standard-speed approximation fitted to public Gathering Storm examples.
-    // Formation upgrades multiply the individual's complete price.
-    let difference = (i64::from(next.cost) - i64::from(old.cost)).max(0);
-    let base = ((1000 + 2 * difference) * i64::from(size)).min(i64::from(i32::MAX)) as i32;
-    let levy_retained = 100 - facts.levied_discount.clamp(0, 100);
-    let gold = percent(
-        percent(base, 100 - discount.gold.clamp(0, 100)),
-        levy_retained,
+    let production_costs = (
+        crate::query::scale_production_cost(old.cost, speed_percent),
+        crate::query::scale_production_cost(next.cost, speed_percent),
     );
+    upgrade_quote_with_costs(old, next, production_costs, discount, facts, speed_percent)
+}
+
+fn upgrade_quote_with_costs(
+    old: &UnitDef,
+    next: &UnitDef,
+    (old_cost, next_cost): (i32, i32),
+    discount: UpgradeDiscount,
+    facts: UpgradeFacts,
+    speed_percent: u32,
+) -> UpgradeQuote {
+    let size = i32::from(facts.formation_size.clamp(1, 3));
+    let difference = (i128::from(next_cost) - i128::from(old_cost)).max(0);
+    let base = (10 * i128::from(speed_percent) + 2 * difference) * i128::from(size);
+    let levy_retained = 100 - facts.levied_discount.clamp(0, 100);
+    let after_policy = base * i128::from(100 - discount.gold.clamp(0, 100));
+    let after_levy = after_policy.max(1500 * 100) * i128::from(levy_retained);
+    let gold = (after_levy / (100 * 100 * 500) * 500).min(i128::from(i32::MAX / 500 * 500)) as i32;
     let resource = next.resource_cost.as_ref().and_then(|cost| {
         if facts.resource_exempt
             || old
@@ -427,9 +439,29 @@ pub fn plan_upgrade_at_speed<'r>(
         .ok_or("unknown unit definition")?;
     let target = upgrade_target(rules, player, &unit.kind)?;
     let next = &rules.units[target];
-    let quote = upgrade_quote_at_speed(
+    let policy_cost_percent = eligible_policies
+        .iter()
+        .filter_map(|key| rules.policies.get(key))
+        .flat_map(|policy| &policy.effects)
+        .filter_map(|effect| match *effect {
+            PolicyEffect::UnitProductionCostPercent(percent) => Some(percent),
+            _ => None,
+        })
+        .sum();
+    let current_cost = |key: &str, def| {
+        let order = UnitOrder::from(key.to_owned());
+        let percent = if crate::ordinary_content::land_unit_cost_applies(key, Some(def)) {
+            policy_cost_percent
+        } else {
+            0
+        };
+        let basis = crate::query::unit_production_cost_basis(def, &order, percent);
+        crate::query::scale_production_cost(basis, speed_percent)
+    };
+    let quote = upgrade_quote_with_costs(
         old,
         next,
+        (current_cost(&unit.kind, old), current_cost(target, next)),
         policy_upgrade_discount(rules, eligible_policies),
         facts,
         speed_percent,
