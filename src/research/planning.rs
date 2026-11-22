@@ -2,10 +2,12 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap},
+    sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
 
+use super::membership::{CivicId, Completions, Domain, TechnologyId};
 use super::{ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
 use crate::{
     ids::Id,
@@ -234,38 +236,12 @@ pub(crate) struct Compiled {
     civics: IndexedTrack<CivicId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct TechnologyId(usize);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct CivicId(usize);
-
-impl Id for TechnologyId {
-    fn from_index(index: usize) -> Self {
-        Self(index)
-    }
-
-    fn index(self) -> usize {
-        self.0
-    }
-}
-
-impl Id for CivicId {
-    fn from_index(index: usize) -> Self {
-        Self(index)
-    }
-
-    fn index(self) -> usize {
-        self.0
-    }
-}
-
 struct IndexedTrack<I> {
     kind: ResearchKind,
-    keys: Vec<Key>,
+    domain: Arc<Domain<I>>,
+    undefined_keys: Vec<Key>,
     nodes: Vec<Option<IndexedNode<I>>>,
     dependents: Vec<Vec<I>>,
-    future: Vec<I>,
 }
 
 struct IndexedNode<I> {
@@ -273,13 +249,6 @@ struct IndexedNode<I> {
     base_cost: i32,
     future: bool,
     prerequisites: Vec<I>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OwnerStatus {
-    Unfinished,
-    Boosted,
-    Completed,
 }
 
 #[derive(Clone, Copy)]
@@ -290,18 +259,25 @@ enum Visit {
     Pending(usize),
 }
 
-fn owner_membership(kind: ResearchKind, player: &Player) -> (&BTreeSet<Key>, &BTreeSet<Key>) {
-    match kind {
-        ResearchKind::Technology => (&player.technologies, &player.boosted_techs),
-        ResearchKind::Civic => (&player.civics, &player.boosted_civics),
-    }
-}
-
 impl Compiled {
     pub(crate) fn new(rules: &Ruleset, game: &Game) -> Self {
         Self {
             technologies: IndexedTrack::new(rules, game, ResearchKind::Technology),
             civics: IndexedTrack::new(rules, game, ResearchKind::Civic),
+        }
+    }
+
+    pub(crate) fn bind_completions(&self, game: &mut Game) {
+        for (_, player) in game.players.iter_mut() {
+            player.technologies.bind(&self.technologies.domain);
+            player.civics.bind(&self.civics.domain);
+        }
+    }
+
+    pub(crate) fn unbind_completions(game: &mut Game) {
+        for (_, player) in game.players.iter_mut() {
+            player.technologies.unbind();
+            player.civics.unbind();
         }
     }
 
@@ -312,15 +288,29 @@ impl Compiled {
         destination: &str,
     ) -> Option<&str> {
         match kind {
-            ResearchKind::Technology => self.technologies.next_item(player, destination),
-            ResearchKind::Civic => self.civics.next_item(player, destination),
+            ResearchKind::Technology => self.technologies.next_item(
+                &player.technologies,
+                &player.boosted_techs,
+                destination,
+            ),
+            ResearchKind::Civic => {
+                self.civics
+                    .next_item(&player.civics, &player.boosted_civics, destination)
+            }
         }
     }
 
     pub(crate) fn observe(&self, game: &Game, player: &Player) -> View {
         View {
-            technologies: self.technologies.observe(game, player),
-            civics: self.civics.observe(game, player),
+            technologies: self.technologies.observe(
+                game,
+                player,
+                &player.technologies,
+                &player.boosted_techs,
+            ),
+            civics: self
+                .civics
+                .observe(game, player, &player.civics, &player.boosted_civics),
         }
     }
 }
@@ -330,10 +320,10 @@ impl<I: Id> IndexedTrack<I> {
         let definitions = kind.definitions(rules);
         // Only definitions can enter the ready queue. Their lexical order
         // sets priority, while undefined prerequisites get their own IDs.
-        let mut keys: Vec<_> = definitions.keys().cloned().collect();
+        let domain = Arc::new(Domain::<I>::new(definitions));
         let mut undefined = BTreeMap::new();
-        let mut dependents = vec![Vec::new(); keys.len()];
-        let mut future = Vec::new();
+        let mut undefined_keys = Vec::new();
+        let mut dependents = vec![Vec::new(); definitions.len()];
         let nodes = definitions
             .iter()
             .enumerate()
@@ -341,25 +331,20 @@ impl<I: Id> IndexedTrack<I> {
                 let node = layout::resolve_definition(rules, game, kind, key, definition)?;
                 let id = I::from_index(index);
                 let in_future_layout = node.layer.is_some();
-                if in_future_layout {
-                    future.push(id);
-                }
                 let prerequisites = node
                     .prerequisites
                     .iter()
-                    .map(
-                        |parent| match keys[..definitions.len()].binary_search(parent) {
-                            Ok(parent) => {
-                                dependents[parent].push(id);
-                                I::from_index(parent)
-                            }
-                            Err(_) => *undefined.entry(parent).or_insert_with(|| {
-                                let id = I::from_index(keys.len());
-                                keys.push(parent.clone());
-                                id
-                            }),
-                        },
-                    )
+                    .map(|parent| match domain.id(parent) {
+                        Some(parent) => {
+                            dependents[parent.index()].push(id);
+                            parent
+                        }
+                        None => *undefined.entry(parent).or_insert_with(|| {
+                            let id = I::from_index(definitions.len() + undefined_keys.len());
+                            undefined_keys.push(parent.clone());
+                            id
+                        }),
+                    })
                     .collect();
                 Some(IndexedNode {
                     era: definition.era,
@@ -371,23 +356,33 @@ impl<I: Id> IndexedTrack<I> {
             .collect();
         Self {
             kind,
-            keys,
+            domain,
+            undefined_keys,
             nodes,
             dependents,
-            future,
         }
     }
 
-    fn next_item(&self, player: &Player, destination: &str) -> Option<&str> {
-        let destination = I::from_index(
-            self.keys[..self.nodes.len()]
-                .binary_search_by_key(&destination, String::as_str)
-                .ok()?,
-        );
+    fn key(&self, id: I) -> &str {
+        let index = id.index();
+        self.domain.keys().get(index).map_or_else(
+            || self.undefined_keys[index - self.nodes.len()].as_str(),
+            String::as_str,
+        )
+    }
+
+    fn next_item(
+        &self,
+        completed: &Completions<I>,
+        boosted: &BTreeSet<Key>,
+        destination: &str,
+    ) -> Option<&str> {
+        let destination = self.domain.id(destination)?;
         let node = self.nodes[destination.index()].as_ref()?;
-        let key = &self.keys[destination.index()];
-        let (completed, boosted) = owner_membership(self.kind, player);
-        if completed.contains(key) {
+        let key = self.key(destination);
+        let completed = completed.lookup(&self.domain);
+        let is_completed = |id| completed.contains(id, || self.key(id));
+        if is_completed(destination) {
             return None;
         }
         if node.prerequisites.is_empty() {
@@ -399,12 +394,11 @@ impl<I: Id> IndexedTrack<I> {
             return node
                 .prerequisites
                 .iter()
-                .all(|id| completed.contains(&self.keys[id.index()]))
+                .all(|&id| is_completed(id))
                 .then_some(key);
         }
 
-        // Bind membership only as the destination's closure reaches a name.
-        let mut visits = vec![Visit::Unseen; self.keys.len()];
+        let mut visits = vec![Visit::Unseen; self.nodes.len() + self.undefined_keys.len()];
         visits[destination.index()] = Visit::Queued;
         let mut pending = vec![destination];
         let mut ready = BinaryHeap::new();
@@ -415,7 +409,7 @@ impl<I: Id> IndexedTrack<I> {
             for &parent in &node.prerequisites {
                 let visit = &mut visits[parent.index()];
                 if matches!(visit, Visit::Unseen) {
-                    *visit = if completed.contains(&self.keys[parent.index()]) {
+                    *visit = if is_completed(parent) {
                         Visit::Completed
                     } else {
                         pending.push(parent);
@@ -426,7 +420,7 @@ impl<I: Id> IndexedTrack<I> {
             }
             if count == 0 {
                 ready.push(Reverse(id));
-            } else if node.future && !boosted.contains(&self.keys[id.index()]) {
+            } else if node.future && !boosted.contains(self.key(id)) {
                 return None;
             }
             visits[id.index()] = Visit::Pending(count);
@@ -447,45 +441,18 @@ impl<I: Id> IndexedTrack<I> {
                 }
             }
         }
-        (remaining == 0).then(|| self.keys[first.index()].as_str())
+        (remaining == 0).then(|| self.key(first))
     }
 
-    fn bind_owner(&self, player: &Player) -> Vec<OwnerStatus> {
-        let (completed, boosted) = owner_membership(self.kind, player);
-        let mut status = vec![OwnerStatus::Unfinished; self.keys.len()];
-        // The definition prefix and the player's completed names both
-        // have lexical order, so one merge binds the common case.
-        let mut names = completed.iter().peekable();
-        for (index, key) in self.keys[..self.nodes.len()].iter().enumerate() {
-            while names.next_if(|&name| name < key).is_some() {}
-            match names.peek() {
-                Some(&name) if name == key => {
-                    status[index] = OwnerStatus::Completed;
-                    names.next();
-                }
-                Some(_) => {}
-                None => break,
-            }
-        }
-        for (index, key) in self.keys.iter().enumerate().skip(self.nodes.len()) {
-            if completed.contains(key) {
-                status[index] = OwnerStatus::Completed;
-            }
-        }
-        if !boosted.is_empty() {
-            for &id in &self.future {
-                let index = id.index();
-                if status[index] == OwnerStatus::Unfinished && boosted.contains(&self.keys[index]) {
-                    status[index] = OwnerStatus::Boosted;
-                }
-            }
-        }
-        status
-    }
-
-    fn observe(&self, game: &Game, player: &Player) -> Graph {
-        let owner = self.bind_owner(player);
-        let unfinished = |id: I| owner[id.index()] != OwnerStatus::Completed;
+    fn observe(
+        &self,
+        game: &Game,
+        player: &Player,
+        completed: &Completions<I>,
+        boosted: &BTreeSet<Key>,
+    ) -> Graph {
+        let completed = completed.lookup(&self.domain);
+        let unfinished = |id: I| !completed.contains(id, || self.key(id));
         let mut ready = Vec::new();
         let mut prerequisites_left: Vec<_> = self
             .nodes
@@ -501,7 +468,7 @@ impl<I: Id> IndexedTrack<I> {
                     .count();
                 if count == 0 {
                     ready.push(id);
-                } else if node.future && owner[index] != OwnerStatus::Boosted {
+                } else if node.future && !boosted.contains(self.key(id)) {
                     return None;
                 }
                 Some(count)
@@ -524,7 +491,7 @@ impl<I: Id> IndexedTrack<I> {
             .enumerate()
             .filter(|&(_, count)| count == Some(0))
             .map(|(index, _)| {
-                let key = &self.keys[index];
+                let key = &self.domain.keys()[index];
                 let node = self.nodes[index].as_ref().expect("reachable node");
                 let price = price_from_base(game, node.era, node.base_cost);
                 let prerequisites = node
@@ -532,7 +499,7 @@ impl<I: Id> IndexedTrack<I> {
                     .iter()
                     .copied()
                     .filter(|&parent| unfinished(parent))
-                    .map(|id| self.keys[id.index()].clone())
+                    .map(|id| self.key(id).into())
                     .collect();
                 (
                     key.clone(),
@@ -683,10 +650,14 @@ mod tests {
             .into();
 
         let compiled = Compiled::new(&rules, &game);
+        compiled.bind_completions(&mut game);
         let mut player = game.players.get(game.active_player).unwrap().clone();
         let check = |player: &Player, expected: [Option<&str>; 3]| {
+            let mut named = player.clone();
+            named.technologies.unbind();
+            named.civics.unbind();
             let projection = compiled.observe(&game, player);
-            assert_eq!(projection, observe(&rules, &game, player));
+            assert_eq!(projection, observe(&rules, &game, &named));
             for ((kind, key), expected) in [
                 (Technology, "pottery"),
                 (Technology, "writing"),
@@ -696,7 +667,7 @@ mod tests {
             .zip(expected)
             {
                 assert_eq!(compiled.next_item(player, kind, key), expected);
-                assert_eq!(next_item(&rules, &game, player, kind, key), expected);
+                assert_eq!(next_item(&rules, &game, &named, kind, key), expected);
                 assert_eq!(
                     projection
                         .track(kind)

@@ -1,5 +1,6 @@
 use crate::{
     model::{Era, Key, Terrain},
+    research::membership::{CivicId, Completions, TechnologyId},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -285,8 +286,8 @@ pub struct Modifier {
 #[derive(Clone, Debug, Default)]
 pub struct Context<'a> {
     pub terrain: Option<Terrain>,
-    pub technologies: Option<&'a std::collections::BTreeSet<Key>>,
-    pub civics: Option<&'a std::collections::BTreeSet<Key>>,
+    pub technologies: Option<&'a Completions<TechnologyId>>,
+    pub civics: Option<&'a Completions<CivicId>>,
     pub at_war: bool,
     pub capital: bool,
     pub district: Option<&'a str>,

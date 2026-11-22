@@ -1,3 +1,4 @@
+use crate::research::membership::{CivicId, Completions, TechnologyId};
 use crate::{hex::Board, ids::*, modifier::Modifier, rng::RngStreams, store::Store};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -187,8 +188,8 @@ pub struct Player {
     pub faith: i32,
     pub research: crate::research::ResearchTrack,
     pub civic_research: crate::research::ResearchTrack,
-    pub technologies: BTreeSet<Key>,
-    pub civics: BTreeSet<Key>,
+    pub technologies: Completions<TechnologyId>,
+    pub civics: Completions<CivicId>,
     pub boosted_techs: BTreeSet<Key>,
     pub boosted_civics: BTreeSet<Key>,
     pub government: Key,

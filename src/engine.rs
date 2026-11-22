@@ -83,6 +83,7 @@ impl DecisionSession<'_> {
             rules: Arc::clone(self.rules),
             game: self.game.clone(),
         };
+        Compiled::unbind_completions(&mut oracle.game);
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
@@ -142,6 +143,8 @@ mod publication_tests {
     use super::*;
     use crate::{
         content::stock_ruleset,
+        research::{self, ResearchKind},
+        rules::ResearchDef,
         setup::{GameConfig, new_game},
     };
 
@@ -184,6 +187,107 @@ mod publication_tests {
         }
         let (scoped, full) = managed.publication_counts();
         assert!(scoped > 0 && full > 0);
+    }
+
+    #[test]
+    fn managed_research_commands_match_named_replay_across_snapshots_and_rule_edits() {
+        let rules = Arc::new(stock_ruleset());
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                width: 24,
+                height: 16,
+                seed: 42,
+                major_players: 2,
+                city_states: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let actor = game.active_player;
+        let technology = ResearchKind::Technology;
+        let civic = ResearchKind::Civic;
+        let technology_budget = ["pottery", "writing"]
+            .iter()
+            .map(|key| research::full_cost(&rules, &game, technology, key).unwrap())
+            .sum();
+        research::credit_income(&rules, &mut game, actor, technology, technology_budget).unwrap();
+        let civic_budget = research::full_cost(&rules, &game, civic, "code_of_laws").unwrap();
+        research::credit_income(&rules, &mut game, actor, civic, civic_budget).unwrap();
+        let mut managed = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
+        let mut named = Simulator::new(rules, game).unwrap();
+
+        let compare = |managed: &mut Simulator, named: &mut Simulator, command: Command| {
+            let mut session = managed.decision_session();
+            let legal = session.decision_frame().unwrap();
+            let named_legal = named.decision_frame().unwrap();
+            assert_eq!(
+                legal.action_space().representative_commands(),
+                named_legal.action_space().representative_commands(),
+            );
+            assert!(
+                legal.action_space().contains(&command),
+                "expected a legal command: {command:?}",
+            );
+            let description = format!("{command:?}");
+            let expected = named.execute(actor, command.clone()).unwrap();
+            let actual = session.execute(actor, command).unwrap();
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(expected).unwrap(),
+            );
+            assert_eq!(session.game().rng, named.game.rng);
+            assert_publication_equivalent(session.game(), &named.game, &description);
+        };
+        compare(
+            &mut managed,
+            &mut named,
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        );
+        compare(
+            &mut managed,
+            &mut named,
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        );
+        let policies = named
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .representative_commands()
+            .into_iter()
+            .find(|command| matches!(command, Command::SetPolicies { .. }))
+            .unwrap();
+        compare(&mut managed, &mut named, policies);
+
+        for simulator in [&mut managed, &mut named] {
+            Arc::make_mut(&mut simulator.rules).technologies.insert(
+                "aaa_custom".into(),
+                ResearchDef {
+                    cost: 100,
+                    ..Default::default()
+                },
+            );
+        }
+        let saved = managed.snapshot_json().unwrap();
+        assert_eq!(saved, named.snapshot_json().unwrap());
+        let mut restored =
+            Simulator::from_snapshot_json(Arc::clone(&managed.rules), &saved).unwrap();
+        assert_eq!(saved, restored.snapshot_json().unwrap());
+        let command = Command::ChooseResearchDestination {
+            kind: technology,
+            destination: "writing".into(),
+        };
+        compare(&mut managed, &mut restored, command);
+        let player = managed.game.players.get(actor).unwrap();
+        assert!(player.technologies.contains("writing"));
+        assert_eq!(
+            managed.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -270,6 +374,7 @@ impl Simulator {
     pub fn decision_session(&mut self) -> DecisionSession<'_> {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
+        research.bind_completions(&mut self.game);
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,
@@ -495,11 +600,7 @@ pub(crate) fn grant_research_with_planning(
     let p = game.players.get_mut(actor).ok_or("unknown player")?;
     let kind = crate::research::ResearchKind::from_civic(civic);
     let repeatable = key == kind.repeatable_key();
-    let changed = if civic {
-        p.civics.insert(key.into())
-    } else {
-        p.technologies.insert(key.into())
-    };
+    let changed = kind.insert_completion(p, key);
     let track = kind.track_mut(p);
     if !changed {
         if !repeatable {

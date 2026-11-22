@@ -372,16 +372,13 @@ pub(super) fn initialize_major(
     player.diplomatic_victory_points = profile.diplomatic_points;
     player.opening_traders = profile.traders;
     for kind in ResearchKind::ALL {
-        let completed = match kind {
-            ResearchKind::Technology => &mut player.technologies,
-            ResearchKind::Civic => &mut player.civics,
-        };
-        completed.extend(
-            kind.definitions(rules)
-                .iter()
-                .filter(|(key, def)| def.era < start.era() && key.as_str() != kind.repeatable_key())
-                .map(|(key, _)| key.clone()),
-        );
+        for (key, _) in kind
+            .definitions(rules)
+            .iter()
+            .filter(|(key, def)| def.era < start.era() && key.as_str() != kind.repeatable_key())
+        {
+            kind.insert_completion(player, key);
+        }
     }
     player.free_configuration = player.civics.contains("code_of_laws");
     let civ_boosts = civilization::complete::starting_technology_boosts(rules, player);

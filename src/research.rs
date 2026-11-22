@@ -1,5 +1,6 @@
 //! Item-specific science and culture investment for the approximate simulator.
 pub mod layout;
+pub mod membership;
 pub mod planning;
 
 use std::{cmp::Ordering, collections::BTreeMap};
@@ -55,6 +56,13 @@ impl ResearchKind {
         match self {
             Self::Technology => player.technologies.contains(key),
             Self::Civic => player.civics.contains(key),
+        }
+    }
+
+    pub(crate) fn insert_completion(self, player: &mut Player, key: &str) -> bool {
+        match self {
+            Self::Technology => player.technologies.insert_key(key),
+            Self::Civic => player.civics.insert_key(key),
         }
     }
 
