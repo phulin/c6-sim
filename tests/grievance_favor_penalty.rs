@@ -5,7 +5,7 @@ use c6_sim::{
     ids::PlayerId,
     model::Game,
     rules::Ruleset,
-    setup::{GameConfig, new_game_with_roster},
+    setup::{GameConfig, GameSpeed, new_game_with_roster},
     systems,
 };
 
@@ -53,13 +53,16 @@ fn settle_favor(rules: &Ruleset, game: &mut Game) -> i32 {
 #[test]
 fn grievance_favor_deduction_at_threshold_ramp_and_cap() {
     let (rules, mut game) = fixture();
+    game.systems.environment.speed_percent = GameSpeed::Online.percent();
     for (grievances, deduction) in [
         (199, 0),
-        (200, 1),
-        (249, 1),
-        (250, 2),
-        (649, 9),
-        (650, 10),
+        (200, 0),
+        (249, 0),
+        (250, 1),
+        (299, 1),
+        (300, 2),
+        (699, 9),
+        (700, 10),
         (2000, 10),
     ] {
         game.systems.diplomacy.grievances.clear();
@@ -74,24 +77,32 @@ fn grievance_favor_deduction_at_threshold_ramp_and_cap() {
 }
 
 #[test]
-fn grievance_favor_sums_positive_balances_owed_to_living_majors() {
+fn grievance_favor_offsets_signed_balances_across_living_majors() {
     let (rules, mut game) = fixture();
-    add_grievances(&mut game, FIRST, OWNER, 150, "first transgression");
-    add_grievances(&mut game, FIRST, OWNER, 150, "second transgression");
+    game.players.get_mut(OWNER).unwrap().met.remove(&SECOND);
+    game.players.get_mut(SECOND).unwrap().met.remove(&OWNER);
+    game.players.get_mut(OWNER).unwrap().team = Some(0);
+    game.players.get_mut(THIRD).unwrap().team = Some(0);
+    game.diplomacy.relation_mut(OWNER, FIRST).at_war = true;
+
+    add_grievances(&mut game, FIRST, OWNER, 450, "wartime transgression");
     game.systems.diplomacy.grievances.push(Grievance {
         victim: OWNER,
         offender: FIRST,
         turn: game.turn,
-        remaining: 175,
+        remaining: 50,
         reason: "reciprocal balance".into(),
     });
-    add_grievances(&mut game, SECOND, OWNER, 75, "other creditor");
-    add_grievances(&mut game, OWNER, THIRD, 500, "unrelated counter-grievances");
+    add_grievances(&mut game, OWNER, SECOND, 100, "credit against unmet major");
+    add_grievances(&mut game, OWNER, THIRD, 50, "credit against teammate");
     add_grievances(&mut game, CITY_STATE, OWNER, 1000, "city-state creditor");
 
     assert_eq!(settle_favor(&rules, &mut game), -1);
     game.turn += 1;
     game.players.get_mut(SECOND).unwrap().alive = false;
+    assert_eq!(settle_favor(&rules, &mut game), -3);
+    game.turn += 1;
+    game.players.get_mut(FIRST).unwrap().alive = false;
     assert_eq!(settle_favor(&rules, &mut game), 0);
 }
 
@@ -110,7 +121,7 @@ fn grievance_deduction_composes_with_favor_income_and_nobel_scoring() {
         resolved: false,
     });
 
-    add_grievances(&mut game, FIRST, OWNER, 200, "test transgression");
+    add_grievances(&mut game, FIRST, OWNER, 250, "test transgression");
     assert_eq!(settle_favor(&rules, &mut game), 1);
     assert_eq!(game.systems.congress.scored[0].scores[&OWNER], 1_000);
 
@@ -140,6 +151,7 @@ fn aid_round_penalties_follow_enrollment_and_emergency_kind() {
         let (rules, mut game) = fixture();
         game.systems.congress.last_session = 1;
         add_grievances(&mut game, SECOND, OWNER, 250, "competitor transgression");
+        add_grievances(&mut game, OWNER, THIRD, 250, "credit against another major");
         add_grievances(&mut game, FIRST, THIRD, 250, "another transgression");
         game.systems.environment.emissions.insert(OWNER, 12_000);
         if military {

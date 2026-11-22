@@ -872,6 +872,19 @@ fn start_emergency_diplomacy(game: &mut Game, index: usize) {
         }
     }
 }
+fn aid_request_grievance_penalty(game: &Game, actor: PlayerId) -> i64 {
+    let total = game
+        .players
+        .iter()
+        .filter(|(id, player)| *id != actor && player.alive && player.kind == PlayerKind::Major)
+        .map(|(victim, _)| i64::from(crate::diplomacy::grievances(game, victim, actor)))
+        .sum::<i64>();
+    if total < 200 {
+        return 0;
+    }
+    (1 + (total - 200) / 50).min(10)
+}
+
 fn score_emergency_round(game: &mut Game, index: usize) {
     let c = &game.systems.congress.competitions[index];
     if c.last_scored_turn >= game.turn {
@@ -895,8 +908,8 @@ fn score_emergency_round(game: &mut Game, index: usize) {
             };
             war - if matches!(kind, EmergencyKind::Aid { .. }) {
                 let pollution = pollution_favor_penalty(game, actor);
-                let grievances = crate::diplomacy::grievance_favor_penalty(game, actor);
-                (i64::from(pollution) + i64::from(grievances)) * 2000
+                let grievances = aid_request_grievance_penalty(game, actor);
+                (i64::from(pollution) + grievances) * 2000
             } else {
                 0
             }

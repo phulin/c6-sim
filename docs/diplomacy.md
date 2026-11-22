@@ -44,6 +44,8 @@ Spies travel, establish networks, conduct offensive missions and counterspy. Ins
 
 ## World Congress
 
+Recurring Diplomatic Favor falls by one point at 250 net Grievances owed to other living major civilizations, then by one more per 50, up to ten points. Grievances a player holds against any of those civilizations offset the total.
+
 Ordinary sessions start in the Medieval World Era, with a speed-scaled cadence. External policies pick sides, targets, vote counts or abstention. The first vote is free and additional votes cost Diplomatic Favor. An unanswered required ballot blocks ending the player's turn. Sessions can span activations. Active resolutions alter real rules until expiry, including costs, yields, policy slots, pressure, diplomatic effects and eligibility. Matching a winning outcome and target can award a Diplomatic Victory Point. Modern sessions can vote to add or remove victory points. [World Congress reference](https://civilization.fandom.com/wiki/World_Congress_(Civ6))
 
 Tied sides and targets use the highest percentage of available Diplomatic Favor spent, then the least Favor remaining. The simulator measures remaining Favor at session close before refunds and uses the lowest player ID for exact ties. [Gathering Storm FAQ](https://support.civilization.com/hc/en-us/articles/37663317924883-Civilization-VI-Gathering-Storm-FAQ) · [June 2019 patch notes](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019)
