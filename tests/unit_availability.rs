@@ -1325,23 +1325,40 @@ fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
         40
     );
 
-    // The single precheck now passes. Popping the old front lets Scout book twenty.
-    // The Corps can then book thirty, crossing both other reservations at the live quote.
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), 60);
-    production::add(&s.rules, &mut s.game, city, 100).unwrap();
-    let c = s.game.cities.get(city).unwrap();
-    assert_eq!(c.production.as_ref(), Some(&successor));
-    assert_eq!(c.production_bank.queue, [waiting]);
-    assert_eq!(c.production_bank.invested(&old), -100);
-    assert_eq!(c.production_bank.invested(&successor), 100);
-    let p = s.game.players.get(actor).unwrap();
-    assert_eq!(p.resources["iron"], 30);
-    assert_eq!(p.reserved_resources["iron"], 30);
+    // The single precheck now passes. The Scout books first after the old Corps retires.
+    for (scout_cost, accepts_corps, reserved_after_debit) in [(20, true, 30), (21, false, 22)] {
+        let mut rules = s.rules.clone();
+        let mut game = s.game.clone();
+        Arc::make_mut(&mut rules)
+            .units
+            .get_mut("scout")
+            .unwrap()
+            .resource_cost
+            .as_mut()
+            .unwrap()
+            .acquisition = scout_cost;
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("iron".into(), 60);
+        production::add(&rules, &mut game, city, 100).unwrap();
+
+        let c = game.cities.get(city).unwrap();
+        if accepts_corps {
+            assert_eq!(c.production.as_ref(), Some(&successor));
+            assert_eq!(c.production_bank.queue, std::slice::from_ref(&waiting));
+        } else {
+            // Rejecting the Corps brings back the Scout, which books again.
+            assert_eq!(c.production.as_ref(), Some(&waiting));
+            assert!(c.production_bank.queue.is_empty());
+        }
+        assert_eq!(c.production_bank.invested(&old), -100);
+        assert_eq!(c.production_bank.invested(&successor), 100);
+        let p = game.players.get(actor).unwrap();
+        assert_eq!(p.resources["iron"], 30);
+        assert_eq!(p.reserved_resources["iron"], reserved_after_debit);
+    }
 }
 
 #[test]
