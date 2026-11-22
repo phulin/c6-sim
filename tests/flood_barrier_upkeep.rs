@@ -15,7 +15,7 @@ const OWNER: PlayerId = PlayerId(0);
 const PARTNER: PlayerId = PlayerId(1);
 const BARRIER: &str = "flood_barrier";
 
-fn fixture() -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
+fn fixture(owner: PlayerId) -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
     let mut rules = Ruleset::stock();
     rules.technologies.get_mut("pottery").unwrap().cost = 1_000_000;
     rules.civics.get_mut("code_of_laws").unwrap().cost = 1_000_000;
@@ -38,14 +38,18 @@ fn fixture() -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
     )
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    if owner == PARTNER {
+        prepare_turn(&mut sim, OWNER, None);
+        sim.execute(OWNER, Command::EndTurn).unwrap();
+    }
     let found_city = sim
         .decision()
         .legal_commands
         .into_iter()
         .find(|command| matches!(command, Command::FoundCity { .. }))
         .unwrap();
-    sim.execute(OWNER, found_city).unwrap();
-    let city = sim.game.players.get(OWNER).unwrap().cities[0];
+    sim.execute(owner, found_city).unwrap();
+    let city = sim.game.players.get(owner).unwrap().cities[0];
     let state = sim.game.cities.get(city).unwrap();
     let center = state.districts[0];
     let mut lowland_plots = state
@@ -60,7 +64,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
     for (actor, other) in [(OWNER, PARTNER), (PARTNER, OWNER)] {
         sim.game.players.get_mut(actor).unwrap().met.insert(other);
     }
-    sim.game.players.get_mut(OWNER).unwrap().gold = 3000;
+    sim.game.players.get_mut(owner).unwrap().gold = 3000;
     sim.game.turn = 2;
     sim.game
         .districts
@@ -68,7 +72,7 @@ fn fixture() -> (Simulator, CityId, DistrictId, [PlotId; 3]) {
         .unwrap()
         .buildings
         .install(BARRIER.into());
-    prepare_turn(&mut sim, OWNER, Some(city));
+    prepare_turn(&mut sim, owner, Some(city));
     (sim, city, center, plots)
 }
 
@@ -122,7 +126,7 @@ fn gold(sim: &Simulator, actor: PlayerId) -> i32 {
 
 #[test]
 fn treasury_and_budget_quote_live_lowlands_and_operating_status() {
-    let (mut sim, _, center, [first, second, submerged]) = fixture();
+    let (mut sim, _, center, [first, second, submerged]) = fixture(OWNER);
     let baseline = |sim: &Simulator| {
         let mut baseline = fork(sim);
         baseline
@@ -141,8 +145,14 @@ fn treasury_and_budget_quote_live_lowlands_and_operating_status() {
             budget(&absent, OWNER).net_income - budget(&barrier, OWNER).net_income,
             i64::from(expected),
         );
-        barrier.execute(OWNER, Command::EndTurn).unwrap();
-        absent.execute(OWNER, Command::EndTurn).unwrap();
+        for state in [&mut absent, &mut barrier] {
+            let before = gold(state, OWNER);
+            state.execute(OWNER, Command::EndTurn).unwrap();
+            assert_eq!(gold(state, OWNER), before);
+            prepare_turn(state, PARTNER, None);
+            state.execute(PARTNER, Command::EndTurn).unwrap();
+            assert_eq!(state.game.active_player, OWNER);
+        }
         assert_eq!(gold(&absent, OWNER) - gold(&barrier, OWNER), expected);
     };
 
@@ -175,7 +185,7 @@ fn treasury_and_budget_quote_live_lowlands_and_operating_status() {
 
 #[test]
 fn transferred_barrier_charges_the_current_owner() {
-    let (mut sim, city, center, [lowland, ..]) = fixture();
+    let (mut sim, city, center, [lowland, ..]) = fixture(OWNER);
     let environment = &mut sim.game.systems.environment;
     environment.climate_phase = 4;
     environment.hazards.entry(lowland).or_default().lowland = Some(3);
@@ -212,18 +222,23 @@ fn transferred_barrier_charges_the_current_owner() {
 
 #[test]
 fn offer_budget_shares_immediate_gold_and_requotes_at_consent() {
-    let (mut sim, _, _, [first, second, _]) = fixture();
+    check_offer_budget(OWNER, PARTNER);
+    check_offer_budget(PARTNER, OWNER);
+}
+
+fn check_offer_budget(owner: PlayerId, partner: PlayerId) {
+    let (mut sim, _, _, [first, second, _]) = fixture(owner);
     let environment = &mut sim.game.systems.environment;
     environment.climate_phase = 1;
     for plot in [first, second] {
         environment.hazards.entry(plot).or_default().lowland = Some(3);
     }
-    let treasury = gold(&sim, OWNER);
-    let installment = i32::try_from(budget(&sim, OWNER).net_income).unwrap();
+    let treasury = gold(&sim, owner);
+    let installment = i32::try_from(budget(&sim, owner).net_income).unwrap();
     assert!(installment > 0);
     let offer = |gold, gold_per_turn| {
         Command::System(SystemCommand::Diplomacy(diplomacy::Command::Propose {
-            target: PARTNER,
+            target: partner,
             give: Terms {
                 gold,
                 gold_per_turn,
@@ -236,40 +251,54 @@ fn offer_budget_shares_immediate_gold_and_requotes_at_consent() {
     let above_limit = offer(treasury, installment + 1);
     let at_limit = offer(treasury, installment);
     let with_cash_left = offer(treasury - 10, installment + 1);
-    let view = observe_with_rules(&sim.rules, &sim.game, OWNER).unwrap();
+    let view = observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
     let actions = from_observation(&sim.rules, &view);
     assert!(!actions.contains(&above_limit));
     assert!(actions.contains(&at_limit));
     assert!(actions.contains(&with_cash_left));
     let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(OWNER, above_limit).is_err());
+    assert!(sim.execute(owner, above_limit).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
-    assert!(sim.validate(OWNER, &with_cash_left).is_ok());
-    sim.execute(OWNER, at_limit).unwrap();
+    assert!(sim.validate(owner, &with_cash_left).is_ok());
+    sim.execute(owner, at_limit).unwrap();
+    sim.execute(owner, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, partner);
+    assert_eq!(gold(&sim, owner), treasury);
+    if partner == PARTNER {
+        prepare_turn(&mut sim, partner, None);
+    }
 
     let mut higher_sea = fork(&sim);
     higher_sea.game.systems.environment.climate_phase = 2;
-    let respond = diplomacy::Command::Respond {
+    let respond = Command::System(SystemCommand::Diplomacy(diplomacy::Command::Respond {
         offer: 0,
         accept: true,
-    };
-    for (state, outcome, remaining_gold) in [
-        (&mut higher_sea, OfferOutcome::Unavailable, treasury),
-        (&mut sim, OfferOutcome::Accepted, 0),
+    }));
+    let before_consent = gold(&sim, partner);
+    for (state, outcome, paying_gold, received_gold) in [
+        (&mut higher_sea, OfferOutcome::Unavailable, treasury, 0),
+        (&mut sim, OfferOutcome::Accepted, 0, treasury),
     ] {
-        diplomacy::apply_checked(&state.rules, &mut state.game, PARTNER, respond.clone()).unwrap();
+        state.execute(partner, respond.clone()).unwrap();
         assert_eq!(
             state.game.systems.diplomacy.offers[0].outcome,
             Some(outcome)
         );
-        assert_eq!(gold(state, OWNER), remaining_gold);
+        assert_eq!(gold(state, owner), paying_gold);
+        assert_eq!(gold(state, partner), before_consent + received_gold);
     }
     assert!(higher_sea.game.systems.diplomacy.treaties.is_empty());
-    sim.execute(OWNER, Command::EndTurn).unwrap();
-    assert_eq!(gold(&sim, OWNER), installment);
-    prepare_turn(&mut sim, PARTNER, None);
-    let partner_gold = gold(&sim, PARTNER);
-    sim.execute(PARTNER, Command::EndTurn).unwrap();
-    assert_eq!(gold(&sim, OWNER), 0);
-    assert_eq!(gold(&sim, PARTNER), partner_gold + installment);
+    let consent_round = sim.game.turn;
+    let partner_gold = gold(&sim, partner);
+    sim.execute(partner, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, owner);
+    if owner == PARTNER {
+        assert_eq!(sim.game.turn, consent_round);
+        assert_eq!(gold(&sim, owner), installment);
+        assert_eq!(gold(&sim, partner), partner_gold);
+        sim.execute(owner, Command::EndTurn).unwrap();
+    }
+    assert_eq!(sim.game.turn, consent_round + 1);
+    assert_eq!(gold(&sim, owner), 0);
+    assert_eq!(gold(&sim, partner), partner_gold + installment);
 }
