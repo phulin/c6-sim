@@ -311,6 +311,11 @@ fn session_complete(game: &Game) -> bool {
             .all(|p| s.agenda.iter().all(|a| a.ballots.contains_key(p)))
     })
 }
+fn next_regular_session_turn(game: &Game) -> Option<u32> {
+    let opened = game.systems.congress.last_session;
+    (opened != 0).then(|| opened.saturating_add(scaled_turns(game, 30)))
+}
+
 fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let previous_slots: Vec<_> = majors(game)
         .into_iter()
@@ -322,6 +327,10 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         })
         .collect();
     let s = game.systems.congress.session.take().unwrap();
+    // Without a recorded regular opening, Congress is already due.
+    let scored_deadline = next_regular_session_turn(game)
+        .map(|next| next.saturating_sub(1))
+        .filter(|deadline| *deadline > game.turn);
     // Use session-close balances for every agenda item, before refunds and effects.
     let remaining_favor: BTreeMap<_, _> = game
         .players
@@ -464,7 +473,14 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                             .map(|_| *id)
                     })
                     .collect();
-                start_scored(game, kind, members);
+                // Late ballots can leave no scoring turns before the next regular session.
+                if let Some(deadline) = scored_deadline {
+                    start_scored(game, kind, deadline, members);
+                } else {
+                    events.push(format!(
+                        "Scored competition {kind:?} skipped because no scoring turns remain"
+                    ));
+                }
             }
         } else if e.resolution != Resolution::DiplomaticVictory {
             if e.resolution == Resolution::TradePolicy && e.side == Side::B {
@@ -529,13 +545,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     if session_complete(game) {
         events.extend(resolve(rules, game));
     }
-    let due = game.systems.congress.last_session == 0
-        || game.turn
-            >= game
-                .systems
-                .congress
-                .last_session
-                .saturating_add(scaled_turns(game, 30));
+    let due = next_regular_session_turn(game).is_none_or(|next| game.turn >= next);
     if game.systems.congress.session.is_none() && due && game.world.era >= Era::Medieval {
         let agenda = regular_agenda(rules, game);
         if !agenda.is_empty() {

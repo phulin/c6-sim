@@ -8,15 +8,20 @@ use c6_sim::{
     model::*,
     production, query,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
 };
 use std::collections::BTreeMap;
 
 fn fixture() -> (Ruleset, Game) {
+    fixture_with_speed(GameSpeed::Standard)
+}
+
+fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     let rules = stock_ruleset();
     let mut game = new_game(
         &rules,
         GameConfig {
+            game_speed,
             width: 24,
             height: 16,
             major_players: 4,
@@ -100,8 +105,8 @@ fn vote(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: c::Command) 
     c::apply(rules, game, actor, command);
 }
 
-/// Find this category via ordinary scheduling, then use only the exposed ballots.
-fn start(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+/// Find this category via ordinary scheduling.
+fn open_session_for(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
     for seed in 0..256 {
         game.systems.congress.session = None;
         game.systems.congress.last_session = 0;
@@ -130,7 +135,18 @@ fn start(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
             .iter()
             .any(|agenda| agenda.resolution == Resolution::ScoredCompetition(kind))
     );
-    for actor in [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)] {
+}
+
+fn approve_competition(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+    let participants = game
+        .systems
+        .congress
+        .session
+        .as_ref()
+        .unwrap()
+        .participants
+        .clone();
+    for actor in participants {
         for option in c::ballot_options(rules, game, actor) {
             let command = if option.resolution == Resolution::ScoredCompetition(kind) {
                 c::Command::Vote {
@@ -152,6 +168,11 @@ fn start(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
         }
     }
     assert!(game.systems.congress.session.is_none());
+}
+
+fn start(rules: &Ruleset, game: &mut Game, kind: ScoredKind) {
+    open_session_for(rules, game, kind);
+    approve_competition(rules, game, kind);
     assert_eq!(
         game.systems.congress.scored.last().unwrap().members,
         [PlayerId(0), PlayerId(1), PlayerId(2)]
@@ -207,7 +228,7 @@ fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
         let rng = serde_json::to_string(&game.rng).unwrap();
         let public = c::observe(&rules, &game, PlayerId(3));
         assert_eq!(public.scored[0].kind, kind);
-        assert_eq!(public.scored[0].deadline, game.turn + 30);
+        assert_eq!(public.scored[0].deadline, game.turn + 29);
         assert_eq!(serde_json::to_string(&game.rng).unwrap(), rng);
     }
     let (rules, mut game) = fixture();
@@ -235,6 +256,125 @@ fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
     assert!(!ScoredKind::WorldsFair.available_in(Era::Industrial, true));
     assert!(!ScoredKind::WorldGames.available_in(Era::Modern, true));
     assert!(!ScoredKind::InternationalSpaceStation.available_in(Era::Atomic, true));
+}
+
+#[test]
+fn competition_awards_on_the_round_before_the_next_regular_session() {
+    for (speed, interval, ballot_delay) in [(GameSpeed::Standard, 30, 0), (GameSpeed::Quick, 21, 2)]
+    {
+        let (rules, mut game) = fixture_with_speed(speed);
+        let actor = PlayerId(0);
+        let city = game.players.get(actor).unwrap().cities[0];
+        let kind = ScoredKind::WorldGames;
+        district(&mut game, city, "entertainment_complex", &["stadium"]);
+        open_session_for(&rules, &mut game, kind);
+        let opened = game.systems.congress.session.as_ref().unwrap().opened;
+        assert_eq!(opened, game.turn);
+        for _ in 0..ballot_delay {
+            game.turn += 1;
+            c::on_round(&rules, &mut game);
+        }
+        approve_competition(&rules, &mut game, kind);
+        assert_eq!(
+            game.systems.congress.scored[0].opened,
+            opened + ballot_delay
+        );
+        let deadline = opened + interval - 1;
+        assert_eq!(game.systems.congress.scored[0].deadline, deadline);
+        while game.turn < deadline - 1 {
+            game.turn += 1;
+            c::on_round(&rules, &mut game);
+        }
+        assert!(game.systems.congress.session.is_none());
+        assert!(!game.systems.congress.scored[0].resolved);
+        assert!(c::competition_project_allowed(
+            &game,
+            actor,
+            "train_athletes"
+        ));
+        assert_eq!(
+            game.players.get(actor).unwrap().diplomatic_victory_points,
+            0
+        );
+
+        game.turn += 1;
+        let events = c::on_round(&rules, &mut game);
+        assert!(
+            events
+                .iter()
+                .any(|event| event == "Scored competition WorldGames completed")
+        );
+        assert!(game.systems.congress.session.is_none());
+        assert!(game.systems.congress.scored[0].resolved);
+        assert_eq!(
+            game.systems.congress.scored[0].scores[&actor],
+            i64::from(deadline - opened - ballot_delay) * 1000
+        );
+        assert!(!c::competition_project_allowed(
+            &game,
+            actor,
+            "train_athletes"
+        ));
+        assert_eq!(
+            game.players.get(actor).unwrap().diplomatic_victory_points,
+            1
+        );
+
+        game.turn += 1;
+        c::on_round(&rules, &mut game);
+        assert_eq!(
+            game.systems.congress.session.as_ref().unwrap().opened,
+            opened + interval
+        );
+        assert_eq!(
+            game.players.get(actor).unwrap().diplomatic_victory_points,
+            1
+        );
+    }
+}
+
+#[test]
+fn authored_agenda_and_late_ballots_respect_the_competition_cutoff() {
+    let (rules, mut game) = fixture();
+    let opened = game.turn;
+    let kind = ScoredKind::WorldGames;
+    game.systems.congress.session = Some(Session {
+        opened,
+        participants: vec![PlayerId(0)],
+        agenda: vec![Agenda {
+            resolution: Resolution::ScoredCompetition(kind),
+            ballots: BTreeMap::new(),
+        }],
+    });
+    let mut no_calendar = game.clone();
+    game.systems.congress.last_session = opened;
+    let mut late = game.clone();
+    game.turn = opened + 1;
+    approve_competition(&rules, &mut game, kind);
+    assert_eq!(game.systems.congress.scored[0].deadline, opened + 29);
+    c::validate_state(&rules, &game).unwrap();
+
+    approve_competition(&rules, &mut no_calendar, kind);
+    assert!(no_calendar.systems.congress.scored.is_empty());
+    no_calendar.turn += 1;
+    c::on_round(&rules, &mut no_calendar);
+    assert!(no_calendar.systems.congress.session.is_some());
+
+    late.turn = opened + 29;
+    approve_competition(&rules, &mut late, kind);
+    assert_eq!(late.systems.congress.history[0].side, Side::A);
+    assert!(late.systems.congress.scored.is_empty());
+    assert!(!c::competition_project_allowed(
+        &late,
+        PlayerId(0),
+        "train_athletes"
+    ));
+    late.turn += 1;
+    c::on_round(&rules, &mut late);
+    assert_eq!(
+        late.systems.congress.session.as_ref().unwrap().opened,
+        late.turn
+    );
 }
 
 #[test]
@@ -699,7 +839,7 @@ fn literature_prize_changes_concert_tourism_for_an_already_purchased_band() {
 }
 
 #[test]
-fn thirty_round_clock_replays_and_prizes_do_not_score_the_closed_competition() {
+fn competition_clock_replays_and_prizes_do_not_score_the_closed_competition() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let city = game.players.get(actor).unwrap().cities[0];
@@ -712,12 +852,12 @@ fn thirty_round_clock_replays_and_prizes_do_not_score_the_closed_competition() {
     }
     let mut replay: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     for state in [&mut game, &mut replay] {
-        for _ in 0..15 {
+        for _ in 0..14 {
             state.turn += 1;
             c::on_round(&rules, state);
             c::on_round(&rules, state);
         }
-        assert_eq!(state.systems.congress.scored[0].scores[&actor], 30_000);
+        assert_eq!(state.systems.congress.scored[0].scores[&actor], 29_000);
         assert!(state.systems.congress.scored[0].resolved);
     }
     assert_eq!(

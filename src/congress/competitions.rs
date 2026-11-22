@@ -11,11 +11,15 @@ pub struct ScoredCompetition {
     pub last_scored_turn: u32,
     pub resolved: bool,
 }
-pub(super) fn start_scored(game: &mut Game, kind: ScoredKind, members: Vec<PlayerId>) {
+pub(super) fn start_scored(
+    game: &mut Game,
+    kind: ScoredKind,
+    deadline: u32,
+    members: Vec<PlayerId>,
+) {
     if members.is_empty() {
         return;
     }
-    let deadline = game.turn.saturating_add(scaled_turns(game, 30));
     let scores = members.iter().map(|id| (*id, 0)).collect();
     game.systems.congress.scored.push(ScoredCompetition {
         kind,
