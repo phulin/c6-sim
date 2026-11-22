@@ -1,4 +1,5 @@
 //! Independent public-reference rules. These tests make no native parity claim.
+use super::owner_activation::next_activation;
 use c6_sim::{
     action_space::{ActionFamily, Availability},
     congress::{self as congress, *},
@@ -486,23 +487,13 @@ fn border_ban_preserves_culture_bank_and_district_completion_bombs_its_city() {
                 city: id,
                 production: Production::District {
                     kind: "campus".into(),
-                    plot, layout: Default::default() },
+                    plot,
+                    layout: Default::default(),
+                },
             },
         )
         .unwrap();
-    for command in simulator.decision().legal_commands {
-        if matches!(command, EngineCommand::ChooseResearch { .. }) {
-            simulator.execute(ACTOR, command).unwrap();
-            break;
-        }
-    }
-    for command in simulator.decision().legal_commands {
-        if matches!(command, EngineCommand::ChooseCivic { .. }) {
-            simulator.execute(ACTOR, command).unwrap();
-            break;
-        }
-    }
-    simulator.execute(ACTOR, EngineCommand::EndTurn).unwrap();
+    next_activation(&mut simulator, ACTOR);
     assert_eq!(simulator.game.board.get(bombed).unwrap().owner, Some(ACTOR));
     assert!(
         simulator

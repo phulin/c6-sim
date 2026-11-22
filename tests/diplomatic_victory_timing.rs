@@ -268,6 +268,11 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
     .unwrap();
 
     assert_eq!(end_first_turn(&mut sim, A).next_player, Some(B));
+    assert_eq!(points(&sim, A), 19);
+    assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));
+    assert_eq!(points(&sim, A), 19);
+
+    assert_eq!(end_first_turn(&mut sim, C).next_player, None);
     assert_eq!(points(&sim, A), 20);
     assert!(
         sim.game
@@ -276,8 +281,6 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
             .completed_wonder_grants
             .contains(wonder)
     );
-    assert_eq!(end_first_turn(&mut sim, B).next_player, Some(C));
-    assert_eq!(end_first_turn(&mut sim, C).next_player, None);
     assert_eq!(sim.game.world.winner.as_ref().unwrap().player, A);
 }
 

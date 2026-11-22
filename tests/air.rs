@@ -2,6 +2,8 @@
 mod configuration_fixture;
 #[path = "support/legacy_fortifications.rs"]
 mod legacy_fortifications;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 use c6_sim::{
     air::{self, Base, Command, Device, Launcher, Target},
     content::stock_ruleset,
@@ -1524,25 +1526,8 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         rules.projects["manhattan_project"].cost,
     )
     .unwrap();
-    sim.execute(actor, Core::EndTurn).unwrap();
+    owner_activation::next_activation(&mut sim, actor);
     assert!(sim.game.systems.air.arsenals[&actor].manhattan);
-    let other = sim.game.active_player;
-    sim.execute(
-        other,
-        Core::ChooseResearch {
-            technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    sim.execute(
-        other,
-        Core::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    sim.execute(other, Core::EndTurn).unwrap();
-    assert_eq!(sim.game.active_player, actor);
     sim.execute(
         actor,
         Core::SetProduction {
@@ -1558,7 +1543,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
         rules.projects["build_nuclear_device"].cost,
     )
     .unwrap();
-    sim.execute(actor, Core::EndTurn).unwrap();
+    owner_activation::next_activation(&mut sim, actor);
     assert_eq!(sim.game.systems.air.arsenals[&actor].nuclear, 1);
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources["uranium"],

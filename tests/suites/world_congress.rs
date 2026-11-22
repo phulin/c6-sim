@@ -12,3 +12,5 @@ mod congress_complete;
 mod congress_ordinary;
 #[path = "../diplomatic_victory_timing.rs"]
 mod diplomatic_victory_timing;
+#[path = "../support/owner_activation.rs"]
+mod owner_activation;
