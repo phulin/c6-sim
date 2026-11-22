@@ -619,6 +619,71 @@ pub(crate) fn observe_facts_with_air_access(
     actor: PlayerId,
     air_access: &crate::air::BaseAccessIndex<'_>,
 ) -> ConstructionFacts {
+    observe_catalog_facts(rules, game, actor, air_access, None)
+}
+
+pub(crate) fn observe_decision_facts(
+    rules: &Ruleset,
+    game: &Game,
+    air_access: &crate::air::BaseAccessIndex<'_>,
+    observation: &Observation,
+) -> ConstructionFacts {
+    let content = ContentAccess::indexed(rules, &observation.player);
+    observe_catalog_facts(
+        rules,
+        game,
+        observation.player_id,
+        air_access,
+        Some(&content),
+    )
+}
+
+/// Owner-wide prerequisites for the ordinary nonspatial choices. Full
+/// observations also disclose city restrictions and prices for locked content.
+fn non_spatial_catalog<'a, 'b>(
+    rules: &'a Ruleset,
+    content: Option<&'b ContentAccess<'a>>,
+) -> impl Iterator<Item = (Production, Option<&'a UnitDef>)> + use<'a, 'b> {
+    let prerequisites_met = move |requirements| {
+        content.is_none_or(|content| super::requirements_met(content.player, requirements))
+    };
+    rules
+        .units
+        .iter()
+        .filter(move |(key, def)| {
+            prerequisites_met(&def.requirements)
+                && content.is_none_or(|content| {
+                    unit_economy::availability_with_content(content, key)
+                        .is_some_and(unit_economy::UnitAvailability::can_acquire)
+                })
+        })
+        .flat_map(|(key, def)| {
+            crate::formation_production::orders(key)
+                .map(move |order| (Production::Unit(order), Some(def)))
+        })
+        .chain(
+            rules
+                .buildings
+                .iter()
+                .filter(move |(_, def)| prerequisites_met(&def.requirements))
+                .map(|(key, _)| (Production::Building(key.clone()), None)),
+        )
+        .chain(
+            rules
+                .projects
+                .iter()
+                .filter(move |(_, def)| prerequisites_met(&def.requirements))
+                .map(|(key, _)| (Production::Project(key.clone()), None)),
+        )
+}
+
+fn observe_catalog_facts(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    air_access: &crate::air::BaseAccessIndex<'_>,
+    content: Option<&ContentAccess<'_>>,
+) -> ConstructionFacts {
     let mut facts = placement_facts(game, actor);
     facts.district_pricing = crate::district_pricing::context(rules, game, actor);
     // All ordinary unit choices share this one owner-wide fact, independent of city count.
@@ -636,16 +701,25 @@ pub(crate) fn observe_facts_with_air_access(
     let items = OnceCell::new();
     for (id, c) in game.cities.iter().filter(|(_, c)| c.owner == actor) {
         let items = items.get_or_init(|| {
-            rules
-                .units
-                .keys()
-                .flat_map(|k| crate::formation_production::orders(k))
-                .map(Production::Unit)
-                .chain(rules.buildings.keys().cloned().map(Production::Building))
-                .chain(rules.projects.keys().cloned().map(Production::Project))
+            non_spatial_catalog(rules, content)
+                .map(|(item, _)| item)
                 .collect::<Vec<_>>()
         });
-        if let Some(mut city) = city_facts(&quotes, id, items) {
+        // Swap and retry inspect existing city commitments directly, even
+        // when the owner-wide catalog excludes them.
+        let existing_orders = content
+            .into_iter()
+            .flat_map(|_| c.production.iter().chain(&c.production_bank.queue))
+            .filter(|item| {
+                let known = match item {
+                    Production::Unit(order) => rules.units.contains_key(order.as_str()),
+                    Production::Building(key) => rules.buildings.contains_key(key),
+                    Production::Project(key) => rules.projects.contains_key(key),
+                    _ => false,
+                };
+                known && !items.contains(item)
+            });
+        if let Some(mut city) = city_facts(&quotes, id, items.iter().chain(existing_orders)) {
             city.district_purchase = district_purchase_terms(rules, game, id);
             city.air_deployment_plots = crate::air::recruitment_slots(
                 rules,
@@ -3395,36 +3469,12 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         return Vec::new();
     };
     let content = ContentAccess::indexed(rules, &o.player);
-    // Each acquisition method requires these owner-wide prerequisites. Apply
-    // them before expanding the catalog into per-city candidates.
-    let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
-    let non_spatial_items: Vec<_> = rules
-        .units
-        .iter()
-        .filter(|(key, def)| {
-            prerequisites_met(&def.requirements)
-                && unit_economy::availability_with_content(&content, key)
-                    .is_some_and(unit_economy::UnitAvailability::can_acquire)
-        })
-        .flat_map(|(key, def)| {
-            crate::formation_production::orders(key)
-                .map(move |order| (Production::Unit(order), Some((def, OnceCell::new()))))
-        })
-        .chain(
-            rules
-                .buildings
-                .iter()
-                .filter(|(_, def)| prerequisites_met(&def.requirements))
-                .map(|(key, _)| (Production::Building(key.clone()), None)),
-        )
-        .chain(
-            rules
-                .projects
-                .iter()
-                .filter(|(_, def)| prerequisites_met(&def.requirements))
-                .map(|(key, _)| (Production::Project(key.clone()), None)),
-        )
+    // Apply the owner-wide prerequisites before expanding the catalog into
+    // per-city candidates.
+    let non_spatial_items: Vec<_> = non_spatial_catalog(rules, Some(&content))
+        .map(|(item, unit)| (item, unit.map(|def| (def, OnceCell::new()))))
         .collect();
+    let prerequisites_met = |requirements| super::requirements_met(&o.player, requirements);
     // These gates apply to new sites and to existing commitments. Apply them
     // once per observation before expanding each catalog key across territory.
     let district_discovery = DistrictDiscovery::new(&content);
@@ -3768,6 +3818,118 @@ mod tests {
         setup::{GameConfig, StartEra, new_game},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn decision_facts_keep_local_orders_and_observed_resource_unlocks() {
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut sim = Simulator::new(rules, game).unwrap();
+        let actor = sim.game.active_player;
+        let founding = sim
+            .decision()
+            .legal_commands
+            .into_iter()
+            .find(|c| matches!(c, Command::FoundCity { .. }))
+            .unwrap();
+        sim.execute(actor, founding).unwrap();
+        let player = sim.game.players.get(actor).unwrap();
+        let city = player.capital.unwrap();
+        assert!(!player.resources.contains_key("silk"));
+
+        let active = UnitOrder::new("swordsman", UnitFormation::CorpsOrFleet);
+        let c = sim.game.cities.get_mut(city).unwrap();
+        c.production = Some(Production::Unit(active.clone()));
+        c.production_bank.queue = vec![
+            Production::Building("shipyard".into()),
+            Production::Project("launch_moon_landing".into()),
+        ];
+        sim.game.board.get_mut(c.plot).unwrap().resource = Some("silk".into());
+        let rules = Arc::make_mut(&mut sim.rules);
+        rules
+            .units
+            .get_mut("builder")
+            .unwrap()
+            .requirements
+            .resource = Some("silk".into());
+        rules.units.get_mut("scout").unwrap().requirements.resource = Some("silk".into());
+        rules.units.get_mut("warrior").unwrap().upgrades_to = Some("scout".into());
+
+        let compare = |game: &Game| {
+            let full = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
+            assert!(full.player.resources["silk"] > 0);
+            let options = observed_production_options(rules, &full);
+            let mut selective = full;
+            let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
+            selective.construction =
+                Some(observe_decision_facts(rules, game, &air_access, &selective));
+            assert_eq!(
+                serde_json::to_vec(&observed_production_options(rules, &selective)).unwrap(),
+                serde_json::to_vec(&options).unwrap()
+            );
+            (
+                selective
+                    .construction
+                    .unwrap()
+                    .cities
+                    .remove(&city)
+                    .unwrap(),
+                options,
+            )
+        };
+        let (facts, _) = compare(&sim.game);
+        assert!(facts.unit_recruitment.contains_key(&active));
+        assert!(
+            !facts
+                .unit_recruitment
+                .contains_key(&UnitOrder::from("swordsman"))
+        );
+        assert!(facts.building_restrictions.contains_key("shipyard"));
+        assert!(!facts.building_restrictions.contains_key("factory"));
+        assert!(
+            facts
+                .project_restrictions
+                .contains_key("launch_moon_landing")
+        );
+        assert!(
+            !facts
+                .project_restrictions
+                .contains_key("launch_mars_colony")
+        );
+
+        let c = sim.game.cities.get_mut(city).unwrap();
+        c.production = None;
+        let (_, options) = compare(&sim.game);
+        let builder = Production::Unit("builder".into());
+        let available = |families: &[Family], command| {
+            families.iter().any(|family| {
+                family.availability == Availability::Known
+                    && matches!(&family.choices, ActionFamily::Base(commands) if commands.contains(&command))
+            })
+        };
+        assert!(available(
+            &options,
+            Command::SetProduction {
+                city,
+                production: builder.clone()
+            }
+        ));
+        assert!(!available(
+            &options,
+            Command::SetProduction {
+                city,
+                production: Production::Unit("warrior".into())
+            }
+        ));
+        sim.game.cities.get_mut(city).unwrap().production_bank.queue = vec![builder];
+        let (_, options) = compare(&sim.game);
+        assert!(available(
+            &options,
+            Command::EditProductionQueue {
+                city,
+                edit: crate::production::QueueEdit::Retry
+            }
+        ));
+    }
 
     #[test]
     fn district_discovery_preserves_placed_order_and_city_limits() {

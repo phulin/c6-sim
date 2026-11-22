@@ -1359,7 +1359,7 @@ fn observe_decision(
     rules: &crate::rules::Ruleset,
     game: &Game,
     actor: PlayerId,
-    include_display_fields: bool,
+    full_observation: bool,
 ) -> Result<Observation, String> {
     let mut view = observe_base(rules, game, actor, ObservationMode::Full)?;
     let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
@@ -1373,12 +1373,11 @@ fn observe_decision(
                 .or_insert(hazard.fallout_until);
         }
     }
-    view.construction = Some(crate::query::construction::observe_facts_with_air_access(
-        rules,
-        game,
-        actor,
-        &air_access,
-    ));
+    view.construction = Some(if full_observation {
+        crate::query::construction::observe_facts_with_air_access(rules, game, actor, &air_access)
+    } else {
+        crate::query::construction::observe_decision_facts(rules, game, &air_access, &view)
+    });
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
     view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
     let environment = crate::environment::observation(rules, game, actor);
@@ -1391,13 +1390,13 @@ fn observe_decision(
     view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
     view.worker = Some(crate::engine::workers::observe(rules, game, &view));
     let culture = crate::culture::observation_with_rules(rules, game, actor);
-    let world_rankings = if include_display_fields {
+    let world_rankings = if full_observation {
         world_rankings::observe(rules, game, actor, &culture)
     } else {
         None
     };
     view.domains = DomainViews {
-        research_layout: include_display_fields
+        research_layout: full_observation
             .then(|| crate::research::layout::observe(rules, game, &view.player)),
         research_trees: Some(crate::research::planning::observe(
             rules,

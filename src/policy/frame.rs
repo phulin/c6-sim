@@ -144,6 +144,22 @@ mod tests {
                 assert!(projected.domains.research_trees.is_some());
                 let is_major = kind == PlayerKind::Major;
                 assert_eq!(projected.domains.world_rankings.take().is_some(), is_major);
+                let selective = observation.construction.as_ref().unwrap();
+                for (city, facts) in &mut projected.construction.as_mut().unwrap().cities {
+                    let selected = &selective.cities[city];
+                    facts
+                        .unit_recruitment
+                        .retain(|order, _| selected.unit_recruitment.contains_key(order));
+                    facts
+                        .building_restrictions
+                        .retain(|kind, _| selected.building_restrictions.contains_key(kind));
+                    facts
+                        .project_restrictions
+                        .retain(|kind, _| selected.project_restrictions.contains_key(kind));
+                    facts
+                        .prices
+                        .retain(|item, _| selected.prices.contains_key(item));
+                }
                 assert!(
                     serde_json::to_vec(&observation).unwrap()
                         == serde_json::to_vec(&projected).unwrap(),
