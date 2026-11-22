@@ -399,7 +399,7 @@ fn future_is_not_a_start_era() {
 }
 
 #[test]
-fn old_wonders_are_unavailable_and_initial_discoveries_do_not_inflate_plot_prices() {
+fn later_starts_count_completed_research_in_plot_prices_and_block_past_wonders() {
     use c6_sim::city_economy;
     let rules = Arc::new(Ruleset::stock());
     let game = setup(&rules, StartEra::Medieval, ("rome", "trajan")).unwrap();
@@ -442,6 +442,7 @@ fn old_wonders_are_unavailable_and_initial_discoveries_do_not_inflate_plot_price
     let tech = player.technologies.len() as f64 / sim.rules.technologies.len() as f64;
     let civic = player.civics.len() as f64 / sim.rules.civics.len() as f64;
     let gold = (25.0 * distance * (1.0 + 4.0 * tech.max(civic)) / 5.0).floor() as i32 * 5;
+    assert!(f64::from(gold) > 25.0 * distance);
     assert_eq!(
         city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
         Some(gold * 100)
