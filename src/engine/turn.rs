@@ -2,7 +2,7 @@ use super::{
     events::{finish_if_no_surviving_majors, publish_decisions, settle_semantic_effects},
     *,
 };
-use crate::{query, research::ResearchKind, yields::Yields};
+use crate::{city_economy::CityJobs, query, research::ResearchKind, yields::Yields};
 pub(super) fn end_turn(
     rules: &Ruleset,
     game: &mut Game,
@@ -220,6 +220,7 @@ struct CitySettlement {
     id: CityId,
     yields: Yields,
     selected_production_percent: i64,
+    jobs: CityJobs,
 }
 
 fn settle_cities_and_income(
@@ -245,11 +246,12 @@ fn settle_cities_and_income(
     }
     // Freeze city yields and production rates before growth and completion change
     // the luxury assignment, power network, or other inputs.
-    let settlements: Vec<_> = query::owner_city_yields(rules, game, actor, &cities)
-        .map(|(id, yields)| CitySettlement {
+    let settlements: Vec<_> = query::owner_city_settlement_yields(rules, game, actor, &cities)
+        .map(|(id, yields, jobs)| CitySettlement {
             id,
             yields,
             selected_production_percent: query::production_percent(rules, game, id),
+            jobs,
         })
         .collect();
     let policy = crate::ordinary_content::policy_recurring_yields(rules, game, actor);
@@ -272,6 +274,7 @@ fn settle_cities_and_income(
         id,
         yields,
         selected_production_percent,
+        jobs,
     } in settlements
     {
         if !game.cities.contains(id) {
@@ -329,7 +332,7 @@ fn settle_cities_and_income(
         // Completion effects belong to this owner before Loyalty can transfer the city.
         let food = if resolution == ProductionResolution::Completed {
             settle_semantic_effects(rules, game, events);
-            query::city_yields(rules, game, id).food
+            query::city_food_with_jobs(rules, game, id, &jobs)
         } else {
             yields.food
         };
