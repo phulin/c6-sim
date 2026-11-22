@@ -569,22 +569,15 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .insert("aluminum".into(), aluminum);
     assert!(sim.decision().action_space.contains(&laser));
     sim.execute(actor, laser.clone()).unwrap();
-    assert_eq!(
-        sim.game.players.get(actor).unwrap().resources["aluminum"],
-        0
-    );
-    let investment = sim
-        .game
-        .cities
-        .get(city)
-        .unwrap()
-        .production_bank
-        .investment(&item)
-        .unwrap();
-    assert_eq!(investment.upfront_resources["aluminum"], aluminum);
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.resources["aluminum"], aluminum);
+    assert_eq!(player.reserved_resources["aluminum"], aluminum);
 
     let with_receipt = |amount| {
         let mut game = sim.game.clone();
+        let player = game.players.get_mut(actor).unwrap();
+        player.resources.insert("aluminum".into(), 0);
+        player.reserved_resources.clear();
         game.cities
             .get_mut(city)
             .unwrap()
@@ -637,14 +630,24 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
     .unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert!(!sim.decision().action_space.contains(&laser));
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), aluminum);
     assert!(sim.decision().action_space.contains(&laser));
     sim.execute(actor, laser.clone()).unwrap();
     assert_eq!(production::progress(&sim.game, city), 100);
-    assert_eq!(
-        sim.game.players.get(actor).unwrap().resources["aluminum"],
-        0
-    );
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.resources["aluminum"], aluminum);
+    assert_eq!(player.reserved_resources["aluminum"], aluminum);
     complete(&mut sim, city);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    assert_eq!(player.resources["aluminum"], aluminum);
+    assert_eq!(player.reserved_resources["aluminum"], 0);
+    player.resources.insert("aluminum".into(), 0);
     assert_eq!(
         visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()
@@ -660,11 +663,11 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .resources
         .insert("aluminum".into(), aluminum);
     sim.execute(actor, laser).unwrap();
+    complete(&mut sim, city);
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources["aluminum"],
         0
     );
-    complete(&mut sim, city);
     assert_eq!(
         visibility::observe(&sim.rules, &sim.game, actor)
             .unwrap()

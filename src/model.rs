@@ -197,6 +197,17 @@ impl PlayerKind {
         matches!(self, Self::Major | Self::CityState)
     }
 }
+impl Player {
+    /// Signed stock available for new commitments and other spending.
+    pub fn available_resource(&self, resource: &str) -> i32 {
+        self.resources
+            .get(resource)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(self.reserved_resources.get(resource).copied().unwrap_or(0))
+    }
+}
+
 pub type KnownCliffEdges = Shared<BTreeMap<(PlotId, PlotId), bool>>;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -248,7 +259,11 @@ pub struct Player {
     pub discovered: BTreeSet<PlotId>,
     pub visible: Shared<BTreeSet<PlotId>>,
     pub met: BTreeSet<PlayerId>,
+    /// Raw stockpile, including resources reserved for city production.
     pub resources: ResourceBalances,
+    /// Aggregate strategic commitments. The engine updates this independently of raw stock.
+    #[serde(default, skip_serializing_if = "ResourceBalances::is_empty")]
+    pub reserved_resources: ResourceBalances,
     pub envoys: BTreeMap<PlayerId, u32>,
     pub unassigned_envoys: u32,
     /// Traders still available from this player's opening Settler grants.
@@ -1415,6 +1430,7 @@ impl Game {
             .map_or_else(|| ResourceTypeNames::new(rules), Arc::clone);
         for (_, player) in self.players.iter_mut() {
             player.resources.bind(&names);
+            player.reserved_resources.bind(&names);
         }
         names
     }

@@ -55,6 +55,15 @@ pub(crate) fn upgrade_option<'r>(
 
 pub fn validate_stocks(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (_, player) in game.players.iter() {
+        if player.reserved_resources.iter().any(|(key, stock)| {
+            *stock < 0
+                || rules
+                    .resources
+                    .get(key)
+                    .is_none_or(|resource| resource.class != ResourceClass::Strategic)
+        }) {
+            return Err("invalid strategic resource reservation".into());
+        }
         if player.resources.iter().any(|(key, stock)| {
             *stock < 0
                 && rules

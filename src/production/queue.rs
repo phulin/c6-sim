@@ -1,7 +1,7 @@
 //! Saved future orders share the city's existing placement and investment lifecycle.
 use super::{
     SelectionPlan, apply_investment, apply_selection, continuous, placed_district,
-    plan_queue_activation, plan_start_or_resume,
+    plan_queue_activation, plan_start_or_resume, release_unstarted, retire_active,
 };
 use crate::{
     ids::CityId,
@@ -229,7 +229,7 @@ pub(crate) fn apply_queue_edit(rules: &Ruleset, game: &mut Game, plan: QueuePlan
                 .push(item);
         }
         QueuePlan::RemoveActive { city } => {
-            game.cities.get_mut(city).unwrap().production = None;
+            retire_active(rules, game, city);
             advance_queue(rules, game, city);
         }
         QueuePlan::Remove { city, index } => {
@@ -256,8 +256,8 @@ pub(crate) fn apply_queue_edit(rules: &Ruleset, game: &mut Game, plan: QueuePlan
             index,
             selection,
         } => {
-            let c = game.cities.get_mut(city).unwrap();
-            c.production_bank.queue[index] = c.production.take().unwrap();
+            let previous = retire_active(rules, game, city).unwrap();
+            game.cities.get_mut(city).unwrap().production_bank.queue[index] = previous;
             apply_selection(rules, game, selection);
         }
         QueuePlan::Retry { city, selection } => start_head(rules, game, city, selection),
@@ -293,12 +293,20 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                 start_head(rules, game, city, selection);
                 return;
             }
-            Err(_) => {
+            Err(reason) => {
                 let c = game.cities.get_mut(city).unwrap();
-                if !matches!(c.production_bank.queue.first(), Some(Production::Unit(_))) {
-                    return;
+                match c.production_bank.queue.first() {
+                    Some(Production::Unit(_)) => {
+                        c.production_bank.queue.remove(0);
+                    }
+                    Some(Production::Project(_))
+                        if reason == construction::INSUFFICIENT_STRATEGIC_STOCK =>
+                    {
+                        let rejected = c.production_bank.queue.remove(0);
+                        release_unstarted(rules, game, city, &rejected);
+                    }
+                    _ => return,
                 }
-                c.production_bank.queue.remove(0);
             }
             Ok(None) => return,
         }

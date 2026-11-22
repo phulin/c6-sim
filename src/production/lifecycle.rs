@@ -1,10 +1,11 @@
 use super::*;
 use crate::{
     civilization::{ContentKind, replacement_for},
-    environment::{CarbonUsage, is_carbon_fuel, record_carbon_payment, record_carbon_use},
+    environment::{CarbonUsage, record_carbon_payment, record_carbon_use},
     ids::{CityId, DistrictId},
     model::{District, Game, Player, UnitFormation, UnitOrder},
     rules::Ruleset,
+    unit_economy::ResourcePayment,
 };
 use std::collections::BTreeSet;
 
@@ -53,7 +54,7 @@ pub struct SelectionPlan {
     existing: bool,
     finite: bool,
     cost_basis: Option<i32>,
-    payment: Option<crate::unit_economy::ResourcePayment>,
+    payment: Option<ResourcePayment>,
 }
 
 pub fn plan_start_or_resume(
@@ -87,22 +88,13 @@ fn plan_selection(
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
-    let from_unit_queue = from_queue && matches!(item, Production::Unit(_));
-    let payment = if from_unit_queue {
-        crate::query::construction::queue_unit_payment(rules, game, city, &item)?
+    let payment = if from_queue {
+        crate::query::construction::queue_front_payment(rules, game, city, &item)?
     } else {
         crate::query::selection_payment(rules, game, city, &item)?
     };
     let owner = c.owner;
-    let existing = c.production_bank.investment(&item).is_some_and(|entry| {
-        entry.invested >= 0
-            && (!from_unit_queue
-                || entry.invested > 0
-                || entry
-                    .upfront_resources
-                    .keys()
-                    .any(|key| is_carbon_fuel(key)))
-    });
+    let existing = c.production_bank.investment(&item).is_some();
     let finite = !continuous(rules, &item);
     let cost_basis = if !existing && finite {
         Some(
@@ -130,6 +122,18 @@ pub(crate) fn apply_selection(
     game: &mut Game,
     plan: SelectionPlan,
 ) -> SelectionChange {
+    retire_active(rules, game, plan.city);
+    if let Some(payment) = plan.payment.as_ref().filter(|payment| payment.amount > 0) {
+        let player = game
+            .players
+            .get_mut(plan.owner)
+            .expect("validated production owner");
+        let reserved = player
+            .reserved_resources
+            .entry(payment.resource.clone())
+            .or_default();
+        *reserved = reserved.saturating_add(payment.amount);
+    }
     let change = if plan.finite {
         apply_investment(rules, game, &plan)
     } else {
@@ -155,31 +159,11 @@ pub(super) fn apply_investment(
         ref item,
         existing,
         cost_basis,
-        ref payment,
         ..
     } = *plan;
     if existing {
         SelectionChange::Resumed
     } else {
-        let player = game
-            .players
-            .get_mut(owner)
-            .expect("validated production owner");
-        crate::unit_economy::pay_resource(&mut player.resources, payment.as_ref())
-            .expect("validated production payment");
-        let pending_unit_carbon_payer = (player.kind == crate::model::PlayerKind::Major
-            && matches!(item, Production::Unit(_))
-            && payment
-                .as_ref()
-                .is_some_and(|payment| payment.amount > 0 && is_carbon_fuel(&payment.resource)))
-        .then_some(owner);
-        if matches!(item, Production::Project(_)) {
-            record_carbon_payment(game, owner, payment.as_ref(), CarbonUsage::Project);
-        }
-        let upfront_resources = payment
-            .iter()
-            .map(|p| (p.resource.clone(), p.amount))
-            .collect();
         let placed = if let Production::District { kind, plot, layout } = item {
             let id = game.insert_district(District {
                 layout: layout.clone(),
@@ -231,27 +215,82 @@ pub(super) fn apply_investment(
                 crate::canals::place_sides(rules, game, city, plan);
             }
         }
-        let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
-        if let Some(entry) = bank
+        game.cities
+            .get_mut(city)
+            .unwrap()
+            .production_bank
             .investments
-            .iter_mut()
-            .find(|entry| &entry.item == item)
-        {
-            entry.upfront_resources = upfront_resources;
-            entry.pending_unit_carbon_payer = pending_unit_carbon_payer;
-            entry.started_turn = game.turn;
-        } else {
-            bank.investments.push(ProductionInvestment {
+            .push(ProductionInvestment {
                 item: item.clone(),
                 invested: 0,
                 completion_overflow: None,
-                upfront_resources,
-                pending_unit_carbon_payer,
+                upfront_resources: Default::default(),
+                pending_unit_carbon_payer: None,
                 started_turn: game.turn,
             });
-        }
         SelectionChange::Started { placed }
     }
+}
+
+fn live_payment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> Option<(ResourcePayment, CarbonUsage)> {
+    let speed = crate::environment::speed_percent(game);
+    match item {
+        Production::Unit(order) => {
+            let def = rules.units.get(order.as_str())?;
+            let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
+            let academy = crate::formation_production::has_military_academy(rules, game, city);
+            crate::formation_production::city_resource_cost_at_speed(
+                def, order, retained, speed, academy,
+            )
+            .map(|payment| (payment, CarbonUsage::Unit))
+        }
+        Production::Project(kind) => crate::query::construction::project_resource_quote(
+            rules.projects.get(kind.as_str())?,
+            speed,
+        )
+        .map(|payment| (payment, CarbonUsage::Project)),
+        _ => None,
+    }
+}
+
+fn deduct_stock(stock: &mut crate::resources::ResourceBalances, payment: &ResourcePayment) {
+    if let Some(amount) = stock.get_mut(&payment.resource) {
+        *amount = amount.saturating_sub(payment.amount).max(0);
+    }
+}
+
+fn debit_front_work(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
+    if let Some((payment, usage)) = live_payment(rules, game, city, item) {
+        let owner = game.cities.get(city).unwrap().owner;
+        let player = game.players.get_mut(owner).unwrap();
+        deduct_stock(&mut player.reserved_resources, &payment);
+        deduct_stock(&mut player.resources, &payment);
+        record_carbon_payment(game, owner, Some(&payment), usage);
+    }
+}
+
+pub(super) fn release_unstarted(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
+    let c = game.cities.get(city).unwrap();
+    if c.production_bank.invested(item) <= 0
+        && !c.production_bank.has_historical_payment(item)
+        && let Some((payment, _)) = live_payment(rules, game, city, item)
+    {
+        let owner = c.owner;
+        let player = game.players.get_mut(owner).unwrap();
+        deduct_stock(&mut player.reserved_resources, &payment);
+    }
+}
+
+/// Retire the selected order, releasing its live quote before any owner or city change.
+pub(crate) fn retire_active(rules: &Ruleset, game: &mut Game, city: CityId) -> Option<Production> {
+    let item = game.cities.get_mut(city)?.production.take()?;
+    release_unstarted(rules, game, city, &item);
+    Some(item)
 }
 
 pub(crate) fn plan_direct_selection(
@@ -396,29 +435,14 @@ fn add_credit(
         .filter(|_| work.is_some())
         .and_then(|item| crate::query::production_cost_in_city(rules, game, city, item));
     let has_selected = selected.is_some();
-    if let Some(item @ Production::Project(key)) = selected
-        && let Some(payment) = crate::air::unpaid_device_payment(game, c, key.as_str())
-    {
-        let entry = c
+    if let Some(item) = selected {
+        let account = c
             .production_bank
             .investment(item)
             .ok_or("selected production has no investment")?;
-        let positive_work = match (cost, work) {
-            (Some(cost), Some((_, percent))) => {
-                entry.invested < cost
-                    && crate::production_rules::production_amount(
-                        base.saturating_add(c.production_bank.overflow),
-                        percent,
-                    ) > 0
-            }
-            _ => base > 0,
-        };
-        if positive_work {
+        if account.invested <= 0 && account.upfront_resources.is_empty() {
             let item = item.clone();
-            match pay_project_start(game, city, &item, &payment) {
-                Err(_) if work.is_some() => return Ok(0),
-                result => result?,
-            }
+            debit_front_work(rules, game, city, &item);
         }
     }
     let c = game.cities.get_mut(city).unwrap();
@@ -433,10 +457,22 @@ fn add_credit(
         base
     };
     if credited > 0
-        && let Some(item @ Production::Unit(_)) = c.production.as_ref()
-        && let Some(receipt) = c.production_bank.investments.iter_mut().find(|entry| {
-            &entry.item == item && entry.invested > 0 && entry.pending_unit_carbon_payer.is_some()
-        })
+        && let Some(item @ Production::Unit(_)) = c.production.clone()
+    {
+        record_historical_unit_carbon(game, city, &item);
+    }
+    Ok(credited)
+}
+
+/// Explicit receipts from authored games have already spent their resources.
+fn record_historical_unit_carbon(game: &mut Game, city: CityId, item: &Production) {
+    if let Some(receipt) = game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .investment_mut(item)
+        && receipt.invested > 0
         && let Some(payer) = receipt.pending_unit_carbon_payer.take()
     {
         let payments = receipt.upfront_resources.clone();
@@ -444,34 +480,6 @@ fn add_credit(
             record_carbon_use(game, payer, &resource, amount, CarbonUsage::Unit);
         }
     }
-    Ok(credited)
-}
-
-fn pay_project_start(
-    game: &mut Game,
-    city: CityId,
-    item: &Production,
-    payment: &crate::unit_economy::ResourcePayment,
-) -> Result<(), String> {
-    let owner = game.cities.get(city).unwrap().owner;
-    let player = game.players.get_mut(owner).ok_or("unknown project owner")?;
-    crate::unit_economy::pay_resource(&mut player.resources, Some(payment))?;
-    let entry = game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .production_bank
-        .investments
-        .iter_mut()
-        .find(|entry| &entry.item == item)
-        .expect("checked project investment");
-    if payment.amount > 0 {
-        entry
-            .upfront_resources
-            .insert(payment.resource.clone(), payment.amount);
-    }
-    record_carbon_payment(game, owner, Some(payment), CarbonUsage::Project);
-    Ok(())
 }
 
 /// Outer defense repair spends a separately tracked work budget.
@@ -500,24 +508,39 @@ pub(crate) fn release_wonder_salvage(game: &mut Game, city: CityId) {
 
 /// Consume accounting before the engine's single construction callback.
 /// Callers preflight requirements and deployment before this mutation.
-pub fn finish(game: &mut Game, city: CityId, item: &Production, cost: i32) -> Result<(), String> {
+pub fn finish(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    item: &Production,
+    cost: i32,
+) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     if c.production.as_ref() != Some(item) {
         return Err("completion target is not selected".into());
     }
-    // An authored or older bank can have completed work with no debit receipt.
-    if let Production::Project(key) = item
-        && let Some(payment) = crate::air::unpaid_device_payment(game, c, key.as_str())
-        && cost >= 0
-        && c.production_bank
-            .investment(item)
-            .is_some_and(|entry| entry.invested >= cost)
-    {
-        pay_project_start(game, city, item, &payment)?;
+    if cost < 0 {
+        return Err("negative production cost".into());
     }
-    let c = game.cities.get_mut(city).unwrap();
-    c.production_bank.complete(item, cost)?;
-    c.production = None;
+    let entry = c
+        .production_bank
+        .investment(item)
+        .ok_or("production investment missing")?;
+    if entry.invested < cost {
+        return Err("production investment insufficient".into());
+    }
+    // Units retire with the old work still present. Projects clear it before retiring.
+    if matches!(item, Production::Unit(_)) {
+        retire_active(rules, game, city);
+    }
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .complete(item, cost)?;
+    if !matches!(item, Production::Unit(_)) {
+        retire_active(rules, game, city);
+    }
     Ok(())
 }
 
@@ -591,11 +614,11 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
     }
 }
 
-/// Capture retains the city's investments and physical sites, but the new owner
-/// must choose what to resume. Payment receipts are historical, never refunded.
-pub fn owner_changed(game: &mut Game, city: CityId) {
+/// Before capture, release the outgoing owner's front and clear the waiting orders.
+/// Investments and physical sites remain available to the incoming owner.
+pub(crate) fn owner_changed(rules: &Ruleset, game: &mut Game, city: CityId) {
+    retire_active(rules, game, city);
     if let Some(c) = game.cities.get_mut(city) {
-        c.production = None;
         c.production_bank.queue.clear();
     }
 }
@@ -672,11 +695,7 @@ pub fn district_removed(rules: &Ruleset, game: &mut Game, id: DistrictId, distri
 pub fn sabotage(game: &mut Game, city: CityId) {
     if let Some(c) = game.cities.get_mut(city)
         && let Some(item) = c.production.as_ref()
-        && let Some(entry) = c
-            .production_bank
-            .investments
-            .iter_mut()
-            .find(|entry| &entry.item == item)
+        && let Some(entry) = c.production_bank.investment_mut(item)
     {
         entry.invested = 0;
         entry.completion_overflow = None;
@@ -697,105 +716,67 @@ fn update_unit_progress(
     if crate::query::construction::check_active_unit_training(rules, game, city, previous).is_ok() {
         return Ok(None);
     }
-    let owner = c.owner;
-    let player = game.players.get(owner).ok_or("unknown production owner")?;
+    let player = game
+        .players
+        .get(c.owner)
+        .ok_or("unknown production owner")?;
     let account = c
         .production_bank
         .investment(previous)
         .ok_or("selected production has no investment")?;
     let old_work = account.invested;
     let Some(next) = migration_target(rules, player, order.as_str()) else {
-        let c = game.cities.get_mut(city).unwrap();
-        c.production = None;
-        c.production_bank.overflow = 0;
+        retire_active(rules, game, city);
+        game.cities.get_mut(city).unwrap().production_bank.overflow = 0;
         super::advance_queue(rules, game, city);
         return Ok(Some(0));
     };
     let kind = game.units.kind_for_key(next);
     let next_order = UnitOrder::new(kind.clone(), order.formation);
-    let single = UnitOrder::new(kind, UnitFormation::Single);
-    let target = Production::Unit(next_order.clone());
-    let target_banked = c.production_bank.invested(&target) > 0;
-    let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
-    let speed = crate::environment::speed_percent(game);
-    let academy = crate::formation_production::has_military_academy(rules, game, city);
-    let def = &rules.units[next];
-    let resource_cost = |order: &UnitOrder| {
-        (player.kind == crate::model::PlayerKind::Major)
-            .then(|| {
-                crate::formation_production::city_resource_cost_at_speed(
-                    def, order, retained, speed, academy,
-                )
-            })
-            .flatten()
-    };
-    let can_train = |item: &Production| {
-        crate::query::construction::truth_can_enqueue(rules, game, city, item).is_ok()
-    };
-    let single_payment = resource_cost(&single);
-    if (next_order.formation != single.formation && !crate::formation_production::eligible(def))
-        || !can_train(&Production::Unit(single))
-        || (!target_banked
-            && !crate::unit_economy::can_pay(&player.resources, single_payment.as_ref()))
-    {
+    let single = Production::Unit(UnitOrder::new(kind, UnitFormation::Single));
+    if crate::query::construction::queue_front_payment(rules, game, city, &single).is_err() {
         game.cities.get_mut(city).unwrap().production_bank.overflow = 0;
         return Ok(Some(0));
     }
-    let full_payment = resource_cost(&next_order);
-    let select_target = (next_order.formation == crate::model::UnitFormation::Single
-        || can_train(&target))
-        && (target_banked
-            || crate::unit_economy::can_pay(&player.resources, full_payment.as_ref()));
-    let credited = successor_work(
-        rules,
-        game,
-        city,
-        &next_order,
-        base.saturating_add(c.production_bank.overflow),
-    );
+
     let previous = previous.clone();
-    let combined = old_work.saturating_add(credited);
-    let mut upfront_resources = std::collections::BTreeMap::new();
-    if combined > 0
-        && let Some(payment) = full_payment
-        && let Some(balance) = game
-            .players
-            .get_mut(owner)
-            .unwrap()
-            .resources
-            .get_mut(&payment.resource)
-    {
-        // The request spends the full formation cost, bounded by the accumulating stockpile.
-        let paid = payment.amount.min(*balance);
-        *balance -= paid;
-        if paid > 0 {
-            record_carbon_use(game, owner, &payment.resource, paid, CarbonUsage::Unit);
-            upfront_resources.insert(payment.resource, paid);
-        }
-    }
+    let total_base = base.saturating_add(c.production_bank.overflow);
+    let target = Production::Unit(next_order.clone());
+    retire_active(rules, game, city);
+    super::advance_queue(rules, game, city);
+    // Push the replacement ahead of the newly active front without releasing its reservation.
     let c = game.cities.get_mut(city).unwrap();
-    let bank = &mut c.production_bank;
+    if let Some(intervening) = c.production.take() {
+        c.production_bank.queue.insert(0, intervening);
+    }
+    c.production_bank.queue.insert(0, target.clone());
+    super::advance_queue(rules, game, city);
+
+    let credited = successor_work(rules, game, city, &next_order, total_base);
+    let transferred = old_work.saturating_add(credited);
+    let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
     bank.overflow = 0;
     let entry = bank
-        .investments
-        .iter_mut()
-        .find(|entry| entry.item == previous)
+        .investment_mut(&previous)
         .expect("checked source production investment");
-    entry.invested = old_work.saturating_sub(combined);
+    entry.invested = old_work.saturating_sub(transferred);
     entry.completion_overflow = None;
-    entry.pending_unit_carbon_payer = None;
-    bank.remove(&target);
-    bank.investments.push(ProductionInvestment {
-        item: target.clone(),
-        invested: combined,
-        completion_overflow: None,
-        upfront_resources,
-        pending_unit_carbon_payer: None,
-        started_turn: game.turn,
-    });
-    c.production = select_target.then_some(target);
-    if !select_target {
-        super::advance_queue(rules, game, city);
+    if let Some(entry) = bank.investment_mut(&target) {
+        entry.invested = transferred;
+        entry.completion_overflow = None;
+    } else {
+        bank.investments.push(ProductionInvestment {
+            item: target.clone(),
+            invested: transferred,
+            completion_overflow: None,
+            upfront_resources: Default::default(),
+            pending_unit_carbon_payer: None,
+            started_turn: game.turn,
+        });
+    }
+    if transferred > 0 {
+        record_historical_unit_carbon(game, city, &target);
+        debit_front_work(rules, game, city, &target);
     }
     Ok(Some(credited))
 }
@@ -909,25 +890,19 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             }
             if let Production::Project(key) = &entry.item {
                 let receipt = &entry.upfront_resources;
-                let valid_receipt =
-                    if let Some(payment) = crate::air::device_project_payment(game, key.as_str()) {
-                        receipt.is_empty()
-                            || (receipt.len() == 1
-                                && receipt.get(&payment.resource) == Some(&payment.amount))
-                    } else {
-                        match &rules.projects[key.as_str()].start_resource {
-                            Some(payment) => {
-                                let amount =
-                                    crate::unit_economy::scale_resource_cost(payment.amount, speed);
-                                // Historical commitments made before scaling paid the Standard cost.
-                                receipt.len() == 1
-                                    && receipt.get(&payment.resource).is_some_and(|paid| {
-                                        *paid == amount || *paid == payment.amount
-                                    })
-                            }
-                            None => receipt.is_empty(),
-                        }
-                    };
+                let valid_receipt = receipt.is_empty()
+                    || rules.projects[key.as_str()]
+                        .start_resource
+                        .as_ref()
+                        .is_some_and(|payment| {
+                            let amount =
+                                crate::unit_economy::scale_resource_cost(payment.amount, speed);
+                            // Historical commitments made before scaling paid the Standard cost.
+                            receipt.len() == 1
+                                && receipt
+                                    .get(&payment.resource)
+                                    .is_some_and(|paid| *paid == amount || *paid == payment.amount)
+                        });
                 if !valid_receipt {
                     return Err("invalid project strategic acquisition receipt".into());
                 }

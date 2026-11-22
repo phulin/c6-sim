@@ -321,8 +321,13 @@ fn training_payment_survives_switch_snapshot_and_completion_at_zero_stock() {
     set_funds(&mut sim, actor, 0, 20);
     assert!(observed_construction(&sim, actor, &train));
     sim.execute(actor, train.clone()).unwrap();
-    assert_eq!(stock(&sim, actor), 0);
+    assert_eq!(stock(&sim, actor), 20);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().reserved_resources["iron"],
+        20
+    );
     production::add(&sim.rules, &mut sim.game, city, 900).unwrap();
+    assert_eq!(stock(&sim, actor), 0);
     sim.execute(
         actor,
         Command::SetProduction {
@@ -345,7 +350,7 @@ fn training_payment_survives_switch_snapshot_and_completion_at_zero_stock() {
         .investment(&item)
         .unwrap();
     assert_eq!(entry.invested, 900);
-    assert_eq!(entry.upfront_resources["iron"], 20);
+    assert!(entry.upfront_resources.is_empty());
     production::add(&sim.rules, &mut sim.game, city, 8_100).unwrap();
     assert!(complete_city_production(
         &sim.rules,
@@ -389,29 +394,26 @@ fn purchasing_a_separate_copy_requires_its_own_stock_and_gold() {
     assert!(sim.execute(actor, purchase.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
-    set_funds(&mut sim, actor, 0, 20);
+    set_funds(&mut sim, actor, 0, 40);
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, purchase.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
-    set_funds(&mut sim, actor, 100_000, 20);
+    set_funds(&mut sim, actor, 100_000, 40);
     assert!(observed_construction(&sim, actor, &purchase));
     sim.execute(actor, purchase).unwrap();
-    assert_eq!(stock(&sim, actor), 0);
+    assert_eq!(stock(&sim, actor), 20);
     assert_eq!(sim.game.players.get(actor).unwrap().gold, 64_000);
     let city = sim.game.cities.get(city).unwrap();
     assert_eq!(city.production.as_ref(), Some(&item));
     assert_eq!(
-        city.production_bank
-            .investment(&item)
-            .unwrap()
-            .upfront_resources["iron"],
+        sim.game.players.get(actor).unwrap().reserved_resources["iron"],
         20
     );
 }
 
 #[test]
-fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
+fn unit_fuel_records_each_nonpositive_work_update_and_successful_acquisition() {
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
     rules
@@ -423,7 +425,7 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
         .unwrap()
         .resource = "oil".into();
     let player = sim.game.players.get_mut(actor).unwrap();
-    player.resources.insert("oil".into(), 60);
+    player.resources.insert("oil".into(), 100);
     player.technologies.insert("advanced_power_cells".into());
     player.civics.insert("mercenaries".into());
     player.gold = 100_000;
@@ -445,7 +447,7 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
     };
     sim.execute(actor, select.clone()).unwrap();
     production::add(&sim.rules, &mut sim.game, city, 0).unwrap();
-    assert_eq!(footprint(&sim), 0);
+    assert_eq!(footprint(&sim), 9);
     sim.execute(
         actor,
         Command::SetProduction {
@@ -458,10 +460,10 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
     let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
     sim.execute(actor, select).unwrap();
     production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
-    assert_eq!(footprint(&sim), 9);
+    assert_eq!(footprint(&sim), 19);
     production::sabotage(&mut sim.game, city);
     production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
-    assert_eq!(footprint(&sim), 9);
+    assert_eq!(footprint(&sim), 28);
 
     let purchase = Command::Purchase {
         city,
@@ -469,7 +471,7 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
         currency: Currency::Gold,
     };
     sim.execute(actor, purchase).unwrap();
-    assert_eq!(footprint(&sim), 19);
+    assert_eq!(footprint(&sim), 38);
     sim.game.units.get_mut(warrior).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
     refresh_visibility(&sim.rules, &mut sim.game);
     let upgrade = Command::UpgradeUnit { unit: warrior };
@@ -480,7 +482,7 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
         .resources
         .insert("oil".into(), 9);
     assert!(sim.execute(actor, upgrade.clone()).is_err());
-    assert_eq!(footprint(&sim), 19);
+    assert_eq!(footprint(&sim), 38);
     sim.game
         .players
         .get_mut(actor)
@@ -489,7 +491,7 @@ fn unit_fuel_records_only_first_positive_work_and_successful_acquisitions() {
         .insert("oil".into(), 10);
     upgrade_replacement::upgrade(&mut sim, actor, warrior);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
-    assert_eq!(footprint(&sim), 23);
+    assert_eq!(footprint(&sim), 42);
 }
 
 fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
@@ -1153,15 +1155,8 @@ fn mixed_frame_orders_consume_their_prepared_operation_only() {
             }
             Command::SetProduction { .. } => {
                 assert_eq!(city_data.production.as_ref(), Some(&item));
-                assert_eq!(
-                    city_data
-                        .production_bank
-                        .investment(&item)
-                        .unwrap()
-                        .upfront_resources["iron"],
-                    20
-                );
-                assert_eq!((player.gold, stock(&branch, actor)), (100_000, 0));
+                assert_eq!(player.reserved_resources["iron"], 20);
+                assert_eq!((player.gold, stock(&branch, actor)), (100_000, 20));
                 assert_eq!(original_unit.unwrap().kind, "warrior");
             }
             Command::Purchase { .. } => {

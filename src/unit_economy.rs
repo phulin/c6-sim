@@ -93,16 +93,12 @@ pub(crate) fn can_recruit_definition(
     unlocked() && !hard_obsolete() && resource_requirement_met() && owned_identity()
 }
 
-/// Strategically fundable successors for fresh training at the same rank.
-/// City recruitment gates are checked separately by the acquisition caller.
-pub(crate) fn fundable_training_successors(
+/// Owner-resolved successors for training at the specified rank.
+pub(crate) fn training_successors(
     content: &ContentAccess<'_>,
     order: &UnitOrder,
-    retained: i32,
-    speed_percent: u32,
-    has_academy: bool,
 ) -> Vec<UnitOrder> {
-    let (rules, player) = (content.rules, content.player);
+    let rules = content.rules;
     let has_training_progression =
         |class| !matches!(class, UnitClass::Civilian | UnitClass::Religious);
     let Some(source) = rules
@@ -132,17 +128,7 @@ pub(crate) fn fundable_training_successors(
             && has_training_progression(current.class)
             && (current.class == UnitClass::Support) == (source.class == UnitClass::Support)
         {
-            let successor = UnitOrder::new(next, order.formation);
-            let payment = crate::formation_production::city_resource_cost_at_speed(
-                current,
-                &successor,
-                retained,
-                speed_percent,
-                has_academy,
-            );
-            if can_pay(&player.resources, payment.as_ref()) {
-                candidates.push(successor);
-            }
+            candidates.push(UnitOrder::new(next, order.formation));
         }
     }
     candidates
@@ -271,9 +257,8 @@ fn resource_payment(cost: &UnitResourceCost, amount: i32) -> Option<ResourcePaym
     })
 }
 
-/// Quote the stock payment for a new training commitment or purchase.
-/// A resumed commitment already has its payment recorded with its investment.
-/// A grant bypasses this charge through its acquisition source.
+/// Quote strategic resources for training or purchasing a unit.
+/// City production uses the live quote when a commitment starts or is spent.
 pub fn acquisition_cost(def: &UnitDef, resource_retained_percent: i32) -> Option<ResourcePayment> {
     acquisition_cost_at_speed(def, resource_retained_percent, 100)
 }
@@ -502,6 +487,12 @@ pub fn plan_upgrade_at_speed<'r>(
         return Err("insufficient gold or strategic stock for upgrade".into());
     }
     Ok(UpgradePlan { target, quote })
+}
+
+pub(crate) fn can_pay_available(player: &Player, payment: Option<&ResourcePayment>) -> bool {
+    payment.is_none_or(|payment| {
+        payment.amount >= 0 && player.available_resource(&payment.resource) >= payment.amount
+    })
 }
 
 pub fn can_pay(stock: &ResourceBalances, payment: Option<&ResourcePayment>) -> bool {

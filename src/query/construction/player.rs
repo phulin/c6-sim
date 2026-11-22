@@ -126,14 +126,11 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             }
         };
         if let Some(item) = item {
-            let method = if matches!(item, Production::Unit(_)) {
-                AcquisitionMethod::QueuePromotion
-            } else {
-                AcquisitionMethod::Selection
-            };
-            // Retrying and swapping preserve the distinction between admission
-            // of a unit queue head and resumption of other investments.
-            let choice = local.assess_order(&self.content_for(item), item, method)?;
+            let choice = local.assess_order(
+                &self.content_for(item),
+                item,
+                AcquisitionMethod::QueuePromotion,
+            )?;
             return match choice.availability {
                 Availability::Known => Ok(choice),
                 Availability::Conditional { ref reason } if reason == DAM_RIVER_UNCONFIRMED => {
@@ -595,13 +592,7 @@ impl CityConstruction<'_, '_, '_> {
         let successors = if let Production::Unit(order) = item
             && checks_unit_supersession(self.city, item, method)
         {
-            unit_economy::fundable_training_successors(
-                content,
-                order,
-                unit_economy::adapter::acquisition_retained_percent(game, self.id),
-                speed_percent,
-                self.quotes.has_military_academy(),
-            )
+            unit_economy::training_successors(content, order)
         } else {
             Vec::new()
         };
@@ -704,7 +695,7 @@ impl CityConstruction<'_, '_, '_> {
             map: spatial_map.as_ref().unwrap_or(&self.map),
             expedition_destination: expedition_destination(game),
             speed_percent,
-            fundable_successors: Some(&successors),
+            training_successors: Some(&successors),
             district_discovery: None,
         };
         let mut assessment = eligibility(&context, item, method, None)?;
@@ -1161,7 +1152,7 @@ impl CityConstruction<'_, '_, '_> {
                                 map: &map,
                                 expedition_destination: ExpeditionDestination::STANDARD,
                                 speed_percent: self.view.quotes.speed,
-                                fundable_successors: None,
+                                training_successors: None,
                                 district_discovery: None,
                             };
                             for plan in canal_plans(&context, plot).0 {

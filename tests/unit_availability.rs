@@ -956,10 +956,10 @@ fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
     assert_eq!(c.production, Some(next.clone()));
     let source = c.production_bank.investment(&old).unwrap();
     assert_eq!(source.invested, -300);
-    assert_eq!(source.upfront_resources["iron"], 30);
+    assert!(source.upfront_resources.is_empty());
     let entry = c.production_bank.investment(&next).unwrap();
     assert_eq!(entry.invested, 423);
-    assert_eq!(entry.upfront_resources["iron"], 25);
+    assert_eq!(entry.upfront_resources["iron"], 30);
     assert_eq!(c.production_bank.overflow, 0);
     assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 0);
     let snapshot = s.snapshot_json().unwrap();
@@ -1055,10 +1055,11 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
                 assert!(bank.invested(&old) < 0);
                 let investment = bank.investment(&next).unwrap();
                 assert_eq!(investment.invested, 123 - bank.invested(&old));
-                assert_eq!(
-                    investment.upfront_resources,
-                    [("niter".into(), niter)].into()
-                );
+                if case == Case::AlreadyBanked {
+                    assert_eq!(investment.upfront_resources["niter"], 40);
+                } else {
+                    assert!(investment.upfront_resources.is_empty());
+                }
                 assert_eq!(stock["niter"], 0);
             }
             Case::MissingIntermediateUnlock | Case::Cycle => {
@@ -1273,6 +1274,77 @@ fn warrior_cutoff_leaves_quest_pending_while_stale_order_waits_for_production_cr
 }
 
 #[test]
+fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
+    let (mut s, actor, city, _) = fixture();
+    enable_land_formations(&mut s, actor, city);
+    unlock(&mut s, actor, "swordsman");
+    let old = Production::Unit(UnitOrder::new("swordsman", UnitFormation::CorpsOrFleet));
+    let successor = Production::Unit(UnitOrder::new("man_at_arms", UnitFormation::CorpsOrFleet));
+    let waiting = Production::Unit("scout".into());
+    let rules = Arc::make_mut(&mut s.rules);
+    rules
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .obsolete_technology = Some("replaceable_parts".into());
+    rules.units.get_mut("scout").unwrap().resource_cost =
+        rules.units["swordsman"].resource_cost.clone();
+    s.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: old.clone(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: waiting.clone(),
+            },
+        },
+    )
+    .unwrap();
+
+    let player = s.game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(["apprenticeship".into(), "replaceable_parts".into()]);
+    // Thirty Iron belongs to the old Corps. Another city holds ten.
+    player.reserved_resources.insert("iron".into(), 40);
+    player.resources.insert("iron".into(), 59);
+    production::add(&s.rules, &mut s.game, city, 100).unwrap();
+    assert_eq!(
+        s.game.cities.get(city).unwrap().production.as_ref(),
+        Some(&old)
+    );
+    assert_eq!(
+        s.game.players.get(actor).unwrap().reserved_resources["iron"],
+        40
+    );
+
+    // The single precheck now passes. Popping the old front lets Scout book twenty.
+    // The Corps can then book thirty, crossing both other reservations at the live quote.
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 60);
+    production::add(&s.rules, &mut s.game, city, 100).unwrap();
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.production.as_ref(), Some(&successor));
+    assert_eq!(c.production_bank.queue, [waiting]);
+    assert_eq!(c.production_bank.invested(&old), -100);
+    assert_eq!(c.production_bank.invested(&successor), 100);
+    let p = s.game.players.get(actor).unwrap();
+    assert_eq!(p.resources["iron"], 30);
+    assert_eq!(p.reserved_resources["iron"], 30);
+}
+
+#[test]
 fn later_production_credits_do_not_repeat_the_rollover_payment() {
     let (mut s, actor, city, _) = fixture();
     unlock(&mut s, actor, "swordsman");
@@ -1306,10 +1378,10 @@ fn later_production_credits_do_not_repeat_the_rollover_payment() {
     assert_eq!(c.production.as_ref(), Some(&next));
     let source = c.production_bank.investment(&old).unwrap();
     assert_eq!(source.invested, -200);
-    assert_eq!(source.upfront_resources, [("iron".into(), 20)].into());
+    assert!(source.upfront_resources.is_empty());
     let successor = c.production_bank.investment(&next).unwrap();
     assert_eq!(successor.invested, 621);
-    assert_eq!(successor.upfront_resources, [("niter".into(), 20)].into());
+    assert!(successor.upfront_resources.is_empty());
     assert_eq!(s.game.players.get(actor).unwrap().resources["niter"], 80);
 }
 

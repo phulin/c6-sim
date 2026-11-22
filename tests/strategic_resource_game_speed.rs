@@ -225,18 +225,13 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
         rejected_without_payment(&mut sim, actor, &warrior);
         assert!(offered(&sim, actor, &recruit));
         sim.execute(actor, recruit).unwrap();
-        assert_eq!(iron(&sim, actor), 0);
+        assert_eq!(iron(&sim, actor), cost);
         assert_eq!(
-            sim.game
-                .cities
-                .get(city)
-                .unwrap()
-                .production_bank
-                .investment(&swordsman)
-                .unwrap()
-                .upfront_resources["iron"],
+            sim.game.players.get(actor).unwrap().reserved_resources["iron"],
             cost
         );
+        production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
+        assert_eq!(iron(&sim, actor), 0);
         for command in purchases {
             let mut purchase_sim = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
             set_iron(&mut purchase_sim, actor, cost);
@@ -325,7 +320,7 @@ fn queued_resume_preserves_current_and_legacy_receipts_after_reload() {
             },
         )
         .unwrap();
-        // Before speed-aware spending, a Marathon match could record a Standard payment.
+        // Existing positive work survives a change to the current quote.
         sim.game.systems.environment.speed_percent = GameSpeed::Marathon.percent();
         let snapshot = sim.snapshot_json().unwrap();
         let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -341,7 +336,7 @@ fn queued_resume_preserves_current_and_legacy_receipts_after_reload() {
         let current = sim.game.cities.get(city).unwrap();
         assert_eq!(current.production.as_ref(), Some(&swordsman));
         let investment = current.production_bank.investment(&swordsman).unwrap();
-        assert_eq!(investment.upfront_resources["iron"], cost);
+        assert!(investment.upfront_resources.is_empty());
         assert_eq!(investment.invested, 123);
         assert_eq!(iron(&sim, actor), 0);
     }
@@ -369,7 +364,7 @@ fn production_rollover_pays_the_speed_adjusted_successor_and_records_it_once() {
         let current = sim.game.cities.get(city).unwrap();
         assert_eq!(current.production.as_ref(), Some(&swordsman));
         let investment = current.production_bank.investment(&swordsman).unwrap();
-        assert_eq!(investment.upfront_resources["iron"], cost);
+        assert!(investment.upfront_resources.is_empty());
         assert_eq!(investment.invested, 423);
         assert_eq!(current.production_bank.invested(&warrior), -100);
         assert_eq!(iron(&sim, actor), 0);

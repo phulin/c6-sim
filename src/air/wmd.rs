@@ -16,22 +16,30 @@ pub enum Launcher {
     NuclearSubmarine(UnitId),
     MissileSilo(PlotId),
 }
-pub(crate) fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
-    let standard = match key {
+fn device_base_payment(key: &str) -> Option<ResourcePayment> {
+    let amount = match key {
         "build_nuclear_device" => 10,
         "build_thermonuclear_device" => 20,
         _ => return None,
     };
     Some(ResourcePayment {
         resource: "uranium".into(),
-        amount: unit_economy::scale_resource_cost(
-            standard,
-            crate::environment::speed_percent(game),
-        ),
+        amount,
     })
 }
 
-fn validate_project_requirements(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
+fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
+    let mut payment = device_base_payment(key)?;
+    payment.amount =
+        unit_economy::scale_resource_cost(payment.amount, crate::environment::speed_percent(game));
+    Some(payment)
+}
+
+pub(crate) fn validate_project_requirements(
+    game: &Game,
+    actor: PlayerId,
+    key: &str,
+) -> Result<(), String> {
     let a = game.systems.air.arsenals.get(&actor);
     let valid = match key {
         "manhattan_project" => a.is_none_or(|a| !a.manhattan),
@@ -65,28 +73,6 @@ fn validate_project_payment(
 pub fn validate_project(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
     validate_project_requirements(game, actor, key)?;
     validate_project_payment(game, actor, device_project_payment(game, key).as_ref())
-}
-
-pub(crate) fn unpaid_device_payment(
-    game: &Game,
-    city: &City,
-    key: &str,
-) -> Option<ResourcePayment> {
-    device_project_payment(game, key).filter(|payment| {
-        !city
-            .production_bank
-            .investment(&Production::Project(key.into()))
-            .is_some_and(|entry| entry.upfront_resources.contains_key(&payment.resource))
-    })
-}
-
-pub(crate) fn validate_city_project(game: &Game, city: &City, key: &str) -> Result<(), String> {
-    validate_project_requirements(game, city.owner, key)?;
-    validate_project_payment(
-        game,
-        city.owner,
-        unpaid_device_payment(game, city, key).as_ref(),
-    )
 }
 
 pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
@@ -507,6 +493,7 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
             recovery: None,
             name: key.replace('_', " "),
             cost,
+            start_resource: device_base_payment(key),
             requirements: Requirements {
                 technology: Some(tech.into()),
                 ..Default::default()

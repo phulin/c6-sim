@@ -357,6 +357,7 @@ impl CityTransfer {
                 crate::ordinary_content::policy_slots(rules, game, actor).ok(),
             )
         });
+        crate::production::owner_changed(rules, game, city);
         let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
 
         // Recall Traders while their former home and the previous owner still exist.
@@ -376,7 +377,6 @@ impl CityTransfer {
         state.worked_plots.clear();
         crate::capital::city_gained(game, recipient, city);
         crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
-        crate::production::owner_changed(game, city);
         claim_territory(game, city, recipient);
         // Infrastructure remains for ordinary third-party capture. Definitions may
         // remove it for an acquiring civilization capability or Free City conversion.
@@ -454,6 +454,7 @@ pub(crate) fn prepare_city_raze(game: &Game, city: CityId) -> Result<CityRaze, S
 pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
     let CityRaze { city, owner } = plan;
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
+    crate::production::retire_active(rules, game, city);
     lose_city(game, owner, city);
     crate::trade::city_removed(game, city);
     crate::culture::retire_city_archaeologists(rules, game, city);

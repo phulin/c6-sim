@@ -795,7 +795,7 @@ fn resolve_city_production(
         }
         Some(actions::CompletionPlacement::Default)
     };
-    crate::production::finish(game, city, &item, cost).expect("ready production investment");
+    crate::production::finish(rules, game, city, &item, cost).expect("ready production investment");
     if let Some(placement) = placement {
         actions::complete_production(
             rules,

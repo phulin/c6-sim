@@ -258,75 +258,36 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
         sim.execute(actor, command).unwrap();
     }
     sim.execute(actor, append(city, &monument)).unwrap();
-    let iron = |sim: &Simulator| sim.game.players.get(actor).unwrap().resources["iron"];
-    assert_eq!(iron(&sim), payment);
+    let balances = |sim: &Simulator| {
+        let player = sim.game.players.get(actor).unwrap();
+        (player.resources["iron"], player.reserved_resources["iron"])
+    };
+    assert_eq!(balances(&sim), (2 * payment, payment));
     for expected in 1..=2 {
         add_to_completion(&mut sim, city, 41);
         assert!(complete_city_production(
             &sim.rules,
             &mut sim.game,
             city,
-            &mut Vec::new()
+            &mut Vec::new(),
         ));
-        let c = current(&sim, city);
-        assert_eq!(c.completed_projects[PAID_PROJECT], expected);
-        assert_eq!(iron(&sim), 0);
+        assert_eq!(
+            current(&sim, city).completed_projects[PAID_PROJECT],
+            expected
+        );
+        assert_eq!(
+            balances(&sim),
+            (
+                (2 - expected as i32) * payment,
+                (2 - expected as i32) * payment
+            )
+        );
     }
     let c = current(&sim, city);
-    assert_eq!(c.production, None);
-    assert_eq!(
-        c.production_bank.queue,
-        vec![project.clone(), monument.clone()]
-    );
+    assert_eq!(c.production, Some(monument));
+    assert!(c.production_bank.queue.is_empty());
     assert_eq!(c.production_bank.overflow, 82);
     assert!(c.production_bank.investment(&project).is_none());
-    assert!(
-        production::queue_head_status(&sim.rules, &sim.game, city)
-            .unwrap()
-            .is_err()
-    );
-    assert!(sim.decision().action_space.contains(&Command::EndTurn));
-    let snapshot = sim.snapshot_json().unwrap();
-    let mut waiting = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    waiting.execute(actor, Command::EndTurn).unwrap();
-    assert_eq!(current(&waiting, city).production, None);
-    assert_eq!(current(&waiting, city).production_bank.overflow, 82);
-    assert_eq!(
-        current(&waiting, city).production_bank.queue,
-        [project.clone(), monument.clone()]
-    );
-
-    let retry = edit(city, QueueEdit::Retry);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), payment - 1);
-    let snapshot = sim.snapshot_json().unwrap();
-    assert!(!sim.decision().action_space.contains(&retry));
-    assert!(sim.execute(actor, retry.clone()).is_err());
-    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
-
-    let move_order = edit(city, QueueEdit::Move { from: 1, to: 0 });
-    assert!(sim.decision().action_space.contains(&move_order));
-    sim.execute(actor, move_order).unwrap();
-    assert_eq!(current(&sim, city).production, Some(monument.clone()));
-    assert_eq!(production::progress(&sim.game, city), 0);
-    sim.execute(actor, edit(city, QueueEdit::RemoveActive))
-        .unwrap();
-    assert_eq!(current(&sim, city).production_bank.invested(&monument), 0);
-    assert_eq!(current(&sim, city).production_bank.overflow, 82);
-    sim.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), payment);
-    assert!(sim.decision().action_space.contains(&retry));
-    sim.execute(actor, retry).unwrap();
-    assert_eq!(current(&sim, city).production, Some(project));
-    assert_eq!(iron(&sim), 0);
 }
 
 #[test]

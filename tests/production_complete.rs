@@ -68,9 +68,9 @@ fn switching_keeps_independent_investments_and_overflow_is_consumed_once() {
             .invested(&builder),
         456
     );
-    production::finish(&mut game, city, &scout, 100).unwrap();
+    production::finish(&rules, &mut game, city, &scout, 100).unwrap();
     assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 23);
-    assert!(production::finish(&mut game, city, &scout, 100).is_err());
+    assert!(production::finish(&rules, &mut game, city, &scout, 100).is_err());
     production::select(&rules, &mut game, city, builder.clone()).unwrap();
     assert_eq!(production::progress(&game, city), 456);
     assert!(production::select(&rules, &mut game, city, builder).is_err());
@@ -87,7 +87,7 @@ fn switching_keeps_independent_investments_and_overflow_is_consumed_once() {
 }
 
 #[test]
-fn insufficient_start_stock_is_atomic_and_resuming_never_charges_again() {
+fn selection_reserves_stock_and_positive_work_resumes_without_charge() {
     let (rules, mut game, actor, city) = fixture();
     let key = c6_sim::civilization::replacement_for(
         &rules,
@@ -118,27 +118,25 @@ fn insufficient_start_stock_is_atomic_and_resuming_never_charges_again() {
         .unwrap()
         .resources
         .insert(payment.resource.clone(), payment.amount);
+    let reserve = |game: &Game| {
+        let player = game.players.get(actor).unwrap();
+        (
+            player.resources[&payment.resource],
+            player.reserved_resources[&payment.resource],
+        )
+    };
     production::select(&rules, &mut game, city, target.clone()).unwrap();
-    assert_eq!(
-        game.players.get(actor).unwrap().resources[&payment.resource],
-        0
-    );
+    assert_eq!(reserve(&game), (payment.amount, payment.amount));
     production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    assert_eq!(reserve(&game), (payment.amount, 0));
     production::select(&rules, &mut game, city, target.clone()).unwrap();
-    assert_eq!(
-        game.players.get(actor).unwrap().resources[&payment.resource],
-        0
-    );
-    assert_eq!(
-        game.cities
-            .get(city)
-            .unwrap()
-            .production_bank
-            .investment(&target)
-            .unwrap()
-            .upfront_resources[&payment.resource],
-        payment.amount
-    );
+    production::add(&rules, &mut game, city, 100).unwrap();
+    assert_eq!(reserve(&game), (0, 0));
+    production::select(&rules, &mut game, city, Production::Unit("scout".into())).unwrap();
+    production::select(&rules, &mut game, city, target).unwrap();
+    production::add(&rules, &mut game, city, 100).unwrap();
+    assert_eq!(production::progress(&game, city), 200);
+    assert_eq!(reserve(&game), (0, 0));
 }
 
 #[test]
@@ -648,8 +646,115 @@ fn owner_activation_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     assert!(source_work < 0);
     let investment = c.production_bank.investment(&successor).unwrap();
     assert_eq!(investment.invested, 101 - source_work);
-    assert_eq!(
-        investment.upfront_resources[&payment.resource],
-        payment.amount
+    assert_eq!(game_stock(&sim.game, actor, &payment.resource), (0, 0));
+}
+
+#[test]
+fn capture_releases_the_live_quote_under_the_outgoing_governor() {
+    let (rules, mut game, actor, city) = fixture();
+    let recipient = game.players.ids().find(|&id| id != actor).unwrap();
+    let kind = c6_sim::civilization::replacement_for(
+        &rules,
+        game.players.get(actor).unwrap(),
+        c6_sim::civilization::ContentKind::Unit,
+        "swordsman",
     );
+    let definition = &rules.units[kind];
+    let payment = c6_sim::unit_economy::acquisition_cost(definition, 100).unwrap();
+    let discounted = c6_sim::unit_economy::acquisition_cost(definition, 20)
+        .unwrap()
+        .amount;
+    let p = game.players.get_mut(actor).unwrap();
+    p.technologies
+        .extend(definition.requirements.technology.clone());
+    p.civics.extend(definition.requirements.civic.clone());
+    p.resources.insert(payment.resource.clone(), payment.amount);
+    let unit = Production::Unit(kind.into());
+    production::select(&rules, &mut game, city, unit.clone()).unwrap();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "magnus".into(),
+            promotions: ["black_marketeer".into()].into(),
+            city: Some(city),
+            established_turn: game.turn,
+        });
+    let recipient_balance = game_stock(&game, recipient, &payment.resource);
+    c6_sim::engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
+    assert_eq!(
+        game_stock(&game, actor, &payment.resource),
+        (payment.amount, payment.amount - discounted)
+    );
+    assert_eq!(
+        game_stock(&game, recipient, &payment.resource),
+        recipient_balance
+    );
+    let city_state = game.cities.get(city).unwrap();
+    assert!(city_state.production.is_none());
+    assert_eq!(city_state.owner, recipient);
+    assert_eq!(city_state.production_bank.invested(&unit), 0);
+}
+
+#[test]
+fn first_updater_uses_the_live_discount_and_zero_work_can_repeat_the_charge() {
+    for initially_discounted in [false, true] {
+        let (rules, mut game, actor, city) = fixture();
+        let kind = c6_sim::civilization::replacement_for(
+            &rules,
+            game.players.get(actor).unwrap(),
+            c6_sim::civilization::ContentKind::Unit,
+            "swordsman",
+        );
+        let definition = &rules.units[kind];
+        let payment = c6_sim::unit_economy::acquisition_cost(definition, 100).unwrap();
+        let discounted = c6_sim::unit_economy::acquisition_cost(definition, 20)
+            .unwrap()
+            .amount;
+        let (booked, live) = if initially_discounted {
+            (discounted, payment.amount)
+        } else {
+            (payment.amount, discounted)
+        };
+        let p = game.players.get_mut(actor).unwrap();
+        p.technologies
+            .extend(definition.requirements.technology.clone());
+        p.civics.extend(definition.requirements.civic.clone());
+        p.resources.insert(payment.resource.clone(), booked);
+        p.governors.push(Governor {
+            kind: "magnus".into(),
+            promotions: ["black_marketeer".into()].into(),
+            city: initially_discounted.then_some(city),
+            established_turn: game.turn,
+        });
+        production::select(&rules, &mut game, city, Production::Unit(kind.into())).unwrap();
+        game.players.get_mut(actor).unwrap().governors[0].city =
+            (!initially_discounted).then_some(city);
+        assert_eq!(
+            game_stock(&game, actor, &payment.resource),
+            (booked, booked)
+        );
+        for (update, work) in [(1, 0), (2, 1), (2, 1)] {
+            production::add(&rules, &mut game, city, work).unwrap();
+            let remaining = (booked - update * live).max(0);
+            assert_eq!(
+                game_stock(&game, actor, &payment.resource),
+                (remaining, remaining)
+            );
+        }
+        assert_eq!(production::progress(&game, city), 2);
+    }
+}
+
+fn game_stock(game: &Game, actor: PlayerId, resource: &str) -> (i32, i32) {
+    let player = game.players.get(actor).unwrap();
+    (
+        player.resources.get(resource).copied().unwrap_or(0),
+        player
+            .reserved_resources
+            .get(resource)
+            .copied()
+            .unwrap_or(0),
+    )
 }

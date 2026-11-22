@@ -566,7 +566,7 @@ fn settle_cities(
         let previous_order = c.production.clone();
         crate::fortifications::reconcile_recovery(rules, game, id);
         if crate::production::blocked_project_order(rules, game, id) {
-            game.cities.get_mut(id).unwrap().production = None;
+            crate::production::retire_active(rules, game, id);
             events.push(format!("City {} production became unavailable", id.0));
         }
         crate::production::advance_queue(rules, game, id);
@@ -612,7 +612,7 @@ fn settle_cities(
                 id.0
             )),
             ProductionResolution::Unavailable => {
-                game.cities.get_mut(id).unwrap().production = None;
+                crate::production::retire_active(rules, game, id);
                 events.push(format!("City {} production became unavailable", id.0));
                 crate::production::advance_queue(rules, game, id);
             }

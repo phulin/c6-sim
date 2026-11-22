@@ -553,7 +553,7 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
 }
 
 #[test]
-fn investments_resource_receipts_resume_and_completion_preserve_formation() {
+fn unit_work_is_shared_and_completion_uses_the_selected_formation() {
     let (mut s, city, _) = fixture();
     let a = s.game.active_player;
     s.game
@@ -585,9 +585,9 @@ fn investments_resource_receipts_resume_and_completion_preserve_formation() {
         },
     )
     .unwrap();
-    let paid = 100 - s.game.players.get(a).unwrap().resources["iron"];
+    let reserved = s.game.players.get(a).unwrap().reserved_resources["iron"];
     assert_eq!(
-        paid,
+        reserved,
         s.rules.units[&kind]
             .resource_cost
             .as_ref()
@@ -596,7 +596,11 @@ fn investments_resource_receipts_resume_and_completion_preserve_formation() {
             * 150
             / 100
     );
+    assert_eq!(s.game.players.get(a).unwrap().resources["iron"], 100);
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
+    let p = s.game.players.get_mut(a).unwrap();
+    assert_eq!(p.resources["iron"], 100 - reserved);
+    p.resources.insert("iron".into(), 0);
     s.execute(
         a,
         Command::SetProduction {
@@ -605,7 +609,7 @@ fn investments_resource_receipts_resume_and_completion_preserve_formation() {
         },
     )
     .unwrap();
-    let stock = s.game.players.get(a).unwrap().resources["iron"];
+    assert_eq!(production::progress(&s.game, city), 123);
     s.execute(
         a,
         Command::SetProduction {
@@ -614,7 +618,7 @@ fn investments_resource_receipts_resume_and_completion_preserve_formation() {
         },
     )
     .unwrap();
-    assert_eq!(stock, s.game.players.get(a).unwrap().resources["iron"]);
+    assert_eq!(s.game.players.get(a).unwrap().resources["iron"], 0);
     assert_eq!(production::progress(&s.game, city), 123);
     let text = serde_json::to_string(&s.game).unwrap();
     s.game = serde_json::from_str(&text).unwrap();
@@ -638,7 +642,7 @@ fn investments_resource_receipts_resume_and_completion_preserve_formation() {
             .unwrap()
             .production_bank
             .investment(&single)
-            .is_some()
+            .is_none()
     );
 }
 #[test]

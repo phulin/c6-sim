@@ -1565,8 +1565,8 @@ fn city_production_unlocks_and_builds_device_through_engine() {
     assert_eq!(loaded.game.rng, sim.game.rng);
 }
 #[test]
-fn device_projects_scale_cost_and_debit_shared_stock_at_first_progress() {
-    use c6_sim::{engine, production, query};
+fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
+    use c6_sim::{engine, player_view::ConstructionMethod, production, query};
 
     for (speed_percent, nuclear_cost, thermonuclear_cost) in [(67, 6, 13), (300, 30, 60)] {
         let (rules, mut game) = fixture();
@@ -1576,77 +1576,97 @@ fn device_projects_scale_cost_and_debit_shared_stock_at_first_progress() {
         let actor = game.active_player;
         air::on_project_completed(&mut game, actor, "manhattan_project");
         air::on_project_completed(&mut game, actor, "operation_ivy");
-        game.players
-            .get_mut(actor)
-            .unwrap()
+        let total = nuclear_cost + thermonuclear_cost;
+        let player = game.players.get_mut(actor).unwrap();
+        player
             .technologies
             .extend(["nuclear_fission".into(), "nuclear_fusion".into()]);
+        player.resources.insert("uranium".into(), total - 1);
         let mut sim = nuclear_sim(rules, game);
-        let stock = |sim: &Simulator| sim.game.players.get(actor).unwrap().resources["uranium"];
-        for (city, key, resource_cost) in [
-            (first, "build_nuclear_device", nuclear_cost),
-            (second, "build_thermonuclear_device", thermonuclear_cost),
-        ] {
-            let item = Production::Project(key.into());
-            let order = Core::SetProduction {
-                city,
-                production: item.clone(),
-            };
-            let player = sim.game.players.get_mut(actor).unwrap();
-            player.resources.insert("uranium".into(), resource_cost - 1);
-            let before = sim.snapshot_json().unwrap();
-            assert!(!sim.decision().action_space.contains(&order));
-            assert!(sim.execute(actor, order.clone()).is_err());
-            assert_eq!(sim.snapshot_json().unwrap(), before);
-            sim.game
-                .players
-                .get_mut(actor)
-                .unwrap()
-                .resources
-                .insert("uranium".into(), resource_cost);
-            assert!(sim.decision().action_space.contains(&order));
-            sim.execute(actor, order).unwrap();
-            production::add(&sim.rules, &mut sim.game, city, 0).unwrap();
-            assert_eq!(stock(&sim), resource_cost);
-        }
-
-        let item = Production::Project("build_nuclear_device".into());
-        let cost = query::production_cost_in_city(&sim.rules, &sim.game, first, &item).unwrap();
-        production::add(&sim.rules, &mut sim.game, first, 1).unwrap();
-        assert_eq!(stock(&sim), thermonuclear_cost - nuclear_cost);
-        let footprint =
-            |sim: &Simulator| c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor);
-        assert_eq!(
-            footprint(&sim),
-            i64::from(nuclear_cost) * 768 / i64::from(speed_percent) * 100 / 1000
-        );
-        let saved = sim.snapshot_json().unwrap();
-        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
-        production::add(&sim.rules, &mut sim.game, first, cost - 1).unwrap();
-        assert!(engine::complete_city_production(
-            &sim.rules,
-            &mut sim.game,
-            first,
-            &mut Vec::new()
-        ));
-        assert_eq!(stock(&sim), thermonuclear_cost - nuclear_cost);
+        let balances = |sim: &Simulator| {
+            let p = sim.game.players.get(actor).unwrap();
+            (p.resources["uranium"], p.reserved_resources["uranium"])
+        };
+        let nuclear = Production::Project("build_nuclear_device".into());
+        let thermonuclear = Production::Project("build_thermonuclear_device".into());
+        sim.execute(
+            actor,
+            Core::SetProduction {
+                city: first,
+                production: nuclear.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(balances(&sim), (total - 1, nuclear_cost));
+        let order = Core::SetProduction {
+            city: second,
+            production: thermonuclear.clone(),
+        };
         let before = sim.snapshot_json().unwrap();
-        let item = Production::Project("build_thermonuclear_device".into());
-        let cost = query::production_cost_in_city(&sim.rules, &sim.game, second, &item).unwrap();
-        assert!(production::add(&sim.rules, &mut sim.game, second, cost).is_err());
+        assert!(!sim.decision().action_space.contains(&order));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .assess_construction(second, &thermonuclear, ConstructionMethod::Select,)
+                .is_err()
+        );
+        assert!(sim.execute(actor, order.clone()).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
-        let arsenal = &sim.game.systems.air.arsenals[&actor];
-        assert_eq!((arsenal.nuclear, arsenal.thermonuclear), (1, 0));
 
         sim.game
             .players
             .get_mut(actor)
             .unwrap()
             .resources
-            .insert("uranium".into(), thermonuclear_cost);
+            .insert("uranium".into(), total);
+        assert!(sim.decision().action_space.contains(&order));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .assess_construction(second, &thermonuclear, ConstructionMethod::Select,)
+                .is_ok()
+        );
+        sim.execute(actor, order).unwrap();
+        assert_eq!(balances(&sim), (total, total));
+
+        let footprint =
+            |sim: &Simulator| c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor);
+        let cost = query::production_cost_in_city(&sim.rules, &sim.game, first, &nuclear).unwrap();
+        production::add(&sim.rules, &mut sim.game, first, 0).unwrap();
+        assert_eq!(balances(&sim), (thermonuclear_cost, thermonuclear_cost));
+        assert_eq!(
+            footprint(&sim),
+            i64::from(nuclear_cost) * 768 / i64::from(speed_percent) * 100 / 1000
+        );
+        let saved = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+        production::add(&sim.rules, &mut sim.game, first, cost).unwrap();
+        assert_eq!(
+            balances(&sim),
+            (
+                thermonuclear_cost - nuclear_cost,
+                thermonuclear_cost - nuclear_cost
+            )
+        );
+        assert!(engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            first,
+            &mut Vec::new()
+        ));
+        assert_eq!(
+            balances(&sim),
+            (
+                thermonuclear_cost - nuclear_cost,
+                (thermonuclear_cost - 2 * nuclear_cost).max(0)
+            )
+        );
+
+        let cost =
+            query::production_cost_in_city(&sim.rules, &sim.game, second, &thermonuclear).unwrap();
         production::add(&sim.rules, &mut sim.game, second, cost).unwrap();
-        assert_eq!(stock(&sim), 0);
-        let raw = i64::from(nuclear_cost + thermonuclear_cost) * 768;
+        assert_eq!(balances(&sim), (0, 0));
+        let raw = i64::from(2 * nuclear_cost + thermonuclear_cost) * 768;
         assert_eq!(footprint(&sim), raw / i64::from(speed_percent) * 100 / 1000);
         assert!(engine::complete_city_production(
             &sim.rules,
@@ -1654,10 +1674,74 @@ fn device_projects_scale_cost_and_debit_shared_stock_at_first_progress() {
             second,
             &mut Vec::new()
         ));
-        assert_eq!(stock(&sim), 0);
         let arsenal = &sim.game.systems.air.arsenals[&actor];
         assert_eq!((arsenal.nuclear, arsenal.thermonuclear), (1, 1));
     }
+}
+
+#[test]
+fn unaffordable_project_head_releases_other_production_reservations() {
+    use c6_sim::production::QueueEdit;
+
+    let (rules, mut game) = fixture();
+    let first = city(&mut game, 0, 0);
+    let second = city(&mut game, 0, 5);
+    let actor = game.active_player;
+    air::on_project_completed(&mut game, actor, "manhattan_project");
+    air::on_project_completed(&mut game, actor, "operation_ivy");
+    let player = game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(["nuclear_fission".into(), "nuclear_fusion".into()]);
+    player.resources.insert("uranium".into(), 10);
+    let mut sim = nuclear_sim(rules, game);
+    sim.execute(
+        actor,
+        Core::SetProduction {
+            city: first,
+            production: Production::Project("build_nuclear_device".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(
+        actor,
+        Core::SetProduction {
+            city: second,
+            production: Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+    let alternative = Production::Building("monument".into());
+    for item in [
+        Production::Project("build_thermonuclear_device".into()),
+        alternative.clone(),
+    ] {
+        sim.execute(
+            actor,
+            Core::EditProductionQueue {
+                city: second,
+                edit: QueueEdit::Append { item },
+            },
+        )
+        .unwrap();
+    }
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.reserved_resources["uranium"], 10);
+    sim.execute(
+        actor,
+        Core::EditProductionQueue {
+            city: second,
+            edit: QueueEdit::RemoveActive,
+        },
+    )
+    .unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    assert_eq!(player.reserved_resources["uranium"], 0);
+    assert_eq!(player.resources["uranium"], 10);
+    assert_eq!(
+        sim.game.cities.get(second).unwrap().production.as_ref(),
+        Some(&alternative)
+    );
 }
 
 #[test]

@@ -419,7 +419,7 @@ mod tests {
             let city = game.cities.get(city).unwrap();
             let held = city.production_bank.investment(&paid).unwrap();
             assert_eq!(held.invested, WORK);
-            assert_eq!(held.upfront_resources["iron"], 5);
+            assert!(held.upfront_resources.is_empty());
             assert_eq!(city.production, Some(other.clone()));
             assert_eq!(city.production_bank.queue, std::slice::from_ref(&paid));
             for (item, key) in [
@@ -463,7 +463,9 @@ mod tests {
             assert_eq!(city_state.production, Some(paid.clone()));
             assert_eq!(city_state.completed_projects[PAID], 1);
             assert_eq!(city_state.production_bank.invested(&paid), 0);
-            assert_eq!(sim.game.players.get(actor).unwrap().resources["iron"], 0);
+            let player = sim.game.players.get(actor).unwrap();
+            assert_eq!(player.resources["iron"], 5);
+            assert_eq!(player.reserved_resources["iron"], 5);
         }
         assert_eq!(
             restored.snapshot_json().unwrap(),

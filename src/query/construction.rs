@@ -372,7 +372,7 @@ fn project_gate(
     }
     crate::civilization::complete::validate_project(rules, game, city, kind)?;
     let city_state = game.cities.get(city).ok_or("unknown city")?;
-    crate::air::validate_city_project(game, city_state, kind)?;
+    crate::air::validate_project_requirements(game, city_state.owner, kind)?;
     let actor = city_state.owner;
     if !crate::congress::competition_project_allowed(game, actor, kind) {
         return Err("project requires an active competition membership".into());
@@ -1508,7 +1508,7 @@ pub(crate) fn confirm_spatial_acquisition(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
-        fundable_successors: None,
+        training_successors: None,
         district_discovery: None,
     };
     let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
@@ -1534,7 +1534,7 @@ struct ConstructionContext<'a> {
     expedition_destination: ExpeditionDestination,
     speed_percent: u32,
     /// Admission only projects facts for the requested order and these candidates.
-    fundable_successors: Option<&'a [UnitOrder]>,
+    training_successors: Option<&'a [UnitOrder]>,
     district_discovery: Option<&'a CityDistrictDiscovery<'a>>,
 }
 
@@ -2365,17 +2365,18 @@ pub(crate) struct AcquisitionAssessment {
     pub(crate) district_purchase: Option<DistrictPurchasePlan>,
 }
 
-/// Additional recruitment gates for a successor of the same domain and rank.
+pub(crate) const INSUFFICIENT_STRATEGIC_STOCK: &str = "insufficient strategic stock";
+
+/// Additional recruitment gates for a successor of the same domain.
 /// Its predecessors already share the same coast and harbor requirement.
 fn can_recruit_successor(
-    content: &ContentAccess<'_>,
-    city: &City,
-    city_facts: &CityConstructionFacts,
-    facts: &ConstructionFacts,
+    context: &ConstructionContext<'_>,
     order: &UnitOrder,
     method: AcquisitionMethod,
 ) -> bool {
+    let content = context.content;
     let (rules, player) = (content.rules, content.player);
+    let (city, city_facts, facts) = (context.city, context.city_facts, context.facts);
     let def = &rules.units[order.as_str()];
     if matches!(
         order.as_str(),
@@ -2395,6 +2396,24 @@ fn can_recruit_successor(
     {
         return false;
     }
+    let item = Production::Unit(order.clone());
+    let can_resume =
+        !matches!(method, AcquisitionMethod::Purchase { .. }) && !unit_needs_booking(city, &item);
+    if !can_resume
+        && !unit_economy::can_pay_available(
+            player,
+            crate::formation_production::city_resource_cost_at_speed(
+                def,
+                order,
+                city_facts.resource_retained_percent.unwrap_or(100),
+                context.speed_percent,
+                city_facts.has_military_academy,
+            )
+            .as_ref(),
+        )
+    {
+        return false;
+    }
     match method {
         AcquisitionMethod::Purchase { .. } if def.class == UnitClass::Support => false,
         AcquisitionMethod::Purchase { faith } => city_facts
@@ -2405,23 +2424,19 @@ fn can_recruit_successor(
     }
 }
 
+pub(crate) fn unit_needs_booking(city: &City, item: &Production) -> bool {
+    city.production_bank.invested(item) <= 0 && !city.production_bank.has_historical_payment(item)
+}
+
 fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
-    let investment = city.production_bank.investment(item);
-    let invested = investment.map(|entry| entry.invested);
     match method {
         AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit => false,
         AcquisitionMethod::Purchase { .. } => true,
-        AcquisitionMethod::Selection => invested.is_none_or(|work| work < 0),
-        AcquisitionMethod::QueuePromotion => investment.is_none_or(|entry| {
-            entry.invested <= 0
-                && !entry
-                    .upfront_resources
-                    .keys()
-                    .any(|key| crate::environment::is_carbon_fuel(key))
-        }),
-        // A banked investment covers one order. Further copies need fresh admission.
+        AcquisitionMethod::Selection | AcquisitionMethod::QueuePromotion => {
+            unit_needs_booking(city, item)
+        }
         AcquisitionMethod::Queue => {
-            invested.is_none_or(|work| work < 0)
+            unit_needs_booking(city, item)
                 || city.production.as_ref() == Some(item)
                 || city.production_bank.queue.contains(item)
         }
@@ -2572,17 +2587,9 @@ fn eligibility(
             let new_commitment = new_unit_commitment(c, item, method);
             let retained = cf.resource_retained_percent.unwrap_or(100);
             if checks_unit_supersession(c, item, method) {
-                let derive = || {
-                    unit_economy::fundable_training_successors(
-                        content,
-                        k,
-                        retained,
-                        context.speed_percent,
-                        cf.has_military_academy,
-                    )
-                };
+                let derive = || unit_economy::training_successors(content, k);
                 let derived;
-                let successors = if let Some(projected) = context.fundable_successors {
+                let successors = if let Some(projected) = context.training_successors {
                     projected
                 } else if let Some(unit) = observed_unit {
                     unit.successors.get_or_init(derive)
@@ -2590,9 +2597,10 @@ fn eligibility(
                     derived = derive();
                     &derived
                 };
-                if successors.iter().any(|successor| {
-                    can_recruit_successor(content, c, cf, facts, successor, method)
-                }) {
+                if successors
+                    .iter()
+                    .any(|successor| can_recruit_successor(context, successor, method))
+                {
                     return Err("unit superseded by a strategically affordable successor".into());
                 }
                 if new_commitment && !matches!(method, AcquisitionMethod::Queue) {
@@ -2604,11 +2612,11 @@ fn eligibility(
                             context.speed_percent,
                             cf.has_military_academy,
                         );
-                    if !unit_economy::can_pay(
-                        &player.resources,
+                    if !unit_economy::can_pay_available(
+                        player,
                         assessment.resource_payment.as_ref(),
                     ) {
-                        return Err("insufficient strategic stock".into());
+                        return Err(INSUFFICIENT_STRATEGIC_STOCK.into());
                     }
                 }
             }
@@ -2832,16 +2840,15 @@ fn eligibility(
             {
                 return Err("space project sequence unmet".into());
             }
-            if matches!(method, AcquisitionMethod::Selection)
-                && c.production_bank.investment(item).is_none()
+            if matches!(
+                method,
+                AcquisitionMethod::Selection | AcquisitionMethod::QueuePromotion
+            ) && !(c.production_bank.invested(item) <= 0
+                && c.production_bank.has_historical_payment(item))
             {
-                assessment.resource_payment = d.start_resource.clone().map(|mut payment| {
-                    payment.amount =
-                        unit_economy::scale_resource_cost(payment.amount, context.speed_percent);
-                    payment
-                });
-                if !unit_economy::can_pay(&player.resources, assessment.resource_payment.as_ref()) {
-                    return Err("insufficient strategic stock".into());
+                assessment.resource_payment = project_resource_quote(d, context.speed_percent);
+                if !unit_economy::can_pay_available(player, assessment.resource_payment.as_ref()) {
+                    return Err(INSUFFICIENT_STRATEGIC_STOCK.into());
                 }
             }
             &d.requirements
@@ -3265,6 +3272,16 @@ fn recruitment_deployment(
     })
 }
 
+pub(crate) fn project_resource_quote(
+    def: &ProjectDef,
+    speed_percent: u32,
+) -> Option<ResourcePayment> {
+    def.start_resource.clone().map(|mut payment| {
+        payment.amount = unit_economy::scale_resource_cost(payment.amount, speed_percent);
+        payment
+    })
+}
+
 fn truth_acquisition_assessment(
     rules: &Ruleset,
     game: &Game,
@@ -3279,15 +3296,12 @@ fn truth_acquisition_assessment(
     let successors = if let Production::Unit(order) = item
         && checks_unit_supersession(c, item, method)
     {
-        let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
-        let has_academy = crate::formation_production::has_military_academy(rules, game, city);
-        unit_economy::fundable_training_successors(
-            &content,
-            order,
-            retained,
-            speed_percent,
-            has_academy,
-        )
+        let formation = if matches!(method, AcquisitionMethod::UpdatingUnit) {
+            crate::model::UnitFormation::Single
+        } else {
+            order.formation
+        };
+        unit_economy::training_successors(&content, &UnitOrder::new(order.kind.clone(), formation))
     } else {
         Vec::new()
     };
@@ -3342,7 +3356,7 @@ fn truth_acquisition_assessment(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent,
-        fundable_successors: Some(&successors),
+        training_successors: Some(&successors),
         district_discovery: None,
     };
     let assessment = eligibility(&context, item, method, None)?;
@@ -3396,7 +3410,7 @@ pub fn canal_wonder_plans(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
-        fundable_successors: None,
+        training_successors: None,
         district_discovery: None,
     };
     canal_plans(&context, plot).0
@@ -3427,7 +3441,7 @@ pub(crate) fn truth_wonder_placement(
         map: &map,
         expedition_destination: expedition_destination(game),
         speed_percent: crate::environment::speed_percent(game),
-        fundable_successors: None,
+        training_successors: None,
         district_discovery: None,
     };
     let mut uncertain = None;
@@ -3458,7 +3472,7 @@ pub(super) fn truth_selection_payment(
         .map(|assessment| assessment.resource_payment)
 }
 
-pub(crate) fn queue_unit_payment(
+pub(crate) fn queue_front_payment(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
@@ -3712,7 +3726,7 @@ pub(crate) fn observed_production_options_with_catalog(
             map: &map,
             expedition_destination,
             speed_percent: o.game_speed_percent.unwrap_or(100),
-            fundable_successors: None,
+            training_successors: None,
             district_discovery: Some(&city_districts),
         };
         let mut items = Vec::new();
@@ -3798,13 +3812,6 @@ pub(crate) fn observed_production_options_with_catalog(
         }
         let edit_queue = |edit| Command::EditProductionQueue { city: *city, edit };
         let queue = &c.production_bank.queue;
-        let queue_method = |item: &Production| {
-            if matches!(item, Production::Unit(_)) {
-                AcquisitionMethod::QueuePromotion
-            } else {
-                AcquisitionMethod::Selection
-            }
-        };
         let mut queue_edits = Vec::new();
         if c.production.is_some() {
             queue_edits.push(edit_queue(QueueEdit::RemoveActive));
@@ -3813,7 +3820,8 @@ pub(crate) fn observed_production_options_with_catalog(
             queue_edits.push(edit_queue(QueueEdit::Remove { index }));
             let item = &queue[usize::from(index)];
             if can_swap_active(rules, c, item)
-                && let Ok(assessment) = eligibility(&context, item, queue_method(item), None)
+                && let Ok(assessment) =
+                    eligibility(&context, item, AcquisitionMethod::QueuePromotion, None)
                 && assessment.uncertain.is_none()
             {
                 queue_edits.push(edit_queue(QueueEdit::SwapActive { index }));
@@ -3826,22 +3834,18 @@ pub(crate) fn observed_production_options_with_catalog(
         }
         if c.production.is_none()
             && let Some(head) = queue.first()
-            && let Ok(assessment) = eligibility(&context, head, queue_method(head), None)
+            && let Ok(assessment) =
+                eligibility(&context, head, AcquisitionMethod::QueuePromotion, None)
             && assessment.uncertain.is_none()
         {
             queue_edits.push(edit_queue(QueueEdit::Retry));
         }
         let starting = c.production.is_none() && queue.is_empty();
-        let retained = cf.resource_retained_percent.unwrap_or(100);
         for (item, definition) in non_spatial_items
             .iter()
             .map(|(item, definition)| (item, definition))
             .chain(items.iter().map(|item| (item, &CatalogDefinition::Other)))
         {
-            // Funding depends on the rank and resource discount. Share the
-            // undiscounted result across cities, and share other results only
-            // across methods for this city and order.
-            let local_successors = OnceCell::new();
             let eligible_candidate = match (item, definition) {
                 (
                     Production::Unit(order),
@@ -3857,11 +3861,7 @@ pub(crate) fn observed_production_options_with_catalog(
                     Some(EligibleCandidate::Unit(ObservedUnit {
                         def: definition,
                         recruitment,
-                        successors: if retained == 100 && !cf.has_military_academy {
-                            shared_successors
-                        } else {
-                            &local_successors
-                        },
+                        successors: shared_successors,
                     }))
                 }
                 (_, CatalogDefinition::Building(building)) => {

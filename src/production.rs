@@ -2,7 +2,8 @@
 //!
 //! A selected target is an external policy decision; changing it never moves
 //! another target's investment. Placed districts own their historical cost.
-//! Each investment owns its work and any strategic acquisition payments.
+//! A unit type shares its work across formation ranks. The selected order
+//! determines the resource quote, Production cost and deployed formation.
 use crate::{
     ids::PlayerId,
     model::{Key, Production},
@@ -46,9 +47,9 @@ pub struct ProductionInvestment {
     /// awaiting deployment releases it only when it actually completes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_overflow: Option<i32>,
-    /// Historical acquisition payment. Resuming never charges it again.
+    /// Historical payment from an authored investment using the previous lifecycle.
     pub upfront_resources: BTreeMap<Key, i32>,
-    /// The payer of a unit's fuel receipt awaiting its first positive work.
+    /// The payer of historical unit fuel awaiting its first positive work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_unit_carbon_payer: Option<PlayerId>,
     pub started_turn: u32,
@@ -58,9 +59,32 @@ fn is_zero(amount: &i32) -> bool {
     *amount == 0
 }
 
+fn same_work_account(left: &Production, right: &Production) -> bool {
+    match (left, right) {
+        (Production::Unit(a), Production::Unit(b)) => a.as_str() == b.as_str(),
+        _ => left == right,
+    }
+}
+
 impl ProductionBank {
     pub fn investment(&self, item: &Production) -> Option<&ProductionInvestment> {
-        self.investments.iter().find(|entry| &entry.item == item)
+        self.investments
+            .iter()
+            .find(|entry| same_work_account(&entry.item, item))
+    }
+
+    pub(super) fn investment_mut(
+        &mut self,
+        item: &Production,
+    ) -> Option<&mut ProductionInvestment> {
+        self.investments
+            .iter_mut()
+            .find(|entry| same_work_account(&entry.item, item))
+    }
+
+    pub(crate) fn has_historical_payment(&self, item: &Production) -> bool {
+        self.investment(item)
+            .is_some_and(|entry| !entry.upfront_resources.is_empty())
     }
 
     pub fn invested(&self, item: &Production) -> i32 {
@@ -75,9 +99,7 @@ impl ProductionBank {
         }
         if let Some(item) = selected {
             let entry = self
-                .investments
-                .iter_mut()
-                .find(|entry| &entry.item == item)
+                .investment_mut(item)
                 .ok_or("selected production has no investment")?;
             entry.invested = entry.invested.saturating_add(amount);
         } else {
@@ -97,9 +119,7 @@ impl ProductionBank {
         percent: i64,
     ) -> Result<i32, String> {
         let entry = self
-            .investments
-            .iter_mut()
-            .find(|entry| &entry.item == item)
+            .investment(item)
             .ok_or("selected production has no investment")?;
         if entry.invested >= cost {
             return Ok(0);
@@ -107,6 +127,7 @@ impl ProductionBank {
         let remaining = cost.saturating_sub(entry.invested);
         let total = base.saturating_add(std::mem::take(&mut self.overflow));
         let amount = crate::production_rules::production_amount(total, percent).max(0);
+        let entry = self.investment_mut(item).unwrap();
         entry.invested = entry.invested.saturating_add(amount);
         entry.completion_overflow = (entry.invested >= cost)
             .then(|| base.min(overflow_eligible).saturating_sub(remaining).max(0));
@@ -142,7 +163,7 @@ impl ProductionBank {
         let index = self
             .investments
             .iter()
-            .position(|entry| &entry.item == item)
+            .position(|entry| same_work_account(&entry.item, item))
             .ok_or("production investment missing")?;
         if self.investments[index].invested < cost {
             return Err("production investment insufficient".into());
@@ -158,7 +179,7 @@ impl ProductionBank {
         let index = self
             .investments
             .iter()
-            .position(|entry| &entry.item == item)?;
+            .position(|entry| same_work_account(&entry.item, item))?;
         Some(self.investments.remove(index))
     }
 
@@ -187,7 +208,7 @@ impl ProductionBank {
             }
             if self.investments[..index]
                 .iter()
-                .any(|other| other.item == entry.item)
+                .any(|other| same_work_account(&other.item, &entry.item))
             {
                 return Err("duplicate production investment".into());
             }
