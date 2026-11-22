@@ -837,8 +837,7 @@ pub(crate) fn renewable_installations(
     improvements.chain(hydro)
 }
 
-/// Current generation, before demand/delivery clipping. All fields include the
-/// installed wonder PowerYieldPercent effects. No fuel or project supply enters here.
+/// Current renewable generation with wonder bonuses, before demand/delivery clipping.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenewableGeneration {
     pub installations: u32,
@@ -862,10 +861,54 @@ impl RenewableGeneration {
             .saturating_add(self.aerospace_contractors)
     }
 }
-pub fn renewable_generation(rules: &Ruleset, game: &Game, city: CityId) -> RenewableGeneration {
-    let Some(c) = game.cities.get(city) else {
-        return RenewableGeneration::default();
+struct RenewableWonderEffects {
+    percent: u64,
+    converts_to_tourism: bool,
+}
+
+fn renewable_wonder_effects(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+) -> RenewableWonderEffects {
+    use crate::{
+        modifier::Rule,
+        ordinary_content::{WonderEffect, owned_wonder_definitions},
     };
+
+    let mut percent = 100i64;
+    let mut converts_to_tourism = false;
+    for (_, _, wonder) in owned_wonder_definitions(rules, game, owner) {
+        for effect in &wonder.effects {
+            match *effect {
+                WonderEffect::PowerYieldPercent(amount) => {
+                    percent = percent.saturating_add(i64::from(amount));
+                }
+                WonderEffect::RenewablePowerTourism => converts_to_tourism = true,
+                _ => {}
+            }
+        }
+        for amount in wonder
+            .modifier_rules
+            .iter()
+            .flat_map(Rule::owner_renewable_power_percent)
+        {
+            percent = percent.saturating_add(i64::from(amount));
+        }
+    }
+    RenewableWonderEffects {
+        percent: percent.max(0) as u64,
+        converts_to_tourism,
+    }
+}
+
+fn renewable_generation_with_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    owner: PlayerId,
+    percent: u64,
+) -> RenewableGeneration {
     let extra = if crate::diplomacy::governor_has(
         game,
         city,
@@ -887,15 +930,7 @@ pub fn renewable_generation(rules: &Ruleset, game: &Game, city: CityId) -> Renew
     out.aerospace_contractors =
         crate::ordinary_content::spaceport_resource_and_power(rules, game, city);
     out.government =
-        crate::government::abilities(rules, game, c.owner).map_or(0, |a| a.power_per_city);
-    let percent = crate::ordinary_content::wonder_effects(rules, game, c.owner)
-        .fold(100i64, |sum, (_, _, effect)| match effect {
-            crate::ordinary_content::WonderEffect::PowerYieldPercent(n) => {
-                sum.saturating_add(i64::from(*n))
-            }
-            _ => sum,
-        })
-        .max(0) as u64;
+        crate::government::abilities(rules, game, owner).map_or(0, |a| a.power_per_city);
     let scale =
         |n: u32| (u64::from(n).saturating_mul(percent) / 100).min(u64::from(u32::MAX)) as u32;
     out.installations = scale(out.installations);
@@ -905,22 +940,28 @@ pub fn renewable_generation(rules: &Ruleset, game: &Game, city: CityId) -> Renew
     out.aerospace_contractors = scale(out.aerospace_contractors);
     out
 }
+
+pub fn renewable_generation(rules: &Ruleset, game: &Game, city: CityId) -> RenewableGeneration {
+    let Some(c) = game.cities.get(city) else {
+        return RenewableGeneration::default();
+    };
+    let effects = renewable_wonder_effects(rules, game, c.owner);
+    renewable_generation_with_percent(rules, game, city, c.owner, effects.percent)
+}
+
 /// City-local Tourism points, before global and rival modifiers.
 pub fn renewable_power_tourism(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    if crate::ordinary_content::wonder_effects(rules, game, c.owner).any(|(_, _, e)| {
-        matches!(
-            e,
-            crate::ordinary_content::WonderEffect::RenewablePowerTourism
-        )
-    }) {
-        renewable_generation(rules, game, city).tourism()
+    let effects = renewable_wonder_effects(rules, game, c.owner);
+    if effects.converts_to_tourism {
+        renewable_generation_with_percent(rules, game, city, c.owner, effects.percent).tourism()
     } else {
         0
     }
 }
+
 pub fn renewable_power(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     renewable_generation(rules, game, city).total()
 }

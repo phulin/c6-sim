@@ -969,6 +969,18 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
     if rule.operations.iter().any(|operation| {
         matches!(
             operation,
+            Operation::Add(Value::RenewablePower(_))
+                | Operation::AddPercent(Value::RenewablePower(_))
+        )
+    }) {
+        return require(
+            rule.owner_renewable_power_percent().count() == rule.operations.len(),
+            "wonder renewable Power modifier requires Player, SameOwner and percentage RenewablePower operations",
+        );
+    }
+    if rule.operations.iter().any(|operation| {
+        matches!(
+            operation,
             Operation::Add(Value::Tourism { .. }) | Operation::AddPercent(Value::Tourism { .. })
         )
     }) {

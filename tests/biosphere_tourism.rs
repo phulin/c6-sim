@@ -7,10 +7,12 @@ use c6_sim::{
     environment,
     ids::*,
     model::*,
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::WonderEffect,
     production, query,
-    rules::Ruleset,
+    rules::{Ruleset, WonderDef},
     setup::{GameConfig, new_game},
+    validation::validate_game,
 };
 use std::sync::Arc;
 
@@ -259,15 +261,17 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
     installation(&mut s, p[0], "solar_farm");
     wonder(&mut s, c, p[5]);
     let r = Arc::make_mut(&mut s.rules);
-    let mut custom = r.wonders.remove("biosphere").unwrap();
+    let stock = r.wonders.remove("biosphere").unwrap();
     assert_eq!(
-        custom
+        stock
             .effects
             .iter()
             .filter(|e| matches!(e, WonderEffect::RenewablePowerTourism))
             .count(),
         1
     );
+    let mut custom = stock.clone();
+    custom.modifier_rules.clear();
     custom.effects = vec![
         WonderEffect::PowerYieldPercent(50),
         WonderEffect::RenewablePowerTourism,
@@ -345,6 +349,125 @@ fn installed_custom_effects_and_extra_renewables_are_authoritative() {
         .buildings
         .set_pillaged("seaport", true);
     assert_eq!(tourism(&s, c), 36);
+    let pillaged_sources = environment::renewable_generation(&s.rules, &s.game, c);
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .insert("custom_green".into(), stock);
+    assert_eq!(
+        environment::renewable_generation(&s.rules, &s.game, c),
+        pillaged_sources
+    );
+    assert_eq!(tourism(&s, c), 36);
+}
+
+#[test]
+fn installed_power_modifier_edits_removals_and_legacy_percentages_compose() {
+    let (mut s, c, p) = fixture();
+    installation(&mut s, p[0], "solar_farm");
+    wonder(&mut s, c, p[5]);
+    let amounts = |s: &Simulator| {
+        (
+            environment::renewable_power(&s.rules, &s.game, c),
+            tourism(s, c),
+        )
+    };
+    let stock = &s.rules.wonders["biosphere"];
+    assert!(
+        stock
+            .effects
+            .iter()
+            .all(|effect| !matches!(effect, WonderEffect::PowerYieldPercent(_)))
+    );
+    assert_eq!(
+        stock.modifier_rules,
+        vec![Rule {
+            recipient: RecipientKind::Player,
+            conditions: vec![RecipientCondition::SameOwner],
+            operations: vec![Operation::AddPercent(Value::RenewablePower(200))],
+        }]
+    );
+    assert_eq!(amounts(&s), (6, 6));
+
+    let mut edited = stock.modifier_rules[0].clone();
+    edited.operations = vec![Operation::AddPercent(Value::RenewablePower(75))];
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .modifier_rules = vec![edited.clone()];
+    assert_eq!(amounts(&s), (3, 3));
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .modifier_rules
+        .clear();
+    assert_eq!(amounts(&s), (2, 2));
+
+    // It takes all three 20 percentage point bonuses to reach 3 Power.
+    edited.operations = vec![Operation::AddPercent(Value::RenewablePower(20)); 2];
+    let rules = Arc::make_mut(&mut s.rules);
+    rules
+        .wonders
+        .get_mut("biosphere")
+        .unwrap()
+        .modifier_rules
+        .push(edited);
+    rules.wonders.insert(
+        "custom_power".into(),
+        WonderDef {
+            name: "Custom Power".into(),
+            cost: 100,
+            effects: vec![WonderEffect::PowerYieldPercent(20)],
+            ..Default::default()
+        },
+    );
+    s.game.world.wonders.insert("custom_power".into(), c);
+    assert_eq!(amounts(&s), (3, 3));
+    Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("custom_power")
+        .unwrap()
+        .effects
+        .push(WonderEffect::PowerYieldPercent(-200));
+    assert_eq!(amounts(&s), (0, 0));
+}
+
+#[test]
+fn renewable_power_modifier_requires_percentage_and_player_owner_scope() {
+    let (s, _, _) = fixture();
+    let mut rules = (*s.rules).clone();
+    let stock = rules.wonders["biosphere"].modifier_rules[0].clone();
+    validate_game(&rules, &s.game).unwrap();
+    for invalid in [
+        Rule {
+            recipient: RecipientKind::City,
+            ..stock.clone()
+        },
+        Rule {
+            conditions: vec![],
+            ..stock.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::DifferentOwner],
+            ..stock.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::RenewablePower(200))],
+            ..stock.clone()
+        },
+        Rule {
+            operations: vec![stock.operations[0], Operation::Add(Value::TradeCapacity(1))],
+            ..stock.clone()
+        },
+    ] {
+        rules.wonders.get_mut("biosphere").unwrap().modifier_rules = vec![invalid];
+        assert!(
+            validate_game(&rules, &s.game)
+                .unwrap_err()
+                .contains("wonder renewable Power modifier")
+        );
+    }
 }
 
 #[test]

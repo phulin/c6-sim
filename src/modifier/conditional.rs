@@ -165,6 +165,8 @@ pub enum Value {
         source: TourismSource,
         percent: i32,
     },
+    /// Percentage points applied to renewable Power generation.
+    RenewablePower(i32),
 }
 
 impl Value {
@@ -229,6 +231,7 @@ impl WonderChannel {
                     | Value::BuildCharges(_)
                     | Value::Experience(_)
                     | Value::Tourism { .. }
+                    | Value::RenewablePower(_)
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -287,6 +290,20 @@ impl Rule {
             .iter()
             .filter_map(move |operation| match operation {
                 Operation::Add(Value::TradeCapacity(amount)) if targets_owner => Some(*amount),
+                _ => None,
+            })
+    }
+
+    /// The caller resolves the wonder's live owner before applying this Power bonus.
+    pub(crate) fn owner_renewable_power_percent(&self) -> impl Iterator<Item = i32> + '_ {
+        let targets_owner = self.recipient == RecipientKind::Player
+            && self.conditions == [RecipientCondition::SameOwner];
+        self.operations
+            .iter()
+            .filter_map(move |operation| match operation {
+                Operation::AddPercent(Value::RenewablePower(percent)) if targets_owner => {
+                    Some(*percent)
+                }
                 _ => None,
             })
     }
@@ -428,6 +445,7 @@ impl Values {
             | Value::TradeCapacity(_)
             | Value::BuildCharges(_)
             | Value::Experience(_)
+            | Value::RenewablePower(_)
             | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);

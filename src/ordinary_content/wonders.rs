@@ -222,11 +222,14 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, River, AdjacentDistrict("neighborhood".into())],
             amenities: 0,
             effects: vec![
-                PowerYieldPercent(200),
                 RenewablePowerTourism,
                 MarshAdjacentAppeal(BIOSPHERE_APPEAL_PER_NEIGHBOR),
             ],
-            modifier_rules: Vec::new(),
+            modifier_rules: vec![Rule {
+                recipient: RecipientKind::Player,
+                conditions: vec![RecipientCondition::SameOwner],
+                operations: vec![AddPercent(Value::RenewablePower(200))],
+            }],
             grants: vec![],
         },
         WonderRule {
