@@ -2548,7 +2548,7 @@ pub(super) fn complete_production(
                     plot,
                     construction_cost,
                 } => {
-                    let id = game.districts.insert(District {
+                    let id = game.insert_district(District {
                         layout,
                         construction_cost,
                         construction_cost_is_fixed: crate::district_pricing::uses_late_start_prices(
@@ -2813,7 +2813,7 @@ fn found_city(
         ))
         .collect();
     let (city, donors) = crate::lifecycle::insert_founded_city(game, founded);
-    let district = game.districts.insert(District {
+    let district = game.insert_district(District {
         city,
         kind: "city_center".into(),
         plot,

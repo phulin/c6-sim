@@ -1,4 +1,7 @@
-use super::{DecisionRules, Requirements, Ruleset, UnitDef};
+use super::{
+    BuildingDef, DecisionRules, Requirements, Ruleset, UnitDef,
+    compiled_buildings::{BuildingTypeId, IndexedBuilding},
+};
 use crate::{
     ids::Id,
     model::{Player, UnitKind},
@@ -79,7 +82,7 @@ struct NonUnitPrerequisites<'r> {
 pub(super) struct CompiledConstruction<'r> {
     research: Domains,
     resource_names: Arc<ResourceTypeNames>,
-    buildings: Vec<NonUnitPrerequisites<'r>>,
+    buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
     projects: Vec<NonUnitPrerequisites<'r>>,
 }
 
@@ -101,8 +104,8 @@ impl<'r> CompiledConstruction<'r> {
         };
         let buildings = rules
             .buildings
-            .iter()
-            .map(|(key, def)| prerequisites(key, &def.requirements))
+            .values()
+            .map(|def| (def, compiled.compile(&def.requirements)))
             .collect();
         let projects = rules
             .projects
@@ -219,8 +222,22 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     pub(crate) fn eligible_buildings<'b>(
         &'b self,
         player: &'b Player,
-    ) -> impl Iterator<Item = &'r str> + 'b {
-        self.eligible_non_units(player, &self.rules.construction.buildings)
+    ) -> impl Iterator<Item = IndexedBuilding<'b, 'r>> + 'b {
+        let construction = &self.rules.construction;
+        let research = construction.research_completions(player);
+        construction
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(move |(_, (_, prerequisites))| {
+                prerequisites.research.met(&research)
+                    && self.meets_resource_requirement(player, prerequisites.resource.as_ref())
+            })
+            .map(|(i, (definition, _))| IndexedBuilding {
+                names: &self.rules.building_names,
+                id: BuildingTypeId::from_index(i),
+                definition,
+            })
     }
 
     pub(crate) fn eligible_projects<'b>(
@@ -298,6 +315,7 @@ mod tests {
             UnitTypeNames::new(&rules),
             research.domains(),
             ResourceTypeNames::new(&rules),
+            crate::rules::compiled_buildings::BuildingNames::new(&rules),
         );
         let check = |player: &Player, eligible: (bool, bool)| {
             let catalog = ConstructionCatalog::new(&decision_rules);

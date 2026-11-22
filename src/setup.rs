@@ -648,6 +648,7 @@ pub fn new_game_with_roster(
         players: Store::new(),
         cities: Store::new(),
         districts: Store::new(),
+        building_names: None,
         units: crate::model::UnitStore::new(),
         board,
         diplomacy: Diplomacy::default(),
@@ -819,7 +820,7 @@ pub fn new_game_with_roster(
             if difficulty.is_some_and(|settings| settings.level.city_state_walls()) {
                 center.buildings.install("ancient_walls".into());
             }
-            let district = game.districts.insert(center);
+            let district = game.insert_district(center);
             game.cities.get_mut(city).unwrap().districts.push(district);
             let t = game.board.get_mut(*start).unwrap();
             t.city = Some(city);

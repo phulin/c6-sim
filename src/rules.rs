@@ -11,6 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub(crate) mod compiled_buildings;
 pub(crate) mod compiled_construction;
 pub(crate) mod compiled_units;
 
@@ -18,6 +19,7 @@ pub(crate) mod compiled_units;
 pub(crate) struct DecisionRules<'r> {
     installed: &'r Ruleset,
     pub(crate) units: compiled_units::CompiledUnits<'r>,
+    building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
     construction: compiled_construction::CompiledConstruction<'r>,
 }
 
@@ -27,6 +29,7 @@ impl<'r> DecisionRules<'r> {
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
         research_domains: Domains,
         resource_names: std::sync::Arc<ResourceTypeNames>,
+        building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
     ) -> Self {
         let construction =
             compiled_construction::CompiledConstruction::new(rules, research_domains, resource_names);
@@ -34,6 +37,7 @@ impl<'r> DecisionRules<'r> {
             installed: rules,
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
             construction,
+            building_names,
         }
     }
 

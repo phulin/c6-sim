@@ -6,7 +6,11 @@ use crate::{
     modifier::Modifier,
     resources::{ResourceBalances, ResourceTypeNames},
     rng::RngStreams,
-    rules::{Ruleset, compiled_units::UnitTypeNames},
+    rules::{
+        Ruleset,
+        compiled_buildings::{BuildingNames, BuildingTypeId},
+        compiled_units::UnitTypeNames,
+    },
     store::Store,
 };
 use serde::{Deserialize, Serialize};
@@ -530,17 +534,114 @@ pub enum BuildingStatus {
 
 /// The district owns all installed buildings in content-key order. The
 /// district's own pillage flag suspends operation without changing this inventory.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct BuildingInventory(BTreeMap<Key, BuildingStatus>);
+#[derive(Clone, Default)]
+pub struct BuildingInventory(InstalledBuildings);
+
+#[derive(Clone)]
+enum InstalledBuildings {
+    Named(BTreeMap<Key, BuildingStatus>),
+    Bound {
+        names: Arc<BuildingNames>,
+        entries: Vec<(BuildingTypeId, BuildingStatus)>,
+    },
+}
+
+impl Default for InstalledBuildings {
+    fn default() -> Self {
+        Self::Named(BTreeMap::new())
+    }
+}
+
+impl std::fmt::Debug for BuildingInventory {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_map().entries(self.entries()).finish()
+    }
+}
+
+impl Serialize for BuildingInventory {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let len = match &self.0 {
+            InstalledBuildings::Named(entries) => entries.len(),
+            InstalledBuildings::Bound { entries, .. } => entries.len(),
+        };
+        let mut map = serializer.serialize_map(Some(len))?;
+        for (key, status) in self.entries() {
+            map.serialize_entry(key, &status)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for BuildingInventory {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        BTreeMap::deserialize(deserializer).map(|entries| Self(InstalledBuildings::Named(entries)))
+    }
+}
 
 impl BuildingInventory {
+    pub(crate) fn bind(&mut self, names: &Arc<BuildingNames>) {
+        if matches!(&self.0, InstalledBuildings::Bound { names: current, .. }
+            if Arc::ptr_eq(current, names))
+        {
+            return;
+        }
+        let entries: Option<Vec<_>> = self
+            .entries()
+            .map(|(key, status)| names.resolve(key).map(|id| (id, status)))
+            .collect();
+        if let Some(entries) = entries {
+            self.0 = InstalledBuildings::Bound {
+                names: Arc::clone(names),
+                entries,
+            };
+        } else {
+            self.unbind();
+        }
+    }
+
+    fn unbind(&mut self) {
+        if matches!(self.0, InstalledBuildings::Bound { .. }) {
+            self.0 = InstalledBuildings::Named(
+                self.entries()
+                    .map(|(key, status)| (key.clone(), status))
+                    .collect(),
+            );
+        }
+    }
+
     pub fn status(&self, key: &str) -> Option<BuildingStatus> {
-        self.0.get(key).copied()
+        match &self.0 {
+            InstalledBuildings::Named(entries) => entries.get(key).copied(),
+            InstalledBuildings::Bound { names, entries } => {
+                let i = entries
+                    .binary_search_by(|(id, _)| names.key(*id).as_str().cmp(key))
+                    .ok()?;
+                Some(entries[i].1)
+            }
+        }
+    }
+
+    pub(crate) fn indexed_status(
+        &self,
+        domain: &BuildingNames,
+        id: BuildingTypeId,
+    ) -> Option<BuildingStatus> {
+        match &self.0 {
+            InstalledBuildings::Bound { names, entries }
+                if std::ptr::eq(names.as_ref(), domain) =>
+            {
+                let i = entries
+                    .binary_search_by_key(&id, |(installed, _)| *installed)
+                    .ok()?;
+                Some(entries[i].1)
+            }
+            _ => self.status(domain.key(id)),
+        }
     }
 
     pub fn is_installed(&self, key: &str) -> bool {
-        self.0.contains_key(key)
+        self.status(key).is_some()
     }
 
     pub fn is_unpillaged(&self, key: &str) -> bool {
@@ -552,11 +653,14 @@ impl BuildingInventory {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        match &self.0 {
+            InstalledBuildings::Named(entries) => entries.is_empty(),
+            InstalledBuildings::Bound { entries, .. } => entries.is_empty(),
+        }
     }
 
     pub fn installed(&self) -> impl Iterator<Item = &Key> {
-        self.0.keys()
+        self.entries().map(|(key, _)| key)
     }
 
     pub fn unpillaged(&self) -> impl Iterator<Item = &Key> {
@@ -567,28 +671,78 @@ impl BuildingInventory {
         self.with_status(BuildingStatus::Pillaged)
     }
 
+    fn entries(&self) -> impl Iterator<Item = (&Key, BuildingStatus)> {
+        let (named, bound) = match &self.0 {
+            InstalledBuildings::Named(entries) => (Some(entries), None),
+            InstalledBuildings::Bound { names, entries } => (None, Some((names, entries))),
+        };
+        named
+            .into_iter()
+            .flat_map(|entries| entries.iter().map(|(key, &status)| (key, status)))
+            .chain(bound.into_iter().flat_map(|(names, entries)| {
+                entries
+                    .iter()
+                    .map(move |&(id, status)| (names.key(id), status))
+            }))
+    }
+
     fn with_status(&self, wanted: BuildingStatus) -> impl Iterator<Item = &Key> {
-        self.0
-            .iter()
-            .filter_map(move |(key, &status)| (status == wanted).then_some(key))
+        self.entries()
+            .filter_map(move |(key, status)| (status == wanted).then_some(key))
     }
 
     pub fn install(&mut self, key: Key) {
-        self.0.entry(key).or_insert(BuildingStatus::Intact);
+        if let InstalledBuildings::Bound { names, entries } = &mut self.0
+            && let Some(id) = names.resolve(&key)
+        {
+            if let Err(index) = entries.binary_search_by_key(&id, |(id, _)| *id) {
+                entries.insert(index, (id, BuildingStatus::Intact));
+            }
+            return;
+        }
+        self.unbind();
+        if let InstalledBuildings::Named(entries) = &mut self.0 {
+            entries.entry(key).or_insert(BuildingStatus::Intact);
+        }
     }
 
     /// Ownership conversion preserves the installed damage status.
     pub(crate) fn rekey(&mut self, keys: &BTreeMap<Key, Key>) {
-        self.0 = std::mem::take(&mut self.0).into_iter()
-            .map(|(key, status)| (keys.get(&key).cloned().unwrap_or(key), status)).collect();
+        let previous = std::mem::take(self);
+        self.0 = InstalledBuildings::Named(
+            previous
+                .entries()
+                .map(|(key, status)| (keys.get(key).unwrap_or(key).clone(), status))
+                .collect(),
+        );
+        if let InstalledBuildings::Bound { names, .. } = previous.0 {
+            self.bind(&names);
+        }
     }
 
     pub fn remove(&mut self, key: &str) {
-        self.0.remove(key);
+        match &mut self.0 {
+            InstalledBuildings::Named(entries) => {
+                entries.remove(key);
+            }
+            InstalledBuildings::Bound { names, entries } => {
+                if let Ok(i) = entries.binary_search_by(|(id, _)| names.key(*id).as_str().cmp(key))
+                {
+                    entries.remove(i);
+                }
+            }
+        }
     }
 
     pub fn set_pillaged(&mut self, key: &str, pillaged: bool) {
-        if let Some(status) = self.0.get_mut(key) {
+        let entry = match &mut self.0 {
+            InstalledBuildings::Named(entries) => entries.get_mut(key),
+            InstalledBuildings::Bound { names, entries } => entries
+                .binary_search_by(|(id, _)| names.key(*id).as_str().cmp(key))
+                .ok()
+                .map(|i| &mut entries[i].1),
+        };
+        if let Some(status) = entry {
             *status = if pillaged {
                 BuildingStatus::Pillaged
             } else {
@@ -598,12 +752,20 @@ impl BuildingInventory {
     }
 
     pub fn pillage_all(&mut self) -> bool {
-        let mut changed = false;
-        for status in self.0.values_mut() {
-            changed |= *status == BuildingStatus::Intact;
-            *status = BuildingStatus::Pillaged;
+        fn pillage<'a>(entries: impl Iterator<Item = &'a mut BuildingStatus>) -> bool {
+            let mut changed = false;
+            for status in entries {
+                changed |= *status == BuildingStatus::Intact;
+                *status = BuildingStatus::Pillaged;
+            }
+            changed
         }
-        changed
+        match &mut self.0 {
+            InstalledBuildings::Named(entries) => pillage(entries.values_mut()),
+            InstalledBuildings::Bound { entries, .. } => {
+                pillage(entries.iter_mut().map(|(_, status)| status))
+            }
+        }
     }
 }
 
@@ -617,11 +779,11 @@ impl Extend<Key> for BuildingInventory {
 
 impl FromIterator<Key> for BuildingInventory {
     fn from_iter<I: IntoIterator<Item = Key>>(iter: I) -> Self {
-        Self(
+        Self(InstalledBuildings::Named(
             iter.into_iter()
                 .map(|key| (key, BuildingStatus::Intact))
                 .collect(),
-        )
+        ))
     }
 }
 
@@ -1096,6 +1258,8 @@ pub struct Game {
     pub players: Store<PlayerId, Player>,
     pub cities: Store<CityId, City>,
     pub districts: Store<DistrictId, District>,
+    #[serde(skip)]
+    pub(crate) building_names: Option<Arc<BuildingNames>>,
     pub units: UnitStore,
     pub board: Board,
     pub diplomacy: Diplomacy,
@@ -1106,6 +1270,35 @@ pub struct Game {
 }
 
 impl Game {
+    pub(crate) fn bind_building_types(&mut self, rules: &Ruleset) -> Arc<BuildingNames> {
+        let names = match &self.building_names {
+            Some(names) if names.matches(rules) => Arc::clone(names),
+            _ => {
+                let names = BuildingNames::new(rules);
+                self.building_names = Some(Arc::clone(&names));
+                names
+            }
+        };
+        for (_, district) in self.districts.iter_mut() {
+            district.buildings.bind(&names);
+        }
+        names
+    }
+
+    pub(crate) fn unbind_building_types(&mut self) {
+        self.building_names = None;
+        for (_, district) in self.districts.iter_mut() {
+            district.buildings.unbind();
+        }
+    }
+
+    pub(crate) fn insert_district(&mut self, mut district: District) -> DistrictId {
+        if let Some(names) = &self.building_names {
+            district.buildings.bind(names);
+        }
+        self.districts.insert(district)
+    }
+
     pub(crate) fn bind_unit_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
         let names = self.units.bind_types(rules);
         for (_, city) in self.cities.iter_mut() {
@@ -1134,6 +1327,147 @@ impl Game {
             player.resources.bind(&names);
         }
         names
+    }
+}
+
+#[cfg(test)]
+mod building_inventory_tests {
+    use super::*;
+    use crate::rules::BuildingDef;
+
+    fn catalog(keys: &[&str]) -> Arc<BuildingNames> {
+        let mut rules = Ruleset::default();
+        for key in keys {
+            rules
+                .buildings
+                .insert((*key).into(), BuildingDef::default());
+        }
+        BuildingNames::new(&rules)
+    }
+
+    #[test]
+    fn sparse_building_inventory_keeps_status_order_and_snapshot_bytes() {
+        use BuildingStatus::{Intact, Pillaged};
+
+        let names = catalog(&["armory", "factory", "monument", "palace"]);
+        let mut buildings = BuildingInventory::default();
+        assert!(buildings.is_empty());
+        assert!(!buildings.pillage_all());
+        buildings.bind(&names);
+        assert!(buildings.is_empty());
+        assert!(!buildings.pillage_all());
+        assert_eq!(serde_json::to_vec(&buildings).unwrap(), b"{}");
+
+        buildings.extend(["palace".into(), "armory".into()]);
+        buildings.set_pillaged("factory", true);
+        buildings.set_pillaged("armory", true);
+        buildings.install("armory".into());
+
+        assert_eq!(
+            buildings.indexed_status(&names, names.resolve("armory").unwrap()),
+            Some(Pillaged)
+        );
+        assert_eq!(
+            buildings.indexed_status(&names, names.resolve("palace").unwrap()),
+            Some(Intact)
+        );
+        assert_eq!(
+            buildings.indexed_status(&names, names.resolve("factory").unwrap()),
+            None
+        );
+        assert_eq!(
+            buildings
+                .installed()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["armory", "palace"]
+        );
+        assert_eq!(
+            buildings.pillaged().map(String::as_str).collect::<Vec<_>>(),
+            ["armory"]
+        );
+        assert_eq!(
+            buildings
+                .unpillaged()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["palace"]
+        );
+
+        let expected = br#"{"armory":"Pillaged","palace":"Intact"}"#;
+        assert_eq!(serde_json::to_vec(&buildings).unwrap(), expected);
+        let mut loaded: BuildingInventory = serde_json::from_slice(expected).unwrap();
+        assert_eq!(
+            loaded.indexed_status(&names, names.resolve("armory").unwrap()),
+            Some(Pillaged)
+        );
+        loaded.bind(&names);
+        assert_eq!(serde_json::to_vec(&loaded).unwrap(), expected);
+
+        assert!(loaded.pillage_all());
+        assert!(!loaded.pillage_all());
+        loaded.rekey(&BTreeMap::from([("armory".into(), "monument".into())]));
+        assert_eq!(
+            loaded.indexed_status(&names, names.resolve("monument").unwrap()),
+            Some(Pillaged)
+        );
+        assert!(!loaded.is_installed("armory"));
+        loaded.remove("palace");
+        loaded.set_pillaged("monument", false);
+        assert!(loaded.is_unpillaged("monument"));
+        assert_eq!(
+            loaded.installed().map(String::as_str).collect::<Vec<_>>(),
+            ["monument"]
+        );
+
+        loaded.install("unknown".into());
+        assert_eq!(loaded.status("unknown"), Some(Intact));
+        assert_eq!(
+            loaded.indexed_status(&names, names.resolve("monument").unwrap()),
+            Some(Intact)
+        );
+        loaded.remove("unknown");
+        loaded.bind(&names);
+        assert!(matches!(loaded.0, InstalledBuildings::Bound { .. }));
+    }
+
+    #[test]
+    fn building_inventory_resolves_foreign_ordinals_by_key() {
+        use BuildingStatus::Pillaged;
+
+        let original = catalog(&["armory", "factory", "palace"]);
+        let shifted = catalog(&["abbey", "armory", "factory", "palace"]);
+        let armory = original.resolve("armory").unwrap();
+        let shifted_armory = shifted.resolve("armory").unwrap();
+        assert_ne!(armory, shifted_armory);
+        assert_eq!(armory, shifted.resolve("abbey").unwrap());
+
+        let mut buildings = BuildingInventory::from(["armory".into(), "palace".into()]);
+        buildings.set_pillaged("armory", true);
+        buildings.bind(&original);
+        assert_eq!(
+            buildings.indexed_status(&shifted, shifted_armory),
+            Some(Pillaged)
+        );
+        assert_eq!(
+            buildings.indexed_status(&shifted, shifted.resolve("abbey").unwrap()),
+            None
+        );
+
+        let snapshot = serde_json::to_vec(&buildings).unwrap();
+        buildings.bind(&shifted);
+        assert_eq!(
+            buildings.indexed_status(&shifted, shifted_armory),
+            Some(Pillaged)
+        );
+        assert_eq!(buildings.indexed_status(&original, armory), Some(Pillaged));
+        assert_eq!(serde_json::to_vec(&buildings).unwrap(), snapshot);
+
+        let without_armory = catalog(&["factory", "palace"]);
+        buildings.bind(&without_armory);
+        assert!(matches!(buildings.0, InstalledBuildings::Named(_)));
+        assert_eq!(buildings.indexed_status(&original, armory), Some(Pillaged));
+        assert_eq!(serde_json::to_vec(&buildings).unwrap(), snapshot);
     }
 }
 

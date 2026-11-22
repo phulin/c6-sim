@@ -165,7 +165,7 @@ pub(super) fn apply_investment(
             .map(|p| (p.resource.clone(), p.amount))
             .collect();
         let placed = if let Production::District { kind, plot, layout } = item {
-            let id = game.districts.insert(District {
+            let id = game.insert_district(District {
                 layout: layout.clone(),
                 construction: ConstructionStatus::Placed,
                 construction_cost: cost_basis.expect("finite district quote"),

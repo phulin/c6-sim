@@ -155,7 +155,7 @@ pub fn observed_naval_passage(rules: &Ruleset, o: &Observation, plot: PlotId) ->
 /// Install the already validated side footprint atomically with the wonder order.
 pub(crate) fn place_sides(rules: &Ruleset, game: &mut Game, city: CityId, plan: &CanalPlan) {
     for side in &plan.districts {
-        let id = game.districts.insert(District {
+        let id = game.insert_district(District {
             city,
             kind: side.kind.clone(),
             plot: side.plot,
