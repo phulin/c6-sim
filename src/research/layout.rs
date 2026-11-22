@@ -242,7 +242,7 @@ pub fn validate_config(rules: &Ruleset) -> Result<(), String> {
             || keys
                 .into_iter()
                 .filter_map(|key| defs.get(key))
-                .any(|def| def.cost <= entry_cost || def.era != Era::Future)
+                .any(|def| def.cost <= 0 || def.era != Era::Future)
         {
             return Err("invalid Future layout member or entry costs".into());
         }
