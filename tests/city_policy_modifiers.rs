@@ -1,7 +1,7 @@
 use c6_sim::{
     Command, GameConfig, Simulator, engine,
     government::GovernmentPhase,
-    ids::{CityId, PlayerId, PlotId},
+    ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, District, Era, Game, Plot},
     modifier::{
         Condition, Operation, RecipientCondition, RecipientKind, Rule, Value, city_policy_modifiers,
@@ -59,6 +59,25 @@ fn add_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
         ..Plot::default()
     };
     city
+}
+
+fn add_building(
+    game: &mut Game,
+    city: CityId,
+    plot: PlotId,
+    district: &str,
+    building: &str,
+) -> DistrictId {
+    let id = game.districts.insert(District {
+        city,
+        plot,
+        kind: district.into(),
+        buildings: [building.into()].into(),
+        construction: ConstructionStatus::Complete,
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(id);
+    id
 }
 
 fn slot_policies(s: &mut Simulator) {
@@ -193,6 +212,119 @@ fn city_policy_additions_use_the_existing_flat_yield_stage() {
     let without_grant = query::city_yields(rules, &s.game, city).production;
     // A +100 flat grant receives the policy's +100%, happy city's +10%, and 50 loyalty's -50%.
     assert_eq!(with_grant - without_grant, 110);
+}
+
+#[test]
+fn stock_building_policy_grants_stack_for_operating_families() {
+    let (rules, mut game) = fixture();
+    let owner = game.players.get_mut(OWNER).unwrap();
+    owner.government = "fascism".into();
+    owner
+        .civics
+        .extend(["fascism".into(), "urbanization".into()]);
+    owner.policies = ["military_research".into(), "third_alternative".into()].into();
+
+    let city = add_city(&mut game, OWNER, PlotId(0));
+    let walls = add_building(&mut game, city, PlotId(0), "city_center", "tsikhe");
+    add_building(&mut game, city, PlotId(1), "encampment", "military_academy");
+    let harbor = add_building(&mut game, city, PlotId(2), "harbor", "seaport");
+    add_building(&mut game, city, PlotId(3), "campus", "research_lab");
+    let industry = add_building(
+        &mut game,
+        city,
+        PlotId(4),
+        "industrial_zone",
+        "coal_power_plant",
+    );
+
+    let check_grants = |game: &Game, expected: &[(&str, usize)]| {
+        let grants = city_policy_modifiers(&rules, game, city)
+            .map(|grant| (grant.policy, grant.effect_index))
+            .collect::<Vec<_>>();
+        assert_eq!(grants, expected);
+    };
+    check_grants(
+        &game,
+        &[
+            ("military_research", 0),
+            ("military_research", 1),
+            ("military_research", 2),
+            ("third_alternative", 0),
+            ("third_alternative", 1),
+            ("third_alternative", 2),
+        ],
+    );
+    let yields = |game: &Game| ordinary_content::city_yields(&rules, game, city);
+    let full = Yields {
+        gold: 1200,
+        science: 600,
+        culture: 600,
+        ..Yields::ZERO
+    };
+    assert_eq!(yields(&game), full);
+
+    for (old, new) in [
+        ("coal_power_plant", "oil_power_plant"),
+        ("oil_power_plant", "nuclear_power_plant"),
+    ] {
+        let plants = &mut game.districts.get_mut(industry).unwrap().buildings;
+        plants.remove(old);
+        plants.install(new.into());
+        assert_eq!(yields(&game), full);
+    }
+
+    game.districts.get_mut(harbor).unwrap().pillaged = true;
+    game.districts
+        .get_mut(walls)
+        .unwrap()
+        .buildings
+        .set_pillaged("tsikhe", true);
+    assert_eq!(
+        yields(&game),
+        Yields {
+            science: 200,
+            ..full
+        }
+    );
+    game.players.get_mut(OWNER).unwrap().government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 0,
+    };
+    check_grants(&game, &[]);
+    assert_eq!(yields(&game), Yields::ZERO);
+}
+
+#[test]
+fn serialized_building_yields_saturate_at_each_grant_in_policy_order() {
+    let (mut rules, game) = fixture();
+    let legacy = serde_json::json!({
+        "BuildingYields": [["library", "shrine"], Yields {
+            production: i32::MAX,
+            ..Yields::ZERO
+        }]
+    });
+    let legacy_effect: PolicyEffect = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&legacy_effect).unwrap(), legacy);
+    let typed = |amount| {
+        PolicyEffect::CityModifier(Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![],
+            operations: vec![Operation::Add(Value::Production(amount))],
+        })
+    };
+    rules.policies.get_mut("god_king").unwrap().effects = vec![typed(-400)];
+    rules.policies.get_mut("urban_planning").unwrap().effects =
+        vec![typed(100), legacy_effect, typed(-10)];
+    let mut s = Simulator::new(Arc::new(rules), game).unwrap();
+    let city = add_city(&mut s.game, OWNER, PlotId(0));
+    add_building(&mut s.game, city, PlotId(1), "campus", "library");
+    let holy_site = add_building(&mut s.game, city, PlotId(2), "holy_site", "shrine");
+    slot_policies(&mut s);
+
+    let production =
+        |s: &Simulator| ordinary_content::city_yields(&s.rules, &s.game, city).production;
+    assert_eq!(production(&s), i32::MAX - 10);
+    s.game.districts.get_mut(holy_site).unwrap().pillaged = true;
+    assert_eq!(production(&s), i32::MAX - 310);
 }
 
 #[test]

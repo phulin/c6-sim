@@ -209,9 +209,10 @@ pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: 
         };
         match effect {
             PolicyEffect::BuildingYields(kinds, y) => {
+                // Preserve per-grant saturation for serialized custom rules.
                 for k in kinds {
                     if has_building(rules, game, city, k) {
-                        out += *y
+                        out += *y;
                     }
                 }
             }

@@ -2052,14 +2052,17 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["integrated_space_cell"],
-            effects: vec![BuildingYields(
-                vec![
-                    "military_academy".into(),
-                    "seaport".into(),
-                    "renaissance_walls".into(),
-                ],
-                y(0, 0, 0, 200, 0, 0),
-            )],
+            effects: vec![
+                city_modifier(
+                    Building("military_academy".into()),
+                    vec![Add(Value::Science(200))],
+                ),
+                city_modifier(Building("seaport".into()), vec![Add(Value::Science(200))]),
+                city_modifier(
+                    Building("renaissance_walls".into()),
+                    vec![Add(Value::Science(200))],
+                ),
+            ],
         },
         PolicyRule {
             key: "monasticism",
@@ -2347,14 +2350,15 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 Healing(10),
-                BuildingYields(
-                    vec![
-                        "barracks".into(),
-                        "stable".into(),
-                        "armory".into(),
-                        "military_academy".into(),
-                    ],
-                    y(0, 200, 0, 0, 0, 0),
+                city_modifier(
+                    Building("barracks".into()),
+                    vec![Add(Value::Production(200))],
+                ),
+                city_modifier(Building("stable".into()), vec![Add(Value::Production(200))]),
+                city_modifier(Building("armory".into()), vec![Add(Value::Production(200))]),
+                city_modifier(
+                    Building("military_academy".into()),
+                    vec![Add(Value::Production(200))],
                 ),
             ],
         },
@@ -3003,16 +3007,28 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![BuildingYields(
-                vec![
-                    "research_lab".into(),
-                    "military_academy".into(),
-                    "coal_power_plant".into(),
-                    "oil_power_plant".into(),
-                    "nuclear_power_plant".into(),
-                ],
-                y(0, 0, 400, 0, 200, 0),
-            )],
+            effects: vec![
+                city_modifier(
+                    Building("research_lab".into()),
+                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
+                ),
+                city_modifier(
+                    Building("military_academy".into()),
+                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
+                ),
+                city_modifier(
+                    Building("coal_power_plant".into()),
+                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
+                ),
+                city_modifier(
+                    Building("oil_power_plant".into()),
+                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
+                ),
+                city_modifier(
+                    Building("nuclear_power_plant".into()),
+                    vec![Add(Value::Gold(400)), Add(Value::Culture(200))],
+                ),
+            ],
         },
         PolicyRule {
             key: "to_arms",
