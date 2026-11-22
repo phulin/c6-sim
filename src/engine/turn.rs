@@ -334,6 +334,7 @@ fn settle_cities_and_income(
             yields.food
         };
         let old_population = game.cities.get(id).unwrap().population;
+        let food = crate::city_economy::FoodBalance::new(old_population, food);
         events.extend(crate::city_economy::settle_growth(rules, game, id, food));
         if game.cities.get(id).unwrap().population != old_population {
             crate::religion::on_population_changed(game, id, old_population);
@@ -344,7 +345,9 @@ fn settle_cities_and_income(
             id,
             yields.culture,
         ));
-        events.extend(crate::diplomacy::settle_city_loyalty(rules, game, id));
+        events.extend(crate::diplomacy::settle_city_loyalty_with_food(
+            rules, game, id, food,
+        ));
         crate::city_economy::assign_citizens(rules, game, id);
     }
     // Charge Gold maintenance for units, districts and buildings after production.

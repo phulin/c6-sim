@@ -772,6 +772,7 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 }
 
 /// Food earned this turn minus consumption, in hundredths.
+#[derive(Clone, Copy)]
 pub(crate) struct FoodBalance(i32);
 
 impl FoodBalance {
@@ -791,7 +792,15 @@ pub fn advance_growth(
     city: CityId,
     food_yield: i32,
 ) -> Vec<String> {
-    let events = settle_growth(rules, game, city, food_yield);
+    let Some(c) = game.cities.get(city) else {
+        return vec![];
+    };
+    let events = settle_growth(
+        rules,
+        game,
+        city,
+        FoodBalance::new(c.population, food_yield),
+    );
     assign_citizens(rules, game, city);
     events
 }
@@ -800,12 +809,8 @@ pub(crate) fn settle_growth(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    food_yield: i32,
+    FoodBalance(surplus): FoodBalance,
 ) -> Vec<String> {
-    let Some(c) = game.cities.get(city) else {
-        return vec![];
-    };
-    let FoodBalance(surplus) = FoodBalance::new(c.population, food_yield);
     let amount = if surplus > 0 {
         (i64::from(surplus) * i64::from(growth_percent(rules, game, city)) / 100)
             .min(i32::MAX as i64) as i32

@@ -460,7 +460,7 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
         76 + preview.total()
     );
 
-    // A population loss can restore a zero surplus before the next Loyalty check.
+    // Losing a citizen restores the projected balance for the next activation.
     sim.game.cities.get_mut(city).unwrap().loyalty = 76;
     for actor in [owner, PlayerId(1), PlayerId(2)] {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
@@ -475,7 +475,7 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     assert_eq!(recovered.starvation, 0);
     assert_eq!(
         sim.game.cities.get(city).unwrap().loyalty,
-        76 + recovered.total()
+        76 + recovered.total() + preview.starvation
     );
 }
 

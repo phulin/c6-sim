@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     city_economy::{FoodBalance, HappinessLevel},
-    modifier::{CityPolicyEffect, CityPolicyLoyaltyFacts, city_policy_effects_with_loyalty_facts},
+    modifier::{
+        Adjustments, CityPolicyEffect, CityPolicyLoyaltyFacts, WonderChannel, city_modifiers,
+        city_policy_effects_with_loyalty_facts,
+    },
     ordinary_content::{
         CityCondition, LoyaltyWonderArea, PolicyEffect, city_condition,
         city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
@@ -121,6 +124,30 @@ impl LoyaltyFacts {
     }
 }
 
+struct LoyaltyEconomy {
+    happiness: HappinessLevel,
+    starving: bool,
+    wonder_modifiers: Adjustments,
+}
+
+impl LoyaltyEconomy {
+    fn forecast(population: u32, facts: CityYieldFacts) -> Self {
+        Self {
+            happiness: facts.happiness,
+            starving: FoodBalance::new(population, facts.yields.food).is_starving(),
+            wonder_modifiers: facts.wonder_modifiers,
+        }
+    }
+
+    fn settled(rules: &Ruleset, game: &Game, city: CityId, balance: FoodBalance) -> Self {
+        Self {
+            happiness: query::happiness(rules, game, city),
+            starving: balance.is_starving(),
+            wonder_modifiers: city_modifiers(rules, game, city, WonderChannel::Loyalty),
+        }
+    }
+}
+
 pub fn loyalty_change(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     loyalty_breakdown(rules, game, city).total()
 }
@@ -137,7 +164,8 @@ pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyB
     let shared = LoyaltyFacts::new(game);
     let pressure = citizen_pressure(rules, game, city);
     let ungoverned = ungoverned_loyalty(rules, game, c.owner);
-    loyalty_breakdown_with_facts(rules, game, city, &shared, &pressure, facts, ungoverned)
+    let economy = LoyaltyEconomy::forecast(c.population, facts);
+    loyalty_breakdown_with_facts(rules, game, city, &shared, &pressure, economy, ungoverned)
 }
 fn loyalty_breakdown_with_facts(
     rules: &Ruleset,
@@ -145,7 +173,7 @@ fn loyalty_breakdown_with_facts(
     city: CityId,
     shared: &LoyaltyFacts,
     pressures: &BTreeMap<PlayerId, i64>,
-    facts: CityYieldFacts,
+    economy: LoyaltyEconomy,
     ungoverned: i32,
 ) -> LoyaltyBreakdown {
     let Some(c) = game.cities.get(city) else {
@@ -164,7 +192,6 @@ fn loyalty_breakdown_with_facts(
     let population = (10 * (own - foreign) / (own.min(foreign) + 10)).clamp(-20, 20) as i32;
     let governor = p.governors.iter().find(|g| g.city == Some(city));
     let garrison = city_condition(rules, game, city, &CityCondition::<Key>::Garrison);
-    let food_balance = FoodBalance::new(c.population, facts.yields.food);
     let mut out = LoyaltyBreakdown {
         population,
         great_works: crate::civilization::court_love::penalty(
@@ -187,14 +214,14 @@ fn loyalty_breakdown_with_facts(
             }),
         infrastructure: city_infrastructure_loyalty(rules, game, city, ungoverned),
         governor: if governor.is_some() { 8 } else { 0 },
-        happiness: match facts.happiness {
+        happiness: match economy.happiness {
             HappinessLevel::Ecstatic => 6,
             HappinessLevel::Happy => 3,
             HappinessLevel::Content => 0,
             HappinessLevel::Displeased => -3,
             HappinessLevel::Unhappy | HappinessLevel::Unrest | HappinessLevel::Revolt => -6,
         },
-        starvation: if food_balance.is_starving() { -4 } else { 0 },
+        starvation: if economy.starving { -4 } else { 0 },
         occupation: if c.occupied && !garrison { -5 } else { 0 },
         founder_grievances: shared.founder_grievances(game, city, c),
         monument: i32::from(c.districts.iter().any(|&id| {
@@ -245,7 +272,7 @@ fn loyalty_breakdown_with_facts(
     .sum();
     out.city_state += citystate_loyalty(game, city);
     out.policy += crate::environment::foreign_continent_loyalty(game, city);
-    let wonder = facts.wonder_modifiers;
+    let wonder = economy.wonder_modifiers;
     let base = out.total();
     let adjusted = crate::query::apply_percent(
         base.saturating_add(wonder.add.loyalty),
@@ -562,12 +589,32 @@ fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, pre
     }
 }
 
-/// Settle one city's Loyalty on its owner's activation, after growth and borders.
+/// Apply a city Loyalty tick using the current city's projected Food balance.
 pub fn settle_city_loyalty(rules: &Ruleset, game: &mut Game, id: CityId) -> Vec<String> {
+    apply_city_loyalty(rules, game, id, None)
+}
+
+/// Apply Loyalty after growth and borders, using the Food that funded growth.
+pub(crate) fn settle_city_loyalty_with_food(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: CityId,
+    balance: FoodBalance,
+) -> Vec<String> {
+    apply_city_loyalty(rules, game, id, Some(balance))
+}
+
+fn apply_city_loyalty(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: CityId,
+    balance: Option<FoodBalance>,
+) -> Vec<String> {
     let Some(city) = game.cities.get(id) else {
         return vec![];
     };
     let owner = city.owner;
+    let population = city.population;
     let Some(kind) = game.players.get(owner).map(|player| player.kind) else {
         return vec![];
     };
@@ -599,13 +646,20 @@ pub fn settle_city_loyalty(rules: &Ruleset, game: &mut Game, id: CityId) -> Vec<
     let delta = if protected {
         0
     } else {
+        let economy = if let Some(balance) = balance {
+            LoyaltyEconomy::settled(rules, game, id, balance)
+        } else {
+            let facts =
+                city_yield_facts(rules, game, id).expect("city exists during Loyalty settlement");
+            LoyaltyEconomy::forecast(population, facts)
+        };
         loyalty_breakdown_with_facts(
             rules,
             game,
             id,
             &LoyaltyFacts::new(game),
             &pressure,
-            city_yield_facts(rules, game, id).expect("city exists during Loyalty settlement"),
+            economy,
             ungoverned_loyalty(rules, game, owner),
         )
         .total()
@@ -707,10 +761,11 @@ pub(super) fn loyalty_breakdowns(
                 return (id, LoyaltyBreakdown::always_full());
             }
             let pressure = citizen_pressure.for_city(id);
+            let economy = LoyaltyEconomy::forecast(game.cities.get(id).unwrap().population, facts);
             (
                 id,
                 loyalty_breakdown_with_facts(
-                    rules, game, id, &shared, &pressure, facts, ungoverned,
+                    rules, game, id, &shared, &pressure, economy, ungoverned,
                 ),
             )
         })
