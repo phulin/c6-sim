@@ -501,6 +501,149 @@ fn diplomatic_engine_fixture() -> (Ruleset, Game) {
     (r, g)
 }
 
+fn exchange_diplomatic_missions(rules: &Ruleset, game: &mut Game, a: PlayerId, b: PlayerId) {
+    for (from, target, embassy) in [(a, b, false), (b, a, true)] {
+        let offer = game.systems.diplomacy.offers.len() as u32;
+        act(
+            rules,
+            game,
+            from.0,
+            Command::SendMission { target, embassy },
+        );
+        act(
+            rules,
+            game,
+            target.0,
+            Command::Respond {
+                offer,
+                accept: true,
+            },
+        );
+    }
+}
+
+#[test]
+fn engine_denouncement_ends_both_missions_and_opens_a_formal_war_window() {
+    use c6_sim::{
+        action_space::Availability, engine::Command as EngineCommand, systems::SystemCommand,
+    };
+
+    let (r, mut g) = diplomatic_engine_fixture();
+    let actor = PlayerId(0);
+    let target = PlayerId(1);
+    exchange_diplomatic_missions(&r, &mut g, actor, target);
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    let since = sim.game.turn;
+    let denounce =
+        |target| EngineCommand::System(SystemCommand::Diplomacy(Command::Denounce { target }));
+    let formal = |target| {
+        EngineCommand::System(SystemCommand::Diplomacy(Command::DeclareWar {
+            target,
+            casus_belli: CasusBelli::Formal,
+        }))
+    };
+    assert_eq!(
+        sim.decision().action_space.availability(&denounce(target)),
+        Some(&Availability::Known)
+    );
+    for (from, to) in [(actor, target), (target, actor)] {
+        assert_eq!(d::diplomatic_visibility(&sim.game, from, to), 1);
+    }
+
+    let report = sim.execute(actor, denounce(target)).unwrap();
+    assert_eq!(report.events[0], "Diplomatic action completed");
+    assert!(sim.game.systems.diplomacy.missions.is_empty());
+    assert_eq!(d::grievances(&sim.game, target, actor), 25);
+    assert_eq!(sim.game.systems.diplomacy.denouncements.len(), 1);
+    for (from, to) in [(actor, target), (target, actor)] {
+        assert_eq!(d::diplomatic_visibility(&sim.game, from, to), 0);
+        let view = d::observe_with_rules(&sim.rules, &sim.game, from);
+        let records = &view.eligibility.peers[&to].denouncements;
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        assert_eq!(
+            (record.by, record.since, record.until),
+            (actor, since, since + 30)
+        );
+    }
+    let third_party = d::observe_with_rules(&sim.rules, &sim.game, PlayerId(2));
+    assert!(
+        third_party
+            .eligibility
+            .peers
+            .values()
+            .all(|peer| peer.denouncements.is_empty())
+    );
+
+    for (from, to) in [(actor, target), (target, actor)] {
+        sim.game.active_player = from;
+        for (elapsed, mature) in [(4, false), (5, true), (29, true), (30, false)] {
+            sim.game.turn = since + elapsed;
+            assert_eq!(sim.validate(from, &formal(to)).is_ok(), mature);
+            assert_eq!(sim.decision().action_space.contains(&formal(to)), mature);
+        }
+        sim.game.turn = since + 5;
+        assert_eq!(sim.validate(from, &denounce(to)).is_ok(), from == target);
+        assert_eq!(
+            sim.decision().action_space.contains(&denounce(to)),
+            from == target
+        );
+    }
+}
+
+#[test]
+fn denouncement_checks_expiry_before_changing_missions_or_grievances() {
+    use c6_sim::{
+        action_space::Availability,
+        engine::{Command as EngineCommand, Error},
+        systems::SystemCommand,
+    };
+
+    let (r, mut g) = diplomatic_engine_fixture();
+    let actor = PlayerId(0);
+    let target = PlayerId(1);
+    exchange_diplomatic_missions(&r, &mut g, actor, target);
+    g.turn = u32::MAX - 29;
+    g.world.turn_limit = u32::MAX;
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    let command = Command::Denounce { target };
+    let engine_command = EngineCommand::System(SystemCommand::Diplomacy(command.clone()));
+    let snapshot = sim.snapshot_json().unwrap();
+    let reason = "denouncement expiry exceeds the supported turn range";
+    assert_eq!(
+        sim.decision().action_space.availability(&engine_command),
+        None
+    );
+    assert_eq!(
+        d::validate(&sim.rules, &sim.game, actor, &command).unwrap_err(),
+        reason
+    );
+    assert_eq!(
+        d::apply(&sim.rules, &mut sim.game, actor, command.clone()),
+        [format!("denouncement rejected: {reason}")]
+    );
+    assert_eq!(
+        d::apply_checked(&sim.rules, &mut sim.game, actor, command).unwrap_err(),
+        reason
+    );
+    assert_eq!(
+        sim.execute(actor, engine_command.clone()).unwrap_err(),
+        Error::Invalid(reason.into())
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+
+    sim.game.turn -= 1;
+    assert_eq!(
+        sim.decision().action_space.availability(&engine_command),
+        Some(&Availability::Known)
+    );
+    sim.execute(actor, engine_command).unwrap();
+    assert_eq!(
+        sim.game.systems.diplomacy.denouncements[&d::directed_key(actor, target)].until,
+        u32::MAX
+    );
+}
+
 #[test]
 fn promise_request_checks_expiry_before_spending_favor() {
     use c6_sim::{

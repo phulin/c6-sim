@@ -234,7 +234,7 @@ fn finite(out: &mut Vec<Family>, command: Command, availability: Availability) {
     });
 }
 fn denounced(peer: &DiplomaticPeer, turn: u32) -> bool {
-    peer.denouncements.iter().any(|d| d.until > turn)
+    peer.denouncements.iter().any(|d| d.is_active(turn))
 }
 fn pending(view: &Observation, actor: PlayerId, target: PlayerId, turn: u32) -> bool {
     view.offers
@@ -267,9 +267,10 @@ fn justified(
                 && p.broken.is_some_and(|t| o.turn.saturating_sub(t) <= 30)
         });
     promise
-        || peer.denouncements.iter().any(|d| {
-            d.until > o.turn && (c == CasusBelli::GoldenAge || o.turn.saturating_sub(d.since) >= 5)
-        })
+        || peer
+            .denouncements
+            .iter()
+            .any(|d| d.supports_casus(o.turn, c))
 }
 fn war_locked(
     o: &PlayerObservation,
@@ -408,13 +409,14 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
             }
         }
         if known.kind == PlayerKind::Major
-            && !known.at_war
-            && !peer.relation.friendship
-            && !peer.relation.alliance
-            && !peer
-                .denouncements
-                .iter()
-                .any(|d| d.by == actor && d.until > o.turn)
+            && denouncement_expiry(
+                o.turn,
+                Some(&peer.relation),
+                peer.denouncements
+                    .iter()
+                    .any(|d| d.by == actor && d.is_active(o.turn)),
+            )
+            .is_ok()
         {
             finite(&mut out, Command::Denounce { target }, Availability::Known);
         }

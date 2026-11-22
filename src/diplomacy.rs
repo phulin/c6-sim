@@ -468,6 +468,9 @@ pub fn validate(
         Command::Withdraw { offer } => {
             return OfferWithdrawal::prepare(game, actor, *offer).map(|_| ());
         }
+        Command::Denounce { target } => {
+            return DenouncementPlan::prepare(game, actor, *target).map(|_| ());
+        }
         Command::DeclareWar {
             target,
             casus_belli,
@@ -498,29 +501,10 @@ pub fn validate(
     require_diplomatic_actor_kind(p, false)?;
     match cmd {
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
-        Command::Denounce { target } => {
-            if !contact(game, actor, *target)
-                || crate::systems::is_at_war(game, actor, *target)
-                || game.players.get(*target).unwrap().kind != PlayerKind::Major
-                || game
-                    .diplomacy
-                    .relation(actor, *target)
-                    .is_some_and(|r| r.friendship || r.alliance)
-                || game
-                    .systems
-                    .diplomacy
-                    .denouncements
-                    .get(&directed_key(actor, *target))
-                    .is_some_and(|d| d.until > game.turn)
-            {
-                Err("cannot denounce this player".into())
-            } else {
-                Ok(())
-            }
-        }
         Command::Propose { .. }
         | Command::SendMission { .. }
         | Command::Withdraw { .. }
+        | Command::Denounce { .. }
         | Command::DeclareWar { .. }
         | Command::IssueQuest { .. }
         | Command::Respond { .. }
@@ -827,6 +811,67 @@ impl LevyPlan {
     }
 }
 
+fn denouncement_expiry(
+    turn: u32,
+    relation: Option<&Relationship>,
+    own_denouncement_active: bool,
+) -> Result<u32, &'static str> {
+    if own_denouncement_active || relation.is_some_and(|r| r.at_war || r.friendship || r.alliance) {
+        return Err("cannot denounce this player");
+    }
+    turn.checked_add(30)
+        .ok_or("denouncement expiry exceeds the supported turn range")
+}
+
+pub(crate) struct DenouncementPlan {
+    target: PlayerId,
+    denouncement: Denouncement,
+}
+
+impl DenouncementPlan {
+    pub(crate) fn prepare(game: &Game, actor: PlayerId, target: PlayerId) -> Result<Self, String> {
+        require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+        if !contact(game, actor, target)
+            || game
+                .players
+                .get(target)
+                .is_none_or(|p| p.kind != PlayerKind::Major)
+        {
+            return Err("cannot denounce this player".into());
+        }
+        let until = denouncement_expiry(
+            game.turn,
+            game.diplomacy.relation(actor, target),
+            game.systems
+                .diplomacy
+                .denouncements
+                .get(&directed_key(actor, target))
+                .is_some_and(|d| d.is_active(game.turn)),
+        )?;
+        Ok(Self {
+            target,
+            denouncement: Denouncement {
+                by: actor,
+                since: game.turn,
+                until,
+            },
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let actor = self.denouncement.by;
+        let direction = directed_key(actor, self.target);
+        add_grievances(game, self.target, actor, 25, "denouncement");
+        let state = &mut game.systems.diplomacy;
+        state.missions.remove(&direction);
+        state.missions.remove(&directed_key(self.target, actor));
+        state.denouncements.insert(direction, self.denouncement);
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        events
+    }
+}
+
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     let mut events = Vec::new();
     match cmd {
@@ -868,23 +913,10 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             };
         }
         Command::Denounce { target } => {
-            add_grievances(game, target, actor, 25, "denouncement");
-            game.systems
-                .diplomacy
-                .missions
-                .remove(&directed_key(actor, target));
-            game.systems
-                .diplomacy
-                .missions
-                .remove(&directed_key(target, actor));
-            game.systems.diplomacy.denouncements.insert(
-                directed_key(actor, target),
-                Denouncement {
-                    by: actor,
-                    since: game.turn,
-                    until: game.turn.saturating_add(30),
-                },
-            );
+            return match DenouncementPlan::prepare(game, actor, target) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("denouncement rejected: {e}")],
+            };
         }
         Command::DeclareWar {
             target,
@@ -1696,6 +1728,9 @@ pub fn apply_checked(
         }
         Command::LevyArmy { city_state } => {
             prepare_levy_command(rules, game, actor, city_state)?.apply(rules, game)
+        }
+        Command::Denounce { target } => {
+            DenouncementPlan::prepare(game, actor, target)?.apply(rules, game)
         }
         Command::DeclareWar {
             target,

@@ -137,6 +137,7 @@ pub(super) enum PreparedAction<'r, C> {
     DiplomaticMissionProposal(crate::diplomacy::MissionProposal),
     DiplomaticOfferWithdrawal(crate::diplomacy::OfferWithdrawal),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
+    DiplomaticDenouncement(crate::diplomacy::DenouncementPlan),
     DiplomaticWarDeclaration(crate::diplomacy::WarDeclarationPlan),
     PromiseRequest(crate::diplomacy::PromiseRequest),
     PromiseResponse(crate::diplomacy::PromiseResponse),
@@ -756,6 +757,13 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::diplomacy::prepare_offer_response(rules, game, actor, *offer, *accept)
                 .map(PreparedAction::DiplomaticOfferResponse);
         }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::Denounce {
+            target,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::DenouncementPlan::prepare(game, actor, *target)
+                .map(PreparedAction::DiplomaticDenouncement);
+        }
         Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::DeclareWar {
             target,
             casus_belli,
@@ -1300,6 +1308,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::DiplomaticDenouncement(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticWarDeclaration(plan) => {

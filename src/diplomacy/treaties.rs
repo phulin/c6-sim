@@ -156,6 +156,30 @@ pub struct Denouncement {
     pub since: u32,
     pub until: u32,
 }
+
+impl Denouncement {
+    pub(super) fn is_active(&self, turn: u32) -> bool {
+        turn < self.until
+    }
+
+    pub(super) fn supports_casus(&self, turn: u32, casus: CasusBelli) -> bool {
+        self.is_active(turn)
+            && (casus == CasusBelli::GoldenAge || turn.saturating_sub(self.since) >= 5)
+    }
+}
+
+pub(super) fn has_active_denouncement(game: &Game, a: PlayerId, b: PlayerId) -> bool {
+    [directed_key(a, b), directed_key(b, a)]
+        .into_iter()
+        .any(|key| {
+            game.systems
+                .diplomacy
+                .denouncements
+                .get(&key)
+                .is_some_and(|d| d.is_active(game.turn))
+        })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct War {
     pub aggressor: PlayerId,
@@ -371,17 +395,7 @@ fn assess_offer(
         return Err("war must last ten turns before peace".into());
     }
     let relation = game.diplomacy.relation(actor, target);
-    if give.friendship
-        && [directed_key(actor, target), directed_key(target, actor)]
-            .iter()
-            .any(|key| {
-                game.systems
-                    .diplomacy
-                    .denouncements
-                    .get(key)
-                    .is_some_and(|d| d.until > game.turn)
-            })
-    {
+    if give.friendship && has_active_denouncement(game, actor, target) {
         return Err("friendship unavailable while either denouncement is active".into());
     }
     if give.friendship
@@ -424,15 +438,7 @@ fn assess_offer(
                         .players
                         .get(id)
                         .is_none_or(|p| !p.civics.contains("early_empire"))
-            }) || [directed_key(from, to), directed_key(to, from)]
-                .iter()
-                .any(|key| {
-                    game.systems
-                        .diplomacy
-                        .denouncements
-                        .get(key)
-                        .is_some_and(|d| d.until > game.turn)
-                }))
+            }) || has_active_denouncement(game, from, to))
         {
             return Err(
                 "open borders require Early Empire in both parties and no active denouncement"
@@ -1047,7 +1053,7 @@ pub(super) fn expire_and_pay(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     game.systems
         .diplomacy
         .denouncements
-        .retain(|_, d| d.until > game.turn);
+        .retain(|_, d| d.is_active(game.turn));
     let treaties = std::mem::take(&mut game.systems.diplomacy.treaties);
     for treaty in treaties {
         let living_parties = game.players.get(treaty.from).is_some_and(|p| p.alive)
@@ -1216,17 +1222,7 @@ fn validate_extended_terms(
     if t.delegation || t.embassy {
         validate_mission(game, from, to, t.embassy)?;
     }
-    if !t.joint_wars.is_empty()
-        && [directed_key(from, to), directed_key(to, from)]
-            .iter()
-            .any(|k| {
-                game.systems
-                    .diplomacy
-                    .denouncements
-                    .get(k)
-                    .is_some_and(|d| d.until > game.turn)
-            })
-    {
+    if !t.joint_wars.is_empty() && has_active_denouncement(game, from, to) {
         return Err("denounced partners cannot negotiate joint war".into());
     }
     if !unique(&t.cities) || !unique(&t.prisoners) || !unique(&t.joint_wars) {
@@ -1492,12 +1488,7 @@ fn validate_casus_belli(
                 .diplomacy
                 .denouncements
                 .get(&directed_key(from, to))
-                .is_some_and(|d| {
-                    d.by == from
-                        && d.until > game.turn
-                        && (casus == CasusBelli::GoldenAge
-                            || game.turn.saturating_sub(d.since) >= 5)
-                })
+                .is_some_and(|d| d.by == from && d.supports_casus(game.turn, casus))
         });
     let promise_justification = casus == CasusBelli::Formal
         && game.systems.diplomacy.promises.iter().any(|p| {

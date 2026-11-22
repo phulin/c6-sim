@@ -237,16 +237,7 @@ pub(super) fn validate_mission(
     {
         return Err("peaceful major contact required".into());
     }
-    if [directed_key(actor, target), directed_key(target, actor)]
-        .iter()
-        .any(|key| {
-            game.systems
-                .diplomacy
-                .denouncements
-                .get(key)
-                .is_some_and(|d| d.until > game.turn)
-        })
-    {
+    if super::treaties::has_active_denouncement(game, actor, target) {
         return Err("missions unavailable while denounced".into());
     }
     let p = game.players.get(actor).unwrap();
