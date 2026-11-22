@@ -1585,7 +1585,11 @@ pub(crate) fn observe_decision(
         },
     });
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
-    let environment = crate::environment::observation(rules, game, actor);
+    let environment = if include_borrowed {
+        crate::environment::observation(rules, game, actor)
+    } else {
+        crate::environment::observe_drought(game, actor)
+    };
     if include_borrowed {
         view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
         view.expedition_speed =
@@ -1645,13 +1649,13 @@ pub(crate) fn observe_decision(
         } else {
             Default::default()
         },
-        ordinary_content: if view.player.kind == PlayerKind::Major {
+        ordinary_content: if include_borrowed && view.player.kind == PlayerKind::Major {
             Some(crate::ordinary_content::policy_loadout(rules, game, actor)?)
         } else {
             None
         },
         civilization: Some(crate::civilization::complete::observe(game, actor)),
-        congress: Some(crate::congress::observe(rules, game, actor)),
+        congress: include_borrowed.then(|| crate::congress::observe(rules, game, actor)),
         trade: Some(if include_borrowed {
             crate::trade::observe(rules, game, actor)
         } else {

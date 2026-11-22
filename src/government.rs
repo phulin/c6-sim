@@ -406,6 +406,17 @@ pub(crate) fn government_options(
         .collect()
 }
 
+pub(crate) fn has_affordable_government_destination(
+    rules: &Ruleset,
+    game: &Game,
+    player: &crate::model::Player,
+) -> bool {
+    rules.governments.iter().any(|(key, government)| {
+        destination_available(player, key, government)
+            && adoption_quote(rules, game, player, key, false).is_ok_and(|quote| quote.affordable)
+    })
+}
+
 fn adoption_quote(
     rules: &Ruleset,
     game: &Game,

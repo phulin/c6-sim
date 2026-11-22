@@ -426,6 +426,20 @@ impl<'g> PlayerView<'g> {
             .map_err(Error::Invalid)
     }
 
+    pub(crate) fn may_offer_government_options(&self) -> bool {
+        self.can_configure_government()
+            && (government::has_affordable_government_destination(
+                self.rules,
+                self.game,
+                self.player,
+            ) || ordinary_content::may_replace_policies(
+                self.rules,
+                self.game,
+                self.actor,
+                self.player,
+            ))
+    }
+
     fn can_configure_government(&self) -> bool {
         self.is_alive()
             && self.kind() == PlayerKind::Major

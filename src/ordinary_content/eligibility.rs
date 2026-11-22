@@ -469,6 +469,31 @@ pub(crate) fn policy_loadout_options(
     }))
 }
 
+pub(crate) fn may_replace_policies(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+) -> bool {
+    // Optional draws only occur once the current loadout is valid. A changed
+    // complete loadout must therefore include an eligible new card.
+    if !crate::government::quote_with_repair(
+        rules,
+        game,
+        actor,
+        crate::government::ConfigurationKind::Policies,
+        false,
+    )
+    .is_ok_and(|quote| quote.affordable)
+    {
+        return false;
+    }
+    let mut assessment = PolicyAssessment::new(rules, game, actor, player);
+    rules.policies.iter().any(|(key, definition)| {
+        !player.policies.contains(key) && assessment.assess(key, Some(definition)).is_ok()
+    })
+}
+
 fn policy_repair_required(
     rules: &Ruleset,
     player: &Player,

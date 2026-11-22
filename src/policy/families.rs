@@ -1,6 +1,6 @@
 use super::{Activation, RandomPolicy};
 use crate::{
-    action_space::{ActionFamily, ActionSpace, Availability},
+    action_space::{ActionFamily, ActionSpace, Availability, Family},
     diplomacy::DecisionScope as DiplomacyScope,
     engine::{Command, Currency, Error, workers},
     fortifications::FortifiedSiteId,
@@ -33,6 +33,9 @@ enum OptionalKind {
     Diplomacy,
     Culture,
     RockBand,
+    Government,
+    Congress,
+    UnitReward,
     Compatibility,
 }
 
@@ -99,7 +102,7 @@ impl RandomPolicy {
         let mut diplomacy_scopes = view.diplomatic_scopes().peekable();
         let culture_scopes = view.culture_scopes();
         let mut rock_band_scopes = view.rock_band_scopes();
-        let mut kinds = Vec::with_capacity(18);
+        let mut kinds = Vec::with_capacity(21);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -150,6 +153,15 @@ impl RandomPolicy {
         }
         if !rock_band_scopes.is_empty() {
             kinds.push(OptionalKind::RockBand);
+        }
+        if view.may_offer_government_options() {
+            kinds.push(OptionalKind::Government);
+        }
+        if view.has_optional_congress_options() {
+            kinds.push(OptionalKind::Congress);
+        }
+        if view.has_unit_reward() {
+            kinds.push(OptionalKind::UnitReward);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -284,6 +296,13 @@ impl RandomPolicy {
                     })
                 }
                 OptionalKind::RockBand => self.choose_rock_band(view, &mut rock_band_scopes),
+                OptionalKind::Government => self.choose_government(view)?,
+                OptionalKind::Congress => {
+                    self.choose_scoped_families(view.optional_congress_options().iter())
+                }
+                OptionalKind::UnitReward => {
+                    self.choose_scoped_families(view.unit_reward_options().iter())
+                }
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -382,12 +401,46 @@ impl RandomPolicy {
         None
     }
 
+    fn choose_government(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
+        let commands: Vec<_> = view
+            .government_options()
+            .into_iter()
+            .map(|(government, _)| Command::SetGovernment { government })
+            .collect();
+        let governments = (!commands.is_empty()).then_some(Family {
+            choices: ActionFamily::Base(commands),
+            availability: Availability::Known,
+            resolves: vec![],
+        });
+        let policies = view
+            .policy_loadout_options()?
+            .map(|options| options.family(&[]));
+        Ok(self.choose_scoped_families(governments.iter().chain(policies.iter())))
+    }
+
+    fn choose_scoped_families<'a>(
+        &mut self,
+        families: impl Iterator<Item = &'a Family> + Clone,
+    ) -> Option<Command> {
+        ActionSpace::sample_families(&mut self.rng, families, &[], |family, rng| {
+            sample_optional_family(rng, family, |command| {
+                self.activation.can_choose_optional(command)
+            })
+        })
+    }
+
     fn choose_compatibility(&mut self, actions: &ActionSpace) -> Option<Command> {
         let families = actions
             .families
             .iter()
             .filter(|family| match &family.choices {
-                ActionFamily::Navigation(_)
+                ActionFamily::PolicyLoadout(_)
+                | ActionFamily::CongressBallot(_)
+                | ActionFamily::CongressInvitation(_)
+                | ActionFamily::CongressAid(_)
+                | ActionFamily::Congress(_)
+                | ActionFamily::Environment(_)
+                | ActionFamily::Navigation(_)
                 | ActionFamily::MoveTo(_)
                 | ActionFamily::FoundCity(_)
                 | ActionFamily::Attack(_)
@@ -415,7 +468,11 @@ impl RandomPolicy {
             &mut self.rng,
             families,
             &actions.obligations,
-            |family, rng| compatibility_member(rng, &self.activation, family),
+            |family, rng| {
+                sample_optional_family(rng, family, |command| {
+                    compatibility_allows(&self.activation, command)
+                })
+            },
         )
     }
 }
@@ -486,26 +543,21 @@ fn defensive_strike_orders(
         })
 }
 
-fn compatibility_member(
+fn sample_optional_family(
     rng: &mut Rng,
-    activation: &Activation,
     family: &ActionFamily,
+    allowed: impl Fn(&Command) -> bool,
 ) -> Option<Command> {
-    let allowed = |command: &Command| compatibility_allows(activation, command);
-    if matches!(family, ActionFamily::Base(_)) {
-        return family.sample_with_base_filter(rng, allowed);
+    match family {
+        ActionFamily::Base(_) => family.sample_with_base_filter(rng, allowed),
+        ActionFamily::PolicyLoadout(_) | ActionFamily::CongressAid(_) => {
+            (0..32).filter_map(|_| family.sample(rng)).find(allowed)
+        }
+        _ => {
+            let candidates = family.representative_commands(rng);
+            choose_commands(rng, candidates, allowed)
+        }
     }
-    if matches!(
-        family,
-        ActionFamily::PolicyLoadout(_)
-            | ActionFamily::CongressBallot(_)
-            | ActionFamily::CongressAid(_)
-            | ActionFamily::CongressInvitation(_)
-    ) {
-        return (0..32).filter_map(|_| family.sample(rng)).find(allowed);
-    }
-    let candidates = family.representative_commands(rng);
-    choose_commands(rng, candidates, allowed)
 }
 
 fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
@@ -518,8 +570,12 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                 | Command::Purchase { .. }
                 | Command::Attack { .. }
                 | Command::UpgradeUnit { .. }
+                | Command::SetGovernment { .. }
+                | Command::SetPolicies { .. }
                 | Command::System(
-                    SystemCommand::Trade(_)
+                    SystemCommand::Congress(_)
+                        | SystemCommand::Environment(_)
+                        | SystemCommand::Trade(_)
                         | SystemCommand::Espionage(_)
                         | SystemCommand::Diplomacy(_)
                         | SystemCommand::Religion(_)
@@ -707,6 +763,145 @@ mod tests {
         assert!(view.allows(&order).unwrap());
         assert!(full.action_space().contains(&order));
         assert_eq!(first.rng, second.rng);
+        assert_eq!(session.game().rng, before);
+    }
+
+    fn sample_optional_scope(
+        view: &PlayerView<'_>,
+        matches_scope: impl Fn(&Command) -> bool,
+    ) -> Command {
+        for seed in 0..96 {
+            let mut first = RandomPolicy::new(seed);
+            let mut opened_compatibility = false;
+            let selected = first
+                .choose_stock_view(view, || {
+                    opened_compatibility = true;
+                    Ok(ActionSpace::default())
+                })
+                .unwrap();
+            if let Some(order) = selected
+                && matches_scope(&order)
+                && !opened_compatibility
+            {
+                let mut second = RandomPolicy::new(seed);
+                assert_eq!(
+                    second
+                        .choose_stock_view(view, || panic!("scope requested compatibility"))
+                        .unwrap(),
+                    Some(order.clone())
+                );
+                assert_eq!(first.rng, second.rng);
+                return order;
+            }
+        }
+        panic!("borrowed scope was never sampled without compatibility");
+    }
+
+    #[test]
+    fn stock_optional_samples_borrowed_government_and_congress() {
+        use crate::{
+            congress::{self, Command as CongressCommand, EmergencyCommand},
+            policy::DecisionInputMode,
+        };
+
+        let mut sim = optional_sim(0, false);
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player
+            .civics
+            .extend(["code_of_laws".into(), "political_philosophy".into()]);
+        player.free_configuration = true;
+        let policies = sim
+            .player_view()
+            .unwrap()
+            .policy_loadout_options()
+            .unwrap()
+            .unwrap()
+            .first_change()
+            .unwrap();
+        sim.execute(actor, Command::SetPolicies { policies })
+            .unwrap();
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.free_configuration = true;
+        player.diplomatic_favor = 1000;
+        sim.game.systems.congress.last_session = 1;
+        congress::disaster(&mut sim.game, actor);
+
+        let before = sim.game.rng.clone();
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        let government = sample_optional_scope(&view, |order| {
+            matches!(order, Command::SetGovernment { .. })
+        });
+        let policies =
+            sample_optional_scope(&view, |order| matches!(order, Command::SetPolicies { .. }));
+        let proposal = Command::System(SystemCommand::Congress(CongressCommand::Emergency(
+            EmergencyCommand::Propose { opportunity: 0 },
+        )));
+        assert_eq!(
+            sample_optional_scope(&view, |order| order == &proposal),
+            proposal
+        );
+
+        let full = view.action_space().unwrap();
+        let (facts, residual) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(facts.domains.ordinary_content.is_none());
+        assert!(facts.domains.congress.is_none());
+        for order in [government, policies, proposal] {
+            assert!(full.contains(&order));
+            assert!(view.allows(&order).unwrap());
+            assert!(!residual.contains(&order));
+        }
+        assert_eq!(session.game().rng, before);
+    }
+
+    #[test]
+    fn stock_optional_samples_borrowed_reward_and_keeps_visible_drought() {
+        use crate::{
+            environment::{AUTOMATON_WARFARE_REWARD, Command as EnvironmentCommand},
+            policy::DecisionInputMode,
+        };
+
+        let mut sim = optional_sim(0, true);
+        let actor = sim.game.active_player;
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let capital = sim.game.cities.get(city).unwrap().plot;
+        let turn = sim.game.turn;
+        let environment = &mut sim.game.systems.environment;
+        environment
+            .pending_unit_rewards
+            .insert(actor, vec![AUTOMATON_WARFARE_REWARD.into()]);
+        let hazard = environment.hazards.entry(capital).or_default();
+        hazard.drought_until = turn + 1;
+        hazard.fallout_until = turn + 2;
+
+        let before = sim.game.rng.clone();
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        let claim = sample_optional_scope(&view, |order| {
+            matches!(
+                order,
+                Command::System(SystemCommand::Environment(
+                    EnvironmentCommand::ClaimUnitReward { .. }
+                ))
+            )
+        });
+        assert!(view.allows(&claim).unwrap());
+        assert!(view.action_space().unwrap().contains(&claim));
+
+        let (facts, residual) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(!residual.contains(&claim));
+        let environment = facts.domains.environment.unwrap();
+        assert!(environment.pending_unit_rewards.is_empty());
+        assert!(environment.power.is_empty());
+        assert_eq!(environment.known_hazards[&capital].drought_until, turn + 1);
+        assert_eq!(environment.known_hazards[&capital].fallout_until, 0);
         assert_eq!(session.game().rng, before);
     }
 
@@ -917,16 +1112,15 @@ mod tests {
         assert!(view.owned_units().count() > 128);
         let mut policy = RandomPolicy::new(seed_for_kind(3, 4));
         policy.activation.begin(view.turn(), view.player());
-        let government = |government: &str| Command::SetGovernment {
-            government: government.into(),
-        };
-        let spent = government("chiefdom");
+        let spent = tactical_order(TacticalCommand::UnlinkEscort { unit: UnitId(0) });
         policy.activation.record(&spent);
         let (_, unit) = view.owned_units().next().unwrap();
-        let chosen = government("classical_republic");
+        let chosen = Command::EndTurn;
         let mut actions = ActionSpace::default();
         actions.push(
-            ActionFamily::Base(vec![government("monarchy")]),
+            ActionFamily::Base(vec![tactical_order(TacticalCommand::UnlinkEscort {
+                unit: UnitId(1),
+            })]),
             Availability::Unconfirmed {
                 reason: "unconfirmed".into(),
             },
@@ -947,7 +1141,7 @@ mod tests {
                     city: CityId(0),
                     focus: CitizenFocus::Food,
                 },
-                chosen.clone(),
+                Command::EndTurn,
             ]),
             Availability::Known,
             vec![],
@@ -966,14 +1160,14 @@ mod tests {
             Availability::Known,
             vec![],
         );
-        actions.push(
+        let mut with_borrowed = actions.clone();
+        with_borrowed.push(
             ActionFamily::Base(vec![Command::SetGovernment {
                 government: "chiefdom".into(),
             }]),
             Availability::Known,
             vec![],
         );
-        let mut with_borrowed = actions.clone();
         with_borrowed.push(
             ActionFamily::Base(vec![
                 Command::SkipUnit { unit: UnitId(0) },

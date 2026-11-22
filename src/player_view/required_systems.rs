@@ -67,6 +67,10 @@ impl PlayerView<'_> {
         congress::optional_decision_families(self.game, self.actor)
     }
 
+    pub(crate) fn has_optional_congress_options(&self) -> bool {
+        congress::has_optional_decision(self.game, self.actor) && self.can_offer_major_decisions()
+    }
+
     fn congress_families(&self, required_only: bool) -> Vec<Family> {
         if !self.can_offer_major_decisions() {
             return Vec::new();
@@ -95,6 +99,10 @@ impl PlayerView<'_> {
     /// Selectable placements for an Automaton Warfare Giant Death Robot reward.
     pub fn unit_reward_options(&self) -> Option<Family> {
         self.unit_reward_choices()?.family()
+    }
+
+    pub(crate) fn has_unit_reward(&self) -> bool {
+        self.unit_reward_choices().is_some()
     }
 
     pub(super) fn allows_unit_reward(&self, kind: &str, plot: PlotId) -> bool {

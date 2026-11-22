@@ -17,16 +17,16 @@ pub(crate) fn observed_primitive_choices(
     }
     let actor = view.player_id;
     let mut choices = Vec::new();
-    for government in rules
-        .governments
-        .keys()
-        .filter(|_| !view.player.in_anarchy())
-    {
-        choices.push(Command::SetGovernment {
-            government: government.clone(),
-        });
-    }
     if include_borrowed {
+        for government in rules
+            .governments
+            .keys()
+            .filter(|_| !view.player.in_anarchy())
+        {
+            choices.push(Command::SetGovernment {
+                government: government.clone(),
+            });
+        }
         for (id, unit) in &view.units {
             if let Some(owned) = &unit.owned {
                 choices.extend(crate::unit_orders::policy::choices(*id, owned));

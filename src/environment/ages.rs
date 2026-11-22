@@ -861,7 +861,7 @@ pub fn dedication_chosen(
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct EnvironmentObservation {
     pub climate_phase: u8,
     pub world_co2: i32,
@@ -879,6 +879,29 @@ pub struct EnvironmentObservation {
     /// Rounds until the announced World Era transition, if scheduled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub world_era_rounds_remaining: Option<u32>,
+}
+
+pub(crate) fn observe_drought(game: &Game, actor: PlayerId) -> EnvironmentObservation {
+    let known_hazards = game
+        .players
+        .get(actor)
+        .into_iter()
+        .flat_map(|player| player.visible.iter())
+        .filter_map(|&plot| {
+            let hazard = game.systems.environment.hazards.get(&plot)?;
+            hazard.drought_active(game.turn).then_some((
+                plot,
+                HazardMetadata {
+                    drought_until: hazard.drought_until,
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect();
+    EnvironmentObservation {
+        known_hazards,
+        ..Default::default()
+    }
 }
 
 pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> EnvironmentObservation {

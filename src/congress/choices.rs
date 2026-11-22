@@ -331,6 +331,10 @@ pub(crate) fn borrowed_decision_families(
     )
 }
 
+pub(crate) fn has_optional_decision(game: &Game, actor: PlayerId) -> bool {
+    aid_options(game, actor).next().is_some() || proposal_options(game, actor).next().is_some()
+}
+
 pub(crate) fn optional_decision_families(game: &Game, actor: PlayerId) -> Vec<Family> {
     decision_families(
         &[],

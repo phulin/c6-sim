@@ -45,38 +45,38 @@ pub(crate) fn from_observation_with_indexes(
             "Rules-dependent owned primitive choices were not requested",
         ),
     }
-    if let Some(view) = &o.domains.ordinary_content {
-        if o.player.kind == crate::model::PlayerKind::Major
-            && !o.player.in_anarchy()
-            && let Some(quote) = &view.policy_quote
-        {
-            let options = PolicyLoadoutOptions {
-                slots: view.slots,
-                maximum_cards: view.maximum_cards,
-                quote: quote.clone(),
-                current: view.current.clone(),
-                cards: view
-                    .cards
-                    .iter()
-                    .filter(|c| c.unavailable_reason.is_none())
-                    .map(|c| PolicyOption {
-                        key: c.key.clone(),
-                        slot: c.slot,
-                    })
-                    .collect(),
-            };
-            if let Some(options) = options.selectable() {
-                out.families.push(options.family(&o.pending_obligations));
-            }
-        }
-    } else if o.player.kind == crate::model::PlayerKind::Major {
-        missing(
-            &mut out,
-            ActionDomain::Government,
-            "Owned policy eligibility and slot context were not requested",
-        );
-    }
     if include_borrowed {
+        if let Some(view) = &o.domains.ordinary_content {
+            if o.player.kind == crate::model::PlayerKind::Major
+                && !o.player.in_anarchy()
+                && let Some(quote) = &view.policy_quote
+            {
+                let options = PolicyLoadoutOptions {
+                    slots: view.slots,
+                    maximum_cards: view.maximum_cards,
+                    quote: quote.clone(),
+                    current: view.current.clone(),
+                    cards: view
+                        .cards
+                        .iter()
+                        .filter(|c| c.unavailable_reason.is_none())
+                        .map(|c| PolicyOption {
+                            key: c.key.clone(),
+                            slot: c.slot,
+                        })
+                        .collect(),
+                };
+                if let Some(options) = options.selectable() {
+                    out.families.push(options.family(&o.pending_obligations));
+                }
+            }
+        } else if o.player.kind == crate::model::PlayerKind::Major {
+            missing(
+                &mut out,
+                ActionDomain::Government,
+                "Owned policy eligibility and slot context were not requested",
+            );
+        }
         out.extend_finite(
             crate::unit_economy::observed_upgrades(rules, o)
                 .into_iter()
@@ -84,9 +84,7 @@ pub(crate) fn from_observation_with_indexes(
             &o.pending_obligations,
         );
         super::domains::add_navigation(&mut out, rules, o);
-    }
-    super::domains::add_environment(&mut out, rules, o);
-    if include_borrowed {
+        super::domains::add_environment(&mut out, rules, o);
         super::economy::add_city_economy(&mut out, rules, o);
     }
     if o.domains.tactics.is_some() {
@@ -113,15 +111,17 @@ pub(crate) fn from_observation_with_indexes(
             "Owned civilization action context was not requested",
         );
     }
-    if o.domains.congress.is_some() {
-        out.families
-            .extend(crate::congress::action_options(rules, o));
-    } else {
-        missing(
-            &mut out,
-            ActionDomain::Congress,
-            "Public Congress decision context was not requested",
-        );
+    if include_borrowed {
+        if o.domains.congress.is_some() {
+            out.families
+                .extend(crate::congress::action_options(rules, o));
+        } else {
+            missing(
+                &mut out,
+                ActionDomain::Congress,
+                "Public Congress decision context was not requested",
+            );
+        }
     }
     if include_borrowed {
         if o.domains
