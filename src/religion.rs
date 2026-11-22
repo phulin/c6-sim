@@ -1262,12 +1262,21 @@ pub(crate) fn pagoda_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64
         .count() as i64
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    settle_end_turn(rules, game);
+    settle_recurring_income(rules, game, actor);
+    vec![]
+}
+
+pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game) {
     grant_pending_units(rules, game);
+    promotions::refresh_pilgrims(rules, game);
+}
+
+pub(crate) fn settle_recurring_income(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let alliance_faith = crate::diplomacy::alliance_religious_faith(game, actor);
     if let Some(p) = game.players.get_mut(actor) {
         p.add_generated_faith_saturating(alliance_faith);
     }
-    promotions::refresh_pilgrims(rules, game);
     let yields = founder_recurring_yields(rules, game, actor);
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
@@ -1281,7 +1290,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     ));
     p.faith = p.faith.max(0);
     // Recurring Science/Culture are frozen and credited with city income by settlement.
-    vec![]
 }
 /// Pure founder income; Science/Culture are sampled with ordinary settlement inputs.
 pub fn founder_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {

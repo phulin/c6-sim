@@ -180,6 +180,69 @@ fn incoming_activation_leaves_route_trader_under_automatic_control() {
 }
 
 #[test]
+fn final_route_step_credits_income_before_releasing_the_original_trader() {
+    let (mut rules, mut game, origin, destination, trader) = fixture(5);
+    let (actor, other) = (PlayerId(0), PlayerId(1));
+    rules.units.get_mut("warrior").unwrap().cost = 100_000;
+    let route = start(&rules, &mut game, trader, destination);
+    while trade::remaining_turns(&game, game.trade_routes.get(route).unwrap()) > 1 {
+        trade::on_player_turn(&rules, &mut game, actor);
+    }
+    for (_, player) in game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    for city in [origin, destination] {
+        sim.execute(
+            actor,
+            EngineCommand::SetProduction {
+                city,
+                production: Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
+    }
+    let rate = |sim: &Simulator| {
+        let raw = c6_sim::query::city_yields(&sim.rules, &sim.game, origin).production;
+        c6_sim::query::production_yield(&sim.rules, &sim.game, origin, raw)
+    };
+    let progress = |sim: &Simulator| c6_sim::production::progress(&sim.game, origin);
+
+    let first = rate(&sim);
+    let before = progress(&sim);
+    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    assert!(sim.game.trade_routes.contains(route));
+    assert_eq!(progress(&sim), before);
+    let report = sim.execute(other, EngineCommand::EndTurn).unwrap();
+    assert_eq!(progress(&sim), before + first);
+    assert!(!sim.game.trade_routes.contains(route));
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("Trade route completed"))
+    );
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(0));
+    assert!(!sim.game.units.get(trader).unwrap().movement.is_empty());
+
+    let next = rate(&sim);
+    assert!(next < first);
+    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    let report = sim.execute(other, EngineCommand::EndTurn).unwrap();
+    assert_eq!(progress(&sim), before + first + next);
+    assert!(
+        !report
+            .events
+            .iter()
+            .any(|event| event.contains("Trade route completed"))
+    );
+}
+
+#[test]
 fn trade_policy_embargo_returns_both_traders_from_sea_and_preserves_domestic_trade() {
     use c6_sim::congress::{
         Agenda, Command as CongressCommand, Enactment, Resolution, Session, Side, Target,

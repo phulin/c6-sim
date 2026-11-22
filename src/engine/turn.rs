@@ -15,7 +15,7 @@ pub(super) fn end_turn(
     settle_semantic_effects(rules, game, events);
     crate::environment::settle_end_turn(rules, game, actor);
     settle_fortification(rules, game, actor);
-    events.extend(crate::systems::on_player_turn(rules, game, actor));
+    events.extend(crate::systems::settle_end_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     advance_after_activation(rules, game, actor, events);
 }
@@ -208,8 +208,10 @@ fn settle_owner_economy(
     settle_cities_and_income(rules, game, actor, events);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 
-    // Bankruptcy sees the treasury after Production and research completion effects.
     settle_semantic_effects(rules, game, events);
+    events.extend(crate::systems::settle_recurring_economy(rules, game, actor));
+    settle_semantic_effects(rules, game, events);
+    // Bankruptcy sees recurring income, upkeep and their completion effects.
     events.extend(crate::bankruptcy::settle(rules, game, actor, opening_gold));
     crate::government::finish_settlement(game, actor);
 }

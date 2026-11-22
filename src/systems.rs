@@ -9,6 +9,7 @@ pub use score::{ScoreBreakdown, score_breakdown};
 pub(crate) use score::scoring_breakdowns;
 pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
+pub(crate) use upkeep::{settle_end_turn, settle_recurring_economy};
 pub use victory::victories;
 pub(crate) use victory::{
     DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_holder, is_domination_claimant,

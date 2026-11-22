@@ -354,7 +354,7 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     end_turn(&mut sim, actor);
     assert_eq!(
         sim.game.players.get(actor).unwrap().space_race,
-        SpaceRacePhase::Expedition(Expedition::default())
+        SpaceRacePhase::MarsColony
     );
     let other = sim.game.active_player;
     assert_eq!(
@@ -364,11 +364,17 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
         None
     );
     end_turn(&mut sim, other);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().space_race,
+        SpaceRacePhase::Expedition(Expedition::default())
+    );
     sim.game.players.get_mut(actor).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
         light_years: EXPEDITION_DESTINATION - 1,
         lagrange_stations: 0,
     });
     end_turn(&mut sim, actor);
+    assert_eq!(sim.game.phase, Phase::Decisions);
+    end_turn(&mut sim, other);
     assert_eq!(sim.game.phase, Phase::Finished);
     let winner = sim.game.world.winner.as_ref().unwrap();
     assert_eq!(winner.player, actor);
@@ -421,6 +427,11 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
         let serialized = sim.snapshot_json().unwrap();
         sim = Simulator::from_snapshot_json(sim.rules.clone(), &serialized).unwrap();
         end_turn(&mut sim, actor);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().space_race,
+            SpaceRacePhase::Expedition(near_arrival)
+        );
+        end_turn(&mut sim, other);
         assert_eq!(sim.game.phase, Phase::Decisions, "{game_speed:?}");
         assert_eq!(
             sim.game.players.get(actor).unwrap().space_race,
@@ -429,7 +440,6 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
                 ..near_arrival
             })
         );
-        end_turn(&mut sim, other);
 
         // Three light-years of travel cross the destination in a single settlement.
         sim.game.players.get_mut(actor).unwrap().space_race =
@@ -438,6 +448,8 @@ fn expedition_destination_tracks_game_speed_through_end_turn_and_snapshots() {
                 lagrange_stations: 2,
             });
         end_turn(&mut sim, actor);
+        assert_eq!(sim.game.phase, Phase::Decisions, "{game_speed:?}");
+        end_turn(&mut sim, other);
         assert_eq!(sim.game.phase, Phase::Finished, "{game_speed:?}");
         let winner = sim.game.world.winner.as_ref().unwrap();
         assert_eq!(winner.player, actor);
@@ -501,6 +513,7 @@ fn laser_projects_follow_arrival_even_when_science_victory_is_disabled() {
         assert_eq!(sim.execute(actor, laser).is_ok(), !arrived);
 
         end_turn(&mut sim, actor);
+        end_turn(&mut sim, other);
         assert_eq!(
             sim.game.players.get(actor).unwrap().space_race,
             SpaceRacePhase::Expedition(Expedition {
@@ -772,13 +785,14 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
         sim.game.players.get(actor).unwrap().space_race,
         SpaceRacePhase::Expedition(Expedition { light_years: 4, .. })
     ));
+    end_turn(&mut sim, actor);
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .resources
         .insert("coal".into(), 3);
-    environment::on_player_turn(&sim.rules, &mut sim.game, actor);
+    end_turn(&mut sim, next);
     assert!(environment::effective_power(&sim.rules, &sim.game, city).is_powered());
     assert!(
         environment::power_breakdown(&sim.rules, &sim.game, city)
@@ -811,13 +825,12 @@ fn terrestrial_lasers_depend_on_paid_power_and_move_with_the_city() {
     production::add(&sim.rules, &mut sim.game, city, 111).unwrap();
     assert_eq!(production::progress(&sim.game, city), progress);
     end_turn(&mut sim, actor);
+    end_turn(&mut sim, next);
     let c = sim.game.cities.get(city).unwrap();
     assert!(c.production.is_none());
     assert_eq!(c.production_bank.invested(&laser), progress);
     assert_eq!(c.production_bank.overflow, 111);
 
-    let next = sim.game.active_player;
-    end_turn(&mut sim, next);
     let repair = Command::SetProduction {
         city,
         production: Production::Repair(c6_sim::tactics::RepairTarget::District(spaceport)),

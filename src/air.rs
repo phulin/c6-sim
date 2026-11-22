@@ -1056,7 +1056,19 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     e
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    let e = reconcile(rules, game);
+    let events = reconcile(rules, game);
+    settle_arsenal_maintenance(rules, game, actor);
+    apply_fallout_damage(rules, game, actor);
+    events
+}
+
+pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    let events = reconcile(rules, game);
+    apply_fallout_damage(rules, game, actor);
+    events
+}
+
+pub(crate) fn settle_arsenal_maintenance(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     if let Some(a) = game.systems.air.arsenals.get(&actor) {
         let discount: i32 = crate::ordinary_content::active_policy_effects(rules, game, actor)
             .filter_map(|effect| match effect {
@@ -1074,8 +1086,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         }
     }
-    apply_fallout_damage(rules, game, actor);
-    e
 }
 
 pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

@@ -1,6 +1,13 @@
 use super::*;
-/// Recurring systems settled when the owner ends their activation.
+/// Run both owner system hooks for standalone callers.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    let mut events = settle_recurring_economy(rules, game, actor);
+    events.extend(settle_end_turn(rules, game, actor));
+    events
+}
+
+/// Recurring systems settled when the owner ends their activation.
+pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let Some(p) = game.players.get(actor) else {
         return vec![];
     };
@@ -12,14 +19,32 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         return vec![];
     }
     settle_diplomatic_favor(rules, game, actor);
-    let mut events = crate::trade::on_player_turn(rules, game, actor);
     crate::geography::turn(rules, game, actor);
-    events.extend(crate::culture::on_player_turn(rules, game, actor));
-    events.extend(crate::religion::on_player_turn(rules, game, actor));
-    events.extend(crate::air::on_player_turn(rules, game, actor));
-    events.extend(crate::congress::on_player_turn(rules, game, actor));
+    let mut events = crate::culture::on_player_turn(rules, game, actor);
+    crate::religion::settle_end_turn(rules, game);
+    events.extend(crate::air::settle_end_turn(rules, game, actor));
     events.extend(crate::espionage::on_player_turn(rules, game, actor));
     events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
+    events
+}
+
+/// Advance Trade Routes after their receipt, then apply the owner's remaining budget flows.
+pub(crate) fn settle_recurring_economy(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) -> Vec<String> {
+    if game
+        .players
+        .get(actor)
+        .is_none_or(|player| !player.alive || player.kind != PlayerKind::Major)
+    {
+        return vec![];
+    }
+    let mut events = crate::trade::on_player_turn(rules, game, actor);
+    crate::religion::settle_recurring_income(rules, game, actor);
+    crate::air::settle_arsenal_maintenance(rules, game, actor);
+    events.extend(crate::congress::on_player_turn(rules, game, actor));
     events
 }
 

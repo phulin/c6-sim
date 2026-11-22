@@ -150,6 +150,44 @@ fn exact_ten_gold_thresholds_and_savings_use_hundredths() {
 }
 
 #[test]
+fn incoming_budget_counts_nuclear_maintenance_without_counting_existing_debt() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let unit = add(&mut sim, OWNER, "warrior", plot);
+    set_cost(&mut sim, "warrior", 0);
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .resources
+        .insert("uranium".into(), 20);
+    c6_sim::air::on_project_completed(&mut sim.game, OWNER, "manhattan_project");
+    c6_sim::air::on_project_completed(&mut sim.game, OWNER, "build_nuclear_device");
+    c6_sim::air::on_project_completed(&mut sim.game, OWNER, "build_nuclear_device");
+    let old_debt = 5_000;
+    let shortfall = 2_800 - income(&sim);
+    assert!(shortfall >= 1_000);
+    sim.game.players.get_mut(OWNER).unwrap().gold = -old_debt;
+
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.players.get(OWNER).unwrap().gold, -old_debt);
+    assert!(sim.game.units.contains(unit));
+    let rival = sim.game.active_player;
+    sim.execute(rival, Command::EndTurn).unwrap();
+
+    assert_eq!(sim.game.active_player, OWNER);
+    assert_eq!(
+        sim.game.players.get(OWNER).unwrap().gold,
+        -old_debt - shortfall
+    );
+    assert_eq!(
+        sim.game.systems.bankruptcy.last_shortfall[&OWNER],
+        shortfall as u32
+    );
+    assert!(!sim.game.units.contains(unit));
+}
+
+#[test]
 fn maintenance_uses_survivors_recovery_and_queries_are_pure() {
     let mut sim = fixture();
     let plot = center(&sim);
