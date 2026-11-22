@@ -353,7 +353,7 @@ fn city_yields_depend_on_stock(rules: &Ruleset, game: &Game, actor: PlayerId) ->
         let Some(Production::Project(key)) = &game.cities.get(id).unwrap().production else {
             return false;
         };
-        rules.projects.get(key).is_some_and(|project| {
+        rules.projects.get(key.as_str()).is_some_and(|project| {
             project.requirements.resource.is_some()
                 && project
                     .district_economy

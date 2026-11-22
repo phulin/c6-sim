@@ -1,6 +1,7 @@
 use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::{
-    InstalledPolicies, compiled_districts::DistrictKind, compiled_units::UnitKind,
+    InstalledPolicies, compiled_districts::DistrictKind, compiled_projects::ProjectKind,
+    compiled_units::UnitKind,
 };
 use crate::{
     hex::Board,
@@ -12,6 +13,7 @@ use crate::{
         Ruleset,
         compiled_buildings::{BuildingNames, BuildingTypeId},
         compiled_districts::DistrictTypeNames,
+        compiled_projects::ProjectNames,
         compiled_units::UnitTypeNames,
     },
     store::Store,
@@ -481,10 +483,18 @@ pub enum Production {
         #[serde(default)]
         layout: WonderLayout,
     },
-    Project(Key),
+    Project(ProjectKind),
 }
 
 impl Production {
+    pub(crate) fn bind_project_kind(&mut self, names: Option<&Arc<ProjectNames>>) {
+        if let Self::Project(kind) = self
+            && let Some(names) = names
+        {
+            kind.bind(names);
+        }
+    }
+
     pub(crate) fn bind_unit_kind(&mut self, units: &UnitStore) {
         if let Self::Unit(order) = self
             && let Some(names) = &units.names
@@ -1370,6 +1380,30 @@ impl Game {
             }
             for entry in &mut city.production_bank.investments {
                 entry.item.bind_unit_kind(&self.units);
+            }
+        }
+        names
+    }
+
+    pub(crate) fn bind_project_types(&mut self, rules: &Ruleset) -> Arc<ProjectNames> {
+        let names = match &self.systems.project_names {
+            Some(names) if names.matches(rules) => Arc::clone(names),
+            _ => {
+                let names = ProjectNames::new(rules);
+                self.systems.project_names = Some(Arc::clone(&names));
+                names
+            }
+        };
+        for (_, city) in self.cities.iter_mut() {
+            for item in city
+                .production
+                .iter_mut()
+                .chain(&mut city.production_bank.queue)
+            {
+                item.bind_project_kind(Some(&names));
+            }
+            for entry in &mut city.production_bank.investments {
+                entry.item.bind_project_kind(Some(&names));
             }
         }
         names

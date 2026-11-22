@@ -2647,10 +2647,11 @@ pub(super) fn complete_production(
             research_boosts::record(game, actor, BoostEvent::WonderCompleted { era });
             events.push(format!("Completed wonder {kind}"));
         }
-        Production::Project(k) => {
-            crate::air::on_project_completed(game, actor, &k);
-            if crate::congress::decommissioned_plant(&k).is_none() {
-                crate::congress::on_competition_project(game, actor, &k);
+        Production::Project(project) => {
+            let k = project.as_str();
+            crate::air::on_project_completed(game, actor, k);
+            if crate::congress::decommissioned_plant(k).is_none() {
+                crate::congress::on_competition_project(game, actor, k);
             }
             if k == "create_product" {
                 crate::culture::product_project_completed(game, city);
@@ -2660,9 +2661,9 @@ pub(super) fn complete_production(
                 .get_mut(city)
                 .unwrap()
                 .completed_projects
-                .entry(k.clone())
+                .entry(k.to_owned())
                 .or_default() += 1;
-            let d = &rules.projects[&k];
+            let d = &rules.projects[k];
             let p = game.players.get_mut(actor).unwrap();
             p.add_generated_gold(d.completion_yields.gold);
             p.add_generated_faith(d.completion_yields.faith);
@@ -2681,7 +2682,7 @@ pub(super) fn complete_production(
             }
             crate::production::add(rules, game, city, d.completion_yields.production)
                 .expect("valid production bank");
-            if let Some(project) = crate::space_race::SpaceProject::from_key(&k) {
+            if let Some(project) = crate::space_race::SpaceProject::from_key(k) {
                 if project == crate::space_race::SpaceProject::TerrestrialLaser {
                     crate::environment::refresh_city_required_power(rules, game, city);
                 }

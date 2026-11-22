@@ -502,7 +502,13 @@ fn climate_scores_raw_emissions_and_decommission_removes_the_actual_plant() {
         let project = format!("decommission_{plant}");
         start(&rules, &mut game, ScoredKind::ClimateAccords);
         assert!(
-            query::can_produce(&rules, &game, city, &Production::Project(project.clone())).is_err()
+            query::can_produce(
+                &rules,
+                &game,
+                city,
+                &Production::Project(project.clone().into())
+            )
+            .is_err()
         );
         let zone = district(&mut game, city, "industrial_zone", &[plant]);
         game.systems.environment.reactor_age.insert(zone, 12);
@@ -518,7 +524,13 @@ fn climate_scores_raw_emissions_and_decommission_removes_the_actual_plant() {
         assert!(!game.systems.environment.reactor_age.contains_key(&zone));
         assert_eq!(game.systems.congress.scored[0].scores[&actor], 100_000);
         assert!(
-            query::can_produce(&rules, &game, city, &Production::Project(project.clone())).is_err()
+            query::can_produce(
+                &rules,
+                &game,
+                city,
+                &Production::Project(project.clone().into())
+            )
+            .is_err()
         );
         game.systems.environment.emissions.insert(PlayerId(3), 1234);
         game.turn += 1;

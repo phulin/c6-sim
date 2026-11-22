@@ -161,6 +161,7 @@ pub(crate) fn plan_queue_edit(
             }
             let mut item = item.clone();
             item.bind_unit_kind(&game.units);
+            item.bind_project_kind(game.systems.project_names.as_ref());
             construction::truth_can_enqueue(rules, game, city, &item)?;
             Ok(QueuePlan::Append {
                 city,
@@ -338,7 +339,7 @@ pub(super) fn validate_queue(
             }
             Production::Wonder { .. } => c.production_bank.investment(item).is_some(),
             Production::Project(key) => {
-                rules.projects.contains_key(key) && !continuous(rules, item)
+                rules.projects.contains_key(key.as_str()) && !continuous(rules, item)
             }
             Production::Repair(target) => {
                 game.districts

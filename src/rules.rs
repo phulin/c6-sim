@@ -15,6 +15,7 @@ pub(crate) mod compiled_buildings;
 pub(crate) mod compiled_construction;
 pub(crate) mod compiled_districts;
 mod compiled_policies;
+pub(crate) mod compiled_projects;
 pub(crate) mod compiled_units;
 mod rule_keys;
 pub use compiled_policies::{InstalledPolicies, PolicyCatalog};
@@ -24,6 +25,7 @@ pub(crate) struct DecisionRules<'r> {
     installed: &'r Ruleset,
     pub(crate) districts: compiled_districts::CompiledDistricts<'r>,
     pub(crate) units: compiled_units::CompiledUnits<'r>,
+    projects: compiled_projects::CompiledProjects<'r>,
     building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
     construction: compiled_construction::CompiledConstruction<'r>,
 }
@@ -36,13 +38,22 @@ impl<'r> DecisionRules<'r> {
         research_domains: Domains,
         resource_names: std::sync::Arc<ResourceTypeNames>,
         building_names: std::sync::Arc<compiled_buildings::BuildingNames>,
+        project_names: std::sync::Arc<compiled_projects::ProjectNames>,
     ) -> Self {
-        let construction =
-            compiled_construction::CompiledConstruction::new(rules, research_domains, resource_names);
+        let construction = compiled_construction::CompiledConstruction::new(
+            rules,
+            research_domains,
+            resource_names,
+        );
         Self {
             installed: rules,
             districts: compiled_districts::CompiledDistricts::new(rules, Some(district_names)),
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
+            projects: compiled_projects::CompiledProjects::with_names(
+                rules,
+                project_names,
+                &construction,
+            ),
             construction,
             building_names,
         }

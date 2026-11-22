@@ -16,7 +16,7 @@ pub fn district_operational(district: &District) -> bool {
 }
 
 pub fn continuous(rules: &Ruleset, item: &Production) -> bool {
-    matches!(item, Production::Project(key) if rules.projects.get(key).is_some_and(|d| d.process.is_some()))
+    matches!(item, Production::Project(key) if rules.projects.get(key.as_str()).is_some_and(|d| d.process.is_some()))
 }
 
 pub fn progress(game: &Game, city: CityId) -> i32 {
@@ -82,6 +82,7 @@ fn plan_selection(
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     item.bind_unit_kind(&game.units);
+    item.bind_project_kind(game.systems.project_names.as_ref());
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
@@ -276,7 +277,7 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
         c.production.as_ref().is_some_and(|item| {
             matches!(item, Production::Project(key)
                 if !crate::congress::competition_project_allowed(game, c.owner, key)
-                    || rules.projects.get(key).is_some_and(|project| {
+                    || rules.projects.get(key.as_str()).is_some_and(|project| {
                         project.district_economy.is_some()
                             && !district_projects::available(rules, game, city, project)
                     })
@@ -778,7 +779,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                             && site.status == ConstructionStatus::Placed
                     })
                 }
-                Production::Project(k) => rules.projects.contains_key(k),
+                Production::Project(k) => rules.projects.contains_key(k.as_str()),
                 Production::Repair(target) => game
                     .districts
                     .get(target.district())
@@ -801,7 +802,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             }
             if let Production::Project(key) = &entry.item {
                 let receipt = &entry.upfront_resources;
-                let valid_receipt = match &rules.projects[key].start_resource {
+                let valid_receipt = match &rules.projects[key.as_str()].start_resource {
                     Some(payment) => {
                         let amount =
                             crate::unit_economy::scale_resource_cost(payment.amount, speed);

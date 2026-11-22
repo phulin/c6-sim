@@ -1,10 +1,11 @@
 use super::{
-    BuildingDef, DecisionRules, Requirements, Ruleset, UnitDef,
+    BuildingDef, DecisionRules, ProjectDef, Requirements, Ruleset, UnitDef,
     compiled_buildings::{BuildingTypeId, IndexedBuilding},
+    compiled_projects::ProjectId,
 };
 use crate::{
     ids::Id,
-    model::{Player, UnitKind},
+    model::{Player, ProjectKind, UnitKind},
     query,
     research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
     resources::{ResourceTypeId, ResourceTypeNames},
@@ -74,16 +75,10 @@ pub(super) struct Prerequisites<'r> {
     resource: Option<ResourceRequirement<'r>>,
 }
 
-struct NonUnitPrerequisites<'r> {
-    key: &'r str,
-    prerequisites: Prerequisites<'r>,
-}
-
 pub(super) struct CompiledConstruction<'r> {
     research: Domains,
     resource_names: Arc<ResourceTypeNames>,
     buildings: Vec<(&'r BuildingDef, Prerequisites<'r>)>,
-    projects: Vec<NonUnitPrerequisites<'r>>,
 }
 
 impl<'r> CompiledConstruction<'r> {
@@ -96,24 +91,13 @@ impl<'r> CompiledConstruction<'r> {
             research,
             resource_names,
             buildings: Vec::new(),
-            projects: Vec::new(),
-        };
-        let prerequisites = |key: &'r str, requirements: &'r Requirements| NonUnitPrerequisites {
-            key,
-            prerequisites: compiled.compile(requirements),
         };
         let buildings = rules
             .buildings
             .values()
             .map(|def| (def, compiled.compile(&def.requirements)))
             .collect();
-        let projects = rules
-            .projects
-            .iter()
-            .map(|(key, def)| prerequisites(key, &def.requirements))
-            .collect();
         compiled.buildings = buildings;
-        compiled.projects = projects;
         compiled
     }
 
@@ -157,6 +141,7 @@ impl<'r> CompiledConstruction<'r> {
 pub(crate) struct ConstructionCatalog<'a, 'r> {
     rules: &'a DecisionRules<'r>,
     eligible_units: OnceCell<Vec<super::compiled_units::UnitTypeId>>,
+    eligible_projects: OnceCell<Vec<ProjectId>>,
 }
 
 impl<'a, 'r> ConstructionCatalog<'a, 'r> {
@@ -164,6 +149,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         Self {
             rules,
             eligible_units: OnceCell::new(),
+            eligible_projects: OnceCell::new(),
         }
     }
 
@@ -244,24 +230,39 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
             })
     }
 
-    pub(crate) fn eligible_projects<'b>(
-        &'b self,
-        player: &'b Player,
-    ) -> impl Iterator<Item = &'r str> + 'b {
-        self.eligible_non_units(player, &self.rules.construction.projects)
+    pub(crate) fn project_definition(&self, kind: &ProjectKind) -> Option<&'r ProjectDef> {
+        self.rules.projects.definition_for(kind)
     }
 
-    fn eligible_non_units<'b>(
-        &'b self,
-        player: &'b Player,
-        entries: &'b [NonUnitPrerequisites<'r>],
-    ) -> impl Iterator<Item = &'r str> + 'b {
-        let research = self.rules.construction.research_completions(player);
-        entries.iter().filter_map(move |entry| {
-            (entry.prerequisites.research.met(&research)
-                && self.meets_resource_requirement(player, entry.prerequisites.resource.as_ref()))
-            .then_some(entry.key)
-        })
+    pub(crate) fn eligible_projects(
+        &self,
+        player: &Player,
+    ) -> impl Iterator<Item = (ProjectKind, &'r ProjectDef)> {
+        self.eligible_projects
+            .get_or_init(|| {
+                let research = self.rules.construction.research_completions(player);
+                self.rules
+                    .projects
+                    .iter()
+                    .filter(|(_, project)| {
+                        project.prerequisites.research.met(&research)
+                            && self.meets_resource_requirement(
+                                player,
+                                project.prerequisites.resource.as_ref(),
+                            )
+                    })
+                    .map(|(id, _)| id)
+                    .collect()
+            })
+            .iter()
+            .map(|&id| {
+                let project = self
+                    .rules
+                    .projects
+                    .get(id)
+                    .expect("eligible project in installed catalog");
+                (self.rules.projects.kind(id), project.definition)
+            })
     }
 }
 
@@ -321,6 +322,7 @@ mod tests {
             research.domains(),
             ResourceTypeNames::new(&rules),
             crate::rules::compiled_buildings::BuildingNames::new(&rules),
+            crate::rules::compiled_projects::ProjectNames::new(&rules),
         );
         let check = |player: &Player, eligible: (bool, bool)| {
             let catalog = ConstructionCatalog::new(&decision_rules);

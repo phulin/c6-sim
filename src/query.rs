@@ -867,7 +867,7 @@ fn city_yield_inputs<'a>(
     all_yields: bool,
 ) -> CityYieldInputs<'a> {
     let project = match &c.production {
-        Some(Production::Project(key)) => rules.projects.get(key),
+        Some(Production::Project(key)) => rules.projects.get(key.as_str()),
         _ => None,
     };
     let standalone_amenities = LazyCell::new(|| CityAmenities::new(rules, game, c.owner));
@@ -1864,7 +1864,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
         Production::Wonder { kind, .. } => rules.wonders.get(kind).map(|d| d.cost),
         Production::Project(k) => rules
             .projects
-            .get(k)
+            .get(k.as_str())
             .filter(|d| d.process.is_none())
             .map(|d| d.cost),
         Production::Repair(_) => None,
@@ -2394,7 +2394,7 @@ pub fn production_cost_in_city(
     if let Production::Project(key) = item
         && rules
             .projects
-            .get(key)
+            .get(key.as_str())
             .is_some_and(|p| p.district_economy.is_some())
         && !crate::fortifications::recovery(rules, item)
     {
@@ -2465,7 +2465,7 @@ pub(crate) fn production_cost_basis(
             crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.as_str()),
         ))
     } else if let Production::Project(key) = item
-        && rules.projects.get(key)?.district_economy.is_some()
+        && rules.projects.get(key.as_str())?.district_economy.is_some()
     {
         let owner = game.cities.get(city)?.owner;
         Some(crate::production::district_projects::cost_basis(

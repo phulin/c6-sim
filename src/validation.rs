@@ -612,9 +612,10 @@ fn validate_production(
             rules.wonders.contains_key(kind) && city.territory.contains(plot),
             "invalid wonder production kind or plot",
         ),
-        Production::Project(k) => {
-            require(rules.projects.contains_key(k), "unknown production project")
-        }
+        Production::Project(k) => require(
+            rules.projects.contains_key(k.as_str()),
+            "unknown production project",
+        ),
     }
 }
 fn validate_pair(game: &Game, key: u64) -> Result<(), String> {

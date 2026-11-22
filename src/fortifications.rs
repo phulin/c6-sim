@@ -452,7 +452,7 @@ pub(crate) fn recover_districts(rules: &Ruleset, game: &mut Game, owner: PlayerI
     }
 }
 pub fn recovery(rules: &Ruleset, item: &Production) -> bool {
-    matches!(item, Production::Project(k) if rules.projects.get(k).is_some_and(|p| p.recovery == Some(RecoveryProcess::OuterDefenses)))
+    matches!(item, Production::Project(k) if rules.projects.get(k.as_str()).is_some_and(|p| p.recovery == Some(RecoveryProcess::OuterDefenses)))
 }
 pub fn missing(rules: &Ruleset, game: &Game, city: CityId) -> u32 {
     sites(game, city)
@@ -531,7 +531,9 @@ pub(crate) fn credit(
             .saturating_add(work.min(i64::from(i32::MAX)) as i32);
         c.outer_repair_remainder = 0;
         if let Production::Project(k) = &item {
-            *c.completed_projects.entry(k.clone()).or_default() += 1;
+            *c.completed_projects
+                .entry(k.as_str().to_owned())
+                .or_default() += 1;
         }
         let actor = c.owner;
         crate::engine::emit_game_event(

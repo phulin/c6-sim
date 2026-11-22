@@ -1133,7 +1133,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     *actor,
                     HistoricMoment::Project {
                         city: *city,
-                        key: key.clone(),
+                        key: key.as_str().to_owned(),
                     },
                 ));
             }

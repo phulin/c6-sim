@@ -169,7 +169,7 @@ fn uses_food_process(rules: &Ruleset, city: &City) -> bool {
     city.focus == CitizenFocus::Balanced
         && rules
             .projects
-            .get(key)
+            .get(key.as_str())
             .is_some_and(|project| project.process == Some(ProjectProcess::Food))
 }
 

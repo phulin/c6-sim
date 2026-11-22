@@ -30,7 +30,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, p: &Production) -> i32 {
     }
     if let Production::Project(k) = p {
         for e in active(game, Resolution::PublicWorks) {
-            if matches!(&e.target,Target::Project(t) if t==k) {
+            if matches!(&e.target,Target::Project(t) if t == k.as_str()) {
                 n += if e.side == Side::A { 100 } else { -50 };
             }
         }

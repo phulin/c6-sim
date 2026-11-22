@@ -12,6 +12,7 @@ use crate::model::Terrain as TileTerrain;
 use crate::ordinary_content::WonderPlacement;
 use crate::production::ConstructionStatus;
 use crate::rules::{
+    ProjectDef,
     compiled_buildings::IndexedBuilding,
     compiled_construction::ConstructionCatalog,
     compiled_districts::{CompiledDistricts, DistrictTypeId},
@@ -222,7 +223,7 @@ pub struct CityConstructionFacts {
     #[serde(with = "recruitment_entries")]
     pub unit_recruitment: BTreeMap<UnitOrder, Result<(), RecruitmentDenial>>,
     pub building_restrictions: BTreeMap<Key, Result<(), String>>,
-    pub project_restrictions: BTreeMap<Key, Result<(), String>>,
+    pub project_restrictions: BTreeMap<ProjectKind, Result<(), String>>,
     #[serde(with = "price_entries")]
     pub prices: BTreeMap<PurchaseItem, PurchasePrices>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,12 +344,25 @@ fn building_gate(
     }
     Ok(())
 }
-fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
-    if rules
-        .projects
-        .get(kind)
-        .is_some_and(|p| p.recovery.is_some())
-    {
+fn project_definition<'r>(
+    rules: &'r Ruleset,
+    catalog: Option<&ConstructionCatalog<'_, 'r>>,
+    kind: &ProjectKind,
+) -> Option<&'r ProjectDef> {
+    match catalog {
+        Some(catalog) => catalog.project_definition(kind),
+        None => rules.projects.get(kind.as_str()),
+    }
+}
+
+fn project_gate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+    definition: Option<&ProjectDef>,
+) -> Result<(), String> {
+    if definition.is_some_and(|project| project.recovery.is_some()) {
         return crate::fortifications::recovery_gate(rules, game, city);
     }
     crate::civilization::complete::validate_project(rules, game, city, kind)?;
@@ -376,6 +390,7 @@ fn city_facts<'a>(
     quotes: &super::PurchaseQuotes<'_>,
     city: CityId,
     items: impl IntoIterator<Item = &'a Production>,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
 ) -> Option<CityConstructionFacts> {
     let (rules, game) = (quotes.rules, quotes.game);
     game.cities.get(city)?;
@@ -458,7 +473,11 @@ fn city_facts<'a>(
                 ));
             }
             Production::Project(k) => {
-                project_restrictions.push((k.clone(), project_gate(rules, game, city, k)));
+                let definition = project_definition(rules, catalog, k);
+                project_restrictions.push((
+                    k.clone(),
+                    project_gate(rules, game, city, k.as_str(), definition),
+                ));
             }
             _ => {}
         }
@@ -655,6 +674,7 @@ enum CatalogDefinition<'a, 'r> {
         successors: OnceCell<Vec<UnitOrder>>,
     },
     Building(IndexedBuilding<'a, 'r>),
+    Project(&'r ProjectDef),
     Other,
 }
 
@@ -754,12 +774,18 @@ where
             authored_projects
                 .into_iter()
                 .flatten()
-                .chain(
-                    compiled
-                        .into_iter()
-                        .flat_map(|(catalog, player)| catalog.eligible_projects(player)),
-                )
                 .map(|key| (Production::Project(key.into()), CatalogDefinition::Other)),
+        )
+        .chain(
+            compiled
+                .into_iter()
+                .flat_map(|(catalog, player)| catalog.eligible_projects(player))
+                .map(|(kind, definition)| {
+                    (
+                        Production::Project(kind),
+                        CatalogDefinition::Project(definition),
+                    )
+                }),
         )
 }
 
@@ -801,12 +827,14 @@ fn observe_catalog_facts(
                 let known = match item {
                     Production::Unit(order) => rules.units.contains_key(order.as_str()),
                     Production::Building(key) => rules.buildings.contains_key(key),
-                    Production::Project(key) => rules.projects.contains_key(key),
+                    Production::Project(key) => project_definition(rules, catalog, key).is_some(),
                     _ => false,
                 };
                 known && !items.contains(item)
             });
-        if let Some(mut city) = city_facts(&quotes, id, items.iter().chain(existing_orders)) {
+        if let Some(mut city) =
+            city_facts(&quotes, id, items.iter().chain(existing_orders), catalog)
+        {
             city.district_purchase = district_purchase_terms(rules, game, id);
             city.air_deployment_plots = crate::air::recruitment_slots(
                 rules,
@@ -2319,7 +2347,7 @@ struct ObservedUnit<'a> {
 enum EligibleCandidate<'a> {
     Unit(ObservedUnit<'a>),
     Building(IndexedBuilding<'a, 'a>),
-    Project,
+    Project(&'a ProjectDef),
 }
 
 fn eligibility(
@@ -2679,8 +2707,13 @@ fn eligibility(
             &rules.wonders[kind].requirements
         }
         Production::Project(k) => {
-            let d = rules.projects.get(k).ok_or("unknown project")?;
-            if facts.blocked_projects.contains(k) {
+            let kind = k.as_str();
+            let d = match eligible_candidate {
+                Some(EligibleCandidate::Project(definition)) => Some(definition),
+                _ => rules.projects.get(kind),
+            }
+            .ok_or("unknown project")?;
+            if facts.blocked_projects.contains(kind) {
                 return Err("production blocked by world congress".into());
             }
             gate(cf.project_restrictions.get(k), unknown)?;
@@ -2693,7 +2726,7 @@ fn eligibility(
             }) {
                 return Err("project district missing".into());
             }
-            if SpaceProject::from_key(k)
+            if SpaceProject::from_key(kind)
                 .is_some_and(|project| !project.allows_at(player, context.expedition_destination))
             {
                 return Err("space project sequence unmet".into());
@@ -3157,7 +3190,7 @@ fn truth_acquisition_assessment(
     let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
     let orders = std::iter::once(item).chain(&successor_items);
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let mut cf = city_facts(&quotes, city, orders.clone()).ok_or("unknown city")?;
+    let mut cf = city_facts(&quotes, city, orders.clone(), None).ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
     {
@@ -3245,7 +3278,7 @@ pub fn canal_wonder_plans(
         return vec![];
     };
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let Some(cf) = city_facts(&quotes, city, &[]) else {
+    let Some(cf) = city_facts(&quotes, city, &[], None) else {
         return vec![];
     };
     let facts = placement_facts(game, c.owner);
@@ -3275,7 +3308,7 @@ pub(crate) fn truth_wonder_placement(
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let cf = city_facts(&quotes, city, &[]).ok_or("unknown city")?;
+    let cf = city_facts(&quotes, city, &[], None).ok_or("unknown city")?;
     let mut facts = placement_facts(game, c.owner);
     if crate::culture::protected_plot(game, plot) {
         facts.protected_plots.insert(plot);
@@ -3729,8 +3762,8 @@ pub(crate) fn observed_production_options_with_catalog(
                 (_, CatalogDefinition::Building(building)) => {
                     Some(EligibleCandidate::Building(*building))
                 }
-                (Production::Project(_), _) if catalog.is_some() => {
-                    Some(EligibleCandidate::Project)
+                (_, CatalogDefinition::Project(definition)) => {
+                    Some(EligibleCandidate::Project(definition))
                 }
                 _ => None,
             };
@@ -3891,7 +3924,10 @@ mod tests {
         engine::Simulator,
         research::membership::Domains,
         resources::ResourceTypeNames,
-        rules::{DecisionRules, compiled_buildings::BuildingNames, compiled_units::UnitTypeNames},
+        rules::{
+            DecisionRules, compiled_buildings::BuildingNames, compiled_projects::ProjectNames,
+            compiled_units::UnitTypeNames,
+        },
         setup::{GameConfig, StartEra, new_game},
     };
     use std::sync::Arc;
@@ -3978,6 +4014,7 @@ mod tests {
                 Domains::new(rules),
                 ResourceTypeNames::new(rules),
                 names,
+                ProjectNames::new(rules),
             );
             let mut foreign = named.clone();
             foreign.bind_building_types(&foreign_rules);
@@ -4056,6 +4093,7 @@ mod tests {
                 Domains::new(rules),
                 Arc::clone(&resource_names),
                 BuildingNames::new(rules),
+                ProjectNames::new(rules),
             );
             let catalog = ConstructionCatalog::new(&compiled);
             selective.construction = Some(observe_decision_facts(
@@ -4184,6 +4222,7 @@ mod tests {
             Domains::new(rules),
             resource_names,
             BuildingNames::new(rules),
+            ProjectNames::new(rules),
         );
         for (connected_silk, iron, custom_stock) in [
             (true, Some(1), Some(2)),

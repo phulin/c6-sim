@@ -522,6 +522,7 @@ impl Simulator {
         game.bind_resource_types(&rules);
         game.bind_building_types(&rules);
         game.bind_policy_types(&rules);
+        game.bind_project_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
@@ -590,6 +591,7 @@ impl Simulator {
         let resource_names = self.game.bind_resource_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
+        let project_names = self.game.bind_project_types(&self.rules);
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,
@@ -600,6 +602,7 @@ impl Simulator {
                 research.domains(),
                 resource_names,
                 building_names,
+                project_names,
             ),
             publication: events::PublicationState::managed(!force_full),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),

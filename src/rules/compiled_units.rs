@@ -382,6 +382,7 @@ mod tests {
             Domains::new(&rules),
             ResourceTypeNames::new(&rules),
             crate::rules::compiled_buildings::BuildingNames::new(&rules),
+            crate::rules::compiled_projects::ProjectNames::new(&rules),
         );
         let units = &compiled.units;
         assert_eq!(units.resolve("unknown"), None);
