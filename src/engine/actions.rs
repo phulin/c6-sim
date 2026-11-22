@@ -196,6 +196,13 @@ pub(super) fn validate(
     prepare(rules, game, actor, cmd).map(|_| ())
 }
 
+fn highest_blocking_priority(
+    priorities: impl Iterator<Item = ObligationPriority>,
+) -> Option<(ObligationPriority, &'static str)> {
+    let priority = priorities.max()?;
+    Some((priority, priority.blocking_message()?))
+}
+
 fn validate_action_actor<'g>(
     rules: &Ruleset,
     game: &'g Game,
@@ -204,8 +211,8 @@ fn validate_action_actor<'g>(
 ) -> Result<&'g Player, String> {
     let p = game.players.get(actor).ok_or("player does not exist")?;
     let mut blocking = blocking_obligations(rules, game, actor);
-    if let Some(priority) = blocking.clone().map(|need| need.priority()).max()
-        && let Some(message) = priority.blocking_message()
+    if let Some((priority, message)) =
+        highest_blocking_priority(blocking.clone().map(|need| need.priority()))
     {
         require(
             blocking.any(|need| priority.resolved_by(&need, cmd)),
@@ -215,14 +222,47 @@ fn validate_action_actor<'g>(
     Ok(p)
 }
 
+/// Filter actor-owned primitives using obligations projected from this same game.
+pub(super) fn retain_observed_primitives(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    observed_obligations: &[Obligation],
+    choices: &mut Vec<Command>,
+) {
+    let Some(player) = game.players.get(actor) else {
+        choices.clear();
+        return;
+    };
+    let blocking = highest_blocking_priority(observed_obligations.iter().map(Obligation::priority));
+    choices.retain(|cmd| {
+        blocking.is_none_or(|(priority, _)| {
+            observed_obligations
+                .iter()
+                .any(|need| priority.resolved_by(need, cmd))
+        }) && prepare_admitted(rules, game, actor, player, cmd, Some(observed_obligations)).is_ok()
+    });
+}
+
 pub(super) fn prepare<'r, C: Borrow<Command>>(
     rules: &'r Ruleset,
     game: &Game,
     actor: PlayerId,
     command: C,
 ) -> Result<PreparedAction<'r, C>, String> {
+    let player = validate_action_actor(rules, game, actor, command.borrow())?;
+    prepare_admitted(rules, game, actor, player, command, None)
+}
+
+fn prepare_admitted<'r, C: Borrow<Command>>(
+    rules: &'r Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    p: &Player,
+    command: C,
+    observed_obligations: Option<&[Obligation]>,
+) -> Result<PreparedAction<'r, C>, String> {
     let cmd = command.borrow();
-    let p = validate_action_actor(rules, game, actor, cmd)?;
     match cmd {
         Command::MoveUnit { unit, to } => {
             let u = own_unit(game, actor, *unit)?;
@@ -746,7 +786,12 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         Command::EndTurn => {
             let round = super::turn::end_turn_may_reach_round(game, actor);
             crate::captured_infrastructure::preflight_end_turn(rules, game, round)?;
-            require(obligations(rules, game, actor).is_empty(), "mandatory decisions remain",
+            require(
+                observed_obligations.map_or_else(
+                    || obligations(rules, game, actor).is_empty(),
+                    <[Obligation]>::is_empty,
+                ),
+                "mandatory decisions remain",
             )
         }
     }

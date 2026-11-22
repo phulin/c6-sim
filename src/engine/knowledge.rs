@@ -90,10 +90,13 @@ pub(crate) fn observed_primitive_choices(
     // Validation here is confined to the own-state primitive predicates above.
     // No Move, Attack, diplomacy, ballot, policy-product or spatial-production
     // target is ever passed through a truth legality oracle for advertisement.
-    let mut choices: Vec<_> = choices
-        .into_iter()
-        .filter(|c| actions::validate(rules, game, actor, c).is_ok())
-        .collect();
+    actions::retain_observed_primitives(
+        rules,
+        game,
+        actor,
+        &view.pending_obligations,
+        &mut choices,
+    );
     // The projected trees have already resolved prerequisite eligibility.
     if let Some(trees) = &view.domains.research_trees
         && !view

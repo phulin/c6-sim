@@ -394,6 +394,117 @@ fn ready_end(s: &mut Simulator, actor: PlayerId) {
         .unwrap();
     }
 }
+
+#[test]
+fn observed_primitives_follow_authoritative_obligation_priorities() {
+    use c6_sim::{
+        research::ResearchKind,
+        systems::{CaptureDisposition, PendingCapture, SystemCommand},
+        tactics,
+    };
+
+    let mut s = fixture(rules());
+    let (city, _) = found_city(&mut s);
+    grant(&mut s, "code_of_laws", true);
+    let unit = s.game.units.insert(Unit {
+        owner: A,
+        plot: s.game.cities.get(city).unwrap().plot,
+        kind: "builder".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    let rival = PlayerId(1);
+    s.game.players.get_mut(A).unwrap().units.push(unit);
+    s.game.systems.tactics.civilian_origins.insert(unit, rival);
+    s.game.systems.tactics.liberation.insert(unit, rival);
+    s.game.systems.pending_captures.insert(
+        city,
+        PendingCapture {
+            captor: A,
+            previous_owner: rival,
+        },
+    );
+
+    let capture = Command::System(SystemCommand::ResolveCapturedCity {
+        city,
+        disposition: CaptureDisposition::Keep,
+    });
+    let civilian = Command::System(SystemCommand::Tactics(tactics::Command::ResolveCivilian {
+        unit,
+        liberate: false,
+    }));
+    let government = Command::SetGovernment {
+        government: "gov_a".into(),
+    };
+    let research = Command::ChooseResearch {
+        technology: "pottery".into(),
+    };
+    let destination = Command::ChooseResearchDestination {
+        kind: ResearchKind::Technology,
+        destination: "pottery".into(),
+    };
+    let rejection = |sim: &mut Simulator, command: &Command, message: &str| {
+        let error = engine::Error::Invalid(message.into());
+        assert_eq!(sim.validate(A, command), Err(error.clone()));
+        assert_eq!(sim.execute(A, command.clone()).unwrap_err(), error);
+    };
+
+    let frame = s.decision_frame().unwrap();
+    let primitives = frame.observation().action_choices.as_deref().unwrap();
+    assert_eq!(primitives, std::slice::from_ref(&capture));
+    rejection(
+        &mut s,
+        &civilian,
+        "resolve captured city disposition before other actions",
+    );
+    s.execute(A, capture).unwrap();
+
+    let frame = s.decision_frame().unwrap();
+    assert!(
+        frame
+            .observation()
+            .action_choices
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(frame.action_space().contains(&civilian));
+    rejection(
+        &mut s,
+        &government,
+        "resolve captured civilian disposition before other actions",
+    );
+    s.execute(A, civilian).unwrap();
+
+    let frame = s.decision_frame().unwrap();
+    let primitives = frame.observation().action_choices.as_ref().unwrap();
+    assert!(primitives.contains(&government));
+    assert!(
+        primitives
+            .iter()
+            .all(|cmd| matches!(cmd, Command::SetGovernment { .. }))
+    );
+    rejection(
+        &mut s,
+        &research,
+        "resolve policy loadout before other actions",
+    );
+    set(&mut s, &["m1", "e1"]);
+
+    let frame = s.decision_frame().unwrap();
+    let primitives = frame.observation().action_choices.as_ref().unwrap();
+    assert!(primitives.contains(&research));
+    assert!(primitives.contains(&destination));
+    assert!(!primitives.contains(&Command::EndTurn));
+    rejection(&mut s, &Command::EndTurn, "mandatory decisions remain");
+
+    ready_end(&mut s, A);
+    assert!(s.decision().legal_commands.contains(&Command::EndTurn));
+    assert!(s.validate(A, &Command::EndTurn).is_ok());
+    let basic = c6_sim::visibility::observe(&s.rules, &s.game, A).unwrap();
+    assert!(basic.action_choices.is_none());
+}
+
 #[test]
 fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives() {
     let mut s = fixture(rules());
