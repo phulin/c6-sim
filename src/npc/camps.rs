@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     hex::Hex,
     model::Terrain,
-    rules::{AttackMode, Domain, Ruleset, UnitClass},
+    rules::{AttackMode, Domain, Ruleset, UnitAcquisition, UnitClass, UnitDef},
     setup::GameDifficulty,
 };
 
@@ -168,6 +168,9 @@ fn unit_for(
         (_, Role::Raider { .. }, true) => (&[Ranged], "slinger", None),
         (_, Role::Raider { .. }, false) => (&[Melee], "warrior", None),
     };
+    let ordinary_unit = |key: &str, def: &UnitDef| {
+        def.acquisition == UnitAcquisition::Trainable && !rules.unique_content.contains_key(key)
+    };
     let majors: Vec<_> = game
         .players
         .iter()
@@ -186,8 +189,7 @@ fn unit_for(
         .iter()
         .filter(|(key, d)| {
             classes.contains(&d.class)
-                && (!rules.unique_content.contains_key(*key)
-                    || mounted_baseline == Some(key.as_str()))
+                && (mounted_baseline == Some(key.as_str()) || ordinary_unit(key, d))
                 && (key.as_str() == baseline
                     || (d.requirements.technology.as_ref().is_none_or(|tech| {
                         majors
@@ -207,9 +209,8 @@ fn unit_for(
         .max_by_key(|(key, d)| (d.era, d.melee.max(d.ranged), std::cmp::Reverse(*key)))
         .map(|(key, _)| key.clone())
         .or_else(|| {
-            fallback
-                .filter(|key| rules.units.contains_key(*key))
-                .map(str::to_owned)
+            let key = fallback?;
+            ordinary_unit(key, rules.units.get(key)?).then(|| key.to_owned())
         })
 }
 

@@ -7,7 +7,7 @@ use c6_sim::{
     npc::{self, CampKind, CampPhase, RaidTarget, Role},
     policy::{NpcPolicy, Policy},
     rng::{Rng, RngStreams},
-    rules::{Domain, Ruleset, UnitClass},
+    rules::{Domain, Ruleset, UnitAcquisition, UnitClass},
     setup::{DifficultySettings, GameConfig, GameDifficulty, new_game},
     systems::SystemCommand,
     tactics::{Command as Tactical, PillageTarget},
@@ -357,7 +357,7 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
 
 const RAID_HOME: PlotId = PlotId(100);
 
-fn reported_raid(
+fn raid_outpost(
     kind: CampKind,
     level: GameDifficulty,
     coastal_neighbors: usize,
@@ -384,7 +384,10 @@ fn reported_raid(
     }
     npc::place_camp(&mut sim.game, RAID_HOME).unwrap();
     assert_eq!(sim.game.world.camps[&RAID_HOME].kind, kind);
-    npc::on_round(&sim.rules, &mut sim.game);
+    (sim, RaidTarget { city, plot })
+}
+
+fn report_raid(sim: &mut Simulator, target: RaidTarget) {
     let (&scout, mission) = sim
         .game
         .systems
@@ -393,11 +396,20 @@ fn reported_raid(
         .iter_mut()
         .find(|(_, mission)| matches!(mission.role, Role::Scout { .. }))
         .unwrap();
-    let target = RaidTarget { city, plot };
     mission.role = Role::Scout {
         report: Some(target),
     };
     npc::on_unit_enter(&sim.rules, &mut sim.game, scout);
+}
+
+fn reported_raid(
+    kind: CampKind,
+    level: GameDifficulty,
+    coastal_neighbors: usize,
+) -> (Simulator, RaidTarget) {
+    let (mut sim, target) = raid_outpost(kind, level, coastal_neighbors);
+    npc::on_round(&sim.rules, &mut sim.game);
+    report_raid(&mut sim, target);
     (sim, target)
 }
 
@@ -425,6 +437,130 @@ fn grant_shipbuilding(sim: &mut Simulator) {
         .unwrap()
         .technologies
         .extend(["sailing", "shipbuilding"].map(str::to_owned));
+}
+
+#[test]
+fn stock_infantry_raid_spawns_warriors_and_advances_to_swordsmen() {
+    let (mut sim, target) = reported_raid(CampKind::Land, GameDifficulty::Deity, 0);
+    let report_turn = sim.game.turn;
+    let rng = sim.game.rng.clone();
+    sim.game.turn = report_turn + 1;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(raid_kinds(&sim, target), ["warrior"]);
+
+    for offset in 2..=3 {
+        sim.game.turn = report_turn + offset;
+        npc::on_round(&sim.rules, &mut sim.game);
+    }
+    assert_eq!(raid_kinds(&sim, target), ["warrior", "slinger", "warrior"]);
+
+    sim.game
+        .players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .technologies
+        .extend(["mining", "bronze_working", "iron_working"].map(str::to_owned));
+    for offset in 4..=5 {
+        sim.game.turn = report_turn + offset;
+        npc::on_round(&sim.rules, &mut sim.game);
+    }
+    assert_eq!(
+        raid_kinds(&sim, target),
+        ["warrior", "slinger", "warrior", "slinger", "swordsman"]
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
+const NONTRAINABLE: [UnitAcquisition; 3] = [
+    UnitAcquisition::PurchaseOnly,
+    UnitAcquisition::GrantedOnly,
+    UnitAcquisition::Specialized,
+];
+
+#[test]
+fn ordinary_outpost_roles_exclude_nontrainable_units() {
+    for (kind, templates, expected_scout, expected_raiders) in [
+        (
+            CampKind::Land,
+            &["spearman", "scout", "warrior", "slinger"][..],
+            "scout",
+            ["warrior", "slinger"],
+        ),
+        (
+            CampKind::Naval,
+            &["spearman", "galley", "quadrireme"][..],
+            "galley",
+            ["galley", "galley"],
+        ),
+    ] {
+        let (mut sim, target) = raid_outpost(kind, GameDifficulty::Prince, 6);
+        let rules = Arc::make_mut(&mut sim.rules);
+        for &key in templates {
+            for acquisition in NONTRAINABLE {
+                let mut def = rules.units[key].clone();
+                def.acquisition = acquisition;
+                def.requirements = Default::default();
+                def.melee = 100;
+                rules.units.insert(format!("{key}_{acquisition:?}"), def);
+            }
+        }
+        npc::on_round(&sim.rules, &mut sim.game);
+        assert_eq!(sim.game.systems.npc.units.len(), 2);
+        for (&id, mission) in &sim.game.systems.npc.units {
+            let expected = match mission.role {
+                Role::Guardian => "spearman",
+                Role::Scout { .. } => expected_scout,
+                Role::Raider { .. } => unreachable!(),
+            };
+            assert_eq!(sim.game.units.get(id).unwrap().kind, expected);
+        }
+
+        report_raid(&mut sim, target);
+        sim.game.turn += 1;
+        npc::on_round(&sim.rules, &mut sim.game);
+        sim.game.turn += 2;
+        npc::on_round(&sim.rules, &mut sim.game);
+        assert_eq!(raid_kinds(&sim, target), expected_raiders);
+    }
+}
+
+#[test]
+fn naval_ranged_fallback_requires_an_ordinary_trainable_definition() {
+    let (mut sim, target) = reported_raid(CampKind::Naval, GameDifficulty::Prince, 6);
+    sim.game.turn += 1;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(raid_kinds(&sim, target), ["galley"]);
+
+    sim.game.turn += 2;
+    let due = sim.game.turn;
+    for acquisition in NONTRAINABLE {
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("galley")
+            .unwrap()
+            .acquisition = acquisition;
+        npc::on_round(&sim.rules, &mut sim.game);
+        assert_eq!(raid_kinds(&sim, target), ["galley"]);
+        assert_eq!(sim.game.world.camps[&RAID_HOME].next_spawn_turn, due);
+        sim.game.turn += 1;
+    }
+
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.units.get_mut("galley").unwrap().acquisition = UnitAcquisition::Trainable;
+    rules.unique_content.insert(
+        "galley".into(),
+        rules.unique_content["barbarian_horseman"].clone(),
+    );
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(raid_kinds(&sim, target), ["galley"]);
+    assert_eq!(sim.game.world.camps[&RAID_HOME].next_spawn_turn, due);
+
+    Arc::make_mut(&mut sim.rules)
+        .unique_content
+        .remove("galley");
+    sim.game.turn += 1;
+    npc::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(raid_kinds(&sim, target), ["galley", "galley"]);
 }
 
 #[test]

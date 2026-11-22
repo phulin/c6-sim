@@ -4,7 +4,7 @@ Ordinary games seed two tribal villages and one outpost per major player where t
 
 An outpost is one record keyed by its plot. It supports a guardian, a scout and periodic raiders. A scout away from its camp can spot a foreign city using its own sight. Reaching the camp or an adjacent tile delivers the report and starts a wave. A naval camp launches its scout and raiders onto nearby coast. Surviving units retain their reported target through recovery. Removing a camp stops its spawns and clears its unit assignments. Submergence removes either site without granting a reward. Natural wonder footprints exclude both sites. Its survivors then follow the usual NPC policy. Barbarian melee capture automatically razes cities other than original capitals through the city cleanup path, while a civilization's original capital can be reduced to zero health and stays in play.
 
-New outposts next to Coast become naval. An inland outpost becomes mounted when a passable Horse deposit is within six hexes at placement, including across a wrapped map edge. Other inland outposts field infantry. Mounted outposts start with Barbarian Horsemen for melee slots and field Barbarian Horse Archers for ranged wave slots. Both specialists have three base movement points and come from outposts. The Horse Archer uses the simulator's ordinary Ranged class combat and movement rules. Higher-ranked melee cavalry become eligible through the outpost's shared major-research threshold, while the mounted ranged slot keeps its specialist.
+New outposts next to Coast become naval. An inland outpost becomes mounted when a passable Horse deposit is within six hexes at placement, including across a wrapped map edge. Other inland outposts field infantry. Outposts draw ordinary units and fallbacks from the common trainable roster. Warrior Monks require a Faith purchase unlocked by their Follower belief. Mounted outposts start with Barbarian Horsemen for melee slots and field Barbarian Horse Archers for ranged wave slots. Both specialists have three base movement points and come from outposts. The Horse Archer uses the simulator's ordinary Ranged class combat and movement rules. Higher-ranked melee cavalry become eligible through the outpost's shared major-research threshold, while the mounted ranged slot keeps its specialist.
 
 An ordinary Barbarian Raid uses the same schedule against every target at a given Game Difficulty. A game with no difficulty setting uses the Prince raid schedule. Each roster alternates melee and ranged slots starting with melee until it runs out of ranged slots.
 
@@ -14,7 +14,7 @@ An ordinary Barbarian Raid uses the same schedule against every target at a give
 | Warlord through Emperor | 2 melee, 1 ranged | 2 melee, 1 ranged | 2 melee, 1 ranged | 2 |
 | Immortal and Deity | 3 melee, 2 ranged | 3 melee, 2 ranged | 3 melee, 2 ranged | 1 |
 
-The first raider is due at the next round after the report. A blocked slot stays due and is retried at each round until it can spawn. The subsequent delay starts when that slot spawns. A naval ranged slot fields a Galley when no ranged ship is eligible. Starting a raid uses no randomness.
+The first raider is due at the next round after the report. A blocked slot stays due and is retried at each round until it can spawn. The subsequent delay starts when that slot spawns. A naval ranged slot can use a Galley from the common roster when no ranged ship is eligible. Starting a raid uses no randomness.
 
 An active raid retains its stored next round and number of pending units on load. The pending count selects the corresponding tail of the difficulty schedule. A raid record carried forward into the current Game state can have more pending units than the current schedule can hold. Its excess slots use the earlier alternating order, with a ranged slot when the pending count is even.
 
@@ -35,6 +35,7 @@ Public mechanics references
 - [Civilization VI manual, Barbarian Outposts](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf#page=91)
 - [Civilopedia, Barbarian Horseman](https://www.civilopedia.net/en-US/rise-and-fall/units/unit_barbarian_horseman/)
 - [Civilopedia, Barbarian Horse Archer](https://www.civilopedia.net/en-US/gathering-storm/units/unit_barbarian_horse_archer/)
+- [Civilopedia, Warrior Monks](https://www.civilopedia.net/en-US/gathering-storm/religions/belief_warrior_monks/)
 - [Civilopedia, Tribal Villages](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_5/)
 - [Civilopedia, Sumeria](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_sumeria/)
 - [Civilization Wiki, Barbarian](https://civilization.fandom.com/wiki/Barbarian_%28Civ6%29)
