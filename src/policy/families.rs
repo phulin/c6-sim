@@ -1180,7 +1180,6 @@ mod tests {
                 population: 1,
                 hp: 200,
                 territory: [second_city_plot].into(),
-                production: Some(crate::model::Production::Unit("warrior".into())),
                 ..Default::default()
             },
         );
@@ -1199,6 +1198,14 @@ mod tests {
         let tile = sim.game.board.get_mut(second_city_plot).unwrap();
         tile.city = Some(alternate);
         tile.district = Some(alternate_center);
+        sim.execute(
+            actor,
+            Command::SetProduction {
+                city: alternate,
+                production: crate::model::Production::Unit("warrior".into()),
+            },
+        )
+        .unwrap();
         let district = sim.game.insert_district(crate::model::District {
             city,
             kind: "encampment".into(),
