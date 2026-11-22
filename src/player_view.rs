@@ -7,7 +7,7 @@ use crate::{
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
         AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
-        observed_obligations, workers,
+        observed_obligations, preflight_end_turn, workers,
     },
     fortifications::FortifiedSiteId,
     geography::Sight,
@@ -196,6 +196,16 @@ impl<'g> PlayerView<'g> {
         self.player.met.iter().filter_map(move |&id| {
             known_player(self.rules, self.game, self.actor, id).map(|contact| (id, contact))
         })
+    }
+
+    pub(crate) fn npc_policy_facts(&self) -> crate::npc::PolicyFacts<'_> {
+        crate::npc::PolicyFacts::borrowed(
+            self.rules,
+            self.game,
+            self.actor,
+            self.player,
+            self.entity_knowledge(),
+        )
     }
 
     pub fn obligations(&self) -> &[Obligation] {
@@ -485,14 +495,46 @@ impl<'g> PlayerView<'g> {
             .flatten()
     }
 
-    /// End Turn can be offered when the actor has resolved all obligations.
+    /// End Turn requires resolved obligations and a valid turn transition.
     pub fn can_end_turn(&self) -> bool {
-        self.is_alive() && self.obligations().is_empty()
+        self.is_alive()
+            && self.obligations().is_empty()
+            && preflight_end_turn(self.rules, self.game, self.actor).is_ok()
     }
 
     /// The End Turn order, when the actor can select it.
     pub fn end_turn_option(&self) -> Option<Command> {
         self.can_end_turn().then_some(Command::EndTurn)
+    }
+
+    pub(crate) fn captured_city_options(&self) -> Option<Vec<Command>> {
+        use crate::{engine::capture, systems::SystemCommand};
+
+        let mut captures = self
+            .obligations()
+            .iter()
+            .filter_map(|obligation| match obligation {
+                Obligation::CapturedCity(city) => Some(*city),
+                _ => None,
+            })
+            .peekable();
+        captures.peek()?;
+        Some(
+            captures
+                .flat_map(|city| {
+                    capture::DISPOSITIONS
+                        .into_iter()
+                        .filter_map(move |disposition| {
+                            capture::prepare(self.rules, self.game, self.actor, city, disposition)
+                                .ok()?;
+                            Some(Command::System(SystemCommand::ResolveCapturedCity {
+                                city,
+                                disposition,
+                            }))
+                        })
+                })
+                .collect(),
+        )
     }
 
     /// Selectable Found City families in ascending unit ID order. As in the

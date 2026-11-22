@@ -35,7 +35,7 @@ use crate::{
 pub use commands::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-pub(crate) use turn::initialize_first_activation;
+pub(crate) use turn::{initialize_first_activation, preflight_end_turn};
 
 pub struct Simulator {
     pub rules: Arc<Ruleset>,

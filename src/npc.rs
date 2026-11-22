@@ -20,8 +20,8 @@ pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,
 };
 pub(crate) use scout_routes::ScoutRoutes;
+pub(crate) use view::PolicyFacts;
 pub(crate) use view::observe_movement;
-pub(crate) use view::policy_score_with_routes;
 pub use view::{Observation, UnitMission, observe, policy_score};
 
 pub(crate) const BARBARIAN_HORSEMAN: &str = "barbarian_horseman";

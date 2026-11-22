@@ -172,7 +172,7 @@ fn next_activation(game: &Game, actor: PlayerId) -> Option<(PlayerId, bool)> {
     Some((next, next <= actor))
 }
 
-pub(super) fn preflight_end_turn(
+pub(crate) fn preflight_end_turn(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,

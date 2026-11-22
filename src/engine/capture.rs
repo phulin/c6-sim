@@ -7,6 +7,12 @@ use crate::{
     systems::CaptureDisposition,
 };
 
+pub(crate) const DISPOSITIONS: [CaptureDisposition; 3] = [
+    CaptureDisposition::Keep,
+    CaptureDisposition::Raze,
+    CaptureDisposition::Liberate,
+];
+
 pub(crate) struct Plan {
     actor: PlayerId,
     city: CityId,

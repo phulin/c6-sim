@@ -40,11 +40,7 @@ pub(crate) fn observed_primitive_choices(
     }
     for obligation in &view.pending_obligations {
         if let Obligation::CapturedCity(city) = obligation {
-            for disposition in [
-                crate::systems::CaptureDisposition::Keep,
-                crate::systems::CaptureDisposition::Raze,
-                crate::systems::CaptureDisposition::Liberate,
-            ] {
+            for disposition in capture::DISPOSITIONS {
                 choices.push(Command::System(
                     crate::systems::SystemCommand::ResolveCapturedCity {
                         city: *city,
