@@ -578,6 +578,11 @@ fn world_era_deadline_uses_elapsed_rounds_from_a_later_start_and_stops_in_future
     let snapshot = original.snapshot_json().unwrap();
     let mut legacy: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
     legacy["game"]["turn"] = (opening_turn + 150).into();
+    let env = legacy["game"]["systems"]["environment"]
+        .as_object_mut()
+        .unwrap();
+    env.remove("carbon");
+    env.remove("last_climate_update");
     let mut legacy =
         Simulator::from_snapshot_json(Arc::clone(&rules), &legacy.to_string()).unwrap();
     assert_eq!(
@@ -635,10 +640,12 @@ fn world_era_countdown_snapshot_accepts_omissions_and_rejects_invalid_schedules(
     on_round(&rules, &mut sim.game);
     let mut snapshot: serde_json::Value =
         serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
-    let env = &mut snapshot["game"]["systems"]["environment"];
-    env.as_object_mut()
-        .unwrap()
-        .remove("world_era_transition_turn");
+    let env = snapshot["game"]["systems"]["environment"]
+        .as_object_mut()
+        .unwrap();
+    for field in ["world_era_transition_turn", "carbon", "last_climate_update"] {
+        env.remove(field);
+    }
     let mut restored =
         Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot.to_string()).unwrap();
     assert_eq!(
