@@ -1,0 +1,313 @@
+use super::{Activation, RandomPolicy};
+use crate::{
+    action_space::{ActionFamily, ActionSpace},
+    engine::{Command, Error},
+    ids::UnitId,
+    player_view::PlayerView,
+    rng::Rng,
+    unit_orders::policy as unit_orders,
+};
+use std::ops::ControlFlow;
+
+enum OptionalKind {
+    Navigation,
+    UnitOrders,
+    Compatibility,
+}
+
+impl RandomPolicy {
+    pub(super) fn choose_stock_view(
+        &mut self,
+        view: &PlayerView<'_>,
+        legacy_actions: impl FnOnce() -> Result<ActionSpace, Error>,
+    ) -> Result<Option<Command>, Error> {
+        if let ControlFlow::Break(command) = self.choose_borrowed_priority(view) {
+            return Ok(command);
+        }
+        if !view.obligations().is_empty() {
+            return Ok(self.choose_remaining(&legacy_actions()?));
+        }
+        if !view.is_alive() {
+            return Ok(None);
+        }
+        self.choose_optional(view, legacy_actions)
+    }
+
+    fn choose_optional(
+        &mut self,
+        view: &PlayerView<'_>,
+        legacy_actions: impl FnOnce() -> Result<ActionSpace, Error>,
+    ) -> Result<Option<Command>, Error> {
+        let mut units: Vec<_> = view
+            .owned_units()
+            .filter(|(_, unit)| unit.hp > 0)
+            .map(|(id, unit)| (id, !unit.movement.is_empty()))
+            .collect();
+        units.sort_unstable_by_key(|&(id, _)| id);
+        let mut kinds = Vec::with_capacity(3);
+        if units.iter().any(|&(_, movable)| movable) {
+            kinds.push(OptionalKind::Navigation);
+        }
+        if !units.is_empty() {
+            kinds.push(OptionalKind::UnitOrders);
+        }
+        kinds.push(OptionalKind::Compatibility);
+        let mut legacy_actions = Some(legacy_actions);
+        while let Some(kind) = draw(&mut self.rng, &mut kinds) {
+            let command = match kind {
+                OptionalKind::Navigation => self.choose_unit_order(
+                    units
+                        .iter()
+                        .filter_map(|&(id, movable)| movable.then_some(id)),
+                    |unit| {
+                        view.move_unit_destinations(unit)
+                            .into_iter()
+                            .map(move |to| Command::MoveUnit { unit, to })
+                    },
+                ),
+                OptionalKind::UnitOrders => self
+                    .choose_unit_order(units.iter().map(|&(id, _)| id), |unit| {
+                        view.unit_order_options(unit)
+                    }),
+                OptionalKind::Compatibility => {
+                    let actions = legacy_actions.take().expect("one compatibility draw")()?;
+                    self.choose_compatibility(&actions)
+                }
+            };
+            if let Some(command) = command {
+                self.activation.record(&command);
+                return Ok(Some(command));
+            }
+        }
+        Ok(view
+            .end_turn_option()
+            .filter(|command| self.activation.unused(command)))
+    }
+
+    fn choose_unit_order<I: IntoIterator<Item = Command>>(
+        &mut self,
+        units: impl Iterator<Item = UnitId>,
+        options: impl Fn(UnitId) -> I,
+    ) -> Option<Command> {
+        let mut units: Vec<_> = units.collect();
+        while let Some(unit) = draw(&mut self.rng, &mut units) {
+            if let Some(command) = choose_commands(&mut self.rng, options(unit), |command| {
+                self.activation.can_choose_optional(command)
+            }) {
+                return Some(command);
+            }
+        }
+        None
+    }
+
+    fn choose_compatibility(&mut self, actions: &ActionSpace) -> Option<Command> {
+        let families = actions.families.iter().filter(|family| {
+            !matches!(
+                family.choices,
+                ActionFamily::Navigation(_) | ActionFamily::MoveTo(_) | ActionFamily::FoundCity(_)
+            )
+        });
+        ActionSpace::sample_families(
+            &mut self.rng,
+            families,
+            &actions.obligations,
+            |family, rng| compatibility_member(rng, &self.activation, family),
+        )
+    }
+}
+
+fn compatibility_member(
+    rng: &mut Rng,
+    activation: &Activation,
+    family: &ActionFamily,
+) -> Option<Command> {
+    let allowed = |command: &Command| {
+        activation.can_choose_optional(command)
+            && !matches!(
+                command,
+                Command::MoveUnit { .. } | Command::MoveTo { .. } | Command::FoundCity { .. }
+            )
+            && unit_orders::unit(command).is_none()
+    };
+    if matches!(
+        family,
+        ActionFamily::PolicyLoadout(_)
+            | ActionFamily::NegotiatedDeal(_)
+            | ActionFamily::CongressBallot(_)
+            | ActionFamily::CongressAid(_)
+            | ActionFamily::CongressInvitation(_)
+            | ActionFamily::FoundReligion(_)
+    ) {
+        return (0..32).filter_map(|_| family.sample(rng)).find(allowed);
+    }
+    let candidates = family.representative_commands(rng);
+    choose_commands(rng, candidates, allowed)
+}
+
+fn choose_commands(
+    rng: &mut Rng,
+    commands: impl IntoIterator<Item = Command>,
+    allowed: impl Fn(&Command) -> bool,
+) -> Option<Command> {
+    let mut candidates = commands.into_iter().filter(allowed).collect();
+    draw(rng, &mut candidates)
+}
+
+fn draw<T>(rng: &mut Rng, candidates: &mut Vec<T>) -> Option<T> {
+    let index = rng.below(u32::try_from(candidates.len()).ok()?)?;
+    Some(candidates.swap_remove(index as usize))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::StockPolicy;
+    use crate::{
+        action_space::Availability,
+        engine::Simulator,
+        ids::CityId,
+        model::CitizenFocus,
+        rules::Ruleset,
+        setup::{GameConfig, new_game},
+    };
+    use std::sync::Arc;
+
+    fn optional_sim(extra_units: usize) -> Simulator {
+        let rules = Arc::new(Ruleset::stock());
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                width: 24,
+                height: 16,
+                seed: 37,
+                major_players: 2,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let actor = game.active_player;
+        let player = game.players.get_mut(actor).unwrap();
+        let units = &mut player.units;
+        units.retain(|&id| {
+            let unit = game.units.get(id).unwrap();
+            if rules.units.get(unit.kind.as_str()).unwrap().can_found {
+                game.units.remove(id);
+                false
+            } else {
+                true
+            }
+        });
+        let template = game.units.get(units[0]).unwrap().clone();
+        for _ in 0..extra_units {
+            units.push(game.units.insert(template.clone()));
+        }
+        let mut sim = Simulator::new(rules, game).unwrap();
+        let mut session = sim.decision_session();
+        let mut policy = RandomPolicy::new(3);
+        loop {
+            let view = session.player_view().unwrap();
+            if view.obligations().is_empty() {
+                break;
+            }
+            let command = policy
+                .choose_stock_view(&view, || panic!("obligation requested compatibility"))
+                .unwrap()
+                .unwrap();
+            session.execute(actor, command).unwrap();
+        }
+        drop(session);
+        sim
+    }
+
+    fn seed_for_kind(kind: u32) -> u64 {
+        (0..)
+            .find(|&seed| Rng::new(seed).below(3) == Some(kind))
+            .unwrap()
+    }
+
+    #[test]
+    fn stock_optional_borrowed_kinds_skip_compatibility_export() {
+        let sim = optional_sim(0);
+        let view = sim.player_view().unwrap();
+        for kind in [0, 1] {
+            let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind)));
+            let command = stock
+                .choose_view(&view, || panic!("borrowed kind requested compatibility"))
+                .unwrap()
+                .unwrap();
+            if kind == 0 {
+                assert!(matches!(command, Command::MoveUnit { .. }));
+            } else {
+                assert!(unit_orders::unit(&command).is_some());
+            }
+            assert!(view.allows(&command).unwrap());
+            let StockPolicy::Random(policy) = &stock else {
+                unreachable!()
+            };
+            assert_eq!(policy.activation.used, [command]);
+        }
+    }
+
+    #[test]
+    fn stock_optional_retries_when_a_borrowed_kind_has_no_unused_order() {
+        let sim = optional_sim(0);
+        let view = sim.player_view().unwrap();
+        let mut policy = RandomPolicy::new(seed_for_kind(1));
+        policy.activation.begin(view.turn(), view.player());
+        policy.activation.used = view
+            .owned_units()
+            .flat_map(|(id, _)| view.unit_order_options(id))
+            .collect();
+        assert!(!policy.activation.used.is_empty());
+        let command = policy
+            .choose_stock_view(&view, || Ok(ActionSpace::default()))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(command, Command::MoveUnit { .. }));
+    }
+
+    #[test]
+    fn stock_optional_compatibility_keeps_a_ticket_with_a_large_roster() {
+        let sim = optional_sim(128);
+        let view = sim.player_view().unwrap();
+        assert!(view.owned_units().count() > 128);
+        let mut policy = RandomPolicy::new(seed_for_kind(2));
+        policy.activation.begin(view.turn(), view.player());
+        let focus = |focus| Command::SetCitizenFocus {
+            city: CityId(0),
+            focus,
+        };
+        let spent = focus(CitizenFocus::Balanced);
+        policy.activation.record(&spent);
+        let (_, unit) = view.owned_units().next().unwrap();
+        let chosen = focus(CitizenFocus::Production);
+        let mut actions = ActionSpace::default();
+        actions.push(
+            ActionFamily::Base(vec![focus(CitizenFocus::Food)]),
+            Availability::Unconfirmed {
+                reason: "unconfirmed".into(),
+            },
+            vec![],
+        );
+        actions.push(
+            ActionFamily::Base(vec![
+                spent,
+                Command::SkipUnit {
+                    unit: view.owned_units().next().unwrap().0,
+                },
+                Command::MoveTo {
+                    unit: view.owned_units().next().unwrap().0,
+                    destination: unit.plot,
+                },
+                chosen.clone(),
+            ]),
+            Availability::Known,
+            vec![],
+        );
+        assert_eq!(
+            policy.choose_stock_view(&view, || Ok(actions)).unwrap(),
+            Some(chosen)
+        );
+    }
+}

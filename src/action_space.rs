@@ -376,7 +376,7 @@ impl ActionFamily {
         pick(rng, &eligible).cloned()
     }
 
-    fn representative_commands(&self, rng: &mut Rng) -> Vec<Command> {
+    pub(crate) fn representative_commands(&self, rng: &mut Rng) -> Vec<Command> {
         use crate::systems::SystemCommand as S;
         match self {
             Self::Navigation(o) => o

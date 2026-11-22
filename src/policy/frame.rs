@@ -169,7 +169,7 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn self_play_inputs_preserve_ordered_choices_and_seeded_stock_policies() {
+    fn self_play_inputs_preserve_ordered_choices_and_replay_stock_policies() {
         const BUDGET: u64 = 128;
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(
@@ -232,7 +232,7 @@ mod tests {
             let boundary = (full.turn(), full.player());
             if policies
                 .as_ref()
-                .is_none_or(|(previous, _, _)| *previous != boundary)
+                .is_none_or(|(previous, _)| *previous != boundary)
             {
                 assert_eq!(
                     serde_json::to_vec(&view.export().unwrap()).unwrap(),
@@ -273,32 +273,51 @@ mod tests {
                 saw_major |= is_major;
                 saw_npc |= !is_major;
                 let seed = session.next_policy_seed();
-                policies = Some((
-                    boundary,
-                    StockPolicy::new(kind, seed),
-                    StockPolicy::new(kind, seed),
-                ));
+                policies = Some((boundary, StockPolicy::new(kind, seed)));
             }
-            let (_, full_policy, selective_policy) = policies.as_mut().unwrap();
-            let (expected, expected_rng) = match full_policy {
-                StockPolicy::Random(policy) => (policy.choose_frame(&full), policy.rng.state),
-                StockPolicy::Npc(policy) => (policy.choose_frame(&full), policy.rng.state),
+            let (_, selective_policy) = policies.as_mut().unwrap();
+            let view = session.player_view().unwrap();
+            let expected = match selective_policy {
+                StockPolicy::Random(policy)
+                    if !view.obligations().is_empty()
+                        || !view.eligible_founders().is_empty()
+                        || policy.activation.count >= policy.activation.budget =>
+                {
+                    let mut legacy = super::super::RandomPolicy {
+                        rng: policy.rng.clone(),
+                        activation: policy.activation.clone(),
+                    };
+                    Some((legacy.choose_frame(&full), legacy.rng.state))
+                }
+                StockPolicy::Random(_) => None,
+                StockPolicy::Npc(policy) => {
+                    let mut legacy = super::super::NpcPolicy {
+                        rng: policy.rng.clone(),
+                        activation: policy.activation.clone(),
+                    };
+                    Some((legacy.choose_frame(&full), legacy.rng.state))
+                }
             };
             let actual = selective_policy
-                .choose_view(&session.player_view().unwrap(), || {
-                    Ok((observation, actions))
-                })
+                .choose_view(&view, || Ok((observation, actions)))
                 .unwrap();
-            let actual_rng = match selective_policy {
-                StockPolicy::Random(policy) => policy.rng.state,
-                StockPolicy::Npc(policy) => policy.rng.state,
-            };
-            assert_eq!(actual, expected, "stock choice changed at decision {step}");
-            assert_eq!(
-                actual_rng, expected_rng,
-                "policy RNG changed at decision {step}"
-            );
-            session.execute(full.player(), expected.unwrap()).unwrap();
+            if let Some((expected, expected_rng)) = expected {
+                let actual_rng = match selective_policy {
+                    StockPolicy::Random(policy) => policy.rng.state,
+                    StockPolicy::Npc(policy) => policy.rng.state,
+                };
+                assert_eq!(
+                    actual, expected,
+                    "priority choice changed at decision {step}"
+                );
+                assert_eq!(
+                    actual_rng, expected_rng,
+                    "priority RNG changed at decision {step}"
+                );
+            }
+            let command = actual.unwrap();
+            assert!(full.action_space().contains(&command), "{command:?}");
+            session.execute(full.player(), command).unwrap();
         }
         drop(session);
         assert!(saw_major && saw_npc && saw_obligation);

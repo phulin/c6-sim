@@ -1,5 +1,6 @@
 //! External policies. Their private random stream never advances gameplay RNG.
 //! NPC priorities are approximate strategies, not the original game's AI.
+mod families;
 mod frame;
 pub use frame::DecisionFrame;
 pub(crate) use frame::{DecisionIndexes, managed_decision_frame, self_play_inputs};
@@ -59,13 +60,32 @@ impl Activation {
     fn unused(&self, c: &Command) -> bool {
         !self.used.contains(c)
     }
+    fn can_choose_optional(&self, command: &Command) -> bool {
+        self.unused(command)
+            && !matches!(
+                command,
+                Command::ChooseResearch { .. }
+                    | Command::ChooseCivic { .. }
+                    | Command::ChooseResearchDestination { .. }
+                    | Command::CancelResearchDestination { .. }
+                    | Command::SetProduction { .. }
+                    | Command::EditProductionQueue { .. }
+                    | Command::AutomateExploration { .. }
+            )
+    }
     fn record(&mut self, c: &Command) {
         self.used.push(c.clone());
         self.count += 1;
     }
 }
-/// Placeholder major-player AI: random action families, then random members.
-/// Mandatory decisions precede optional actions. Activations always end explicitly.
+/// Placeholder major-player AI. Mandatory decisions precede optional actions.
+///
+/// For optional actions from a borrowed view, the policy draws an action kind,
+/// then a unit for per-unit kinds, then a selectable order. Empty kinds and units
+/// are removed from subsequent draws for that decision. The compatibility kind
+/// covers remaining advertised families, including End Turn; the action budget
+/// still forces End Turn. This schedule is seeded and deterministic. The frame
+/// and legacy entry points continue to sample the exported action families.
 pub struct RandomPolicy {
     rng: Rng,
     activation: Activation,
@@ -161,19 +181,7 @@ impl RandomPolicy {
             if mandatory {
                 family.sample(rng)
             } else {
-                family.sample_with_base_filter(rng, |c| {
-                    self.activation.unused(c)
-                        && !matches!(
-                            c,
-                            Command::ChooseResearch { .. }
-                                | Command::ChooseCivic { .. }
-                                | Command::ChooseResearchDestination { .. }
-                                | Command::CancelResearchDestination { .. }
-                                | Command::SetProduction { .. }
-                                | Command::EditProductionQueue { .. }
-                                | Command::AutomateExploration { .. }
-                        )
-                })
+                family.sample_with_base_filter(rng, |c| self.activation.can_choose_optional(c))
             }
         };
         for _ in 0..32 {
@@ -200,10 +208,7 @@ impl RandomPolicy {
 }
 impl Policy for RandomPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        match self.choose_borrowed_priority(view) {
-            ControlFlow::Break(command) => Ok(command),
-            ControlFlow::Continue(()) => Ok(self.choose_remaining(&view.action_space()?)),
-        }
+        self.choose_stock_view(view, || view.action_space())
     }
 
     fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
@@ -499,19 +504,16 @@ impl StockPolicy {
         view: &PlayerView<'_>,
         legacy_inputs: impl FnOnce() -> Result<(Observation, ActionSpace), Error>,
     ) -> Result<Option<Command>, Error> {
-        if let Self::Random(policy) = self
-            && let ControlFlow::Break(command) = policy.choose_borrowed_priority(view)
-        {
-            return Ok(command);
-        }
-        let (observation, actions) = legacy_inputs()?;
-        Ok(match self {
-            Self::Random(policy) => policy.choose_remaining(&actions),
-            Self::Npc(policy) => {
-                policy.activation.begin(view.turn(), view.player());
-                policy.choose_available(&observation, &actions, &actions.obligations)
+        match self {
+            Self::Random(policy) => {
+                policy.choose_stock_view(view, || legacy_inputs().map(|(_, actions)| actions))
             }
-        })
+            Self::Npc(policy) => {
+                let (observation, actions) = legacy_inputs()?;
+                policy.activation.begin(view.turn(), view.player());
+                Ok(policy.choose_available(&observation, &actions, &actions.obligations))
+            }
+        }
     }
 }
 
