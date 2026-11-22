@@ -75,7 +75,7 @@ fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
     let frame = sim.decision_frame().unwrap();
     assert!(!frame.action_space().contains(&impossible));
     let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(ISSUER, impossible).is_err());
+    assert!(sim.execute(ISSUER, impossible.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
     let choices = offers(&sim);
     assert!(!choices.is_empty());
@@ -93,6 +93,34 @@ fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
             .action_space()
             .contains(&command)
     );
+    {
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.allows(&command).unwrap());
+        assert!(!view.allows(&impossible).unwrap());
+        assert!(view.diplomatic_quest_options(ISSUER).is_empty());
+        let named = view.diplomatic_quest_options(MAJOR);
+        assert!(named.iter().any(|family| family.choices.contains(&command)));
+        for family in named {
+            let action_space::ActionFamily::Diplomacy(choices) = family.choices else {
+                panic!("expected a quest choice");
+            };
+            for choice in choices {
+                assert!(matches!(
+                    choice,
+                    d::Command::IssueQuest { target: MAJOR, .. }
+                ));
+                assert_eq!(
+                    view.diplomatic_availability(&choice),
+                    Some(Availability::Known)
+                );
+                assert_eq!(
+                    available.availability(&Command::System(SystemCommand::Diplomacy(choice))),
+                    Some(&Availability::Known)
+                );
+            }
+        }
+    }
     sim.execute(ISSUER, command).unwrap();
     assert!(!offers(&sim).iter().any(|command| matches!(command,
         Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest { target, .. })) if *target == MAJOR)));

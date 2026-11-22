@@ -7,6 +7,7 @@ pub(crate) struct BorrowedDiplomacy<'a> {
     game: &'a Game,
     actor: PlayerId,
     player: &'a Player,
+    published_sightings: bool,
 }
 
 impl<'a> BorrowedDiplomacy<'a> {
@@ -15,33 +16,61 @@ impl<'a> BorrowedDiplomacy<'a> {
         game: &'a Game,
         actor: PlayerId,
         player: &'a Player,
+        published_sightings: bool,
     ) -> Option<Self> {
         (diplomatic_player(player) && game.phase != Phase::Finished).then_some(Self {
             rules,
             game,
             actor,
             player,
+            published_sightings,
         })
     }
 
     pub(crate) fn availability(&self, command: &Command) -> Option<Availability> {
+        self.admission(command).map(Admission::into_availability)
+    }
+
+    pub(crate) fn admits(&self, command: &Command) -> bool {
+        self.admission(command).is_some()
+    }
+
+    fn admission(&self, command: &Command) -> Option<Admission> {
         match command {
-            Command::Withdraw { offer } => self.withdrawable(*offer).then_some(Availability::Known),
-            Command::Respond { offer, accept } => self.can_respond(*offer).then(|| {
+            Command::Withdraw { offer } => self.withdrawable(*offer).then_some(Admission::Known),
+            Command::Respond { offer, accept } => self.can_respond(*offer).then_some({
                 if *accept {
-                    conditional(ACCEPTANCE_CONDITIONS)
+                    Admission::Conditional(ACCEPTANCE_CONDITIONS)
                 } else {
-                    Availability::Known
+                    Admission::Known
                 }
             }),
-            Command::RespondPromise { promise, .. } => self
-                .pending_promise(*promise)
-                .then_some(Availability::Known),
+            Command::RespondPromise { promise, .. } => {
+                self.pending_promise(*promise).then_some(Admission::Known)
+            }
+            Command::IssueQuest { target, quest } => {
+                validate_quest_offer(self.rules, self.game, self.actor, target, quest)
+                    .is_ok()
+                    .then_some(Admission::Known)
+            }
             _ if self.player.kind != PlayerKind::Major => None,
+            Command::AppointGovernor { .. }
+            | Command::AssignGovernor { .. }
+            | Command::PromoteGovernor { .. } => {
+                governor_admission(self.player, self.game.turn, command, |kind, city| {
+                    self.governor_destination(kind, city)
+                })
+            }
+            Command::SendEnvoy { city_state } => {
+                self.can_send_envoy(*city_state).then_some(Admission::Known)
+            }
+            Command::LevyArmy { city_state } => {
+                self.can_levy(*city_state).then_some(Admission::Known)
+            }
             Command::Denounce { target } => self
                 .peer(*target)?
                 .can_denounce()
-                .then_some(Availability::Known),
+                .then_some(Admission::Known),
             Command::DeclareWar {
                 target,
                 casus_belli,
@@ -55,11 +84,11 @@ impl<'a> BorrowedDiplomacy<'a> {
                         self.mission(self.actor, *target),
                         *embassy,
                     ))
-                .then_some(Availability::Known)
+                .then_some(Admission::Known)
             }
             Command::RequestPromise { target, kind } => self
                 .can_request_promise(&self.peer(*target)?, *kind)
-                .then_some(Availability::Known),
+                .then_some(Admission::Known),
             Command::Propose {
                 target,
                 give,
@@ -74,9 +103,9 @@ impl<'a> BorrowedDiplomacy<'a> {
                 }
                 self.deal_options(&facts, Some((give, receive)))
                     .contains(command)
-                    .then(|| conditional(DEAL_CONDITIONS))
+                    .then_some(Admission::Conditional(DEAL_CONDITIONS))
             }
-            _ => None,
+            Command::RespondDefection { .. } => None,
         }
     }
 
@@ -99,6 +128,103 @@ impl<'a> BorrowedDiplomacy<'a> {
         out
     }
 
+    pub(crate) fn governor_options(&self, kind: GovernorKind) -> Vec<Family> {
+        let mut out = Vec::new();
+        if self.player.kind != PlayerKind::Major {
+            return out;
+        }
+        let mut cities = self.player.cities.clone();
+        if matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim) {
+            if self.published_sightings {
+                if let Some(knowledge) = self.game.systems.entity_knowledge.for_player(self.actor) {
+                    cities.extend(knowledge.cities.current_entries().map(|(id, _)| id));
+                }
+            } else {
+                cities.extend(
+                    self.player
+                        .visible
+                        .iter()
+                        .filter_map(|id| self.player.known_plots.get(id)?.city),
+                );
+            }
+        }
+        cities.sort_unstable();
+        cities.dedup();
+        governor_families(
+            &mut out,
+            self.player,
+            self.game.turn,
+            kind,
+            cities.into_iter().map(|id| (id, ())),
+            |id, ()| self.governor_destination(kind, id),
+        );
+        out
+    }
+
+    fn governor_destination(&self, kind: GovernorKind, city: CityId) -> Option<Admission> {
+        let own = self
+            .game
+            .cities
+            .get(city)
+            .is_some_and(|city| city.owner == self.actor);
+        if own {
+            return Some(Admission::Known);
+        }
+        if !matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim) {
+            return None;
+        }
+        // Sessions with published sightings can answer entirely from the named city record.
+        // A fresh or externally edited session uses the same visible facts as a full export.
+        let (owner, plot, capital) = if self.published_sightings {
+            let knowledge = self.game.systems.entity_knowledge.for_player(self.actor)?;
+            let city = knowledge.cities.current(city)?;
+            (city.owner, city.plot, city.capital)
+        } else {
+            let state = self.game.cities.get(city)?;
+            if !self.player.visible.contains(&state.plot) {
+                return None;
+            }
+            (
+                state.owner,
+                state.plot,
+                crate::capital::is_current(self.game, city),
+            )
+        };
+        if self
+            .player
+            .known_plots
+            .get(&plot)
+            .is_none_or(|known| known.city != Some(city))
+        {
+            return None;
+        }
+        let host = self.peer(owner).filter(|p| !p.relation.at_war)?;
+        governor_destination(kind, own, Some((host.kind, capital)))
+    }
+
+    pub(crate) fn quest_options(&self, target: PlayerId) -> Vec<Family> {
+        let mut out = Vec::new();
+        if validate_quest_recipient(self.game, self.actor, &target).is_ok() {
+            quest_families(
+                &mut out,
+                target,
+                quest_candidates(self.rules, self.game, self.actor).filter(|quest| {
+                    eligible_quest_kind(self.rules, self.game, self.actor, &target, quest)
+                }),
+            );
+        }
+        out
+    }
+
+    fn can_send_envoy(&self, city_state: PlayerId) -> bool {
+        EnvoyDispatch::validate(self.game, self.actor, city_state).is_ok()
+    }
+
+    fn can_levy(&self, city_state: PlayerId) -> bool {
+        self.state().city_states.contains_key(&city_state)
+            && levy_offer_gold(self.rules, self.game, self.actor, city_state).is_some()
+    }
+
     pub(crate) fn peer_options(&self, target: PlayerId) -> Vec<Family> {
         let mut out = Vec::new();
         if self.player.kind != PlayerKind::Major {
@@ -107,6 +233,14 @@ impl<'a> BorrowedDiplomacy<'a> {
         let Some(facts) = self.peer(target) else {
             return out;
         };
+        if facts.kind == PlayerKind::CityState {
+            city_state_families(
+                &mut out,
+                target,
+                self.can_send_envoy(target),
+                self.can_levy(target),
+            );
+        }
         let pending = self.pending_proposal(target);
         relationship_families(
             &mut out,
@@ -193,7 +327,7 @@ impl<'a> BorrowedDiplomacy<'a> {
             && PromiseRequest::prepare(self.game, self.actor, facts.target, kind).is_ok()
     }
 
-    fn war(&self, facts: &PeerFacts<'_>, cause: CasusBelli) -> Option<Availability> {
+    fn war(&self, facts: &PeerFacts<'_>, cause: CasusBelli) -> Option<Admission> {
         let target = facts.target;
         facts.war_availability(
             self.rules,

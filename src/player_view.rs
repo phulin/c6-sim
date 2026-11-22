@@ -378,13 +378,7 @@ impl<'g> PlayerView<'g> {
             Command::System(SystemCommand::Diplomacy(
                 crate::diplomacy::Command::RespondDefection { city, accept },
             )) => Ok(self.allows_defection(*city, *accept)),
-            Command::System(SystemCommand::Diplomacy(order)) => {
-                if let Some(available) = self.allows_ordinary_diplomacy(order) {
-                    Ok(available)
-                } else {
-                    Ok(self.action_space()?.contains(command))
-                }
-            }
+            Command::System(SystemCommand::Diplomacy(order)) => Ok(self.allows_diplomacy(order)),
             _ => Ok(self.action_space()?.contains(command)),
         }
     }

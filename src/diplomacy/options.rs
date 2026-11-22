@@ -10,7 +10,9 @@ use crate::{
 };
 use std::collections::BTreeSet;
 mod borrowed;
+mod governor;
 pub(crate) use borrowed::BorrowedDiplomacy;
+use governor::*;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DiplomaticPeer {
     /// Leader/civilization identities and the observer's own relationship are public.
@@ -207,6 +209,21 @@ const ALLIANCES: [AllianceKind; 5] = [
     AllianceKind::Religious,
     AllianceKind::Military,
 ];
+#[derive(Clone, Copy)]
+enum Admission {
+    Known,
+    Conditional(&'static str),
+}
+
+impl Admission {
+    fn into_availability(self) -> Availability {
+        match self {
+            Self::Known => Availability::Known,
+            Self::Conditional(reason) => conditional(reason),
+        }
+    }
+}
+
 fn conditional(reason: &str) -> Availability {
     Availability::Conditional {
         reason: reason.into(),
@@ -338,7 +355,7 @@ impl PeerFacts<'_> {
         own_civic: Option<&str>,
         broken_promise: impl FnOnce() -> bool,
         golden_war: impl FnOnce() -> bool,
-    ) -> Option<Availability> {
+    ) -> Option<Admission> {
         if self.relation.at_war
             || self.relation.friendship
             || self.relation.alliance
@@ -387,8 +404,8 @@ impl PeerFacts<'_> {
             CasusBelli::Colonial if self.player.era < Era::Medieval => None,
             CasusBelli::Retribution if !broken => None,
             CasusBelli::GoldenAge if !golden_war() => None,
-            CasusBelli::Surprise | CasusBelli::Formal => Some(Availability::Known),
-            _ => Some(conditional(
+            CasusBelli::Surprise | CasusBelli::Formal => Some(Admission::Known),
+            _ => Some(Admission::Conditional(
                 "Casus eligibility depends on disclosed history and current target conditions",
             )),
         }
@@ -431,7 +448,9 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         );
     }
     if o.player.kind == PlayerKind::CityState {
-        city_state_options(rules, o, view, &mut out);
+        for (&target, quests) in &view.eligibility.quest_offers {
+            quest_families(&mut out, target, quests.iter().cloned());
+        }
         return out;
     }
     for (&id, promise) in &view.promises {
@@ -469,27 +488,17 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
             denouncements: [denunciations.next(), denunciations.next()],
         };
         if known.kind == PlayerKind::CityState {
-            if can_dispatch_envoy(o.player.unassigned_envoys, known.at_war, || {
-                view.eligibility.wartime_envoy_targets.contains(&target)
-            }) {
-                finite(
-                    &mut out,
-                    Command::SendEnvoy { city_state: target },
-                    Availability::Known,
-                );
-            }
-            if view
-                .governors_citystates
-                .city_states
-                .iter()
-                .any(|cs| cs.player == target && cs.levy_gold.is_some())
-            {
-                finite(
-                    &mut out,
-                    Command::LevyArmy { city_state: target },
-                    Availability::Known,
-                );
-            }
+            city_state_families(
+                &mut out,
+                target,
+                can_dispatch_envoy(o.player.unassigned_envoys, known.at_war, || {
+                    view.eligibility.wartime_envoy_targets.contains(&target)
+                }),
+                view.governors_citystates
+                    .city_states
+                    .iter()
+                    .any(|cs| cs.player == target && cs.levy_gold.is_some()),
+            );
         }
         let pact_locked = || {
             o.domains.congress.as_ref().is_some_and(|congress| {
@@ -605,7 +614,7 @@ fn relationship_families(
     facts: &PeerFacts<'_>,
     pending: bool,
     mission: Option<&DiplomaticMission>,
-    mut war: impl FnMut(CasusBelli) -> Option<Availability>,
+    mut war: impl FnMut(CasusBelli) -> Option<Admission>,
     mut promise: impl FnMut(PromiseKind) -> bool,
 ) {
     let target = facts.target;
@@ -620,7 +629,7 @@ fn relationship_families(
                     target,
                     casus_belli: cause,
                 },
-                availability,
+                availability.into_availability(),
             );
         }
     }
@@ -683,7 +692,26 @@ fn observe_quest_offers(
     if targets.is_empty() {
         return BTreeMap::new();
     }
-    let choices: Vec<_> = rules
+    let choices: Vec<_> = quest_candidates(rules, game, actor).collect();
+
+    targets
+        .into_iter()
+        .filter_map(|target| {
+            let offers: Vec<_> = choices
+                .iter()
+                .filter(|quest| eligible_quest_kind(rules, game, actor, &target, quest))
+                .cloned()
+                .collect();
+            (!offers.is_empty()).then_some((target, offers))
+        })
+        .collect()
+}
+fn quest_candidates<'a>(
+    rules: &'a Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = Quest> + 'a {
+    rules
         .technologies
         .keys()
         .flat_map(|k| {
@@ -715,109 +743,32 @@ fn observe_quest_offers(
             Quest::BoostCivic(key) => key != crate::research::ResearchKind::Civic.repeatable_key(),
             _ => true,
         })
-        .collect();
+}
 
-    targets
-        .into_iter()
-        .filter_map(|target| {
-            let offers: Vec<_> = choices
-                .iter()
-                .filter(|quest| eligible_quest_kind(rules, game, actor, &target, quest))
-                .cloned()
-                .collect();
-            (!offers.is_empty()).then_some((target, offers))
-        })
-        .collect()
+fn quest_families(out: &mut Vec<Family>, target: PlayerId, quests: impl Iterator<Item = Quest>) {
+    for quest in quests {
+        finite(
+            out,
+            Command::IssueQuest { target, quest },
+            Availability::Known,
+        );
+    }
 }
-fn city_state_options(
-    _rules: &Ruleset,
-    _o: &PlayerObservation,
-    v: &Observation,
+
+fn city_state_families(
     out: &mut Vec<Family>,
+    city_state: PlayerId,
+    can_send_envoy: bool,
+    can_levy: bool,
 ) {
-    for (&target, offers) in &v.eligibility.quest_offers {
-        for quest in offers {
-            finite(
-                out,
-                Command::IssueQuest {
-                    target,
-                    quest: quest.clone(),
-                },
-                Availability::Known,
-            );
-        }
+    if can_send_envoy {
+        finite(out, Command::SendEnvoy { city_state }, Availability::Known);
+    }
+    if can_levy {
+        finite(out, Command::LevyArmy { city_state }, Availability::Known);
     }
 }
-fn governor_options(o: &PlayerObservation, out: &mut Vec<Family>) {
-    let titles = o.player.governor_titles;
-    for kind in GovernorKind::ALL {
-        if check_governor_leader(&o.player.leader, kind).is_err() {
-            continue;
-        }
-        let governor = o.player.governors.iter().find(|g| g.kind == kind.key());
-        if let Some(g) = governor {
-            if check_assignment(g, o.turn, None).is_ok() {
-                finite(
-                    out,
-                    Command::AssignGovernor { kind, city: None },
-                    Availability::Known,
-                );
-            }
-            if titles > 0 {
-                for promotion in Promotion::ALL {
-                    if check_promotion(g, titles, promotion).is_ok() {
-                        finite(
-                            out,
-                            Command::PromoteGovernor { kind, promotion },
-                            Availability::Known,
-                        );
-                    }
-                }
-            }
-        } else if check_appointment(titles, false).is_err() {
-            continue;
-        }
-        for (city, c) in &o.cities {
-            let city = *city;
-            let own = c.owner == o.player_id && c.owned.is_some();
-            let known_peaceful_host =
-                if !own && matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim) {
-                    o.known_players
-                        .get(&c.owner)
-                        .filter(|p| {
-                            p.alive
-                                && !p.at_war
-                                && o.known_tiles
-                                    .get(&c.plot)
-                                    .is_some_and(|p| p.city == Some(city))
-                        })
-                        .map(|p| (p.kind, c.capital))
-                } else {
-                    None
-                };
-            if !eligible_governor_destination(kind, own, known_peaceful_host) {
-                continue;
-            }
-            let availability = if own || kind == GovernorKind::Amani {
-                Availability::Known
-            } else {
-                conditional("Foreign Ibrahim assignment requires the target's current capital")
-            };
-            let command = if let Some(g) = governor {
-                if check_assignment(g, o.turn, Some(city)).is_err() {
-                    continue;
-                }
-                Command::AssignGovernor {
-                    kind,
-                    city: Some(city),
-                }
-            } else {
-                Command::AppointGovernor { kind, city }
-            };
-            finite(out, command, availability);
-        }
-    }
-}
+
 fn amount(max: i32) -> Amount {
     Amount {
         maximum: Knowledge::Known(max.max(0)),

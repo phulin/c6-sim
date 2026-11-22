@@ -536,6 +536,23 @@ fn conditional_foreign_ibrahim_assignment_is_rechecked_after_city_transfer() {
         Some(Availability::Conditional { .. })
     ));
     s.validate(A, &order).unwrap();
+    let check_borrowed = |s: &mut Simulator, visible| {
+        let expected = s.decision().action_space.availability(&order).cloned();
+        let session = s.decision_session();
+        let view = session.player_view().unwrap();
+        assert_eq!(view.allows(&order).unwrap(), visible);
+        assert_eq!(view.diplomatic_availability(&assignment), expected);
+        assert_eq!(
+            view.diplomatic_governor_options(kind)
+                .iter()
+                .any(|family| family.choices.contains(&order)),
+            visible
+        );
+    };
+    check_borrowed(&mut s, true);
+    s.game.players.get_mut(A).unwrap().visible.remove(&plot);
+    check_borrowed(&mut s, false);
+    s.game.players.get_mut(A).unwrap().visible.insert(plot);
 
     let recipient = s.game.players.insert(Player {
         alive: true,

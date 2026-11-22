@@ -220,13 +220,26 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
         rules: rules.into(),
         game,
     };
-    let assert_offer = |sim: &Simulator, expected| {
+    let assert_offer = |sim: &mut Simulator, expected| {
         let frame = sim.decision_frame().unwrap();
         let view = frame.observation().domains.diplomacy.as_ref().unwrap();
         assert_eq!(view.governors_citystates.city_states[0].levy_gold, expected);
         assert_eq!(
             frame.action_space().availability(&order),
             expected.as_ref().map(|_| &Availability::Known)
+        );
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert_eq!(
+            view.diplomatic_availability(&levy),
+            expected.map(|_| Availability::Known)
+        );
+        assert_eq!(view.allows(&order).unwrap(), expected.is_some());
+        assert_eq!(
+            view.diplomatic_peer_options(cs)
+                .iter()
+                .any(|family| family.choices.contains(&order)),
+            expected.is_some()
         );
     };
     let assert_rejected = |sim: &mut Simulator, reason| {
@@ -238,7 +251,7 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
         assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
     };
     let unavailable = "no eligible army or insufficient levy gold";
-    assert_offer(&sim, None);
+    assert_offer(&mut sim, None);
     assert_rejected(&mut sim, unavailable);
     let rival_before = observe_with_rules(&sim.rules, &sim.game, rival).unwrap();
     let warrior = sim.game.units.insert(Unit {
@@ -262,14 +275,14 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
             .iter()
             .any(|(id, _)| *id == warrior)
     );
-    assert_offer(&sim, Some(gold));
+    assert_offer(&mut sim, Some(gold));
 
     sim.game.players.get_mut(actor).unwrap().gold = gold - 1;
-    assert_offer(&sim, None);
+    assert_offer(&mut sim, None);
     assert_rejected(&mut sim, unavailable);
     sim.game.players.get_mut(actor).unwrap().gold = gold;
     sim.game.diplomacy.relation_mut(actor, cs).at_war = true;
-    assert_offer(&sim, None);
+    assert_offer(&mut sim, None);
     assert_rejected(&mut sim, "levy requires peaceful suzerainty");
     sim.game.diplomacy.relation_mut(actor, cs).at_war = false;
 
@@ -282,7 +295,7 @@ fn levy_decision_frame_only_offers_an_executable_quote() {
     assert_eq!(record.units, [warrior]);
     assert_eq!(record.paid, gold);
     assert_eq!(record.expires, sim.game.turn + 30);
-    assert_offer(&sim, None);
+    assert_offer(&mut sim, None);
     assert_rejected(&mut sim, "army already levied");
 }
 #[test]

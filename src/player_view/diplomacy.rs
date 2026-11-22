@@ -1,7 +1,7 @@
 use super::PlayerView;
 use crate::{
     action_space::{Availability, Family},
-    diplomacy::{BorrowedDiplomacy, Command},
+    diplomacy::{BorrowedDiplomacy, Command, GovernorKind},
     ids::PlayerId,
 };
 
@@ -10,10 +10,16 @@ impl PlayerView<'_> {
         if !self.can_offer_unit_orders() {
             return None;
         }
-        BorrowedDiplomacy::new(self.rules, self.game, self.actor, self.player)
+        BorrowedDiplomacy::new(
+            self.rules,
+            self.game,
+            self.actor,
+            self.player,
+            self.has_published_sightings(),
+        )
     }
 
-    /// Relationship choices and the factored negotiated deal domain for one known player.
+    /// Relationship, city-state, and negotiated deal choices for one known player.
     pub fn diplomatic_peer_options(&self, target: PlayerId) -> Vec<Family> {
         self.diplomacy()
             .map_or_else(Vec::new, |view| view.peer_options(target))
@@ -31,22 +37,29 @@ impl PlayerView<'_> {
             .map_or_else(Vec::new, |view| view.promise_options(promise))
     }
 
-    /// Admission and disclosure level for one ordinary diplomatic command.
+    /// Appointment, assignment, and promotion choices for one governor.
+    pub fn diplomatic_governor_options(&self, kind: GovernorKind) -> Vec<Family> {
+        self.diplomacy()
+            .map_or_else(Vec::new, |view| view.governor_options(kind))
+    }
+
+    /// Quests this city-state can issue to one known recipient.
+    pub fn diplomatic_quest_options(&self, recipient: PlayerId) -> Vec<Family> {
+        self.diplomacy()
+            .map_or_else(Vec::new, |view| view.quest_options(recipient))
+    }
+
+    /// Admission and disclosure level for one diplomatic command.
     pub fn diplomatic_availability(&self, order: &Command) -> Option<Availability> {
+        if let Command::RespondDefection { city, accept } = *order {
+            return self
+                .allows_defection(city, accept)
+                .then_some(Availability::Known);
+        }
         self.diplomacy()?.availability(order)
     }
 
-    pub(super) fn allows_ordinary_diplomacy(&self, order: &Command) -> Option<bool> {
-        match order {
-            Command::Withdraw { .. }
-            | Command::Respond { .. }
-            | Command::Propose { .. }
-            | Command::RequestPromise { .. }
-            | Command::RespondPromise { .. }
-            | Command::SendMission { .. }
-            | Command::Denounce { .. }
-            | Command::DeclareWar { .. } => Some(self.diplomatic_availability(order).is_some()),
-            _ => None,
-        }
+    pub(super) fn allows_diplomacy(&self, order: &Command) -> bool {
+        self.diplomacy().is_some_and(|view| view.admits(order))
     }
 }
