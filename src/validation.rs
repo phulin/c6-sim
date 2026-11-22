@@ -259,6 +259,14 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 format!("player {}: duplicate or invalid city membership", id.0),
             )?;
         }
+        let city_slot_count = p.cities.len() + p.free_city_slots.len();
+        let mut free_city_slots = BTreeSet::new();
+        require(
+            p.free_city_slots
+                .iter()
+                .all(|&slot| (slot as usize) < city_slot_count && free_city_slots.insert(slot)),
+            format!("player {}: duplicate or invalid free city slot", id.0),
+        )?;
         for &unit in &p.units {
             require(
                 units.insert(unit) && game.units.get(unit).is_some_and(|u| u.owner == id),

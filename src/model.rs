@@ -207,7 +207,12 @@ pub struct Player {
     pub policies: BTreeSet<Key>,
     pub era: Era,
     pub era_score: i32,
+    /// Live cities in ascending owner-local slot order. An authored list with
+    /// no free slots assigns consecutive slots in the listed order.
     pub cities: Vec<CityId>,
+    /// Released owner-local slots, most recently released last. The occupied
+    /// slots are the remaining indices in `0..cities.len() + free_city_slots.len()`.
+    pub free_city_slots: Vec<u32>,
     pub units: Vec<UnitId>,
     pub capital: Option<CityId>,
     pub capital_identity: Option<crate::capital::CapitalIdentity>,

@@ -160,7 +160,7 @@ pub(crate) fn transfer_unit(
 pub(crate) fn insert_city(game: &mut Game, city: City) -> CityId {
     let owner = city.owner;
     let id = game.cities.insert(city);
-    game.players.get_mut(owner).unwrap().cities.push(id);
+    gain_city(game, owner, id);
     claim_territory(game, id, owner);
     id
 }
@@ -359,7 +359,7 @@ impl CityTransfer {
         crate::trade::city_owner_changed(game, city);
         lose_city(game, old_owner, city);
         clear_governors(game, city);
-        game.players.get_mut(recipient).unwrap().cities.push(city);
+        gain_city(game, recipient, city);
         crate::environment::disconnect_city_power(game, old_owner, city);
 
         let state = game.cities.get_mut(city).unwrap();
@@ -520,12 +520,38 @@ pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) 
     crate::district_pricing::refresh(rules, game, owner);
 }
 
+fn gain_city(game: &mut Game, owner: PlayerId, city: CityId) {
+    let player = game.players.get_mut(owner).unwrap();
+    if let Some(slot) = player.free_city_slots.pop() {
+        let earlier_gaps = player
+            .free_city_slots
+            .iter()
+            .filter(|&&gap| gap < slot)
+            .count();
+        player.cities.insert(slot as usize - earlier_gaps, city);
+    } else {
+        player.cities.push(city);
+    }
+}
+
 fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {
-    game.players
-        .get_mut(owner)
-        .unwrap()
-        .cities
-        .retain(|id| *id != city);
+    let player = game.players.get_mut(owner).unwrap();
+    if let Some(index) = player.cities.iter().position(|&id| id == city) {
+        // Each gap before the city shifts its physical slot past its live-list index.
+        let mut slot = index;
+        let mut gaps = player.free_city_slots.clone();
+        gaps.sort_unstable();
+        for gap in gaps {
+            if gap as usize > slot {
+                break;
+            }
+            slot += 1;
+        }
+        player.cities.remove(index);
+        player
+            .free_city_slots
+            .push(u32::try_from(slot).expect("city slot space exhausted"));
+    }
     crate::diplomacy::on_citystate_city_lost(game, owner);
     crate::capital::city_lost(game, owner, city);
 }

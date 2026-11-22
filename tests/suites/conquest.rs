@@ -7,6 +7,8 @@
 mod alcazar_fortification;
 #[path = "../captured_infrastructure.rs"]
 mod captured_infrastructure;
+#[path = "../city_order.rs"]
+mod city_order;
 #[path = "../eleanor.rs"]
 mod eleanor;
 #[path = "../fortifications.rs"]
