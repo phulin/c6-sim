@@ -1,7 +1,7 @@
 //! Broad official identity catalog with bounded, public-documentation-based mechanics.
 //! Unmodeled traits are data, never substituted with an unrelated generic bonus.
 use crate::{
-    civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent},
+    civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, StartBias, UniqueContent},
     model::{Feature, Terrain},
     modifier::{
         Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
@@ -346,6 +346,8 @@ pub fn register(r: &mut Ruleset) {
             CivilizationDef {
                 name: name.into(),
                 default_leader: leader.into(),
+                start_bias: matches!(id, "england" | "japan" | "norway")
+                    .then_some(StartBias::Coast),
                 unsupported: vec![unsupported.into()],
                 ..CivilizationDef::default()
             },

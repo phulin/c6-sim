@@ -2,6 +2,7 @@
 use super::GameSpeed;
 use crate::{
     civilization::{self, ContentKind},
+    hex::Board,
     ids::{PlayerId, PlotId},
     model::{Era, Game, Key, Player},
     research::{self, ResearchKind},
@@ -106,6 +107,10 @@ impl StartEra {
             .max()
             .unwrap_or_default();
         start <= wonder as u8 + 1
+    }
+
+    pub(super) fn starting_roster(self) -> &'static [(&'static str, u32)] {
+        self.profile().units
     }
 
     fn profile(self) -> Profile {
@@ -439,6 +444,77 @@ pub(super) fn resolve_roster_unit<'a>(
     Ok((key, def))
 }
 
+/// Each stacking layer uses the same ordered candidate list. The largest layer
+/// therefore determines how many distinct land plots this roster needs.
+pub(super) fn opening_plot_count(
+    rules: &Ruleset,
+    player: &Player,
+    units: &[(&str, u32)],
+) -> Result<usize, String> {
+    let mut layers = [0; 4];
+    for &(base, count) in units {
+        let (_, def) = resolve_roster_unit(rules, player, base)?;
+        let layer = crate::query::stacking_layer(def.class);
+        layers[usize::from(layer)] += count as usize;
+    }
+    Ok(layers.into_iter().max().unwrap().max(1))
+}
+
+pub(super) fn reachable_opening_land(board: &Board, anchor: PlotId) -> Vec<PlotId> {
+    let mut plots = vec![(0, anchor)];
+    for first in board
+        .neighbors(anchor)
+        .into_iter()
+        .filter(|&p| crate::query::is_passable_land(board.get(p).unwrap()))
+    {
+        plots.push((1, first));
+        for second in board.neighbors(first) {
+            if board.distance(anchor, second) == Some(2)
+                && crate::query::is_passable_land(board.get(second).unwrap())
+            {
+                plots.push((2, second));
+            }
+        }
+    }
+    plots.sort_unstable();
+    plots.dedup();
+    plots.into_iter().map(|(_, plot)| plot).collect()
+}
+
+fn available_opening_land<'a>(
+    board: &'a Board,
+    anchor: PlotId,
+    starts: &'a [PlotId],
+    occupied: &'a BTreeSet<PlotId>,
+) -> impl Iterator<Item = PlotId> + 'a {
+    reachable_opening_land(board, anchor)
+        .into_iter()
+        .filter(move |p| {
+            !occupied.contains(p)
+                && starts
+                    .iter()
+                    .all(|&other| other == anchor || board.distance(*p, other).unwrap() >= 2)
+        })
+}
+
+pub(super) fn openings_fit(
+    board: &Board,
+    starts: &[PlotId],
+    plot_counts: impl Iterator<Item = usize>,
+) -> bool {
+    let mut occupied = BTreeSet::new();
+    for (&anchor, count) in starts.iter().zip(plot_counts) {
+        let deployment: Vec<_> = available_opening_land(board, anchor, starts, &occupied)
+            .take(count)
+            .collect();
+        if deployment.len() < count {
+            return false;
+        }
+        occupied.extend(deployment);
+    }
+    true
+}
+
 pub(super) fn place_roster(
     rules: &Ruleset,
     game: &mut Game,
@@ -449,21 +525,7 @@ pub(super) fn place_roster(
     founding_grants: bool,
 ) -> Result<(), String> {
     let other_units: BTreeSet<_> = game.units.iter().map(|(_, unit)| unit.plot).collect();
-    let mut plots: Vec<_> = game
-        .board
-        .ids()
-        .filter_map(|p| {
-            let distance = game.board.distance(anchor, p)?;
-            (distance <= 2
-                && !other_units.contains(&p)
-                && crate::query::is_passable_land(game.board.get(p)?)
-                && starts
-                    .iter()
-                    .all(|&other| other == anchor || game.board.distance(p, other).unwrap() >= 2))
-            .then_some((distance, p))
-        })
-        .collect();
-    plots.sort_unstable();
+    let plots: Vec<_> = available_opening_land(&game.board, anchor, starts, &other_units).collect();
     let mut occupied = BTreeSet::new();
     let player = game.players.get(actor).unwrap();
     let mut roster = Vec::new();
@@ -474,7 +536,8 @@ pub(super) fn place_roster(
         }
         let layer = crate::query::stacking_layer(def.class);
         for _ in 0..count {
-            let plot = plots.iter().find_map(|&(_, plot)| occupied.insert((plot, layer)).then_some(plot))
+            let plot = plots.iter().copied()
+                .find(|&plot| occupied.insert((plot, layer)))
                 .ok_or("unable to deploy the opening roster near its start; try a larger map or a different seed")?;
             roster.push((plot, key, base == "settler" && founding_grants));
         }

@@ -60,13 +60,22 @@ fn assert_balanced_starts(rules: &Ruleset, game: &Game, count: usize) {
         let start = game.units.get(player.units[0]).unwrap().plot;
         assert!(game.board.has_river(start));
         assert!(tile_yields(rules, game, start).food >= 200);
+        assert!(is_passable_land(game.board.get(start).unwrap()));
+        let ring = game.board.neighbors(start);
+        assert!(
+            ring.iter()
+                .filter(|&&p| {
+                    is_passable_land(game.board.get(p).unwrap())
+                        && tile_yields(rules, game, p).food >= 200
+                })
+                .count()
+                >= 2,
+            "start {start:?} needs two workable food tiles"
+        );
         assert!(
             std::iter::once(start)
-                .chain(game.board.neighbors(start))
-                .all(|p| {
-                    game.board.get(p).unwrap().terrain == Terrain::Grassland
-                        && c6_sim::geography::natural_wonder_at(game, p).is_none()
-                })
+                .chain(ring)
+                .all(|p| c6_sim::geography::natural_wonder_at(game, p).is_none())
         );
         assert!(
             starts
@@ -1024,11 +1033,11 @@ fn terra_returns_an_error_when_major_starts_do_not_fit_the_mainland() {
     let rules = Ruleset::stock();
     let config = GameConfig {
         map_profile: MapProfile::Terra,
-        width: 12,
-        height: 8,
+        width: 8,
+        height: 10,
         major_players: 3,
         city_states: 0,
-        seed: 0,
+        seed: 1,
         ..GameConfig::default()
     };
     let error = new_game(&rules, config.clone()).unwrap_err();
@@ -1144,12 +1153,9 @@ fn profiles_validate_dimensions_and_fit_tiny_and_rectangular_custom_maps() {
                 city_states: 0,
                 ..GameConfig::default()
             },
-        );
-        assert!(
-            crowded
-                .unwrap_err()
-                .contains("unable to place separated starts")
-        );
+        )
+        .unwrap();
+        assert_balanced_starts(&rules, &crowded, 2);
         for (width, height, major_players, city_states) in
             [(8, 8, 1, 0), (9, 17, 1, 1), (17, 8, 2, 0)]
         {

@@ -73,7 +73,13 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         (StartEra::Atomic, 366, 550, 1600, 16, 10, 9, 3),
         (StartEra::Information, 416, 710, 2400, 19, 14, 10, 4),
     ] {
-        let game = setup(&rules, start, ("rome", "trajan")).unwrap();
+        // Isolate the era's historical grants from live opening discoveries.
+        let config = GameConfig {
+            start_era: start,
+            natural_wonder_pool: Some(Vec::new()),
+            ..GameConfig::default()
+        };
+        let game = fixture(&rules, config.clone(), ("rome", "trajan")).unwrap();
         let player = game.players.get(ACTOR).unwrap();
         assert_eq!(
             (game.turn, game.world.era, player.era),
@@ -131,7 +137,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         assert_eq!(snapshot.contains("\"start_era\""), turn != 1);
         let restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
         assert!(snapshot == restored.snapshot_json().unwrap());
-        let replay = setup(&rules, start, ("rome", "trajan")).unwrap();
+        let replay = fixture(&rules, config, ("rome", "trajan")).unwrap();
         assert!(
             snapshot
                 == Simulator::new(rules.clone(), replay)

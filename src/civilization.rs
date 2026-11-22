@@ -21,10 +21,20 @@ pub mod traits;
 pub struct CivilizationDef {
     pub name: String,
     pub default_leader: Key,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_bias: Option<StartBias>,
     pub abilities: Vec<Ability>,
     pub modifiers: Vec<Modifier>,
     pub unsupported: Vec<String>,
 }
+/// A geographic preference for a civilization's land start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartBias {
+    /// Prefer a land site next to navigable Coast terrain.
+    Coast,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LeaderDef {
     pub name: String,

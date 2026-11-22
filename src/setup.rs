@@ -338,10 +338,24 @@ fn floodplain_rank(seed: u64, plot: PlotId) -> u64 {
     crate::rng::mix_u64(seed ^ 0x9d6c_10b7_fe90_5a3d ^ u64::from(plot.0))
 }
 
-fn seed_start_rivers(board: &mut Board, major_starts: &[PlotId], seed: u64) -> BTreeSet<PlotId> {
+fn seed_start_rivers(
+    board: &mut Board,
+    starts: &[PlotId],
+    major_count: usize,
+    seed: u64,
+) -> BTreeSet<PlotId> {
     let geometry = board.geometry();
     let mut start_banks = BTreeSet::new();
-    for &start in major_starts {
+    for &start in starts {
+        if let Some(bank) = board
+            .neighbors(start)
+            .into_iter()
+            .find(|&p| crate::query::is_passable_land(board.get(p).unwrap()))
+        {
+            board.set_river(start, bank, true);
+        }
+    }
+    for &start in &starts[..major_count] {
         // Three edges meeting at a vertex give two first-ring banks with
         // two sides on the same river. A deposit can occupy one bank without
         // precluding a Dam on the other.
@@ -350,7 +364,9 @@ fn seed_start_rivers(board: &mut Board, major_starts: &[PlotId], seed: u64) -> B
             .filter_map(|side| {
                 let bank = geometry.id_at(hex.neighbor(side))?;
                 let other = geometry.id_at(hex.neighbor(side + 1))?;
-                Some((bank, other))
+                (crate::query::is_passable_land(board.get(bank)?)
+                    && crate::query::is_passable_land(board.get(other)?))
+                .then_some((bank, other))
             })
             .min_by_key(|&(bank, other)| {
                 let missing = u8::from(!board.is_river_crossing(start, bank))
@@ -546,90 +562,47 @@ pub fn new_game_with_roster(
         }
         resources.place(board.get_mut(id).unwrap(), rules, &mut rng.map);
     }
-    let mut starts: Vec<PlotId> = Vec::new();
     let offset = rng.map.below(area).unwrap();
-    let preserve_coastline = config.map_profile != MapProfile::Continents;
     let mainland = (config.map_profile == MapProfile::Terra)
         .then(|| map_profiles::largest_landmass(&board, &mask));
-    for player_index in 0..count {
-        let eligible_land = if player_index < config.major_players {
-            mainland.as_deref()
-        } else {
-            None
-        };
-        let mut best = None;
-        for i in 0..area {
-            let p = PlotId((i + offset) % area);
-            if eligible_land.is_some_and(|land| !land[p.0 as usize]) || starts.contains(&p) {
-                continue;
-            }
-            let t = board.get(p).unwrap();
-            if !matches!(t.terrain, Terrain::Grassland | Terrain::Plains) {
-                continue;
-            }
-            let distance = starts
-                .iter()
-                .map(|s| board.distance(*s, p).unwrap())
-                .min()
-                .unwrap_or(999);
-            if distance < 4 {
-                continue;
-            }
-            let neighbors = board.neighbors(p);
-            // First-ring balancing must preserve water channels on profiles with a fixed coastline.
-            if preserve_coastline && neighbors.iter().any(|n| !mask[n.0 as usize]) {
-                continue;
-            }
-            let fertile = neighbors
-                .iter()
-                .filter(|n| crate::query::is_passable_land(board.get(**n).unwrap()))
-                .count() as u32;
-            let score = distance * 10 + fertile;
-            if best.is_none_or(|(_, s)| score > s) {
-                best = Some((p, score));
-            }
-        }
-        let p = best
-            .ok_or(if eligible_land.is_some() {
-                "unable to place separated Terra major starts on the largest landmass. Try a larger map, fewer major players, or a different seed."
-            } else if preserve_coastline {
-                "unable to place separated starts with all-land first rings for this map profile. Try a larger map, fewer players, or a different seed."
+    let preferences: Vec<_> = roster
+        .iter()
+        .enumerate()
+        .map(|(index, selection)| {
+            let units = if config.start_era.is_ancient() {
+                difficulty
+                    .filter(|d| d.human_player.0 as usize != index)
+                    .and_then(|d| d.level.additional_ancient_roster())
+                    .unwrap_or_default()
             } else {
-                "unable to place separated starts; use a larger map or different seed"
-            })?
-            .0;
-        // Explicit start balancing: a compact fertile patch guarantees workable early cities.
-        for n in std::iter::once(p).chain(board.neighbors(p)) {
-            let t = board.get_mut(n).unwrap();
-            t.terrain = Terrain::Grassland;
-            t.hills = false;
-            t.feature = None;
-            if t.resource
-                .as_ref()
-                .is_some_and(|k| rules.resources.get(k).is_none_or(|r| !r.can_generate_on(t)))
-            {
-                t.resource = None;
-            }
-        }
-        if let Some(n) = board.neighbors(p).first().copied() {
-            board.set_river(p, n, true);
-        }
-        starts.push(p);
-    }
+                config.start_era.starting_roster()
+            };
+            let player = Player {
+                kind: PlayerKind::Major,
+                civilization: selection.civilization.clone(),
+                leader: selection.leader.clone(),
+                ..Player::default()
+            };
+            Ok(start_positions::StartPreference {
+                bias: rules.civilizations[&selection.civilization].start_bias,
+                opening_plots: start_era::opening_plot_count(rules, &player, units)?,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    let starts = start_positions::choose_land_starts(
+        &board,
+        &preferences,
+        count as usize,
+        mainland.as_deref(),
+        offset,
+    )?;
+    start_positions::balance_land_starts(&mut board, rules, &starts);
     crate::cliffs::generate(&mut board, &mut rng.map);
-    let major_starts = &starts[..config.major_players as usize];
-    // Start Position can raise hills based on deposits. Install river geometry
-    // on the balanced rings before that enrichment and later site placement.
     let start_banks = seed_start_rivers(
         &mut board,
-        major_starts,
+        &starts,
+        roster.len(),
         config.map_seed.unwrap_or(config.seed),
-    );
-    config.start_position.enrich(
-        &mut board,
-        rules,
-        major_starts,
-        resources.start_deposit_limit(),
     );
     if config.max_religions == Some(0) {
         return Err("religion limit must be positive".into());
@@ -880,6 +853,12 @@ pub fn new_game_with_roster(
         config.tribal_villages,
     );
     seed_floodplains(&mut game, &starts, &start_banks);
+    config.start_position.enrich(
+        &mut game.board,
+        rules,
+        &starts[..roster.len()],
+        resources.start_deposit_limit(),
+    );
     map_options::place_polar_sea_ice(&mut game, config.map_profile, snow_line);
     place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
     let movement: Vec<_> = game
