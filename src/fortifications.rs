@@ -4,6 +4,7 @@ use crate::{
     model::{Game, Production, Terrain, Unit},
     query,
     rules::{Domain, Ruleset},
+    tactics::CombatDamageRoll,
 };
 use serde::{Deserialize, Serialize};
 
@@ -202,7 +203,8 @@ pub struct Damage<Amount = i32> {
     pub melee: bool,
 }
 pub fn damage(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId, hit: Damage) -> bool {
-    let rolled_amount = |amount| (amount > 0).then_some(i64::from(amount));
+    let rolled_amount =
+        |amount| (amount > 0).then_some(CombatDamageRoll::Rounded(i64::from(amount)));
     damage_rolled(
         rules,
         game,
@@ -222,7 +224,7 @@ pub(crate) fn damage_rolled(
     rules: &Ruleset,
     game: &mut Game,
     id: FortifiedSiteId,
-    hit: Damage<Option<i64>>,
+    hit: Damage<Option<CombatDamageRoll>>,
 ) -> bool {
     let Damage {
         inner_amount,
@@ -234,19 +236,15 @@ pub(crate) fn damage_rolled(
     } = hit;
     let s = site(rules, game, id).expect("validated site");
     let has_wall_layer = s.remaining > 0 && !bypass;
-    let inner = inner_amount.map_or(0, |amount| {
-        let amount = i128::from(amount);
-        let amount = if has_wall_layer && !full_inner {
-            // Protection depends on the wall's integrity before this attack.
-            amount * i128::from(s.capacity - s.remaining) / i128::from(s.capacity)
-        } else {
-            amount
-        };
-        amount.clamp(1, i128::from(i32::MAX)) as i32
-    });
+    let wall_protection = if has_wall_layer && !full_inner {
+        (256 * u64::from(s.remaining) / u64::from(s.capacity)) as u32
+    } else {
+        0
+    };
+    let inner = inner_amount.map_or(0, |amount| amount.resolve(s.inner_max, wall_protection));
     let outer = if has_wall_layer && let Some(amount) = wall_amount {
-        let maximum = s.remaining.min(i32::MAX as u32);
-        (i128::from(amount) * i128::from(wall_percent) / 100).clamp(1, i128::from(maximum)) as u32
+        let capped = amount.resolve(s.inner_max, 0);
+        (i64::from(capped) * i64::from(wall_percent) / 100).clamp(0, i64::from(s.remaining)) as u32
     } else {
         0
     };
@@ -261,7 +259,10 @@ pub fn apply_layers(
     melee: bool,
 ) -> bool {
     let s = site(rules, game, id).expect("validated site");
-    outer_mut(game, id).unwrap().damage = s.damage.saturating_add(outer_damage.min(s.remaining));
+    let outer_damage = outer_damage.min(s.remaining);
+    if outer_damage > 0 {
+        outer_mut(game, id).unwrap().damage = s.damage + outer_damage;
+    }
     set_inner(
         game,
         id,

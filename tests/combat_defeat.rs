@@ -223,6 +223,33 @@ fn city_bombardment_death_and_survivor_xp() {
     }
 }
 #[test]
+fn unit_damage_distinguishes_effective_zero_strength_from_an_unarmed_defender() {
+    for (base_melee, feature, surviving_hp) in [
+        (27, None, Some(69)),
+        (2, Some(Feature::Marsh), None),
+        (0, None, Some(35)),
+    ] {
+        let (mut rules, mut game) = fixture();
+        let to = game.board.neighbors(PlotId(0))[0];
+        game.board.get_mut(to).unwrap().feature = feature;
+        rules.units.get_mut("warrior").unwrap().melee = base_melee;
+        let a = unit(&mut game, 0, "archer", PlotId(0), 100);
+        let b = unit(&mut game, 1, "warrior", to, 100);
+        game.rng.gameplay.state = 3;
+        let mut expected_rng = game.rng.clone();
+        if base_melee > 0 {
+            assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), 33);
+        }
+        let mut sim = sim(rules, game);
+        let command = attack(&sim, a, b);
+        execute(&mut sim, command);
+
+        assert_eq!(sim.game.units.get(b).map(|unit| unit.hp), surviving_hp);
+        assert_eq!(sim.game.rng, expected_rng);
+    }
+}
+
+#[test]
 fn city_retaliation_uses_city_owner_and_no_unit_capture_policy() {
     let (r, mut g) = fixture();
     let to = g.board.neighbors(PlotId(0))[0];
@@ -336,9 +363,9 @@ fn air_strike_and_interception_rewards_belong_to_actual_killer() {
         let before = [gold(&g, 0), gold(&g, 1)];
         let moment = g.systems.environment.next_moment_event;
         let mut expected = g.rng.clone();
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
         if intercepted {
-            expected.gameplay.below(13);
+            expected.gameplay.below(12);
         } // Simultaneous fighter retaliation.
         let mut s = sim(r, g);
         execute(

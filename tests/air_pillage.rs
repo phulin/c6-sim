@@ -589,7 +589,7 @@ fn fighter_and_ground_aa_each_resolve_then_threshold_is_checked() {
     );
     let mut expected_rng = before;
     for _ in 0..3 {
-        expected_rng.gameplay.below(13).unwrap();
+        expected_rng.gameplay.below(12).unwrap();
     }
     assert_eq!(g.rng, expected_rng);
     assert!(g.units.get(bomber).unwrap().hp >= 50);

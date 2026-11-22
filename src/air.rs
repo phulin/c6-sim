@@ -19,6 +19,7 @@ use crate::{
     ids::*,
     model::*,
     rules::{Domain, Ruleset, UnitClass},
+    tactics::{CombatDamageRoll, roll_damage_base},
 };
 use combat::intercept;
 pub use combat::{direct_target_allowed, protected_patrol_observed, ranged_target_allowed};
@@ -694,13 +695,14 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
             Target::District(id) => fortifications::district_defense(rules, game, id),
         };
-        let damage = if matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].class == UnitClass::Support)
+        let rolled_damage = if matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].class == UnitClass::Support)
         {
-            65
+            CombatDamageRoll::Rounded(65)
         } else {
-            let roll = 24 + game.rng.gameplay.below(13).unwrap();
-            crate::tactics::combat_damage(attack - defense, roll)
+            let roll = roll_damage_base(&mut game.rng.gameplay);
+            CombatDamageRoll::from_strengths(attack, defense, roll)
         };
+        let damage = rolled_damage.against_unit();
         let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
         let location = match target {
             Target::City(_) => crate::diplomacy::BattleLocation::CityCenter {
@@ -741,17 +743,17 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                 let outer_defenses_remaining =
                     fortifications::site(rules, game, site).unwrap().remaining;
                 let wall_amount = if outer_defenses_remaining > 0 {
-                    let roll = 24 + game.rng.gameplay.below(13).unwrap();
-                    crate::tactics::combat_damage(attack - defense, roll)
+                    let roll = roll_damage_base(&mut game.rng.gameplay);
+                    Some(CombatDamageRoll::from_strengths(attack, defense, roll))
                 } else {
-                    0
+                    None
                 };
-                fortifications::damage(
+                fortifications::damage_rolled(
                     rules,
                     game,
                     site,
                     fortifications::Damage {
-                        inner_amount: damage,
+                        inner_amount: Some(rolled_damage),
                         wall_amount,
                         wall_percent: if fighter { 50 } else { 100 },
                         bypass: false,

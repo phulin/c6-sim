@@ -859,8 +859,8 @@ impl TheologicalCombatPlan {
             - crate::diplomacy::alliance_religious_combat_bonus(game, b.owner, a.religion)
             - strength_bonus(rules, game, defending_unit)
             - tactical_strength(rules, game, defender, attacker, TheologyRole::Defender);
-        let roll = 24 + game.rng.gameplay.below(13).unwrap();
-        let counterroll = 24 + game.rng.gameplay.below(13).unwrap();
+        let roll = crate::tactics::roll_damage_base(&mut game.rng.gameplay);
+        let counterroll = crate::tactics::roll_damage_base(&mut game.rng.gameplay);
         let damage = crate::tactics::combat_damage(delta, roll);
         let retaliation = crate::tactics::combat_damage(-delta, counterroll);
         {

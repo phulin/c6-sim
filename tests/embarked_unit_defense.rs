@@ -139,24 +139,18 @@ fn city_and_encampment_fire_share_embarked_defense() {
         .strongest_ranged
         .insert(DEFENDER, 35);
     activate(&mut sim, DEFENDER);
-    for (command, outcomes) in [
-        (
-            tactics::Command::CityRangedAttack {
-                city,
-                target: defender,
-            },
-            12,
-        ),
-        (
-            tactics::Command::DistrictRangedAttack {
-                district,
-                target: defender,
-            },
-            13,
-        ),
+    for command in [
+        tactics::Command::CityRangedAttack {
+            city,
+            target: defender,
+        },
+        tactics::Command::DistrictRangedAttack {
+            district,
+            target: defender,
+        },
     ] {
         let mut rng = sim.game.rng.clone();
-        let roll = 24 + rng.gameplay.below(outcomes).unwrap();
+        let roll = 24 + rng.gameplay.below(12).unwrap();
         let mut trial = Simulator {
             rules: sim.rules.clone(),
             game: sim.game.clone(),
@@ -189,7 +183,7 @@ fn a_fighter_strike_uses_embarked_defense_before_the_ranged_promotion() {
     air::reconcile(&sim.rules, &mut sim.game);
     activate(&mut sim, ACTOR);
     let mut rng = sim.game.rng.clone();
-    let roll = 24 + rng.gameplay.below(13).unwrap();
+    let roll = 24 + rng.gameplay.below(12).unwrap();
     sim.execute(
         ACTOR,
         Command::System(SystemCommand::Air(air::Command::Strike {

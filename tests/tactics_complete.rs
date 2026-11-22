@@ -618,11 +618,10 @@ fn carrier_promotions_increase_capacity() {
     );
 }
 #[test]
-fn combat_damage_is_multiplicative() {
-    assert_eq!(tactics::combat_damage(0, 24), 24);
-    assert_eq!(tactics::combat_damage(0, 36), 36);
-    assert_eq!(tactics::combat_damage(10, 24), 36);
-    assert_eq!(tactics::combat_damage(10, 36), 54);
+fn combat_damage_uses_the_fixed_point_exponent_and_rounds_to_nearest() {
+    for (difference, base, damage) in [(0, 24, 24), (-2, 33, 31), (3, 28, 31), (-4, 31, 27)] {
+        assert_eq!(tactics::combat_damage(difference, base), damage);
+    }
 }
 
 #[test]

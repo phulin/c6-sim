@@ -652,14 +652,51 @@ pub(crate) fn roll_damage_base(rng: &mut crate::rng::Rng) -> u32 {
     24 + rng.below(12).unwrap()
 }
 
-/// Keep the rounded amount wide until any Outer Defenses modifiers have been applied.
-pub(crate) fn rounded_combat_damage(difference: i32, base: u32) -> i64 {
-    (f64::from(base) * (0.04 * f64::from(difference)).exp()).round() as i64
+fn rounded_combat_damage(difference: i32, base: u32) -> i64 {
+    // The exponential coefficient is stored as a fixed-point fraction.
+    let exponent = difference as f32 * (10.0 / 256.0);
+    (base as f32 * exponent.exp() + 0.5).floor() as i64
 }
 
-/// Multiply the base roll by exp(0.04 * strength difference).
+/// Round the base roll multiplied by exp(10/256 * strength difference).
 pub fn combat_damage(difference: i32, base: u32) -> i32 {
-    rounded_combat_damage(difference, base).clamp(1, i64::from(i32::MAX)) as i32
+    CombatDamageRoll::Rounded(rounded_combat_damage(difference, base)).resolve(i32::MAX, 0)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CombatDamageRoll {
+    Rounded(i64),
+    Minimum,
+    Maximum,
+}
+
+impl CombatDamageRoll {
+    pub(crate) fn from_strengths(attack: i32, defense: i32, base: u32) -> Self {
+        if defense == 0 {
+            Self::Maximum
+        } else if attack == 0 {
+            Self::Minimum
+        } else {
+            Self::Rounded(rounded_combat_damage(attack.saturating_sub(defense), base))
+        }
+    }
+
+    pub(crate) fn against_unit(self) -> i32 {
+        self.resolve(100, 0)
+    }
+
+    /// Wall protection uses a fixed-point fraction of 256.
+    pub(crate) fn resolve(self, maximum: i32, wall_protection: u32) -> i32 {
+        match self {
+            Self::Rounded(amount) => {
+                let raw = i128::from(amount);
+                let absorbed = raw * i128::from(wall_protection) / 256;
+                (raw - absorbed).clamp(1, i128::from(maximum)) as i32
+            }
+            Self::Minimum => 1,
+            Self::Maximum => maximum,
+        }
+    }
 }
 /// Converts whole Gold at Standard speed to hundredths at the saved speed.
 pub(super) fn scaled_naval_promotion_gold(game: &Game, standard_gold: i32) -> i32 {

@@ -525,7 +525,7 @@ fn city_center_injury_reduces_ranged_damage_and_defense_at_rounded_thresholds() 
         (190, 0, 1, 36),
         (171, 0, 1, 36),
         (170, 0, 2, 35),
-        (42, 0, 8, 27),
+        (42, 0, 8, 28),
     ] {
         let mut sim = Simulator {
             rules: Arc::clone(&rules),

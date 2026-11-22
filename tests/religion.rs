@@ -433,7 +433,7 @@ fn theology_at_peace_uses_only_gameplay_rng_and_replays() {
     assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
     let mut expected_rng = g.rng.clone();
     for _ in 0..2 {
-        expected_rng.gameplay.below(13).unwrap();
+        expected_rng.gameplay.below(12).unwrap();
     }
     let mut replay = g.clone();
     religion::apply(&r, &mut g, PlayerId(0), cmd.clone());
@@ -569,8 +569,8 @@ fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
     }));
     let check_damage = |game: &Game, delta: i32| {
         let mut expected_rng = game.rng.clone();
-        let roll = 24 + expected_rng.gameplay.below(13).unwrap();
-        let counterroll = 24 + expected_rng.gameplay.below(13).unwrap();
+        let roll = 24 + expected_rng.gameplay.below(12).unwrap();
+        let counterroll = 24 + expected_rng.gameplay.below(12).unwrap();
         let mut sim = Simulator {
             rules: Arc::clone(&rules),
             game: game.clone(),
@@ -1554,8 +1554,8 @@ fn assert_theological_damage(
         game: game.clone(),
     };
     let mut rng = game.rng.gameplay.clone();
-    let attack_roll = 24 + rng.below(13).unwrap();
-    let defense_roll = 24 + rng.below(13).unwrap();
+    let attack_roll = 24 + rng.below(12).unwrap();
+    let defense_roll = 24 + rng.below(12).unwrap();
     let command = c6_sim::Command::System(systems::SystemCommand::Religion(
         Command::TheologicalCombat { attacker, defender },
     ));

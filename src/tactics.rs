@@ -496,13 +496,9 @@ impl DefensiveStrikePlan {
             )
             + crate::engine::terrain_and_fortification_defense(rules, game, target)
             + crate::diplomacy::defensive_unit_bonus(game, owner, plot);
-        let strength_difference = strength - defense;
         let mut events = Vec::new();
-        let roll = match site {
-            FortifiedSiteId::City(_) => roll_damage_base(&mut game.rng.gameplay),
-            FortifiedSiteId::District(_) => 24 + game.rng.gameplay.below(13).unwrap(),
-        };
-        let damage = combat_damage(strength_difference, roll);
+        let roll = roll_damage_base(&mut game.rng.gameplay);
+        let damage = CombatDamageRoll::from_strengths(strength, defense, roll).against_unit();
         let lost = hp <= damage;
         let location = match site {
             FortifiedSiteId::City(_) => crate::diplomacy::BattleLocation::CityCenter {

@@ -125,8 +125,8 @@ fn dogfight_counts_each_visibility_advantage_once() {
     patrol(&mut g, defender, 3);
 
     let mut expected_rng = g.rng.clone();
-    let attack_roll = 24 + expected_rng.gameplay.below(13).unwrap();
-    let defense_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let attack_roll = 24 + expected_rng.gameplay.below(12).unwrap();
+    let defense_roll = 24 + expected_rng.gameplay.below(12).unwrap();
     for (owner, advantage) in [(PlayerId(0), 3), (PlayerId(1), -3)] {
         let mut sim = Simulator {
             rules: r.clone().into(),
@@ -160,8 +160,8 @@ fn fighter_interception_counts_alliance_strength_only_in_a_shared_war() {
     military_alliance(&mut g, PlayerId(1), PlayerId(0));
 
     let mut expected_rng = g.rng.clone();
-    let interception_roll = 24 + expected_rng.gameplay.below(13).unwrap();
-    let retaliation_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let interception_roll = 24 + expected_rng.gameplay.below(12).unwrap();
+    let retaliation_roll = 24 + expected_rng.gameplay.below(12).unwrap();
     // The interceptor has +5 from the shared war, and the attacking fighter has +3 from Printing.
     for (shared_war, advantage) in [(true, 2), (false, -3)] {
         let mut sim = Simulator {
@@ -213,8 +213,8 @@ fn fighter_interception_selects_by_live_strength_before_support() {
     g.units.get_mut(supporter).unwrap().hp = 70;
 
     let mut expected_rng = g.rng.clone();
-    let interception_roll = 24 + expected_rng.gameplay.below(13).unwrap();
-    let retaliation_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let interception_roll = 24 + expected_rng.gameplay.below(12).unwrap();
+    let retaliation_roll = 24 + expected_rng.gameplay.below(12).unwrap();
     let command =
         c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(Command::Strike {
             unit: attacker,
@@ -277,8 +277,8 @@ fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
     r.units.get_mut("tank").unwrap().melee = 80;
 
     let mut expected_rng = g.rng.clone();
-    let interception_roll = 24 + expected_rng.gameplay.below(13).unwrap();
-    let bombardment_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let interception_roll = 24 + expected_rng.gameplay.below(12).unwrap();
+    let bombardment_roll = 24 + expected_rng.gameplay.below(12).unwrap();
     let actor = PlayerId(0);
     let strike = Command::Strike {
         unit: bomber,
@@ -336,8 +336,8 @@ fn city_strike_applies_attacking_alliance_bonus_and_visibility_margin() {
     r.units.get_mut("bomber").unwrap().bombard =
         c6_sim::tactics::city_defense_strength(&r, &g, target);
     let mut expected_rng = g.rng.clone();
-    let inner_roll = 24 + expected_rng.gameplay.below(13).unwrap();
-    let wall_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let inner_roll = 24 + expected_rng.gameplay.below(12).unwrap();
+    let wall_roll = 24 + expected_rng.gameplay.below(12).unwrap();
     for (ally, enemy, advantage) in [
         (PlayerId(0), PlayerId(1), 2),
         (PlayerId(1), PlayerId(0), -3),
@@ -356,7 +356,8 @@ fn city_strike_applies_attacking_alliance_bonus_and_visibility_margin() {
         )
         .unwrap();
         let city = sim.game.cities.get(target).unwrap();
-        assert_eq!(city.hp, 200 - combat_damage(advantage, inner_roll) / 2);
+        let inner_damage = (combat_damage(advantage, inner_roll) + 1) / 2;
+        assert_eq!(city.hp, 200 - inner_damage);
         assert_eq!(
             city.outer_defense.damage,
             50 + combat_damage(advantage, wall_roll) as u32
@@ -375,7 +376,7 @@ fn air_strike_strength_distinguishes_land_units_from_ships() {
     let ship = unit(&mut g, 1, "frigate", 2);
     let land = unit(&mut g, 1, "tank", 3);
     let mut expected_rng = g.rng.clone();
-    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let roll = 24 + expected_rng.gameplay.below(12).unwrap();
 
     for (kind, land_modifier) in [
         ("bomber", -17),
@@ -465,16 +466,17 @@ fn air_strikes_resolve_city_and_encampment_defense_layers_separately() {
                 let before = fortifications::site(&rules, &game, site).unwrap();
                 assert_eq!(before.capacity, capacity);
                 let mut expected_rng = game.rng.clone();
-                let inner_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+                let inner_roll = 24 + expected_rng.gameplay.below(12).unwrap();
                 let raw_inner = combat_damage(modifier, inner_roll);
                 let (outer, inner) = if prior_damage == capacity {
-                    (0, raw_inner)
+                    (0, raw_inner.min(before.inner_max))
                 } else {
-                    let wall_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+                    let wall_roll = 24 + expected_rng.gameplay.below(12).unwrap();
                     let raw_outer = combat_damage(modifier, wall_roll);
+                    let wall_protection = (256 * before.remaining / capacity) as i32;
                     (
-                        ((raw_outer * wall_percent / 100).max(1) as u32).min(before.remaining),
-                        (raw_inner * prior_damage as i32 / capacity as i32).max(1),
+                        (raw_outer.min(before.inner_max) * wall_percent / 100) as u32,
+                        (raw_inner - raw_inner * wall_protection / 256).clamp(1, before.inner_max),
                     )
                 };
                 let mut sim = Simulator {
@@ -495,7 +497,11 @@ fn air_strikes_resolve_city_and_encampment_defense_layers_separately() {
                 let case = format!(
                     "{kind} striking {target:?} with {prior_damage}/{capacity} wall damage"
                 );
-                assert_eq!(after.damage, prior_damage + outer, "{case}");
+                assert_eq!(
+                    after.damage,
+                    prior_damage + outer.min(before.remaining),
+                    "{case}"
+                );
                 assert_eq!(after.inner_hp, before.inner_hp - inner, "{case}");
                 assert_eq!(after.last_attack_round, Some(sim.game.turn), "{case}");
                 assert_eq!(sim.game.rng, expected_rng, "{case}");
@@ -548,7 +554,7 @@ fn dogfight_discovery_execution_and_snapshot_state() {
     assert_eq!(sim.game.rng.policy, before.policy);
     let mut expected = before.gameplay;
     for _ in 0..2 {
-        expected.below(13).unwrap();
+        expected.below(12).unwrap();
     }
     assert_eq!(sim.game.rng.gameplay, expected);
     // Restore the same pre-encounter input via serialized authoritative state.
@@ -617,7 +623,7 @@ fn fighter_and_aa_are_distinct_and_depleted_patrol_intercepts_repeatedly() {
     let mut expected = before.gameplay;
     // AA damage, fighter damage, reciprocal fighter damage, surviving bomber strike.
     for _ in 0..4 {
-        expected.below(13).unwrap();
+        expected.below(12).unwrap();
     }
     assert_eq!(sim.game.rng.gameplay, expected);
     let hp = sim.game.units.get(d).unwrap().hp;
@@ -1025,12 +1031,12 @@ fn interception_diverts_direct_dogfight_from_intended_patrol() {
     assert!(sim.game.units.get(interceptor).unwrap().hp < 100);
     let attacker = sim.game.units.get(attacker).unwrap();
     let mut expected = before;
-    let interception_roll = 24 + expected.gameplay.below(13).unwrap();
+    let interception_roll = 24 + expected.gameplay.below(12).unwrap();
     assert_eq!(attacker.hp, 100 - combat_damage(10, interception_roll));
     assert_eq!(attacker.attacks_remaining, 0);
     assert_eq!(attacker.movement, c6_sim::MovementPoints::ZERO);
     // The intended target is excluded from interception and cannot support
     // the other fighter. The remaining draw is for reciprocal damage.
-    expected.gameplay.below(13).unwrap();
+    expected.gameplay.below(12).unwrap();
     assert_eq!(sim.game.rng, expected);
 }

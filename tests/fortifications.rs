@@ -1,4 +1,4 @@
-//! Tests of the declared approximate profile, not original-engine parity.
+//! Combat and lifecycle regressions for fortified sites.
 #[path = "support/fortified_sites.rs"]
 mod support;
 use c6_sim::{
@@ -465,16 +465,13 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
     activate(&mut sim, actor);
     sim.game.rng.gameplay.state = 20;
 
-    for (command, outcomes, roll) in [
-        (tactics::Command::CityRangedAttack { city, target }, 12, 24),
-        (
-            tactics::Command::DistrictRangedAttack { district, target },
-            13,
-            36,
-        ),
+    for command in [
+        tactics::Command::CityRangedAttack { city, target },
+        tactics::Command::DistrictRangedAttack { district, target },
     ] {
         let mut expected_rng = sim.game.rng.clone();
-        assert_eq!(24 + expected_rng.gameplay.below(outcomes).unwrap(), roll);
+        let roll = 24 + expected_rng.gameplay.below(12).unwrap();
+        assert_eq!(roll, 24);
         for (hills, feature, fortified_turns, bonus) in [
             (false, None, 0, 0),
             (true, None, 0, 3),
@@ -910,12 +907,13 @@ fn inner_damage_uses_each_sites_pre_attack_outer_defense_integrity() {
     walls(&mut s.game, city, 1);
     for site in [S::City(city), S::District(encampment)] {
         let inner_max = view(&s, site).inner_max;
-        for (old_wall_damage, wall_percent, expected_wall, expected_inner) in [
-            (0, 15, 6, 1),
-            (0, 100, 40, 1),
-            (50, 50, 20, 37),
-            (99, 15, 1, 73),
-            (100, 15, 0, 74),
+        for (old_wall_damage, wall_percent, raw_inner, expected_wall, expected_inner) in [
+            (0, 15, 74, 6, 1),
+            (0, 100, 74, 40, 1),
+            (50, 50, 25, 20, 13),
+            (90, 50, 30, 10, 28),
+            (99, 15, 74, 1, 74),
+            (100, 15, 74, 0, 74),
         ] {
             f::set_inner(&mut s.game, site, inner_max);
             f::outer_mut(&mut s.game, site).unwrap().damage = old_wall_damage;
@@ -924,7 +922,7 @@ fn inner_damage_uses_each_sites_pre_attack_outer_defense_integrity() {
                 &mut s.game,
                 site,
                 f::Damage {
-                    inner_amount: 74,
+                    inner_amount: raw_inner,
                     wall_amount: 40,
                     wall_percent,
                     bypass: false,
@@ -965,7 +963,7 @@ fn inner_damage_uses_each_sites_pre_attack_outer_defense_integrity() {
 fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
     for (wall_tier, wall_damage, siege_tower, expected_inner, expected_outer) in [
         (0, 0, false, 169, 0),
-        (1, 50, false, 185, 54),
+        (1, 50, false, 184, 54),
         (1, 50, true, 169, 50),
     ] {
         let (mut sim, _, _, _, _) = fixture();
@@ -1009,42 +1007,123 @@ fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
 }
 
 #[test]
-fn city_outer_defenses_attenuate_large_rolls_before_clamping() {
+fn city_outer_defenses_scale_damage_after_the_garrison_cap() {
     let (mut sim, _, _, _, _) = fixture();
     let city = siege_city(&sim);
     let site = S::City(city);
     let target = view(&sim, site).plot;
     let origin = sim.game.board.neighbors(target)[0];
-    walls(&mut sim.game, city, 2);
+    walls(&mut sim.game, city, 1);
+    f::outer_mut(&mut sim.game, site).unwrap().damage = 50;
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
-    rules.buildings.get_mut("ancient_walls").unwrap().defense = 1_000_000_000;
-    rules.buildings.get_mut("medieval_walls").unwrap().defense = 2_000_000_000;
-    let attack_strength = tactics::city_defense_strength(rules, &sim.game, city) + 550;
-    rules.units.get_mut("warrior").unwrap().melee = attack_strength;
+    let defense = tactics::city_defense_strength(rules, &sim.game, city);
+    rules.units.get_mut("warrior").unwrap().melee = defense + 50;
     let attacker = unit(&mut sim, 0, "warrior", origin);
-    sim.game.rng.gameplay.state = 42;
-    // The third base roll is 30. Fifteen percent of round(30 * exp(22))
-    // exceeds the damage cap. Starting at i32::MAX would deal 322,122,547.
-    // With one HP of walls missing, the second base roll of 31 deals 37 garrison damage.
-    for (prior_wall_damage, expected_inner_hp) in [(0, 199), (1, 163)] {
-        let mut trial = Simulator {
-            rules: sim.rules.clone(),
-            game: sim.game.clone(),
-        };
-        f::outer_mut(&mut trial.game, site).unwrap().damage = prior_wall_damage;
-        trial
-            .execute(
-                PlayerId(0),
-                attack(attacker, AttackTarget::City(city), AttackMode::Melee),
-            )
+    sim.game.rng.gameplay.state = 5;
+    let mut expected_rng = sim.game.rng.clone();
+    assert_eq!(
+        [0; 3].map(|_| 24 + expected_rng.gameplay.below(12).unwrap()),
+        [26, 28, 35]
+    );
+
+    sim.execute(
+        PlayerId(0),
+        attack(attacker, AttackTarget::City(city), AttackMode::Melee),
+    )
+    .unwrap();
+    let after = view(&sim, site);
+    // A raw Outer Defenses roll of 247 caps at 200 before the 15% multiplier.
+    assert_eq!(after.damage, 80);
+    assert_eq!(after.inner_hp, 101);
+    assert_eq!(sim.game.units.get(attacker).unwrap().hp, 96);
+    assert_eq!(sim.game.rng, expected_rng);
+}
+
+#[test]
+fn encampment_wall_percent_uses_capped_damage_and_can_round_to_zero() {
+    for (kind, mode, difference, prior_wall_damage, inner_damage, wall_damage) in [
+        ("warrior", AttackMode::Melee, 40, 50, 72, 15),
+        ("archer", AttackMode::Ranged, 40, 25, 36, 50),
+        ("archer", AttackMode::Ranged, -80, 50, 1, 0),
+    ] {
+        let (mut sim, _, city, encampment, _) = fixture();
+        let site = S::District(encampment);
+        let target = view(&sim, site).plot;
+        let origin = sim
+            .game
+            .board
+            .neighbors(target)
+            .into_iter()
+            .find(|p| sim.game.board.get(*p).unwrap().district.is_none())
             .unwrap();
+        walls(&mut sim.game, city, 1);
+        f::outer_mut(&mut sim.game, site).unwrap().damage = prior_wall_damage;
+        sim.game
+            .systems
+            .tactics
+            .strongest_melee
+            .insert(PlayerId(1), 110);
+        let rules = std::sync::Arc::make_mut(&mut sim.rules);
+        let defense = f::district_defense(rules, &sim.game, encampment);
+        let definition = rules.units.get_mut(kind).unwrap();
+        let draws = if mode == AttackMode::Melee {
+            definition.melee = defense + difference;
+            3
+        } else {
+            definition.ranged = defense + difference + 17;
+            2
+        };
+
+        let attacker = unit(&mut sim, 0, kind, origin);
+        sim.game.rng.gameplay.state = 1586;
+        let mut expected_rng = sim.game.rng.clone();
+        for _ in 0..draws {
+            assert_eq!(24 + expected_rng.gameplay.below(12).unwrap(), 30);
+        }
+        sim.execute(
+            PlayerId(0),
+            attack(attacker, AttackTarget::District(encampment), mode),
+        )
+        .unwrap();
+
+        let after = view(&sim, site);
+        assert_eq!(after.inner_hp, 100 - inner_damage, "{mode:?} {difference}");
         assert_eq!(
-            view(&trial, site).damage,
-            prior_wall_damage + i32::MAX as u32
+            after.damage,
+            prior_wall_damage + wall_damage,
+            "{mode:?} {difference}"
         );
-        assert_eq!(view(&trial, site).inner_hp, expected_inner_hp);
-        assert_eq!(trial.game.units.get(attacker).unwrap().hp, 99);
+        assert_eq!(sim.game.rng, expected_rng);
     }
+}
+
+#[test]
+fn zero_effective_attack_strength_deals_minimum_garrison_damage_after_drawing() {
+    let (mut sim, _, _, encampment, _) = fixture();
+    let site = S::District(encampment);
+    let origin = sim.game.board.neighbors(view(&sim, site).plot)[0];
+    // The ordinary ranged penalty against a district is 17.
+    std::sync::Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("archer")
+        .unwrap()
+        .ranged = 17;
+    let attacker = unit(&mut sim, 0, "archer", origin);
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.below(12).unwrap();
+
+    sim.execute(
+        PlayerId(0),
+        attack(
+            attacker,
+            AttackTarget::District(encampment),
+            AttackMode::Ranged,
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(view(&sim, site).inner_hp, 99);
+    assert_eq!(sim.game.rng, expected_rng);
 }
 
 #[test]

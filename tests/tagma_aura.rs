@@ -308,8 +308,8 @@ fn theological_attacker_and_defender_use_same_aura_query_and_damage_formula() {
             .insert("debater".into());
         g.units.get_mut(a).unwrap().hp = 90;
         let mut expected_rng = g.rng.clone();
-        let roll = 24 + expected_rng.gameplay.below(13).unwrap();
-        let counterroll = 24 + expected_rng.gameplay.below(13).unwrap();
+        let roll = 24 + expected_rng.gameplay.below(12).unwrap();
+        let counterroll = 24 + expected_rng.gameplay.below(12).unwrap();
         let mut plain = r.clone();
         plain.units.get_mut("tagma").unwrap().support_modifier = None;
         let mut boosted = Simulator::new(Arc::new(r), g.clone()).unwrap();

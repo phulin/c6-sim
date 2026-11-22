@@ -10,6 +10,7 @@ use crate::{
     rock_bands,
     rules::{Domain, Ruleset},
     systems::SystemCommand,
+    tactics::CombatDamageRoll,
 };
 use std::{borrow::Borrow, collections::BTreeSet};
 
@@ -1933,7 +1934,6 @@ fn combat(
         AttackTarget::City(c) => crate::tactics::city_defense_strength(rules, game, *c),
         AttackTarget::District(d) => crate::fortifications::district_defense(rules, game, *d),
     };
-    // Approximate Civ-style exponential damage; one independent gameplay draw per damage roll.
     let support_target = defender
         .as_ref()
         .is_some_and(|u| rules.units[&u.kind].class == crate::rules::UnitClass::Support);
@@ -1941,27 +1941,30 @@ fn combat(
         query::OccupancyLayer::for_unit(rules, &u.kind, u.embarked)
             == Some(query::OccupancyLayer::EmbarkedCombat)
     });
+    let nonpositive_defender_base = defender.as_ref().is_some_and(|unit| {
+        crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner)
+            .unwrap_or(rules.units[&unit.kind].melee)
+            <= 0
+    });
     let city_melee = !ranged && matches!(target, AttackTarget::City(_));
     // City Center melee consumes all three rolls even if there are no Outer Defenses.
     let mut roll = || crate::tactics::roll_damage_base(&mut game.rng.gameplay);
     let city_retaliation_roll = city_melee.then(&mut roll);
-    let rolled_damage = if support_target {
-        if ranged {
-            65
-        } else {
-            i64::from(defender.as_ref().unwrap().hp.max(1))
-        }
+    let rolled_damage = if support_target && !ranged {
+        CombatDamageRoll::Rounded(i64::from(defender.as_ref().unwrap().hp))
+    } else if nonpositive_defender_base {
+        CombatDamageRoll::Rounded(65)
     } else {
-        crate::tactics::rounded_combat_damage(attack - defense, roll())
+        CombatDamageRoll::from_strengths(attack, defense, roll())
     };
     let retaliation = if ranged || support_target || embarked_defender {
         0
     } else {
         let roll = city_retaliation_roll.unwrap_or_else(&mut roll);
-        crate::tactics::combat_damage(defense - attack, roll)
+        CombatDamageRoll::from_strengths(defense, attack, roll).against_unit()
     };
     let city_wall_roll = city_melee.then(roll);
-    let damage = rolled_damage.clamp(1, i64::from(i32::MAX)) as i32;
+    let damage = rolled_damage.against_unit();
     let knockback = opponent.map_or(crate::tactics::Knockback::None, |other| {
         crate::tactics::knockback_plan(rules, game, id, other, method, damage, retaliation)
     });
@@ -2085,10 +2088,7 @@ fn combat(
             let wall_amount = if facts.remaining > 0 && !bypass {
                 let roll = city_wall_roll
                     .unwrap_or_else(|| crate::tactics::roll_damage_base(&mut game.rng.gameplay));
-                Some(crate::tactics::rounded_combat_damage(
-                    attack - defense,
-                    roll,
-                ))
+                Some(CombatDamageRoll::from_strengths(attack, defense, roll))
             } else {
                 None
             };

@@ -264,7 +264,7 @@ fn land_ranged_attacks_apply_the_naval_strength_penalty() {
     for (attacker_kind, defender_kind, target_terrain, embarked, damage) in [
         ("archer", "galley", Terrain::Coast, false, 13),
         ("archer", "warrior", Terrain::Grassland, false, 25),
-        ("archer", "warrior", Terrain::Coast, true, 83),
+        ("archer", "warrior", Terrain::Coast, true, 81),
         ("quadrireme", "galley", Terrain::Coast, false, 25),
     ] {
         let (mut rules, mut game) = fixture();
@@ -311,7 +311,7 @@ fn land_ranged_attacks_apply_the_naval_strength_penalty() {
 fn siege_bombard_strength_penalty_applies_to_land_units() {
     for (kind, terrain, damage) in [
         ("warrior", Terrain::Grassland, 23),
-        ("galley", Terrain::Coast, 46),
+        ("galley", Terrain::Coast, 45),
     ] {
         let (mut rules, mut game) = fixture();
         let from = PlotId(0);

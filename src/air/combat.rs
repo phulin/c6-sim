@@ -292,10 +292,11 @@ fn encounter(rules: &Ruleset, game: &mut Game, encounter: Encounter, trace: &mut
     let d = game.units.get(defender).unwrap().clone();
     let ak = crate::engine::defeat::Killer::unit(game, attacker);
     let dk = crate::engine::defeat::Killer::unit(game, defender);
-    let damage =
-        crate::tactics::combat_damage(attack - defense, 24 + game.rng.gameplay.below(13).unwrap());
+    let roll = roll_damage_base(&mut game.rng.gameplay);
+    let damage = CombatDamageRoll::from_strengths(attack, defense, roll).against_unit();
     let retaliation = if fighter {
-        crate::tactics::combat_damage(defense - attack, 24 + game.rng.gameplay.below(13).unwrap())
+        let roll = roll_damage_base(&mut game.rng.gameplay);
+        CombatDamageRoll::from_strengths(defense, attack, roll).against_unit()
     } else {
         0
     };
