@@ -73,6 +73,13 @@ impl ResearchKind {
         }
     }
 
+    pub(crate) fn insert_boost(self, player: &mut Player, key: &str) {
+        match self {
+            Self::Technology => player.boosted_techs.insert_key(key),
+            Self::Civic => player.boosted_civics.insert_key(key),
+        };
+    }
+
     pub const fn repeatable_key(self) -> &'static str {
         match self {
             Self::Technology => "future_tech",
@@ -560,10 +567,7 @@ fn grant_boost_at_price(
     let bonus = crate::civilization::research_boost_percent(rules, player, civic) - 40
         + crate::environment::research_boost_bonus(game, actor, civic);
     let player = game.players.get_mut(actor).unwrap();
-    match kind {
-        ResearchKind::Technology => player.boosted_techs.insert(key.into()),
-        ResearchKind::Civic => player.boosted_civics.insert(key.into()),
-    };
+    kind.insert_boost(player, key);
     let credit = match source {
         BoostSource::Explicit(Some(percent)) | BoostSource::Team(Some(percent), _) => {
             stock_boost_credit(price, percent, bonus)

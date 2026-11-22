@@ -423,15 +423,13 @@ pub(super) fn prepare_boost(
     }
     let percent =
         civilization::research_boost_percent(rules, player, kind.is_civic()).clamp(0, 100);
-    if kind.is_civic() {
-        player.boosted_civics.insert(key.into());
-    } else {
-        player.boosted_techs.insert(key.into());
-        if civilization::traits::has(rules, player, civilization::traits::Trait::EnumaAnuEnlil) {
-            player.technologies.insert(key.into());
-            player.era = player.era.max(rules.technologies[key].era);
-            return Ok(());
-        }
+    kind.insert_boost(player, key);
+    if !kind.is_civic()
+        && civilization::traits::has(rules, player, civilization::traits::Trait::EnumaAnuEnlil)
+    {
+        kind.insert_completion(player, key);
+        player.era = player.era.max(rules.technologies[key].era);
+        return Ok(());
     }
     let investment = (i64::from(cost) * i64::from(percent) / 100) as i32;
     if investment > 0 {

@@ -1,4 +1,4 @@
-use crate::research::membership::{CivicId, Completions, TechnologyId};
+use crate::research::membership::{CivicId, ResearchMembership, TechnologyId};
 pub use crate::rules::compiled_units::UnitKind;
 use crate::{
     hex::Board,
@@ -197,10 +197,10 @@ pub struct Player {
     pub faith: i32,
     pub research: crate::research::ResearchTrack,
     pub civic_research: crate::research::ResearchTrack,
-    pub technologies: Completions<TechnologyId>,
-    pub civics: Completions<CivicId>,
-    pub boosted_techs: BTreeSet<Key>,
-    pub boosted_civics: BTreeSet<Key>,
+    pub technologies: ResearchMembership<TechnologyId>,
+    pub civics: ResearchMembership<CivicId>,
+    pub boosted_techs: ResearchMembership<TechnologyId>,
+    pub boosted_civics: ResearchMembership<CivicId>,
     pub government: Key,
     pub government_history: BTreeMap<Key, u32>,
     /// Adoption order within each installed tier; counts cannot reconstruct it.

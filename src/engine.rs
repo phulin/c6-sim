@@ -83,7 +83,7 @@ impl DecisionSession<'_> {
             rules: Arc::clone(self.rules),
             game: self.game.clone(),
         };
-        Compiled::unbind_completions(&mut oracle.game);
+        Compiled::unbind_membership(&mut oracle.game);
         crate::research_boosts::untrack(&mut oracle.game);
         let command_description = format!("{command:?}");
         let expected = oracle.execute(actor, command.clone());
@@ -271,6 +271,10 @@ mod publication_tests {
             let legal = session.decision_frame().unwrap();
             let named_legal = named.decision_frame().unwrap();
             assert_eq!(
+                legal.observation().domains.research_trees,
+                named_legal.observation().domains.research_trees,
+            );
+            assert_eq!(
                 legal.action_space().representative_commands(),
                 named_legal.action_space().representative_commands(),
             );
@@ -313,13 +317,21 @@ mod publication_tests {
         compare(&mut managed, &mut named, policies);
 
         for simulator in [&mut managed, &mut named] {
-            Arc::make_mut(&mut simulator.rules).technologies.insert(
-                "aaa_custom".into(),
-                ResearchDef {
-                    cost: 100,
-                    ..Default::default()
-                },
-            );
+            for (kind, key) in [(technology, "writing"), (civic, "foreign_trade")] {
+                assert!(
+                    research::grant_boost(&simulator.rules, &mut simulator.game, actor, key, kind,)
+                        .unwrap()
+                );
+            }
+            let rules = Arc::make_mut(&mut simulator.rules);
+            let custom = ResearchDef {
+                cost: 100,
+                ..Default::default()
+            };
+            rules
+                .technologies
+                .insert("aaa_custom".into(), custom.clone());
+            rules.civics.insert("aaa_custom".into(), custom);
         }
         let saved = managed.snapshot_json().unwrap();
         assert_eq!(saved, named.snapshot_json().unwrap());
@@ -333,6 +345,8 @@ mod publication_tests {
         compare(&mut managed, &mut restored, command);
         let player = managed.game.players.get(actor).unwrap();
         assert!(player.technologies.contains("writing"));
+        assert!(player.boosted_techs.contains("writing"));
+        assert!(player.boosted_civics.contains("foreign_trade"));
         assert_eq!(
             managed.snapshot_json().unwrap(),
             restored.snapshot_json().unwrap()
@@ -565,7 +579,7 @@ impl Simulator {
     pub fn decision_session(&mut self) -> DecisionSession<'_> {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
-        research.bind_completions(&mut self.game);
+        research.bind_membership(&mut self.game);
         let unit_names = self.game.bind_unit_types(&self.rules);
         DecisionSession {
             rules: &self.rules,

@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::membership::{CivicId, Completions, Domain, Domains, TechnologyId};
+use super::membership::{CivicId, Domain, Domains, ResearchMembership, TechnologyId};
 use super::{ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
 use crate::{
     ids::Id,
@@ -280,17 +280,21 @@ impl Compiled {
         }
     }
 
-    pub(crate) fn bind_completions(&self, game: &mut Game) {
+    pub(crate) fn bind_membership(&self, game: &mut Game) {
         for (_, player) in game.players.iter_mut() {
             player.technologies.bind(&self.technologies.domain);
             player.civics.bind(&self.civics.domain);
+            player.boosted_techs.bind(&self.technologies.domain);
+            player.boosted_civics.bind(&self.civics.domain);
         }
     }
 
-    pub(crate) fn unbind_completions(game: &mut Game) {
+    pub(crate) fn unbind_membership(game: &mut Game) {
         for (_, player) in game.players.iter_mut() {
             player.technologies.unbind();
             player.civics.unbind();
+            player.boosted_techs.unbind();
+            player.boosted_civics.unbind();
         }
     }
 
@@ -385,29 +389,29 @@ impl<I: Id> IndexedTrack<I> {
 
     fn next_item(
         &self,
-        completed: &Completions<I>,
-        boosted: &BTreeSet<Key>,
+        completed: &ResearchMembership<I>,
+        boosted: &ResearchMembership<I>,
         destination: &str,
     ) -> Option<&str> {
         let destination = self.domain.id(destination)?;
         let node = self.nodes[destination.index()].as_ref()?;
-        let key = self.key(destination);
         let completed = completed.lookup(&self.domain);
+        let boosted = boosted.lookup(&self.domain);
         let is_completed = |id| completed.contains(id, || self.key(id));
         if is_completed(destination) {
             return None;
         }
         if node.prerequisites.is_empty() {
-            return Some(key);
+            return Some(self.key(destination));
         }
-        if node.future && !boosted.contains(key) {
+        if node.future && !boosted.contains(destination, || self.key(destination)) {
             // An unboosted Future Era destination is disclosed only when
             // its entire immediate prerequisite list is already complete.
             return node
                 .prerequisites
                 .iter()
                 .all(|&id| is_completed(id))
-                .then_some(key);
+                .then(|| self.key(destination));
         }
 
         let mut visits = vec![Visit::Unseen; self.nodes.len() + self.undefined_keys.len()];
@@ -432,7 +436,7 @@ impl<I: Id> IndexedTrack<I> {
             }
             if count == 0 {
                 ready.push(Reverse(id));
-            } else if node.future && !boosted.contains(self.key(id)) {
+            } else if node.future && !boosted.contains(id, || self.key(id)) {
                 return None;
             }
             visits[id.index()] = Visit::Pending(count);
@@ -460,10 +464,11 @@ impl<I: Id> IndexedTrack<I> {
         &self,
         game: &Game,
         player: &Player,
-        completed: &Completions<I>,
-        boosted: &BTreeSet<Key>,
+        completed: &ResearchMembership<I>,
+        boosted: &ResearchMembership<I>,
     ) -> Graph {
         let completed = completed.lookup(&self.domain);
+        let boosted = boosted.lookup(&self.domain);
         let unfinished = |id: I| !completed.contains(id, || self.key(id));
         let mut ready = Vec::new();
         let mut prerequisites_left: Vec<_> = self
@@ -480,7 +485,7 @@ impl<I: Id> IndexedTrack<I> {
                     .count();
                 if count == 0 {
                     ready.push(id);
-                } else if node.future && !boosted.contains(self.key(id)) {
+                } else if node.future && !boosted.contains(id, || self.key(id)) {
                     return None;
                 }
                 Some(count)
@@ -662,12 +667,14 @@ mod tests {
             .into();
 
         let compiled = Compiled::new(&rules, &game);
-        compiled.bind_completions(&mut game);
+        compiled.bind_membership(&mut game);
         let mut player = game.players.get(game.active_player).unwrap().clone();
         let check = |player: &Player, expected: [Option<&str>; 3]| {
             let mut named = player.clone();
             named.technologies.unbind();
             named.civics.unbind();
+            named.boosted_techs.unbind();
+            named.boosted_civics.unbind();
             let projection = compiled.observe(&game, player);
             assert_eq!(projection, observe(&rules, &game, &named));
             for ((kind, key), expected) in [
@@ -695,6 +702,14 @@ mod tests {
 
         check(&player, [None; 3]);
         player.boosted_civics.insert("future_civic".into());
+        player.boosted_civics.insert("foreign_inspiration".into());
+        let future = compiled.civics.domain.id("future_civic").unwrap();
+        assert!(
+            player
+                .boosted_civics
+                .lookup(&compiled.civics.domain)
+                .contains(future, || panic!("known ID"))
+        );
         player.technologies.insert("foreign_prerequisite".into());
         let projection = check(&player, [Some("animal_husbandry"), None, None]);
         assert_eq!(

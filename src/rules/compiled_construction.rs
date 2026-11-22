@@ -3,7 +3,7 @@ use crate::{
     ids::Id,
     model::{Player, UnitKind},
     query,
-    research::membership::{CivicId, CompletionLookup, Domain, Domains, TechnologyId},
+    research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
     unit_economy,
 };
 use std::cell::OnceCell;
@@ -29,7 +29,7 @@ impl<'r, I: Id> ResearchRequirement<'r, I> {
             .map_or(Self::Named(key), |id| Self::Installed { id, key })
     }
 
-    fn completed(&self, membership: &CompletionLookup<'_, I>) -> bool {
+    fn completed(&self, membership: &MembershipLookup<'_, I>) -> bool {
         match *self {
             Self::Installed { id, key } => membership.contains(id, || key),
             Self::Named(key) => membership.contains_undefined(key),
@@ -65,8 +65,8 @@ impl ResearchPrerequisites<'_> {
 }
 
 struct ResearchCompletions<'a> {
-    technologies: CompletionLookup<'a, TechnologyId>,
-    civics: CompletionLookup<'a, CivicId>,
+    technologies: MembershipLookup<'a, TechnologyId>,
+    civics: MembershipLookup<'a, CivicId>,
 }
 
 pub(super) struct Prerequisites<'r> {
@@ -336,14 +336,14 @@ mod tests {
         player.civics.insert("required_civic".into());
         check(player, (true, true));
 
-        research.bind_completions(&mut game);
+        research.bind_membership(&mut game);
         let player = game.players.get_mut(actor).unwrap();
         let memberships = decision_rules.construction.research_completions(player);
         assert!(matches!(
             memberships.technologies,
-            CompletionLookup::Bound(_)
+            MembershipLookup::Bound(_)
         ));
-        assert!(matches!(memberships.civics, CompletionLookup::Bound(_)));
+        assert!(matches!(memberships.civics, MembershipLookup::Bound(_)));
         check(player, (true, true));
         player.civics.insert("obsolete_civic".into());
         check(player, (false, true));
@@ -365,7 +365,7 @@ mod tests {
         let player = game.players.get_mut(actor).unwrap();
         player.technologies.remove("required_tech");
         player.technologies.insert("foreign_tech".into());
-        Compiled::new(&foreign, &game).bind_completions(&mut game);
+        Compiled::new(&foreign, &game).bind_membership(&mut game);
         let player = game.players.get_mut(actor).unwrap();
         check(player, (false, false));
         player.technologies.insert("required_tech".into());

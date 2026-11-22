@@ -84,9 +84,12 @@ impl Domains {
     }
 }
 
-/// Completed research, serialized as a lexical array of rule keys.
+/// Research membership serialized as a lexical array of rule keys.
 #[derive(Clone)]
-pub struct Completions<I>(Storage<I>);
+pub struct ResearchMembership<I>(Storage<I>);
+
+/// Research membership used to track completed Technology and Civics.
+pub type Completions<I> = ResearchMembership<I>;
 
 #[derive(Clone)]
 enum Storage<I> {
@@ -143,12 +146,12 @@ impl<I: Id> Bound<I> {
 }
 
 /// An indexed view can only read bits from the domain that produced its IDs.
-pub(crate) enum CompletionLookup<'a, I> {
+pub(crate) enum MembershipLookup<'a, I> {
     Bound(&'a Bound<I>),
-    ByName(&'a Completions<I>),
+    ByName(&'a ResearchMembership<I>),
 }
 
-impl<I: Id> CompletionLookup<'_, I> {
+impl<I: Id> MembershipLookup<'_, I> {
     pub(crate) fn contains<'a>(&self, id: I, key: impl FnOnce() -> &'a str) -> bool {
         match self {
             Self::Bound(set) if id.index() < set.domain.keys.len() => set.contains_id(id),
@@ -166,7 +169,7 @@ impl<I: Id> CompletionLookup<'_, I> {
     }
 }
 
-impl<I: Id> Completions<I> {
+impl<I: Id> ResearchMembership<I> {
     pub fn contains<Q: Ord + ?Sized>(&self, key: &Q) -> bool
     where
         Key: Borrow<Q>,
@@ -244,19 +247,27 @@ impl<I: Id> Completions<I> {
             .chain(bound.into_iter().flat_map(Bound::iter))
     }
 
-    pub fn union<'a>(&'a self, other: &'a BTreeSet<Key>) -> impl Iterator<Item = &'a Key> {
+    pub fn first(&self) -> Option<&Key> {
+        self.iter().next()
+    }
+
+    pub fn difference<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a Key> {
+        self.iter().filter(|key| !other.contains(*key))
+    }
+
+    pub fn union<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a Key> {
         merge_names(self.iter(), other.iter())
     }
 
-    pub(crate) fn lookup(&self, domain: &Arc<Domain<I>>) -> CompletionLookup<'_, I> {
+    pub(crate) fn lookup(&self, domain: &Arc<Domain<I>>) -> MembershipLookup<'_, I> {
         match &self.0 {
-            Storage::Bound(set) if Arc::ptr_eq(&set.domain, domain) => CompletionLookup::Bound(set),
-            _ => CompletionLookup::ByName(self),
+            Storage::Bound(set) if Arc::ptr_eq(&set.domain, domain) => MembershipLookup::Bound(set),
+            _ => MembershipLookup::ByName(self),
         }
     }
 
     pub(super) fn bind(&mut self, domain: &Arc<Domain<I>>) {
-        if matches!(self.lookup(domain), CompletionLookup::Bound(_)) {
+        if matches!(self.lookup(domain), MembershipLookup::Bound(_)) {
             return;
         }
         let mut bound = Self(Storage::Bound(Bound {
@@ -278,45 +289,45 @@ impl<I: Id> Completions<I> {
     }
 }
 
-impl<I> Default for Completions<I> {
+impl<I> Default for ResearchMembership<I> {
     fn default() -> Self {
         Self(Storage::Named(BTreeSet::new()))
     }
 }
 
-impl<I: Id> fmt::Debug for Completions<I> {
+impl<I: Id> fmt::Debug for ResearchMembership<I> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_set().entries(self.iter()).finish()
     }
 }
 
-impl<I: Id> PartialEq for Completions<I> {
+impl<I: Id> PartialEq for ResearchMembership<I> {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().eq(other.iter())
     }
 }
 
-impl<I: Id> Eq for Completions<I> {}
+impl<I: Id> Eq for ResearchMembership<I> {}
 
-impl<I> From<BTreeSet<Key>> for Completions<I> {
+impl<I> From<BTreeSet<Key>> for ResearchMembership<I> {
     fn from(keys: BTreeSet<Key>) -> Self {
         Self(Storage::Named(keys))
     }
 }
 
-impl<I, const N: usize> From<[Key; N]> for Completions<I> {
+impl<I, const N: usize> From<[Key; N]> for ResearchMembership<I> {
     fn from(keys: [Key; N]) -> Self {
         BTreeSet::from(keys).into()
     }
 }
 
-impl<I> FromIterator<Key> for Completions<I> {
+impl<I> FromIterator<Key> for ResearchMembership<I> {
     fn from_iter<T: IntoIterator<Item = Key>>(keys: T) -> Self {
         BTreeSet::from_iter(keys).into()
     }
 }
 
-impl<I: Id> Extend<Key> for Completions<I> {
+impl<I: Id> Extend<Key> for ResearchMembership<I> {
     fn extend<T: IntoIterator<Item = Key>>(&mut self, keys: T) {
         for key in keys {
             self.insert(key);
@@ -324,7 +335,7 @@ impl<I: Id> Extend<Key> for Completions<I> {
     }
 }
 
-impl<I: Id> Serialize for Completions<I> {
+impl<I: Id> Serialize for ResearchMembership<I> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.len()))?;
         for key in self.iter() {
@@ -334,7 +345,7 @@ impl<I: Id> Serialize for Completions<I> {
     }
 }
 
-impl<'de, I> Deserialize<'de> for Completions<I> {
+impl<'de, I> Deserialize<'de> for ResearchMembership<I> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         BTreeSet::deserialize(deserializer).map(Self::from)
     }
@@ -348,7 +359,7 @@ mod tests {
     fn bound_storage_roundtrips_with_lexical_names_and_retains_unknowns() {
         let definitions = (0..70).map(|i| (format!("rule_{i:02}"), ())).collect();
         let domain = Arc::new(Domain::<TechnologyId>::new(&definitions));
-        let mut completed: Completions<_> =
+        let mut completed: ResearchMembership<_> =
             ["rule_64", "aaa", "rule_63", "zzz"].map(Key::from).into();
         completed.bind(&domain);
         assert!(completed.insert("rule_63b".into()));
@@ -358,10 +369,18 @@ mod tests {
         assert_eq!(completed.len(), 5);
         let json = serde_json::to_string(&completed).unwrap();
         assert_eq!(json, r#"["aaa","rule_63","rule_63b","rule_64","zzz"]"#);
-        let restored: Completions<TechnologyId> = serde_json::from_str(&json).unwrap();
+        let restored: ResearchMembership<TechnologyId> = serde_json::from_str(&json).unwrap();
         assert!(matches!(restored.0, Storage::Named(_)));
         assert_eq!(completed, restored);
-        let boosted = ["rule_64", "rule_65"].map(Key::from).into();
+        let mut boosted = ResearchMembership::from(["rule_64", "rule_65"].map(Key::from));
+        boosted.bind(&domain);
+        assert_eq!(boosted.first().map(Key::as_str), Some("rule_64"));
+        assert!(
+            boosted
+                .difference(&completed)
+                .map(Key::as_str)
+                .eq(["rule_65"])
+        );
         assert!(
             completed
                 .union(&boosted)
@@ -382,7 +401,7 @@ mod tests {
         let second = Arc::new(Domain::<CivicId>::new(
             &[("a".into(), ()), ("b".into(), ()), ("c".into(), ())].into(),
         ));
-        let mut completed: Completions<_> = ["b", "c"].map(Key::from).into();
+        let mut completed: ResearchMembership<_> = ["b", "c"].map(Key::from).into();
         completed.bind(&first);
         let b = first.id("b").unwrap();
         assert!(completed.lookup(&first).contains(b, || panic!("known ID")));

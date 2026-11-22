@@ -295,13 +295,13 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
         crate::government::validate(rules, p, game.turn)?;
         crate::research::validate_player(rules, game, p)?;
         crate::space_race::validate_player(p, expedition_destination)?;
-        for k in p.technologies.iter().chain(&p.boosted_techs) {
+        for k in p.technologies.iter().chain(p.boosted_techs.iter()) {
             require(
                 rules.technologies.contains_key(k),
                 format!("unknown technology {k}"),
             )?;
         }
-        for k in p.civics.iter().chain(&p.boosted_civics) {
+        for k in p.civics.iter().chain(p.boosted_civics.iter()) {
             require(rules.civics.contains_key(k), format!("unknown civic {k}"))?;
         }
         for k in &p.policies {

@@ -738,10 +738,10 @@ pub(crate) fn prepare<'r>(
 
 fn dedication_baseline(game: &Game, actor: PlayerId, player: &Player) -> Vec<String> {
     let mut baseline = Vec::new();
-    for t in &player.boosted_techs {
+    for t in player.boosted_techs.iter() {
         baseline.push(format!("eureka:{t}"));
     }
-    for t in &player.boosted_civics {
+    for t in player.boosted_civics.iter() {
         baseline.push(format!("inspiration:{t}"));
     }
     for (id, d) in game
@@ -884,12 +884,12 @@ fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         .and_then(|e| e.dedication);
     if let Some(p) = game.players.get(actor) {
         if dedication == Some(Dedication::FreeInquiry) {
-            for t in &p.boosted_techs {
+            for t in p.boosted_techs.iter() {
                 milestones.push((format!("eureka:{t}"), 1));
             }
         }
         if dedication == Some(Dedication::PenBrushVoice) {
-            for t in &p.boosted_civics {
+            for t in p.boosted_civics.iter() {
                 milestones.push((format!("inspiration:{t}"), 1));
             }
         }
