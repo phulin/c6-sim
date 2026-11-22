@@ -186,6 +186,8 @@ fn buildings_pillaged_before_district_and_persist_repair() {
     let rules = sim.rules.clone();
     let before = sim.game.rng.clone();
     let science = c6_sim::query::city_yields(&rules, &sim.game, c).science;
+    let specialist_science = c6_sim::city_economy::specialist_yields(&rules, &sim.game, c).science;
+    assert_eq!(specialist_science, 200);
     assert_eq!(
         c6_sim::city_economy::specialist_slots(&rules, &sim.game, d),
         1
@@ -204,8 +206,12 @@ fn buildings_pillaged_before_district_and_persist_repair() {
         0
     );
     assert_eq!(
+        c6_sim::city_economy::specialist_yields(&rules, &sim.game, c).science,
+        0
+    );
+    assert_eq!(
         c6_sim::query::city_yields(&rules, &sim.game, c).science,
-        science - rules.buildings["library"].yields.science
+        science - rules.buildings["library"].yields.science - specialist_science
     );
 
     let snapshot = sim.snapshot_json().unwrap();

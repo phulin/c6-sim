@@ -2714,7 +2714,11 @@ mod tests {
             let plot = PlotId(i + 1);
             let city = game.cities.insert(City {
                 owner: city_owner,
-                founder: if i % 5 == 0 { rival } else { city_owner },
+                founder: if i.is_multiple_of(5) {
+                    rival
+                } else {
+                    city_owner
+                },
                 plot,
                 population: 2 + i % 4,
                 territory: [plot].into(),

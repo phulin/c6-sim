@@ -1487,10 +1487,23 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     district.buildings.set_pillaged("stave_church", true);
     assert_eq!(route_gold(&game), international_base + 400);
     assert_eq!(city_gold(&game), before + route_gold(&game));
+    assert_eq!(
+        c6_sim::city_economy::specialist_yields(&rules, &game, origin).faith,
+        200
+    );
 
     game.districts.get_mut(site).unwrap().pillaged = true;
     assert_eq!(route_gold(&game), international_base);
-    assert_eq!(city_gold(&game), before + route_gold(&game));
+    assert_eq!(
+        c6_sim::city_economy::specialist_yields(&rules, &game, origin),
+        Yields::ZERO
+    );
+    assert!(c6_sim::city_economy::citizen_tiles(&rules, &game, origin).is_empty());
+    let unemployed_gold = 100;
+    assert_eq!(
+        city_gold(&game),
+        before + route_gold(&game) + unemployed_gold
+    );
 
     let district = game.districts.get_mut(site).unwrap();
     district.pillaged = false;
