@@ -69,11 +69,15 @@ impl LoyaltyBreakdown {
     }
 
     pub fn population_units(&self) -> i32 {
-        self.population * LOYALTY_SCALE + self.population_fraction
+        self.population
+            .saturating_mul(LOYALTY_SCALE)
+            .saturating_add(self.population_fraction)
     }
 
     pub fn founder_grievances_units(&self) -> i32 {
-        self.founder_grievances * LOYALTY_SCALE + self.founder_grievances_fraction
+        self.founder_grievances
+            .saturating_mul(LOYALTY_SCALE)
+            .saturating_add(self.founder_grievances_fraction)
     }
 
     /// Change in whole points, truncated toward zero.
@@ -83,29 +87,35 @@ impl LoyaltyBreakdown {
 
     /// Change in units of 1/256 of a Loyalty point.
     pub fn total_units(&self) -> i32 {
-        let whole = self.population
-            + self.great_works
-            + self.districts
-            + self.infrastructure
-            + self.governor
-            + self.happiness
-            + self.starvation
-            + self.occupation
-            + self.founder_grievances
-            + self.monument
-            + self.religion
-            + self.policy
-            + self.governor_auras
-            + self.city_state
-            + self.free_city
-            + self.congress
-            + self.wonders
-            + self.civilization
-            + self.great_people;
-        whole * LOYALTY_SCALE
-            + self.population_fraction
-            + self.founder_grievances_fraction
-            + self.wonders_fraction
+        let points: i64 = [
+            self.population,
+            self.great_works,
+            self.districts,
+            self.infrastructure,
+            self.governor,
+            self.happiness,
+            self.starvation,
+            self.occupation,
+            self.founder_grievances,
+            self.monument,
+            self.religion,
+            self.policy,
+            self.governor_auras,
+            self.city_state,
+            self.free_city,
+            self.congress,
+            self.wonders,
+            self.civilization,
+            self.great_people,
+        ]
+        .into_iter()
+        .map(i64::from)
+        .sum();
+        let units = points * i64::from(LOYALTY_SCALE)
+            + i64::from(self.population_fraction)
+            + i64::from(self.founder_grievances_fraction)
+            + i64::from(self.wonders_fraction);
+        units.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     }
 }
 
