@@ -2,8 +2,12 @@
 use crate::{
     ids::*,
     model::*,
-    modifier::{Condition, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Value},
+    modifier::{
+        Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
+        Value,
+    },
     rules::{Requirements, Ruleset},
+    yields::Yields,
 };
 use std::collections::BTreeSet;
 
@@ -340,7 +344,7 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 require(game.cities.contains(city), "missing governor city")?;
             }
         }
-        validate_modifiers(rules, &p.modifiers)?;
+        validate_modifiers(rules, &p.modifiers, format_args!("player {}", id.0))?;
     }
     require(
         cities.len() == game.cities.len() && units.len() == game.units.len(),
@@ -439,7 +443,7 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
         if let Some(p) = &c.production {
             validate_production(rules, game, id, c, p)?;
         }
-        validate_modifiers(rules, &c.modifiers)?;
+        validate_modifiers(rules, &c.modifiers, format_args!("city {}", id.0))?;
     }
     require(
         districts.len() == game.districts.len(),
@@ -703,10 +707,57 @@ pub(crate) fn validate_modifier_condition(
         _ => Ok(()),
     }
 }
-fn validate_modifiers(rules: &Ruleset, modifiers: &[Modifier]) -> Result<(), String> {
-    modifiers
-        .iter()
-        .try_for_each(|m| validate_modifier_condition(rules, &m.condition))
+fn validate_modifiers(
+    rules: &Ruleset,
+    modifiers: &[Modifier],
+    source: std::fmt::Arguments<'_>,
+) -> Result<(), String> {
+    for (index, m) in modifiers.iter().enumerate() {
+        validate_modifier_condition(rules, &m.condition)
+            .map_err(|error| format!("{source} modifier [{index}]: {error}"))?;
+        // Match the supported recipients in the city, unit, trade and recurring Science queries.
+        let guidance = match (m.target, &m.effect) {
+            (Target::Player, Effect::TradeCapacity(_))
+            | (
+                Target::City,
+                Effect::FlatYields(_)
+                | Effect::YieldPercent(_)
+                | Effect::Amenities(_)
+                | Effect::Housing(_)
+                | Effect::ProductionPercent(_)
+                | Effect::DistrictAdjacencyPercent { .. },
+            )
+            | (
+                Target::Unit,
+                Effect::CombatStrength(_) | Effect::Movement(_) | Effect::ReligiousStrength(_),
+            ) => continue,
+            (Target::Player, Effect::YieldPercent(yields))
+                if (Yields {
+                    science: 0,
+                    ..*yields
+                }) == Yields::ZERO =>
+            {
+                continue;
+            }
+            (Target::Player, _) => {
+                "Player supports TradeCapacity and YieldPercent for recurring Science only. Use City for local yield effects."
+            }
+            (Target::City, _) => {
+                "City supports FlatYields, YieldPercent, Amenities, Housing, ProductionPercent and DistrictAdjacencyPercent."
+            }
+            (Target::Plot, _) => {
+                "Use WonderDef::modifier_rules with a typed Rule and RecipientKind::Plot for wonder tile yields, or use a typed improvement effect."
+            }
+            (Target::Unit, _) => {
+                "Unit supports CombatStrength, Movement and ReligiousStrength. Use UnitDef::support_modifier for a unit support aura."
+            }
+        };
+        return Err(format!(
+            "{source} modifier [{index}]: unsupported legacy modifier target {:?} with effect {:?}. {guidance}",
+            m.target, m.effect
+        ));
+    }
+    Ok(())
 }
 
 fn validate_city_or_plot_condition(
@@ -950,7 +1001,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             format!("invalid building dependency: {key}"),
         )?;
         validate_requirements(rules, &d.requirements)?;
-        validate_modifiers(rules, &d.modifiers)?;
+        validate_modifiers(rules, &d.modifiers, format_args!("building {key:?}"))?;
         for rule in &d.modifier_rules {
             validate_additive_city_yield_rule(rules, rule)
                 .map_err(|error| format!("invalid building modifier: {key}: {error}"))?;
@@ -1023,7 +1074,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             "invalid resource harvest definition",
         )?;
     }
-    for d in rules.governments.values() {
+    for (key, d) in &rules.governments {
         require(d.tier <= 4, "government tier outside 0–4")?;
         let a = &d.abilities;
         require(
@@ -1043,11 +1094,11 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
             "invalid government abilities",
         )?;
         validate_requirements(rules, &d.requirements)?;
-        validate_modifiers(rules, &d.modifiers)?;
+        validate_modifiers(rules, &d.modifiers, format_args!("government {key:?}"))?;
     }
     for (key, policy) in &rules.policies {
         validate_requirements(rules, &policy.requirements)?;
-        validate_modifiers(rules, &policy.modifiers)?;
+        validate_modifiers(rules, &policy.modifiers, format_args!("policy {key:?}"))?;
         crate::ordinary_content::validate_policy_definition(rules, key, policy)?;
     }
     require(
@@ -1060,10 +1111,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }),
         "policy and wonder production rules belong in their definitions",
     )?;
-    for d in rules.wonders.values() {
+    for (key, d) in &rules.wonders {
         require(d.cost > 0, "invalid wonder cost")?;
         validate_requirements(rules, &d.requirements)?;
-        validate_modifiers(rules, &d.modifiers)?;
+        validate_modifiers(rules, &d.modifiers, format_args!("wonder {key:?}"))?;
         for modifier in &d.modifier_rules {
             validate_wonder_modifier(rules, modifier)?;
         }
@@ -1158,8 +1209,8 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         validate_requirements(rules, &d.requirements)?;
     }
-    for d in rules.beliefs.values() {
-        validate_modifiers(rules, &d.modifiers)?;
+    for (key, d) in &rules.beliefs {
+        validate_modifiers(rules, &d.modifiers, format_args!("belief {key:?}"))?;
     }
     for (key, c) in &rules.civilizations {
         crate::civilization::validate_selection(
@@ -1169,10 +1220,10 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
                 leader: c.default_leader.clone(),
             },
         )?;
-        validate_modifiers(rules, &c.modifiers)?;
+        validate_modifiers(rules, &c.modifiers, format_args!("civilization {key:?}"))?;
     }
-    for l in rules.leaders.values() {
-        validate_modifiers(rules, &l.modifiers)?;
+    for (key, l) in &rules.leaders {
+        validate_modifiers(rules, &l.modifiers, format_args!("leader {key:?}"))?;
     }
     crate::civilization::infrastructure::validate_rules(rules)?;
     for (key, u) in &rules.unique_content {

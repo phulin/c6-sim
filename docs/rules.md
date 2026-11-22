@@ -22,6 +22,10 @@ example `rules.units.get("warrior")` and
 random draws and returns owned definitions; callers can edit them before play.
 The stock identity is `c6-sim-stock-v1`.
 
+Use the definition's typed effects for domain-specific rules, such as tile
+yields from wonders, unit support auras, or policies for particular build orders.
+Custom definitions can also use the [supported legacy modifier targets and effects](query-model.md#legacy-modifier-admission).
+
 Policy definitions store their slot, research requirements, eligibility and typed
 effects in `Ruleset.policies`. Eligibility includes era and age limits, government
 requirements, obsolescence links and government legacy unlocks. Change the installed

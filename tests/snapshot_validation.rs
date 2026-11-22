@@ -1,9 +1,13 @@
 use c6_sim::{
     Simulator,
-    engine::Command,
+    engine::{Command, Error},
     ids::*,
+    modifier::{
+        Condition, Effect, Modifier, Operation, RecipientKind, Rule, Target, Value as ModifierValue,
+    },
     setup::{GameConfig, new_game},
     validation::validate_game,
+    yields::Yields,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -197,6 +201,176 @@ fn invalid_rules_fail_at_constructor_boundary() {
     let mut rules = (*sim.rules).clone();
     rules.buildings.values_mut().next().unwrap().district = "missing".into();
     assert!(Simulator::new(Arc::new(rules), sim.game).is_err());
+}
+
+#[test]
+fn legacy_modifier_admission_preserves_supported_effects_and_item_conditions() {
+    let sim = simulator();
+    let mut rules = (*sim.rules).clone();
+    let mut game = sim.game;
+    let modifier = |target, condition, effect| Modifier {
+        target,
+        condition,
+        effect,
+    };
+    rules.policies.get_mut("colonization").unwrap().modifiers = vec![
+        modifier(Target::Player, Condition::Always, Effect::TradeCapacity(-1)),
+        modifier(
+            Target::Player,
+            Condition::HasTechnology("pottery".into()),
+            Effect::YieldPercent(Yields {
+                science: -20,
+                ..Yields::ZERO
+            }),
+        ),
+        modifier(
+            Target::Player,
+            Condition::Always,
+            Effect::YieldPercent(Yields::ZERO),
+        ),
+        modifier(
+            Target::City,
+            Condition::Always,
+            Effect::FlatYields(Yields::ZERO),
+        ),
+        modifier(
+            Target::City,
+            Condition::Always,
+            Effect::YieldPercent(Yields {
+                gold: 20,
+                culture: 10,
+                ..Yields::ZERO
+            }),
+        ),
+        modifier(Target::City, Condition::Always, Effect::Amenities(2)),
+        modifier(
+            Target::City,
+            Condition::PopulationAtLeast(3),
+            Effect::Housing(3),
+        ),
+        modifier(
+            Target::City,
+            Condition::Capital,
+            Effect::ProductionPercent(10),
+        ),
+        modifier(
+            Target::City,
+            Condition::UnitClass("melee".into()),
+            Effect::ProductionPercent(20),
+        ),
+        modifier(
+            Target::City,
+            Condition::District("campus".into()),
+            Effect::ProductionPercent(30),
+        ),
+        modifier(
+            Target::City,
+            Condition::District("campus".into()),
+            Effect::DistrictAdjacencyPercent {
+                district: "campus".into(),
+                percent: 25,
+            },
+        ),
+    ];
+    rules
+        .wonders
+        .get_mut("pyramids")
+        .unwrap()
+        .modifier_rules
+        .push(Rule {
+            recipient: RecipientKind::Plot,
+            conditions: vec![],
+            operations: vec![Operation::Add(ModifierValue::Food(100))],
+        });
+    game.cities.iter_mut().next().unwrap().1.modifiers.extend([
+        modifier(Target::Unit, Condition::AtWar, Effect::CombatStrength(5)),
+        modifier(Target::Unit, Condition::Always, Effect::Movement(1)),
+        modifier(
+            Target::Unit,
+            Condition::UnitClass("religious".into()),
+            Effect::ReligiousStrength(5),
+        ),
+    ]);
+
+    let admitted = Simulator::new(Arc::new(rules), game).unwrap();
+    let snapshot = admitted.snapshot_json().unwrap();
+    Simulator::from_snapshot_json(admitted.rules, &snapshot).unwrap();
+}
+
+fn modifier_admission_error(result: Result<Simulator, Error>) -> String {
+    let Err(Error::Snapshot(error)) = result else {
+        panic!("expected a modifier admission error");
+    };
+    error
+}
+
+#[test]
+fn unsupported_legacy_modifier_definitions_report_their_source_and_supported_scope() {
+    let sim = simulator();
+    for (target, effect, guidance) in [
+        (
+            Target::Plot,
+            Effect::FlatYields(Yields::ZERO),
+            "RecipientKind::Plot",
+        ),
+        (
+            Target::Player,
+            Effect::YieldPercent(Yields {
+                gold: 15,
+                ..Yields::ZERO
+            }),
+            "recurring Science only",
+        ),
+        (
+            Target::Player,
+            Effect::YieldPercent(Yields {
+                science: 10,
+                gold: 15,
+                ..Yields::ZERO
+            }),
+            "recurring Science only",
+        ),
+    ] {
+        let mut rules = (*sim.rules).clone();
+        rules.wonders.get_mut("pyramids").unwrap().modifiers = vec![Modifier {
+            target,
+            condition: Condition::Always,
+            effect,
+        }];
+        let error = modifier_admission_error(Simulator::new(Arc::new(rules), sim.game.clone()));
+        assert!(
+            error.contains("wonder \"pyramids\" modifier [0]"),
+            "{error}"
+        );
+        assert!(error.contains(guidance), "{error}");
+    }
+}
+
+#[test]
+fn unsupported_legacy_modifiers_in_state_fail_construction_and_snapshot_import() {
+    let sim = simulator();
+    let (city, _) = sim.game.cities.iter().next().unwrap();
+    let modifier = Modifier {
+        target: Target::City,
+        condition: Condition::Always,
+        effect: Effect::ReligiousStrength(20),
+    };
+    let mut game = sim.game.clone();
+    game.cities.get_mut(city).unwrap().modifiers = vec![modifier.clone()];
+    let expected = format!(
+        "city {} modifier [0]: unsupported legacy modifier target City with effect ReligiousStrength",
+        city.0
+    );
+    let error = modifier_admission_error(Simulator::new(Arc::clone(&sim.rules), game));
+    assert!(error.contains(&expected), "{error}");
+
+    let mut snapshot: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
+    snapshot["game"]["cities"]["slots"][city.index()]["modifiers"] = serde_json::json!([modifier]);
+    let error = modifier_admission_error(Simulator::from_snapshot_json(
+        sim.rules,
+        &snapshot.to_string(),
+    ));
+    assert!(error.contains(&expected), "{error}");
 }
 
 #[test]

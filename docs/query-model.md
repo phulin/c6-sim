@@ -55,3 +55,24 @@ Oasis sources. Palgum's Food comes from an actual operational building effect;
 replacement identity supplies no runtime bonus. Free-building effects use the
 shared construction assessment and its installed-family checks without a
 currency affordability test. No derived income or water-body ledger is stored.
+
+## Legacy modifier admission
+
+`Simulator::new` and snapshot loading check the target and effect of each legacy
+`Modifier` in the supplied rules and in player and city state. The target names
+the recipient, so a modifier stored on a city can still target units.
+
+| Target | Supported legacy effects |
+| --- | --- |
+| `Player` | `TradeCapacity` and `YieldPercent` for recurring Science. Other yield components must be zero. |
+| `City` | `FlatYields`, `YieldPercent`, `Amenities`, `Housing`, `ProductionPercent` and `DistrictAdjacencyPercent`. |
+| `Unit` | `CombatStrength`, `Movement` and `ReligiousStrength`. |
+| `Plot` | — |
+
+Tile yields from wonders use a typed `Rule` with `RecipientKind::Plot` in
+`WonderDef::modifier_rules`. Improvements have their own typed effects.
+
+For City `ProductionPercent`, a `UnitClass` condition selects unit production and
+a `District` condition selects construction of the district family. Other
+conditions use the city context and affect general Production.
+`DistrictAdjacencyPercent` applies to the district family named in the effect.
