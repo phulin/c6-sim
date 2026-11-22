@@ -115,7 +115,7 @@ impl RandomPolicy {
         if units.iter().any(|unit| unit.can_upgrade) {
             kinds.push(OptionalKind::Upgrade);
         }
-        if strike_sites.peek().is_some() {
+        if strike_sites.peek().is_some() && view.has_defensive_strike_contacts() {
             kinds.push(OptionalKind::DefensiveStrike);
         }
         if units.iter().any(|unit| unit.can_capture) && view.has_civilian_capture_contacts() {
@@ -1170,7 +1170,7 @@ mod tests {
             .unwrap()
             .civics
             .insert("foreign_trade".into());
-        let alternate = crate::lifecycle::insert_city(
+        let (alternate, _) = crate::lifecycle::insert_founded_city(
             &mut sim.game,
             City {
                 owner: actor,
@@ -1209,6 +1209,7 @@ mod tests {
         let city = sim.game.cities.get_mut(city).unwrap();
         city.districts.push(district);
         city.territory.extend([district_plot, second_unit_plot]);
+        city.worked_plots.remove(&second_city_plot);
         let tile = sim.game.board.get_mut(district_plot).unwrap();
         tile.district = Some(district);
         tile.owner = Some(actor);

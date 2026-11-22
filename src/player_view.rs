@@ -693,10 +693,19 @@ impl<'g> PlayerView<'g> {
     }
 
     pub(crate) fn has_civilian_capture_contacts(&self) -> bool {
+        self.has_hostile_unit_contact(|kind| {
+            crate::tactics::capturable_civilian_kind(self.rules, kind)
+        })
+    }
+
+    pub(crate) fn has_defensive_strike_contacts(&self) -> bool {
+        self.has_hostile_unit_contact(|kind| crate::tactics::military_kind(self.rules, kind))
+    }
+
+    fn has_hostile_unit_contact(&self, kind_matches: impl Fn(&str) -> bool) -> bool {
         self.entity_knowledge().is_some_and(|knowledge| {
             knowledge.units.current_entries().any(|(_, unit)| {
-                crate::tactics::capturable_civilian_kind(self.rules, &unit.kind)
-                    && crate::query::at_war(self.game, self.actor, unit.owner)
+                kind_matches(&unit.kind) && crate::query::at_war(self.game, self.actor, unit.owner)
             })
         })
     }
