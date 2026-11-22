@@ -7,7 +7,7 @@ use crate::{
         ItemProductionModifier, ItemProductionSelector, Modifier, NationalYieldModifier, Operation,
         PillageRewardChannel, RecipientCondition, RecipientKind, Rule, SpyOperationRecipient,
         StrategicResourceSource, Target, TradeRouteCondition, TradeRouteResourceSelector,
-        UnitAcquisitionSource, Value,
+        UnitAcquisitionSource, UpgradeCostChannel, UpgradeCostRecipient, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -52,6 +52,13 @@ fn district_adjacency(family: &str, percent: i32) -> PolicyEffect {
     DistrictAdjacencyModifier(crate::modifier::DistrictAdjacencyModifier {
         recipient: crate::modifier::DistrictAdjacencyRecipient::OwnedDistrictFamily(family.into()),
         operation: AddPercent(Value::DistrictAdjacency(percent)),
+    })
+}
+
+fn upgrade_discount(channel: UpgradeCostChannel, percent: i32) -> PolicyEffect {
+    UpgradeCostModifier(crate::modifier::UpgradeCostModifier {
+        recipient: UpgradeCostRecipient::OwnedUnitUpgrade,
+        operation: AddPercent(Value::UpgradeCostDiscount { channel, percent }),
     })
 }
 
@@ -1003,7 +1010,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![UpgradeGoldDiscount(50), UpgradeResourceDiscount(50)],
+            effects: vec![
+                upgrade_discount(UpgradeCostChannel::Gold, 50),
+                upgrade_discount(UpgradeCostChannel::StrategicResource, 50),
+            ],
         },
         PolicyRule {
             key: "free_enquiry",
@@ -2479,7 +2489,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["force_modernization"],
-            effects: vec![UpgradeGoldDiscount(50)],
+            effects: vec![upgrade_discount(UpgradeCostChannel::Gold, 50)],
         },
         PolicyRule {
             key: "propaganda",
@@ -2680,7 +2690,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["force_modernization"],
-            effects: vec![UpgradeResourceDiscount(50)],
+            effects: vec![upgrade_discount(UpgradeCostChannel::StrategicResource, 50)],
         },
         PolicyRule {
             key: "revelation",

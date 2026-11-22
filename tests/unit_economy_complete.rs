@@ -6,9 +6,11 @@ use c6_sim::{
     engine::{Currency, complete_city_production},
     ids::{CityId, PlayerId},
     model::Production,
+    modifier::{Operation, UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecipient, Value},
+    ordinary_content::PolicyEffect,
     production,
     rules::Ruleset,
-    setup::new_game_with_roster,
+    setup::{GameSpeed, new_game_with_roster},
     unit_economy::{self, UpgradeDiscount, UpgradeFacts},
     visibility::{observe_with_rules, refresh_visibility},
 };
@@ -135,36 +137,168 @@ fn standard_speed_upgrade_examples_and_formations_use_base_production_difference
 
 #[test]
 fn rejected_upgrade_preserves_both_balances_and_owned_choices_use_the_same_quote() {
-    let (mut sim, actor, city) = fixture();
-    let id = sim
-        .game
-        .players
-        .get(actor)
-        .unwrap()
-        .units
-        .iter()
-        .copied()
-        .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
-        .unwrap();
-    sim.game.units.get_mut(id).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
-    refresh_visibility(&sim.rules, &mut sim.game);
-    let command = Command::UpgradeUnit { unit: id };
+    for (policy, civic, legacy, gold, iron) in [
+        (None, None, false, 11_000, 20),
+        (
+            Some("professional_army"),
+            Some("mercenaries"),
+            false,
+            5_500,
+            20,
+        ),
+        (Some("retinues"), Some("mercenaries"), false, 11_000, 10),
+        (
+            Some("force_modernization"),
+            Some("urbanization"),
+            false,
+            5_500,
+            10,
+        ),
+        (
+            Some("force_modernization"),
+            Some("urbanization"),
+            true,
+            5_500,
+            10,
+        ),
+    ] {
+        let (mut sim, actor, city) = fixture();
+        if let (Some(policy), Some(civic)) = (policy, civic) {
+            if legacy {
+                Arc::make_mut(&mut sim.rules)
+                    .policies
+                    .get_mut(policy)
+                    .unwrap()
+                    .effects = legacy_upgrade_effects();
+            }
+            sim.game
+                .players
+                .get_mut(actor)
+                .unwrap()
+                .civics
+                .insert(civic.into());
+            configuration_fixture::select(&mut sim, actor, &[policy]);
+        }
+        let id = sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+            .unwrap();
+        sim.game.units.get_mut(id).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
+        refresh_visibility(&sim.rules, &mut sim.game);
+        let command = Command::UpgradeUnit { unit: id };
 
-    for (gold, iron) in [(11_000, 0), (11_000, 19), (10_999, 20)] {
+        for (gold, iron) in [(gold, 0), (gold, iron - 1), (gold - 1, iron)] {
+            set_funds(&mut sim, actor, gold, iron);
+            let before = sim.snapshot_json().unwrap();
+            let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+            assert!(!unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
+            assert!(sim.execute(actor, command.clone()).is_err());
+            assert_eq!(sim.snapshot_json().unwrap(), before);
+        }
         set_funds(&mut sim, actor, gold, iron);
-        let before = sim.snapshot_json().unwrap();
         let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-        assert!(!unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
-        assert!(sim.execute(actor, command.clone()).is_err());
-        assert_eq!(sim.snapshot_json().unwrap(), before);
+        assert!(unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
+        sim.execute(actor, command).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+        assert_eq!(stock(&sim, actor), 0);
+        assert_eq!(sim.game.units.get(id).unwrap().kind, "swordsman");
     }
-    set_funds(&mut sim, actor, 11_000, 20);
-    let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
-    assert!(unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
-    sim.execute(actor, command).unwrap();
-    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
-    assert_eq!(stock(&sim, actor), 0);
-    assert_eq!(sim.game.units.get(id).unwrap().kind, "swordsman");
+}
+
+fn legacy_upgrade_effects() -> Vec<PolicyEffect> {
+    serde_json::from_str(r#"[{"UpgradeGoldDiscount":50},{"UpgradeResourceDiscount":50}]"#).unwrap()
+}
+
+#[test]
+fn typed_and_legacy_upgrade_discounts_share_rounding_and_independent_caps() {
+    let mut rules = Ruleset::stock();
+    let cards = ["force_modernization".to_owned()].into();
+    let quote = |rules: &Ruleset| {
+        unit_economy::upgrade_quote_at_speed(
+            &rules.units["warrior"],
+            &rules.units["swordsman"],
+            unit_economy::policy_upgrade_discount(rules, &cards),
+            UpgradeFacts {
+                levied_discount: 25,
+                ..Default::default()
+            },
+            GameSpeed::Quick.percent(),
+        )
+    };
+    let typed = quote(&rules);
+    assert_eq!(typed.gold, 4_125);
+    // Quick speed gives 13 Iron, the card rounds 6.5 up to 7, and the levy rounds 5.25 up to 6.
+    assert_eq!(typed.resource.as_ref().unwrap().amount, 6);
+
+    let effects = &mut rules
+        .policies
+        .get_mut("force_modernization")
+        .unwrap()
+        .effects;
+    let stock = std::mem::replace(effects, legacy_upgrade_effects());
+    assert_eq!(quote(&rules), typed);
+
+    let effects = &mut rules
+        .policies
+        .get_mut("force_modernization")
+        .unwrap()
+        .effects;
+    effects.extend(stock);
+    effects.extend(legacy_upgrade_effects());
+    assert_eq!(
+        unit_economy::policy_upgrade_discount(&rules, &cards),
+        UpgradeDiscount {
+            gold: 100,
+            resource: 100
+        },
+    );
+    let free = quote(&rules);
+    assert_eq!(free.gold, 0);
+    assert!(free.resource.is_none());
+}
+
+#[test]
+fn upgrade_card_definitions_require_bounded_fee_discount_percentages() {
+    let (sim, _, _) = fixture();
+    let mut rules = (*sim.rules).clone();
+    let value = |percent| Value::UpgradeCostDiscount {
+        channel: UpgradeCostChannel::Gold,
+        percent,
+    };
+    let effect = |operation| {
+        PolicyEffect::UpgradeCostModifier(UpgradeCostModifier {
+            recipient: UpgradeCostRecipient::OwnedUnitUpgrade,
+            operation,
+        })
+    };
+    let stock = effect(Operation::AddPercent(value(50)));
+    assert_eq!(
+        rules.policies["professional_army"].effects.as_slice(),
+        std::slice::from_ref(&stock),
+    );
+    assert_eq!(
+        serde_json::from_value::<PolicyEffect>(serde_json::to_value(&stock).unwrap()).unwrap(),
+        stock
+    );
+
+    for operation in [
+        Operation::Add(value(50)),
+        Operation::AddPercent(Value::Gold(50)),
+        Operation::AddPercent(value(-1)),
+        Operation::AddPercent(value(101)),
+    ] {
+        rules.policies.get_mut("professional_army").unwrap().effects[0] = effect(operation);
+        assert_eq!(
+            c6_sim::validation::validate_game(&rules, &sim.game),
+            Err("invalid policy effect: professional_army".into()),
+        );
+    }
 }
 
 #[test]

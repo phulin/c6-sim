@@ -156,8 +156,11 @@ pub enum PolicyEffect {
     CombatMaintenance(i32),
     /// Flat Gold maintenance adjustments applied per eligible owned unit.
     UnitGoldMaintenanceModifier(crate::modifier::Rule),
+    /// Legacy serialized discount on the Gold fee for an owned unit upgrade.
     UpgradeGoldDiscount(i32),
+    /// Legacy serialized discount on the strategic resource fee for an owned unit upgrade.
     UpgradeResourceDiscount(i32),
+    UpgradeCostModifier(crate::modifier::UpgradeCostModifier),
     PlotPurchaseDiscount(i32),
     /// Legacy serialized build-charge bonus for Production and Purchase.
     BuilderCharges(u32),

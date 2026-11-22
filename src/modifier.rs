@@ -15,6 +15,7 @@ mod movement;
 mod national_yield;
 mod pillage_reward;
 mod strategic_resource_income;
+mod upgrade_cost;
 pub use builder_charges::UnitAcquisitionSource;
 pub(crate) use building_yield::building_yield_percents;
 pub use building_yield::{BuildingYieldCondition, BuildingYieldModifier};
@@ -56,6 +57,7 @@ pub use pillage_reward::PillageRewardChannel;
 pub(crate) use pillage_reward::pillage_reward_percent;
 pub(crate) use strategic_resource_income::strategic_resource_policy_income;
 pub use strategic_resource_income::{StrategicResourceIncomeModifier, StrategicResourceSource};
+pub use upgrade_cost::{UpgradeCostChannel, UpgradeCostModifier, UpgradeCostRecipient};
 
 /// Selects a non-unit production order independently of its rate operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

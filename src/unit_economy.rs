@@ -5,6 +5,7 @@
 use crate::{
     civilization::{ContentAccess, ContentKind},
     model::{Key, Player, Unit, UnitOrder},
+    modifier::UpgradeCostChannel,
     ordinary_content::PolicyEffect,
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
 };
@@ -148,7 +149,7 @@ pub struct ResourcePayment {
     pub amount: i32,
 }
 
-/// Percentage discounts declared by a policy definition.
+/// Aggregated percentage discounts from the owner's eligible upgrade policies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpgradeDiscount {
     pub gold: i32,
@@ -271,22 +272,27 @@ pub fn acquisition_cost_at_speed(
     )
 }
 
+/// Resolve the discount for an eligible owned field upgrade from eligible policy keys.
 pub fn policy_upgrade_discount(rules: &Ruleset, policies: &BTreeSet<Key>) -> UpgradeDiscount {
     let mut result = UpgradeDiscount::default();
-    for effect in policies
+    for (channel, percent) in policies
         .iter()
         .filter_map(|key| rules.policies.get(key))
         .flat_map(|policy| &policy.effects)
-    {
-        match effect {
-            PolicyEffect::UpgradeGoldDiscount(percent) => {
-                result.gold = result.gold.saturating_add(*percent).min(100);
-            }
+        .filter_map(|effect| match *effect {
+            PolicyEffect::UpgradeCostModifier(modifier) => modifier.discount(),
+            PolicyEffect::UpgradeGoldDiscount(percent) => Some((UpgradeCostChannel::Gold, percent)),
             PolicyEffect::UpgradeResourceDiscount(percent) => {
-                result.resource = result.resource.saturating_add(*percent).min(100);
+                Some((UpgradeCostChannel::StrategicResource, percent))
             }
-            _ => {}
-        }
+            _ => None,
+        })
+    {
+        let discount = match channel {
+            UpgradeCostChannel::Gold => &mut result.gold,
+            UpgradeCostChannel::StrategicResource => &mut result.resource,
+        };
+        *discount = discount.saturating_add(percent).min(100);
     }
     result
 }

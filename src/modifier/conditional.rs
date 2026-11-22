@@ -1,5 +1,5 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
-use super::{Condition, Context, PillageRewardChannel, UnitAcquisitionSource};
+use super::{Condition, Context, PillageRewardChannel, UnitAcquisitionSource, UpgradeCostChannel};
 use crate::{
     civilization::{ContentKind, infrastructure},
     culture::Class,
@@ -294,6 +294,11 @@ pub enum Value {
         channel: PillageRewardChannel,
         percent: i32,
     },
+    /// Percentage points added to the ordinary policy discount on a field upgrade fee.
+    UpgradeCostDiscount {
+        channel: UpgradeCostChannel,
+        percent: i32,
+    },
     /// Whole units of a Strategic Resource produced per eligible deposit each turn.
     StrategicResourceIncome(i32),
     /// Whole effective ranks during a spy check, relative to the recipient's side.
@@ -424,6 +429,7 @@ impl WonderChannel {
                     | Value::UnitGoldMaintenanceReduction(_)
                     | Value::UnitGoldMaintenanceSurcharge(_)
                     | Value::PillageReward { .. }
+                    | Value::UpgradeCostDiscount { .. }
                     | Value::StrategicResourceIncome(_)
                     | Value::SpyRank(_)
                     | Value::SpyMissionDuration(_)
@@ -787,6 +793,7 @@ impl Values {
             | Value::UnitGoldMaintenanceSurcharge(_)
             | Value::ItemProduction { .. }
             | Value::PillageReward { .. }
+            | Value::UpgradeCostDiscount { .. }
             | Value::StrategicResourceIncome(_)
             | Value::SpyRank(_)
             | Value::SpyMissionDuration(_)

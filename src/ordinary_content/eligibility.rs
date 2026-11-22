@@ -51,6 +51,7 @@ pub(crate) fn validate_policy_definition(
     if policy.effects.iter().any(|effect| !match effect {
         PolicyEffect::UpgradeGoldDiscount(percent)
         | PolicyEffect::UpgradeResourceDiscount(percent) => (0..=100).contains(percent),
+        PolicyEffect::UpgradeCostModifier(modifier) => modifier.discount().is_some(),
         PolicyEffect::Production(selector, _) => selector_valid(selector),
         PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::WonderProduction(modifier) => modifier.is_valid(),
