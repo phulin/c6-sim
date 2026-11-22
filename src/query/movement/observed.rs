@@ -176,9 +176,7 @@ impl<'a> Facts<'a> {
     }
 
     fn naval_ports(self, plot: PlotId) -> Option<&'a [PlotId; 2]> {
-        if self.tile(plot).is_none() {
-            return None;
-        }
+        self.tile(plot)?;
         if let Some(DistrictLayout::NavalPassage { ports }) =
             self.visible_or_owned_district(plot).map(|d| &d.layout)
         {
