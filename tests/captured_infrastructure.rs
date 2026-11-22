@@ -565,6 +565,102 @@ fn treaty_and_loyalty_use_the_same_normalization() {
 }
 
 #[test]
+fn court_defection_checks_recipient_infrastructure_before_consuming_the_decision() {
+    let (mut rules, mut game, city, district) = fixture("rome", "france", "theater_square");
+    game.active_player = NEW;
+    game.players.get_mut(NEW).unwrap().leader = "eleanor".into();
+    configuration_fixture::repair_state(&mut rules, &mut game, NEW);
+    for key in ["fixture_theater", "other_fixture_theater"] {
+        rules
+            .districts
+            .insert(key.into(), rules.districts["theater_square"].clone());
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::District,
+                civilization: Some("france".into()),
+                leader: Some("eleanor".into()),
+                replaces: Some("theater_square".into()),
+            },
+        );
+    }
+    game.cities.get_mut(city).unwrap().loyalty = 0;
+    game.systems.diplomacy.defections.insert(
+        city,
+        diplomacy::DefectionIntent {
+            recipient: NEW,
+            previous_owner: OLD,
+            kind: diplomacy::DefectionKind::CourtOfLove,
+        },
+    );
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let accept = diplomacy::Command::RespondDefection { city, accept: true };
+    let command = Command::System(SystemCommand::Diplomacy(accept.clone()));
+    let before = sim.snapshot_json().unwrap();
+    let expected = "ambiguous recipient infrastructure family: theater_square";
+    assert_eq!(
+        sim.validate(NEW, &command),
+        Err(engine::Error::Invalid(expected.into()))
+    );
+    assert_eq!(
+        sim.execute(NEW, command.clone()).unwrap_err(),
+        engine::Error::Invalid(expected.into())
+    );
+    assert_eq!(
+        diplomacy::apply_checked(&sim.rules, &mut sim.game, NEW, accept.clone()).unwrap_err(),
+        expected
+    );
+    assert_eq!(
+        diplomacy::apply(&sim.rules, &mut sim.game, NEW, accept),
+        ["unsupported city infrastructure transfer"]
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let mut declined = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let decline = diplomacy::Command::RespondDefection {
+        city,
+        accept: false,
+    };
+    declined
+        .execute(NEW, Command::System(SystemCommand::Diplomacy(decline)))
+        .unwrap();
+    let free = declined.game.cities.get(city).unwrap().owner;
+    assert_eq!(
+        declined.game.players.get(free).unwrap().kind,
+        PlayerKind::FreeCities
+    );
+    assert_eq!(
+        declined.game.districts.get(district).unwrap().kind,
+        "theater_square"
+    );
+    assert!(declined.game.systems.diplomacy.defection_rejections[&city].contains(&NEW));
+
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.unique_content.remove("other_fixture_theater");
+    rules.districts.remove("other_fixture_theater");
+    sim.execute(NEW, command).unwrap();
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, NEW);
+    assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 100);
+    assert!(!sim.game.systems.diplomacy.defections.contains_key(&city));
+    let observed = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, NEW)
+        .unwrap()
+        .owned_districts
+        .into_iter()
+        .find(|(id, _)| *id == district)
+        .unwrap()
+        .1;
+    assert_eq!(observed.kind, "fixture_theater");
+    assert_eq!(observed.construction_cost, 237);
+}
+
+#[test]
 fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
     let (mut r, mut g, city, district) = fixture("greece", "rome", "acropolis");
     r.districts.insert(

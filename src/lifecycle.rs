@@ -180,77 +180,116 @@ pub(crate) fn transfer_city(
     city: CityId,
     recipient: PlayerId,
 ) -> Result<(), String> {
-    let old_owner = game.cities.get(city).ok_or("unknown city")?.owner;
-    if !game.players.get(recipient).is_some_and(|p| p.alive) {
-        return Err("recipient must be alive".into());
-    }
-    if old_owner == recipient {
-        return Err("city already owned".into());
-    }
-    if !game.players.contains(old_owner) {
-        return Err("missing previous owner".into());
-    }
-
-    // Preflight every fallible conversion before any gameplay mutation.
-    let normalization = crate::captured_infrastructure::prepare(rules, game, city, recipient)?;
-    let air_bases = crate::air::city_transfer_bases(game, city);
-    let previous_slots = [old_owner, recipient].map(|actor| {
-        (
-            actor,
-            crate::ordinary_content::policy_slots(rules, game, actor).ok(),
-        )
-    });
-    let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
-
-    // Recall Traders while their former home and the previous owner still exist.
-    crate::trade::city_owner_changed(game, city);
-    lose_city(game, old_owner, city);
-    clear_governors(game, city);
-    game.players.get_mut(recipient).unwrap().cities.push(city);
-    crate::environment::disconnect_city_power(game, old_owner, city);
-
-    let state = game.cities.get_mut(city).unwrap();
-    state.owner = recipient;
-    state.amenity_rebel_rounds = 0;
-    state.governor = None;
-    state.worked_plots.clear();
-    crate::capital::city_gained(game, recipient, city);
-    crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
-    crate::production::owner_changed(game, city);
-    claim_territory(game, city, recipient);
-    // Infrastructure remains for ordinary third-party capture. Definitions may
-    // remove it for an acquiring civilization capability or Free City conversion.
-    let recipient = game.players.get(recipient).unwrap();
-    let remove: Vec<_> = game.cities.get(city).unwrap().territory.iter().copied()
-        .filter(|id| {
-            game.board.get(*id)
-                .and_then(|tile| tile.improvement.as_ref())
-                .and_then(|improvement| rules.improvements.get(&improvement.kind))
-                .and_then(|definition| definition.owner_change.as_ref())
-                .is_some_and(|rule| {
-                    rule.remove_for_free_cities && recipient.kind == PlayerKind::FreeCities
-                        || rule.remove_for_trait.is_some_and(|ability| {
-                            crate::civilization::traits::has(rules, recipient, ability)
-                        })
-                })
-        })
-        .collect();
-    for plot in remove {
-        game.board.get_mut(plot).unwrap().improvement = None;
-    }
-    crate::air::evacuate_transferred_bases(rules, game, air_bases);
-    clear_ownership_decisions(game, city);
-    crate::diplomacy::write_loyalty(rules, game, city, std::convert::identity);
-    crate::diplomacy::settle_wonder_loyalty(rules, game, city);
-    crate::culture::retire_city_archaeologists(rules, game, city);
-    crate::espionage::reconcile(rules, game);
-    for (actor, slots) in previous_slots {
-        crate::government::slots_changed(rules, game, actor, slots);
-    }
-    crate::district_pricing::refresh(rules, game, old_owner);
-    let recipient = game.cities.get(city).unwrap().owner;
-    crate::district_pricing::refresh(rules, game, recipient);
+    CityTransfer::prepare(rules, game, city, recipient)?.apply(rules, game);
     Ok(())
+}
+
+/// A checked ownership change with its infrastructure normalization ready to apply.
+pub(crate) struct CityTransfer {
+    city: CityId,
+    old_owner: PlayerId,
+    recipient: PlayerId,
+    normalization: crate::captured_infrastructure::Plan,
+}
+
+impl CityTransfer {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        recipient: PlayerId,
+    ) -> Result<Self, String> {
+        let old_owner = game.cities.get(city).ok_or("unknown city")?.owner;
+        if !game.players.get(recipient).is_some_and(|p| p.alive) {
+            return Err("recipient must be alive".into());
+        }
+        if old_owner == recipient {
+            return Err("city already owned".into());
+        }
+        if !game.players.contains(old_owner) {
+            return Err("missing previous owner".into());
+        }
+        let normalization = crate::captured_infrastructure::prepare(rules, game, city, recipient)?;
+        Ok(Self {
+            city,
+            old_owner,
+            recipient,
+            normalization,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) {
+        let Self {
+            city,
+            old_owner,
+            recipient,
+            normalization,
+        } = self;
+        let air_bases = crate::air::city_transfer_bases(game, city);
+        let previous_slots = [old_owner, recipient].map(|actor| {
+            (
+                actor,
+                crate::ordinary_content::policy_slots(rules, game, actor).ok(),
+            )
+        });
+        let building_keys = crate::captured_infrastructure::apply(rules, game, normalization);
+
+        // Recall Traders while their former home and the previous owner still exist.
+        crate::trade::city_owner_changed(game, city);
+        lose_city(game, old_owner, city);
+        clear_governors(game, city);
+        game.players.get_mut(recipient).unwrap().cities.push(city);
+        crate::environment::disconnect_city_power(game, old_owner, city);
+
+        let state = game.cities.get_mut(city).unwrap();
+        state.owner = recipient;
+        state.amenity_rebel_rounds = 0;
+        state.governor = None;
+        state.worked_plots.clear();
+        crate::capital::city_gained(game, recipient, city);
+        crate::culture::normalize_captured_works(game, city, recipient, &building_keys);
+        crate::production::owner_changed(game, city);
+        claim_territory(game, city, recipient);
+        // Infrastructure remains for ordinary third-party capture. Definitions may
+        // remove it for an acquiring civilization capability or Free City conversion.
+        let recipient = game.players.get(recipient).unwrap();
+        let remove: Vec<_> = game
+            .cities
+            .get(city)
+            .unwrap()
+            .territory
+            .iter()
+            .copied()
+            .filter(|id| {
+                game.board
+                    .get(*id)
+                    .and_then(|tile| tile.improvement.as_ref())
+                    .and_then(|improvement| rules.improvements.get(&improvement.kind))
+                    .and_then(|definition| definition.owner_change.as_ref())
+                    .is_some_and(|rule| {
+                        rule.remove_for_free_cities && recipient.kind == PlayerKind::FreeCities
+                            || rule.remove_for_trait.is_some_and(|ability| {
+                                crate::civilization::traits::has(rules, recipient, ability)
+                            })
+                    })
+            })
+            .collect();
+        for plot in remove {
+            game.board.get_mut(plot).unwrap().improvement = None;
+        }
+        crate::air::evacuate_transferred_bases(rules, game, air_bases);
+        clear_ownership_decisions(game, city);
+        crate::diplomacy::write_loyalty(rules, game, city, std::convert::identity);
+        crate::diplomacy::settle_wonder_loyalty(rules, game, city);
+        crate::culture::retire_city_archaeologists(rules, game, city);
+        crate::espionage::reconcile(rules, game);
+        for (actor, slots) in previous_slots {
+            crate::government::slots_changed(rules, game, actor, slots);
+        }
+        crate::district_pricing::refresh(rules, game, old_owner);
+        let recipient = game.cities.get(city).unwrap().owner;
+        crate::district_pricing::refresh(rules, game, recipient);
+    }
 }
 
 /// Remove a non-original-capital city and release its territory. Fog-of-war

@@ -450,6 +450,9 @@ pub fn validate(
     if let Command::Respond { offer, .. } = cmd {
         return response_offer(game, actor, *offer).map(|_| ());
     }
+    if let Command::RespondDefection { city, accept } = cmd {
+        return prepare_defection_response(rules, game, actor, *city, *accept).map(|_| ());
+    }
     let p = diplomatic_actor(game, actor)?;
     if let Command::IssueQuest { target, quest } = cmd {
         return validate_quest_offer(rules, game, actor, target, quest);
@@ -484,23 +487,6 @@ pub fn validate(
             validate_promise_response(game, actor, *promise, *accept)
         }
         Command::LevyArmy { city_state } => validate_levy(rules, game, actor, *city_state),
-        Command::RespondDefection { city, accept } => {
-            if !game
-                .systems
-                .diplomacy
-                .defections
-                .get(city)
-                .is_some_and(|intent| {
-                    intent.recipient == actor && valid_defection(rules, game, *city, intent)
-                })
-            {
-                Err("no pending city defection".into())
-            } else if *accept {
-                crate::captured_infrastructure::prepare(rules, game, *city, actor).map(|_| ())
-            } else {
-                Ok(())
-            }
-        }
         Command::Propose {
             target,
             give,
@@ -555,7 +541,134 @@ pub fn validate(
                 Ok(())
             }
         }
-        Command::IssueQuest { .. } | Command::Respond { .. } => unreachable!(),
+        Command::IssueQuest { .. } | Command::Respond { .. } | Command::RespondDefection { .. } => {
+            unreachable!()
+        }
+    }
+}
+
+pub(crate) struct DefectionResponse {
+    city: CityId,
+    intent: DefectionIntent,
+    transfer: Option<crate::lifecycle::CityTransfer>,
+}
+
+enum DefectionResponseError {
+    Missing,
+    Stale,
+    Transfer(String),
+}
+
+pub(crate) fn prepare_defection_response(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    city: CityId,
+    accept: bool,
+) -> Result<DefectionResponse, String> {
+    require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+    DefectionResponse::prepare(rules, game, actor, city, accept).map_err(|error| match error {
+        DefectionResponseError::Missing | DefectionResponseError::Stale => {
+            "no pending city defection".into()
+        }
+        DefectionResponseError::Transfer(error) => error,
+    })
+}
+
+impl DefectionResponse {
+    fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        city: CityId,
+        accept: bool,
+    ) -> Result<Self, DefectionResponseError> {
+        let intent = game
+            .systems
+            .diplomacy
+            .defections
+            .get(&city)
+            .copied()
+            .ok_or(DefectionResponseError::Missing)?;
+        if intent.recipient != actor || !valid_defection(rules, game, city, &intent) {
+            return Err(DefectionResponseError::Stale);
+        }
+        let transfer = if accept {
+            Some(
+                crate::lifecycle::CityTransfer::prepare(rules, game, city, actor)
+                    .map_err(DefectionResponseError::Transfer)?,
+            )
+        } else {
+            None
+        };
+        Ok(Self {
+            city,
+            intent,
+            transfer,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            city,
+            intent,
+            transfer,
+        } = self;
+        let actor = intent.recipient;
+        game.systems.diplomacy.defections.remove(&city);
+        game.systems.diplomacy.free_city_pressure.remove(&city);
+        let transferred_plots = if let Some(transfer) = transfer {
+            transfer.apply(rules, game);
+            let c = game.cities.get_mut(city).unwrap();
+            c.loyalty = 100;
+            c.occupied = false;
+            let plots = c.territory.clone();
+            if let Some(p) = game.players.get_mut(intent.previous_owner)
+                && p.cities.is_empty()
+                && p.units.is_empty()
+            {
+                p.alive = false;
+            }
+            if intent.kind == DefectionKind::FreeCity
+                && let Some(moment) =
+                    crate::environment::city_return_to_original_owner(game, actor, city)
+            {
+                historic_moment(game, actor, moment);
+            }
+            Some(plots)
+        } else {
+            game.systems
+                .diplomacy
+                .defection_rejections
+                .entry(city)
+                .or_default()
+                .insert(actor);
+            if intent.kind == DefectionKind::CourtOfLove {
+                ordinary_revolt(rules, game, city);
+                // Transfer clears ownership decisions; preserve the declined recipient.
+                game.systems
+                    .diplomacy
+                    .defection_rejections
+                    .entry(city)
+                    .or_default()
+                    .insert(actor);
+            } else if let Some(c) = game.cities.get_mut(city) {
+                c.loyalty = 100;
+                c.occupied = false;
+            }
+            None
+        };
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        if let Some(plots) = transferred_plots {
+            border_expulsion::relocate(
+                rules,
+                game,
+                border_expulsion::AccessLoss::LoyaltyFlip(&plots),
+                &mut events,
+            );
+        }
+        events
     }
 }
 
@@ -647,65 +760,14 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             }
         }
         Command::RespondDefection { city, accept } => {
-            let Some(intent) = game.systems.diplomacy.defections.get(&city).copied() else {
-                return vec!["no pending city defection".into()];
+            return match DefectionResponse::prepare(_rules, game, actor, city, accept) {
+                Ok(response) => response.apply(_rules, game),
+                Err(DefectionResponseError::Missing) => vec!["no pending city defection".into()],
+                Err(DefectionResponseError::Stale) => vec!["stale city defection".into()],
+                Err(DefectionResponseError::Transfer(_)) => {
+                    vec!["unsupported city infrastructure transfer".into()]
+                }
             };
-            if intent.recipient != actor || !valid_defection(_rules, game, city, &intent) {
-                return vec!["stale city defection".into()];
-            }
-            if accept && crate::captured_infrastructure::prepare(_rules, game, city, actor).is_err() {
-                return vec!["unsupported city infrastructure transfer".into()];
-            }
-            game.systems.diplomacy.defections.remove(&city);
-            game.systems.diplomacy.free_city_pressure.remove(&city);
-            if accept {
-                crate::engine::transfer_city(_rules, game, city, actor)
-                    .expect("validated city defection");
-                let c = game.cities.get_mut(city).unwrap();
-                c.loyalty = 100;
-                c.occupied = false;
-                let transferred_plots = c.territory.clone();
-                if let Some(p) = game.players.get_mut(intent.previous_owner)
-                    && p.cities.is_empty()
-                    && p.units.is_empty()
-                {
-                    p.alive = false;
-                }
-                if intent.kind == DefectionKind::FreeCity
-                    && let Some(moment) =
-                        crate::environment::city_return_to_original_owner(game, actor, city)
-                {
-                    historic_moment(game, actor, moment);
-                }
-                finish_action(_rules, game, &mut events);
-                border_expulsion::relocate(
-                    _rules,
-                    game,
-                    border_expulsion::AccessLoss::LoyaltyFlip(&transferred_plots),
-                    &mut events,
-                );
-                return events;
-            } else {
-                game.systems
-                    .diplomacy
-                    .defection_rejections
-                    .entry(city)
-                    .or_default()
-                    .insert(actor);
-                if intent.kind == DefectionKind::CourtOfLove {
-                    ordinary_revolt(_rules, game, city);
-                    // Transfer clears ownership decisions; preserve the declined recipient.
-                    game.systems
-                        .diplomacy
-                        .defection_rejections
-                        .entry(city)
-                        .or_default()
-                        .insert(actor);
-                } else if let Some(c) = game.cities.get_mut(city) {
-                    c.loyalty = 100;
-                    c.occupied = false;
-                }
-            }
         }
         Command::Propose {
             target,
@@ -1537,6 +1599,9 @@ pub fn apply_checked(
     let mut events = match command {
         Command::Respond { offer, accept } => {
             prepare_offer_response(rules, game, actor, offer, accept)?.apply(rules, game)
+        }
+        Command::RespondDefection { city, accept } => {
+            prepare_defection_response(rules, game, actor, city, accept)?.apply(rules, game)
         }
         command => {
             validate(rules, game, actor, &command)?;

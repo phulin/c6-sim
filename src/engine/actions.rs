@@ -114,6 +114,7 @@ pub(super) enum PreparedAction<'r, C> {
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
+    DefectionResponse(crate::diplomacy::DefectionResponse),
     CongressBallot(crate::congress::BallotPlan),
     CityEconomy(city_economy::Plan),
     Configuration {
@@ -584,6 +585,15 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::diplomacy::prepare_offer_response(rules, game, actor, *offer, *accept)
                 .map(PreparedAction::DiplomaticOfferResponse);
         }
+        Command::System(SystemCommand::Diplomacy(
+            crate::diplomacy::Command::RespondDefection { city, accept },
+        )) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::prepare_defection_response(
+                rules, game, actor, *city, *accept,
+            )
+            .map(PreparedAction::DefectionResponse);
+        }
         Command::System(SystemCommand::Congress(
             cmd
             @ (crate::congress::Command::Vote { .. } | crate::congress::Command::Abstain { .. }),
@@ -912,6 +922,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::DefectionResponse(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::CongressBallot(plan) => {
