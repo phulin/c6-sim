@@ -95,6 +95,8 @@ pub(super) enum PreparedAction<'r, C> {
     Condemn(religion::CondemnPlan),
     RecruitGreatPerson(crate::culture::RecruitmentPlan),
     Excavate(crate::culture::Excavation),
+    PurchaseNaturalist(crate::culture::NaturalistPurchase),
+    DesignateNationalPark(crate::culture::ParkDesignation),
     SelectProduction(crate::production::SelectionPlan),
     EditProductionQueue(crate::production::QueuePlan),
     Purchase {
@@ -711,6 +713,24 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             )
             .map(PreparedAction::Excavate);
         }
+        Command::System(SystemCommand::Culture(crate::culture::Command::PurchaseNaturalist {
+            city,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::culture::NaturalistPurchase::prepare(rules, game, actor, *city)
+                .map(PreparedAction::PurchaseNaturalist);
+        }
+        Command::System(SystemCommand::Culture(crate::culture::Command::FoundPark {
+            unit,
+            city,
+            plots,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::culture::ParkDesignation::prepare(
+                rules, game, actor, *unit, *city, *plots,
+            )
+            .map(PreparedAction::DesignateNationalPark);
+        }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => {
             let round = super::turn::end_turn_may_reach_round(game, actor);
@@ -916,6 +936,12 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Excavate(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::PurchaseNaturalist(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::DesignateNationalPark(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::SelectProduction(plan) => {

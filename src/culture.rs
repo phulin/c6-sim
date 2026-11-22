@@ -4,6 +4,9 @@ pub use archaeology::*;
 mod corporations;
 mod dominance;
 pub use dominance::{DominanceFacts, culturally_dominates};
+mod national_parks;
+pub use national_parks::naturalist_cost;
+pub(crate) use national_parks::{NaturalistPurchase, ParkDesignation};
 mod options;
 mod people;
 pub use corporations::*;
@@ -589,16 +592,21 @@ pub fn faith_patronage_cost(rules: &Ruleset, game: &Game, actor: PlayerId, d: &P
 
 const COMMAND_PREREQUISITES: &str = "culture command prerequisites unmet or ability unsupported";
 
+fn living_major(game: &Game, actor: PlayerId) -> Result<&Player, String> {
+    let player = game.players.get(actor).ok_or("unknown culture actor")?;
+    if !player.alive || player.kind != PlayerKind::Major {
+        return Err("living major required".into());
+    }
+    Ok(player)
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    let p = game.players.get(actor).ok_or("unknown culture actor")?;
-    if !p.alive || p.kind != PlayerKind::Major {
-        return Err("living major required".into());
-    }
+    let p = living_major(game, actor)?;
     let valid = match cmd {
         Command::BuildIndustry { unit, plot } => {
             can_build_industry(rules, game, actor, *unit, *plot)
@@ -617,10 +625,7 @@ pub fn validate(
         }
         Command::MovePerson { person, to } => people::can_move(rules, game, actor, *person, *to),
         Command::PurchaseNaturalist { city } => {
-            owned(game, actor, *city)
-                && p.civics.contains("conservation")
-                && p.faith >= naturalist_cost(rules, game, actor)
-                && crate::query::deployment_plot(rules, game, *city, "naturalist").is_some()
+            return NaturalistPurchase::prepare(rules, game, actor, *city).map(|_| ());
         }
         Command::Recruit { class, payment } => {
             return prepare_recruitment(rules, game, actor, *class, payment).map(|_| ());
@@ -673,7 +678,7 @@ pub fn validate(
             return Excavation::prepare(rules, game, actor, *unit, *site, *origin, to).map(|_| ());
         }
         Command::FoundPark { unit, city, plots } => {
-            park_valid(rules, game, actor, *unit, *city, plots)
+            return ParkDesignation::prepare(rules, game, actor, *unit, *city, *plots).map(|_| ());
         }
     };
     if valid {
@@ -704,28 +709,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
         }
         Command::PurchaseNaturalist { city } => {
-            let cost = naturalist_cost(rules, game, actor);
-            let plot = crate::query::deployment_plot(rules, game, city, "naturalist").unwrap();
-            crate::lifecycle::insert_unit(
-                game,
-                Unit {
-                    owner: actor,
-                    kind: "naturalist".into(),
-                    plot,
-                    hp: 100,
-                    movement: crate::MovementPoints::from_whole(rules.units["naturalist"].movement),
-                    charges: 1,
-                    ..Unit::default()
-                },
-            );
-            let p = game.players.get_mut(actor).unwrap();
-            p.faith -= cost;
-            *game
-                .systems
-                .culture
-                .naturalists_purchased
-                .entry(actor)
-                .or_default() += 1;
+            return match NaturalistPurchase::prepare(rules, game, actor, city) {
+                Ok(purchase) => purchase.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
         Command::Recruit { class, payment } => {
             return RecruitmentPlan::unchecked(rules, game, actor, class, payment)
@@ -815,27 +802,16 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             };
         }
         Command::FoundPark { unit, city, plots } => {
-            game.systems.culture.parks.push(Park { city, plots });
-            crate::environment::historic_moment(
-                game,
-                actor,
-                crate::environment::HistoricMoment::NationalPark { plot: plots[0] },
-            );
-            let retain = game
-                .units
-                .get(unit)
-                .and_then(|u| rules.units.get(&u.kind))
-                .is_some_and(|d| d.class != UnitClass::Civilian);
-            if retain {
-                let u = game.units.get_mut(unit).unwrap();
-                u.charges -= 1;
-                u.mark_activity();
-                u.movement = crate::MovementPoints::ZERO;
-            } else {
-                consume_unit(rules, game, unit);
-            }
+            return match ParkDesignation::prepare(rules, game, actor, unit, city, plots) {
+                Ok(designation) => designation.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
     }
+    complete_action(rules, game)
+}
+
+fn complete_action(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile_archaeologists(rules, game);
     vec!["culture action completed".into()]
 }
@@ -849,26 +825,6 @@ fn consume_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     }
 }
 
-pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    let base = 60000i32.saturating_add(
-        game.systems
-            .culture
-            .naturalists_purchased
-            .get(&actor)
-            .copied()
-            .unwrap_or(0)
-            .min(100000) as i32
-            * 10000,
-    );
-    let base = (i64::from(base) * i64::from(crate::environment::speed_percent(game)) / 100)
-        .clamp(0, i64::from(i32::MAX)) as i32;
-    let percent = 100 + crate::ordinary_content::land_unit_cost_increase(rules, game, actor);
-    let base = (i64::from(base)
-        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
-        / 100)
-        .clamp(0, i64::from(i32::MAX)) as i32;
-    (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
-}
 pub fn unit_available(game: &Game, city: CityId, kind: &str) -> bool {
     match kind {
         "naturalist" => false,

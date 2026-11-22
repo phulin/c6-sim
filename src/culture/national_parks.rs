@@ -1,0 +1,191 @@
+use super::*;
+use crate::MovementPoints;
+use crate::environment::{HistoricMoment, historic_moment};
+
+pub(crate) struct NaturalistPurchase {
+    actor: PlayerId,
+    cost: i32,
+    new_count: u32,
+    plot: PlotId,
+    movement: MovementPoints,
+}
+
+impl NaturalistPurchase {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        city: CityId,
+    ) -> Result<Self, String> {
+        let player = living_major(game, actor)?;
+        if !owned(game, actor, city) || !player.civics.contains("conservation") {
+            return Err(COMMAND_PREREQUISITES.into());
+        }
+        let count = purchased(game, actor);
+        let cost = purchase_price(rules, game, actor, count);
+        if player.faith < cost {
+            return Err(COMMAND_PREREQUISITES.into());
+        }
+        let new_count = count.checked_add(1).ok_or(COMMAND_PREREQUISITES)?;
+        let definition = rules.units.get("naturalist").ok_or(COMMAND_PREREQUISITES)?;
+        let plot = crate::query::deployment_plot(rules, game, city, "naturalist")
+            .ok_or(COMMAND_PREREQUISITES)?;
+        Ok(Self {
+            actor,
+            cost,
+            new_count,
+            plot,
+            movement: MovementPoints::from_whole(definition.movement),
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        crate::lifecycle::insert_unit(
+            game,
+            Unit {
+                owner: self.actor,
+                kind: "naturalist".into(),
+                plot: self.plot,
+                hp: 100,
+                movement: self.movement,
+                charges: 1,
+                ..Unit::default()
+            },
+        );
+        game.players.get_mut(self.actor).unwrap().faith -= self.cost;
+        game.systems
+            .culture
+            .naturalists_purchased
+            .insert(self.actor, self.new_count);
+        complete_action(rules, game)
+    }
+}
+
+fn purchased(game: &Game, actor: PlayerId) -> u32 {
+    game.systems
+        .culture
+        .naturalists_purchased
+        .get(&actor)
+        .copied()
+        .unwrap_or(0)
+}
+
+pub fn naturalist_cost(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    purchase_price(rules, game, actor, purchased(game, actor))
+}
+
+fn purchase_price(rules: &Ruleset, game: &Game, actor: PlayerId, count: u32) -> i32 {
+    let base = 60000i32.saturating_add(count.min(100000) as i32 * 10000);
+    let base = (i64::from(base) * i64::from(crate::environment::speed_percent(game)) / 100)
+        .clamp(0, i64::from(i32::MAX)) as i32;
+    let percent = 100 + crate::ordinary_content::land_unit_cost_increase(rules, game, actor);
+    let base = (i64::from(base)
+        * i64::from((100 - crate::government::purchase_discount(rules, game, actor, true)).max(0))
+        / 100)
+        .clamp(0, i64::from(i32::MAX)) as i32;
+    (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX)) as i32
+}
+
+pub(crate) struct ParkDesignation {
+    actor: PlayerId,
+    park: Park,
+    unit: UnitId,
+    retain_unit: bool,
+}
+
+impl ParkDesignation {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        unit: UnitId,
+        city: CityId,
+        plots: [PlotId; 4],
+    ) -> Result<Self, String> {
+        let player = living_major(game, actor)?;
+        let territory = &game
+            .cities
+            .get(city)
+            .filter(|city| city.owner == actor)
+            .ok_or(COMMAND_PREREQUISITES)?
+            .territory;
+        if !player.civics.contains("conservation")
+            || plots.iter().copied().collect::<BTreeSet<_>>().len() != 4
+        {
+            return Err(COMMAND_PREREQUISITES.into());
+        }
+        let unit_state = game.units.get(unit).ok_or(COMMAND_PREREQUISITES)?;
+        let definition = rules
+            .units
+            .get(&unit_state.kind)
+            .filter(|definition| definition.can_create_national_park)
+            .ok_or(COMMAND_PREREQUISITES)?;
+        if unit_state.owner != actor
+            || unit_state.charges == 0
+            || unit_state.movement.is_empty()
+            || !plots.contains(&unit_state.plot)
+            || !vertical(game, &plots)
+            || !plots.iter().all(|plot| {
+                territory.contains(plot)
+                    && !crate::production::wonder_site_reserved(game, *plot)
+                    && game.board.get(*plot).is_some_and(|tile| {
+                        tile.owner == Some(actor)
+                            && crate::geography::appeal_value(game, *plot) >= 2
+                            && tile.improvement.is_none()
+                            && tile.wonder.is_none()
+                            && tile.city.is_none()
+                            && tile.district.is_none()
+                            && !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean)
+                    })
+                    && !game
+                        .systems
+                        .culture
+                        .parks
+                        .iter()
+                        .any(|park| park.plots.contains(plot))
+            })
+        {
+            return Err(COMMAND_PREREQUISITES.into());
+        }
+        Ok(Self {
+            actor,
+            park: Park { city, plots },
+            unit,
+            retain_unit: definition.class != UnitClass::Civilian,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let moment = HistoricMoment::NationalPark {
+            plot: self.park.plots[0],
+        };
+        game.systems.culture.parks.push(self.park);
+        historic_moment(game, self.actor, moment);
+        if self.retain_unit {
+            let unit = game.units.get_mut(self.unit).unwrap();
+            unit.charges -= 1;
+            unit.mark_activity();
+            unit.movement = MovementPoints::ZERO;
+        } else {
+            consume_unit(rules, game, self.unit);
+        }
+        complete_action(rules, game)
+    }
+}
+
+fn vertical(game: &Game, plots: &[PlotId; 4]) -> bool {
+    // The two middle hexes share a horizontal edge, with one shared neighbor above and below.
+    plots.iter().any(|&left| {
+        let Some(hex) = game.board.hex(left) else {
+            return false;
+        };
+        [
+            Some(left),
+            game.board.id_at(hex.neighbor(0)),
+            game.board.id_at(hex.neighbor(1)),
+            game.board.id_at(hex.neighbor(5)),
+        ]
+        .into_iter()
+        .all(|plot| plot.is_some_and(|plot| plots.contains(&plot)))
+    })
+}

@@ -501,9 +501,9 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
         )
         .unwrap();
         let city = sim.game.players.get(actor).unwrap().cities[0];
-        let command = c6_sim::Command::System(c6_sim::systems::SystemCommand::Culture(
-            Command::PurchaseNaturalist { city },
-        ));
+        let purchase = Command::PurchaseNaturalist { city };
+        let command =
+            c6_sim::Command::System(c6_sim::systems::SystemCommand::Culture(purchase.clone()));
         sim.game.players.get_mut(actor).unwrap().faith = prices[0];
         assert!(sim.execute(actor, command.clone()).is_err());
         sim.game
@@ -538,24 +538,50 @@ fn naturalist_speed_prices_match_quotes_and_checked_purchases() {
             );
             sim.game.players.get_mut(actor).unwrap().faith = price - 1;
             let before = sim.snapshot_json().unwrap();
+            let error = culture::validate(&sim.rules, &sim.game, actor, &purchase).unwrap_err();
+            assert_eq!(
+                culture::apply(&sim.rules, &mut sim.game, actor, purchase.clone()),
+                [error]
+            );
+            assert_eq!(sim.snapshot_json().unwrap(), before);
             assert!(sim.execute(actor, command.clone()).is_err());
             assert_eq!(sim.snapshot_json().unwrap(), before);
             sim.game.players.get_mut(actor).unwrap().faith = price;
-            sim.execute(actor, command.clone()).unwrap();
+            let deployment =
+                c6_sim::query::deployment_plot(&sim.rules, &sim.game, city, "naturalist").unwrap();
+            let rng = sim.game.rng.clone();
+            let report = sim.execute(actor, command.clone()).unwrap();
+            assert_eq!(report.events[0], "culture action completed");
+            assert_eq!(sim.game.rng, rng);
             assert_eq!(sim.game.players.get(actor).unwrap().faith, 0);
             assert_eq!(
                 sim.game.systems.culture.naturalists_purchased[&actor],
                 n as u32 + 1
             );
-            let unit = sim
+            let (unit_id, unit) = sim
                 .game
                 .units
                 .iter()
                 .find(|(_, u)| u.kind == "naturalist")
-                .unwrap()
-                .0;
+                .unwrap();
+            assert_eq!(
+                (unit.owner, unit.plot, unit.charges),
+                (actor, deployment, 1)
+            );
+            assert_eq!(
+                unit.movement,
+                c6_sim::MovementPoints::from_whole(sim.rules.units["naturalist"].movement)
+            );
+            assert!(
+                sim.game
+                    .players
+                    .get(actor)
+                    .unwrap()
+                    .units
+                    .contains(&unit_id)
+            );
             // Clear the deployment tile so the next purchase has the same eligibility.
-            sim.execute(actor, c6_sim::Command::DisbandUnit { unit })
+            sim.execute(actor, c6_sim::Command::DisbandUnit { unit: unit_id })
                 .unwrap();
         }
         assert!(!culture::unit_available(&sim.game, city, "naturalist"));
@@ -616,22 +642,76 @@ fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
         g.cities.get_mut(city).unwrap().territory.insert(plot);
     }
     g.units.get_mut(unit).unwrap().plot = plots[0];
-    assert!(
-        culture::validate(
-            &r,
-            &g,
-            actor,
-            &Command::FoundPark {
-                unit,
-                city,
-                plots: slanted,
-            },
-        )
-        .is_err()
+    let invalid = Command::FoundPark {
+        unit,
+        city,
+        plots: slanted,
+    };
+    let error = culture::validate(&r, &g, actor, &invalid).unwrap_err();
+    let before = serde_json::to_vec(&g).unwrap();
+    assert_eq!(culture::apply(&r, &mut g, actor, invalid), [error]);
+    assert_eq!(serde_json::to_vec(&g).unwrap(), before);
+
+    let order = [plots[2], plots[0], plots[3], plots[1]];
+    let designate = Command::FoundPark {
+        unit,
+        city,
+        plots: order,
+    };
+    let mut mountie_game = g.clone();
+    let mountie = mountie_game.units.get_mut(unit).unwrap();
+    mountie.kind = "mountie".into();
+    mountie.standing_order = StandingOrder::Sleep;
+    assert_eq!(
+        culture::apply(&r, &mut mountie_game, actor, designate.clone()),
+        ["culture action completed"]
     );
-    let cmd = Command::FoundPark { unit, city, plots };
-    execute(&r, &mut g, cmd);
+    let mountie = mountie_game.units.get(unit).unwrap();
+    assert_eq!(mountie.charges, 0);
+    assert_eq!(mountie.activity, UnitActivity::Active);
+    assert_eq!(mountie.standing_order, StandingOrder::None);
+    assert_eq!(mountie.movement, c6_sim::MovementPoints::ZERO);
+    assert!(
+        mountie_game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .contains(&unit)
+    );
+
+    use c6_sim::environment::{Event, HistoricMoment};
+    let events = g.systems.environment.events.len();
+    let rng = g.rng.clone();
+    assert_eq!(
+        culture::apply(&r, &mut g, actor, designate.clone()),
+        ["culture action completed"]
+    );
+    assert_eq!(g.rng, rng);
     assert!(g.units.get(unit).is_none());
+    assert!(!g.players.get(actor).unwrap().units.contains(&unit));
+    assert_eq!(g.systems.culture.parks.len(), 1);
+    assert_eq!(g.systems.culture.parks[0].city, city);
+    assert_eq!(g.systems.culture.parks[0].plots, order);
+    assert_eq!(
+        &g.systems.environment.events[events..],
+        &[
+            Event::EraScore {
+                player: actor,
+                points: 4,
+                reason: format!("national-park:{}", order[0].0),
+            },
+            Event::HistoricMoment {
+                player: actor,
+                moment: HistoricMoment::NationalPark { plot: order[0] },
+                points: 4,
+            },
+        ]
+    );
+    let error = culture::validate(&r, &g, actor, &designate).unwrap_err();
+    let before = serde_json::to_vec(&g).unwrap();
+    assert_eq!(culture::apply(&r, &mut g, actor, designate), [error]);
+    assert_eq!(serde_json::to_vec(&g).unwrap(), before);
     // Current Appeal includes neighbor terrain and the owner's park bonus.
     assert_eq!(culture::tourism(&r, &g, actor), 2000);
     assert!(culture::protected_plot(&g, plots[0]));
