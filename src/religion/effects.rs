@@ -687,15 +687,18 @@ pub fn reconcile(game: &mut Game) {
         initialize_population(game, id);
     }
 }
-pub(super) fn friendly_religious(game: &Game, actor: PlayerId, unit: &Unit) -> bool {
-    matches!(
-        unit.kind.as_str(),
-        "apostle" | "missionary" | "inquisitor" | "guru"
-    ) && (unit.owner == actor
-        || game
-            .diplomacy
-            .relation(actor, unit.owner)
-            .is_some_and(|r| r.alliance))
+pub(super) fn friendly_religious(
+    game: &Game,
+    actor: PlayerId,
+    owner: PlayerId,
+    kind: &str,
+) -> bool {
+    religious_kind(kind)
+        && (owner == actor
+            || game
+                .diplomacy
+                .relation(actor, owner)
+                .is_some_and(|r| r.alliance))
 }
 /// Preserve this worship building when a disaster pillages its surrounding district.
 pub fn on_natural_disaster_district_pillaged(game: &mut Game, district: DistrictId) {

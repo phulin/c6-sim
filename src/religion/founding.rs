@@ -14,6 +14,42 @@ struct PantheonReward {
     plot: PlotId,
 }
 
+pub(super) fn pantheon_reward_kind(belief: &str) -> Option<&'static str> {
+    match belief {
+        "religious_settlements" => Some("settler"),
+        "fertility_rites" => Some("builder"),
+        _ => None,
+    }
+}
+
+pub(super) fn pantheon_ready(player: &Player, cost: i32) -> bool {
+    player.pantheon.is_none() && player.faith >= cost
+}
+
+pub(super) fn can_found(rules: &Ruleset, game: &Game, actor: PlayerId, player: &Player) -> bool {
+    player.pantheon.is_some()
+        && player.religion.is_none()
+        && game.world.religions.len() < religion_limit(game)
+        && crate::civilization::complete::can_found_religion(rules, game, actor)
+}
+
+pub(super) fn on_founding_site(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    city_state: &City,
+    prophet_plot: PlotId,
+) -> bool {
+    wonder_founding_site(rules, game, city, prophet_plot)
+        || city_state.districts.iter().any(|id| {
+            game.districts.get(*id).is_some_and(|district| {
+                district_is(rules, &district.kind, "holy_site")
+                    && crate::production::district_operational(district)
+                    && district.plot == prophet_plot
+            })
+        })
+}
+
 impl PantheonPlan {
     pub(crate) fn prepare(
         rules: &Ruleset,
@@ -22,12 +58,7 @@ impl PantheonPlan {
         belief: &str,
     ) -> Result<Self, String> {
         let player = living_major(game, actor)?;
-        let reward_kind = match belief {
-            "religious_settlements" => Some("settler"),
-            "fertility_rites" => Some("builder"),
-            _ => None,
-        };
-        let reward = if let Some(kind) = reward_kind {
+        let reward = if let Some(kind) = pantheon_reward_kind(belief) {
             let city = player.capital.ok_or("pantheon reward requires a capital")?;
             let plot = crate::query::deployment_plot(rules, game, city, kind)
                 .ok_or("no legal capital deployment for pantheon reward")?;
@@ -36,10 +67,7 @@ impl PantheonPlan {
             None
         };
         let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
-        if player.pantheon.is_some()
-            || player.faith < cost
-            || !available(rules, game, belief, Category::Pantheon)
-        {
+        if !pantheon_ready(player, cost) || !available(rules, game, belief, Category::Pantheon) {
             return Err(format!(
                 "pantheon requires {} Faith and an unclaimed supported pantheon",
                 cost / 100
@@ -103,20 +131,10 @@ fn assess_founding<'a>(
         .get(*city)
         .filter(|city| city.owner == actor)
         .ok_or("owned city required")?;
-    let on_site = wonder_founding_site(rules, game, *city, prophet_plot)
-        || city_state.districts.iter().any(|id| {
-            game.districts.get(*id).is_some_and(|district| {
-                district_is(rules, &district.kind, "holy_site")
-                    && crate::production::district_operational(district)
-                    && district.plot == prophet_plot
-            })
-        });
     let requirements = "founding requires prophet at Holy Site, pantheon, religion slot, follower and an additional unclaimed founder/worship/enhancer belief";
     let pantheon = player.pantheon.as_deref().ok_or(requirements)?;
-    if !crate::civilization::complete::can_found_religion(rules, game, actor)
-        || player.religion.is_some()
-        || !on_site
-        || game.world.religions.len() >= religion_limit(game)
+    if !can_found(rules, game, actor, player)
+        || !on_founding_site(rules, game, *city, city_state, prophet_plot)
         || name.trim().is_empty()
         || name.len() > 80
         || game.world.religions.iter().any(|(_, r)| r.name == *name)

@@ -1,0 +1,53 @@
+use super::PlayerView;
+use crate::{
+    action_space::Family,
+    ids::{CityId, UnitId},
+    model::PlayerKind,
+    religion::{Choices, Command},
+};
+
+impl PlayerView<'_> {
+    /// Selectable Religion families for one owned unit in advertisement order.
+    pub fn religion_unit_options(&self, unit: UnitId) -> Vec<Family> {
+        self.religion_choices()
+            .map_or_else(Vec::new, |choices| choices.unit_options(unit))
+    }
+
+    /// Selectable religious unit purchases for one owned city.
+    pub fn religion_city_options(&self, city: CityId) -> Vec<Family> {
+        self.religion_choices().map_or_else(Vec::new, |choices| {
+            choices.city_options(city, &self.construction())
+        })
+    }
+
+    /// Selectable Pantheons for the active player.
+    pub fn pantheon_options(&self) -> Vec<Family> {
+        self.religion_choices().map_or_else(Vec::new, |choices| {
+            choices.pantheon_options(&self.construction())
+        })
+    }
+
+    /// Founding choices for one owned Great Prophet, including the name constraint.
+    pub fn religion_founding_options(&self, prophet: UnitId) -> Option<Family> {
+        self.religion_choices()?.founding_options(prophet)
+    }
+
+    pub(super) fn allows_religion(&self, command: &Command) -> bool {
+        self.religion_choices()
+            .is_some_and(|choices| choices.allows(command, || self.construction()))
+    }
+
+    fn religion_choices(&self) -> Option<Choices<'_>> {
+        (self.is_alive() && self.kind() == PlayerKind::Major && self.can_offer_unit_orders()).then(
+            || {
+                Choices::new(
+                    self.rules,
+                    self.game,
+                    self.actor,
+                    self.player,
+                    self.has_published_sightings(),
+                )
+            },
+        )
+    }
+}

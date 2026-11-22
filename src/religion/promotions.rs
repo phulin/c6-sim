@@ -85,6 +85,16 @@ pub(super) fn promotion_ready(unit: &Unit, key: &str) -> bool {
     !unit.movement.is_empty() && !unit.promotions.contains(key)
 }
 
+pub(super) fn promotion_available(game: &Game, id: UnitId, unit: &Unit, key: &str) -> bool {
+    promotion_ready(unit, key)
+        && game
+            .systems
+            .religion
+            .promotion_choices
+            .get(&id)
+            .is_some_and(|choices| choices.iter().any(|choice| choice == key))
+}
+
 pub(crate) struct ApostlePromotionPlan {
     apostle: UnitId,
     actor: PlayerId,
@@ -100,14 +110,7 @@ impl ApostlePromotionPlan {
     ) -> Result<Self, String> {
         living_major(game, actor)?;
         let u = unit(game, actor, apostle, Some("apostle"))?;
-        if !promotion_ready(u, promotion)
-            || !game
-                .systems
-                .religion
-                .promotion_choices
-                .get(&apostle)
-                .is_some_and(|choices| choices.iter().any(|key| key == promotion))
-        {
+        if !promotion_available(game, apostle, u, promotion) {
             return Err("available apostle promotion required".into());
         }
         Ok(Self {
@@ -215,6 +218,10 @@ pub(super) fn can_condemn_with(rules: &Ruleset, unit: &Unit) -> bool {
         })
 }
 
+pub(super) fn condemn_target(unit: &Unit, owner: PlayerId, kind: &str, plot: PlotId) -> bool {
+    owner != unit.owner && plot == unit.plot && religious_kind(kind)
+}
+
 pub(crate) struct CondemnPlan {
     military: UnitId,
     religious: UnitId,
@@ -234,9 +241,7 @@ pub(crate) fn prepare_condemn(
     let a = unit(game, actor, military, None)?;
     let b = game.units.get(religious).ok_or("unknown religious unit")?;
     if !can_condemn_with(rules, a)
-        || !religious_kind(&b.kind)
-        || b.owner == actor
-        || a.plot != b.plot
+        || !condemn_target(a, b.owner, &b.kind, b.plot)
         || (!crate::systems::is_at_war(game, actor, b.owner)
             && !b.religion.is_some_and(|religion| {
                 crate::congress::can_condemn_at_peace(game, actor, religion)

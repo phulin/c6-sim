@@ -3125,3 +3125,333 @@ fn founder_income_stays_suppressed_even_on_zero_remaining_foreign_interval() {
         assert_eq!(after.civic_research.overflow, before.civic_research.overflow);
     }
 }
+
+#[test]
+fn borrowed_religion_orders_match_export_for_owned_scopes_and_visible_contacts() {
+    use c6_sim::{
+        Simulator,
+        action_space::Availability,
+        systems::{PendingCapture, SystemCommand},
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, home, rival_city) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let home_plot = game.cities.get(home).unwrap().plot;
+    let rival_plot = game.cities.get(rival_city).unwrap().plot;
+    let faith = found(&rules, &mut game, home);
+    let rival_faith = game.world.religions.insert(Religion {
+        founder: rival,
+        name: "Rival".into(),
+        ..Default::default()
+    });
+    for plot in [home_plot, rival_plot] {
+        let tile = Plot {
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+        *game.board.get_mut(plot).unwrap() = tile.clone();
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .known_plots
+            .insert(plot, tile);
+    }
+    game.board.set_river(home_plot, rival_plot, false);
+    game.board.set_cliff(home_plot, rival_plot, false);
+    let apostle = add_unit(&mut game, actor, home_plot, "apostle", Some(faith), 3);
+    let inquisitor = add_unit(&mut game, actor, home_plot, "inquisitor", Some(faith), 0);
+    let defender = add_unit(
+        &mut game,
+        rival,
+        rival_plot,
+        "missionary",
+        Some(rival_faith),
+        3,
+    );
+    let injured = add_unit(&mut game, rival, rival_plot, "apostle", Some(faith), 3);
+    game.units.get_mut(injured).unwrap().hp = 70;
+    game.diplomacy.relation_mut(actor, rival).alliance = true;
+    let guru = add_unit(&mut game, actor, home_plot, "guru", Some(faith), 2);
+    game.systems
+        .religion
+        .promotion_choices
+        .insert(apostle, vec!["orator".into()]);
+    // Allow the Apostle's founder abilities from disclosed city territory.
+    let military = add_unit(&mut game, actor, rival_plot, "warrior", None, 0);
+    game.diplomacy.relation_mut(actor, rival).at_war = true;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+
+    let order = |command| c6_sim::Command::System(SystemCommand::Religion(command));
+    let assert_admission = |sim: &Simulator, command, expected| {
+        let view = sim.player_view().unwrap();
+        let wrapped = order(command);
+        assert_eq!(view.allows(&wrapped).unwrap(), expected, "{wrapped:?}");
+        assert_eq!(
+            view.action_space().unwrap().contains(&wrapped),
+            expected,
+            "{wrapped:?}"
+        );
+    };
+    let spread = Command::Spread {
+        unit: apostle,
+        city: rival_city,
+    };
+    let attack = Command::TheologicalCombat {
+        attacker: inquisitor,
+        defender,
+    };
+    let heal = Command::Heal { guru };
+    let condemn = Command::Condemn {
+        military,
+        religious: defender,
+    };
+    let promote = Command::Promote {
+        apostle,
+        promotion: "orator".into(),
+    };
+    let inquisition = Command::LaunchInquisition { apostle };
+    let own_purchase = Command::Purchase {
+        city: home,
+        kind: "missionary".into(),
+    };
+
+    for (command, allowed) in [
+        (&spread, true),
+        (&attack, true),
+        (&heal, true),
+        (&condemn, true),
+        (&promote, true),
+        (&inquisition, true),
+        (&own_purchase, false),
+    ] {
+        assert_admission(&sim, command.clone(), allowed);
+    }
+    // The target's affiliation is private even while the unit is visible.
+    sim.game.units.get_mut(defender).unwrap().religion = Some(faith);
+    assert_admission(&sim, attack.clone(), true);
+    assert!(religion::validate(&sim.rules, &sim.game, actor, &attack).is_err());
+    sim.game.units.get_mut(defender).unwrap().religion = Some(rival_faith);
+
+    assert_admission(
+        &sim,
+        Command::Spread {
+            unit: defender,
+            city: home,
+        },
+        false,
+    );
+    assert_admission(
+        &sim,
+        Command::RemoveHeresy {
+            unit: inquisitor,
+            city: rival_city,
+        },
+        false,
+    );
+    assert_admission(
+        &sim,
+        Command::Purchase {
+            city: rival_city,
+            kind: "missionary".into(),
+        },
+        false,
+    );
+
+    let assert_families = |sim: &Simulator, unit, expected| {
+        let view = sim.player_view().unwrap();
+        let local = view.religion_unit_options(unit);
+        let full = view.action_space().unwrap();
+        for family in &local {
+            let encoded = serde_json::to_value(family).unwrap();
+            assert!(
+                full.families
+                    .iter()
+                    .any(|all| serde_json::to_value(all).unwrap() == encoded)
+            );
+        }
+        let availability = local.iter().find(|f| f.choices.contains(&order(expected)));
+        availability.map(|f| f.availability.clone())
+    };
+    assert!(matches!(
+        assert_families(&sim, inquisitor, attack.clone()),
+        Some(Availability::Conditional { .. })
+    ));
+    assert!(matches!(
+        assert_families(&sim, guru, heal.clone()),
+        Some(Availability::Conditional { .. })
+    ));
+    assert!(matches!(
+        assert_families(&sim, apostle, inquisition.clone()),
+        Some(Availability::Known)
+    ));
+
+    sim.game.units.get_mut(inquisitor).unwrap().charges = 2;
+    assert_admission(
+        &sim,
+        Command::RemoveHeresy {
+            unit: inquisitor,
+            city: home,
+        },
+        true,
+    );
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&rival_plot);
+    for command in [spread, attack, condemn, heal] {
+        assert_admission(&sim, command, false);
+    }
+    for id in [apostle, inquisitor, guru] {
+        sim.game.units.get_mut(id).unwrap().plot = rival_plot;
+    }
+    assert_admission(&sim, own_purchase.clone(), true);
+    let choices = sim.player_view().unwrap().religion_city_options(home);
+    assert!(
+        choices
+            .iter()
+            .any(|f| f.choices.contains(&order(own_purchase)))
+    );
+
+    sim.game.systems.pending_captures.insert(
+        home,
+        PendingCapture {
+            captor: actor,
+            previous_owner: rival,
+        },
+    );
+    let view = sim.player_view().unwrap();
+    assert!(view.religion_city_options(home).is_empty());
+    assert!(view.religion_unit_options(apostle).is_empty());
+    assert_admission(&sim, promote, false);
+}
+
+#[test]
+fn borrowed_religion_founding_keeps_the_compound_selection() {
+    use c6_sim::{Simulator, action_space::ActionFamily, systems::SystemCommand};
+    use std::sync::Arc;
+
+    let (rules, mut game, home, rival) = fixture();
+    let actor = PlayerId(0);
+    let plot = game.cities.get(home).unwrap().plot;
+    let prophet = add_unit(&mut game, actor, plot, "great_prophet", None, 0);
+    let foreign_prophet = add_unit(&mut game, PlayerId(1), plot, "great_prophet", None, 0);
+    game.players.get_mut(actor).unwrap().pantheon = Some("god_of_the_sea".into());
+    game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        name: "Religion".into(),
+        ..Default::default()
+    });
+    let sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    let family = view.religion_founding_options(prophet).unwrap();
+    let ActionFamily::FoundReligion(options) = &family.choices else {
+        panic!("expected compound founding choices");
+    };
+    assert_eq!(options.cities, [home]);
+    assert_eq!(options.suggested_name, "Religion 2");
+    assert!(options.followers.len() > 1 && options.additional_beliefs.len() > 1);
+    assert!(view.religion_founding_options(foreign_prophet).is_none());
+    let all = view.action_space().unwrap();
+    for (city, name, additional, expected) in [
+        (home, "A Chosen Name", "mosque", true),
+        (home, "Religion", "mosque", false),
+        (home, "  ", "mosque", false),
+        (home, "A Chosen Name", "divine_spark", false),
+        (rival, "A Chosen Name", "mosque", false),
+    ] {
+        let command = c6_sim::Command::System(SystemCommand::Religion(Command::Found {
+            prophet,
+            city,
+            name: name.into(),
+            additional_belief: additional.into(),
+            follower: "choral_music".into(),
+        }));
+        assert_eq!(family.choices.contains(&command), expected, "{command:?}");
+        assert_eq!(view.allows(&command).unwrap(), expected, "{command:?}");
+        assert_eq!(all.contains(&command), expected, "{command:?}");
+    }
+}
+
+#[test]
+fn borrowed_pantheon_matches_authored_air_reward_deployment() {
+    use c6_sim::{Simulator, action_space::Availability, rules::Domain, systems::SystemCommand};
+    use std::sync::Arc;
+
+    let (mut rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    rules.units.get_mut("builder").unwrap().domain = Domain::Air;
+    game.players.get_mut(actor).unwrap().capital = Some(city);
+    let center = game.cities.get(city).unwrap().plot;
+    let airfield = game
+        .board
+        .neighbors(center)
+        .into_iter()
+        .find(|&p| p != PlotId(11))
+        .unwrap();
+    let aerodrome = game.districts.insert(District {
+        city,
+        kind: "aerodrome".into(),
+        plot: airfield,
+        ..Default::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(aerodrome);
+    for plot in [center, airfield] {
+        let tile = Plot {
+            terrain: Terrain::Grassland,
+            owner: Some(actor),
+            ..Default::default()
+        };
+        *game.board.get_mut(plot).unwrap() = tile.clone();
+        let player = game.players.get_mut(actor).unwrap();
+        player.known_plots.insert(plot, tile);
+        player.visible.insert(plot);
+    }
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let command = c6_sim::Command::System(SystemCommand::Religion(Command::SelectPantheon {
+        belief: "fertility_rites".into(),
+    }));
+    let assert_availability = |sim: &Simulator, expected: Option<Availability>| {
+        let view = sim.player_view().unwrap();
+        let option = view
+            .pantheon_options()
+            .into_iter()
+            .find(|f| f.choices.contains(&command));
+        assert_eq!(option.map(|f| f.availability), expected);
+        assert_eq!(
+            view.action_space().unwrap().availability(&command).cloned(),
+            expected
+        );
+        assert_eq!(view.allows(&command).unwrap(), expected.is_some());
+    };
+    assert_availability(&sim, Some(Availability::Known));
+    for plot in [center, airfield] {
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&plot);
+    }
+    assert_availability(
+        &sim,
+        Some(Availability::Conditional {
+            reason: "Requires undiscovered occupancy, ownership, or foreign religious identity"
+                .into(),
+        }),
+    );
+    sim.game.districts.get_mut(aerodrome).unwrap().pillaged = true;
+    assert_availability(&sim, None);
+}

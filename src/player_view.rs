@@ -1,6 +1,7 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 mod air;
 mod espionage;
+mod religion;
 mod required_systems;
 use crate::{
     MovementPoints,
@@ -104,6 +105,7 @@ impl<'g> PlayerView<'g> {
     pub(crate) fn construction(&self) -> ConstructionView<'g, 'g> {
         ConstructionView::new(self.rules, self.game, self.actor, self.decision_rules)
             .expect("known player")
+            .with_published_sightings(self.has_published_sightings())
     }
 
     pub fn player(&self) -> PlayerId {
@@ -359,6 +361,8 @@ impl<'g> PlayerView<'g> {
             Command::System(SystemCommand::Air(order)) => {
                 Ok(self.air_orders().is_some_and(|orders| orders.allows(order)))
             }
+            Command::System(SystemCommand::Religion(order)) => Ok(self.allows_religion(order)),
+            Command::System(SystemCommand::SpreadReligion { .. }) => Ok(false),
             Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
                 && self.can_offer_unit_orders()
                 && trade::allows_order(self.rules, self.game, self.actor, order)),

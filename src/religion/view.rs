@@ -253,9 +253,6 @@ pub fn action_options(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
 ) -> Vec<crate::action_space::Family> {
-    use crate::action_space::{
-        ActionFamily, Availability, Family, NameConstraint, ReligionFoundingOptions,
-    };
     let Some(v) = &o.domains.religion else {
         return Vec::new();
     };
@@ -264,25 +261,7 @@ pub fn action_options(
     }
     let mut out = Vec::new();
     let mut add = |command, conditional: bool| {
-        out.push(Family {
-            availability: if conditional {
-                let reason = match command {
-                    Command::Purchase { .. } => {
-                        "Deployment depends on unseen terrain, ownership or occupancy"
-                    }
-                    _ => {
-                        "Requires undiscovered occupancy, ownership, or foreign religious identity"
-                    }
-                };
-                Availability::Conditional {
-                    reason: reason.into(),
-                }
-            } else {
-                Availability::Known
-            },
-            resolves: Vec::new(),
-            choices: ActionFamily::Religion(vec![command]),
-        })
+        out.push(command_family(command, conditional));
     };
     let choices = |category| {
         v.available_beliefs
@@ -297,12 +276,7 @@ pub fn action_options(
     let pantheon_cost = pantheon_faith_cost(o.game_speed_percent.unwrap_or(100));
     if v.pantheon.is_none() && v.faith >= pantheon_cost {
         for belief in choices(Category::Pantheon) {
-            let reward = match belief.as_str() {
-                "religious_settlements" => Some("settler"),
-                "fertility_rites" => Some("builder"),
-                _ => None,
-            };
-            let deployment = reward
+            let deployment = founding::pantheon_reward_kind(&belief)
                 .map(|kind| {
                     o.player
                         .capital
@@ -400,12 +374,11 @@ pub fn action_options(
                 }
             }
         }
-        if u.religion.is_some() && u.charges > 0 && !u.movement.is_empty() {
+        if charged_religious_unit(u) {
             for (city, c) in &o.cities {
-                if o.visible.contains(&c.plot)
-                    && city_center_in_reach(o.player_id, c.owner, distance(u.plot, c.plot))
-                {
-                    if matches!(u.kind.as_str(), "missionary" | "apostle") {
+                if o.visible.contains(&c.plot) {
+                    let distance = distance(u.plot, c.plot);
+                    if SpreadKind::Spread.permits(u, o.player_id, c.owner, distance) {
                         add(
                             Command::Spread {
                                 unit: *id,
@@ -414,7 +387,7 @@ pub fn action_options(
                             false,
                         )
                     }
-                    if u.kind == "inquisitor" && c.owner == o.player_id {
+                    if SpreadKind::RemoveHeresy.permits(u, o.player_id, c.owner, distance) {
                         add(
                             Command::RemoveHeresy {
                                 unit: *id,
@@ -462,7 +435,7 @@ pub fn action_options(
             if t.owner == o.player_id || !o.visible.contains(&t.plot) || !religious_kind(&t.kind) {
                 continue;
             }
-            if can_condemn && u.plot == t.plot {
+            if can_condemn && promotions::condemn_target(u, t.owner, &t.kind, t.plot) {
                 match o.known_players.get(&t.owner) {
                     Some(p) if p.at_war => add(
                         Command::Condemn {
@@ -535,12 +508,6 @@ pub fn action_options(
             .flat_map(choices)
             .collect::<Vec<_>>();
         let excluded: Vec<_> = v.religions.iter().map(|(_, r)| r.name.clone()).collect();
-        let mut suggested_name = "Religion".to_string();
-        let mut suffix = 1;
-        while excluded.contains(&suggested_name) {
-            suffix += 1;
-            suggested_name = format!("Religion {suffix}")
-        }
         if !followers.is_empty() && !additional_beliefs.is_empty() {
             for (id, u) in &o.units {
                 if u.owned
@@ -556,27 +523,74 @@ pub fn action_options(
                     .map(|(id, _)| *id)
                     .collect::<Vec<_>>();
                 if !cities.is_empty() {
-                    out.push(Family {
-                        availability: Availability::Known,
-                        resolves: Vec::new(),
-                        choices: ActionFamily::FoundReligion(ReligionFoundingOptions {
-                            prophet: *id,
-                            cities,
-                            additional_beliefs: additional_beliefs.clone(),
-                            followers: followers.clone(),
-                            name: NameConstraint {
-                                max_bytes: 80,
-                                excluded: excluded.clone(),
-                            },
-                            suggested_name: suggested_name.clone(),
-                        }),
-                    })
+                    out.push(founding_family(
+                        *id,
+                        cities,
+                        additional_beliefs.clone(),
+                        followers.clone(),
+                        excluded.clone(),
+                    ));
                 }
             }
         }
     }
     out
 }
+pub(super) fn command_family(command: Command, conditional: bool) -> crate::action_space::Family {
+    use crate::action_space::{ActionFamily, Availability, Family};
+    let availability = if conditional {
+        let reason = match command {
+            Command::Purchase { .. } => {
+                "Deployment depends on unseen terrain, ownership or occupancy"
+            }
+            _ => "Requires undiscovered occupancy, ownership, or foreign religious identity",
+        };
+        Availability::Conditional {
+            reason: reason.into(),
+        }
+    } else {
+        Availability::Known
+    };
+    Family {
+        availability,
+        resolves: Vec::new(),
+        choices: ActionFamily::Religion(vec![command]),
+    }
+}
+
+pub(super) fn founding_family(
+    prophet: UnitId,
+    cities: Vec<CityId>,
+    additional_beliefs: Vec<String>,
+    followers: Vec<String>,
+    excluded: Vec<String>,
+) -> crate::action_space::Family {
+    use crate::action_space::{
+        ActionFamily, Availability, Family, NameConstraint, ReligionFoundingOptions,
+    };
+    let mut suggested_name = "Religion".to_string();
+    let mut suffix = 1;
+    while excluded.contains(&suggested_name) {
+        suffix += 1;
+        suggested_name = format!("Religion {suffix}");
+    }
+    Family {
+        availability: Availability::Known,
+        resolves: Vec::new(),
+        choices: ActionFamily::FoundReligion(ReligionFoundingOptions {
+            prophet,
+            cities,
+            additional_beliefs,
+            followers,
+            name: NameConstraint {
+                max_bytes: 80,
+                excluded,
+            },
+            suggested_name,
+        }),
+    }
+}
+
 /// Some(false): a known destination; Some(true): an unknown candidate; None: blocked.
 fn deployment(
     rules: &Ruleset,

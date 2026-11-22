@@ -30,6 +30,7 @@ pub struct ConstructionChoice {
 /// item's order admission and price in a city belonging to the actor.
 pub(crate) struct ConstructionView<'a, 'r> {
     quotes: PurchaseQuotes<'r>,
+    published_sightings: bool,
     actor: &'r Player,
     catalog: Option<ConstructionCatalog<'a, 'r>>,
     luxury_player: OnceCell<Player>,
@@ -52,6 +53,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
     ) -> Option<Self> {
         Some(Self {
             quotes: PurchaseQuotes::new(rules, game, actor),
+            published_sightings: false,
             actor: game.players.get(actor)?,
             catalog: compiled.map(ConstructionCatalog::new),
             luxury_player: OnceCell::new(),
@@ -66,6 +68,11 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         })
     }
 
+    pub(crate) fn with_published_sightings(mut self, published: bool) -> Self {
+        self.published_sightings = published;
+        self
+    }
+
     pub(crate) fn assess(
         &self,
         city: CityId,
@@ -75,6 +82,54 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         let local = self.city(city)?;
         let content = self.content_for(item);
         local.assess(&content, item, method)
+    }
+
+    /// Deployment for grants and specialized purchases outside ordinary recruitment.
+    /// Some(false) indicates a known slot and Some(true) a possible slot under fog.
+    pub(crate) fn special_deployment(&self, city: CityId, key: &str) -> Option<bool> {
+        let local = self.city(city).ok()?;
+        let (rules, game) = (self.quotes.rules, self.quotes.game);
+        let definition = rules.units.get(key)?;
+        let map = &local.map;
+        let available = if definition.domain == Domain::Air {
+            let access = crate::air::BaseAccessIndex::new(rules, game, self.quotes.actor);
+            let plots = crate::air::recruitment_slots(
+                rules,
+                game,
+                city,
+                |base| crate::air::occupancy(game, base),
+                Some(&access),
+            )
+            .map(|(_, plot)| plot);
+            map.any(plots, |plot| {
+                self.with_special_occupants_at(plot, |occupants| {
+                    air_deployment_slot(local.city.owner, plot, map.tile(plot), occupants)
+                })
+            })
+        } else {
+            map.any(
+                deployment_candidates(rules, local.city, key, map, false),
+                |plot| {
+                    if definition.domain == Domain::Land
+                        && self
+                            .actor
+                            .known_plots
+                            .get(&plot)
+                            .is_some_and(|p| !land_deployment_terrain(p))
+                    {
+                        return Check::No;
+                    }
+                    self.with_special_occupants_at(plot, |occupants| {
+                        deployment_slot(rules, local.city, key, map, occupants, plot)
+                    })
+                },
+            )
+        };
+        match available {
+            Check::Yes => Some(false),
+            Check::Unknown => Some(true),
+            Check::No => None,
+        }
     }
 
     pub(crate) fn assess_queue_edit(
@@ -346,7 +401,11 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         by_plot
     }
 
-    fn collect_occupants(&self, plot: PlotId) -> Vec<DeploymentOccupant> {
+    fn collect_occupants(
+        &self,
+        plot: PlotId,
+        knowledge: Option<&crate::visibility::intelligence::PlayerEntityKnowledge>,
+    ) -> Vec<DeploymentOccupant> {
         let (rules, game, actor) = (self.quotes.rules, self.quotes.game, self.quotes.actor);
         let own_units = self.own_units_by_plot.get_or_init(|| {
             self.units_by_plot(
@@ -357,7 +416,6 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                     .filter(|id| game.units.get(*id).is_some_and(|u| u.owner == actor)),
             )
         });
-        let knowledge = game.systems.entity_knowledge.for_player(actor);
         let visible = self.actor.visible.contains(&plot);
         let foreign = knowledge
             .filter(|_| visible)
@@ -468,17 +526,33 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             .then_some(site)
     }
 
+    fn with_special_occupants_at<T>(
+        &self,
+        plot: PlotId,
+        read: impl FnOnce(&[DeploymentOccupant]) -> T,
+    ) -> T {
+        if self.published_sightings {
+            self.with_occupants_at(plot, read)
+        } else {
+            read(&self.collect_occupants(plot, None))
+        }
+    }
+
     fn with_occupants_at<T>(
         &self,
         plot: PlotId,
         query: impl FnOnce(&[DeploymentOccupant]) -> T,
     ) -> T {
         let mut occupants = self.occupants.borrow_mut();
-        query(
-            occupants
-                .entry(plot)
-                .or_insert_with(|| self.collect_occupants(plot)),
-        )
+        query(occupants.entry(plot).or_insert_with(|| {
+            let knowledge = self
+                .quotes
+                .game
+                .systems
+                .entity_knowledge
+                .for_player(self.quotes.actor);
+            self.collect_occupants(plot, knowledge)
+        }))
     }
 }
 

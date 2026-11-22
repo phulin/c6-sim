@@ -1068,6 +1068,33 @@ pub(crate) fn observed_direct_terrain_price(
         .then(|| step_cost(unit, profile, &step, false).price)
 }
 
+/// The adjacent terrain price for an owned unit using only the actor's tile facts.
+pub(crate) fn borrowed_direct_terrain_price(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+    to: PlotId,
+) -> Option<MovementPoints> {
+    let facts = Facts::Borrowed {
+        game,
+        actor,
+        player: game.players.get(actor)?,
+    };
+    let unit = facts.owned_unit(id)?;
+    if game.board.distance(unit.plot, to) != Some(1)
+        || !facts.visible(to)
+        || facts.cliff(rules, unit, to)
+    {
+        return None;
+    }
+    let capabilities = super::movement_capabilities(rules, game, id)?;
+    let profile = cost_profile(rules, game, id)?;
+    let step = fact_step_terrain(rules, facts, unit, to, profile)?;
+    step.direct_entry_allowed(&capabilities)
+        .then(|| step_cost(unit, profile, &step, false).price)
+}
+
 fn fact_step_terrain<'a>(
     rules: &Ruleset,
     facts: Facts<'a>,

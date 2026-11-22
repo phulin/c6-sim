@@ -18,7 +18,7 @@ impl PurchaseKind {
         Self::WarriorMonk,
     ];
 
-    fn parse(key: &str) -> Option<Self> {
+    pub(super) fn parse(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.key() == key)
     }
 
@@ -150,8 +150,30 @@ impl Eligibility<'_> {
     }
 }
 
-fn center_slot_open<'a>(mut kinds: impl Iterator<Item = &'a str>) -> bool {
+pub(super) fn center_slot_open<'a>(mut kinds: impl Iterator<Item = &'a str>) -> bool {
     !kinds.any(religious_kind)
+}
+
+pub(super) fn live_quote(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    c: &City,
+    faith: i32,
+    kind: PurchaseKind,
+) -> Result<(ReligionId, i32), &'static str> {
+    let eligibility = Eligibility {
+        majority: majority(c),
+        holy_site: holy_site(rules, game, city),
+        required_building: building(rules, game, city, kind.required_building()),
+        inquisitions: &game.systems.religion.inquisitions,
+        warrior_monks: kind == PurchaseKind::WarriorMonk
+            && follower_belief_active(rules, game, city, "warrior_monks"),
+        faith,
+    };
+    eligibility.assess(rules, kind, |religion, base| {
+        quote(rules, game, c.owner, city, religion, kind, base)
+    })
 }
 
 pub(crate) struct PurchasePlan {
@@ -176,18 +198,7 @@ fn assess_purchase(
         .ok_or("owned city required")?;
     let kind = PurchaseKind::parse(kind).ok_or("unsupported religious unit")?;
     let faith = game.players.get(actor).ok_or("insufficient faith")?.faith;
-    let eligibility = Eligibility {
-        majority: majority(c),
-        holy_site: holy_site(rules, game, city),
-        required_building: building(rules, game, city, kind.required_building()),
-        inquisitions: &game.systems.religion.inquisitions,
-        warrior_monks: kind == PurchaseKind::WarriorMonk
-            && follower_belief_active(rules, game, city, "warrior_monks"),
-        faith,
-    };
-    let (religion, cost) = eligibility.assess(rules, kind, |religion, base| {
-        quote(rules, game, actor, city, religion, kind, base)
-    })?;
+    let (religion, cost) = live_quote(rules, game, city, c, faith, kind)?;
     let plot = if kind == PurchaseKind::WarriorMonk {
         crate::query::deployment_plot(rules, game, city, kind.key())
             .ok_or("no legal Warrior Monk deployment")?

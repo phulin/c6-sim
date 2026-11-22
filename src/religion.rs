@@ -1,6 +1,7 @@
 //! Religion founding, beliefs, and conversion. See `docs/culture.md#religion`.
 mod apostle_decisions;
 mod beliefs;
+mod choices;
 mod effects;
 mod founding;
 mod promotions;
@@ -15,6 +16,7 @@ pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs}
 pub(crate) use beliefs::{
     add_follower_trade_yields, great_person_points, housing_sources, represented_religions,
 };
+pub(crate) use choices::Choices;
 pub use effects::*;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
 pub(crate) use promotions::{
@@ -329,6 +331,26 @@ pub(crate) enum SpreadKind {
     RemoveHeresy,
 }
 
+fn charged_religious_unit(unit: &Unit) -> bool {
+    unit.religion.is_some() && unit.charges > 0 && !unit.movement.is_empty()
+}
+
+impl SpreadKind {
+    fn permits(
+        self,
+        unit: &Unit,
+        actor: PlayerId,
+        city_owner: PlayerId,
+        distance: Option<u32>,
+    ) -> bool {
+        let allowed = match self {
+            Self::Spread => matches!(unit.kind.as_str(), "missionary" | "apostle"),
+            Self::RemoveHeresy => unit.kind == "inquisitor" && city_owner == actor,
+        };
+        allowed && charged_religious_unit(unit) && city_center_in_reach(actor, city_owner, distance)
+    }
+}
+
 pub(crate) struct SpreadPlan {
     unit: UnitId,
     city: CityId,
@@ -346,18 +368,11 @@ pub(crate) fn prepare_spread(
     let p = living_major(game, actor)?;
     let u = unit(game, actor, unit_id, None)?;
     let c = game.cities.get(city).ok_or("unknown city")?;
-    let allowed = match kind {
-        SpreadKind::Spread => matches!(u.kind.as_str(), "missionary" | "apostle"),
-        SpreadKind::RemoveHeresy => u.kind == "inquisitor" && c.owner == actor,
-    };
     let religion = u
         .religion
         .filter(|_| {
-            allowed
-                && u.charges > 0
-                && !u.movement.is_empty()
-                && p.visible.contains(&c.plot)
-                && city_center_in_reach(actor, c.owner, game.board.distance(u.plot, c.plot))
+            p.visible.contains(&c.plot)
+                && kind.permits(u, actor, c.owner, game.board.distance(u.plot, c.plot))
         })
         .ok_or("visible city in reach and religious charge required")?;
     Ok(SpreadPlan {
@@ -379,13 +394,13 @@ pub(crate) fn prepare_heal(game: &Game, actor: PlayerId, guru: UnitId) -> Result
     let requirements = "guru requires charge and nearby damaged unit of same religion";
     let faith = unit
         .religion
-        .filter(|_| unit.charges > 0 && !unit.movement.is_empty())
+        .filter(|_| charged_religious_unit(unit))
         .ok_or(requirements)?;
     let mut targets = Vec::new();
     let mut damaged = false;
     for (id, target) in game.units.iter() {
         if target.religion == Some(faith)
-            && friendly_religious(game, actor, target)
+            && friendly_religious(game, actor, target.owner, &target.kind)
             && near(game, unit.plot, target.plot, 1)
         {
             damaged |= target.hp < 100;
