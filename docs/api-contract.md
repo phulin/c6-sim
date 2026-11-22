@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 43, matching installed definitions
-and mechanics revision 176. Older contracts reject explicitly. These JSON
+and mechanics revision 177. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -467,6 +467,10 @@ output. Both shares use the current alliance and city owners.
 Revision 176 scales [military capture population loss](military-capture.md)
 with the captured city's size and preserves the Great Turkish Bombard
 exemption.
+
+Revision 177 places [polar Ice](geography.md#polar-sea-ice) before ocean start
+selection. Kupe's Settler and escorts deploy on reachable open Ocean without
+changing Ice placement for the same map seed.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
