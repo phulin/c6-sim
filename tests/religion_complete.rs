@@ -144,6 +144,7 @@ fn full_gathering_storm_catalog_and_remaining_belief_consumers() {
     assert_eq!(forge_percent("warrior"), 25);
     assert_eq!(forge_percent("builder"), 0);
     g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("god_of_healing".into());
+    g.board.get_mut(PlotId(10)).unwrap().district = Some(g.cities.get(a).unwrap().districts[0]);
     let u = add_unit(&mut g, PlayerId(0), PlotId(10), "warrior", None, 0);
     assert_eq!(religion::healing_bonus(&r, &g, g.units.get(u).unwrap()), 30);
     g.players.get_mut(PlayerId(0)).unwrap().pantheon = Some("initiation_rites".into());
@@ -328,6 +329,7 @@ fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {
         "crusade".into(),
         "holy_waters".into(),
     ]);
+    g.board.get_mut(PlotId(10)).unwrap().district = Some(g.cities.get(a).unwrap().districts[0]);
     let id = add_unit(&mut g, PlayerId(0), PlotId(10), "apostle", Some(faith), 3);
     assert!(religion::movement_ignores_terrain(
         &g,
@@ -784,6 +786,138 @@ fn typed_inquisition_policy_lowers_actual_launch_requirement_to_one_charge() {
     assert!(!g.units.contains(apostle));
     assert!(g.systems.religion.inquisitions.contains(&faith));
 }
+#[test]
+fn holy_site_healing_uses_the_strongest_local_operating_site_on_wrapped_boards() {
+    let rules = stock_ruleset();
+    let owner = PlayerId(0);
+    let rival = PlayerId(1);
+    let mut template = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    template.units = Default::default();
+    template.systems.geography = Default::default();
+    template.systems.environment.hazards.clear();
+    for (_, player) in template.players.iter_mut() {
+        player.units.clear();
+        player.visible.clear();
+        player.discovered.clear();
+        player.known_plots.clear();
+        player.known_cliff_edges.clear();
+    }
+
+    for width in [1, 8] {
+        let mut game = template.clone();
+        game.board = c6_sim::hex::Board::new(width, 8, true, Plot::default());
+        let origin = PlotId(2 * width);
+        let across_seam = PlotId(2 * width - 1);
+        game.board.get_mut(PlotId(width - 1)).unwrap().terrain = Terrain::Mountain;
+        let [(_, weak), (strong_city, strong), (foreign_city, _)] = [
+            (
+                owner,
+                PlotId(4 * width),
+                origin,
+                "holy_site",
+                &["shrine"][..],
+            ),
+            (
+                owner,
+                PlotId(5 * width),
+                across_seam,
+                "lavra",
+                &["shrine", "temple", "dar_e_mehr"][..],
+            ),
+            (
+                rival,
+                PlotId(6 * width),
+                PlotId(3 * width),
+                "holy_site",
+                &["shrine", "temple", "cathedral"][..],
+            ),
+        ]
+        .map(|(owner, center, site, kind, buildings)| {
+            let city = game.cities.insert(City {
+                owner,
+                founder: owner,
+                plot: center,
+                population: 1,
+                hp: 200,
+                loyalty: 100,
+                territory: [center, site].into(),
+                ..Default::default()
+            });
+            game.players.get_mut(owner).unwrap().cities.push(city);
+            game.board.get_mut(center).unwrap().city = Some(city);
+            let [_, site] = [(center, "city_center", &[][..]), (site, kind, buildings)].map(
+                |(plot, kind, buildings)| {
+                    let id = game.districts.insert(District {
+                        city,
+                        kind: kind.into(),
+                        plot,
+                        buildings: buildings.iter().map(|&key| key.to_owned()).collect(),
+                        ..Default::default()
+                    });
+                    game.cities.get_mut(city).unwrap().districts.push(id);
+                    let tile = game.board.get_mut(plot).unwrap();
+                    tile.owner = Some(owner);
+                    tile.district = Some(id);
+                    id
+                },
+            );
+            (city, site)
+        });
+        religion::building_completed(&mut game, strong_city, "dar_e_mehr");
+        game.world.era = Era::Medieval;
+        let faith = game.world.religions.insert(Religion {
+            name: "Test Faith".into(),
+            founder: owner,
+            beliefs: ["holy_waters".into()].into(),
+            ..Default::default()
+        });
+        game.players.get_mut(owner).unwrap().religion = Some(faith);
+        let unit = add_unit(&mut game, owner, origin, "apostle", Some(faith), 3);
+        c6_sim::validation::validate_game(&rules, &game).unwrap();
+
+        let assert_heal = |game: &mut Game, heal: i32| {
+            game.units.get_mut(unit).unwrap().hp = 10;
+            religion::on_unit_turn(&rules, game, unit);
+            assert_eq!(game.units.get(unit).unwrap().hp, 10 + heal, "width {width}");
+        };
+        assert_heal(&mut game, 36);
+        game.districts
+            .get_mut(strong)
+            .unwrap()
+            .buildings
+            .set_pillaged("dar_e_mehr", true);
+        assert_heal(&mut game, 21);
+        game.districts.get_mut(strong).unwrap().pillaged = true;
+        assert_heal(&mut game, 6);
+
+        // An owned site needs no majority for God of Healing. Holy Waters can
+        // come from a foreign city that follows the unit's religion.
+        game.players.get_mut(owner).unwrap().pantheon = Some("god_of_healing".into());
+        assert_heal(&mut game, 36);
+        religion::force_majority(&mut game, foreign_city, faith);
+        assert_heal(&mut game, 46);
+        game.units.get_mut(unit).unwrap().activity = UnitActivity::Active;
+        assert_heal(&mut game, 40);
+        game.units.get_mut(unit).unwrap().activity = UnitActivity::Attacked;
+        assert_heal(&mut game, 0);
+        game.units.get_mut(unit).unwrap().activity = UnitActivity::Idle;
+        game.districts.get_mut(weak).unwrap().pillaged = true;
+        assert_heal(&mut game, 10);
+        game.units.get_mut(unit).unwrap().plot = PlotId(7 * width);
+        assert_heal(&mut game, 0);
+    }
+}
+
 #[test]
 fn monastery_healing_checks_friendly_tile_and_prior_attack_before_turn_refresh() {
     let (r, mut g, a, _) = fixture();

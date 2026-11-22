@@ -107,31 +107,40 @@ pub fn movement_ignores_terrain(game: &Game, unit: &Unit) -> bool {
         "apostle" | "missionary" | "inquisitor" | "guru"
     )
 }
+fn nearby_operating_holy_sites<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    plot: PlotId,
+) -> impl Iterator<Item = &'a District> {
+    let mut neighbors = [PlotId(0); 6];
+    let count = game.board.neighbors_into(plot, &mut neighbors).len();
+    // Snapshot validation checks both directions of the live plot–district link.
+    std::iter::once(plot)
+        .chain(neighbors.into_iter().take(count))
+        .filter_map(move |plot| game.districts.get(game.board.get(plot)?.district?))
+        .filter(move |d| {
+            crate::production::district_operational(d) && district_is(rules, &d.kind, "holy_site")
+        })
+}
+
 pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
+    let holy_sites = || nearby_operating_holy_sites(rules, game, unit.plot);
     let god = game
         .players
         .get(unit.owner)
-        .is_some_and(|p| p.pantheon.as_deref() == Some("god_of_healing"));
-    let holy = game.districts.iter().any(|(_, d)| {
-        district_is(rules, &d.kind, "holy_site")
-            && crate::production::district_operational(d)
-            && near(game, d.plot, unit.plot, 1)
-            && game
-                .cities
+        .is_some_and(|p| p.pantheon.as_deref() == Some("god_of_healing"))
+        && holy_sites().any(|d| {
+            game.cities
                 .get(d.city)
                 .is_some_and(|c| c.owner == unit.owner)
-    });
+        });
     let waters = unit.religion.is_some_and(|r| {
         has(game, r, "holy_waters")
             && effective_religion(game, unit.owner) == Some(r)
-            && game.districts.iter().any(|(_, d)| {
-                district_is(rules, &d.kind, "holy_site")
-                    && crate::production::district_operational(d)
-                    && near(game, d.plot, unit.plot, 1)
-                    && game
-                        .cities
-                        .get(d.city)
-                        .is_some_and(|c| majority(c) == Some(r))
+            && holy_sites().any(|d| {
+                game.cities
+                    .get(d.city)
+                    .is_some_and(|c| majority(c) == Some(r))
             })
     });
     let chaplain = (unit.religion.is_none() || unit.kind == "warrior_monk")
@@ -140,7 +149,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
                 && u.promotions.contains("chaplain")
                 && near(game, u.plot, unit.plot, 1)
         });
-    i32::from(god && holy) * 30 + i32::from(waters) * 10 + i32::from(chaplain) * 20
+    i32::from(god) * 30 + i32::from(waters) * 10 + i32::from(chaplain) * 20
 }
 pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: &Unit) {
     if game
@@ -781,15 +790,9 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let not_attacked = u.activity != crate::model::UnitActivity::Attacked;
     let stationary = u.activity == crate::model::UnitActivity::Idle;
     let holy = if stationary && not_attacked {
-        game.districts
-            .iter()
-            .filter(|(_, d)| {
-                district_is(rules, &d.kind, "holy_site")
-                    && crate::production::district_operational(d)
-                    && near(game, plot, d.plot, 1)
-                    && game.cities.get(d.city).is_some_and(|c| c.owner == owner)
-            })
-            .map(|(_, d)| {
+        nearby_operating_holy_sites(rules, game, plot)
+            .filter(|d| game.cities.get(d.city).is_some_and(|c| c.owner == owner))
+            .map(|d| {
                 let adjacency =
                     crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
                 let buildings: i32 = d
