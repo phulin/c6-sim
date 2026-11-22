@@ -553,14 +553,27 @@ fn citystate_conversion_semantic_event_grants_quest_and_religious_unity_once() {
         .insert("religious_unity".into());
     let mut restored =
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-    let rng = sim.game.rng.clone();
+    let territory = sim.game.cities.get(foreign).unwrap().territory.clone();
+    let mut expected_rng = sim.game.rng.clone();
+    // The quest Envoy awards a free border tile, with a tie among candidates.
+    expected_rng.gameplay.next_u64();
     sim.execute(POLAND, fort(engineer)).unwrap();
     restored.execute(POLAND, fort(engineer)).unwrap();
     assert_eq!(
         sim.snapshot_json().unwrap(),
         restored.snapshot_json().unwrap()
     );
-    assert_eq!(sim.game.rng, rng);
+    assert_eq!(sim.game.rng, expected_rng);
+    assert_eq!(
+        sim.game
+            .cities
+            .get(foreign)
+            .unwrap()
+            .territory
+            .difference(&territory)
+            .count(),
+        1
+    );
     assert_eq!(
         sim.game.players.get(POLAND).unwrap().envoys.get(&FOREIGN),
         Some(&2)
