@@ -2489,7 +2489,7 @@ fn complete_great_people_project(rules: &Ruleset, game: &mut Game, city: CityId,
 }
 
 #[test]
-fn unneeded_prophet_income_and_project_points_convert_after_recruitment() {
+fn unneeded_prophet_earnings_convert_during_the_next_faith_settlement() {
     use c6_sim::{
         engine::{Command as EngineCommand, Simulator},
         environment::{self, Age, Dedication},
@@ -2548,26 +2548,43 @@ fn unneeded_prophet_income_and_project_points_convert_after_recruitment() {
     let era = sim.game.systems.environment.eras.entry(actor).or_default();
     era.age = Age::Golden;
     era.dedications.insert(Dedication::Exodus);
-    environment::on_player_turn(&sim.rules, &mut sim.game, actor);
+    sim.game = serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
     culture::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().faith,
+        start_faith + holy_site_points + prayer_points
+    );
+    environment::on_player_turn(&sim.rules, &mut sim.game, actor);
     complete_great_people_project(&sim.rules, &mut sim.game, city, key);
     let player = sim.game.players.get_mut(actor).unwrap();
-    let expected_faith = start_faith + holy_site_points + prayer_points + 400;
-    assert_eq!(player.faith, expected_faith);
-    assert_eq!(player.great_people_points["prophet"], banked);
+    let first_conversion = start_faith + holy_site_points + prayer_points + 400;
+    let new_earnings = holy_site_points + prayer_points;
+    assert_eq!(player.faith, first_conversion);
+    assert_eq!(player.great_people_points["prophet"], banked + new_earnings);
 
     player.government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,
     };
     culture::on_player_turn(&sim.rules, &mut sim.game, actor);
     complete_great_people_project(&sim.rules, &mut sim.game, city, key);
-    let player = sim.game.players.get(actor).unwrap();
-    assert_eq!(player.faith, expected_faith);
-    assert_eq!(player.great_people_points["prophet"], banked);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let anarchy_earnings = holy_site_points + prayer_points;
+    assert_eq!(player.faith, first_conversion);
+    assert_eq!(
+        player.great_people_points["prophet"],
+        banked + new_earnings + anarchy_earnings
+    );
+
+    player.government_phase = GovernmentPhase::Stable;
+    culture::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().faith,
+        first_conversion + anarchy_earnings
+    );
 }
 
 #[test]
-fn great_person_awards_score_actual_points_until_the_race_is_exhausted() {
+fn great_person_awards_score_actual_points_even_after_the_race_is_exhausted() {
     use c6_sim::congress::{ScoredCompetition, ScoredKind};
 
     let (rules, mut game, city) = fixture();
@@ -2615,14 +2632,61 @@ fn great_person_awards_score_actual_points_until_the_race_is_exhausted() {
 
     game.systems.culture.claimed.insert(candidate.id.clone());
     assert!(culture::candidate(&game, Class::Scientist).is_none());
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert("scientist".into(), 0);
     let converted_income =
         culture::great_people_points_per_turn(&rules, &game, actor)[&Class::Scientist];
     culture::on_player_turn(&rules, &mut game, actor);
     complete_great_people_project(&rules, &mut game, city, key);
     let player = game.players.get(actor).unwrap();
-    assert_eq!(player.great_people_points["scientist"], i32::MAX);
-    assert_eq!(player.faith, start_faith + converted_income + 1_000);
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 370);
+    assert_eq!(
+        player.great_people_points["scientist"],
+        converted_income + 1_000
+    );
+    assert_eq!(player.faith, start_faith + 1_000);
+    assert_eq!(
+        game.systems.congress.scored[0].scores[&actor],
+        370 + i64::from(converted_income + 1_000) * 10
+    );
+
+    culture::on_player_turn(&rules, &mut game, actor);
+    let player = game.players.get(actor).unwrap();
+    assert_eq!(player.faith, start_faith + 2_000 + converted_income);
+}
+
+#[test]
+fn congress_can_block_recurring_and_project_points_for_a_class() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+
+    let (mut rules, mut game, city) = fixture();
+    let actor = PlayerId(0);
+    let class = Class::Scientist;
+    let key = "campus_research_grants";
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.insert("writing".into());
+    let government = rules.governments.get_mut(&player.government).unwrap();
+    government.abilities.great_people_percent = 15;
+    let faith = player.faith;
+    assert!(culture::great_people_points_per_turn(&rules, &game, actor)[&class] > 0);
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::Patronage,
+        side: Side::B,
+        target: Target::GreatPersonClass(class.key().into()),
+        expires: game.turn + 1,
+    });
+
+    assert_eq!(
+        culture::great_people_points_per_turn(&rules, &game, actor)[&class],
+        0
+    );
+    culture::on_player_turn(&rules, &mut game, actor);
+    complete_great_people_project(&rules, &mut game, city, key);
+    let player = game.players.get(actor).unwrap();
+    assert_eq!(player.great_people_points.get(class.key()), None);
+    assert_eq!(player.faith, faith);
 }
 
 #[test]

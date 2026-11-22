@@ -2,7 +2,7 @@
 
 ## Great People
 
-Each Great Person class has its own points and candidate race. Districts, buildings, projects and active effects generate points. Policies choose recruitment, patronage, passing and eligible activation targets. Great People are units with movement and conditions on where they can activate. The roster includes named individuals with partial coverage of specialized effects. New points in a closed class or a class the player cannot recruit from can convert to Faith. [Gathering Storm Great People](https://www.civilopedia.net/en-US/gathering-storm/concepts/greatpeople_2/)
+Each Great Person class has its own points and candidate race. Recurring points from Districts, buildings and active effects settle during the owner's activation, after Faith and before city Production. A Campus completed at that activation first contributes its recurring points at the owner's next activation. District projects award one-time points when they complete. When the owner cannot earn a Great Person of a class, the next Faith settlement converts that class's recorded recurring and project earnings from the prior activation into Faith. These awards still credit the class's point total. Policies choose recruitment, patronage, passing and eligible activation targets. Great People are units with movement and conditions on where they can activate. The roster includes named individuals with partial coverage of specialized effects. [Gathering Storm Great People](https://www.civilopedia.net/en-US/gathering-storm/concepts/greatpeople_2/) · [Campus Research Grants](https://www.civilopedia.net/en-US/gathering-storm/wonders/project_enhance_district_campus/)
 
 ## Great Works and archaeology
 

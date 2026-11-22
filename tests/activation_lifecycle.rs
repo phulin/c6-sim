@@ -1,6 +1,7 @@
 use c6_sim::{
     city_economy,
     civilization::CivilizationSelection,
+    culture::{self, Class, Payment},
     engine::{AttackTarget, Command, Obligation, ResolutionPhase, Simulator},
     geography::Discovery,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -10,6 +11,7 @@ use c6_sim::{
     production, query,
     rules::{Ruleset, WonderDef},
     setup::{GameConfig, new_game, new_game_with_roster},
+    systems::SystemCommand,
     visibility,
 };
 use std::sync::Arc;
@@ -449,26 +451,32 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
 }
 
 #[test]
-fn incoming_district_completion_grant_counts_in_outgoing_great_person_upkeep() {
+fn campus_begins_earning_great_person_points_at_the_following_owner_activation() {
     let rules = Arc::new(Ruleset::stock());
-    let actor = PlayerId(0);
+    let (actor, other) = (PlayerId(0), PlayerId(1));
     let game = new_game_with_roster(
         &rules,
         GameConfig {
-            major_players: 1,
+            major_players: 2,
             city_states: 0,
             barbarians: false,
             ..Default::default()
         },
-        &[c6_sim::civilization::CivilizationSelection {
-            civilization: "babylon".into(),
-            leader: "hammurabi".into(),
-        }],
+        &[
+            CivilizationSelection {
+                civilization: "babylon".into(),
+                leader: "hammurabi".into(),
+            },
+            CivilizationSelection {
+                civilization: "rome".into(),
+                leader: "trajan".into(),
+            },
+        ],
     )
     .unwrap();
     let mut sim = Simulator::new(rules, game).unwrap();
-    let settler = settler(&sim, actor);
-    let city = found_city(&mut sim, actor, settler);
+    let first_settler = settler(&sim, actor);
+    let city = found_city(&mut sim, actor, first_settler);
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, "writing", false).unwrap();
     select_research(&mut sim, actor);
     let plot = sim
@@ -497,14 +505,27 @@ fn incoming_district_completion_grant_counts_in_outgoing_great_person_upkeep() {
     .unwrap();
     c6_sim::production::add(&sim.rules, &mut sim.game, city, 100_000).unwrap();
 
+    let other_city = {
+        assert_eq!(
+            sim.execute(actor, Command::EndTurn).unwrap().next_player,
+            Some(other)
+        );
+        let other_settler = settler(&sim, other);
+        found_city(&mut sim, other, other_settler)
+    };
+    select_research(&mut sim, other);
+    let train_warrior = |city| Command::SetProduction {
+        city,
+        production: Production::Unit("warrior".into()),
+    };
+    sim.execute(other, train_warrior(other_city)).unwrap();
     let mut resumed =
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
-    let report = sim.execute(actor, Command::EndTurn).unwrap();
-    let resumed_report = resumed.execute(actor, Command::EndTurn).unwrap();
+    let report = sim.execute(other, Command::EndTurn).unwrap();
+    let resumed_report = resumed.execute(other, Command::EndTurn).unwrap();
+    assert_eq!(report.next_player, Some(actor));
     let district = sim.game.board.get(plot).unwrap().district.unwrap();
-    assert!(c6_sim::culture::building_active(
-        &sim.game, district, "library"
-    ));
+    assert!(culture::building_active(&sim.game, district, "library"));
     assert_eq!(
         sim.game
             .players
@@ -521,19 +542,49 @@ fn incoming_district_completion_grant_counts_in_outgoing_great_person_upkeep() {
         sim.snapshot_json().unwrap(),
         resumed.snapshot_json().unwrap()
     );
-    sim.execute(
-        actor,
-        Command::SetProduction {
-            city,
-            production: Production::Unit("warrior".into()),
-        },
-    )
-    .unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
-    // Babylon's completion grant supplies another 100 points on top of the Campus.
+    let class = Class::Scientist;
+    let candidate = culture::candidate(&sim.game, class).unwrap();
+    let cost = culture::recruitment_cost(&sim.game, actor, candidate);
+    // Babylon's free Library supplies 100 points on top of the Campus each turn.
+    let bank = cost - 200;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert("scientist".into(), bank);
+    let recruit = Command::System(SystemCommand::Culture(culture::Command::Recruit {
+        class,
+        payment: Payment::Points,
+    }));
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&recruit)
+    );
+    sim.execute(actor, train_warrior(city)).unwrap();
+    assert_eq!(
+        sim.execute(actor, Command::EndTurn).unwrap().next_player,
+        Some(other)
+    );
     assert_eq!(
         sim.game.players.get(actor).unwrap().great_people_points["scientist"],
-        200
+        bank
+    );
+    assert_eq!(
+        sim.execute(other, Command::EndTurn).unwrap().next_player,
+        Some(actor)
+    );
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
+        cost
+    );
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&recruit)
     );
 }
 

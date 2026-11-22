@@ -143,6 +143,9 @@ pub struct PeopleState {
     pub races: BTreeMap<Class, Race>,
     #[serde(default)]
     pub pass_discounts: BTreeMap<String, i32>,
+    /// Recurring and one-time earnings since this owner's last Faith settlement.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub points_earned_since_activation: BTreeMap<PlayerId, BTreeMap<Class, i32>>,
     pub race_rng: BTreeMap<Class, crate::rng::Rng>,
     pub empire: BTreeMap<PlayerId, BTreeMap<EmpireBonusKind, i32>>,
     pub cities: BTreeMap<CityId, BTreeMap<CityBonusKind, i32>>,
@@ -290,14 +293,32 @@ pub(crate) fn eligible_to_earn_person(
             && (class != Class::Prophet
                 || (player.religion.is_none()
                     && crate::civilization::complete::can_found_religion(rules, game, actor)
-                    && !game.systems.culture.people.iter().any(|person| {
-                        person.owner == actor
-                            && roster()
-                                .iter()
-                                .any(|d| d.id == person.definition && d.class == Class::Prophet)
-                    })))
+                    && !has_received_prophet(game, actor)))
     })
 }
+
+pub(super) fn points_convert_to_faith(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    class: Class,
+) -> bool {
+    !race_is_open(game, class)
+        || game.players.get(actor).is_some_and(|player| {
+            !crate::civilization::complete::can_earn_person(rules, player, class)
+                || (class == Class::Prophet && has_received_prophet(game, actor))
+        })
+}
+
+fn has_received_prophet(game: &Game, actor: PlayerId) -> bool {
+    game.systems.culture.people.iter().any(|person| {
+        person.owner == actor
+            && roster()
+                .iter()
+                .any(|def| def.id == person.definition && def.class == Class::Prophet)
+    })
+}
+
 pub fn initialize_people_races(game: &mut Game) {
     for class in Class::ALL {
         prepare_race(game, class);
@@ -3567,6 +3588,10 @@ pub fn great_people_points_per_turn(
         &mut percent,
     );
     for (class, n) in &mut points {
+        if crate::congress::great_person_points_blocked(game, class.key()) {
+            *n = 0;
+            continue;
+        }
         let class_percent =
             percent + crate::civilization::complete::gp_points_percent(game, actor, *class) - 100
                 + crate::congress::great_person_percent(game, class.key());

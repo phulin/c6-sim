@@ -1,6 +1,54 @@
 use super::tourism::{eligible_rival, tourism_pressure};
 use super::*;
+
+/// Run the Culture turn hooks for standalone callers.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    settle_great_people_conversion(rules, game, actor);
+    settle_great_people_points(rules, game, actor);
+    settle_end_turn(rules, game, actor)
+}
+
+pub(crate) fn settle_great_people_conversion(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let Some(earned) = game
+        .systems
+        .culture
+        .people_effects
+        .points_earned_since_activation
+        .get(&actor)
+    else {
+        return;
+    };
+    let faith = earned
+        .iter()
+        .filter(|&(&class, _)| points_convert_to_faith(rules, game, actor, class))
+        .fold(0i32, |faith, (_, &amount)| faith.saturating_add(amount));
+    if let Some(player) = game.players.get_mut(actor) {
+        player.add_generated_faith_saturating(faith);
+    }
+}
+
+pub(crate) fn settle_great_people_points(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if !earns_great_people_points(game, actor) {
+        return;
+    }
+    let mut points = great_people_points_per_turn(rules, game, actor);
+    points.retain(|_, amount| *amount > 0);
+    for (&class, &amount) in &points {
+        credit_person_points(game, actor, class.key(), Some(class), amount);
+    }
+    let earned = &mut game
+        .systems
+        .culture
+        .people_effects
+        .points_earned_since_activation;
+    if points.is_empty() {
+        earned.remove(&actor);
+    } else {
+        earned.insert(actor, points);
+    }
+}
+
+pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     crate::culture::turn_upkeep(rules, game, actor);
     let Some(p) = game.players.get(actor) else {
         return vec![];
@@ -8,7 +56,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     if !p.alive || p.kind != PlayerKind::Major {
         return vec![];
     }
-    let points = great_people_points_per_turn(rules, game, actor);
     let sources = std::cell::OnceCell::new();
     let targets: Vec<_> = p
         .met
@@ -21,9 +68,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
         })
         .collect();
     accrue_tourism_batch(game, actor, targets);
-    for (class, n) in points {
-        earn_person_points(rules, game, actor, class.key(), n);
-    }
     vec![]
 }
 pub fn on_round(_rules: &Ruleset, game: &mut Game) -> Vec<String> {
@@ -196,6 +240,18 @@ pub fn validate_state(game: &Game) -> Vec<String> {
             .get(id)
             .is_some_and(|p| p.kind == PlayerKind::Major)
     };
+    if game
+        .systems
+        .culture
+        .people_effects
+        .points_earned_since_activation
+        .iter()
+        .any(|(&actor, points)| {
+            !major(actor) || points.is_empty() || points.values().any(|&amount| amount <= 0)
+        })
+    {
+        errors.push("invalid Great Person earnings".into());
+    }
     if game
         .systems
         .culture

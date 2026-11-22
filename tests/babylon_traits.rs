@@ -321,8 +321,13 @@ fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_in
         100
     );
     assert_eq!(
-        s.game.players.get(a).unwrap().great_people_points["scientist"],
-        200
+        s.game
+            .players
+            .get(a)
+            .unwrap()
+            .great_people_points
+            .get("scientist"),
+        None
     );
     s.game.players.get_mut(a).unwrap().government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,

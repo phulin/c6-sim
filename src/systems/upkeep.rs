@@ -5,7 +5,9 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     if active_major(game, actor) {
         crate::religion::settle_recurring_income(rules, game, actor);
         crate::air::settle_arsenal_maintenance(rules, game, actor);
+        crate::culture::settle_great_people_conversion(rules, game, actor);
         crate::religion::settle_passive_spread(rules, game, actor);
+        crate::culture::settle_great_people_points(rules, game, actor);
         events.extend(crate::trade::on_player_turn(rules, game, actor));
         events.extend(crate::congress::on_player_turn(rules, game, actor));
     }
@@ -41,7 +43,7 @@ fn settle_closing_systems(
     }
     settle_diplomatic_favor(rules, game, actor);
     crate::geography::turn(rules, game, actor);
-    let mut events = crate::culture::on_player_turn(rules, game, actor);
+    let mut events = crate::culture::settle_end_turn(rules, game, actor);
     crate::religion::settle_end_turn(rules, game);
     events.extend(crate::air::settle_end_turn(rules, game, actor));
     events.extend(advance_spies(rules, game, actor));

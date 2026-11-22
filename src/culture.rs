@@ -505,7 +505,13 @@ fn free(game: &Game, slot: &Slot) -> bool {
         !game.systems.culture.destroyed_works.contains(&(i as u32)) && w.location == *slot
     })
 }
-/// Settle positive earned points as class progress or generated Faith.
+fn earns_great_people_points(game: &Game, actor: PlayerId) -> bool {
+    game.players
+        .get(actor)
+        .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
+}
+
+/// Apply a specialized point grant through its existing conversion rules.
 pub(crate) fn earn_person_points(
     rules: &Ruleset,
     game: &mut Game,
@@ -513,15 +519,9 @@ pub(crate) fn earn_person_points(
     key: &str,
     amount: i32,
 ) {
-    if amount <= 0
-        || !game
-            .players
-            .get(actor)
-            .is_some_and(|player| player.alive && player.kind == PlayerKind::Major)
-    {
+    if amount <= 0 || !earns_great_people_points(game, actor) {
         return;
     }
-    // Project definitions can also use custom point keys without a recruitment race.
     let class = Class::ALL.into_iter().find(|class| class.key() == key);
     if let Some(class) = class
         && (!eligible_to_earn_person(rules, game, actor, class) || !race_is_open(game, class))
@@ -535,6 +535,36 @@ pub(crate) fn earn_person_points(
     credit_person_points(game, actor, key, class, amount);
 }
 
+/// Add a project award to the bank and to this activation's recorded earnings.
+pub(crate) fn award_project_person_points(
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    amount: i32,
+) {
+    if amount <= 0 || !earns_great_people_points(game, actor) {
+        return;
+    }
+    // Project definitions can also use custom point keys without a recruitment race.
+    let class = Class::ALL.into_iter().find(|class| class.key() == key);
+    if let Some(class) = class {
+        if crate::congress::great_person_points_blocked(game, key) {
+            return;
+        }
+        let accrued = game
+            .systems
+            .culture
+            .people_effects
+            .points_earned_since_activation
+            .entry(actor)
+            .or_default()
+            .entry(class)
+            .or_default();
+        *accrued = accrued.saturating_add(amount);
+    }
+    credit_person_points(game, actor, key, class, amount);
+}
+
 /// Restore points from recruitment, even when that recruitment closes the race.
 pub(crate) fn refund_person_points(game: &mut Game, actor: PlayerId, class: Class, amount: i32) {
     credit_person_points(game, actor, class.key(), Some(class), amount);
@@ -544,7 +574,7 @@ fn credit_person_points(
     game: &mut Game,
     actor: PlayerId,
     key: &str,
-    class: Option<Class>,
+    scored_class: Option<Class>,
     amount: i32,
 ) {
     let Some(player) = game.players.get_mut(actor) else {
@@ -554,7 +584,7 @@ fn credit_person_points(
     let before = *points;
     *points = points.saturating_add(amount);
     let credited = points.saturating_sub(before);
-    if let Some(class) = class {
+    if let Some(class) = scored_class {
         crate::congress::on_gp_points(game, actor, class, credited);
     }
 }

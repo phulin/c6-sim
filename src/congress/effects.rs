@@ -87,6 +87,12 @@ pub fn great_person_percent(game: &Game, class: &str) -> i32 {
         .map(|e| if e.side == Side::A { 100 } else { -100 })
         .sum()
 }
+
+pub(crate) fn great_person_points_blocked(game: &Game, class: &str) -> bool {
+    active(game, Resolution::Patronage).any(|e| {
+        e.side == Side::B && matches!(&e.target, Target::GreatPersonClass(c) if c == class)
+    })
+}
 pub fn trade_yields(game: &Game, destination_owner: PlayerId) -> Yields {
     let n = active(game, Resolution::TradePolicy)
         .filter(|e| e.side == Side::A && e.target == Target::Player(destination_owner))

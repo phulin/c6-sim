@@ -211,6 +211,7 @@ fn settle_owner_economy(
         settle_semantic_effects(rules, game, events);
         opening_cities = OwnerIncome::read(rules, game, actor).cities;
     }
+    crate::culture::settle_great_people_points(rules, game, actor);
     settle_cities(rules, game, actor, events, opening_cities);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 
@@ -365,6 +366,7 @@ fn settle_owner_income(
         income = OwnerIncome::read(rules, game, actor);
     }
     income.settle_faith(game, actor);
+    crate::culture::settle_great_people_conversion(rules, game, actor);
     income.cities
 }
 
