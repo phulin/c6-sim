@@ -222,6 +222,156 @@ fn works_validate_slots_swaps_and_theming() {
     );
 }
 #[test]
+fn great_work_relocation_checks_operational_slots_and_preserves_rejected_state() {
+    use c6_sim::{
+        Simulator,
+        action_space::{Availability, from_observation},
+        engine::Error,
+        systems::SystemCommand,
+        visibility::{Observation, observe_with_rules},
+    };
+    use std::sync::Arc;
+
+    let (rules, game, city) = fixture();
+    let actor = PlayerId(0);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    configuration_fixture::repair(&mut sim, actor);
+    let theater = sim.game.cities.get(city).unwrap().districts[0];
+    let museum_slots = [0, 1].map(|index| Slot {
+        city,
+        building: "art_museum".into(),
+        index,
+    });
+    for (slot, artist) in museum_slots.iter().zip(["donatello", "michelangelo"]) {
+        sim.game.systems.culture.works.push(Work {
+            name: artist.into(),
+            creator: artist.into(),
+            kind: WorkKind::Art(ArtKind::Sculpture),
+            era: Era::Renaissance,
+            origin: actor,
+            location: slot.clone().into(),
+        });
+    }
+    let palace = Slot {
+        city,
+        building: "palace".into(),
+        index: 0,
+    };
+    let move_work = Command::MoveWork {
+        work: 0,
+        to: palace.clone(),
+    };
+    let swap = Command::SwapWorks {
+        first: 1,
+        second: 0,
+    };
+    let wrap = |command| c6_sim::Command::System(SystemCommand::Culture(command));
+    let action_space = |sim: &Simulator| {
+        let view = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        let view: Observation =
+            serde_json::from_value(serde_json::to_value(view).unwrap()).unwrap();
+        from_observation(&sim.rules, &view)
+    };
+    let assert_rejected = |sim: &mut Simulator, command: Command| {
+        let before = sim.snapshot_json().unwrap();
+        let error = culture::validate(&sim.rules, &sim.game, actor, &command).unwrap_err();
+        let engine_command = wrap(command.clone());
+        assert_eq!(
+            sim.validate(actor, &engine_command),
+            Err(Error::Invalid(error.clone()))
+        );
+        assert_eq!(
+            sim.execute(actor, engine_command).unwrap_err(),
+            Error::Invalid(error.clone())
+        );
+        assert_eq!(
+            culture::apply(&sim.rules, &mut sim.game, actor, command),
+            [error]
+        );
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    };
+
+    sim.game
+        .districts
+        .get_mut(theater)
+        .unwrap()
+        .buildings
+        .set_pillaged("art_museum", true);
+    let space = action_space(&sim);
+    assert_eq!(space.availability(&wrap(swap.clone())), None);
+    assert_eq!(
+        space.availability(&wrap(move_work.clone())),
+        Some(&Availability::Known)
+    );
+    sim.validate(actor, &wrap(move_work.clone())).unwrap();
+    for invalid in [
+        swap.clone(),
+        Command::SwapWorks {
+            first: 0,
+            second: u32::MAX,
+        },
+        Command::MoveWork {
+            work: u32::MAX,
+            to: palace.clone(),
+        },
+        Command::MoveWork {
+            work: 0,
+            to: Slot {
+                index: u8::MAX,
+                ..palace.clone()
+            },
+        },
+    ] {
+        assert_rejected(&mut sim, invalid);
+    }
+
+    sim.game
+        .districts
+        .get_mut(theater)
+        .unwrap()
+        .buildings
+        .set_pillaged("art_museum", false);
+    assert_eq!(
+        action_space(&sim).availability(&wrap(swap.clone())),
+        Some(&Availability::Known)
+    );
+    let report = sim.execute(actor, wrap(swap)).unwrap();
+    assert!(report.events.contains(&"culture action completed".into()));
+    for (id, slot) in [(0, &museum_slots[1]), (1, &museum_slots[0])] {
+        assert_eq!(
+            sim.game.systems.culture.works[id].location.slot(),
+            Some(slot)
+        );
+        assert_eq!(
+            sim.game.systems.culture.work_created_turn[&(id as u32)],
+            sim.game.turn
+        );
+    }
+    assert_eq!(
+        action_space(&sim).availability(&wrap(move_work.clone())),
+        None
+    );
+    assert_rejected(&mut sim, move_work.clone());
+
+    sim.game.turn += 10;
+    assert_eq!(
+        action_space(&sim).availability(&wrap(move_work.clone())),
+        Some(&Availability::Known)
+    );
+    sim.execute(actor, wrap(move_work)).unwrap();
+    assert_eq!(
+        sim.game.systems.culture.works[0].location.slot(),
+        Some(&palace)
+    );
+    assert_eq!(
+        sim.game.systems.culture.work_created_turn[&0],
+        sim.game.turn
+    );
+}
+#[test]
 fn named_work_yield_exceptions_preserve_ordinary_gathering_storm_values() {
     for (creator, kind, culture_yield, tourism_yield) in [
         ("homer", WorkKind::Writing, 200, 200),

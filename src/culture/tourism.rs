@@ -1032,43 +1032,6 @@ pub(crate) fn park_amenity_points(game: &Game, city: CityId) -> i32 {
         .sum()
 }
 
-/// Art has a ten-turn placement lock; artifacts must leave a full museum.
-pub fn work_move_allowed(game: &Game, work: u32) -> bool {
-    if game.systems.culture.destroyed_works.contains(&work) {
-        return false;
-    }
-    let Some(w) = game.systems.culture.works.get(work as usize) else {
-        return false;
-    };
-    match w.kind {
-        WorkKind::Art(_) => game
-            .systems
-            .culture
-            .work_created_turn
-            .get(&work)
-            .is_none_or(|&placed| game.turn.saturating_sub(placed) >= 10),
-        WorkKind::Artifact => {
-            // Reserve artifacts have no physical museum whose fullness can gate movement.
-            if matches!(w.location, WorkLocation::Reserve { .. }) { return true; }
-            game.systems
-                .culture
-                .works
-                .iter()
-                .enumerate()
-                .filter(|(i, w2)| {
-                    !game.systems.culture.destroyed_works.contains(&(*i as u32))
-                        && w2.location.city() == w.location.city()
-                        && w2.location.building() == w.location.building()
-                })
-                .count()
-                == slots(game, w.location.city().unwrap())
-                    .iter()
-                    .filter(|s| Some(s.building.as_str()) == w.location.building())
-                    .count()
-        }
-        _ => true,
-    }
-}
 /// Simulator policy: losing any park tile outside its parent city's current
 /// ownership dissolves the entire park. A whole-city transfer preserves it because
 /// the city's owner changes before its territory. No reward or reservation ledger

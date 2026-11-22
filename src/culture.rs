@@ -16,10 +16,13 @@ mod tourism;
 pub use people::*;
 pub use tourism::*;
 mod turns;
+mod work_moves;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use turns::*;
+pub(crate) use work_moves::WorkRelocation;
+pub use work_moves::work_move_allowed;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Class {
     General,
@@ -643,31 +646,8 @@ pub fn validate(
         Command::Activate { person, target } => {
             return PersonActivation::prepare(rules, game, actor, *person, target).map(|_| ());
         }
-        Command::MoveWork { work, to } => game
-            .systems
-            .culture
-            .works
-            .get(*work as usize)
-            .is_some_and(|w| {
-                w.location.owner(game) == Some(actor)
-                    && slot_valid(game, actor, to, w.kind)
-                    && free(game, to)
-                    && work_move_allowed(game, *work)
-            }),
-        Command::SwapWorks { first, second } => {
-            first != second
-                && work_move_allowed(game, *first)
-                && work_move_allowed(game, *second)
-                && game
-                    .systems
-                    .culture
-                    .works
-                    .get(*first as usize)
-                    .zip(game.systems.culture.works.get(*second as usize))
-                    .is_some_and(|(a, b)| {
-                        a.location.slot().is_some_and(|s| slot_valid(game, actor, s, b.kind))
-                            && b.location.slot().is_some_and(|s| slot_valid(game, actor, s, a.kind))
-                    })
+        Command::MoveWork { .. } | Command::SwapWorks { .. } => {
+            return WorkRelocation::prepare(game, actor, cmd).map(|_| ());
         }
         Command::Excavate {
             unit,
@@ -763,26 +743,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 Err(error) => vec![error],
             };
         }
-        Command::MoveWork { work, to } => {
-            game.systems.culture.works[work as usize].location = to.into();
-            game.systems
-                .culture
-                .work_created_turn
-                .insert(work, game.turn);
-        }
-        Command::SwapWorks { first, second } => {
-            let a = game.systems.culture.works[first as usize].location.clone();
-            let b = game.systems.culture.works[second as usize].location.clone();
-            game.systems.culture.works[first as usize].location = b;
-            game.systems.culture.works[second as usize].location = a;
-            game.systems
-                .culture
-                .work_created_turn
-                .insert(first, game.turn);
-            game.systems
-                .culture
-                .work_created_turn
-                .insert(second, game.turn);
+        Command::MoveWork { .. } | Command::SwapWorks { .. } => {
+            return match WorkRelocation::prepare(game, actor, &cmd) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
         Command::Excavate {
             unit,

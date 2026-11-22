@@ -236,28 +236,21 @@ fn movable(
     id: u32,
     w: &Work,
 ) -> bool {
-    match w.kind {
-        WorkKind::Art(_) => facts
-            .work_placed_turn
-            .get(&id)
-            .is_none_or(|&turn| o.turn.saturating_sub(turn) >= 10),
-        WorkKind::Artifact => {
-            // Reserve artifacts have no physical museum whose fullness can gate movement.
-            if matches!(w.location, WorkLocation::Reserve { .. }) { return true; }
-            view.works
-                .iter()
-                .filter(|(_, a)| {
-                    a.location.city() == w.location.city() && a.location.building() == w.location.building()
+    super::work_moves::passes_placement_lock(id, w, o.turn, &facts.work_placed_turn, |source| {
+        view.works
+            .iter()
+            .filter(|(_, other)| {
+                other.location.slot().is_some_and(|slot| {
+                    slot.city == source.city && slot.building == source.building
                 })
+            })
+            .count()
+            == view
+                .slots
+                .iter()
+                .filter(|slot| slot.city == source.city && slot.building == source.building)
                 .count()
-                == view
-                    .slots
-                    .iter()
-                    .filter(|s| Some(s.city) == w.location.city() && Some(s.building.as_str()) == w.location.building())
-                    .count()
-        }
-        _ => true,
-    }
+    })
 }
 fn target_city(o: &Observation, t: &Target) -> Option<CityId> {
     match t {
@@ -793,27 +786,40 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             });
         }
     }
-    for (id, w) in &view.works {
-        if !movable(o, view, facts, *id, w) {
-            continue;
-        }
+    let mut operational_slots = None;
+    let movable_works: Vec<_> = view
+        .works
+        .iter()
+        .filter(|(id, work)| movable(o, view, facts, *id, work))
+        .map(|(id, work)| {
+            let source = work.location.slot().filter(|slot| {
+                operational_slots
+                    .get_or_insert_with(|| view.slots.iter().collect::<BTreeSet<_>>())
+                    .contains(slot)
+            });
+            (*id, work.kind, source)
+        })
+        .collect();
+    for &(id, kind, source) in &movable_works {
         for to in &view.slots {
-            if accepts(to, w.kind) && free_slot(view, to) {
+            if accepts(to, kind) && free_slot(view, to) {
                 known.push(Command::MoveWork {
-                    work: *id,
+                    work: id,
                     to: to.clone(),
                 });
             }
         }
-        for (other, b) in &view.works {
+        let Some(source) = source else {
+            continue;
+        };
+        for &(other, other_kind, other_source) in &movable_works {
             if other > id
-                && movable(o, view, facts, *other, b)
-                && w.location.slot().is_some_and(|slot| accepts(slot, b.kind))
-                && b.location.slot().is_some_and(|slot| accepts(slot, w.kind))
+                && accepts(source, other_kind)
+                && other_source.is_some_and(|slot| accepts(slot, kind))
             {
                 known.push(Command::SwapWorks {
-                    first: *id,
-                    second: *other,
+                    first: id,
+                    second: other,
                 });
             }
         }
