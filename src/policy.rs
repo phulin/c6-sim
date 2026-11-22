@@ -81,8 +81,8 @@ impl Activation {
 /// Placeholder major-player AI. Mandatory decisions precede optional actions.
 ///
 /// For optional actions from a borrowed view, the policy draws an action kind,
-/// then a unit for per-unit kinds, then a selectable order. Empty kinds and units
-/// are removed from subsequent draws for that decision. The compatibility kind
+/// then an owned unit or a city and purchase group, then a selectable order.
+/// Empty choices are removed from subsequent draws for that decision. The compatibility kind
 /// covers remaining advertised families, including End Turn; the action budget
 /// still forces End Turn. This schedule is seeded and deterministic. The frame
 /// and legacy entry points continue to sample the exported action families.

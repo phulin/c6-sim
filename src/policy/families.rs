@@ -1,9 +1,9 @@
 use super::{Activation, RandomPolicy};
 use crate::{
-    action_space::{ActionFamily, ActionSpace},
-    engine::{Command, Error},
-    ids::UnitId,
-    player_view::PlayerView,
+    action_space::{ActionFamily, ActionSpace, Availability},
+    engine::{Command, Currency, Error},
+    ids::CityId,
+    player_view::{ConstructionCategory, ConstructionMethod, PlayerView},
     rng::Rng,
     unit_orders::policy as unit_orders,
 };
@@ -12,8 +12,15 @@ use std::ops::ControlFlow;
 enum OptionalKind {
     Navigation,
     UnitOrders,
+    Purchase,
     Compatibility,
 }
+
+const PURCHASE_CATEGORIES: [ConstructionCategory; 3] = [
+    ConstructionCategory::Units,
+    ConstructionCategory::Buildings,
+    ConstructionCategory::Districts,
+];
 
 impl RandomPolicy {
     pub(super) fn choose_stock_view(
@@ -44,18 +51,21 @@ impl RandomPolicy {
             .map(|(id, unit)| (id, !unit.movement.is_empty()))
             .collect();
         units.sort_unstable_by_key(|&(id, _)| id);
-        let mut kinds = Vec::with_capacity(3);
+        let mut kinds = Vec::with_capacity(4);
         if units.iter().any(|&(_, movable)| movable) {
             kinds.push(OptionalKind::Navigation);
         }
         if !units.is_empty() {
             kinds.push(OptionalKind::UnitOrders);
         }
+        if view.owned_cities().next().is_some() {
+            kinds.push(OptionalKind::Purchase);
+        }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
         while let Some(kind) = draw(&mut self.rng, &mut kinds) {
             let command = match kind {
-                OptionalKind::Navigation => self.choose_unit_order(
+                OptionalKind::Navigation => self.choose_owned_order(
                     units
                         .iter()
                         .filter_map(|&(id, movable)| movable.then_some(id)),
@@ -66,9 +76,21 @@ impl RandomPolicy {
                     },
                 ),
                 OptionalKind::UnitOrders => self
-                    .choose_unit_order(units.iter().map(|&(id, _)| id), |unit| {
+                    .choose_owned_order(units.iter().map(|&(id, _)| id), |unit| {
                         view.unit_order_options(unit)
                     }),
+                OptionalKind::Purchase => {
+                    let mut cities: Vec<_> = view.owned_cities().map(|(id, _)| id).collect();
+                    cities.sort_unstable();
+                    let groups = cities.into_iter().flat_map(|city| {
+                        PURCHASE_CATEGORIES.into_iter().flat_map(move |category| {
+                            [Currency::Gold, Currency::Faith]
+                                .into_iter()
+                                .map(move |currency| (city, category, currency))
+                        })
+                    });
+                    self.choose_owned_order(groups, |group| purchase_orders(view, group))
+                }
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -84,14 +106,14 @@ impl RandomPolicy {
             .filter(|command| self.activation.unused(command)))
     }
 
-    fn choose_unit_order<I: IntoIterator<Item = Command>>(
+    fn choose_owned_order<Id, I: IntoIterator<Item = Command>>(
         &mut self,
-        units: impl Iterator<Item = UnitId>,
-        options: impl Fn(UnitId) -> I,
+        ids: impl Iterator<Item = Id>,
+        options: impl Fn(Id) -> I,
     ) -> Option<Command> {
-        let mut units: Vec<_> = units.collect();
-        while let Some(unit) = draw(&mut self.rng, &mut units) {
-            if let Some(command) = choose_commands(&mut self.rng, options(unit), |command| {
+        let mut ids: Vec<_> = ids.collect();
+        while let Some(id) = draw(&mut self.rng, &mut ids) {
+            if let Some(command) = choose_commands(&mut self.rng, options(id), |command| {
                 self.activation.can_choose_optional(command)
             }) {
                 return Some(command);
@@ -116,6 +138,24 @@ impl RandomPolicy {
     }
 }
 
+fn purchase_orders(
+    view: &PlayerView<'_>,
+    (city, category, currency): (CityId, ConstructionCategory, Currency),
+) -> impl Iterator<Item = Command> + use<> {
+    view.construction_candidates(city, category, ConstructionMethod::Purchase(currency))
+        .into_iter()
+        .flatten()
+        .filter_map(move |(item, choice)| {
+            (!matches!(choice.availability, Availability::Unconfirmed { .. })).then_some(
+                Command::Purchase {
+                    city,
+                    item,
+                    currency,
+                },
+            )
+        })
+}
+
 fn compatibility_member(
     rng: &mut Rng,
     activation: &Activation,
@@ -125,7 +165,10 @@ fn compatibility_member(
         activation.can_choose_optional(command)
             && !matches!(
                 command,
-                Command::MoveUnit { .. } | Command::MoveTo { .. } | Command::FoundCity { .. }
+                Command::MoveUnit { .. }
+                    | Command::MoveTo { .. }
+                    | Command::FoundCity { .. }
+                    | Command::Purchase { .. }
             )
             && unit_orders::unit(command).is_none()
     };
@@ -163,16 +206,14 @@ mod tests {
     use super::*;
     use crate::policy::StockPolicy;
     use crate::{
-        action_space::Availability,
         engine::Simulator,
-        ids::CityId,
         model::CitizenFocus,
         rules::Ruleset,
         setup::{GameConfig, new_game},
     };
     use std::sync::Arc;
 
-    fn optional_sim(extra_units: usize) -> Simulator {
+    fn optional_sim(extra_units: usize, found_city: bool) -> Simulator {
         let rules = Arc::new(Ruleset::stock());
         let game = new_game(
             &rules,
@@ -192,17 +233,22 @@ mod tests {
         let mut policy = RandomPolicy::new(3);
         loop {
             let view = session.player_view().unwrap();
-            if view.obligations().is_empty() {
+            if view.obligations().is_empty()
+                && (!found_city || view.owned_cities().next().is_some())
+            {
                 break;
             }
             let command = policy
-                .choose_stock_view(&view, || panic!("obligation requested compatibility"))
+                .choose_stock_view(&view, || view.action_space())
                 .unwrap()
                 .unwrap();
             session.execute(actor, command).unwrap();
         }
         drop(session);
         let player = sim.game.players.get_mut(actor).unwrap();
+        if found_city {
+            player.gold = 10_000;
+        }
         let mut template = None;
         for id in &player.units {
             let unit = sim.game.units.get_mut(*id).unwrap();
@@ -219,18 +265,18 @@ mod tests {
         sim
     }
 
-    fn seed_for_kind(kind: u32) -> u64 {
+    fn seed_for_kind(kind: u32, count: u32) -> u64 {
         (0..)
-            .find(|&seed| Rng::new(seed).below(3) == Some(kind))
+            .find(|&seed| Rng::new(seed).below(count) == Some(kind))
             .unwrap()
     }
 
     #[test]
     fn stock_optional_borrowed_kinds_skip_compatibility_export() {
-        let sim = optional_sim(0);
+        let sim = optional_sim(0, false);
         let view = sim.player_view().unwrap();
         for kind in [0, 1] {
-            let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind)));
+            let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 3)));
             let command = stock
                 .choose_view(&view, || panic!("borrowed kind requested compatibility"))
                 .unwrap()
@@ -250,9 +296,9 @@ mod tests {
 
     #[test]
     fn stock_optional_retries_when_a_borrowed_kind_has_no_unused_order() {
-        let sim = optional_sim(0);
+        let sim = optional_sim(0, false);
         let view = sim.player_view().unwrap();
-        let mut policy = RandomPolicy::new(seed_for_kind(1));
+        let mut policy = RandomPolicy::new(seed_for_kind(1, 3));
         policy.activation.begin(view.turn(), view.player());
         policy.activation.used = view
             .owned_units()
@@ -268,10 +314,10 @@ mod tests {
 
     #[test]
     fn stock_optional_compatibility_keeps_a_ticket_with_a_large_roster() {
-        let sim = optional_sim(128);
+        let sim = optional_sim(128, false);
         let view = sim.player_view().unwrap();
         assert!(view.owned_units().count() > 128);
-        let mut policy = RandomPolicy::new(seed_for_kind(2));
+        let mut policy = RandomPolicy::new(seed_for_kind(2, 3));
         policy.activation.begin(view.turn(), view.player());
         let focus = |focus| Command::SetCitizenFocus {
             city: CityId(0),
@@ -308,5 +354,19 @@ mod tests {
             policy.choose_stock_view(&view, || Ok(actions)).unwrap(),
             Some(chosen)
         );
+    }
+
+    #[test]
+    fn stock_optional_purchase_skips_compatibility_export() {
+        let sim = optional_sim(0, true);
+        let view = sim.player_view().unwrap();
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 4)));
+        let command = stock
+            .choose_view(&view, || panic!("purchase requested compatibility"))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(command, Command::Purchase { .. }));
+        assert!(view.allows(&command).unwrap());
+        assert!(view.action_space().unwrap().contains(&command));
     }
 }
