@@ -511,6 +511,7 @@ fn actual_combat_keep_and_liberation_normalize_each_owner_without_completion_rew
         let mut rng = sim.game.rng.clone();
         rng.gameplay.below(12).unwrap();
         rng.gameplay.below(12).unwrap();
+        rng.gameplay.below(12).unwrap();
         sim.execute(
             NEW,
             Command::Attack {
