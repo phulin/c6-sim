@@ -254,6 +254,167 @@ fn gifts_persist_and_bermuda_only_draws_on_entry() {
     turn(&r, &mut g, p);
     assert_eq!(g.rng, rng);
 }
+
+#[test]
+fn lysefjord_grants_one_next_promotion_per_ship_type() {
+    use c6_sim::{MovementPoints, Simulator, engine::Command, systems::SystemCommand, tactics};
+    use std::sync::Arc;
+
+    let (rules, mut game, actor) = fixture();
+    put(&mut game, NaturalWonder::Lysefjord);
+    let outside = at(&game, 1, 3);
+    let adjacent = at(&game, 2, 3);
+    let tile = game.board.get_mut(outside).unwrap();
+    tile.terrain = Terrain::Coast;
+    tile.owner = Some(actor);
+    let ship = unit(&mut game, actor, "galley", (1, 3));
+    game.units.get_mut(ship).unwrap().experience = 15;
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.insert("cartography".into());
+    player.gold = 100_000;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+
+    let promote = |promotion: &str| {
+        Command::System(SystemCommand::Tactics(tactics::Command::Promote {
+            unit: ship,
+            promotion: promotion.into(),
+        }))
+    };
+    let sail_to = |sim: &mut Simulator, to| {
+        sim.execute(actor, Command::MoveUnit { unit: ship, to })
+            .unwrap();
+        assert_eq!(sim.game.units.get(ship).unwrap().plot, to);
+    };
+    let restore_movement = |sim: &mut Simulator| {
+        sim.game.units.get_mut(ship).unwrap().movement = MovementPoints::from_whole(4);
+    };
+
+    sim.execute(actor, promote("helmsman")).unwrap();
+    for (level, promotion) in [(1, "rutter"), (2, "convoy")] {
+        restore_movement(&mut sim);
+        assert_eq!(tactics::promotion_level(&sim.game, ship), level);
+        assert!(sim.validate(actor, &promote(promotion)).is_err());
+        sail_to(&mut sim, adjacent);
+        sim.validate(actor, &promote(promotion)).unwrap();
+        assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
+        assert_eq!(tactics::promotion_level(&sim.game, ship), level);
+
+        sail_to(&mut sim, outside);
+        sail_to(&mut sim, adjacent);
+        assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
+        sim.execute(actor, promote(promotion)).unwrap();
+        assert_eq!(tactics::free_promotion_count(&sim.game, ship), 0);
+        assert_eq!(tactics::promotion_level(&sim.game, ship), level + 1);
+        assert_eq!(sim.game.units.get(ship).unwrap().experience, 15);
+
+        restore_movement(&mut sim);
+        sail_to(&mut sim, outside);
+        sail_to(&mut sim, adjacent);
+        assert_eq!(tactics::free_promotion_count(&sim.game, ship), 0);
+        if level == 1 {
+            sail_to(&mut sim, outside);
+            sim.execute(actor, Command::UpgradeUnit { unit: ship })
+                .unwrap();
+            assert_eq!(sim.game.units.get(ship).unwrap().kind, "caravel");
+        }
+    }
+}
+
+#[test]
+fn adjacent_harbor_grants_lysefjord_promotion_at_alternate_deployment() {
+    use c6_sim::{
+        Simulator,
+        engine::{Command, Currency},
+        tactics,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, actor) = fixture();
+    let wonder = put(&mut game, NaturalWonder::Lysefjord);
+    let harbor = at(&game, 3, 5);
+    let deployment = at(&game, 4, 5);
+    let visit = at(&game, 4, 4);
+    let footprint = &game.systems.geography.wonders[&wonder].tiles;
+    assert!(
+        game.board
+            .neighbors(harbor)
+            .iter()
+            .any(|p| footprint.contains(p))
+    );
+    assert!(
+        !game
+            .board
+            .neighbors(deployment)
+            .iter()
+            .any(|p| footprint.contains(p))
+    );
+    game.board.get_mut(deployment).unwrap().terrain = Terrain::Coast;
+    let settler = unit(&mut game, actor, "settler", (3, 6));
+    let blocker = unit(&mut game, actor, "galley", (3, 5));
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Harbor City".into(),
+        },
+    )
+    .unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    let city = player.cities[0];
+    player.gold = 100_000;
+    player.technologies.insert("sailing".into());
+    let district = sim.game.districts.insert(District {
+        city,
+        kind: "harbor".into(),
+        plot: harbor,
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game.board.get_mut(harbor).unwrap().district = Some(district);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+
+    sim.execute(
+        actor,
+        Command::Purchase {
+            city,
+            item: Production::Unit("galley".into()),
+            currency: Currency::Gold,
+        },
+    )
+    .unwrap();
+    let (ship, unit) = sim
+        .game
+        .units
+        .iter()
+        .find(|(id, u)| *id != blocker && u.kind == "galley")
+        .unwrap();
+    assert_eq!(unit.plot, deployment);
+    assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
+    sim.execute(
+        actor,
+        Command::MoveUnit {
+            unit: ship,
+            to: visit,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(ship).unwrap().plot, visit);
+    assert_eq!(tactics::free_promotion_count(&sim.game, ship), 1);
+}
+
 #[test]
 fn sight_blocks_forests_mountains_and_respects_high_ground_and_sentry() {
     let (_, mut g, _) = fixture();

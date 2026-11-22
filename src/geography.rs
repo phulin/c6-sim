@@ -63,7 +63,7 @@ pub struct State {
     pub first_discoverers: BTreeMap<WonderId, PlayerId>,
     pub discoveries: Vec<Discovery>,
     pub unit_gifts: BTreeMap<UnitId, BTreeSet<Gift>>,
-    /// Once-per-unit, once-per-fjord XP grants.
+    /// Once-per-unit, once-per-fjord promotion grants for each unit type.
     pub fjord_visits: BTreeMap<UnitId, BTreeSet<String>>,
 }
 pub fn natural_wonder_at(game: &Game, plot: PlotId) -> Option<(WonderId, NaturalWonder)> {
@@ -1069,7 +1069,7 @@ pub fn defense_bonus(game: &Game, plot: PlotId) -> i32 {
 pub fn terrain_movement_cost(game: &Game, plot: PlotId) -> i32 {
     crate::query::movement::wonder_surcharge(natural_wonder_at(game, plot).map(|(_, kind)| kind))
 }
-/// Grants semantic permanent abilities. Lysefjord supplies XP sufficient for the next external promotion decision.
+/// Grants permanent wonder abilities and unlocks Lysefjord promotion choices on entry.
 pub fn unit_moved(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     if let Some(plot) = game.units.get(unit).map(|u| u.plot) {
         grant_unit_abilities(rules, game, unit, plot, true);
@@ -1122,6 +1122,53 @@ pub(crate) fn entry_displaces(wonder: NaturalWonder) -> bool {
     wonder == NaturalWonder::BermudaTriangle
 }
 
+fn grant_lysefjord_promotion(rules: &Ruleset, game: &mut Game, unit: UnitId, wonder: WonderId) {
+    let Some(ship) = game.units.get(unit) else {
+        return;
+    };
+    let visit = format!("{}:{}", wonder.0, ship.kind);
+    if game
+        .systems
+        .geography
+        .fjord_visits
+        .entry(unit)
+        .or_default()
+        .insert(visit)
+    {
+        // Model the free level with a promotion credit, preserving earned XP.
+        let _ = crate::tactics::grant_free_promotion(rules, game, unit, 1);
+    }
+}
+
+/// A ship trained or purchased in a city with an adjacent Harbor receives the
+/// promotion even when it deploys from an alternate tile.
+pub(crate) fn grant_lysefjord_training_promotions(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    city: CityId,
+) {
+    use crate::civilization::{ContentKind, is_kind};
+
+    let Some(city) = game.cities.get(city) else {
+        return;
+    };
+    let fjords: BTreeSet<_> = city
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| {
+            crate::production::district_operational(d)
+                && is_kind(rules, ContentKind::District, &d.kind, "harbor")
+        })
+        .flat_map(|d| adjacent_instances(game, d.plot))
+        .filter_map(|(id, wonder, _)| (wonder.kind == NaturalWonder::Lysefjord).then_some(id))
+        .collect();
+    for id in fjords {
+        grant_lysefjord_promotion(rules, game, unit, id);
+    }
+}
+
 fn grant_unit_abilities(
     rules: &Ruleset,
     game: &mut Game,
@@ -1141,25 +1188,11 @@ fn grant_unit_abilities(
         .into_iter()
         .map(|(id, w, _)| (id, w.kind))
         .collect();
-    let kind = u.kind.clone();
     let mut gifts = Vec::new();
     for (id, k) in adj {
         gifts.extend(adjacent_unit_gift(def, k));
-        match k {
-            NaturalWonder::Lysefjord
-                if naval
-                    && game
-                        .systems
-                        .geography
-                        .fjord_visits
-                        .entry(unit)
-                        .or_default()
-                        .insert(format!("{}:{}", id.0, kind)) =>
-            {
-                let u = game.units.get_mut(unit).unwrap();
-                u.experience = u.experience.max(15 * (u.promotions.len() as u32 + 1));
-            }
-            _ => {}
+        if naval && k == NaturalWonder::Lysefjord {
+            grant_lysefjord_promotion(rules, game, unit, id);
         }
     }
     if let Some((_, k)) = natural_wonder_at(game, plot) {

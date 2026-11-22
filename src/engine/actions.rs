@@ -1732,6 +1732,9 @@ pub(super) fn spawn_unit_with_origin(
                 crate::tactics::grant_free_promotion(rules, game, id, credits)
                     .expect("promotion eligibility checked");
             }
+            if d.domain == crate::rules::Domain::Sea && d.melee > 0 {
+                crate::geography::grant_lysefjord_training_promotions(rules, game, id, city);
+            }
         }
     }
     if let Some(city) = home {
