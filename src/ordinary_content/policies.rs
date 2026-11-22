@@ -3248,7 +3248,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 TradeYields {
-                    scope: TradeScope::Ally,
+                    scope: TradeScope::AllyOrSuzerain,
                     origin: y(200, 200, 0, 0, 0, 0),
                     destination: y(200, 200, 0, 0, 0, 0),
                 },

@@ -2,29 +2,40 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
+    Command, Simulator,
     content::stock_ruleset,
+    diplomacy,
     hex::Board,
     ids::*,
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     trade::{self},
     yields::Yields,
 };
 fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
+    fixture_with_city_states(width, 0)
+}
+fn fixture_with_city_states(
+    width: u32,
+    city_states: u32,
+) -> (Ruleset, Game, CityId, CityId, UnitId) {
     let mut rules = stock_ruleset();
     let mut g = new_game(
         &rules,
         GameConfig {
             major_players: 2,
-            city_states: 0,
+            city_states,
             barbarians: false,
             tribal_villages: false,
             ..Default::default()
         },
     )
     .unwrap();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     g.board = Board::new(width, 1, false, Plot::default());
     g.units = Default::default();
     g.cities = Default::default();
@@ -39,15 +50,22 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.known_plots.clear();
         p.cities.clear();
         p.capital = None;
-        p.civilization = "america".into();
-        p.leader = "teddy_roosevelt".into();
         p.visible = g.board.ids().collect();
         p.discovered = p.visible.clone();
-        p.civics.insert("foreign_trade".into());
-        p.met.insert(PlayerId(1 - id.0));
+        if id.0 < 2 {
+            p.civilization = "america".into();
+            p.leader = "teddy_roosevelt".into();
+            p.civics.insert("foreign_trade".into());
+            p.met.insert(PlayerId(1 - id.0));
+        }
     }
     let a = city(&mut g, PlayerId(0), PlotId(0));
-    let b = city(&mut g, PlayerId(0), PlotId(width - 1));
+    let destination_owner = if city_states > 0 {
+        PlayerId(2)
+    } else {
+        PlayerId(0)
+    };
+    let b = city(&mut g, destination_owner, PlotId(width - 1));
     let u = g.units.insert(Unit {
         owner: PlayerId(0),
         kind: "trader".into(),
@@ -59,7 +77,10 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     g.players.get_mut(PlayerId(0)).unwrap().units.push(u);
     configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(0));
     configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(1));
-    for (_, p) in g.players.iter_mut() { p.visible = g.board.ids().collect(); p.discovered = p.visible.clone(); }
+    for (_, p) in g.players.iter_mut() {
+        p.visible = g.board.ids().collect();
+        p.discovered = p.visible.clone();
+    }
     (rules, g, a, b, u)
 }
 fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
@@ -523,5 +544,134 @@ fn current_war_and_dead_recipient_stop_both_income_endpoints() {
     assert_eq!(
         trade::route_yields(&r, &g, g.trade_routes.get(id).unwrap()),
         Yields::ZERO
+    );
+}
+
+fn establish_wisselbanken_route(
+    rules: Ruleset,
+    game: Game,
+    trader: UnitId,
+    destination: CityId,
+) -> (Simulator, TradeRouteId) {
+    let actor = PlayerId(0);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player
+        .civics
+        .extend(["political_philosophy".into(), "diplomatic_service".into()]);
+    player.free_configuration = true;
+    sim.execute(
+        actor,
+        Command::SetGovernment {
+            government: "classical_republic".into(),
+        },
+    )
+    .unwrap();
+    configuration_fixture::select(&mut sim, actor, &["wisselbanken"]);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let destination_plot = sim.game.cities.get(destination).unwrap().plot;
+    let destination_snapshot = sim.game.board.get(destination_plot).unwrap().clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player
+        .known_plots
+        .insert(destination_plot, destination_snapshot);
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::Trade(trade::Command::Establish {
+            trader,
+            destination,
+        })),
+    )
+    .unwrap();
+    let id = sim.game.trade_routes.iter().next().unwrap().0;
+    (sim, id)
+}
+
+fn assert_wisselbanken_endpoint_yields(sim: &Simulator, id: TradeRouteId, each: i32) {
+    let route = sim.game.trade_routes.get(id).unwrap();
+    for (endpoint, yields) in [
+        ("origin", trade::route_yields(&sim.rules, &sim.game, route)),
+        (
+            "destination",
+            trade::incoming_yields(&sim.rules, &sim.game, route.destination),
+        ),
+    ] {
+        assert_eq!((yields.food, yields.production), (each, each), "{endpoint}");
+    }
+}
+
+#[test]
+fn wisselbanken_recomputes_both_route_endpoints_when_suzerainty_changes() {
+    let (rules, mut game, origin, destination, trader) = fixture_with_city_states(5, 1);
+    let (actor, rival, city_state) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    city(&mut game, rival, PlotId(2));
+    for id in [actor, rival] {
+        let player = game.players.get_mut(id).unwrap();
+        player.met.insert(city_state);
+        player.envoys.insert(city_state, 2);
+        player.unassigned_envoys = if id == actor { 1 } else { 2 };
+    }
+    game.players
+        .get_mut(city_state)
+        .unwrap()
+        .met
+        .extend([actor, rival]);
+    game.systems.diplomacy.first_meet_envoys.clear();
+    let (mut sim, id) = establish_wisselbanken_route(rules, game, trader, destination);
+    assert_eq!(diplomacy::suzerain(&sim.game, city_state), None);
+    assert_wisselbanken_endpoint_yields(&sim, id, 0);
+
+    let envoy = Command::System(SystemCommand::Diplomacy(diplomacy::Command::SendEnvoy {
+        city_state,
+    }));
+    sim.execute(actor, envoy.clone()).unwrap();
+    assert_eq!(diplomacy::suzerain(&sim.game, city_state), Some(actor));
+    assert_wisselbanken_endpoint_yields(&sim, id, 200);
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city: origin,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert!(sim.game.trade_routes.get(id).unwrap().path_index > 0);
+    sim.execute(rival, envoy.clone()).unwrap();
+    assert_eq!(diplomacy::suzerain(&sim.game, city_state), None);
+    assert_wisselbanken_endpoint_yields(&sim, id, 0);
+    sim.execute(rival, envoy).unwrap();
+    assert_eq!(diplomacy::suzerain(&sim.game, city_state), Some(rival));
+    assert_wisselbanken_endpoint_yields(&sim, id, 0);
+}
+
+#[test]
+fn wisselbanken_keeps_bilateral_ally_yields_and_alliance_points() {
+    let (rules, mut game, _, destination, trader) = fixture(5);
+    let (actor, ally) = (PlayerId(0), PlayerId(1));
+    foreign(&mut game, destination);
+    game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(actor, ally),
+        diplomacy::Alliance {
+            a: actor,
+            b: ally,
+            kind: diplomacy::AllianceKind::Military,
+            experience: 0,
+            until: game.turn + 10,
+            boost_elapsed: 0,
+        },
+    );
+    let (sim, id) = establish_wisselbanken_route(rules, game, trader, destination);
+    assert_wisselbanken_endpoint_yields(&sim, id, 200);
+    assert_eq!(
+        c6_sim::ordinary_content::alliance_points_per_turn(&sim.rules, &sim.game, actor),
+        25
     );
 }
