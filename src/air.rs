@@ -934,20 +934,28 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         }
     }
-    let ids: Vec<_> = game
+    apply_fallout_damage(rules, game, actor);
+    e
+}
+
+pub(crate) fn apply_fallout_damage(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let Some(player) = game.players.get(actor) else {
+        return;
+    };
+    let mut affected: Vec<_> = player
         .units
         .iter()
-        .filter(|(_, u)| u.owner == actor && game.systems.air.fallout.contains_key(&u.plot))
-        .map(|(id, _)| id)
+        .copied()
+        .filter(|&id| fallout_at(game, game.units.get(id).unwrap().plot))
         .collect();
-    for id in ids {
+    affected.sort_unstable();
+    for id in affected {
         let u = game.units.get_mut(id).unwrap();
         u.hp -= 50;
         if u.hp <= 0 {
             remove_unit(rules, game, id)
         }
     }
-    e
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     game.systems

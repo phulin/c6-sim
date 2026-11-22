@@ -4,7 +4,11 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     let Some(p) = game.players.get(actor) else {
         return vec![];
     };
-    if !p.alive || p.kind != PlayerKind::Major {
+    if !p.alive {
+        return vec![];
+    }
+    if p.kind != PlayerKind::Major {
+        crate::air::apply_fallout_damage(rules, game, actor);
         return vec![];
     }
     settle_diplomatic_favor(rules, game, actor);

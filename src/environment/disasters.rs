@@ -452,19 +452,6 @@ pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
             u.hp -= 20;
         }
     }
-    let fallout: BTreeSet<_> = game
-        .systems
-        .environment
-        .hazards
-        .iter()
-        .filter(|(_, h)| h.fallout_until > game.turn)
-        .map(|(id, _)| *id)
-        .collect();
-    for (_, u) in game.units.iter_mut() {
-        if fallout.contains(&u.plot) {
-            u.hp -= 50;
-        }
-    }
     let dead: Vec<_> = game
         .units
         .iter()
