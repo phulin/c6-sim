@@ -313,7 +313,7 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
     );
 }
 #[test]
-fn coastal_district_raids_require_hostile_ownership_in_the_decision_frame() {
+fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
     let (rules, mut game) = fixture();
     let actor = PlayerId(0);
     let rival = PlayerId(1);
@@ -322,6 +322,9 @@ fn coastal_district_raids_require_hostile_ownership_in_the_decision_frame() {
     let raider = unit(&mut game, actor.0, "privateer", sea);
     let neighbors = game.board.neighbors(sea);
     let (own, empty, developed) = (neighbors[0], neighbors[1], neighbors[2]);
+    let own_pillager = unit(&mut game, actor.0, "warrior", own);
+    let district_pillager = unit(&mut game, actor.0, "warrior", empty);
+    let building_pillager = unit(&mut game, actor.0, "warrior", developed);
     let mut add_city = |owner: PlayerId| {
         let city = game.cities.insert(City {
             owner,
@@ -363,21 +366,33 @@ fn coastal_district_raids_require_hostile_ownership_in_the_decision_frame() {
             target,
         }))
     };
-    let own_district = raid(own, PillageTarget::District);
-    let rival_district = raid(empty, PillageTarget::District);
-    let rival_building = raid(developed, PillageTarget::Building("library".into()));
+    let pillage = |unit, target| {
+        EngineCommand::System(SystemCommand::Tactics(Command::Pillage { unit, target }))
+    };
+    let own_district = [
+        raid(own, PillageTarget::District),
+        pillage(own_pillager, PillageTarget::District),
+    ];
+    let rival_targets = [
+        raid(empty, PillageTarget::District),
+        pillage(district_pillager, PillageTarget::District),
+        raid(developed, PillageTarget::Building("library".into())),
+        pillage(building_pillager, PillageTarget::Building("library".into())),
+    ];
 
     let peace = sim.decision_frame().unwrap();
-    for command in [&own_district, &rival_district, &rival_building] {
+    for command in own_district.iter().chain(&rival_targets) {
         assert_eq!(peace.action_space().availability(command), None);
         assert!(sim.validate(actor, command).is_err());
     }
 
     sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
     let war = sim.decision_frame().unwrap();
-    assert_eq!(war.action_space().availability(&own_district), None);
-    assert!(sim.validate(actor, &own_district).is_err());
-    for command in [&rival_district, &rival_building] {
+    for command in &own_district {
+        assert_eq!(war.action_space().availability(command), None);
+        assert!(sim.validate(actor, command).is_err());
+    }
+    for command in &rival_targets {
         assert_eq!(
             war.action_space().availability(command),
             Some(&Availability::Known)
@@ -390,8 +405,18 @@ fn coastal_district_raids_require_hostile_ownership_in_the_decision_frame() {
     remembered.get_mut(&empty).unwrap().owner = Some(actor);
     remembered.get_mut(&developed).unwrap().owner = None;
     let stale = sim.decision_frame().unwrap();
-    for command in [&rival_district, &rival_building] {
+    let inventories = &stale
+        .observation()
+        .domains
+        .tactics
+        .as_ref()
+        .unwrap()
+        .local_pillage_buildings;
+    assert!(inventories[&empty].is_empty());
+    assert!(inventories[&developed].contains("library"));
+    for command in &rival_targets {
         assert_eq!(stale.action_space().availability(command), None);
+        sim.validate(actor, command).unwrap();
     }
 }
 #[test]

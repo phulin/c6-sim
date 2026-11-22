@@ -219,6 +219,10 @@ pub(super) fn direct_pillager(rules: &Ruleset, unit: &Unit) -> bool {
     military(rules, unit) && !unit.embarked
 }
 
+pub(super) fn hostile_tile(tile: &Plot, at_war: impl FnOnce(PlayerId) -> bool) -> bool {
+    tile.owner.is_some_and(at_war)
+}
+
 pub(super) fn defended(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
     game.units.iter().any(|(_, unit)| {
         unit.plot == plot
@@ -250,9 +254,7 @@ pub(super) fn validate_direct(
         || (!matches!(target, PillageTarget::Route)
             && !(matches!(target, PillageTarget::Improvement)
                 && neutral_engineer_infrastructure(tile))
-            && tile
-                .owner
-                .is_none_or(|owner| !crate::systems::is_at_war(game, actor, owner)))
+            && !hostile_tile(tile, |owner| crate::systems::is_at_war(game, actor, owner)))
         || defended(rules, game, actor, unit.plot)
     {
         return false;
@@ -313,10 +315,7 @@ pub(super) fn observe_buildings(
         .intersection(&player.visible)
         .filter_map(|&plot| {
             let tile = game.board.get(plot)?;
-            if !tile
-                .owner
-                .is_some_and(|owner| crate::systems::is_at_war(game, actor, owner))
-            {
+            if !hostile_tile(tile, |owner| crate::systems::is_at_war(game, actor, owner)) {
                 return None;
             }
             let district = game.districts.get(tile.district?)?;

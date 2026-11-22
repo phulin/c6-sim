@@ -68,6 +68,7 @@ fn district_targets(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
     state: &Observation,
+    units: &local_units::LocalUnits<'_>,
     plot: PlotId,
     tile: &Plot,
 ) -> Vec<PillageTarget> {
@@ -84,8 +85,8 @@ fn district_targets(
     // units in the ordinary adjacency detection radius.
     if district.plot != plot
         || !o.visible.contains(&plot)
-        || o.units.iter().any(|(_, unit)| {
-            unit.plot == plot && military_kind(rules, &unit.kind) && at_war(o, unit.owner)
+        || units.at(plot).iter().any(|(_, unit)| {
+            unit.plot == plot && at_war(o, unit.owner) && military_kind(rules, &unit.kind)
         })
     {
         return Vec::new();
@@ -279,8 +280,8 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         target: PillageTarget::Route,
                     });
                 }
-                if (tile.owner.is_some_and(|p| at_war(o, p))
-                    || pillage::neutral_engineer_infrastructure(tile))
+                let hostile = pillage::hostile_tile(tile, |owner| at_war(o, owner));
+                if (hostile || pillage::neutral_engineer_infrastructure(tile))
                     && pillage::improvement_target_allowed(rules, tile)
                 {
                     uncertain.push(Command::Pillage {
@@ -288,11 +289,13 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                         target: PillageTarget::Improvement,
                     });
                 }
-                known.extend(
-                    district_targets(rules, o, s, u.plot, tile)
-                        .into_iter()
-                        .map(|target| Command::Pillage { unit: *id, target }),
-                );
+                if hostile {
+                    known.extend(
+                        district_targets(rules, o, s, &units, u.plot, tile)
+                            .into_iter()
+                            .map(|target| Command::Pillage { unit: *id, target }),
+                    );
+                }
             }
             if u.kind == "military_engineer" && !u.embarked {
                 engineer_options(rules, o, *id, u, tile, &adjacent, &mut uncertain);
@@ -408,20 +411,23 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 {
                     targets.push(PillageTarget::TribalVillage);
                 }
-                if coastal::hostile_tile(t, |owner| at_war(o, owner)) {
+                if pillage::hostile_tile(t, |owner| at_war(o, owner)) {
                     if pillage::improvement_target_allowed(rules, t) {
                         targets.push(PillageTarget::Improvement);
                     }
-                    known.extend(district_targets(rules, o, s, *plot, t).into_iter().map(
-                        |target| Command::CoastalRaid {
-                            unit: *id,
-                            plot: *plot,
-                            target,
-                        },
-                    ));
+                    known.extend(
+                        district_targets(rules, o, s, &units, *plot, t)
+                            .into_iter()
+                            .map(|target| Command::CoastalRaid {
+                                unit: *id,
+                                plot: *plot,
+                                target,
+                            }),
+                    );
                 }
                 targets.extend(
-                    o.units
+                    units
+                        .at(*plot)
                         .iter()
                         .filter(|(_, v)| {
                             v.plot == *plot && at_war(o, v.owner) && target_civilian(rules, &v.kind)
