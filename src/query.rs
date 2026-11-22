@@ -1990,7 +1990,7 @@ pub fn production_cost_in_city(
     })
 }
 
-fn scale_production_cost(cost: i32, percent: u32) -> i32 {
+pub(crate) fn scale_production_cost(cost: i32, percent: u32) -> i32 {
     if cost <= 0 {
         return cost;
     }

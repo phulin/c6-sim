@@ -655,36 +655,58 @@ fn engineer_options(
                     .map(|plot| EngineerWork::MountainTunnel { plot: *plot }),
             );
         }
-        work.extend(
-            o.cities
-                .iter()
-                .filter(|(_, v)| {
-                    v.owned.as_ref().is_some_and(|c| {
-                        c.territory.contains(&u.plot)
-                            && c.production.as_ref().is_some_and(|p| match p {
-                                Production::District { kind, plot, .. } => {
-                                    (crate::canals::is_canal(rules, kind)
-                                        || ["aqueduct", "dam"].contains(
-                                            &rules
-                                                .unique_content
-                                                .get(kind)
-                                                .and_then(|d| d.replaces.as_deref())
-                                                .unwrap_or(kind),
-                                        ))
-                                        && distance(o, u.plot, *plot).is_some_and(|d| d <= 1)
-                                }
-                                Production::Building(k) => k == "flood_barrier",
-                                _ => false,
-                            })
-                    })
+        work.extend(o.cities.iter().filter_map(|(id, view)| {
+            let city = view.owned.as_ref().filter(|c| c.owner == o.player_id)?;
+            let production = city.production.as_ref()?;
+            (city.territory.contains(&u.plot)
+                && engineers::contribution_site(rules, production, |plot| {
+                    distance(o, u.plot, plot)
                 })
-                .map(|(city, _)| EngineerWork::Contribute { city: *city }),
-        );
+                && !contribution_already_funded(o, *id, city, production))
+            .then_some(EngineerWork::Contribute { city: *id })
+        }));
     }
     out.extend(
         work.into_iter()
             .map(|work| Command::Engineer { unit: id, work }),
     );
+}
+
+fn contribution_already_funded(
+    o: &crate::visibility::Observation,
+    city_id: CityId,
+    city: &City,
+    production: &Production,
+) -> bool {
+    let Production::District { kind, plot, .. } = production else {
+        return false;
+    };
+    // A visible placement and the owner's record can establish the locked cost.
+    // Other prices can depend on facts outside this observation.
+    if !o.visible.contains(plot) {
+        return false;
+    }
+    let Some(id) = o.known_tiles.get(plot).and_then(|tile| tile.district) else {
+        return false;
+    };
+    let Some((_, district)) = o.owned_districts.iter().find(|(observed, district)| {
+        *observed == id
+            && district.city == city_id
+            && district.kind == *kind
+            && district.plot == *plot
+            && !crate::production::district_completed(district)
+    }) else {
+        return false;
+    };
+    let cost = if district.construction_cost_is_fixed {
+        district.construction_cost
+    } else {
+        crate::query::scale_production_cost(
+            district.construction_cost,
+            o.game_speed_percent.unwrap_or(100),
+        )
+    };
+    cost <= city.production_bank.invested(production)
 }
 
 #[cfg(test)]

@@ -398,7 +398,17 @@ fn airstrip_construction_respects_shared_worker_site_protection() {
 
 #[test]
 fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
+    use c6_sim::{
+        Simulator,
+        action_space::{ActionFamily, Availability},
+        engine::Command as Core,
+        systems::SystemCommand,
+        visibility::{Observation, observe_with_rules},
+    };
+    use std::sync::Arc;
+
     let (r, mut g) = fixture();
+    let actor = PlayerId(0);
     let c = city(&mut g, 0, 0);
     g.players.get_mut(PlayerId(0)).unwrap().civilization = "rome".into();
     g.players
@@ -416,7 +426,8 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         .extend([PlotId(0), PlotId(1)]);
     let item = Production::District {
         kind: "bath".into(),
-        plot: PlotId(1), layout: Default::default(),
+        plot: PlotId(1),
+        layout: Default::default(),
     };
     c6_sim::production::select(&r, &mut g, c, item.clone()).unwrap();
     let cost = c6_sim::query::production_cost_in_city(&r, &g, c, &item).unwrap();
@@ -426,22 +437,82 @@ fn bath_assistance_uses_canonical_family_progress_cost_and_last_charge() {
         unit: worker,
         work: EngineerWork::Contribute { city: c },
     };
-    tactics::validate(&r, &g, PlayerId(0), &cmd).unwrap();
+    let site = g.board.get(PlotId(1)).unwrap().clone();
+    g.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(PlotId(1), site);
+    let observed_contribution = |o: &Observation| {
+        tactics::action_options(&r, o)
+            .into_iter()
+            .find(|f| matches!(&f.choices, ActionFamily::Tactics(orders) if orders.contains(&cmd)))
+            .map(|f| f.availability)
+    };
+    assert!(matches!(
+        observed_contribution(&observe_with_rules(&r, &g, actor).unwrap()),
+        Some(Availability::Conditional { .. })
+    ));
+    tactics::validate(&r, &g, actor, &cmd).unwrap();
     let before = g.rng.clone();
-    tactics::apply(&r, &mut g, PlayerId(0), cmd.clone());
+    assert_eq!(
+        tactics::apply(&r, &mut g, actor, cmd.clone()),
+        ["tactical action completed"]
+    );
     assert_eq!(c6_sim::production::progress(&g, c), cost / 5);
     assert_eq!(g.units.get(worker).unwrap().charges, 1);
-    c6_sim::production::add(&r, &mut g, c, cost - cost / 5 - 1).unwrap();
     g.units.get_mut(worker).unwrap().movement = c6_sim::MovementPoints::from_whole(10);
-    tactics::validate(&r, &g, PlayerId(0), &cmd).unwrap();
-    tactics::apply(&r, &mut g, PlayerId(0), cmd);
-    assert!(!g.units.contains(worker));
-    assert!(g.cities.get(c).unwrap().production.is_none());
-    let d = g.board.get(PlotId(1)).unwrap().district.unwrap();
-    assert!(c6_sim::production::district_completed(
-        g.districts.get(d).unwrap()
+    let core = Core::System(SystemCommand::Tactics(cmd.clone()));
+    let mut funded = Simulator {
+        rules: Arc::new(r.clone()),
+        game: g.clone(),
+    };
+    c6_sim::production::add(&r, &mut funded.game, c, cost - cost / 5).unwrap();
+    let wire = serde_json::to_vec(&observe_with_rules(&r, &funded.game, actor).unwrap()).unwrap();
+    let mut observed: Observation = serde_json::from_slice(&wire).unwrap();
+    assert_eq!(observed.game_speed_percent, None);
+    assert_eq!(observed_contribution(&observed), None);
+    observed.visible.remove(&PlotId(1));
+    assert!(matches!(
+        observed_contribution(&observed),
+        Some(Availability::Conditional { .. })
     ));
-    assert_eq!(g.rng, before);
+    funded.game.systems.environment.speed_percent = c6_sim::setup::GameSpeed::Epic.percent();
+    assert!(matches!(
+        observed_contribution(&observe_with_rules(&r, &funded.game, actor).unwrap()),
+        Some(Availability::Conditional { .. })
+    ));
+    let higher_cost = c6_sim::query::production_cost_in_city(&r, &funded.game, c, &item).unwrap();
+    c6_sim::production::add(&r, &mut funded.game, c, higher_cost - cost).unwrap();
+    assert_eq!(
+        observed_contribution(&observe_with_rules(&r, &funded.game, actor).unwrap()),
+        None
+    );
+    assert!(tactics::validate(&r, &funded.game, actor, &cmd).is_err());
+    let unchanged = serde_json::to_vec(&funded.game).unwrap();
+    assert!(funded.execute(actor, core.clone()).is_err());
+    assert_eq!(serde_json::to_vec(&funded.game).unwrap(), unchanged);
+
+    c6_sim::production::add(&r, &mut g, c, cost - cost / 5 - 1).unwrap();
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    assert_eq!(
+        sim.execute(actor, core)
+            .unwrap()
+            .events
+            .first()
+            .map(String::as_str),
+        Some("tactical action completed")
+    );
+    assert!(!sim.game.units.contains(worker));
+    assert!(sim.game.cities.get(c).unwrap().production.is_none());
+    let d = sim.game.board.get(PlotId(1)).unwrap().district.unwrap();
+    assert!(c6_sim::production::district_completed(
+        sim.game.districts.get(d).unwrap()
+    ));
+    assert_eq!(sim.game.rng, before);
 }
 
 #[test]

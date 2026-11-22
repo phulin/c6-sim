@@ -16,119 +16,187 @@ pub(super) fn airstrip_site(tile: &Plot, actor: PlayerId) -> bool {
         )
 }
 
-pub(super) fn validate(
+pub(crate) struct Plan {
+    actor: PlayerId,
+    unit: UnitId,
+    plot: PlotId,
+    charge_cost: u32,
+    effect: Effect,
+}
+
+enum Effect {
+    Route {
+        tier: crate::RouteTier,
+        railroad_cost: Option<RailroadCost>,
+    },
+    Improvement(&'static str),
+    Contribute {
+        city: CityId,
+        credit: i32,
+    },
+}
+
+struct RailroadCost {
+    iron: i32,
+    coal: i32,
+}
+
+pub(super) fn contribution_site(
+    rules: &Ruleset,
+    production: &Production,
+    distance_to: impl FnOnce(PlotId) -> Option<u32>,
+) -> bool {
+    match production {
+        Production::District { kind, plot, .. } => {
+            let base = rules
+                .unique_content
+                .get(kind)
+                .and_then(|d| d.replaces.as_deref())
+                .unwrap_or(kind);
+            (crate::canals::is_canal(rules, kind) || matches!(base, "aqueduct" | "dam"))
+                && distance_to(*plot).is_some_and(|d| d <= 1)
+        }
+        Production::Building(kind) => kind == "flood_barrier",
+        _ => false,
+    }
+}
+
+fn contribution_credit(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    id: UnitId,
+    unit_plot: PlotId,
+    city: CityId,
+) -> Option<i32> {
+    let c = game.cities.get(city)?;
+    if c.owner != actor || !c.territory.contains(&unit_plot) {
+        return None;
+    }
+    let production = c.production.as_ref()?;
+    if !contribution_site(rules, production, |plot| {
+        game.board.distance(unit_plot, plot)
+    }) {
+        return None;
+    }
+    let investment = c.production_bank.investment(production)?;
+    let cost = crate::query::production_cost_in_city(rules, game, city, production)?;
+    (cost > investment.invested).then_some(cost / 5)
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
     work: &EngineerWork,
-) -> Result<(), String> {
-    let u = game.units.get(id).ok_or("missing engineer")?;
-    let p = game.players.get(actor).ok_or("missing player")?;
+) -> Result<Plan, String> {
+    let player = command_player(game, actor, false)?;
+    prepare_for_player(rules, game, actor, player, unit, work)
+        .ok_or_else(|| "tactical prerequisites unmet".into())
+}
+
+pub(super) fn prepare_for_player(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    unit: UnitId,
+    work: &EngineerWork,
+) -> Option<Plan> {
+    let u = game.units.get(unit)?;
+    let charge_cost = u32::from(!matches!(work, EngineerWork::Railroad));
+    if u.kind != "military_engineer"
+        || u.owner != actor
+        || u.movement.is_empty()
+        || u.embarked
+        || u.charges < charge_cost
+    {
+        return None;
+    }
     let plot = match work {
         EngineerWork::MountainTunnel { plot } => *plot,
         _ => u.plot,
     };
-    let t = game.board.get(plot).ok_or("missing tile")?;
-    if u.kind != "military_engineer" || u.owner != actor || u.movement.is_empty() || u.embarked {
-        return Err("engineer unavailable".into());
-    }
-    let valid = match work {
-        EngineerWork::Road => {
-            u.charges > 0
-                && !t.road.exists()
-                && !matches!(
-                    t.terrain,
-                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                )
-                && t.owner.is_none_or(|o| o == actor)
-        }
-        EngineerWork::MissileSilo => {
-            u.charges > 0
-                && p.technologies.contains("rocketry")
-                && t.owner == Some(actor)
-                && !t.hills
-                && t.city.is_none()
-                && t.district.is_none()
-                && t.improvement.is_none()
-                && !matches!(
-                    t.terrain,
-                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                )
-        }
-        EngineerWork::Contribute { city } => {
-            u.charges > 0
-                && game.cities.get(*city).is_some_and(|c| {
-                    c.owner == actor
-                        && c.territory.contains(&u.plot)
-                        && c.production.as_ref().is_some_and(|p| {
-                            crate::query::production_cost_in_city(rules, game, *city, p)
-                                .is_some_and(|cost| cost > crate::production::progress(game, *city))
-                        })
-                        && c.production.as_ref().is_some_and(|p| match p {
-                            Production::District { kind, plot, .. } => {
-                                (crate::canals::is_canal(rules, kind)
-                                    || ["aqueduct", "dam"].contains(
-                                        &rules
-                                            .unique_content
-                                            .get(kind)
-                                            .and_then(|d| d.replaces.as_deref())
-                                            .unwrap_or(kind),
-                                    ))
-                                    && game.board.distance(u.plot, *plot).is_some_and(|d| d <= 1)
-                            }
-                            Production::Building(k) => k == "flood_barrier",
-                            _ => false,
-                        })
-                })
-        }
-        EngineerWork::Fort => {
-            u.charges > 0
-                && p.technologies.contains("siege_tactics")
-                && t.feature.is_none()
-                && t.owner.is_none_or(|owner| owner == actor)
-                && t.city.is_none()
-                && t.district.is_none()
-                && t.improvement.is_none()
-                && !matches!(
-                    t.terrain,
-                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                )
-        }
-        EngineerWork::Airstrip => {
-            u.hp > 0
-                && u.charges > 0
-                && p.technologies.contains("flight")
-                && airstrip_site(t, actor)
-                && crate::engine::workers::unrestricted(game, plot)
-        }
-        EngineerWork::Railroad => {
-            p.technologies.contains("steam_power")
-                && p.resources.get("iron").copied().unwrap_or(0) > 0
-                && p.resources.get("coal").copied().unwrap_or(0) > 0
-                && t.road != crate::RouteTier::Railroad
-                && !matches!(
-                    t.terrain,
-                    Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                )
-                && t.owner.is_none_or(|o| o == actor)
-        }
-        EngineerWork::MountainTunnel { plot } => {
-            if game.board.distance(u.plot, *plot) != Some(1) {
-                return Err("tunnel must be adjacent".into());
+    let t = game.board.get(plot)?;
+    let ordinary_land = !matches!(
+        t.terrain,
+        Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+    );
+    let neutral_or_owned = t.owner.is_none_or(|owner| owner == actor);
+    let empty_site = t.city.is_none() && t.district.is_none() && t.improvement.is_none();
+    let tech = |key| player.technologies.contains(key);
+    let effect = match *work {
+        EngineerWork::Road if ordinary_land && neutral_or_owned && !t.road.exists() => {
+            Effect::Route {
+                tier: crate::RouteTier::for_era(player.era),
+                railroad_cost: None,
             }
-            u.charges > 0
-                && p.technologies.contains("chemistry")
+        }
+        EngineerWork::MissileSilo
+            if ordinary_land
+                && t.owner == Some(actor)
+                && empty_site
+                && !t.hills
+                && tech("rocketry") =>
+        {
+            Effect::Improvement("missile_silo")
+        }
+        EngineerWork::Contribute { city } => Effect::Contribute {
+            city,
+            credit: contribution_credit(rules, game, actor, plot, city)?,
+        },
+        EngineerWork::Fort
+            if ordinary_land
+                && neutral_or_owned
+                && empty_site
+                && t.feature.is_none()
+                && tech("siege_tactics") =>
+        {
+            Effect::Improvement("fort")
+        }
+        EngineerWork::Airstrip
+            if u.hp > 0
+                && tech("flight")
+                && airstrip_site(t, actor)
+                && crate::engine::workers::unrestricted(game, plot) =>
+        {
+            Effect::Improvement("airstrip")
+        }
+        EngineerWork::Railroad
+            if ordinary_land
+                && neutral_or_owned
+                && t.road != crate::RouteTier::Railroad
+                && tech("steam_power") =>
+        {
+            let cost = RailroadCost { iron: 1, coal: 1 };
+            if player.resources.get("iron").copied().unwrap_or(0) < cost.iron
+                || player.resources.get("coal").copied().unwrap_or(0) < cost.coal
+            {
+                return None;
+            }
+            Effect::Route {
+                tier: crate::RouteTier::Railroad,
+                railroad_cost: Some(cost),
+            }
+        }
+        EngineerWork::MountainTunnel { .. }
+            if game.board.distance(u.plot, plot) == Some(1)
+                && tech("chemistry")
                 && t.terrain == Terrain::Mountain
                 && t.owner == Some(actor)
-                && t.improvement.is_none()
+                && t.improvement.is_none() =>
+        {
+            Effect::Improvement("mountain_tunnel")
         }
+        _ => return None,
     };
-    if valid {
-        Ok(())
-    } else {
-        Err("engineer work prerequisites unmet".into())
-    }
+    Some(Plan {
+        actor,
+        unit,
+        plot,
+        charge_cost,
+        effect,
+    })
 }
 
 fn plot_and_neighbors(game: &Game, plot: PlotId) -> impl Iterator<Item = PlotId> {
@@ -248,82 +316,72 @@ fn new_railroad_connection(game: &Game, actor: PlayerId, built: PlotId) -> Optio
     None
 }
 
-pub(super) fn apply(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    id: UnitId,
-    work: EngineerWork,
-) {
-    let plot = match &work {
-        EngineerWork::MountainTunnel { plot } => *plot,
-        _ => game.units.get(id).unwrap().plot,
-    };
-    match &work {
-        EngineerWork::Contribute { city } => {
-            let production = game.cities.get(*city).unwrap().production.clone().unwrap();
-            let cost =
-                crate::query::production_cost_in_city(rules, game, *city, &production).unwrap();
-            crate::production::add(rules, game, *city, cost / 5)
-                .expect("validated engineer commitment");
-        }
-        EngineerWork::Road => {
-            let tier = crate::RouteTier::for_era(game.players.get(actor).unwrap().era);
-            game.board.get_mut(plot).unwrap().upgrade_route(tier);
-        }
-        EngineerWork::Railroad => {
-            crate::environment::record_resource_burn(game, actor, "coal", 1);
-            let p = game.players.get_mut(actor).unwrap();
-            *p.resources.get_mut("iron").unwrap() -= 1;
-            *p.resources.get_mut("coal").unwrap() -= 1;
-            game.board
-                .get_mut(plot)
-                .unwrap()
-                .upgrade_route(crate::RouteTier::Railroad);
-            if let Some(city) = new_railroad_connection(game, actor, plot) {
-                historic_moment(game, actor, HistoricMoment::RailroadConnected { city });
+impl Plan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            unit,
+            plot,
+            charge_cost,
+            effect,
+        } = self;
+        match &effect {
+            Effect::Contribute { city, credit } => {
+                crate::production::add(rules, game, *city, *credit)
+                    .expect("validated engineer commitment");
             }
-        }
-        _ => {
-            let key = match work {
-                EngineerWork::Fort => "fort",
-                EngineerWork::Airstrip => "airstrip",
-                EngineerWork::MissileSilo => "missile_silo",
-                EngineerWork::MountainTunnel { .. } => "mountain_tunnel",
-                _ => unreachable!(),
-            };
-            game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
-                kind: key.into(),
-                pillaged: false,
-            });
-            crate::engine::emit_game_event(
-                game,
-                crate::engine::GameEvent::ImprovementBuilt {
-                    actor,
-                    plot,
-                    kind: key.into(),
-                },
-            );
-            if key == "fort" {
-                crate::research_boosts::record(
+            Effect::Route {
+                tier,
+                railroad_cost,
+            } => {
+                if let Some(cost) = railroad_cost {
+                    crate::environment::record_resource_burn(game, actor, "coal", cost.coal);
+                    let p = game.players.get_mut(actor).unwrap();
+                    *p.resources.get_mut("iron").unwrap() -= cost.iron;
+                    *p.resources.get_mut("coal").unwrap() -= cost.coal;
+                }
+                game.board.get_mut(plot).unwrap().upgrade_route(*tier);
+                if railroad_cost.is_some()
+                    && let Some(city) = new_railroad_connection(game, actor, plot)
+                {
+                    historic_moment(game, actor, HistoricMoment::RailroadConnected { city });
+                }
+            }
+            Effect::Improvement(kind) => {
+                game.board.get_mut(plot).unwrap().improvement = Some(Improvement {
+                    kind: (*kind).into(),
+                    pillaged: false,
+                });
+                crate::engine::emit_game_event(
                     game,
-                    actor,
-                    crate::research_boosts::Event::Occurred(
-                        crate::research_boosts::Historical::FortBuilt,
-                    ),
+                    crate::engine::GameEvent::ImprovementBuilt {
+                        actor,
+                        plot,
+                        kind: (*kind).into(),
+                    },
                 );
+                if *kind == "fort" {
+                    crate::research_boosts::record(
+                        game,
+                        actor,
+                        crate::research_boosts::Event::Occurred(
+                            crate::research_boosts::Historical::FortBuilt,
+                        ),
+                    );
+                }
             }
         }
-    }
-    if work != EngineerWork::Railroad {
-        game.units.get_mut(id).unwrap().charges -= 1;
-    }
-    game.units.get_mut(id).unwrap().mark_activity();
-    game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
-    if game.units.get(id).unwrap().charges == 0 {
-        remove_unit(rules, game, id);
-    }
-    if let EngineerWork::Contribute { city } = work {
-        crate::engine::complete_city_production(rules, game, city, &mut Vec::new());
+        let engineer = game.units.get_mut(unit).unwrap();
+        engineer.charges -= charge_cost;
+        engineer.mark_activity();
+        engineer.movement = crate::MovementPoints::ZERO;
+        if engineer.charges == 0 {
+            remove_unit(rules, game, unit);
+        }
+        if let Effect::Contribute { city, .. } = effect {
+            crate::engine::complete_city_production(rules, game, city, &mut Vec::new());
+        }
+        cleanup(game);
+        vec!["tactical action completed".into()]
     }
 }

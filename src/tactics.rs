@@ -229,7 +229,7 @@ pub fn validate(
                 && crate::query::can_enter(rules, game, *unit, *to)
         }),
         Command::Engineer { unit, work } => {
-            engineers::validate(rules, game, actor, *unit, work).is_ok()
+            engineers::prepare_for_player(rules, game, actor, p, *unit, work).is_some()
         }
         Command::ResolveCivilian { unit, liberate } => {
             own(*unit).is_some()
@@ -387,6 +387,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if let Command::Engineer { unit, ref work } = cmd {
+        return match prepare_engineer_work(rules, game, actor, unit, work) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
@@ -418,7 +424,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.fortified_turns = 0;
             events.extend(on_unit_enter(rules, game, unit));
         }
-        Command::Engineer { unit, work } => engineers::apply(rules, game, actor, unit, work),
+        Command::Engineer { .. } => unreachable!("Engineer work uses a prepared action"),
         Command::ResolveCivilian { unit, liberate } => {
             let original = game.systems.tactics.liberation.remove(&unit).unwrap();
             if liberate {
@@ -1015,6 +1021,7 @@ pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, 
 mod coastal;
 pub(crate) use coastal::{Plan as CoastalRaidPlan, prepare as prepare_coastal_raid};
 mod engineers;
+pub(crate) use engineers::{Plan as EngineerPlan, prepare as prepare_engineer_work};
 mod promotions;
 pub use promotions::{PROMOTIONS, PromotionDef, promotion_choices};
 mod combat;

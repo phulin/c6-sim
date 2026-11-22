@@ -125,6 +125,7 @@ pub(super) enum PreparedAction<'r, C> {
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
     FormFormation(crate::tactics::FormationPlan),
+    Engineer(crate::tactics::EngineerPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
     DefectionResponse(crate::diplomacy::DefectionResponse),
     LevyArmy(crate::diplomacy::LevyPlan),
@@ -651,6 +652,13 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::tactics::prepare_formation(rules, game, actor, *unit, *other)
                 .map(PreparedAction::FormFormation);
         }
+        Command::System(SystemCommand::Tactics(crate::tactics::Command::Engineer {
+            unit,
+            work,
+        })) => {
+            return crate::tactics::prepare_engineer_work(rules, game, actor, *unit, work)
+                .map(PreparedAction::Engineer);
+        }
         Command::System(crate::systems::SystemCommand::Espionage(cmd)) => {
             return crate::espionage::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::Espionage);
@@ -1120,6 +1128,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::FormFormation(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::Engineer(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {
