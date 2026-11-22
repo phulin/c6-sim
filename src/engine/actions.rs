@@ -1992,11 +1992,12 @@ fn found_city(
     let extra =
         civilization::founding_extra_tiles(rules, player).saturating_add(profile.extra_tiles);
     let territory = founding_territory(game, actor, plot, extra);
-    let claimed_meteors: Vec<_> = territory
+    let claimed_sites: Vec<_> = territory
         .iter()
         .copied()
         .filter(|&plot| {
-            crate::environment::has_meteor_site(game, plot)
+            (game.systems.npc.villages.contains(&plot)
+                || crate::environment::has_meteor_site(game, plot))
                 && game.board.get(plot).unwrap().owner.is_none()
         })
         .collect();
@@ -2046,8 +2047,8 @@ fn found_city(
     if opening_settler {
         crate::setup::start_era::deploy_founding_units(rules, game, actor, city);
     }
-    for plot in claimed_meteors {
-        events.extend(crate::environment::collect_meteor_site(
+    for plot in claimed_sites {
+        events.extend(crate::city_economy::collect_claim_reward(
             rules, game, actor, plot,
         ));
     }

@@ -703,7 +703,7 @@ fn record_historic_moment(
         return;
     }
     // Moment-specific era windows prevent late village/camp farming.
-    if matches!(moment, HistoricMoment::TribalVillage { .. }) && game.world.era > Era::Medieval {
+    if matches!(moment, HistoricMoment::TribalVillage { .. }) && game.world.era != Era::Ancient {
         return;
     }
     if matches!(moment, HistoricMoment::BarbarianCamp { .. }) && game.world.era > Era::Medieval {

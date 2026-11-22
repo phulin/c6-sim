@@ -80,6 +80,7 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
             major_players: 2,
             city_states: 0,
             barbarians: false,
+            tribal_villages: false,
             ..Default::default()
         },
     )

@@ -1,9 +1,11 @@
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 use c6_sim::{
+    city_economy,
     engine::{AttackTarget, Command, Simulator},
+    environment::{Event, HistoricMoment},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{Game, Player, PlayerKind, Production, Terrain, Unit},
+    model::{Era, Game, Player, PlayerKind, Production, Terrain, Unit},
     npc::{self, CampKind, CampPhase, RaidTarget, Role},
     policy::{NpcPolicy, Policy},
     rng::{Rng, RngStreams},
@@ -91,6 +93,22 @@ fn found(sim: &mut Simulator, plot: PlotId) -> CityId {
     sim.game.board.get(plot).unwrap().city.unwrap()
 }
 
+fn village_moments(game: &Game) -> Vec<(PlayerId, PlotId, i32)> {
+    game.systems
+        .environment
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::HistoricMoment {
+                player,
+                moment: HistoricMoment::TribalVillage { plot },
+                points,
+            } => Some((*player, *plot, *points)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn ordinary_setup_seeds_map_objects_before_research_layout_rng() {
     let rules = Ruleset::stock();
@@ -165,6 +183,7 @@ fn movement_claims_village_once_and_decision_frame_respects_fog() {
     replay.execute(actor, cmd).unwrap();
 
     assert!(!sim.game.systems.npc.villages.contains(&plot));
+    assert_eq!(village_moments(&sim.game), [(actor, plot, 1)]);
     assert!(sim.game.units.get(scout).unwrap().experience >= 5);
     assert_ne!(sim.game.rng.gameplay, before.gameplay);
     assert_eq!(sim.game.rng.map, before.map);
@@ -185,6 +204,7 @@ fn movement_claims_village_once_and_decision_frame_respects_fog() {
         None
     );
     assert_eq!(sim.game.rng, after);
+    assert_eq!(village_moments(&sim.game), [(actor, plot, 1)]);
 }
 
 #[test]
@@ -215,6 +235,7 @@ fn coastal_collection_is_an_observed_command_with_no_repeat_or_movement() {
         c6_sim::MovementPoints::from_whole(0)
     );
     assert!(!sim.game.systems.npc.villages.contains(&village));
+    assert_eq!(village_moments(&sim.game), [(actor, village, 1)]);
 
     sim.game.units.get_mut(ship).unwrap().movement = c6_sim::MovementPoints::from_whole(3);
     let before = sim.snapshot_json().unwrap();
@@ -226,6 +247,145 @@ fn coastal_collection_is_an_observed_command_with_no_repeat_or_movement() {
     );
     assert!(sim.execute(actor, command).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
+fn founding_claims_each_neutral_village_from_the_initial_territory() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let center = PlotId(130);
+    let mut villages = sim.game.board.neighbors(center);
+    villages.sort_unstable();
+    let villages = &villages[..2];
+    for &plot in villages.iter().rev() {
+        npc::place_village(&mut sim.game, plot).unwrap();
+    }
+    let mut replay = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+
+    let city = found(&mut sim, center);
+    found(&mut replay, center);
+
+    for &plot in villages {
+        assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
+        assert!(sim.game.cities.get(city).unwrap().territory.contains(&plot));
+        assert!(!sim.game.systems.npc.villages.contains(&plot));
+    }
+    assert_eq!(
+        village_moments(&sim.game),
+        [(actor, villages[0], 1), (actor, villages[1], 1)]
+    );
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        replay.snapshot_json().unwrap()
+    );
+}
+
+#[test]
+fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let city = found(&mut sim, PlotId(130));
+    let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    npc::place_village(&mut sim.game, village).unwrap();
+    let trigger = sim
+        .game
+        .board
+        .neighbors(village)
+        .into_iter()
+        .find(|&plot| sim.game.board.get(plot).unwrap().owner == Some(actor))
+        .unwrap();
+    let price = city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, village).unwrap();
+    let original_gold = price + 1000;
+    sim.game.players.get_mut(actor).unwrap().gold = original_gold;
+    sim.game.rng.gameplay = Rng::new(19);
+    let mut expected_rng = sim.game.rng.clone();
+    expected_rng.gameplay.next_u64();
+    expected_rng.gameplay.next_u64();
+    let threshold = city_economy::border_culture_threshold_for_game(&sim.game, 0);
+
+    let mut growth = sim.game.clone();
+    let events = city_economy::advance_borders(&sim.rules, &mut growth, city, threshold);
+    assert!(events.iter().any(|event| event.contains("Gold(4000)")));
+    let mut free = sim.game.clone();
+    city_economy::grant_border_tiles(&sim.rules, &mut free, city, 1);
+    let mut bomb = sim.game.clone();
+    c6_sim::civilization::complete::culture_bomb(&sim.rules, &mut bomb, actor, trigger, false);
+    let purchase = Command::System(SystemCommand::CityEconomy(city_economy::Command::BuyTile {
+        city,
+        plot: village,
+    }));
+    let report = sim.execute(actor, purchase.clone()).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("Gold(4000)"))
+    );
+    let snapshot = sim.snapshot_json().unwrap();
+    assert!(sim.execute(actor, purchase).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+
+    for (game, spent) in [(&growth, 0), (&free, 0), (&bomb, 0), (&sim.game, price)] {
+        assert_eq!(game.board.get(village).unwrap().owner, Some(actor));
+        assert!(game.cities.get(city).unwrap().territory.contains(&village));
+        assert!(!game.systems.npc.villages.contains(&village));
+        assert_eq!(
+            game.players.get(actor).unwrap().gold,
+            original_gold + 4000 - spent
+        );
+        assert_eq!(village_moments(game), [(actor, village, 1)]);
+        assert_eq!(game.rng, expected_rng);
+    }
+}
+
+#[test]
+fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
+    let mut sim = blank();
+    let actor = PlayerId(0);
+    let city = found(&mut sim, PlotId(130));
+    sim.game.world.era = Era::Classical;
+    let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    npc::place_village(&mut sim.game, village).unwrap();
+    let scout = unit(&mut sim.game, actor, "scout", PlotId(130));
+    sim.game.units.get_mut(scout).unwrap().hp = 50;
+    sim.game.rng.gameplay = Rng::new(2);
+    let mut by_unit = sim.game.clone();
+    assert_eq!(
+        npc::grant_reward(&sim.rules, &mut by_unit, scout, village),
+        Some(npc::Reward::Experience {
+            unit: scout,
+            amount: 20
+        })
+    );
+
+    let original_units = sim.game.units.iter().count();
+    let score = sim.game.players.get(actor).unwrap().era_score;
+    city_economy::grant_border_tiles(&sim.rules, &mut sim.game, city, 1);
+    assert!(!sim.game.systems.npc.villages.contains(&village));
+    assert_eq!(sim.game.units.get(scout).unwrap().hp, 50);
+    assert_eq!(sim.game.units.get(scout).unwrap().experience, 0);
+    assert_eq!(sim.game.units.iter().count(), original_units + 1);
+    assert_eq!(sim.game.players.get(actor).unwrap().era_score, score);
+    assert!(village_moments(&sim.game).is_empty());
+}
+
+#[test]
+fn city_transfer_does_not_redeem_a_village_on_previously_claimed_land() {
+    let mut sim = blank();
+    let rival = PlayerId(1);
+    let city = found(&mut sim, PlotId(130));
+    let owned = sim.game.board.neighbors(PlotId(130))[0];
+    // Older games may contain a village on a plot already held by a city.
+    sim.game.systems.npc.villages.insert(owned);
+    let rng = sim.game.rng.clone();
+    c6_sim::engine::transfer_city(&sim.rules, &mut sim.game, city, rival).unwrap();
+    assert_eq!(sim.game.board.get(owned).unwrap().owner, Some(rival));
+    assert!(sim.game.systems.npc.villages.contains(&owned));
+    assert_eq!(sim.game.rng, rng);
+    assert!(village_moments(&sim.game).is_empty());
 }
 
 #[test]
@@ -847,6 +1007,7 @@ fn sumerian_dispersal_uses_the_identical_village_pool_and_clears_once() {
         .unwrap();
     assert!(!sim.game.world.camps.contains_key(&target));
     assert_eq!(sim.game.rng, expected.rng);
+    assert!(village_moments(&sim.game).is_empty());
     assert!(
         report
             .events
@@ -971,6 +1132,7 @@ fn sea_rise_removes_sites_and_releases_camp_units_without_a_reward() {
     assert!(!sim.game.systems.npc.units.values().any(|m| m.home == camp));
     assert_eq!(sim.game.players.get(actor).unwrap().gold, gold);
     assert!(sim.game.flow.pending_events.is_empty());
+    assert!(village_moments(&sim.game).is_empty());
 }
 
 #[test]

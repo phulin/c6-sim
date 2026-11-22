@@ -432,7 +432,20 @@ fn claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> Option
     let owner = c.owner;
     crate::lifecycle::set_plot_owner(game, plot, Some(owner));
     crate::npc::remove_camp(game, plot);
-    crate::environment::collect_meteor_site(rules, game, owner, plot)
+    collect_claim_reward(rules, game, owner, plot)
+}
+
+/// Resolve sites after a neutral plot joins the city's territory.
+pub(crate) fn collect_claim_reward(
+    rules: &Ruleset,
+    game: &mut Game,
+    owner: PlayerId,
+    plot: PlotId,
+) -> Option<String> {
+    crate::environment::collect_meteor_site(rules, game, owner, plot).or_else(|| {
+        crate::npc::collect_claimed_village(rules, game, owner, plot)
+            .map(|reward| format!("Tribal village reward: {reward:?}"))
+    })
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];
@@ -914,12 +927,12 @@ pub fn advance_borders(
         let Some(plot) = next else {
             break;
         };
-        let meteor_reward = claim(rules, game, city, plot);
+        let reward = claim(rules, game, city, plot);
         let s = game.systems.city_economy.cities.get_mut(&city).unwrap();
         s.border_culture -= needed;
         s.culture_tiles = s.culture_tiles.saturating_add(1);
         events.push(format!("City {} expanded to plot {}", city.0, plot.0));
-        events.extend(meteor_reward);
+        events.extend(reward);
     }
     assign_citizens(rules, game, city);
     events

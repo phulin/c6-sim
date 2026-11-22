@@ -18,7 +18,9 @@ The first raider is due at the next round after the report. A blocked slot stays
 
 An active raid retains its stored next round and number of pending units on load. The pending count selects the corresponding tail of the difficulty schedule. A raid record carried forward into the current Game state can have more pending units than the current schedule can hold. Its excess slots use the earlier alternating order, with a ranged slot when the pending count is even.
 
-Entering a village with a major civilization's land unit grants a reward and consumes the village. A coastal raider can claim an adjacent visible village with the ordinary `CoastalRaid` command and stays aboard. Villages and outposts are displayed while visible. Foreign players cannot inspect scout reports, raids or spawn schedules. NPC policy receives its own mission destinations and picks from its normal observed action space.
+Entering a village with a major civilization's land unit grants a reward and consumes the village. A coastal raider can claim an adjacent visible village with the ordinary `CoastalRaid` command and stays aboard. City founding, cultural border growth, free border expansion, Gold tile purchases and Culture Bombs also collect villages on newly claimed neutral tiles. Territorial claims draw from the same reward pool with unit healing and experience ineligible. Each collected village grants the Tribal Village Contacted Historic Moment for 1 Era Score during the Ancient World Era.
+
+Villages and outposts are displayed while visible. Foreign players cannot inspect scout reports, raids or spawn schedules. NPC policy receives its own mission destinations and picks from its normal observed action space.
 
 A returning Scout prefers offered moves with the shortest known route to the outpost or a passable adjacent tile. Its approximate search uses observed and remembered terrain, treats observed occupants as obstacles on later steps and looks ahead up to twelve hex steps after the offered move. When the search finds no route, the Scout uses hex distance to the outpost.
 
@@ -37,6 +39,10 @@ Public mechanics references
 - [Civilopedia, Barbarian Horse Archer](https://www.civilopedia.net/en-US/gathering-storm/units/unit_barbarian_horse_archer/)
 - [Civilopedia, Warrior Monks](https://www.civilopedia.net/en-US/gathering-storm/religions/belief_warrior_monks/)
 - [Civilopedia, Tribal Villages](https://www.civilopedia.net/en-US/gathering-storm/concepts/world_5/)
+- [Civilopedia, Tribal Village Contacted](https://www.civilopedia.net/en-US/gathering-storm/moments/moment_goody_hut_triggered/)
 - [Civilopedia, Sumeria](https://www.civilopedia.net/en-US/gathering-storm/civilizations/civilization_sumeria/)
 - [Civilization Wiki, Barbarian](https://civilization.fandom.com/wiki/Barbarian_%28Civ6%29)
 - [Civilization Wiki, Tribal Village](https://civilization.fandom.com/wiki/Tribal_Village_%28Civ6%29)
+- [Player reports of border growth and founding](https://www.reddit.com/r/CivVI/comments/1rvefdh/border_expansion_claims_tribal_village_bonuses/)
+- [Player reports of Gold tile purchases](https://www.reddit.com/r/civ/comments/u5f6f2/)
+- [Player report of a Polish Culture Bomb](https://www.reddit.com/r/civ/comments/13oru9y/)

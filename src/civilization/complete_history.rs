@@ -703,6 +703,7 @@ pub(crate) fn culture_bomb_plots(
     foreign: bool,
 ) {
     let mut lost_cities = BTreeSet::new();
+    let mut villages = Vec::new();
     for (id, city) in plots {
         let Some(center) = g
             .cities
@@ -735,6 +736,9 @@ pub(crate) fn culture_bomb_plots(
                 .is_some_and(|key| g.world.wonders.contains_key(key))
         {
             continue;
+        }
+        if tile.owner.is_none() && g.systems.npc.villages.contains(&id) {
+            villages.push(id);
         }
         // Collect the losing city before removing its territorial membership. A city
         // losing several plots converts once, after all ownership changes are resolved.
@@ -771,6 +775,9 @@ pub(crate) fn culture_bomb_plots(
         g.board.get_mut(id).unwrap().wonder = None;
         crate::lifecycle::set_plot_owner(g, id, Some(actor));
         g.cities.get_mut(city).unwrap().territory.insert(id);
+    }
+    for id in villages {
+        crate::npc::collect_claimed_village(r, g, actor, id);
     }
     let religion = g
         .world

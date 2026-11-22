@@ -53,14 +53,32 @@ pub fn place_village(game: &mut Game, plot: PlotId) -> Result<(), String> {
 }
 
 pub fn village_available(game: &Game, id: UnitId, plot: PlotId) -> bool {
+    village_site(game, plot) && visitor_owner(game, id).is_some()
+}
+
+fn village_site(game: &Game, plot: PlotId) -> bool {
     game.systems.npc.villages.contains(&plot)
-        && game.units.get(id).is_some_and(|u| {
-            u.hp > 0
-                && game
-                    .players
-                    .get(u.owner)
-                    .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-        })
+        && game
+            .board
+            .get(plot)
+            .is_some_and(crate::query::is_passable_land)
+        && game
+            .systems
+            .environment
+            .hazards
+            .get(&plot)
+            .is_none_or(|hazard| !hazard.submerged)
+}
+
+fn living_major(game: &Game, actor: PlayerId) -> bool {
+    game.players
+        .get(actor)
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+}
+
+fn visitor_owner(game: &Game, id: UnitId) -> Option<PlayerId> {
+    let unit = game.units.get(id)?;
+    (unit.hp > 0 && living_major(game, unit.owner)).then_some(unit.owner)
 }
 
 fn city_order(game: &Game, actor: PlayerId, plot: PlotId) -> Vec<CityId> {
@@ -141,7 +159,7 @@ fn eligible_rewards(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    unit: UnitId,
+    visitor: Option<UnitId>,
     plot: PlotId,
 ) -> BTreeMap<Category, Vec<(u32, Grant)>> {
     use {Category::*, Grant::Fixed};
@@ -211,23 +229,25 @@ fn eligible_rewards(
     add(Diplomacy, 40, 0, Fixed(Reward::Envoy));
     add(Diplomacy, 45, 30, Fixed(Reward::Favor(20)));
     add(Diplomacy, 15, 30, Fixed(Reward::GovernorTitle));
-    let u = game.units.get(unit).expect("validated reward unit");
-    if u.hp < 100 {
-        add(Military, 25, 0, Fixed(Reward::Heal { unit }));
-    }
-    if rules.units.get(&u.kind).is_some_and(|d| {
-        d.melee > 0
-            && !matches!(
-                d.class,
-                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-            )
-    }) {
-        add(
-            Military,
-            20,
-            0,
-            Fixed(Reward::Experience { unit, amount: 20 }),
-        );
+    if let Some(unit) = visitor {
+        let u = game.units.get(unit).expect("validated reward unit");
+        if u.hp < 100 {
+            add(Military, 25, 0, Fixed(Reward::Heal { unit }));
+        }
+        if rules.units.get(&u.kind).is_some_and(|d| {
+            d.melee > 0
+                && !matches!(
+                    d.class,
+                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+                )
+        }) {
+            add(
+                Military,
+                20,
+                0,
+                Fixed(Reward::Experience { unit, amount: 20 }),
+            );
+        }
     }
     let resource = rules
         .resources
@@ -267,23 +287,26 @@ fn eligible_rewards(
     out
 }
 
-/// Automatic shared reward for the first village visitor and Epic Quest.
+/// Award a visitor's reward pool, including Sumeria's Epic Quest.
 pub fn grant_reward(
     rules: &Ruleset,
     game: &mut Game,
     unit: UnitId,
     plot: PlotId,
 ) -> Option<Reward> {
-    let actor = game.units.get(unit).filter(|u| u.hp > 0)?.owner;
-    if !game
-        .players
-        .get(actor)
-        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-        || game.board.get(plot).is_none()
-    {
-        return None;
-    }
-    let pools = eligible_rewards(rules, game, actor, unit, plot);
+    let actor = visitor_owner(game, unit)?;
+    game.board.get(plot)?;
+    Some(draw_reward(rules, game, actor, Some(unit), plot))
+}
+
+fn draw_reward(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    visitor: Option<UnitId>,
+    plot: PlotId,
+) -> Reward {
+    let pools = eligible_rewards(rules, game, actor, visitor, plot);
     let category = game
         .rng
         .gameplay
@@ -306,7 +329,7 @@ pub fn grant_reward(
             }
         })
         .unwrap();
-    Some(apply(rules, game, actor, grant))
+    apply(rules, game, actor, grant)
 }
 
 fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, grant: Grant) -> Reward {
@@ -390,18 +413,48 @@ pub fn collect_village(
     id: UnitId,
     plot: PlotId,
 ) -> Option<Reward> {
-    if !village_available(game, id, plot) {
-        return None;
-    }
-    let reward = grant_reward(rules, game, id, plot).expect("validated village visitor");
+    let actor = visitor_owner(game, id)?;
+    village_site(game, plot).then(|| settle_village(rules, game, actor, Some(id), plot))
+}
+
+/// Redeem a neutral village after the city has claimed its tile.
+pub(crate) fn collect_claimed_village(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> Option<Reward> {
+    (village_site(game, plot)
+        && living_major(game, actor)
+        && game
+            .board
+            .get(plot)
+            .is_some_and(|tile| tile.owner == Some(actor)))
+    .then(|| settle_village(rules, game, actor, None, plot))
+}
+
+fn settle_village(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    visitor: Option<UnitId>,
+    plot: PlotId,
+) -> Reward {
     game.systems.npc.villages.remove(&plot);
-    let unit = game.units.get_mut(id).unwrap();
-    if rules
-        .units
-        .get(&unit.kind)
-        .is_some_and(|d| d.class == UnitClass::Recon)
+    let reward = draw_reward(rules, game, actor, visitor, plot);
+    if let Some(id) = visitor
+        && let Some(unit) = game.units.get_mut(id)
+        && rules
+            .units
+            .get(&unit.kind)
+            .is_some_and(|d| d.class == UnitClass::Recon)
     {
         unit.experience = unit.experience.saturating_add(5);
     }
-    Some(reward)
+    crate::environment::historic_moment(
+        game,
+        actor,
+        crate::environment::HistoricMoment::TribalVillage { plot },
+    );
+    reward
 }
