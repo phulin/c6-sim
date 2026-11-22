@@ -47,6 +47,7 @@ fn observation(kind: PlayerKind) -> Observation {
         visible: BTreeSet::new(),
         cities: vec![],
         units: vec![],
+        great_person_occupants: vec![],
     }
 }
 fn refresh(d: &mut Decision) {
