@@ -663,6 +663,14 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
     let target_city = completing.game.cities.get_mut(target).unwrap();
     target_city.loyalty = 70;
     target_city.population = 3;
+    target_city.modifiers.push(c6_sim::modifier::Modifier {
+        target: c6_sim::modifier::Target::City,
+        condition: c6_sim::modifier::Condition::Always,
+        effect: c6_sim::modifier::Effect::FlatYields(Yields {
+            food: 1_200,
+            ..Yields::ZERO
+        }),
+    });
     select(&mut completing, actor, city, project.clone());
     let cost = query::production_cost_in_city(&completing.rules, &completing.game, city, &project)
         .unwrap();

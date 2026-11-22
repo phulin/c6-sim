@@ -116,7 +116,7 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
     assert!(sim.decision().legal_commands.contains(&harvest));
     let progress =
         city_economy::research_progress_percent(&sim.rules, sim.game.players.get(actor).unwrap());
-    let expected = 4000 * (100 + 9 * progress) / 100;
+    let expected = (40 * (100 + 9 * progress) / 100) * 100;
     let before = sim.game.players.get(actor).unwrap().gold;
     sim.execute(actor, harvest).unwrap();
     assert_eq!(sim.game.players.get(actor).unwrap().gold, before + expected);

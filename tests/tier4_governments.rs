@@ -341,7 +341,7 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
             .copied()
             .unwrap_or(0)
     };
-    assert_eq!(points(&s) - points(&control), 1_100);
+    assert_eq!(points(&s) - points(&control), 1_000);
     let progress = |s: &Simulator| {
         s.game
             .players

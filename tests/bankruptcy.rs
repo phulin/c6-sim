@@ -488,7 +488,12 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     let cost = income(&sim) + 2000;
     set_cost(&mut sim, "aircraft_carrier", cost);
     sim.game.players.get_mut(OWNER).unwrap().gold = 0;
-    let rng = serde_json::to_string(&sim.game.rng).unwrap();
+    let mut funded = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    funded.game.players.get_mut(OWNER).unwrap().gold = cost;
+    end(&mut funded);
     end(&mut sim);
     assert!(!sim.game.units.contains(carrier));
     assert!(!sim.game.units.contains(fighter));
@@ -497,7 +502,9 @@ fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     assert!(!sim.game.systems.air.aircraft.contains_key(&fighter));
     assert!(sim.game.systems.diplomacy.levies[0].units.is_empty());
     assert_eq!(c6_sim::tactics::escort(&sim.game, builder), None);
-    assert_eq!(serde_json::to_string(&sim.game.rng).unwrap(), rng);
+    assert!(funded.game.units.contains(carrier));
+    assert!(funded.game.units.contains(military));
+    assert_eq!(sim.game.rng, funded.game.rng);
 }
 
 #[test]

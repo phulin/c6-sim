@@ -48,7 +48,7 @@ fn fixture(rules: Ruleset, speed_percent: u32) -> (Simulator, PlayerId, CityId) 
 }
 
 #[test]
-fn game_speed_scales_ordinary_costs_at_hundredth_precision() {
+fn game_speed_preserves_ordinary_cost_precision_and_floors_district_projects() {
     let mut rules = Ruleset::stock();
     rules.units.get_mut("warrior").unwrap().cost = 3_001;
     rules.units.get_mut("scout").unwrap().cost = 1;
@@ -116,7 +116,8 @@ fn game_speed_scales_ordinary_costs_at_hundredth_precision() {
         );
         assert_eq!(price(&sim, &scout), Some((resolved / 100).max(1)));
         assert_eq!(price(&sim, &flood_barrier), Some(barrier_cost));
-        assert_eq!(price(&sim, &project), Some(10_001 * resolved / 100));
+        let whole_project_cost = 100 * resolved / 100;
+        assert_eq!(price(&sim, &project), Some(whole_project_cost * 100));
         assert_eq!(
             price(&sim, &satellite),
             Some(satellite_basis * resolved / 100)
@@ -210,8 +211,9 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
 
     let key = "campus_research_grants";
     let project = Production::Project(key.into());
-    let base_cost = 2_500;
-    let cost = (base_cost + base_cost * 14 / sim.rules.technologies.len() as i32) * 67 / 100;
+    // One percent research progress raises the basis to 28 whole Production.
+    // Quick Game Speed then floors that basis to 18.
+    let cost = 1_800;
     select(&mut sim, project.clone());
     production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
     select(&mut sim, Production::Building("monument".into()));
