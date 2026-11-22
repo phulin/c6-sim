@@ -42,6 +42,7 @@ fn entry(item: Production, invested: i32) -> ProductionInvestment {
     ProductionInvestment {
         item,
         invested,
+        completion_overflow: None,
         upfront_resources: BTreeMap::new(),
         started_turn: 0,
     }
@@ -49,7 +50,7 @@ fn entry(item: Production, invested: i32) -> ProductionInvestment {
 
 #[test]
 fn switching_keeps_independent_investments_and_overflow_is_consumed_once() {
-    let (rules, mut game, _, city) = fixture();
+    let (rules, mut game, actor, city) = fixture();
     let scout = Production::Unit("scout".into());
     let builder = Production::Unit("builder".into());
     production::select(&rules, &mut game, city, scout.clone()).unwrap();
@@ -70,9 +71,18 @@ fn switching_keeps_independent_investments_and_overflow_is_consumed_once() {
     assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 23);
     assert!(production::finish(&mut game, city, &scout, 100).is_err());
     production::select(&rules, &mut game, city, builder.clone()).unwrap();
-    assert_eq!(production::progress(&game, city), 479);
+    assert_eq!(production::progress(&game, city), 456);
     assert!(production::select(&rules, &mut game, city, builder).is_err());
-    assert_eq!(production::progress(&game, city), 479);
+    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 23);
+    let base = c6_sim::query::city_yields(&rules, &game, city).production;
+    let work = c6_sim::query::production_yield(&rules, &game, city, base + 23);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    next_activation(&mut sim, actor);
+    assert_eq!(production::progress(&sim.game, city), 456 + work);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production_bank.overflow,
+        0
+    );
 }
 
 #[test]

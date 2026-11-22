@@ -1054,6 +1054,7 @@ fn malformed_formation_investments_are_rejected_by_snapshot_validation() {
         .push(production::ProductionInvestment {
             item: order("builder", UnitFormation::CorpsOrFleet),
             invested: 0,
+            completion_overflow: None,
             upfront_resources: Default::default(),
             started_turn: s.game.turn,
         });

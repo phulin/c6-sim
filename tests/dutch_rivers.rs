@@ -321,6 +321,7 @@ fn harbor_completion_destroys_only_affected_unfinished_commitments() {
         c.production_bank.investments.push(ProductionInvestment {
             item: item.clone(),
             invested: 70,
+            completion_overflow: None,
             upfront_resources: Default::default(),
             started_turn: 0,
         });

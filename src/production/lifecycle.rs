@@ -122,36 +122,15 @@ pub(crate) fn apply_selection(
     game: &mut Game,
     plan: SelectionPlan,
 ) -> SelectionChange {
-    let city = plan.city;
-    if !plan.finite {
-        game.cities
-            .get_mut(city)
-            .expect("validated production city")
-            .production = Some(plan.item);
-        return SelectionChange::Started { placed: None };
-    }
-    let change = apply_investment(rules, game, &plan);
-    let item = plan.item;
-    let c = game.cities.get_mut(city).unwrap();
-    c.production_bank
-        .apply_overflow(&item)
-        .expect("selected investment exists after start or resume");
-    let recovery = crate::fortifications::recovery(rules, &item);
-    let credit = if recovery {
-        let e = c
-            .production_bank
-            .investments
-            .iter_mut()
-            .find(|e| e.item == item)
-            .unwrap();
-        std::mem::take(&mut e.invested)
+    let change = if plan.finite {
+        apply_investment(rules, game, &plan)
     } else {
-        0
+        SelectionChange::Started { placed: None }
     };
-    c.production = Some(item);
-    if recovery {
-        crate::fortifications::credit(rules, game, city, credit).expect("valid recovery credit");
-    }
+    game.cities
+        .get_mut(plan.city)
+        .expect("validated production city")
+        .production = Some(plan.item);
     change
 }
 
@@ -243,6 +222,7 @@ pub(super) fn apply_investment(
             bank.investments.push(ProductionInvestment {
                 item: item.clone(),
                 invested: 0,
+                completion_overflow: None,
                 upfront_resources,
                 started_turn: game.turn,
             });
@@ -305,20 +285,52 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
     })
 }
 
-/// Credit fixed work from an engineer, project or other direct grant.
+/// Credit fixed work already expressed in the selected item's progress units.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
     add_credit(rules, game, city, amount, None).map(|_| ())
 }
 
-/// Credit raw recurring or harvested work using the selected item's quoted modifier.
-pub(crate) fn add_modified(
+/// Recurring Production can carry over up to the city's generic Production.
+pub(crate) fn add_recurring(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    base: i32,
+    category_production: i32,
+    generic_production: i32,
     percent: i64,
 ) -> Result<i32, String> {
-    add_credit(rules, game, city, base, Some(percent))
+    add_credit(
+        rules,
+        game,
+        city,
+        category_production,
+        Some((generic_production, percent)),
+    )
+}
+
+/// A chop or harvest makes its full unmodified Production eligible to carry.
+pub(crate) fn add_harvest(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    amount: i32,
+    percent: i64,
+) -> Result<i32, String> {
+    add_credit(rules, game, city, amount, Some((amount, percent)))
+}
+
+/// Great Person production can finish the order, but earns no overflow.
+pub(crate) fn add_great_person(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    amount: i32,
+) -> Result<(), String> {
+    if blocked_project_order(rules, game, city) {
+        return Ok(());
+    }
+    let percent = crate::query::production_percent(rules, game, city);
+    add_credit(rules, game, city, amount, Some((0, percent))).map(|_| ())
 }
 
 fn add_credit(
@@ -326,7 +338,7 @@ fn add_credit(
     game: &mut Game,
     city: CityId,
     base: i32,
-    percent: Option<i64>,
+    work: Option<(i32, i64)>,
 ) -> Result<i32, String> {
     if base < 0 {
         return Err("negative production credit".into());
@@ -336,14 +348,16 @@ fn add_credit(
         .as_ref()
         .is_some_and(|p| crate::fortifications::recovery(rules, p))
     {
-        let amount = percent.map_or(base, |percent| {
-            let remaining = if crate::fortifications::recovery_gate(rules, game, city).is_ok() {
-                crate::fortifications::remaining_work(rules, game, city)
-            } else {
-                0
-            };
-            work_with_modifier(base, remaining, percent)
-        });
+        let amount = if let Some((_, percent)) = work
+            && crate::fortifications::recovery_gate(rules, game, city).is_ok()
+        {
+            let remaining = crate::fortifications::remaining_work(rules, game, city);
+            let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
+            let total = base.saturating_add(std::mem::take(&mut bank.overflow));
+            recovery_work_with_modifier(total, remaining, percent)
+        } else {
+            base
+        };
         crate::fortifications::credit(rules, game, city, amount)?;
         return Ok(amount);
     }
@@ -356,16 +370,35 @@ fn add_credit(
         .as_ref()
         .filter(|item| !continuous(rules, item) && !blocked_project_order(rules, game, city));
     let cost = selected
-        .filter(|_| percent.is_some())
+        .filter(|_| work.is_some())
         .and_then(|item| crate::query::production_cost_in_city(rules, game, city, item));
     let has_selected = selected.is_some();
     let c = game.cities.get_mut(city).unwrap();
-    if let (Some(item), Some(cost), Some(percent)) = (&c.production, cost, percent) {
-        return c.production_bank.credit_modified(item, cost, base, percent);
+    if let (Some(item), Some(cost), Some((overflow_eligible, percent))) =
+        (&c.production, cost, work)
+    {
+        return c
+            .production_bank
+            .credit_work(item, cost, base, overflow_eligible, percent);
     }
     let selected = c.production.as_ref().filter(|_| has_selected);
     c.production_bank.credit(selected, base)?;
     Ok(base)
+}
+
+/// Outer defense repair spends a separately tracked work budget.
+fn recovery_work_with_modifier(base: i32, remaining: i32, percent: i64) -> i32 {
+    if remaining == 0 {
+        return base;
+    }
+    let scaled = crate::production_rules::production_amount(base, percent).max(0);
+    if scaled < remaining {
+        return scaled;
+    }
+    // Round the raw work up to the smallest credit that covers the repair.
+    let multiplier = 100 + i128::from(percent);
+    let needed = (i128::from(remaining) * 100 + multiplier - 1) / multiplier;
+    remaining.saturating_add(base - needed as i32)
 }
 
 /// Make deferred Wonder salvage available to the city's next finite order.
@@ -547,6 +580,7 @@ pub fn sabotage(game: &mut Game, city: CityId) {
             .find(|entry| &entry.item == item)
     {
         entry.invested = 0;
+        entry.completion_overflow = None;
     }
 }
 
@@ -641,15 +675,18 @@ fn update_unit_progress(
     let c = game.cities.get_mut(city).unwrap();
     let bank = &mut c.production_bank;
     bank.overflow = 0;
-    bank.investments
+    let entry = bank
+        .investments
         .iter_mut()
         .find(|entry| entry.item == previous)
-        .expect("checked source production investment")
-        .invested = old_work.saturating_sub(combined);
+        .expect("checked source production investment");
+    entry.invested = old_work.saturating_sub(combined);
+    entry.completion_overflow = None;
     bank.remove(&target);
     bank.investments.push(ProductionInvestment {
         item: target.clone(),
         invested: combined,
+        completion_overflow: None,
         upfront_resources,
         started_turn: game.turn,
     });
@@ -715,7 +752,9 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
         for entry in &c.production_bank.investments {
             if crate::fortifications::recovery(rules, &entry.item)
-                && (entry.invested != 0 || !entry.upfront_resources.is_empty())
+                && (entry.invested != 0
+                    || entry.completion_overflow.is_some()
+                    || !entry.upfront_resources.is_empty())
             {
                 return Err("outer recovery stores only its unspent fixed-point remainder".into());
             }

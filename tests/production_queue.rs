@@ -158,15 +158,16 @@ fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
     for _ in 0..3 {
         sim.execute(actor, append(city, &scout)).unwrap();
     }
-    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
-    add_to_completion(&mut sim, city, cost + 75);
+    let base = query::city_yields(&sim.rules, &sim.game, city).production;
+    assert!(base > 75);
+    add_to_completion(&mut sim, city, 75 - base);
     assert_eq!(current(&sim, city).production_bank.investments.len(), 1);
     next_activation(&mut sim, actor);
     let c = current(&sim, city);
     assert_eq!(c.production, Some(scout.clone()));
     assert_eq!(c.production_bank.queue, vec![scout.clone()]);
-    assert!(c.production_bank.invested(&scout) >= cost + 75);
-    assert_eq!(c.production_bank.overflow, 0);
+    assert_eq!(c.production_bank.invested(&scout), 0);
+    assert_eq!(c.production_bank.overflow, 75);
     let scouts = |sim: &Simulator| {
         sim.game
             .units
@@ -175,15 +176,18 @@ fn overflow_reaches_next_copy_and_activation_resolves_only_one_unit() {
             .count()
     };
     assert_eq!(scouts(&sim), 1);
-    assert!(complete_city_production(
+    assert!(!complete_city_production(
         &sim.rules,
         &mut sim.game,
         city,
         &mut Vec::new()
     ));
-    assert_eq!(scouts(&sim), 2);
-    assert!(current(&sim, city).production_bank.queue.is_empty());
-    assert!(production::progress(&sim.game, city) >= 75);
+    let base = query::city_yields(&sim.rules, &sim.game, city).production;
+    next_activation(&mut sim, actor);
+    assert_eq!(scouts(&sim), 1);
+    assert_eq!(current(&sim, city).production_bank.queue, vec![scout]);
+    assert_eq!(current(&sim, city).production_bank.overflow, 0);
+    assert_eq!(production::progress(&sim.game, city), base + 75);
 }
 
 const PAID_PROJECT: &str = "production_queue_paid_project";
@@ -231,9 +235,8 @@ fn owner_activation_carries_only_raw_work_to_the_next_order() {
         add_to_completion(&mut sim, city, -remaining);
         next_activation(&mut sim, actor);
         assert_eq!(current(&sim, city).production, Some(next));
-        let raw_spent = (remaining * 100 + multiplier - 1) / multiplier;
-        assert_eq!(production::progress(&sim.game, city), base - raw_spent);
-        assert_eq!(current(&sim, city).production_bank.overflow, 0);
+        assert_eq!(production::progress(&sim.game, city), 0);
+        assert_eq!(current(&sim, city).production_bank.overflow, base - remaining);
     }
 }
 
@@ -275,7 +278,7 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
         c.production_bank.queue,
         vec![project.clone(), monument.clone()]
     );
-    assert_eq!(c.production_bank.overflow, 41);
+    assert_eq!(c.production_bank.overflow, 82);
     assert!(c.production_bank.investment(&project).is_none());
     assert!(
         production::queue_head_status(&sim.rules, &sim.game, city)
@@ -287,7 +290,7 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
     let mut waiting = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     waiting.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(current(&waiting, city).production, None);
-    assert_eq!(current(&waiting, city).production_bank.overflow, 41);
+    assert_eq!(current(&waiting, city).production_bank.overflow, 82);
     assert_eq!(
         current(&waiting, city).production_bank.queue,
         [project.clone(), monument.clone()]
@@ -309,10 +312,11 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
     assert!(sim.decision().action_space.contains(&move_order));
     sim.execute(actor, move_order).unwrap();
     assert_eq!(current(&sim, city).production, Some(monument.clone()));
-    assert_eq!(production::progress(&sim.game, city), 41);
+    assert_eq!(production::progress(&sim.game, city), 0);
     sim.execute(actor, edit(city, QueueEdit::RemoveActive))
         .unwrap();
-    assert_eq!(current(&sim, city).production_bank.invested(&monument), 41);
+    assert_eq!(current(&sim, city).production_bank.invested(&monument), 0);
+    assert_eq!(current(&sim, city).production_bank.overflow, 82);
     sim.game
         .players
         .get_mut(actor)

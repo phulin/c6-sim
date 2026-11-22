@@ -470,8 +470,18 @@ fn settle_cities(
             && (!recovering || crate::fortifications::recovery_gate(rules, game, id).is_ok())
         {
             let percent = query::production_percent(rules, game, id);
-            crate::production::add_modified(rules, game, id, yields.production.max(0), percent)
-                .expect("valid production bank");
+            let generic_production = yields.production.max(0);
+            // Current city yield sources contribute equally to every build category.
+            let category_production = generic_production;
+            crate::production::add_recurring(
+                rules,
+                game,
+                id,
+                category_production,
+                generic_production,
+                percent,
+            )
+            .expect("valid production bank");
         }
         let resolution = super::resolve_city_production(rules, game, id, true, events);
         match resolution {

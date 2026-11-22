@@ -434,8 +434,9 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     sim.execute(spacer, Command::EndTurn).unwrap();
     assert_eq!(sim.game.active_player, loser);
     let bank = &sim.game.cities.get(city).unwrap().production_bank;
-    assert_eq!(bank.overflow, 1250);
     assert_eq!(bank.pending_wonder_salvage, 0);
+    assert_eq!(bank.overflow, 0);
+    assert!(bank.invested(&scout) > 1250);
     let retry = Command::EditProductionQueue {
         city,
         edit: QueueEdit::Retry,
@@ -445,7 +446,11 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     assert_eq!(sim.snapshot_json().unwrap(), saved);
     let monument = Production::Building("monument".into());
     sim.execute(loser, order(city, monument)).unwrap();
-    assert_eq!(production::progress(&sim.game, city), 1250);
+    assert_eq!(production::progress(&sim.game, city), 0);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production_bank.overflow,
+        0
+    );
 
     let (spacer_city, _) = found_pyramids_city(&mut transferred, spacer);
     c6_sim::engine::transfer_city(&transferred.rules, &mut transferred.game, city, spacer).unwrap();
@@ -466,7 +471,8 @@ fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
     assert_eq!(transferred.game.active_player, spacer);
     let bank = &transferred.game.cities.get(city).unwrap().production_bank;
     assert_eq!(bank.pending_wonder_salvage, 0);
-    assert_eq!(bank.overflow, 1250);
+    assert_eq!(bank.overflow, 0);
+    assert!(bank.invested(&scout) > 1250);
 }
 
 #[test]

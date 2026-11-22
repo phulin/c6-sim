@@ -584,6 +584,7 @@ fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
         .push(c6_sim::production::ProductionInvestment {
             item: private_project,
             invested: 600,
+            completion_overflow: None,
             upfront_resources: Default::default(),
             started_turn: sim.game.turn,
         });

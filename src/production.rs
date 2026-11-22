@@ -39,6 +39,10 @@ pub struct ProductionInvestment {
     pub item: Production,
     /// Hundredths of a Production point. Unit rollover can leave signed work.
     pub invested: i32,
+    /// Overflow earned by the credit that made this investment ready. A unit
+    /// awaiting deployment releases it only when it actually completes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_overflow: Option<i32>,
     /// Historical acquisition payment. Resuming never charges it again.
     pub upfront_resources: BTreeMap<Key, i32>,
     pub started_turn: u32,
@@ -46,22 +50,6 @@ pub struct ProductionInvestment {
 
 fn is_zero(amount: &i32) -> bool {
     *amount == 0
-}
-
-/// Convert only the raw work spent on the selected item to its effective rate.
-fn work_with_modifier(base: i32, remaining: i32, percent: i64) -> i32 {
-    if remaining == 0 {
-        return base;
-    }
-    let scaled = crate::production_rules::production_amount(base, percent).max(0);
-    if scaled < remaining {
-        return scaled;
-    }
-    // Work is measured in hundredths. Round the raw cost up to the
-    // smallest credit that would cover the remaining effective cost.
-    let multiplier = 100 + i128::from(percent);
-    let needed = (i128::from(remaining) * 100 + multiplier - 1) / multiplier;
-    remaining.saturating_add(base - needed as i32)
 }
 
 impl ProductionBank {
@@ -92,17 +80,30 @@ impl ProductionBank {
         Ok(())
     }
 
-    /// Apply the selected item's modifier to the work it consumes.
-    pub(super) fn credit_modified(
+    /// Apply a stock AddProgress credit. Only this credit's eligible base can
+    /// carry over, even when previously banked work helped finish the item.
+    pub(super) fn credit_work(
         &mut self,
         item: &Production,
         cost: i32,
         base: i32,
+        overflow_eligible: i32,
         percent: i64,
     ) -> Result<i32, String> {
-        let remaining = cost.saturating_sub(self.invested(item)).max(0);
-        let amount = work_with_modifier(base, remaining, percent);
-        self.credit(Some(item), amount)?;
+        let entry = self
+            .investments
+            .iter_mut()
+            .find(|entry| &entry.item == item)
+            .ok_or("selected production has no investment")?;
+        if entry.invested >= cost {
+            return Ok(0);
+        }
+        let remaining = cost.saturating_sub(entry.invested);
+        let total = base.saturating_add(std::mem::take(&mut self.overflow));
+        let amount = crate::production_rules::production_amount(total, percent).max(0);
+        entry.invested = entry.invested.saturating_add(amount);
+        entry.completion_overflow = (entry.invested >= cost)
+            .then(|| base.min(overflow_eligible).saturating_sub(remaining).max(0));
         Ok(amount)
     }
 
@@ -123,19 +124,7 @@ impl ProductionBank {
             .saturating_add(std::mem::take(&mut self.pending_wonder_salvage));
     }
 
-    /// Overflow is consumed by the next selected finite commitment, once.
-    pub fn apply_overflow(&mut self, item: &Production) -> Result<(), String> {
-        let entry = self
-            .investments
-            .iter_mut()
-            .find(|entry| &entry.item == item)
-            .ok_or("selected production has no investment")?;
-        entry.invested = entry.invested.saturating_add(self.overflow);
-        self.overflow = 0;
-        Ok(())
-    }
-
-    /// Consume one completed copy. Its excess becomes explicit city overflow.
+    /// Consume one completed copy and release its earned city overflow.
     pub fn complete(
         &mut self,
         item: &Production,
@@ -153,7 +142,8 @@ impl ProductionBank {
             return Err("production investment insufficient".into());
         }
         let entry = self.investments.remove(index);
-        self.overflow = self.overflow.saturating_add(entry.invested - cost);
+        let carry = entry.completion_overflow.unwrap_or(entry.invested - cost);
+        self.overflow = self.overflow.saturating_add(carry);
         Ok(entry)
     }
 
@@ -174,7 +164,10 @@ impl ProductionBank {
             return Err("invalid pending Wonder salvage".into());
         }
         for (index, entry) in self.investments.iter().enumerate() {
-            if (entry.invested < 0 && !matches!(entry.item, Production::Unit(_)))
+            if entry
+                .completion_overflow
+                .is_some_and(|amount| amount < 0 || entry.invested < 0)
+                || (entry.invested < 0 && !matches!(entry.item, Production::Unit(_)))
                 || entry.upfront_resources.values().any(|amount| *amount <= 0)
             {
                 return Err("invalid production investment amount".into());
@@ -192,5 +185,50 @@ impl ProductionBank {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carry_uses_precredit_work_and_both_unmodified_inputs() {
+        let warrior = Production::Unit("warrior".into());
+        let cost = 4_000;
+        for (invested, base, eligible, prior, effective, carry) in [
+            (3_200, 1_000, 1_000, 0, 1_500, 200),
+            (3_700, 800, 800, 400, 1_800, 500),
+            (3_200, 1_000, 900, 0, 1_500, 100),
+            (3_200, 1_000, 1_200, 0, 1_500, 200),
+            (2_800, 1_000, 1_000, 0, 1_500, 0),
+            (3_200, 1_000, 0, 0, 1_500, 0),
+            (3_900, 9_000, 9_000, 0, 13_500, 8_900),
+        ] {
+            let mut bank = ProductionBank {
+                investments: vec![ProductionInvestment {
+                    item: warrior.clone(),
+                    invested,
+                    completion_overflow: None,
+                    upfront_resources: BTreeMap::new(),
+                    started_turn: 0,
+                }],
+                overflow: prior,
+                ..Default::default()
+            };
+            assert_eq!(
+                bank.credit_work(&warrior, cost, base, eligible, 50),
+                Ok(effective)
+            );
+            assert_eq!(bank.invested(&warrior), invested + effective);
+            assert_eq!(bank.overflow, 0);
+
+            // Waiting for deployment can span saves and later Production pulses.
+            let saved = serde_json::to_string(&bank).unwrap();
+            let mut bank: ProductionBank = serde_json::from_str(&saved).unwrap();
+            assert_eq!(bank.credit_work(&warrior, cost, base, eligible, 50), Ok(0));
+            bank.complete(&warrior, cost).unwrap();
+            assert_eq!(bank.overflow, carry);
+        }
     }
 }

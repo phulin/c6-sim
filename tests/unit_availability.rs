@@ -948,6 +948,7 @@ fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
     bank.investments.push(production::ProductionInvestment {
         item: next.clone(),
         invested: 999,
+        completion_overflow: None,
         upfront_resources: [("iron".into(), 30)].into(),
         started_turn: s.game.turn,
     });
@@ -1033,6 +1034,7 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
             bank.investments.push(production::ProductionInvestment {
                 item: next.clone(),
                 invested: 77,
+                completion_overflow: None,
                 upfront_resources: [("niter".into(), 40)].into(),
                 started_turn: s.game.turn,
             });

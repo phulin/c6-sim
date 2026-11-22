@@ -170,7 +170,8 @@ fn completion_uses_the_quote_and_keeps_investments_and_overflow_in_production_un
     assert_eq!(bank.invested(&monument), 75);
     assert_eq!(bank.overflow, 7);
     select(&mut sim, monument);
-    assert_eq!(production::progress(&sim.game, city), 82);
+    assert_eq!(production::progress(&sim.game, city), 75);
+    assert_eq!(sim.game.cities.get(city).unwrap().production_bank.overflow, 7);
 }
 
 #[test]
@@ -252,7 +253,8 @@ fn progressive_project_uses_the_saved_speed_on_resume_and_completion() {
         let player = sim.game.players.get(actor).unwrap();
         assert_eq!(player.great_people_points["scientist"], 1_000);
         select(sim, project.clone());
-        assert_eq!(production::progress(&sim.game, city), 7);
+        assert_eq!(production::progress(&sim.game, city), 0);
+        assert_eq!(sim.game.cities.get(city).unwrap().production_bank.overflow, 7);
     }
     assert_eq!(
         sim.snapshot_json().unwrap(),

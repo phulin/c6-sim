@@ -390,7 +390,7 @@ pub(super) fn credit_yield(
         }
         HarvestYield::Production => {
             let credited =
-                crate::production::add_modified(rules, game, city, amount, production_percent)
+                crate::production::add_harvest(rules, game, city, amount, production_percent)
                     .expect("validated production bank");
             super::complete_city_production(rules, game, city, events);
             return credited;

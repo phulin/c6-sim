@@ -341,8 +341,8 @@ fn festival_rewards_follow_patronage_and_overflow_starts_the_next_copy() {
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.completed_projects[key], 1);
     assert_eq!(c.production.as_ref(), Some(&item));
-    assert_eq!(c.production_bank.overflow, 0);
-    assert_eq!(production::progress(&sim.game, city), 123);
+    assert_eq!(c.production_bank.overflow, 123);
+    assert_eq!(production::progress(&sim.game, city), 0);
 }
 
 #[test]

@@ -126,6 +126,7 @@ fn bank(g: &mut Game, city: CityId, item: Production, invested: i32) {
             item,
             invested,
             started_turn: 3,
+            completion_overflow: None,
             upfront_resources: Default::default(),
         });
 }

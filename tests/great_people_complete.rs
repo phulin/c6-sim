@@ -773,6 +773,7 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 .push(c6_sim::production::ProductionInvestment {
                     item,
                     invested: 0,
+                    completion_overflow: None,
                     upfront_resources: Default::default(),
                     started_turn: g.turn,
                 });
@@ -1026,7 +1027,8 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
 
 #[test]
 fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
-    let (r, mut g, c) = fixture();
+    let (mut r, mut g, c) = fixture();
+    r.wonders.get_mut("pyramids").unwrap().cost = 80_000;
     let id = person(&mut g, "imhotep", PlotId(65));
     let item = Production::Wonder {
         kind: "pyramids".into(),
@@ -1040,6 +1042,7 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
         .push(c6_sim::production::ProductionInvestment {
             item,
             invested: 0,
+            completion_overflow: None,
             upfront_resources: Default::default(),
             started_turn: g.turn,
         });
@@ -1089,6 +1092,41 @@ fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
             .contains("printing")
     );
 }
+#[test]
+fn great_engineer_uses_banked_production_and_wonder_bonus_without_generating_carry() {
+    let (mut rules, mut game, city) = fixture();
+    rules.wonders.get_mut("pyramids").unwrap().cost = 50_000;
+    let actor = PlayerId(0);
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.insert("masonry".into());
+    player
+        .civics
+        .extend(["code_of_laws".into(), "state_workforce".into()]);
+    player.policies.insert("corvee".into());
+    let plot = PlotId(66);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.terrain = Terrain::Desert;
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    let order = Production::Wonder {
+        kind: "pyramids".into(),
+        plot,
+        layout: Default::default(),
+    };
+    c6_sim::production::select(&rules, &mut game, city, order.clone()).unwrap();
+    let cost = c6_sim::query::production_cost_in_city(&rules, &game, city, &order).unwrap();
+    c6_sim::production::add(&rules, &mut game, city, cost - 42_000).unwrap();
+    game.cities.get_mut(city).unwrap().production_bank.overflow = 2_500;
+    assert_eq!(
+        c6_sim::query::production_yield(&rules, &game, city, 37_500),
+        43_125
+    );
+    let id = person(&mut game, "imhotep", PlotId(65));
+    activate(&rules, &mut game, id, Target::City(city));
+    assert_eq!(game.world.wonders.get("pyramids"), Some(&city));
+    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 0);
+}
+
 #[test]
 fn commander_aura_era_range_retirement_and_external_promotion() {
     let (r, mut g, _) = fixture();
@@ -1572,6 +1610,7 @@ fn optional_corporation_consumes_unused_merchant_and_products_require_external_p
         .push(c6_sim::production::ProductionInvestment {
             item,
             invested: 50000,
+            completion_overflow: None,
             upfront_resources: Default::default(),
             started_turn: g.turn,
         });

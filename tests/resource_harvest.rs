@@ -328,11 +328,6 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
         let base = amount(&sim, actor, "stone");
         let modified = query::production_yield(&sim.rules, &sim.game, city, base);
         assert_eq!(modified, base * 2);
-        let progress = if modified < remaining {
-            10000 - remaining + modified
-        } else {
-            10000 + base - (remaining + 1) / 2
-        };
         sim.execute(actor, command(builder, city)).unwrap();
         assert!(sim.game.units.get(builder).is_none());
         assert!(
@@ -345,9 +340,9 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
         );
         assert!(sim.game.board.get(plot).unwrap().resource.is_none());
         let c = sim.game.cities.get(city).unwrap();
-        if progress >= 10000 {
+        if modified >= remaining {
             assert!(c.production.is_none());
-            assert_eq!(c.production_bank.overflow, progress - 10000);
+            assert_eq!(c.production_bank.overflow, (base - remaining).max(0));
             assert!(
                 sim.decision()
                     .mandatory
@@ -360,7 +355,10 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
                     .any(|(_, u)| u.owner == actor && u.kind == "scout")
             );
         } else {
-            assert_eq!(production::progress(&sim.game, city), progress);
+            assert_eq!(
+                production::progress(&sim.game, city),
+                10000 - remaining + modified
+            );
         }
     }
 }
