@@ -833,6 +833,7 @@ pub fn appeal(_rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
 }
 
 /// Pure Appeal calculation. `Plot.appeal` is an explicit external/local modifier.
+/// The adjacent district modifiers are keyed by stock district type.
 pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
     let Some(p) = game.board.get(plot) else {
         return 0;
@@ -900,13 +901,19 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
             if let Some(d) = district {
                 score += match d.kind.as_str() {
                     "holy_site"
+                    | "lavra"
                     | "theater_square"
+                    | "acropolis"
                     | "entertainment_complex"
+                    | "street_carnival"
+                    | "hippodrome"
                     | "water_park"
+                    | "copacabana"
                     | "preserve"
                     | "dam"
                     | "canal" => 1,
-                    "industrial_zone" | "encampment" | "aerodrome" | "spaceport" => -1,
+                    "industrial_zone" | "hansa" | "oppidum" | "encampment" | "ikanda" | "thanh"
+                    | "aerodrome" | "spaceport" => -1,
                     _ => 0,
                 };
             }

@@ -634,6 +634,103 @@ fn dams_and_canals_each_raise_adjacent_appeal() {
         assert_eq!(appeal_value(&game, plot), expected);
     }
 }
+
+#[test]
+fn stock_unique_districts_contribute_appeal_across_borders() {
+    use c6_sim::{engine::complete_city_production, production, query};
+
+    let (rules, mut template, owner) = fixture();
+    let neighbor = template.players.ids().find(|&id| id != owner).unwrap();
+    let center = at(&template, 1, 3);
+    let source = at(&template, 3, 3);
+    let recipient = at(&template, 4, 3);
+    let city = template.cities.insert(City {
+        owner,
+        founder: owner,
+        plot: center,
+        population: 1,
+        hp: 200,
+        loyalty: 100,
+        territory: [center, source].into(),
+        ..Default::default()
+    });
+    let player = template.players.get_mut(owner).unwrap();
+    player.cities.push(city);
+    player.capital = Some(city);
+    let tile = template.board.get_mut(center).unwrap();
+    tile.city = Some(city);
+    tile.owner = Some(owner);
+    template.board.get_mut(source).unwrap().owner = Some(owner);
+    template.board.get_mut(recipient).unwrap().owner = Some(neighbor);
+
+    for (kind, expected) in [
+        ("lavra", 1),
+        ("acropolis", 1),
+        ("street_carnival", 1),
+        ("copacabana", 1),
+        ("hippodrome", 1),
+        ("hansa", -1),
+        ("oppidum", -1),
+        ("ikanda", -1),
+        ("thanh", -1),
+        ("seowon", 0),
+    ] {
+        let mut game = template.clone();
+        let player = game.players.get_mut(owner).unwrap();
+        let civilization = rules.unique_content[kind].civilization.as_ref().unwrap();
+        player.civilization.clone_from(civilization);
+        player
+            .leader
+            .clone_from(&rules.civilizations[civilization].default_leader);
+        let def = &rules.districts[kind];
+        player
+            .technologies
+            .extend(def.requirements.technology.clone());
+        player.civics.extend(def.requirements.civic.clone());
+        let plot = game.board.get_mut(source).unwrap();
+        plot.hills = matches!(kind, "acropolis" | "seowon");
+        if def.coastal {
+            plot.terrain = Terrain::Coast;
+        }
+        let baseline = appeal_value(&game, recipient);
+        let item = Production::District {
+            kind: kind.into(),
+            plot: source,
+            layout: Default::default(),
+        };
+        production::select(&rules, &mut game, city, item.clone())
+            .unwrap_or_else(|error| panic!("{kind}: {error}"));
+        assert_eq!(
+            appeal_value(&game, recipient),
+            baseline + expected,
+            "placed {kind}"
+        );
+        let cost = query::production_cost_in_city(&rules, &game, city, &item).unwrap();
+        production::add(&rules, &mut game, city, cost).unwrap();
+        assert!(complete_city_production(
+            &rules,
+            &mut game,
+            city,
+            &mut vec![]
+        ));
+        assert_eq!(
+            appeal(&rules, &game, recipient),
+            baseline + expected,
+            "completed {kind}"
+        );
+
+        let district = game.board.get(source).unwrap().district.unwrap();
+        game.districts.get_mut(district).unwrap().pillaged = true;
+        assert_eq!(
+            appeal_value(&game, recipient),
+            baseline + expected - 1,
+            "pillaged {kind}"
+        );
+        game.board.get_mut(recipient).unwrap().terrain = Terrain::Mountain;
+        assert_eq!(appeal_value(&game, recipient), 4, "mountain beside {kind}");
+    }
+}
+
 #[test]
 fn pillaged_improvements_and_districts_each_lower_adjacent_appeal() {
     let (_, mut game, _) = fixture();
