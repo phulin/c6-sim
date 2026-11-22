@@ -1008,6 +1008,12 @@ fn parks(
     current: PlotId,
     out: &mut Vec<Command>,
 ) {
+    let Some(appeal) = o.domains.derived_appeal.as_ref() else {
+        return;
+    };
+    if o.known_tiles.get(&current).is_none_or(query::is_water) {
+        return;
+    }
     // A valid four-hex diamond containing this unit has its left middle no farther than one hex.
     for left in std::iter::once(current).chain(crate::action_space::neighbors(o, current)) {
         let row = left.0 / o.width;
@@ -1049,16 +1055,17 @@ fn parks(
                             .is_some_and(|facts| facts.wonder_sites.contains_key(p))
                         && o.known_tiles.get(p).is_some_and(|t| {
                             t.owner == Some(o.player_id)
-                                && o.domains
-                                    .derived_appeal
-                                    .as_ref()
-                                    .and_then(|values| values.get(p))
-                                    .is_some_and(|v| *v >= 2)
                                 && t.improvement.is_none()
                                 && t.wonder.is_none()
                                 && t.city.is_none()
                                 && t.district.is_none()
-                                && !crate::query::is_water(t)
+                                && appeal.get(p).is_some_and(|&value| {
+                                    super::national_parks::eligible_park_terrain(
+                                        t,
+                                        o.geography.wonders.values().any(|w| w.tiles.contains(p)),
+                                        || value,
+                                    )
+                                })
                         })
                         && !facts.parks.iter().any(|park| park.plots.contains(p))
                 })

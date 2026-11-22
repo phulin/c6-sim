@@ -608,7 +608,7 @@ fn naturalist_speed_price_retains_modifiers_and_clamps_large_costs() {
 }
 
 #[test]
-fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
+fn naturalists_cost_faith_and_parks_require_an_owned_diamond() {
     let (r, mut g, city) = fixture();
     let actor = PlayerId(0);
     g.players
@@ -715,4 +715,101 @@ fn naturalists_cost_faith_and_parks_require_diamond_owned_land() {
     // Current Appeal includes neighbor terrain and the owner's park bonus.
     assert_eq!(culture::tourism(&r, &g, actor), 2000);
     assert!(culture::protected_plot(&g, plots[0]));
+}
+
+#[test]
+fn parks_offer_water_natural_wonders_but_reject_ordinary_water() {
+    use c6_sim::{
+        Simulator,
+        action_space::from_observation,
+        geography::{self, NaturalWonder},
+        hex::Hex,
+        systems::SystemCommand,
+        visibility::{Observation, observe_with_rules, refresh_visibility},
+    };
+    use std::sync::Arc;
+
+    let (mut rules, mut game, city) = fixture();
+    let actor = PlayerId(0);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("conservation".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    let rules = Arc::new(rules);
+    let left = Hex { q: 5, r: 5 };
+    let plots = [left, left.neighbor(0), left.neighbor(1), left.neighbor(5)]
+        .map(|hex| game.board.id_at(hex).unwrap());
+    for (plot, terrain, appeal) in [
+        (plots[0], Terrain::Grassland, 3),
+        (plots[1], Terrain::Coast, 3),
+        (plots[2], Terrain::Coast, 3),
+        (plots[3], Terrain::Mountain, -5),
+    ] {
+        *game.board.get_mut(plot).unwrap() = Plot {
+            terrain,
+            appeal,
+            ..Plot::default()
+        };
+    }
+    let mut ordinary_water = game.clone();
+    geography::place_wonder(
+        &mut game,
+        NaturalWonder::GreatBarrierReef,
+        [plots[1], plots[2]].into(),
+    )
+    .unwrap();
+
+    let establish = |game: &mut Game| {
+        let unit = game.units.insert(Unit {
+            owner: actor,
+            kind: "naturalist".into(),
+            plot: plots[0],
+            hp: 100,
+            movement: c6_sim::MovementPoints::from_whole(2),
+            charges: 1,
+            ..Unit::default()
+        });
+        game.players.get_mut(actor).unwrap().units.push(unit);
+        for plot in plots {
+            game.board.get_mut(plot).unwrap().owner = Some(actor);
+            game.cities.get_mut(city).unwrap().territory.insert(plot);
+        }
+        refresh_visibility(&rules, game);
+        c6_sim::Command::System(SystemCommand::Culture(Command::FoundPark {
+            unit,
+            city,
+            plots,
+        }))
+    };
+
+    let command = establish(&mut ordinary_water);
+    let view = observe_with_rules(&rules, &ordinary_water, actor).unwrap();
+    for plot in &plots[1..3] {
+        assert!(view.domains.derived_appeal.as_ref().unwrap()[plot] >= 2);
+    }
+    assert!(!from_observation(&rules, &view).contains(&command));
+    let ordinary = Simulator {
+        rules: rules.clone(),
+        game: ordinary_water,
+    };
+    assert!(ordinary.validate(actor, &command).is_err());
+
+    let command = establish(&mut game);
+    let view = observe_with_rules(&rules, &game, actor).unwrap();
+    let mut view: Observation =
+        serde_json::from_slice(&serde_json::to_vec(&view).unwrap()).unwrap();
+    assert!(view.domains.derived_appeal.as_ref().unwrap()[&plots[3]] < 2);
+    assert!(
+        from_observation(&rules, &view).contains(&command),
+        "park choice missing with obligations {:?}",
+        view.pending_obligations
+    );
+    view.geography.wonders.clear();
+    assert!(!from_observation(&rules, &view).contains(&command));
+
+    let mut sim = Simulator { rules, game };
+    sim.execute(actor, command).unwrap();
+    assert_eq!(sim.game.systems.culture.parks[0].plots, plots);
 }

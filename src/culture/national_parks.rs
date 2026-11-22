@@ -93,6 +93,16 @@ pub(crate) struct ParkDesignation {
     retain_unit: bool,
 }
 
+pub(super) fn eligible_park_terrain(
+    tile: &Plot,
+    natural_wonder: bool,
+    appeal: impl FnOnce() -> i16,
+) -> bool {
+    natural_wonder
+        || tile.terrain == Terrain::Mountain
+        || (!crate::query::is_water(tile) && appeal() >= 2)
+}
+
 impl ParkDesignation {
     pub(crate) fn prepare(
         rules: &Ruleset,
@@ -124,18 +134,25 @@ impl ParkDesignation {
             || unit_state.charges == 0
             || unit_state.movement.is_empty()
             || !plots.contains(&unit_state.plot)
+            || game
+                .board
+                .get(unit_state.plot)
+                .is_some_and(crate::query::is_water)
             || !vertical(game, &plots)
             || !plots.iter().all(|plot| {
                 territory.contains(plot)
                     && !crate::production::wonder_site_reserved(game, *plot)
                     && game.board.get(*plot).is_some_and(|tile| {
                         tile.owner == Some(actor)
-                            && crate::geography::appeal_value(game, *plot) >= 2
                             && tile.improvement.is_none()
                             && tile.wonder.is_none()
                             && tile.city.is_none()
                             && tile.district.is_none()
-                            && !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean)
+                            && eligible_park_terrain(
+                                tile,
+                                crate::geography::natural_wonder_at(game, *plot).is_some(),
+                                || crate::geography::appeal_value(game, *plot),
+                            )
                     })
                     && !game
                         .systems
