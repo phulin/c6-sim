@@ -18,10 +18,13 @@ pub(crate) struct DecisionRules<'r> {
 }
 
 impl<'r> DecisionRules<'r> {
-    pub(crate) fn new(rules: &'r Ruleset) -> Self {
+    pub(crate) fn new(
+        rules: &'r Ruleset,
+        unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
+    ) -> Self {
         Self {
             installed: rules,
-            units: compiled_units::CompiledUnits::new(rules),
+            units: compiled_units::CompiledUnits::with_names(rules, unit_names),
         }
     }
 

@@ -29,7 +29,7 @@ impl LandingRestriction {
                     || matches!(check, LandingCheck::Preview)
                         && rules
                             .units
-                            .get(&unit.kind)
+                            .get(unit.kind.as_str())
                             .is_some_and(|def| def.ranged <= def.melee && def.bombard <= def.melee)
             }
         }
@@ -138,7 +138,7 @@ impl<'a> Network<'a> {
             return None;
         }
         let unit = self.own_unit(id)?;
-        let def = rules.units.get(&unit.kind)?;
+        let def = rules.units.get(unit.kind.as_str())?;
         (unit.hp > 0
             && !unit.movement.is_empty()
             && unit.kind != "great_prophet"

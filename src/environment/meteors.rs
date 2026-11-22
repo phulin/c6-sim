@@ -141,7 +141,7 @@ pub(crate) fn collect_meteor_site_on_entry(
         return None;
     }
     let unit = game.units.get(id)?;
-    if rules.units.get(&unit.kind)?.domain != Domain::Land {
+    if rules.units.get(unit.kind.as_str())?.domain != Domain::Land {
         return None;
     }
     collect_meteor_site(rules, game, unit.owner, plot)

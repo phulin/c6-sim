@@ -143,7 +143,7 @@ fn plan_route(
     }
     let can_use_tunnels = members
         .iter()
-        .all(|(_, member)| rules.units[&member.kind].domain == Domain::Land);
+        .all(|(_, member)| rules.units[member.kind.as_str()].domain == Domain::Land);
     let origin_position = Position {
         plot: unit.plot,
         embarked: members

@@ -110,7 +110,7 @@ fn capture_approach(rules: &Ruleset, game: &Game, attacker: &Unit, plot: PlotId)
 
     let from = attacker.plot;
     let water = crate::query::is_water(tile);
-    match rules.units[&attacker.kind].domain {
+    match rules.units[attacker.kind.as_str()].domain {
         Domain::Sea => {
             (water || crate::canals::naval_passage(rules, game, plot))
                 && crate::canals::naval_edge(rules, game, from, plot)

@@ -143,7 +143,7 @@ pub(crate) fn known_land_edge(
 pub fn embarked_after(rules: &Ruleset, game: &Game, unit: &Unit, to: PlotId) -> bool {
     rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot)
         && game.board.get(to).is_some_and(crate::query::is_water)
         && (unit.embarked || !land_edge(rules, game, unit.plot, to))
@@ -215,7 +215,7 @@ pub(crate) fn before_removal(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         if unit.plot == plot
             && rules
                 .units
-                .get(&unit.kind)
+                .get(unit.kind.as_str())
                 .is_some_and(|d| d.domain == Domain::Land && d.class != UnitClass::GiantDeathRobot)
         {
             unit.embarked = true;

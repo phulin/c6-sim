@@ -11,7 +11,7 @@ fn individual_allowance(rules: &Ruleset, game: &Game, id: UnitId) -> MovementPoi
     let Some(unit) = game.units.get(id) else {
         return MovementPoints::ZERO;
     };
-    let Some(definition) = rules.units.get(&unit.kind) else {
+    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
         return MovementPoints::ZERO;
     };
     let conditional = definition.start_movement_bonus.filter(|bonus| {

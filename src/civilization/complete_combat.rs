@@ -14,7 +14,7 @@ pub fn strength(
     let Some(p) = g.players.get(u.owner) else {
         return 0;
     };
-    let Some(def) = r.units.get(&u.kind) else {
+    let Some(def) = r.units.get(u.kind.as_str()) else {
         return 0;
     };
     let religious_support = def
@@ -28,7 +28,7 @@ pub fn strength(
                         .distance(u.plot, source.plot)
                         .is_some_and(|d| d <= effect.range)
                     && r.units
-                        .get(&source.kind)
+                        .get(source.kind.as_str())
                         .is_some_and(|d| d.class == UnitClass::Religious)
             })
         })
@@ -83,7 +83,7 @@ pub fn strength(
             .filter(|(other, v)| {
                 *other != id
                     && g.board.distance(u.plot, v.plot) == Some(1)
-                    && r.units.get(&v.kind).is_some_and(|d| d.melee > 0)
+                    && r.units.get(v.kind.as_str()).is_some_and(|d| d.melee > 0)
             })
             .count() as i32;
     }
@@ -197,9 +197,12 @@ pub fn strength(
     let adjacent = g.board.neighbors(u.plot);
     match u.kind.as_str() {
         "sabum_kibittum" => {
-            if enemy.and_then(|v| r.units.get(&v.kind)).is_some_and(|d| {
-                matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
-            }) {
+            if enemy
+                .and_then(|v| r.units.get(v.kind.as_str()))
+                .is_some_and(|d| {
+                    matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
+                })
+            {
                 bonus += 17;
             }
         }
@@ -270,7 +273,7 @@ pub fn strength(
         }
         "gaesatae" => {
             if enemy
-                .and_then(|e| r.units.get(&e.kind))
+                .and_then(|e| r.units.get(e.kind.as_str()))
                 .is_some_and(|d| d.melee > def.melee)
             {
                 bonus += 10;
@@ -303,7 +306,7 @@ pub fn strength(
             if attacking {
                 bonus += 10;
             } else if enemy
-                .and_then(|v| r.units.get(&v.kind))
+                .and_then(|v| r.units.get(v.kind.as_str()))
                 .is_some_and(|d| d.ranged == 0 && d.bombard == 0)
             {
                 bonus -= 5;
@@ -319,7 +322,7 @@ pub fn strength(
         }
         "p51_mustang" => {
             if enemy
-                .and_then(|e| r.units.get(&e.kind))
+                .and_then(|e| r.units.get(e.kind.as_str()))
                 .is_some_and(|d| d.class == UnitClass::AirFighter)
             {
                 bonus += 5;
@@ -413,7 +416,7 @@ pub fn heal_on_kill(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
 
 pub fn experience_percent(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     let Some(u) = g.units.get(id) else { return 0 };
-    let Some(d) = r.units.get(&u.kind) else {
+    let Some(d) = r.units.get(u.kind.as_str()) else {
         return 0;
     };
     i32::from(owns(r, g, u.owner, Trait::TaSeti) && d.class == UnitClass::Ranged) * 50
@@ -481,7 +484,7 @@ pub fn can_embark(r: &Ruleset, g: &Game, id: UnitId) -> bool {
         return false;
     };
     has(r, p, Trait::Mana)
-        || has(r, p, Trait::CasaIndia) && r.units.get(&u.kind).is_some_and(|d| d.can_trade)
+        || has(r, p, Trait::CasaIndia) && r.units.get(u.kind.as_str()).is_some_and(|d| d.can_trade)
 }
 
 pub fn embark_movement_cost(r: &Ruleset, g: &Game, id: UnitId) -> Option<i32> {
@@ -489,7 +492,7 @@ pub fn embark_movement_cost(r: &Ruleset, g: &Game, id: UnitId) -> Option<i32> {
     let p = g.players.get(u.owner)?;
     if has(r, p, Trait::ExaltedGoddess)
         && r.units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.class == UnitClass::Religious)
     {
         return Some(0);
@@ -534,7 +537,7 @@ pub fn full_city_damage(r: &Ruleset, g: &Game, id: UnitId, city: CityId) -> bool
         return false;
     };
     has(r, p, Trait::Porphyrogennetos)
-        && r.units.get(&u.kind).is_some_and(|d| {
+        && r.units.get(u.kind.as_str()).is_some_and(|d| {
             d.domain == Domain::Land
                 && matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
         })
@@ -548,7 +551,7 @@ pub fn can_coastal_raid(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     let Some(u) = g.units.get(id) else {
         return false;
     };
-    let Some(d) = r.units.get(&u.kind) else {
+    let Some(d) = r.units.get(u.kind.as_str()) else {
         return false;
     };
     d.class == UnitClass::NavalRaider
@@ -589,7 +592,7 @@ pub fn heals_neutral_sea(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     g.units.get(id).is_some_and(|u| {
         owns(r, g, u.owner, Trait::Knarr)
             && r.units
-                .get(&u.kind)
+                .get(u.kind.as_str())
                 .is_some_and(|d| d.class == UnitClass::NavalMelee)
     })
 }
@@ -692,7 +695,7 @@ pub fn trader_protected(r: &Ruleset, g: &Game, id: UnitId) -> bool {
     let Some(u) = g.units.get(id) else {
         return false;
     };
-    let Some(d) = r.units.get(&u.kind) else {
+    let Some(d) = r.units.get(u.kind.as_str()) else {
         return false;
     };
     if !d.can_trade {

@@ -74,7 +74,7 @@ fn experience_gain_inner(
     let Some(_) = game.players.get(u.owner) else {
         return 0;
     };
-    let Some(d) = rules.units.get(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind.as_str()) else {
         return 0;
     };
     let initiated = !shared
@@ -180,7 +180,7 @@ pub(crate) fn award_recon_discovery_experience(
     };
     if !rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .is_some_and(|def| def.class == UnitClass::Recon)
     {
         return;

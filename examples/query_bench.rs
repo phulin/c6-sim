@@ -392,7 +392,7 @@ fn construction_probe(
             .game
             .units
             .iter()
-            .filter(|(_, unit)| rules.units[&unit.kind].can_found)
+            .filter(|(_, unit)| rules.units[unit.kind.as_str()].can_found)
             .map(|(id, unit)| (id, unit.owner))
             .take(count)
             .collect();

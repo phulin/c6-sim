@@ -353,7 +353,7 @@ fn site_under_siege(
 
     let contributes = |id: UnitId, unit: &Unit| {
         unit.hp > 0
-            && rules.units.get(&unit.kind).is_some_and(|def| {
+            && rules.units.get(unit.kind.as_str()).is_some_and(|def| {
                 matches!(def.domain, Domain::Land | Domain::Sea)
                     && def.melee > 0
                     && query::stacking_layer(def.class) == 0
@@ -697,7 +697,7 @@ fn defeat_occupants(
         .filter(|(_, u)| {
             u.owner == owner
                 && plots.contains(&u.plot)
-                && rules.units.get(&u.kind).is_some_and(|d| {
+                && rules.units.get(u.kind.as_str()).is_some_and(|d| {
                     !matches!(
                         d.class,
                         crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious
@@ -789,7 +789,7 @@ pub(crate) fn ready_shot<'g>(
                 .any(|(_, u)| u.plot == s.plot && crate::query::at_war(game, actor, u.owner))
     })?;
     let defender = game.units.get(target).filter(|u| {
-        rules.units.get(&u.kind).is_some_and(|d| {
+        rules.units.get(u.kind.as_str()).is_some_and(|d| {
             d.melee > 0
                 && !matches!(
                     d.class,

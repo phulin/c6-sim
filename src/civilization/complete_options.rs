@@ -100,7 +100,7 @@ pub fn action_options(r: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                     if let Some(v) = target_view.owned.as_ref()
                         && v.owner == o.player_id
                         && distance(o, u.plot, v.plot).is_some_and(|d| d <= 2)
-                        && r.units.get(&v.kind).is_some_and(|d| {
+                        && r.units.get(v.kind.as_str()).is_some_and(|d| {
                             d.domain == Domain::Land
                                 && d.melee > 0
                                 && !matches!(
@@ -124,7 +124,7 @@ pub fn action_options(r: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         }
         if has(r, &o.player, Trait::ThirtySixStratagems)
             && r.units
-                .get(&u.kind)
+                .get(u.kind.as_str())
                 .is_some_and(|d| d.class == UnitClass::Melee)
             && o.units.iter().any(|(target, v)| {
                 view.visible_barbarians.contains(target)

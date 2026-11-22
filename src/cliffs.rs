@@ -24,7 +24,7 @@ pub fn eligible(board: &Board, a: PlotId, b: PlotId) -> bool {
 
 /// Personal capability: escort formations do not transfer cliff scaling.
 pub fn can_scale(rules: &Ruleset, unit: &Unit) -> bool {
-    rules.units.get(&unit.kind).is_some_and(|d| {
+    rules.units.get(unit.kind.as_str()).is_some_and(|d| {
         d.class == UnitClass::GiantDeathRobot
             || crate::tactics::PROMOTIONS
                 .iter()
@@ -113,7 +113,7 @@ pub fn blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId) -> bool {
 pub(crate) fn blocked_for(rules: &Ruleset, game: &Game, u: &Unit, to: PlotId) -> bool {
     if !rules
         .units
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .is_some_and(|d| d.domain == Domain::Land)
         || can_scale(rules, u)
         || !game.board.has_cliff(u.plot, to)
@@ -137,7 +137,7 @@ pub fn observed_blocked(
     if o.known_cliff_edges.get(&edge(u.plot, to)) != Some(&true)
         || !rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.domain == Domain::Land)
         || can_scale(rules, u)
     {
@@ -164,7 +164,7 @@ pub(crate) fn known_blocked(rules: &Ruleset, game: &Game, id: UnitId, to: PlotId
     if player.known_cliff_edges.get(&edge(u.plot, to)) != Some(&true)
         || !rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.domain == Domain::Land)
         || can_scale(rules, u)
     {

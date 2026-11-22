@@ -27,7 +27,7 @@ fn owned_non_air_units<'a>(
             let unit = game.units.get(id).filter(|unit| unit.owner == owner)?;
             let def = rules
                 .units
-                .get(&unit.kind)
+                .get(unit.kind.as_str())
                 .filter(|def| def.domain != Domain::Air)?;
             Some((id, unit, def))
         })
@@ -176,7 +176,7 @@ pub(super) fn uninjured_city_ranged_strength(
 }
 pub fn record_unit_strength(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(u) = game.units.get(id) else { return };
-    let Some(d) = rules.units.get(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind.as_str()) else {
         return;
     };
     if !crate::formation_production::eligible(d) {

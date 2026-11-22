@@ -217,7 +217,7 @@ impl HeathenConversionPlan {
 pub(super) fn can_condemn_with(rules: &Ruleset, unit: &Unit) -> bool {
     !unit.movement.is_empty()
         && unit.attacks_remaining > 0
-        && rules.units.get(&unit.kind).is_some_and(|d| {
+        && rules.units.get(unit.kind.as_str()).is_some_and(|d| {
             !matches!(
                 d.class,
                 crate::rules::UnitClass::Civilian

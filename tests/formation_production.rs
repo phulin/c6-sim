@@ -893,7 +893,7 @@ fn turn_completion_and_upgrade_keep_order_identity() {
         .insert("iron".into(), 100);
     s.execute(a, Command::UpgradeUnit { unit: id }).unwrap();
     assert_eq!(c6_sim::tactics::formation(&s.game, id), 2);
-    let upgraded_kind = &s.game.units.get(id).unwrap().kind;
+    let upgraded_kind = s.game.units.get(id).unwrap().kind.as_str();
     assert_ne!(upgraded_kind, "warrior");
     assert_eq!(
         s.game.systems.tactics.strongest_melee[&a],

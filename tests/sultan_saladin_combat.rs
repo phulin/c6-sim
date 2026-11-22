@@ -155,7 +155,7 @@ fn check_strength(rules: Ruleset, game: Game, a: UnitId, b: UnitId, owner: u32, 
         .remove("military_tradition");
     let id = if owner == 0 { a } else { b };
     let kind = control.units.get(id).unwrap().kind.clone();
-    control_rules.units.get_mut(&kind).unwrap().melee += expected;
+    control_rules.units.get_mut(kind.as_str()).unwrap().melee += expected;
     let actual = attack(rules, game, a, b, false);
     let expected = attack(control_rules, control, a, b, false);
     same_combat(&actual, &expected, a, b);

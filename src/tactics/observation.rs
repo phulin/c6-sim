@@ -12,7 +12,7 @@ pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     game.units.get(id).is_some_and(|u| {
         rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.class == UnitClass::NavalRaider)
             || u.promotions.contains("camouflage")
             || u.promotions.contains("twilight_veil")
@@ -25,7 +25,7 @@ pub fn reveals_concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
             matches!(
                 rules
                     .unique_content
-                    .get(&u.kind)
+                    .get(u.kind.as_str())
                     .and_then(|d| d.replaces.as_deref())
                     .unwrap_or(&u.kind),
                 "scout" | "destroyer"
@@ -154,7 +154,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
         else {
             continue;
         };
-        let Some(d) = rules.units.get(&u.kind) else {
+        let Some(d) = rules.units.get(u.kind.as_str()) else {
             continue;
         };
         let linked = s.units.get(id).is_some_and(|state| state.escort.is_some());

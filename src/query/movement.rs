@@ -35,7 +35,7 @@ pub struct MovementCostProfile {
 
 pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<MovementCostProfile> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get(&unit.kind)?;
+    let definition = rules.units.get(unit.kind.as_str())?;
     let class = definition.class;
     let transition_cost = crate::civilization::complete::embark_movement_cost(rules, game, id)
         .map(MovementPoints::from_whole)
@@ -223,15 +223,18 @@ pub(super) fn truth_zone_of_control(
         unit.owner != owner
             && unit.hp > 0
             && game.board.distance(unit.plot, to) == Some(1)
-            && rules.units.get(&unit.kind).is_some_and(|definition| {
-                target.source_projects(
-                    definition,
-                    unit.promotions.contains("suppression"),
-                    unit.embarked,
-                    || super::at_war(game, owner, unit.owner),
-                    |religion| religious_hostility(unit.religion, religion),
-                )
-            })
+            && rules
+                .units
+                .get(unit.kind.as_str())
+                .is_some_and(|definition| {
+                    target.source_projects(
+                        definition,
+                        unit.promotions.contains("suppression"),
+                        unit.embarked,
+                        || super::at_war(game, owner, unit.owner),
+                        |religion| religious_hostility(unit.religion, religion),
+                    )
+                })
             && target.crosses_edge(
                 || game.board.is_river_crossing(unit.plot, to),
                 || {
@@ -438,7 +441,7 @@ pub(crate) fn prepare_step(
             let participant = game.units.get(member).ok_or("missing escort")?;
             if !rules
                 .units
-                .get(&participant.kind)
+                .get(participant.kind.as_str())
                 .is_some_and(|def| def.domain == Domain::Land)
                 || !known_tunnel(game, unit.owner, participant.plot, to)
             {
@@ -576,7 +579,7 @@ pub(crate) fn territorial_entry_allowed(
     let Some(unit) = game.units.get(id) else {
         return false;
     };
-    let Some(def) = rules.units.get(&unit.kind) else {
+    let Some(def) = rules.units.get(unit.kind.as_str()) else {
         return false;
     };
     border_permission(
@@ -598,7 +601,7 @@ pub(crate) fn observed_territorial_entry_allowed(
 ) -> bool {
     let exempt = rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .is_some_and(|d| ignores_closed_borders(&unit.kind, d.class))
         || unit.kind == "archaeologist"
             && o.unit_movement
@@ -657,7 +660,10 @@ fn member_cost_for(
     classify_hidden: bool,
     participants: &[UnitId],
 ) -> Result<(StepCost, Entry), String> {
-    let definition = rules.units.get(&unit.kind).ok_or("unknown unit kind")?;
+    let definition = rules
+        .units
+        .get(unit.kind.as_str())
+        .ok_or("unknown unit kind")?;
     let adjacent = game.board.distance(unit.plot, to) == Some(1);
     if !adjacent
         && (definition.domain != Domain::Land || !known_tunnel(game, unit.owner, unit.plot, to))
@@ -899,7 +905,7 @@ pub(crate) fn observed_member_landing<'a>(
     if !o.visible.contains(&plot) {
         return Landing::Open;
     }
-    let Some(def) = rules.units.get(&unit.kind) else {
+    let Some(def) = rules.units.get(unit.kind.as_str()) else {
         return Landing::Open;
     };
     if o.geography
@@ -1096,7 +1102,7 @@ fn observed_embarked_after(
     unit: &Unit,
     to: PlotId,
 ) -> Option<bool> {
-    let definition = rules.units.get(&unit.kind)?;
+    let definition = rules.units.get(unit.kind.as_str())?;
     Some(
         definition.domain == crate::rules::Domain::Land
             && definition.class != UnitClass::GiantDeathRobot

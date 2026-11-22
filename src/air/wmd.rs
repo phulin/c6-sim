@@ -89,10 +89,12 @@ fn origin(
     match l {
         Launcher::Bomber(id) => {
             let u = ready(rules, game, actor, id)?;
-            if rules.units[&u.kind].class != UnitClass::AirBomber || u.attacks_remaining == 0 {
+            if rules.units[u.kind.as_str()].class != UnitClass::AirBomber
+                || u.attacks_remaining == 0
+            {
                 return Err("nuclear delivery requires ready bomber".into());
             }
-            Ok((u.plot, rules.units[&u.kind].range))
+            Ok((u.plot, rules.units[u.kind.as_str()].range))
         }
         Launcher::NuclearSubmarine(id) => {
             let u = game
@@ -241,7 +243,12 @@ fn silo_strength(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     game.units
         .iter()
         .filter(|(_, u)| {
-            u.owner == actor && u.hp > 0 && rules.units.get(&u.kind).is_some_and(|d| d.ranged > 0)
+            u.owner == actor
+                && u.hp > 0
+                && rules
+                    .units
+                    .get(u.kind.as_str())
+                    .is_some_and(|d| d.ranged > 0)
         })
         .filter_map(|(id, _)| {
             crate::query::unescorted_unit_stats(rules, game, id).map(|s| s.ranged)

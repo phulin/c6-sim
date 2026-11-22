@@ -68,7 +68,7 @@ fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> boo
             }) && !game.units.iter().any(|(_, u)| {
                 u.plot == *p
                     && !crate::trade::is_trader(&u.kind)
-                    && rules.units.get(&u.kind).is_some_and(|u| {
+                    && rules.units.get(u.kind.as_str()).is_some_and(|u| {
                         matches!(
                             u.class,
                             UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
@@ -277,7 +277,7 @@ fn complete_wonder(
                     .iter()
                     .filter(|(_, u)| {
                         u.owner == actor
-                            && rules.units.get(&u.kind).is_some_and(|d| {
+                            && rules.units.get(u.kind.as_str()).is_some_and(|d| {
                                 d.class != UnitClass::Civilian
                                     && d.class != UnitClass::Religious
                                     && d.class != UnitClass::Support
@@ -511,7 +511,7 @@ pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: Unit
     };
     if !rules
         .units
-        .get(&recipient.kind)
+        .get(recipient.kind.as_str())
         .is_some_and(|definition| definition.can_improve)
     {
         return 0;
@@ -553,7 +553,11 @@ fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: Playe
             .entry(key.clone())
             .or_default();
         for (id, unit) in game.units.iter_mut().filter(|(_, unit)| {
-            unit.owner == actor && rules.units.get(&unit.kind).is_some_and(|d| d.can_improve)
+            unit.owner == actor
+                && rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_some_and(|d| d.can_improve)
         }) {
             if charged.insert(id) {
                 unit.charges = unit.charges.saturating_add(amount);

@@ -127,7 +127,7 @@ impl ParkDesignation {
         let unit_state = game.units.get(unit).ok_or(COMMAND_PREREQUISITES)?;
         let definition = rules
             .units
-            .get(&unit_state.kind)
+            .get(unit_state.kind.as_str())
             .filter(|definition| definition.can_create_national_park)
             .ok_or(COMMAND_PREREQUISITES)?;
         if unit_state.owner != actor

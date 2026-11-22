@@ -271,7 +271,7 @@ pub(super) fn prepare_infrastructure_pillage(
 }
 
 pub(super) fn direct_pillager(rules: &Ruleset, unit: &Unit) -> bool {
-    military(rules, unit) && !unit.embarked && rules.units[&unit.kind].domain != Domain::Air
+    military(rules, unit) && !unit.embarked && rules.units[unit.kind.as_str()].domain != Domain::Air
 }
 
 pub(super) fn hostile_tile(tile: &Plot, at_war: impl FnOnce(PlayerId) -> bool) -> bool {
@@ -441,13 +441,13 @@ pub(super) fn observe_buildings(
     {
         if rules
             .units
-            .get(&unit.kind)
+            .get(unit.kind.as_str())
             .is_some_and(|d| d.class == UnitClass::AirBomber)
             && game.systems.air.aircraft.contains_key(&id)
             && unit.attacks_remaining > 0
         {
-            let range =
-                rules.units[&unit.kind].range + crate::tactics::range_bonus(rules, game, id);
+            let range = rules.units[unit.kind.as_str()].range
+                + crate::tactics::range_bonus(rules, game, id);
             reachable.extend(player.visible.iter().copied().filter(|plot| {
                 game.board
                     .distance(unit.plot, *plot)

@@ -28,7 +28,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
     g.board = Board::new(12, 12, false, Plot::default());
     g.cities = Store::new();
     g.districts = Store::new();
-    g.units = Store::new();
+    g.units = Default::default();
     g.systems.culture = Default::default();
     let plots: std::collections::BTreeSet<_> = g.board.ids().collect();
     for (_, p) in g.players.iter_mut() {
@@ -1402,11 +1402,14 @@ fn commander_aura_era_range_retirement_and_external_promotion() {
     activate(&r, &mut g, p, Target::Plot(PlotId(66)));
     let (new, u) = g.units.iter().find(|(new, _)| *new != id).unwrap();
     assert_eq!(u.kind, "galley");
-    assert_eq!(r.units[&u.kind].class, c6_sim::rules::UnitClass::NavalMelee);
+    assert_eq!(
+        r.units[u.kind.as_str()].class,
+        c6_sim::rules::UnitClass::NavalMelee
+    );
     assert_eq!(culture::unit_retirement_bonuses(&r, &g, new).1, 2);
     assert_eq!(
         u.movement,
-        c6_sim::MovementPoints::from_whole(r.units[&u.kind].movement + 2)
+        c6_sim::MovementPoints::from_whole(r.units[u.kind.as_str()].movement + 2)
     );
 }
 

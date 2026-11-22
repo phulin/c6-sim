@@ -58,7 +58,7 @@ impl AccessLoss<'_> {
             return crate::rock_bands::may_enter(rules, game, id, unit.plot) == Some(false);
         }
         if matches!(self, Self::DeclaredWars(_)) {
-            let class = rules.units[&unit.kind].class;
+            let class = rules.units[unit.kind.as_str()].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
         }
         self.forbids_landing(rules, game, unit, unit.plot, owner)
@@ -255,7 +255,7 @@ fn legal_landing(
     to: PlotId,
 ) -> Option<bool> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get(&unit.kind)?;
+    let definition = rules.units.get(unit.kind.as_str())?;
     let tile = game.board.get(to)?;
     let capabilities = query::movement_capabilities(rules, game, id)?;
     let water = query::is_water(tile);
@@ -340,5 +340,5 @@ fn relocate_unit(
     unit.plot = plot;
     unit.embarked = embarked;
     unit.mark_activity();
-    rules.units[&unit.kind].class == UnitClass::NavalCarrier
+    rules.units[unit.kind.as_str()].class == UnitClass::NavalCarrier
 }

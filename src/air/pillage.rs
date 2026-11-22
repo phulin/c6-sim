@@ -100,7 +100,7 @@ fn ready_observed<'a>(rules: &Ruleset, o: &'a Observation, id: UnitId) -> Option
         && unit.attacks_remaining > 0
         && rules
             .units
-            .get(&unit.kind)
+            .get(unit.kind.as_str())
             .is_some_and(|d| d.class == UnitClass::AirBomber)
         && o.air.aircraft.contains_key(&id))
     .then_some(unit)
@@ -118,7 +118,7 @@ fn assess(
     let range = o
         .owned_unit_stats
         .get(&unit)
-        .map_or(rules.units[&bomber.kind].range, |s| s.range);
+        .map_or(rules.units[bomber.kind.as_str()].range, |s| s.range);
     if !target_allowed(rules, o, target)
         || !crate::action_space::distance(o, bomber.plot, plot).is_some_and(|n| n <= range)
     {
@@ -187,7 +187,7 @@ pub(crate) fn prepare(
         u.plot == plot
             && rules
                 .units
-                .get(&u.kind)
+                .get(u.kind.as_str())
                 .is_some_and(|d| d.domain == Domain::Land)
     });
     Ok(Plan {

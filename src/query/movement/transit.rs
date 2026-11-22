@@ -111,7 +111,7 @@ pub(crate) fn observed_transit_edge(
                 && !unit.embarked
                 && crate::bridges::observed_land_edge(rules, o, unit.plot, to);
             let in_water = super::super::is_water(destination) && !deck_edge;
-            let definition = rules.units.get(&unit.kind)?;
+            let definition = rules.units.get(unit.kind.as_str())?;
             cost.stop = ZoneOfControlTarget::target(definition, unit, in_water)
                 .is_some_and(|target| observed_zone_of_control_for(rules, o, geometry, to, target));
         }
@@ -130,7 +130,7 @@ pub(crate) fn observed_transit_edge(
                 return None;
             }
             budget.ignores_hills |=
-                geography::entry_hill_discount(&rules.units[&unit.kind], wonders());
+                geography::entry_hill_discount(&rules.units[unit.kind.as_str()], wonders());
         }
     }
     Some((budgets, cost.price))
@@ -148,7 +148,7 @@ fn observed_forced_stop(
         .values()
         .any(|wonder| geography::entry_displaces(wonder.kind) && wonder.tiles.contains(&to))
         || !embarked
-            && rules.units[&unit.kind].domain == Domain::Land
+            && rules.units[unit.kind.as_str()].domain == Domain::Land
             && o.domains.npc.as_ref().is_some_and(|npc| {
                 o.player.kind == PlayerKind::Major && npc.visible_villages.contains(&to)
                     || o.player.kind != PlayerKind::Barbarian && npc.visible_outposts.contains(&to)
@@ -232,8 +232,11 @@ pub(crate) fn prepare_transit(
                     return Err(to);
                 }
                 if !profile.ignores_hills {
-                    profile.ignores_hills =
-                        geography::truth_entry_hill_discount(game, &rules.units[&unit.kind], to);
+                    profile.ignores_hills = geography::truth_entry_hill_discount(
+                        game,
+                        &rules.units[unit.kind.as_str()],
+                        to,
+                    );
                 }
             }
         }
@@ -291,7 +294,7 @@ fn forced_stop(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit, to: PlotId
     geography::natural_wonder_at(game, to)
         .is_some_and(|(_, wonder)| geography::entry_displaces(wonder))
         || !unit.embarked
-            && rules.units[&unit.kind].domain == Domain::Land
+            && rules.units[unit.kind.as_str()].domain == Domain::Land
             && (crate::npc::village_available(game, id, to)
                 || game.world.camps.contains_key(&to)
                     && game

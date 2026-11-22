@@ -68,7 +68,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
         return 0;
     };
     let enemy = ctx.unit().and_then(|id| game.units.get(id));
-    let ed = enemy.and_then(|e| rules.units.get(&e.kind));
+    let ed = enemy.and_then(|e| rules.units.get(e.kind.as_str()));
     let class = ed.map(|d| d.class);
     let land = ed.is_some_and(|d| d.domain == Domain::Land);
     let sea = ed.is_some_and(|d| d.domain == Domain::Sea);
@@ -82,7 +82,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
     let own_tile = game.board.get(u.plot);
     let mut bonus = if rules
         .units
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
     {
         let p = game.players.get(u.owner).unwrap();
@@ -225,8 +225,8 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
                 && v.promotions.contains("hold_the_line")
                 && rules
                     .units
-                    .get(&v.kind)
-                    .zip(rules.units.get(&u.kind))
+                    .get(v.kind.as_str())
+                    .zip(rules.units.get(u.kind.as_str()))
                     .is_some_and(|(a, b)| a.class != b.class)
                 && game.board.distance(u.plot, v.plot) == Some(1)
         })
@@ -235,7 +235,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
     }
     let emergency = rules
         .units
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .filter(|d| {
             !matches!(
                 d.class,
@@ -357,7 +357,7 @@ pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool
     let Some(u) = game.units.get(id) else {
         return false;
     };
-    let Some(d) = rules.units.get(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind.as_str()) else {
         return false;
     };
     attack_after_movement(
@@ -427,7 +427,7 @@ pub fn can_attack_after_moving_observed(
     else {
         return false;
     };
-    let Some(d) = rules.units.get(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind.as_str()) else {
         return false;
     };
     attack_after_movement_observed(d, u, o, id)
@@ -536,7 +536,7 @@ pub fn site_wall_multiplier(
     let Some(u) = game.units.get(id) else {
         return 15;
     };
-    let Some(d) = rules.units.get(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind.as_str()) else {
         return 15;
     };
     if matches!(site, crate::fortifications::FortifiedSiteId::City(_))
@@ -613,7 +613,7 @@ pub fn bypasses_site_walls(
     method == AttackMethod::Melee
         && rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| can_use_siege_support(&u.kind, d.class))
         && wall_level(game, facts.city) <= 2
         && site_support(game, u.owner, facts.plot, "siege_tower")
@@ -729,7 +729,7 @@ pub fn escort_movement(rules: &Ruleset, game: &Game, id: UnitId, base: i32) -> i
     movement_participants(game, id)
         .filter(|&other| other != id && has(game, other, "escort_mobility"))
         .filter_map(|other| {
-            let definition = rules.units.get(&game.units.get(other)?.kind)?;
+            let definition = rules.units.get(game.units.get(other)?.kind.as_str())?;
             Some(definition.movement + movement_bonus(rules, game, other))
         })
         .fold(base, i32::max)
@@ -741,10 +741,10 @@ pub fn on_kill(rules: &Ruleset, game: &mut Game, id: UnitId, victim: &Unit) {
 }
 /// Owner-level promotion rewards also apply to simultaneous combat defeats.
 pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, victim: &Unit) {
-    let strength = rules.units.get(&victim.kind).map_or(0, |d| d.melee);
+    let strength = rules.units.get(victim.kind.as_str()).map_or(0, |d| d.melee);
     if rules
         .units
-        .get(&victim.kind)
+        .get(victim.kind.as_str())
         .is_some_and(|d| d.domain == Domain::Sea)
         && killer.promotions.contains("boarding")
     {
@@ -769,7 +769,7 @@ pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: &str) -
     game.units.get(id).is_some_and(|u| {
         rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.class == UnitClass::GiantDeathRobot)
             && game
                 .players
@@ -824,7 +824,10 @@ pub fn fortification_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let Some(u) = game.units.get(id) else {
         return 0;
     };
-    let ordinary = if rules.units.get(&u.kind).is_some_and(|d| d.can_fortify)
+    let ordinary = if rules
+        .units
+        .get(u.kind.as_str())
+        .is_some_and(|d| d.can_fortify)
         && u.fortified
         && u.activity == crate::model::UnitActivity::Idle
     {
@@ -881,11 +884,11 @@ pub(crate) fn knockback_plan(
     };
     let tile = game.board.get(d.plot).expect("validated defender plot");
     if method != AttackMethod::Melee
-        || !rules.units[&a.kind].knockback
+        || !rules.units[a.kind.as_str()].knockback
         || a.hp <= retaliation
         || d.hp <= damage
         || damage <= retaliation
-        || rules.units[&d.kind].domain != Domain::Land
+        || rules.units[d.kind.as_str()].domain != Domain::Land
         || !military(rules, d)
         || tile.city.is_some()
         || tile

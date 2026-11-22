@@ -271,7 +271,7 @@ pub(super) fn settle_units(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
         let unit = game.units.get_mut(id).unwrap();
         let civilian = rules
             .units
-            .get(&unit.kind)
+            .get(unit.kind.as_str())
             .is_some_and(|d| d.class == UnitClass::Civilian);
         unit.hp -= 20;
         unit.recovery_eligible = Some(false);

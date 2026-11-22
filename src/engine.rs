@@ -149,6 +149,55 @@ mod publication_tests {
     };
 
     #[test]
+    fn managed_unit_identities_preserve_the_named_snapshot_and_decision() {
+        let rules = Arc::new(stock_ruleset());
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let mut managed = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let snapshot = managed.snapshot_json().unwrap();
+        let imported: Snapshot = serde_json::from_str(&snapshot).unwrap();
+        let mut named = Simulator {
+            rules: Arc::clone(&rules),
+            game: imported.game,
+        };
+        let named_frame = named.decision_frame().unwrap();
+        let mut session = managed.decision_session();
+        let frame = session.decision_frame().unwrap();
+        assert_eq!(
+            serde_json::to_vec(frame.observation()).unwrap(),
+            serde_json::to_vec(named_frame.observation()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_vec(frame.action_space()).unwrap(),
+            serde_json::to_vec(named_frame.action_space()).unwrap()
+        );
+        let command = frame
+            .action_space()
+            .representative_commands()
+            .into_iter()
+            .find(|command| matches!(command, Command::FoundCity { .. }))
+            .unwrap();
+        let actor = frame.player();
+        let actual = session.execute(actor, command.clone()).unwrap();
+        let expected = named.execute(actor, command).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&actual).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+        drop(session);
+        assert_eq!(managed.game.rng, named.game.rng);
+        assert_eq!(
+            managed.snapshot_json().unwrap(),
+            named.snapshot_json().unwrap()
+        );
+
+        let mut invalid: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+        invalid["game"]["units"]["slots"][0]["kind"] = "missing_unit_type".into();
+        assert!(
+            matches!(Simulator::from_snapshot_json(rules, &invalid.to_string()), Err(Error::Snapshot(reason)) if reason == "invalid unit owner, plot or kind")
+        );
+    }
+
+    #[test]
     fn managed_commands_match_full_publication_and_legal_choices() {
         let rules = Arc::new(stock_ruleset());
         let game = new_game(
@@ -312,6 +361,7 @@ impl Simulator {
             crate::district_pricing::initialize(&rules, &mut game);
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
+        game.units.bind_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
@@ -375,10 +425,11 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_completions(&mut self.game);
+        let unit_names = self.game.units.bind_types(&self.rules);
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,
-            compiled_rules: DecisionRules::new(&self.rules),
+            compiled_rules: DecisionRules::new(&self.rules, unit_names),
             publication: events::PublicationState::managed(!force_full),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
             research,

@@ -196,7 +196,7 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
         {
             let civilian = rules
                 .units
-                .get(&unit.kind)
+                .get(unit.kind.as_str())
                 .is_some_and(|definition| definition.class == crate::rules::UnitClass::Civilian);
             let damage = if civilian {
                 unit.hp

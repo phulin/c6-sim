@@ -577,7 +577,7 @@ fn scout_returns_before_wave_and_naval_raider_keeps_a_reported_target() {
         .find_map(|(&id, m)| matches!(m.role, Role::Scout { .. }).then_some(id))
         .unwrap();
     assert_eq!(
-        sim.rules.units[&sim.game.units.get(scout).unwrap().kind].domain,
+        sim.rules.units[sim.game.units.get(scout).unwrap().kind.as_str()].domain,
         Domain::Sea
     );
     sim.game.active_player = owner;

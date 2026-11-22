@@ -28,7 +28,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
     game.board = Board::new(12, 10, false, Plot::default());
     game.cities = Store::new();
     game.districts = Store::new();
-    game.units = Store::new();
+    game.units = Default::default();
     for (_, p) in game.players.iter_mut() {
         p.cities.clear();
         p.units.clear();

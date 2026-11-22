@@ -706,7 +706,7 @@ fn timed_effects_change_real_unit_stats_and_production_validation() {
         .find(|id| {
             g.units.get(*id).is_some_and(|u| {
                 r.units
-                    .get(&u.kind)
+                    .get(u.kind.as_str())
                     .is_some_and(|d| d.class == c6_sim::rules::UnitClass::Melee)
             })
         })

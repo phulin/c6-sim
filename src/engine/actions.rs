@@ -311,7 +311,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 "use Trade commands for Traders",
             )?;
             require(
-                rules.units[&u.kind].domain != Domain::Air,
+                rules.units[u.kind.as_str()].domain != Domain::Air,
                 "use Air commands for aircraft",
             )?;
             require(!u.movement.is_empty(), "unit has no movement")?;
@@ -1330,9 +1330,10 @@ pub(super) fn apply(
             let player = game.players.get_mut(actor).unwrap();
             crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
                 .expect("upgrade quote is still funded");
+            let target = game.units.kind_for_key(plan.target);
             let u = game.units.get_mut(unit).unwrap();
             u.inherited_worker = workers::capabilities(rules, u);
-            u.kind = plan.target.into();
+            u.kind = target;
             u.mark_activity();
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining = 0;
@@ -1762,7 +1763,7 @@ pub(super) fn spawn_unit_with_origin(
         });
     let unit = Unit {
         owner: actor,
-        kind: key.into(),
+        kind: game.units.kind_for_key(key),
         plot,
         hp: 100,
         movement: crate::MovementPoints::from_whole(d.movement),
@@ -1899,8 +1900,10 @@ fn combat(
     if let Some(enemy) = opponent {
         attack += super::combat_context::class_modifier(rules, game, id, enemy);
     }
-    let attacker_def = &rules.units[&attacker.kind];
-    let defender_domain = defender.as_ref().map(|unit| rules.units[&unit.kind].domain);
+    let attacker_def = &rules.units[attacker.kind.as_str()];
+    let defender_domain = defender
+        .as_ref()
+        .map(|unit| rules.units[unit.kind.as_str()].domain);
     if method == crate::tactics::AttackMethod::Ranged
         && attacker_def.class == crate::rules::UnitClass::Ranged
         && (matches!(target, AttackTarget::City(_) | AttackTarget::District(_))
@@ -1945,7 +1948,7 @@ fn combat(
                     attacker.plot,
                 )
                 + super::combat_context::terrain_and_fortification_defense(rules, game, *t)
-                + if rules.units[&u.kind].domain == Domain::Air {
+                + if rules.units[u.kind.as_str()].domain == Domain::Air {
                     0
                 } else {
                     crate::geography::combat_bonus_at(game, *t, u.plot)
@@ -1961,14 +1964,14 @@ fn combat(
     };
     let support_target = defender
         .as_ref()
-        .is_some_and(|u| rules.units[&u.kind].class == crate::rules::UnitClass::Support);
+        .is_some_and(|u| rules.units[u.kind.as_str()].class == crate::rules::UnitClass::Support);
     let embarked_defender = defender.as_ref().is_some_and(|u| {
         query::OccupancyLayer::for_unit(rules, &u.kind, u.embarked)
             == Some(query::OccupancyLayer::EmbarkedCombat)
     });
     let nonpositive_defender_base = defender.as_ref().is_some_and(|unit| {
         crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner)
-            .unwrap_or(rules.units[&unit.kind].melee)
+            .unwrap_or(rules.units[unit.kind.as_str()].melee)
             <= 0
     });
     let city_melee = !ranged && matches!(target, AttackTarget::City(_));
@@ -2174,7 +2177,7 @@ fn combat(
                     if !crate::capital::is_protected(game, c) {
                         super::capture::raze(rules, game, c).expect("non-capital city");
                         // The ruined plot no longer provides a city tile for a ship.
-                        advance = rules.units[&attacker.kind].domain != Domain::Sea;
+                        advance = rules.units[attacker.kind.as_str()].domain != Domain::Sea;
                         events.push(format!("Barbarians razed city {}", c.0));
                     }
                 } else {

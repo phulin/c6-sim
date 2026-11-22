@@ -1387,7 +1387,7 @@ pub fn naval_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
         && (u.embarked
             || rules
                 .units
-                .get(&u.kind)
+                .get(u.kind.as_str())
                 .is_some_and(|d| d.domain == crate::rules::Domain::Sea))
     {
         2
@@ -1495,7 +1495,7 @@ fn reward_plot_available(rules: &Ruleset, game: &Game, actor: PlayerId, plot: Pl
         && !game.units.iter().any(|(_, u)| {
             u.plot == plot
                 && (u.owner != actor
-                    || rules.units.get(&u.kind).is_some_and(|d| {
+                    || rules.units.get(u.kind.as_str()).is_some_and(|d| {
                         !matches!(
                             d.class,
                             crate::rules::UnitClass::Civilian
@@ -1579,7 +1579,7 @@ impl<'r> UnitRewardClaim<'r> {
             game,
             Unit {
                 owner: actor,
-                kind,
+                kind: kind.into(),
                 plot: self.plot,
                 hp: 100,
                 movement: crate::MovementPoints::from_whole(self.definition.movement),

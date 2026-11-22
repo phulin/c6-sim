@@ -102,7 +102,7 @@ fn gold(g: &Game, owner: u32) -> i32 {
 }
 fn attack(s: &Simulator, a: UnitId, b: UnitId) -> Command {
     Command::Attack {
-        mode: s.rules.units[&s.game.units.get(a).unwrap().kind]
+        mode: s.rules.units[s.game.units.get(a).unwrap().kind.as_str()]
             .attack_modes
             .first()
             .copied()

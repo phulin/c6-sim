@@ -204,7 +204,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         }
         if rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.can_create_national_park)
         {
             for &city in &p.cities {

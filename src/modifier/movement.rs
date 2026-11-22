@@ -154,7 +154,7 @@ fn unit_movement_in_channel(
     let Some(unit) = game.units.get(unit) else {
         return 0;
     };
-    let definition = rules.units.get(&unit.kind);
+    let definition = rules.units.get(unit.kind.as_str());
     let territory = match channel {
         MovementChannel::Continuous if definition.is_none() => return 0,
         MovementChannel::Continuous => Territory::Neutral,

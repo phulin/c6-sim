@@ -415,7 +415,7 @@ pub fn on_event(r: &Ruleset, g: &mut Game, event: Event) -> Vec<String> {
             let facts = killer.or_else(|| {
                 attacker.and_then(|id| {
                     g.units.get(id).map(|u| crate::engine::CombatKiller {
-                        kind: u.kind.clone(),
+                        kind: u.kind.to_string(),
                         levied: crate::diplomacy::is_levied_unit(g, id),
                     })
                 })

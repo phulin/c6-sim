@@ -307,7 +307,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .units()
             .iter()
             .filter(|unit| {
-                rules.units.get(&unit.unit.kind).is_some_and(|d| {
+                rules.units.get(unit.unit.kind.as_str()).is_some_and(|d| {
                     d.domain == Domain::Land
                         && !matches!(
                             d.class,
@@ -452,7 +452,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
             .filter(|unit| {
                 rules
                     .units
-                    .get(&unit.unit.kind)
+                    .get(unit.unit.kind.as_str())
                     .is_some_and(|d| d.class == *class)
             })
             .count() as u32,

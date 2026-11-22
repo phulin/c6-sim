@@ -4,7 +4,10 @@ use crate::{
     ids::PlayerId,
     model::{Game, Phase},
     research::planning::Compiled,
-    rules::{DecisionRules, Ruleset, compiled_units::ConstructionUnitCatalog},
+    rules::{
+        DecisionRules, Ruleset,
+        compiled_units::{CompiledUnits, ConstructionUnitCatalog},
+    },
     visibility::{Observation, observe_decision},
 };
 
@@ -73,6 +76,7 @@ impl Simulator {
 
 pub(crate) struct DecisionIndexes<'a, 'r> {
     pub(crate) research: &'a Compiled,
+    pub(crate) unit_types: &'a CompiledUnits<'r>,
     pub(crate) construction_units: ConstructionUnitCatalog<'a, 'r>,
 }
 
@@ -105,6 +109,7 @@ fn managed_decision_inputs(
 ) -> Result<(Observation, ActionSpace), Error> {
     let indexes = DecisionIndexes {
         research,
+        unit_types: &compiled_rules.units,
         construction_units: ConstructionUnitCatalog::new(&compiled_rules.units),
     };
     decision_inputs(

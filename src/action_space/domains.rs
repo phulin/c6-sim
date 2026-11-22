@@ -36,7 +36,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
         {
             continue;
         }
-        let Some(def) = rules.units.get(&u.kind) else {
+        let Some(def) = rules.units.get(u.kind.as_str()) else {
             continue;
         };
         let Some(capabilities) = o.unit_movement.get(id) else {

@@ -840,7 +840,7 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
                 u.owner == p.by
                     && rules
                         .units
-                        .get(&u.kind)
+                        .get(u.kind.as_str())
                         .is_some_and(|d| d.melee > 0 || d.ranged > 0 || d.bombard > 0)
                     && game
                         .players
@@ -1297,7 +1297,7 @@ pub fn on_game_event(
             if game
                 .units
                 .get(*unit)
-                .and_then(|u| rules.units.get(&u.kind))
+                .and_then(|u| rules.units.get(u.kind.as_str()))
                 .is_some_and(|u| u.melee > 0 || u.ranged > 0 || u.bombard > 0)
             {
                 let victims: std::collections::BTreeSet<_> = game

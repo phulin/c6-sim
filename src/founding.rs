@@ -60,10 +60,13 @@ pub(crate) fn assess(
     unit: UnitId,
 ) -> Option<Assessment> {
     let p = game.players.get(actor)?;
-    let u = game
-        .units
-        .get(unit)
-        .filter(|u| u.owner == actor && rules.units.get(&u.kind).is_some_and(|d| d.can_found))?;
+    let u = game.units.get(unit).filter(|u| {
+        u.owner == actor
+            && rules
+                .units
+                .get(u.kind.as_str())
+                .is_some_and(|d| d.can_found)
+    })?;
     let blocker = if crate::ordinary_content::no_settlers(rules, game, actor) {
         Some(Blocker::Policy)
     } else if p.kind != PlayerKind::Major {

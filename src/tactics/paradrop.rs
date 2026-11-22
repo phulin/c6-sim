@@ -120,7 +120,7 @@ impl<'a> Assessment<'a> {
             || !self
                 .rules
                 .units
-                .get(&u.kind)
+                .get(u.kind.as_str())
                 .is_some_and(|def| def.can_paradrop && def.domain == Domain::Land)
             || !military(self.rules, u)
         {

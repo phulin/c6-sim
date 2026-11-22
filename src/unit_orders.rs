@@ -17,7 +17,7 @@ pub(crate) fn has_route_domain(rules: &Ruleset, unit: &Unit) -> bool {
         && !crate::trade::is_trader(&unit.kind)
         && rules
             .units
-            .get(&unit.kind)
+            .get(unit.kind.as_str())
             .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
 }
 
@@ -196,7 +196,7 @@ fn prepare_attention(
 ) -> Result<OrderEffect, String> {
     let definition = rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .ok_or("missing unit definition")?;
     if matches!(command, Command::WakeUnit { .. }) {
         return if unit.needs_orders() {
@@ -293,7 +293,7 @@ fn spots_hostile(game: &Game, unit: &Unit, spots: impl Fn(UnitId, PlotId) -> boo
 fn alert_spots_hostile(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> bool {
     let aircraft = rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .is_some_and(|definition| definition.domain == Domain::Air);
     let sight = if aircraft {
         visibility::based_aircraft_alert_sight(rules, game, id)

@@ -537,13 +537,13 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .board
                     .get(u.plot)
                     .is_some_and(|p| p.feature != Some(Feature::Ice))
-                && rules.units.contains_key(&u.kind),
+                && rules.units.contains_key(u.kind.as_str()),
             "invalid unit owner, plot or kind",
         )?;
         if let Some(player) = u.opening_settler_for {
             require(
                 game.world.start_era.opening_traders() > 0
-                    && rules.units[&u.kind].can_found
+                    && rules.units[u.kind.as_str()].can_found
                     && game
                         .players
                         .get(player)

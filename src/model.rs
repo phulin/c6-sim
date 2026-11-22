@@ -1,8 +1,17 @@
 use crate::research::membership::{CivicId, Completions, TechnologyId};
-use crate::{hex::Board, ids::*, modifier::Modifier, rng::RngStreams, store::Store};
+pub use crate::rules::compiled_units::UnitKind;
+use crate::{
+    hex::Board,
+    ids::*,
+    modifier::Modifier,
+    rng::RngStreams,
+    rules::{Ruleset, compiled_units::UnitTypeNames},
+    store::Store,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
+use std::{ops::Deref, sync::Arc};
 pub type Key = String;
 /// Explicit rule metadata independent of custom board dimensions and roster size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -711,7 +720,7 @@ pub struct Unit {
     #[serde(default)]
     pub inherited_worker: crate::rules::WorkerCapabilities,
     pub owner: PlayerId,
-    pub kind: Key,
+    pub kind: UnitKind,
     pub plot: PlotId,
     pub hp: i32,
     pub movement: crate::MovementPoints,
@@ -744,6 +753,69 @@ pub struct Unit {
     pub religious_strength: i32,
     pub embarked: bool,
 }
+/// Stable unit instances with a shared, ruleset-bound key catalog in managed play.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct UnitStore {
+    store: Store<UnitId, Unit>,
+    #[serde(skip)]
+    names: Option<Arc<UnitTypeNames>>,
+}
+
+impl Deref for UnitStore {
+    type Target = Store<UnitId, Unit>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.store
+    }
+}
+
+impl UnitStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&mut self, mut unit: Unit) -> UnitId {
+        if let Some(names) = &self.names {
+            unit.kind.bind(names);
+        }
+        self.store.insert(unit)
+    }
+
+    pub fn get_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
+        self.store.get_mut(id)
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (UnitId, &mut Unit)> {
+        self.store.iter_mut()
+    }
+
+    pub fn remove(&mut self, id: UnitId) -> Option<Unit> {
+        self.store.remove(id)
+    }
+
+    pub(crate) fn bind_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
+        let names = match &self.names {
+            Some(names) if names.matches(rules) => Arc::clone(names),
+            _ => {
+                let names = UnitTypeNames::new(rules);
+                self.names = Some(Arc::clone(&names));
+                names
+            }
+        };
+        for (_, unit) in self.store.iter_mut() {
+            unit.kind.bind(&names);
+        }
+        names
+    }
+
+    pub(crate) fn kind_for_key(&self, key: &str) -> UnitKind {
+        self.names
+            .as_ref()
+            .map_or_else(|| key.into(), |names| names.kind(key))
+    }
+}
+
 impl Unit {
     pub(crate) fn permanent_ability_total(&self, effect: PermanentAbilityEffect, base: i64) -> i32 {
         let total = self
@@ -967,7 +1039,7 @@ pub struct Game {
     pub players: Store<PlayerId, Player>,
     pub cities: Store<CityId, City>,
     pub districts: Store<DistrictId, District>,
-    pub units: Store<UnitId, Unit>,
+    pub units: UnitStore,
     pub board: Board,
     pub diplomacy: Diplomacy,
     pub trade_routes: Store<TradeRouteId, TradeRoute>,

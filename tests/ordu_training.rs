@@ -348,7 +348,7 @@ fn upgrades_merges_and_snapshots_retain_movement_without_stacking() {
         .technologies
         .insert("military_tactics".into());
     // Upgrade target follows the installed definition; instruction is unit state.
-    let target = sim.rules.units[&sim.game.units.get(first).unwrap().kind]
+    let target = sim.rules.units[sim.game.units.get(first).unwrap().kind.as_str()]
         .upgrades_to
         .clone()
         .unwrap();

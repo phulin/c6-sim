@@ -1136,8 +1136,8 @@ impl EffectActivation {
         }
         let mut pending_grants = Vec::new();
         effects.iter().all(|e|match e{
-            PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
-            PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
+            PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(u.kind.as_str()).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
+            PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(u.kind.as_str()).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
             PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(c.production,Some(Production::Wonder{..}))),
             PersonEffect::ProjectProduction(_)=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(k))),
             PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain=>citystate(game,target).is_some(),
@@ -1876,7 +1876,7 @@ pub fn unit_retirement_bonuses(rules: &Ruleset, game: &Game, id: UnitId) -> (i32
     };
     let sea = rules
         .units
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .is_some_and(|d| d.domain == Domain::Sea);
     let state = &game.systems.culture.people_effects;
     let strength = if sea {
@@ -2569,7 +2569,7 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     };
     let mut bonus = if rules
         .units
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .is_some_and(|d| d.domain == Domain::Land)
     {
         empire_bonus(game, u.owner, EmpireBonusKind::LandHealing)

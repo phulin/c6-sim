@@ -1215,7 +1215,7 @@ fn grant_unit_abilities(
     let Some(u) = game.units.get(unit) else {
         return;
     };
-    let Some(def) = rules.units.get(&u.kind) else {
+    let Some(def) = rules.units.get(u.kind.as_str()) else {
         return;
     };
     let land_combat = def.domain == Domain::Land && def.melee > 0;
@@ -1465,7 +1465,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                     u.owner == actor
                         && rules
                             .units
-                            .get(&u.kind)
+                            .get(u.kind.as_str())
                             .is_some_and(|d| d.class == crate::rules::UnitClass::Recon)
                 })
                 .find(|(unit, u)| {
@@ -1473,7 +1473,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                         tiles.iter().any(|p| {
                             game.board
                                 .distance(from, *p)
-                                .is_some_and(|d| d <= rules.units[&u.kind].sight)
+                                .is_some_and(|d| d <= rules.units[u.kind.as_str()].sight)
                                 && line_of_sight(game, from, *p)
                         })
                     };

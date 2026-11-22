@@ -103,7 +103,7 @@ pub(super) fn advance(
             return;
         }
         let exploring = order == StandingOrder::AutomateExploration;
-        let land_explorer = exploring && rules.units[&unit.kind].domain == Domain::Land;
+        let land_explorer = exploring && rules.units[unit.kind.as_str()].domain == Domain::Land;
         let villages_before = land_explorer.then(|| villages_in_sight(rules, game, actor, id));
         let Ok(observation) = crate::visibility::observe_movement(rules, game, actor) else {
             stop(game, id, "movement facts are unavailable", events);

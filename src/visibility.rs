@@ -5,6 +5,7 @@ use crate::{
     geography::GroundSight,
     ids::*,
     model::*,
+    rules::compiled_units::CompiledUnits,
     space_race::{ExpeditionDestination, SpaceRacePhase, expedition_destination},
 };
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,7 @@ impl UnitView {
     pub fn from_unit(unit: &Unit, observer: PlayerId) -> Self {
         Self {
             owner: unit.owner,
-            kind: unit.kind.clone(),
+            kind: unit.kind.to_string(),
             plot: unit.plot,
             hp: unit.hp,
             embarked: unit.embarked,
@@ -350,7 +351,7 @@ fn unit_visible_in(
     // Naval raiders reveal themselves after firing until their next activation.
     if rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .is_some_and(|d| d.class == crate::rules::UnitClass::NavalRaider)
         && unit.attacks_remaining < crate::tactics::attacks_per_turn(game, id)
     {
@@ -418,7 +419,7 @@ impl SightSource {
         if unit.kind == "spy" {
             return None;
         }
-        if let Some(definition) = rules.units.get(&unit.kind)
+        if let Some(definition) = rules.units.get(unit.kind.as_str())
             && definition.domain == Domain::Air
         {
             if definition.class != UnitClass::AirFighter || unit.hp <= 0 {
@@ -1040,7 +1041,7 @@ pub fn observe(
     game: &Game,
     player_id: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, player_id, ObservationMode::Basic)?;
+    let mut view = observe_base(rules, game, player_id, ObservationMode::Basic, None)?;
     view.expedition_speed = crate::space_race::expedition_speed(rules, game, player_id);
     Ok(view)
 }
@@ -1050,6 +1051,7 @@ fn observe_base(
     game: &Game,
     player_id: PlayerId,
     mode: ObservationMode,
+    unit_types: Option<&CompiledUnits<'_>>,
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
     let include_policy_facts = mode != ObservationMode::Movement;
@@ -1187,7 +1189,7 @@ fn observe_base(
             }));
         view.units.sort_unstable_by_key(|(id, _)| *id);
     } else {
-        populate_movement_facts(rules, game, player_id, &mut view, mode);
+        populate_movement_facts(rules, game, player_id, &mut view, mode, unit_types);
     }
     Ok(view)
 }
@@ -1216,7 +1218,12 @@ fn populate_movement_facts(
     actor: PlayerId,
     view: &mut Observation,
     mode: ObservationMode,
+    unit_types: Option<&CompiledUnits<'_>>,
 ) {
+    let definition = |kind: &UnitKind| match unit_types {
+        Some(unit_types) => unit_types.definition_for(kind),
+        None => rules.units.get(kind.as_str()),
+    };
     let archaeology_access =
         crate::ordinary_content::archaeologist_open_borders(rules, game, actor);
     let own_religions = view
@@ -1225,7 +1232,7 @@ fn populate_movement_facts(
         .iter()
         .filter_map(|&id| {
             let unit = game.units.get(id)?;
-            (rules.units.get(&unit.kind)?.class == crate::rules::UnitClass::Religious)
+            (definition(&unit.kind)?.class == crate::rules::UnitClass::Religious)
                 .then_some(unit.religion)
                 .flatten()
         })
@@ -1242,12 +1249,16 @@ fn populate_movement_facts(
         }
         view.units.push((id, observed));
         if unit.owner == actor {
-            if let Some(capabilities) = crate::query::movement_capabilities_with_archaeology_access(
-                rules,
-                game,
-                id,
-                archaeology_access,
-            ) {
+            if let Some(definition) = definition(&unit.kind)
+                && let Some(capabilities) = crate::query::movement_capabilities_for_unit(
+                    rules,
+                    game,
+                    id,
+                    unit,
+                    definition,
+                    archaeology_access,
+                )
+            {
                 view.unit_movement.insert(id, capabilities);
             }
             if let Some(profile) = crate::query::movement::cost_profile(rules, game, id) {
@@ -1260,7 +1271,7 @@ fn populate_movement_facts(
                 view.upgrade_facts
                     .insert(id, crate::unit_economy::adapter::upgrade_facts(game, id));
             }
-        } else if let Some(fact) = rules.units.get(&unit.kind).and_then(|definition| {
+        } else if let Some(fact) = definition(&unit.kind).and_then(|definition| {
             crate::query::movement::ZoneOfControlFact::from_unit(definition, unit, &own_religions)
         }) {
             view.zone_of_control_facts.insert(id, fact);
@@ -1320,7 +1331,7 @@ pub(crate) fn observe_movement(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, actor, ObservationMode::Movement)?;
+    let mut view = observe_base(rules, game, actor, ObservationMode::Movement, None)?;
     view.construction = Some(crate::query::construction::ConstructionFacts {
         wonder_sites: crate::query::construction::observe_wonder_sites(game, actor),
         ..Default::default()
@@ -1353,7 +1364,13 @@ pub(crate) fn observe_decision(
     full_observation: bool,
     indexes: Option<&crate::policy::DecisionIndexes<'_, '_>>,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, actor, ObservationMode::Full)?;
+    let mut view = observe_base(
+        rules,
+        game,
+        actor,
+        ObservationMode::Full,
+        indexes.map(|indexes| indexes.unit_types),
+    )?;
     let compiled = indexes.map(|indexes| indexes.research);
     let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
     // Both WMD and environmental radiation share the same visible cleanup facts.
@@ -1495,7 +1512,7 @@ pub(crate) fn based_aircraft_alert_sight<'a>(
     use crate::rules::Domain;
 
     let unit = game.units.get(observer)?;
-    let definition = rules.units.get(&unit.kind)?;
+    let definition = rules.units.get(unit.kind.as_str())?;
     let aircraft = game.systems.air.aircraft.get(&observer)?;
     if definition.domain != Domain::Air
         || !definition.can_alert
@@ -1585,7 +1602,7 @@ impl<'a> UnitSight<'a> {
             || (self
                 .rules
                 .units
-                .get(&unit.kind)
+                .get(unit.kind.as_str())
                 .is_some_and(|d| d.class == crate::rules::UnitClass::NavalRaider)
                 && unit.attacks_remaining < crate::tactics::attacks_per_turn(self.game, target))
     }

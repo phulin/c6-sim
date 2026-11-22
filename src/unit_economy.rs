@@ -460,7 +460,7 @@ pub fn plan_upgrade_at_speed<'r>(
     }
     let old = rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .ok_or("unknown unit definition")?;
     let target = upgrade_target(rules, player, &unit.kind)?;
     let next = &rules.units[target];

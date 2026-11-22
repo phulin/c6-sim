@@ -22,7 +22,7 @@ pub(crate) fn on_military_city_capture(
     let Some(player) = game.players.get(unit.owner) else {
         return;
     };
-    let Some(def) = rules.units.get(&unit.kind) else {
+    let Some(def) = rules.units.get(unit.kind.as_str()) else {
         return;
     };
     if unit.hp <= 0
@@ -75,7 +75,7 @@ pub(crate) fn capture_conversion(
                     .is_some_and(|d| d <= 1)
                 && rules
                     .units
-                    .get(&unit.kind)
+                    .get(unit.kind.as_str())
                     .is_some_and(|d| d.converts_captured_city)
         })
         .then(|| crate::religion::prepare_military_capture_conversion(game, captor.owner, city))

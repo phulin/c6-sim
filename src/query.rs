@@ -1073,7 +1073,7 @@ pub(crate) fn unit_sight_range_with_carriers(
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> Option<u32> {
     let unit = game.units.get(id)?;
-    let definition = rules.units.get(&unit.kind)?;
+    let definition = rules.units.get(unit.kind.as_str())?;
     game.players.get(unit.owner)?;
     Some(effective_sight(
         rules,
@@ -1095,7 +1095,7 @@ pub(crate) fn unit_sight_range_with_embarkation(
     if unit.embarked == embarked {
         return unit_sight_range(rules, game, id);
     }
-    let definition = rules.units.get(&unit.kind)?;
+    let definition = rules.units.get(unit.kind.as_str())?;
     game.players.get(unit.owner)?;
     // Only land units change embarkation, so carrier sight is irrelevant here.
     Some(intrinsic_sight(rules, game, id, unit, definition, embarked))
@@ -1174,7 +1174,7 @@ fn onboard_sight<'a>(
             }
             let unit = game.units.get(id)?;
             let ship = game.units.get(carrier)?;
-            let definition = rules.units.get(&unit.kind)?;
+            let definition = rules.units.get(unit.kind.as_str())?;
             (unit.hp > 0
                 && ship.hp > 0
                 && unit.owner == ship.owner
@@ -1265,7 +1265,7 @@ fn unescorted_stats(
     defending: bool,
 ) -> Option<UnitStats> {
     let unit = game.units.get(id)?;
-    let d = rules.units.get(&unit.kind)?;
+    let d = rules.units.get(unit.kind.as_str())?;
     let player = game.players.get(unit.owner)?;
     let melee = if defending
         && d.melee > 0
@@ -1374,17 +1374,18 @@ pub fn movement_capabilities(
     let unit = game.units.get(id)?;
     let access = unit.kind == "archaeologist"
         && crate::ordinary_content::archaeologist_open_borders(rules, game, unit.owner);
-    movement_capabilities_with_archaeology_access(rules, game, id, access)
+    let definition = rules.units.get(unit.kind.as_str())?;
+    movement_capabilities_for_unit(rules, game, id, unit, definition, access)
 }
 
-pub(crate) fn movement_capabilities_with_archaeology_access(
+pub(crate) fn movement_capabilities_for_unit(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
     access: bool,
 ) -> Option<MovementCapabilities> {
-    let unit = game.units.get(id)?;
-    let definition = rules.units.get(&unit.kind)?;
     let player = game.players.get(unit.owner)?;
     let robot = definition.class == UnitClass::GiantDeathRobot;
     Some(MovementCapabilities {
@@ -1704,7 +1705,7 @@ fn assess_entry_for(
     if crate::trade::is_trader(&u.kind) {
         return Entry::Known(Landing::Blocked);
     }
-    let Some(d) = rules.units.get(&u.kind) else {
+    let Some(d) = rules.units.get(u.kind.as_str()) else {
         return Entry::Known(Landing::Blocked);
     };
     let Some(p) = game.board.get(to) else {
@@ -2214,7 +2215,11 @@ pub fn owned_trader_count(rules: &Ruleset, game: &Game, actor: PlayerId) -> usiz
         .flat_map(|player| &player.units)
         .filter_map(|id| game.units.get(*id))
         .filter(|unit| {
-            unit.owner == actor && rules.units.get(&unit.kind).is_some_and(|def| def.can_trade)
+            unit.owner == actor
+                && rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_some_and(|def| def.can_trade)
         })
         .count()
 }

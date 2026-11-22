@@ -72,7 +72,7 @@ pub fn production_bonus(
 pub fn military_strength_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
     use crate::rules::UnitClass;
 
-    if !rules.units.get(&unit.kind).is_some_and(|def| {
+    if !rules.units.get(unit.kind.as_str()).is_some_and(|def| {
         !matches!(
             def.class,
             UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
@@ -200,7 +200,7 @@ pub fn on_military_kill(rules: &Ruleset, game: &mut Game, winner: &Unit, loser: 
     {
         let strength = rules
             .units
-            .get(&loser.kind)
+            .get(loser.kind.as_str())
             .filter(|d| {
                 !matches!(
                     d.class,

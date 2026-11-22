@@ -108,7 +108,7 @@ pub fn city_condition<K: AsRef<str>>(
                 && u.plot == c.plot
                 && rules
                     .units
-                    .get(&u.kind)
+                    .get(u.kind.as_str())
                     .is_some_and(|d| d.melee > 0 && d.domain == Domain::Land)
         }),
         CityCondition::Governor => c.governor.is_some(),
@@ -1308,8 +1308,8 @@ pub(crate) fn award_earlier_era_kill(
     };
     let Some((winning_unit, losing_unit)) = rules
         .units
-        .get(&winner.kind)
-        .zip(rules.units.get(&loser.kind))
+        .get(winner.kind.as_str())
+        .zip(rules.units.get(loser.kind.as_str()))
     else {
         return;
     };

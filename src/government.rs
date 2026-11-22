@@ -271,13 +271,14 @@ pub(crate) fn unit_combat_strength(rules: &Ruleset, game: &Game, unit: crate::id
     let Some(u) = game.units.get(unit) else {
         return 0;
     };
-    let Some(def) = rules.units.get(&u.kind) else {
+    let Some(def) = rules.units.get(u.kind.as_str()) else {
         return 0;
     };
     abilities(rules, game, u.owner)
         .and_then(|a| a.unit_combat.as_ref())
         .filter(|effect| {
-            effect.classes.contains(&def.class) && !effect.excluded_units.contains(&u.kind)
+            effect.classes.contains(&def.class)
+                && !effect.excluded_units.iter().any(|key| u.kind == *key)
         })
         .map_or(0, |effect| effect.strength)
 }

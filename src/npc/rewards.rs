@@ -246,7 +246,7 @@ fn eligible_rewards(
     add(Diplomacy, 45, 30, Fixed(Reward::Favor(20)));
     if let Some(unit) = visitor {
         let u = game.units.get(unit).expect("validated reward unit");
-        if rules.units.get(&u.kind).is_some_and(|d| {
+        if rules.units.get(u.kind.as_str()).is_some_and(|d| {
             d.melee > 0
                 && !matches!(
                     d.class,

@@ -25,7 +25,7 @@ pub(crate) fn terrain_and_fortification_defense(rules: &Ruleset, game: &Game, id
         .filter(|unit| {
             rules
                 .units
-                .get(&unit.kind)
+                .get(unit.kind.as_str())
                 .is_some_and(|definition| definition.domain != Domain::Air)
         })
         .map_or(0, |unit| {
@@ -34,10 +34,18 @@ pub(crate) fn terrain_and_fortification_defense(rules: &Ruleset, game: &Game, id
 }
 
 pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId) -> i32 {
-    let Some(a) = game.units.get(unit).and_then(|u| rules.units.get(&u.kind)) else {
+    let Some(a) = game
+        .units
+        .get(unit)
+        .and_then(|u| rules.units.get(u.kind.as_str()))
+    else {
         return 0;
     };
-    let Some(b) = game.units.get(enemy).and_then(|u| rules.units.get(&u.kind)) else {
+    let Some(b) = game
+        .units
+        .get(enemy)
+        .and_then(|u| rules.units.get(u.kind.as_str()))
+    else {
         return 0;
     };
     match (a.class, b.class) {
@@ -98,7 +106,7 @@ fn contributor_layer(rules: &Ruleset, game: &Game, unit: &Unit) -> Option<Occupa
     let valid = match layer {
         OccupancyLayer::LandCombat => {
             !water
-                || rules.units[&unit.kind].class == UnitClass::GiantDeathRobot
+                || rules.units[unit.kind.as_str()].class == UnitClass::GiantDeathRobot
                 || crate::bridges::deck(rules, game, unit.plot)
         }
         OccupancyLayer::NavalCombat => {

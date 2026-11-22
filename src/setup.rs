@@ -298,7 +298,7 @@ fn place_ocean_starts(
                 plots.sort_unstable();
                 let mut occupied = BTreeSet::new();
                 for id in units {
-                    let class = rules.units[&game.units.get(id).unwrap().kind].class;
+                    let class = rules.units[game.units.get(id).unwrap().kind.as_str()].class;
                     let layer = crate::query::stacking_layer(class);
                     if let Some(&(_, plot)) =
                         plots.iter().find(|&&(_, p)| occupied.insert((p, layer)))
@@ -648,7 +648,7 @@ pub fn new_game_with_roster(
         players: Store::new(),
         cities: Store::new(),
         districts: Store::new(),
-        units: Store::new(),
+        units: crate::model::UnitStore::new(),
         board,
         diplomacy: Diplomacy::default(),
         trade_routes: Store::new(),

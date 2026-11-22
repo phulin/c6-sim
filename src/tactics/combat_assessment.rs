@@ -167,7 +167,10 @@ impl<'a> Assessment<'a> {
             .get(id)
             .filter(|unit| unit.owner == actor)
             .ok_or("unit is not owned")?;
-        let definition = rules.units.get(&unit.kind).ok_or("unknown attacker kind")?;
+        let definition = rules
+            .units
+            .get(unit.kind.as_str())
+            .ok_or("unknown attacker kind")?;
         ready(unit, definition)?;
         let stats = crate::query::unit_stats(rules, game, id).ok_or("unknown attacker kind")?;
         let after_moving = super::combat::attack_after_movement(
@@ -195,7 +198,7 @@ impl<'a> Assessment<'a> {
         id: UnitId,
         unit: &'a Unit,
     ) -> Option<Self> {
-        let definition = rules.units.get(&unit.kind)?;
+        let definition = rules.units.get(unit.kind.as_str())?;
         ready(unit, definition).ok()?;
         if definition.attack_modes.is_empty() {
             return None;
@@ -268,7 +271,12 @@ impl<'a> Assessment<'a> {
                     u.owner,
                     u.plot,
                     u.hp,
-                    Some(self.rules.units.get(&u.kind).ok_or("unknown target kind")?),
+                    Some(
+                        self.rules
+                            .units
+                            .get(u.kind.as_str())
+                            .ok_or("unknown target kind")?,
+                    ),
                     u.embarked,
                 )
             }

@@ -175,7 +175,7 @@ fn owner_unit_maintenance<'a>(
         .flat_map(|player| &player.units)
         .filter_map(move |&id| {
             let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
-            let def = rules.units.get(&unit.kind)?;
+            let def = rules.units.get(unit.kind.as_str())?;
             let mut discount = trait_discount;
             let mut surcharge: i32 = 0;
             for operation in policy_effects
@@ -207,7 +207,7 @@ fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         };
         if let Some(cost) = rules
             .units
-            .get(&unit.kind)
+            .get(unit.kind.as_str())
             .and_then(|def| def.resource_cost.as_ref())
             && cost.upkeep > 0
         {
@@ -257,7 +257,7 @@ pub fn shortage_strength(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     };
     let Some(cost) = rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .and_then(|def| def.resource_cost.as_ref())
     else {
         return 0;
@@ -287,7 +287,7 @@ pub fn can_heal(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
     };
     let Some(cost) = rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .and_then(|def| def.resource_cost.as_ref())
         .filter(|cost| cost.acquisition > 0)
     else {

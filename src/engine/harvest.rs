@@ -67,7 +67,7 @@ fn assess<'r>(
     assess_work(actor, unit, tile, restricted, false)?;
     if !rules
         .units
-        .get(&unit.kind)
+        .get(unit.kind.as_str())
         .is_some_and(|d| d.can_harvest_resources)
         || unit.charges == 0
     {

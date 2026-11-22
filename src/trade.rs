@@ -689,7 +689,7 @@ pub(crate) fn can_plunder_with(rules: &Ruleset, actor: PlayerId, unit: &Unit) ->
         && unit.hp > 0
         && !unit.movement.is_empty()
         && !unit.embarked
-        && rules.units.get(&unit.kind).is_some_and(|d| {
+        && rules.units.get(unit.kind.as_str()).is_some_and(|d| {
             d.domain != Domain::Air
                 && d.melee > 0
                 && !matches!(
@@ -837,7 +837,7 @@ impl PlunderPlan {
         if game
             .units
             .get(unit)
-            .and_then(|u| rules.units.get(&u.kind))
+            .and_then(|u| rules.units.get(u.kind.as_str()))
             .is_some_and(|d| d.domain == Domain::Sea)
             && game.players.get(actor).is_some_and(|p| {
                 crate::civilization::traits::has(

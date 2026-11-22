@@ -64,7 +64,7 @@ pub fn grant_general(r: &Ruleset, g: &mut Game, actor: PlayerId, era: Era) {
 pub fn general_aura(r: &Ruleset, g: &Game, id: UnitId) -> i32 {
     let Some(u) = g.units.get(id) else { return 0 };
     if r.units
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .is_none_or(|d| d.domain != Domain::Land || !military(d))
     {
         return 0;
@@ -114,7 +114,7 @@ pub fn validate_retirement(
             })
             .ok_or("retirement requires an owned land combat unit within two tiles")?;
         if r.units
-            .get(&v.kind)
+            .get(v.kind.as_str())
             .is_none_or(|d| d.domain != Domain::Land || !military(d))
         {
             return Err("retirement target must be a land combat unit".into());
@@ -140,7 +140,7 @@ pub fn retire_general(
             u.owner == actor
                 && g.board.distance(plot, u.plot).is_some_and(|d| d <= 2)
                 && r.units
-                    .get(&u.kind)
+                    .get(u.kind.as_str())
                     .is_some_and(|d| d.domain == Domain::Land && military(d))
         })
         .map(|(id, _)| id)
@@ -149,7 +149,7 @@ pub fn retire_general(
     match identity {
         AntonioPaez | SantiagoMarino | MarianoMontilla => {
             for unit in &nearby {
-                let d = &r.units[&g.units.get(*unit).unwrap().kind];
+                let d = &r.units[g.units.get(*unit).unwrap().kind.as_str()];
                 let affected = match identity {
                     AntonioPaez => {
                         matches!(d.class, UnitClass::LightCavalry | UnitClass::HeavyCavalry)
@@ -204,7 +204,7 @@ pub fn retire_general(
             let _ = crate::tactics::grant_free_promotion(r, g, unit, 1);
             let value = r
                 .units
-                .get(&g.units.get(unit).unwrap().kind)
+                .get(g.units.get(unit).unwrap().kind.as_str())
                 .map_or(0, |d| d.gold_cost / 2);
             reward(
                 r,

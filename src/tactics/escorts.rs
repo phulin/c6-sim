@@ -93,8 +93,8 @@ pub(crate) fn group(game: &Game, id: UnitId) -> Option<EscortGroup<'_>> {
 }
 
 fn membership_slot(rules: &Ruleset, anchor: &Unit, companion: &Unit) -> Option<u8> {
-    let m = rules.units.get(&anchor.kind)?;
-    let c = rules.units.get(&companion.kind)?;
+    let m = rules.units.get(anchor.kind.as_str())?;
+    let c = rules.units.get(companion.kind.as_str())?;
     if c.domain != Domain::Land
         || matches!(m.domain, Domain::Air)
         || [anchor, companion]
@@ -119,7 +119,7 @@ fn membership_slot(rules: &Ruleset, anchor: &Unit, companion: &Unit) -> Option<u
 }
 
 fn shares_surface(rules: &Ruleset, anchor: &Unit, embarked: bool, peer_embarked: bool) -> bool {
-    match rules.units[&anchor.kind].domain {
+    match rules.units[anchor.kind.as_str()].domain {
         Domain::Land => embarked == peer_embarked,
         Domain::Sea => peer_embarked,
         Domain::Air => false,
@@ -253,8 +253,8 @@ impl Link {
         }
         let actor_group = group_from(states, actor_id).ok()?;
         let target_group = group_from(states, target_id).ok()?;
-        let actor_class = rules.units.get(&actor.kind)?.class;
-        let target_class = rules.units.get(&target.kind)?.class;
+        let actor_class = rules.units.get(actor.kind.as_str())?.class;
+        let target_class = rules.units.get(target.kind.as_str())?.class;
         // A singleton Support or Civilian cannot receive the opposite class.
         if target_group.is_none()
             && matches!(
@@ -336,7 +336,7 @@ fn lends_movement(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
         || game
             .units
             .get(id)
-            .and_then(|u| rules.units.get(&u.kind))
+            .and_then(|u| rules.units.get(u.kind.as_str()))
             .is_some_and(|d| d.escort_mobility)
 }
 

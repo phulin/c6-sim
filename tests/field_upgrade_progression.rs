@@ -189,7 +189,7 @@ fn chain_quotes_original_to_final_once_and_preserves_unit_and_rng() {
         let upgraded = sim.game.units.get(unit).unwrap();
         assert_eq!(
             (
-                &upgraded.kind,
+                upgraded.kind.as_str(),
                 upgraded.owner,
                 upgraded.plot,
                 upgraded.hp,
@@ -197,7 +197,7 @@ fn chain_quotes_original_to_final_once_and_preserves_unit_and_rng() {
                 &upgraded.promotions
             ),
             (
-                &selected,
+                selected.as_str(),
                 original.owner,
                 original.plot,
                 original.hp,

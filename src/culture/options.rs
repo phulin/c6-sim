@@ -381,7 +381,7 @@ fn activation(
     let target_city = target_city(o, t);
     let mut pending_grants = Vec::new();
     effects.iter().all(|e|match e{
-        PersonEffect::Promotion{..}|PersonEffect::Formation(_)=>matches!(t,Target::Unit(id) if unit(o,*id).and_then(|u|rules.units.get(&u.kind)).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}&&u.class!=UnitClass::GiantDeathRobot)&&match e{
+        PersonEffect::Promotion{..}|PersonEffect::Formation(_)=>matches!(t,Target::Unit(id) if unit(o,*id).and_then(|u|rules.units.get(u.kind.as_str())).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}&&u.class!=UnitClass::GiantDeathRobot)&&match e{
             PersonEffect::Formation(n)=>o.domains.tactics.as_ref().and_then(|s|s.units.get(id)).map_or(1,|u|u.formation)<n.size(),
             _=>o.domains.tactics.as_ref().and_then(|s|s.promotion_choices.get(id)).is_some_and(|c|!c.is_empty()),
         }),
@@ -839,7 +839,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         }
         if rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.can_create_national_park)
             && o.player.civics.contains("conservation")
         {

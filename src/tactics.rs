@@ -150,7 +150,7 @@ pub(crate) fn military_kind(rules: &Ruleset, kind: &str) -> bool {
 fn civilian(rules: &Ruleset, u: &Unit) -> bool {
     rules
         .units
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .is_some_and(|d| d.class == UnitClass::Civilian)
 }
 mod escorts;
@@ -728,7 +728,7 @@ fn resolve_hostile_civilian_loss(
 ) {
     let unit = game.units.get(id).unwrap();
     let owner = unit.owner;
-    let founding_unit = unit.hp > 0 && rules.units[&unit.kind].can_found;
+    let founding_unit = unit.hp > 0 && rules.units[unit.kind.as_str()].can_found;
     if let Some((recipient, captor)) = capture {
         transfer_civilian(rules, game, recipient, id);
         crate::npc::record_captive(game, captor, id);
@@ -744,7 +744,9 @@ fn resolve_hostile_civilian_loss(
                 && player.capital_identity.is_none()
                 && !player.units.iter().any(|&id| {
                     game.units.get(id).is_some_and(|unit| {
-                        unit.owner == owner && unit.hp > 0 && rules.units[&unit.kind].can_found
+                        unit.owner == owner
+                            && unit.hp > 0
+                            && rules.units[unit.kind.as_str()].can_found
                     })
                 })
         })
@@ -784,7 +786,7 @@ fn on_unit_enter_with_capture(
         military(rules, u),
         rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| d.domain == Domain::Land),
         u.embarked,
     );
@@ -821,7 +823,7 @@ fn on_unit_enter_with_capture(
                 && crate::systems::is_at_war(game, actor, v.owner)
                 && (rules
                     .units
-                    .get(&v.kind)
+                    .get(v.kind.as_str())
                     .is_some_and(|d| d.class == UnitClass::Support)
                     || matches!(
                         v.kind.as_str(),
@@ -831,7 +833,7 @@ fn on_unit_enter_with_capture(
         .map(|(id, _)| id)
         .collect();
     for target in destroyed {
-        if rules.units[&game.units.get(target).unwrap().kind].class == UnitClass::Support {
+        if rules.units[game.units.get(target).unwrap().kind.as_str()].class == UnitClass::Support {
             let killer = crate::engine::defeat::Killer::unit(game, id);
             let victim = game.units.get(target).unwrap().clone();
             game.units.get_mut(target).unwrap().hp = 0;
@@ -1250,8 +1252,8 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         if !(1..=3).contains(&state.formation)
             || state.formation > 1
                 && (!military(rules, unit)
-                    || rules.units[&unit.kind].domain == Domain::Air
-                    || rules.units[&unit.kind].class == UnitClass::GiantDeathRobot)
+                    || rules.units[unit.kind.as_str()].domain == Domain::Air
+                    || rules.units[unit.kind.as_str()].class == UnitClass::GiantDeathRobot)
         {
             return Err("invalid military formation".into());
         }
@@ -1445,7 +1447,7 @@ pub fn observe(rules: &Ruleset, game: &Game, actor: PlayerId) -> Observation {
             .map(|(id, u)| {
                 let naval = rules
                     .units
-                    .get(&u.kind)
+                    .get(u.kind.as_str())
                     .is_some_and(|d| d.domain == Domain::Sea);
                 let limit =
                     if player.kind == PlayerKind::CityState
@@ -1593,7 +1595,7 @@ impl FormationPlan {
         let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
         let first = own(survivor).ok_or(error)?;
         let second = own(consumed).ok_or(error)?;
-        let definition = rules.units.get(&first.kind).ok_or(error)?;
+        let definition = rules.units.get(first.kind.as_str()).ok_or(error)?;
         let domain = definition.domain;
         if survivor == consumed
             || first.movement.is_empty()
@@ -1700,8 +1702,8 @@ pub fn grant_formation(
 ) -> Result<(), String> {
     let u = game.units.get(id).ok_or("missing formation unit")?;
     if !military(rules, u)
-        || rules.units[&u.kind].domain == Domain::Air
-        || rules.units[&u.kind].class == UnitClass::GiantDeathRobot
+        || rules.units[u.kind.as_str()].domain == Domain::Air
+        || rules.units[u.kind.as_str()].class == UnitClass::GiantDeathRobot
         || formation(game, id) >= value.size()
     {
         return Err("formation grant is unavailable for this unit".into());
@@ -1762,7 +1764,7 @@ pub fn capturable_civilian(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
             && civilian(rules, u)
             && rules
                 .units
-                .get(&u.kind)
+                .get(u.kind.as_str())
                 .is_some_and(|d| d.can_found || d.can_improve)
             && !crate::trade::is_active_trader(game, id)
     })
@@ -1874,13 +1876,13 @@ pub(crate) fn observed_hostile_entry_for(
 fn targets_guarded_support(rules: &Ruleset, u: &Unit) -> bool {
     rules
         .unique_content
-        .get(&u.kind)
+        .get(u.kind.as_str())
         .and_then(|d| d.replaces.as_deref())
         .unwrap_or(&u.kind)
         == "spec_ops"
         || rules
             .units
-            .get(&u.kind)
+            .get(u.kind.as_str())
             .is_some_and(|d| matches!(d.class, UnitClass::AirFighter | UnitClass::AirBomber))
 }
 /// Ordinary attacks must engage the military defender protecting a support unit.
@@ -1899,7 +1901,7 @@ pub fn support_attack_allowed(
     };
     !rules
         .units
-        .get(&v.kind)
+        .get(v.kind.as_str())
         .is_some_and(|d| d.class == UnitClass::Support)
         || targets_guarded_support(rules, u)
         || !game.units.iter().any(|(_, guard)| {
@@ -1911,7 +1913,7 @@ pub fn support_attack_allowed(
                 && military(rules, guard)
                 && rules
                     .units
-                    .get(&guard.kind)
+                    .get(guard.kind.as_str())
                     .is_some_and(|d| d.domain != Domain::Air)
         })
 }

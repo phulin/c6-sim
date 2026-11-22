@@ -204,7 +204,7 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             .filter(|_| {
                 rules
                     .units
-                    .get(&unit.kind)
+                    .get(unit.kind.as_str())
                     .is_some_and(|definition| definition.domain != crate::rules::Domain::Air)
             })
             .copied()
@@ -610,7 +610,7 @@ fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let unit = game.units.get_mut(id).unwrap();
         if unit.fortified
             && unit.activity == crate::model::UnitActivity::Idle
-            && rules.units[&unit.kind].can_fortify
+            && rules.units[unit.kind.as_str()].can_fortify
         {
             unit.fortified_turns = unit.fortified_turns.saturating_add(1).min(2);
         }
@@ -635,7 +635,7 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
 
     let unit = game.units.get(id)?;
     let actor = unit.owner;
-    let definition = rules.units.get(&unit.kind)?;
+    let definition = rules.units.get(unit.kind.as_str())?;
     let deployed = crate::air::deployed(game, id);
     // Older snapshots could store an eligible flag for an ordinary deployed aircraft.
     if deployed && !crate::tactics::heals_after_attack(game, id) {

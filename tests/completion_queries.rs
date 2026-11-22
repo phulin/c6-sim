@@ -28,7 +28,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, PlayerId) {
     for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
     game.board = Board::new(12, 12, false, Plot::default());
     game.cities = Store::default();
-    game.units = Store::default();
+    game.units = Default::default();
     game.districts = Store::default();
     game.trade_routes = Store::default();
     game.systems.geography = Default::default();

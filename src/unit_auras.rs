@@ -27,7 +27,7 @@ impl<'a> UnitAuraRecipient<'a> {
                 owner: unit.owner,
                 plot: unit.plot,
             },
-            definition: rules.units.get(&unit.kind)?,
+            definition: rules.units.get(unit.kind.as_str())?,
         })
     }
 
@@ -129,7 +129,7 @@ fn strongest_bonuses<const N: usize>(
         .iter()
         .filter_map(|source_id| {
             let source = game.units.get(*source_id)?;
-            let definition = rules.units.get(&source.kind)?;
+            let definition = rules.units.get(source.kind.as_str())?;
             let location = RecipientLocation {
                 owner: source.owner,
                 plot: source.plot,
@@ -181,7 +181,7 @@ pub(crate) fn start_movement_bonuses(
         if unit.owner != owner || unit.hp <= 0 {
             continue;
         }
-        let Some(definition) = rules.units.get(&unit.kind) else {
+        let Some(definition) = rules.units.get(unit.kind.as_str()) else {
             continue;
         };
         let installed = definition

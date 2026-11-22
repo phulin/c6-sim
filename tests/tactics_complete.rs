@@ -95,7 +95,7 @@ fn all_ordinary_promotion_trees_reachable_and_class_specific() {
             .0
             .clone();
         let u = g.units.get_mut(id).unwrap();
-        u.kind = kind;
+        u.kind = kind.into();
         u.promotions.clear();
         assert_eq!(tactics::promotion_choices(&r, u).len(), 2);
         for _ in 0..7 {

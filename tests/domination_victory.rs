@@ -83,7 +83,7 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
                 .copied()
                 .find(|&unit| {
                     let kind = &sim.game.units.get(unit).unwrap().kind;
-                    sim.rules.units[kind].can_found == can_found
+                    sim.rules.units[kind.as_str()].can_found == can_found
                 })
                 .unwrap()
         });

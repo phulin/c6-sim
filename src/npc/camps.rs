@@ -76,7 +76,7 @@ impl RaidRoster {
             else {
                 continue;
             };
-            let Some(def) = rules.units.get(&unit.kind) else {
+            let Some(def) = rules.units.get(unit.kind.as_str()) else {
                 continue;
             };
             let remaining = match raid_slot(camp.kind, &unit.kind, def) {

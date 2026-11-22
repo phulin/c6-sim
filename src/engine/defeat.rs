@@ -63,7 +63,7 @@ pub(crate) fn resolve(
     ];
     let victim_formation = crate::tactics::formation(game, victim_id);
     let prize_chance = naval_prize_chance(rules, game, &victim, victim_formation, killer);
-    let strength = rules.units[&victim.kind].melee;
+    let strength = rules.units[victim.kind.as_str()].melee;
     let reward =
         crate::civilization::kill_yields(rules, game.players.get(killer.actor).unwrap(), strength);
     let player = game.players.get_mut(killer.actor).unwrap();
@@ -79,10 +79,10 @@ pub(crate) fn resolve(
             game,
             killer.actor,
             crate::research_boosts::Event::CombatKill {
-                attacker_kind: unit.kind.clone(),
-                attacker_class: rules.units[&unit.kind].class,
-                victim_kind: victim.kind.clone(),
-                victim_class: rules.units[&victim.kind].class,
+                attacker_kind: unit.kind.to_string(),
+                attacker_class: rules.units[unit.kind.as_str()].class,
+                victim_kind: victim.kind.to_string(),
+                victim_class: rules.units[victim.kind.as_str()].class,
                 victim_barbarian: game
                     .players
                     .get(victim.owner)
@@ -106,12 +106,12 @@ pub(crate) fn resolve(
                 .unit
                 .as_ref()
                 .map(|(_, unit)| super::events::CombatKiller {
-                    kind: unit.kind.clone(),
+                    kind: unit.kind.to_string(),
                     levied: killer.levied,
                 }),
             victim_owner: victim.owner,
             participant_eras: Some(participant_eras),
-            victim_kind: victim.kind.clone(),
+            victim_kind: victim.kind.to_string(),
             victim_strength: strength,
             plot: victim.plot,
         },
@@ -174,8 +174,8 @@ fn naval_prize_chance(
     killer: &Killer,
 ) -> Option<u32> {
     let (id, attacker) = killer.unit.as_ref()?;
-    let own = rules.units.get(&attacker.kind)?;
-    let target = rules.units.get(&victim.kind)?;
+    let own = rules.units.get(attacker.kind.as_str())?;
+    let target = rules.units.get(victim.kind.as_str())?;
     if !killer.initiated_attack
         || !own.naval_prize_capture
         || own.domain != Domain::Sea
@@ -218,7 +218,7 @@ fn naval_prize_plot(
 ) -> Option<PlotId> {
     let (attacker, _) = killer.unit.as_ref()?;
     let capabilities = crate::query::movement_capabilities(rules, game, *attacker)?;
-    let class = rules.units.get(&victim.kind)?.class;
+    let class = rules.units.get(victim.kind.as_str())?.class;
     let mut neighbors = game.board.neighbors(victim.plot);
     neighbors.sort();
     std::iter::once(victim.plot).chain(neighbors).find(|plot| {

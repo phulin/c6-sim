@@ -148,7 +148,7 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         let occupancy: BTreeSet<_> = game
             .units
             .iter()
-            .map(|(_, u)| (u.plot, query::stacking_layer(rules.units[&u.kind].class)))
+            .map(|(_, u)| (u.plot, query::stacking_layer(rules.units[u.kind.as_str()].class)))
             .collect();
         assert_eq!(occupancy.len(), units);
         let sim = Simulator::new(rules.clone(), game).unwrap();

@@ -17,7 +17,7 @@ fn fixture() -> (Ruleset, Game, PlayerId) {
     let p = g.active_player;
     for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     g.board = Board::new(12, 12, false, Plot::default());
-    g.units = Store::default();
+    g.units = Default::default();
     g.world.camps.clear();
     g.systems.npc.villages.clear();
     g.cities = Store::default();
@@ -595,7 +595,7 @@ fn sight_radius_matches_canonical_rays_on_narrow_and_wide_boards() {
     let range = rules.units["scout"].sight;
     for (width, wrap_x) in [(1, true), (4, true), (5, true), (12, true), (12, false)] {
         game.board = Board::new(width, 6, wrap_x, Plot::default());
-        game.units = Store::default();
+        game.units = Default::default();
         game.players.get_mut(player).unwrap().units.clear();
         for (index, tile) in game.board.plots.iter_mut().enumerate() {
             tile.hills = index % 5 == 3;

@@ -240,7 +240,7 @@ fn npc_policy_resolves_its_pending_civilian_disposition() {
         .units
         .iter()
         .find(|(_, unit)| {
-            unit.owner == PlayerId(1) && rules.units[&unit.kind].class == UnitClass::Civilian
+            unit.owner == PlayerId(1) && rules.units[unit.kind.as_str()].class == UnitClass::Civilian
         })
         .unwrap()
         .0;

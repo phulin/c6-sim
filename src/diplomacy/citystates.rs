@@ -219,7 +219,7 @@ fn levy_units<'a>(
         .iter()
         .filter(move |(_, u)| u.owner == city_state)
         .filter_map(move |(id, u)| {
-            let d = rules.units.get(&u.kind)?;
+            let d = rules.units.get(u.kind.as_str())?;
             (!matches!(
                 d.class,
                 crate::rules::UnitClass::Civilian | crate::rules::UnitClass::Religious

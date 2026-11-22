@@ -192,7 +192,7 @@ fn deity_roles_drive_starting_rosters_walls_combat_and_xp() {
             let unit = hard.units.get(id).unwrap();
             (
                 unit.plot,
-                query::stacking_layer(rules.units[&unit.kind].class),
+                query::stacking_layer(rules.units[unit.kind.as_str()].class),
             )
         })
         .collect();
@@ -558,7 +558,7 @@ fn camp_reward_follows_the_human_seat_and_game_speed() {
             .iter()
             .find(|(_, u)| {
                 u.owner == actor
-                    && rules.units[&u.kind]
+                    && rules.units[u.kind.as_str()]
                         .attack_modes
                         .contains(&AttackMode::Melee)
             })

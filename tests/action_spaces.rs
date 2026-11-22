@@ -713,7 +713,9 @@ fn city_economy_choices_from_owned_facts_pass_authoritative_preflight() {
     let settler = game
         .units
         .iter()
-        .find(|(_, u)| u.owner == actor && rules.units.get(&u.kind).is_some_and(|d| d.can_found))
+        .find(|(_, u)| {
+            u.owner == actor && rules.units.get(u.kind.as_str()).is_some_and(|d| d.can_found)
+        })
         .unwrap()
         .0;
     let mut sim = Simulator::new(rules.clone(), game).unwrap();

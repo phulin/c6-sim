@@ -950,7 +950,7 @@ fn mission_effects_rng_and_promotion() {
                         PlayerKind::Barbarian
                     );
                     assert_eq!(
-                        r.units[&unit.kind].class,
+                        r.units[unit.kind.as_str()].class,
                         c6_sim::rules::UnitClass::AntiCavalry
                     );
                 }

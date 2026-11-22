@@ -85,7 +85,7 @@ pub fn validate(r: &Ruleset, g: &Game, actor: PlayerId, cmd: &Command) -> Result
             let u = unit(*id).ok_or("unit not ready")?;
             if !has(r, p, Trait::ThirtySixStratagems)
                 || r.units
-                    .get(&u.kind)
+                    .get(u.kind.as_str())
                     .is_none_or(|d| d.class != UnitClass::Melee)
             {
                 return Err("Qin Unifier requires a melee unit".into());
