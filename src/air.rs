@@ -349,15 +349,36 @@ pub fn can_deploy(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -
     })
 }
 
-pub(crate) fn recruitment_aerodrome(game: &Game, city: CityId) -> Option<DistrictId> {
+fn completed_aerodrome(game: &Game, city: CityId) -> Option<DistrictId> {
     game.cities.get(city)?.districts.iter().copied().find(|id| {
         game.districts.get(*id).is_some_and(|d| {
-            d.city == city && d.kind == "aerodrome" && crate::production::district_operational(d)
+            d.city == city && d.kind == "aerodrome" && crate::production::district_completed(d)
         })
     })
 }
 
-/// Recruitment uses the city's Aerodrome first, then its own City Center.
+pub(crate) fn check_training(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+) -> Result<(), &'static str> {
+    let (base, (owner, plot, capacity)) = completed_aerodrome(game, city)
+        .map(Base::Aerodrome)
+        .and_then(|base| base_info(rules, game, base).map(|info| (base, info)))
+        .ok_or("aircraft training requires an operational Aerodrome in this city")?;
+    if fallout_at(game, plot) {
+        return Err("the Aerodrome is contaminated by fallout");
+    }
+    if owner.is_some_and(|actor| !has_base_access(rules, game, actor, base, owner, plot)) {
+        return Err("the Aerodrome is occupied by an enemy combat unit");
+    }
+    if occupancy(game, base) >= capacity {
+        return Err("the Aerodrome has no free aircraft slots");
+    }
+    Ok(())
+}
+
+/// Deployment tries the city's Aerodrome and can fall back to its City Center.
 pub(crate) fn recruitment_slots(
     rules: &Ruleset,
     game: &Game,
@@ -365,13 +386,14 @@ pub(crate) fn recruitment_slots(
     occupied: impl Fn(Base) -> usize,
     access_index: Option<&BaseAccessIndex<'_>>,
 ) -> impl Iterator<Item = (Base, PlotId)> {
-    recruitment_aerodrome(game, city)
+    completed_aerodrome(game, city)
         .into_iter()
         .flat_map(move |id| [Base::Aerodrome(id), Base::City(city)])
         .filter_map(move |base| {
             let (owner, plot, capacity) = base_info(rules, game, base)?;
             let actor = owner?;
             (occupied(base) < capacity
+                && (!matches!(base, Base::Aerodrome(_)) || !fallout_at(game, plot))
                 && access_index.map_or_else(
                     || has_base_access(rules, game, actor, base, owner, plot),
                     |index| index.allows(base, owner, plot),

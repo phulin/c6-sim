@@ -2259,6 +2259,9 @@ fn aircraft_recruitment_requires_its_own_completed_operational_aerodrome() {
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
     check(&sim, false);
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
+    sim.game.systems.air.fallout.insert(plot, sim.game.turn + 1);
+    check(&sim, false);
+    sim.game.systems.air.fallout.remove(&plot);
     check(&sim, true);
 
     sim.game
@@ -2271,8 +2274,12 @@ fn aircraft_recruitment_requires_its_own_completed_operational_aerodrome() {
 }
 
 #[test]
-fn aircraft_recruitment_prefers_distant_aerodrome_and_falls_back_to_its_city_center() {
-    use c6_sim::{engine, production, query};
+fn aircraft_training_uses_its_aerodrome_slots_even_when_the_city_center_is_free() {
+    use c6_sim::{
+        engine,
+        production::{self, QueueEdit},
+        query,
+    };
 
     let (mut sim, home, plot) = recruitment_fixture();
     let actor = sim.game.active_player;
@@ -2285,10 +2292,11 @@ fn aircraft_recruitment_prefers_distant_aerodrome_and_falls_back_to_its_city_cen
         pillaged: false,
     });
     let blocker = unit(&mut sim.game, 1, "warrior", plot.0);
-    assert_eq!(
-        query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
-        Some(PlotId(0))
-    );
+    sim.game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = false;
+    assert!(sim.validate(actor, &select).is_ok());
+    sim.game.diplomacy.relation_mut(actor, PlayerId(1)).at_war = true;
+    assert!(!recruitment_advertised(&sim, &select));
+    assert!(sim.validate(actor, &select).is_err());
     sim.game.units.get_mut(blocker).unwrap().plot = sim.game.board.ids().last().unwrap();
     assert_eq!(
         query::deployment_plot(&sim.rules, &sim.game, home, "biplane"),
@@ -2307,43 +2315,47 @@ fn aircraft_recruitment_prefers_distant_aerodrome_and_falls_back_to_its_city_cen
     assert_eq!(sim.game.units.get(first).unwrap().plot, plot);
     assert_eq!(sim.game.systems.air.aircraft[&first].base, base);
 
+    let append = Core::EditProductionQueue {
+        city: home,
+        edit: QueueEdit::Append { item: item.clone() },
+    };
+    sim.execute(actor, select.clone()).unwrap();
+    sim.execute(actor, append.clone()).unwrap();
+    production::add(&sim.rules, &mut sim.game, home, cost / 2).unwrap();
+
     let capacity = air::base_info(&sim.rules, &sim.game, base).unwrap().2;
     for _ in 1..capacity {
         sim.execute(actor, purchase.clone()).unwrap();
         let newest = *sim.game.players.get(actor).unwrap().units.last().unwrap();
         assert_eq!(sim.game.systems.air.aircraft[&newest].base, base);
     }
-    assert!(recruitment_advertised(&sim, &purchase));
-    sim.execute(actor, purchase.clone()).unwrap();
-    let fallback = *sim.game.players.get(actor).unwrap().units.last().unwrap();
-    assert_eq!(sim.game.units.get(fallback).unwrap().plot, PlotId(0));
-    assert_eq!(
-        sim.game.systems.air.aircraft[&fallback].base,
-        Base::City(home)
-    );
+    assert!(air::can_deploy(&sim.rules, &sim.game, actor, PlotId(0)));
     assert!(air::can_deploy(&sim.rules, &sim.game, actor, airstrip));
-    assert!(!recruitment_advertised(&sim, &purchase));
     let before = sim.game.players.get(actor).unwrap();
     let (gold, resources) = (before.gold, before.resources.clone());
-    assert!(sim.execute(actor, purchase).is_err());
+    assert!(!recruitment_advertised(&sim, &append));
+    assert!(sim.validate(actor, &append).is_err());
+
+    production::add(&sim.rules, &mut sim.game, home, cost).unwrap();
+    let city = sim.game.cities.get(home).unwrap();
+    assert!(city.production.is_none());
+    assert!(city.production_bank.queue.is_empty());
+    assert_eq!(city.production_bank.invested(&item), cost / 2);
+
+    assert!(query::can_produce(&sim.rules, &sim.game, home, &item).is_err());
+    assert!(query::can_purchase(&sim.rules, &sim.game, home, &item, false).is_err());
+    for order in [select, purchase, append] {
+        assert!(!recruitment_advertised(&sim, &order));
+        assert!(sim.execute(actor, order).is_err());
+    }
     let after = sim.game.players.get(actor).unwrap();
     assert_eq!((after.gold, &after.resources), (gold, &resources));
-
-    assert!(recruitment_advertised(&sim, &select));
-    sim.execute(actor, select).unwrap();
-    production::add(&sim.rules, &mut sim.game, home, cost).unwrap();
-    assert!(!engine::complete_city_production(
-        &sim.rules,
-        &mut sim.game,
-        home,
-        &mut Vec::new()
-    ));
-    assert_eq!(production::progress(&sim.game, home), cost);
+    assert_eq!(sim.game.cities.get(home).unwrap().production, None);
     air::validate_state(&sim.rules, &sim.game).unwrap();
 }
 
 #[test]
-fn aircraft_recruitment_preserves_active_and_queued_orders_through_pillage() {
+fn aircraft_training_drops_invalid_orders_on_production_update_and_keeps_banked_work() {
     use c6_sim::{
         engine,
         production::{self, QueueEdit},
@@ -2358,14 +2370,19 @@ fn aircraft_recruitment_preserves_active_and_queued_orders_through_pillage() {
         city: home,
         edit: QueueEdit::Append { item: item.clone() },
     };
-    let retry = Core::EditProductionQueue {
-        city: home,
-        edit: QueueEdit::Retry,
-    };
-    sim.execute(actor, select).unwrap();
+    sim.execute(actor, select.clone()).unwrap();
     sim.execute(actor, append.clone()).unwrap();
+    let next = Production::Building("monument".into());
+    sim.execute(
+        actor,
+        Core::EditProductionQueue {
+            city: home,
+            edit: QueueEdit::Append { item: next.clone() },
+        },
+    )
+    .unwrap();
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, home, &item).unwrap();
-    production::add(&sim.rules, &mut sim.game, home, cost).unwrap();
+    production::add(&sim.rules, &mut sim.game, home, cost / 2).unwrap();
     let invested = sim
         .game
         .cities
@@ -2380,47 +2397,29 @@ fn aircraft_recruitment_preserves_active_and_queued_orders_through_pillage() {
     assert!(sim.validate(actor, &append).is_err());
 
     let before = sim.game.players.get(actor).unwrap().resources["oil"];
-    sim.execute(actor, Core::EndTurn).unwrap();
-    let city = sim.game.cities.get(home).unwrap();
-    assert_eq!(city.production.as_ref(), Some(&item));
     assert_eq!(
-        city.production_bank.queue.as_slice(),
-        std::slice::from_ref(&item)
+        sim.game.cities.get(home).unwrap().production.as_ref(),
+        Some(&item)
     );
+    owner_activation::next_activation(&mut sim, actor);
+    let city = sim.game.cities.get(home).unwrap();
+    assert_eq!(city.production.as_ref(), Some(&next));
+    assert!(city.production_bank.queue.is_empty());
     let retained = city.production_bank.investment(&item).unwrap();
+    assert_eq!(retained.invested, invested.invested);
     assert_eq!(retained.upfront_resources, invested.upfront_resources);
-    assert!(retained.invested >= invested.invested);
+    assert_eq!(retained.started_turn, invested.started_turn);
+    assert_eq!(city.production_bank.invested(&next), 0);
     assert!(sim.game.systems.air.aircraft.is_empty());
 
-    sim.game.active_player = actor;
-    sim.execute(
-        actor,
-        Core::EditProductionQueue {
-            city: home,
-            edit: QueueEdit::RemoveActive,
-        },
-    )
-    .unwrap();
-    assert!(!recruitment_advertised(&sim, &retry));
-    assert!(sim.validate(actor, &retry).is_err());
-    assert_eq!(
-        sim.game
-            .cities
-            .get(home)
-            .unwrap()
-            .production_bank
-            .queue
-            .as_slice(),
-        std::slice::from_ref(&item)
-    );
-
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
-    assert!(recruitment_advertised(&sim, &retry));
-    sim.execute(actor, retry).unwrap();
+    assert!(recruitment_advertised(&sim, &select));
+    sim.execute(actor, select).unwrap();
     assert_eq!(
         sim.game.players.get(actor).unwrap().resources["oil"],
         before
     );
+    production::add(&sim.rules, &mut sim.game, home, cost - invested.invested).unwrap();
     assert!(engine::complete_city_production(
         &sim.rules,
         &mut sim.game,
@@ -2431,6 +2430,69 @@ fn aircraft_recruitment_preserves_active_and_queued_orders_through_pillage() {
         sim.game.systems.air.aircraft.values().next().unwrap().base,
         Base::Aerodrome(district)
     );
+}
+
+#[test]
+fn ready_aircraft_work_resolves_when_the_aerodrome_cannot_deploy() {
+    use c6_sim::{
+        engine,
+        production::{self, QueueEdit},
+        query,
+    };
+
+    for center_occupied in [false, true] {
+        let (mut sim, home, plot) = recruitment_fixture();
+        let actor = sim.game.active_player;
+        let district = aerodrome(&mut sim.game, home, plot);
+        let (item, select, _) = biplane_recruitment(home);
+        sim.execute(actor, select).unwrap();
+        let next = Production::Building("monument".into());
+        sim.execute(
+            actor,
+            Core::EditProductionQueue {
+                city: home,
+                edit: QueueEdit::Append { item: next.clone() },
+            },
+        )
+        .unwrap();
+        let cost = query::production_cost_in_city(&sim.rules, &sim.game, home, &item).unwrap();
+        production::add(&sim.rules, &mut sim.game, home, cost + 100).unwrap();
+
+        if center_occupied {
+            let parked = unit(&mut sim.game, actor.0, "biplane", 0);
+            sim.game.systems.air.aircraft.insert(
+                parked,
+                air::Aircraft {
+                    base: Base::City(home),
+                    patrol: None,
+                },
+            );
+        }
+        sim.game.districts.get_mut(district).unwrap().pillaged = true;
+        let mut events = Vec::new();
+        assert!(engine::complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            home,
+            &mut events
+        ));
+        let city = sim.game.cities.get(home).unwrap();
+        assert_eq!(city.production.as_ref(), Some(&next));
+        assert!(city.production_bank.investment(&item).is_none());
+        assert_eq!(city.production_bank.invested(&next), 100);
+        assert_eq!(sim.game.systems.air.aircraft.len(), 1);
+        assert_eq!(
+            sim.game.systems.air.aircraft.values().next().unwrap().base,
+            Base::City(home)
+        );
+        assert_eq!(
+            events
+                .iter()
+                .any(|event| event.contains("without a legal deployment slot")),
+            center_occupied
+        );
+        air::validate_state(&sim.rules, &sim.game).unwrap();
+    }
 }
 
 fn airlift_order(unit: UnitId, airport: DistrictId, plot: u32) -> Command {

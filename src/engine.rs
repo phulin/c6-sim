@@ -180,7 +180,7 @@ pub fn transfer_city(
     crate::lifecycle::transfer_city(rules, game, city, new_owner)
 }
 
-/// Complete the selected item when its investment and deployment permit it.
+/// Resolve completion of the selected order once it has enough work.
 pub fn complete_city_production(
     rules: &Ruleset,
     game: &mut Game,
@@ -230,31 +230,43 @@ fn resolve_city_production(
     }
     let placement = if let Production::Unit(key) = &item {
         // Training checks run when work arrives. A ready front still tries to deploy.
-        let Some(deployment) =
-            crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str())
-        else {
+        let deployment =
+            crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str());
+        if deployment.is_none()
+            && !rules
+                .units
+                .get(key.as_str())
+                .is_some_and(|unit| unit.domain == crate::rules::Domain::Air)
+        {
             return ProductionResolution::DeploymentBlocked;
-        };
-        actions::CompletionPlacement::Unit {
+        }
+        deployment.map(|deployment| actions::CompletionPlacement::Unit {
             deployment,
             defer_citizens,
-        }
+        })
     } else {
         if crate::query::can_continue_production(rules, game, city, &item).is_err() {
             return ProductionResolution::Unavailable;
         }
-        actions::CompletionPlacement::Default
+        Some(actions::CompletionPlacement::Default)
     };
     crate::production::finish(game, city, &item, cost).expect("ready production investment");
-    actions::complete_production(
-        rules,
-        game,
-        city,
-        item,
-        ProductionSource::Production,
-        placement,
-        trace,
-    );
+    if let Some(placement) = placement {
+        actions::complete_production(
+            rules,
+            game,
+            city,
+            item,
+            ProductionSource::Production,
+            placement,
+            trace,
+        );
+    } else {
+        trace.push(format!(
+            "City {} completed aircraft production without a legal deployment slot",
+            city.0
+        ));
+    }
     crate::production::advance_queue(rules, game, city);
     ProductionResolution::Completed
 }

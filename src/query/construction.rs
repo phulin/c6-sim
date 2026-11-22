@@ -203,7 +203,7 @@ fn unit_gate(
     game: &Game,
     city: CityId,
     kind: &str,
-    continuing: bool,
+    air_training: &OnceCell<Result<(), &'static str>>,
 ) -> Result<(), String> {
     let owner = game.cities.get(city).ok_or("unknown city")?.owner;
     if let Some(required) = missing_unit_local_building(rules, game, city, kind) {
@@ -222,15 +222,12 @@ fn unit_gate(
     if !crate::culture::unit_available(game, city, kind) {
         return Err("unit requires its domain recruitment or building".into());
     }
-    // An existing investment waits for physical deployment if its Aerodrome is pillaged.
-    if !continuing
-        && rules
-            .units
-            .get(kind)
-            .is_some_and(|d| d.domain == Domain::Air)
-        && crate::air::recruitment_aerodrome(game, city).is_none()
+    if rules
+        .units
+        .get(kind)
+        .is_some_and(|d| d.domain == Domain::Air)
     {
-        return Err("aircraft recruitment requires an operational Aerodrome in this city".into());
+        (*air_training.get_or_init(|| crate::air::check_training(rules, game, city)))?;
     }
     Ok(())
 }
@@ -297,7 +294,6 @@ fn city_facts<'a>(
     quotes: &super::PurchaseQuotes<'_>,
     city: CityId,
     items: impl IntoIterator<Item = &'a Production>,
-    continuing: bool,
 ) -> Option<CityConstructionFacts> {
     let (rules, game) = (quotes.rules, quotes.game);
     game.cities.get(city)?;
@@ -309,6 +305,7 @@ fn city_facts<'a>(
     // The observation catalog groups all formations of each unit kind.
     let mut last_unit_gate = None::<(&str, Result<(), String>)>;
     let mut unit_terms = None;
+    let air_training = OnceCell::new();
     let wall_upgrade = OnceCell::new();
     for item in items {
         match item {
@@ -319,7 +316,7 @@ fn city_facts<'a>(
                     _ => {
                         unit_terms = None;
                         &last_unit_gate
-                            .insert((kind, unit_gate(rules, game, city, kind, continuing)))
+                            .insert((kind, unit_gate(rules, game, city, kind, &air_training)))
                             .1
                     }
                 };
@@ -556,7 +553,7 @@ pub(crate) fn observe_facts_with_air_access(
                 .chain(rules.projects.keys().cloned().map(Production::Project))
                 .collect::<Vec<_>>()
         });
-        if let Some(mut city) = city_facts(&quotes, id, items, false) {
+        if let Some(mut city) = city_facts(&quotes, id, items) {
             city.district_purchase = district_purchase_terms(rules, game, id);
             city.air_deployment_plots = crate::air::recruitment_slots(
                 rules,
@@ -2059,7 +2056,7 @@ pub(crate) fn has_unit_order_for_quest(
                     .map(Production::Unit)
                     .filter(|item| crate::congress::production_allowed(rules, game, item))
                     .collect();
-                let Some(cf) = city_facts(&quotes, id, &successor_items, false) else {
+                let Some(cf) = city_facts(&quotes, id, &successor_items) else {
                     return false;
                 };
                 let facts = ConstructionFacts {
@@ -2938,16 +2935,7 @@ fn truth_acquisition_assessment(
     let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
     let orders = std::iter::once(item).chain(&successor_items);
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let mut cf = city_facts(
-        &quotes,
-        city,
-        orders.clone(),
-        matches!(
-            method,
-            AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit
-        ),
-    )
-    .ok_or("unknown city")?;
+    let mut cf = city_facts(&quotes, city, orders.clone()).ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
         && matches!(method, AcquisitionMethod::Purchase { .. })
     {
@@ -3035,7 +3023,7 @@ pub fn canal_wonder_plans(
         return vec![];
     };
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let Some(cf) = city_facts(&quotes, city, &[], false) else {
+    let Some(cf) = city_facts(&quotes, city, &[]) else {
         return vec![];
     };
     let facts = placement_facts(game, c.owner);
@@ -3065,7 +3053,7 @@ pub(crate) fn truth_wonder_placement(
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
     let quotes = super::PurchaseQuotes::new(rules, game, c.owner);
-    let cf = city_facts(&quotes, city, &[], false).ok_or("unknown city")?;
+    let cf = city_facts(&quotes, city, &[]).ok_or("unknown city")?;
     let mut facts = placement_facts(game, c.owner);
     if crate::culture::protected_plot(game, plot) {
         facts.protected_plots.insert(plot);
