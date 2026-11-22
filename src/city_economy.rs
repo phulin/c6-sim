@@ -7,7 +7,7 @@ use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use assignments::add_citizen_yields;
+pub(crate) use assignments::{CityJobs, add_citizen_yields};
 pub use assignments::{assign_citizens, citizen_tiles, specialist_yields};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

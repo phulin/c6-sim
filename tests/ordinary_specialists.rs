@@ -1521,3 +1521,52 @@ fn meltdown_counts_current_balanced_workers_before_fallout() {
     );
     assert_eq!(sim.game.cities.get(city).unwrap().population, 1);
 }
+
+#[test]
+fn granary_food_uses_opening_balanced_jobs_until_reassignment() {
+    let (mut sim, actor, city, [gold, silver, grain]) = balanced_fixture(
+        2,
+        [
+            y(0, 0, 5_000, 0, 0, 0),
+            y(100, 0, 3_700, 0, 0, 0),
+            y(200, 0, 0, 0, 0, 0),
+        ],
+    );
+    sim.game.cities.get_mut(city).unwrap().food = 0;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("pottery".into());
+    choose_required(&mut sim, actor);
+    let production = Production::Building("granary".into());
+    let cost =
+        c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &production).unwrap();
+    sim.execute(actor, Command::SetProduction { city, production })
+        .unwrap();
+    c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+
+    let initial_yields = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+    assert_eq!(initial_yields.food, 400);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().worked_plots,
+        [gold, grain].into()
+    );
+
+    sim.execute(actor, Command::EndTurn).unwrap();
+    while sim.game.active_player != actor {
+        let active = sim.game.active_player;
+        choose_required(&mut sim, active);
+        sim.execute(active, Command::EndTurn).unwrap();
+    }
+
+    let c = sim.game.cities.get(city).unwrap();
+    assert_eq!(c.population, 2);
+    assert_eq!(c.food, 100);
+    assert_eq!(c.worked_plots, [gold, silver].into());
+    assert_eq!(
+        c6_sim::query::city_yields(&sim.rules, &sim.game, city).food,
+        400
+    );
+}

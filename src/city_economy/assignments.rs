@@ -38,6 +38,7 @@ struct Assignments {
     ranked_tiles: Vec<RankedJob>,
     specialists: Yields,
     unemployed: u32,
+    opening_jobs: Option<CityJobs>,
 }
 
 impl Assignments {
@@ -55,6 +56,41 @@ impl Assignments {
     }
 }
 
+/// Work selected before Production and revalued for Growth after completion.
+pub(crate) struct CityJobs(Vec<(Job, u32)>);
+
+impl CityJobs {
+    pub(crate) fn revalue(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        mut remaining: u32,
+        mut total: Yields,
+    ) -> Yields {
+        let mut specialists = Yields::ZERO;
+        // Preserve lock, explicit specialist and automatic rank priority if
+        // training a Settler reduced the number of citizens before Growth.
+        for &(job, opening_count) in &self.0 {
+            if remaining == 0 {
+                break;
+            }
+            let count = opening_count.min(remaining);
+            remaining -= count;
+            match job {
+                Job::Tile(plot) => total += worked_plot_yields(rules, game, city, plot),
+                Job::District { id, .. } => {
+                    if let Some(district) = game.districts.get(id).filter(|d| d.city == city) {
+                        let (slots, yields) = specialists::jobs(rules, district);
+                        specialists += specialist_output(yields, count.min(slots));
+                    }
+                }
+            }
+        }
+        total + specialists
+    }
+}
+
 pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
     assess(
         rules,
@@ -62,6 +98,7 @@ pub fn citizen_tiles(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> 
         city,
         workable_plots_with_rules(rules, game, city),
         None,
+        false,
     )
     .plots()
     .collect()
@@ -74,6 +111,7 @@ pub fn specialist_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
         city,
         workable_plots_with_rules(rules, game, city),
         None,
+        false,
     )
     .specialists
 }
@@ -84,13 +122,15 @@ pub(crate) fn add_citizen_yields(
     city: CityId,
     inputs: &CityYieldInputs<'_>,
     total: &mut Yields,
-) {
+    capture_jobs: bool,
+) -> Option<CityJobs> {
     let assignments = assess(
         rules,
         game,
         city,
         workable_plots_with_rules(rules, game, city),
         Some(inputs),
+        capture_jobs,
     );
     // Keep saturating addition in tile order, followed by the specialist component.
     for plot in assignments.locked {
@@ -104,6 +144,7 @@ pub(crate) fn add_citizen_yields(
         gold: (i64::from(assignments.unemployed) * 100).min(i64::from(i32::MAX)) as i32,
         ..Yields::ZERO
     };
+    assignments.opening_jobs
 }
 
 fn assess(
@@ -112,6 +153,7 @@ fn assess(
     city: CityId,
     workable: Vec<PlotId>,
     inputs: Option<&CityYieldInputs<'_>>,
+    capture_jobs: bool,
 ) -> Assignments {
     let Some(c) = game.cities.get(city) else {
         return Assignments::default();
@@ -124,6 +166,8 @@ fn assess(
         .filter(|p| *p != c.plot && workable.contains(p))
         .take(c.population as usize)
         .collect();
+    let mut opening_jobs =
+        capture_jobs.then(|| CityJobs(locked.iter().map(|&plot| (Job::Tile(plot), 1)).collect()));
     let mut remaining = c.population - locked.len() as u32;
     let mut specialist_yields = Yields::ZERO;
     if let Some(state) = state {
@@ -137,6 +181,11 @@ fn assess(
                 let (slots, yields) = specialists::jobs(rules, district);
                 let count = requested.min(slots).min(remaining);
                 specialist_yields += specialist_output(yields, count);
+                if let Some(jobs) = &mut opening_jobs
+                    && count > 0
+                {
+                    jobs.0.push((Job::District { id, slots }, count));
+                }
                 remaining -= count;
             }
         }
@@ -237,6 +286,9 @@ fn assess(
         .into_iter()
         .filter_map(|(index, Reverse(count))| {
             let work = ranked[index];
+            if let Some(jobs) = &mut opening_jobs {
+                jobs.0.push((work.job, count));
+            }
             match work.job {
                 Job::Tile(_) => Some(work),
                 Job::District { .. } => {
@@ -251,6 +303,7 @@ fn assess(
         ranked_tiles,
         specialists: specialist_yields,
         unemployed,
+        opening_jobs,
     }
 }
 
@@ -372,7 +425,9 @@ fn best_food_jobs(
 pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
     let workable = workable_plots_with_rules(rules, game, city);
     normalize(rules, game, city, &workable);
-    let plots = assess(rules, game, city, workable, None).plots().collect();
+    let plots = assess(rules, game, city, workable, None, false)
+        .plots()
+        .collect();
     if let Some(c) = game.cities.get_mut(city) {
         c.worked_plots = plots;
     }
