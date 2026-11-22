@@ -525,13 +525,12 @@ pub fn district_adjacency_percent(
         .sum()
 }
 pub fn unit_maintenance_reduction(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+    use crate::modifier::{Operation, Value};
     active_policy_effects(rules, game, actor)
-        .map(|e| {
-            if let PolicyEffect::UnitMaintenanceReduction(n) = e {
-                *n
-            } else {
-                0
-            }
+        .flat_map(|effect| effect.unit_gold_maintenance_operations(None))
+        .filter_map(|operation| match operation {
+            Operation::Add(Value::UnitGoldMaintenanceReduction(amount)) => Some(amount),
+            _ => None,
         })
         .sum()
 }

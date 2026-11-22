@@ -131,6 +131,8 @@ pub enum RecipientCondition {
     UnitClass(UnitClass),
     /// Matches the unit's current definition key.
     UnitKind(Key),
+    /// A military-class unit with positive melee, ranged, or bombard strength.
+    MilitaryCombatUnit,
     /// The plot belongs to the unit's owner, an active ally, or a City-State
     /// whose Suzerain is the unit's owner.
     UnitInFriendlyTerritory,
@@ -225,6 +227,10 @@ pub enum Value {
         percent: i32,
     },
     Gold(i32),
+    /// Gold in hundredths deducted once per unit after formation scaling and surcharges.
+    UnitGoldMaintenanceReduction(i32),
+    /// Gold in hundredths charged once per unit after formation scaling.
+    UnitGoldMaintenanceSurcharge(i32),
     Science(i32),
     Culture(i32),
     Faith(i32),
@@ -389,6 +395,8 @@ impl WonderChannel {
                     | Value::Tourism { .. }
                     | Value::RenewablePower(_)
                     | Value::ItemProduction { .. }
+                    | Value::UnitGoldMaintenanceReduction(_)
+                    | Value::UnitGoldMaintenanceSurcharge(_)
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -721,6 +729,8 @@ impl Values {
             | Value::BuildCharges(_)
             | Value::Experience(_)
             | Value::RenewablePower(_)
+            | Value::UnitGoldMaintenanceReduction(_)
+            | Value::UnitGoldMaintenanceSurcharge(_)
             | Value::ItemProduction { .. }
             | Value::Tourism { .. } => return,
         };

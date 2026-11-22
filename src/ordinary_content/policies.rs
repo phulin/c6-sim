@@ -461,7 +461,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["levee_en_masse"],
-            effects: vec![UnitMaintenanceReduction(100)],
+            effects: vec![UnitGoldMaintenanceModifier(Rule {
+                recipient: RecipientKind::Unit,
+                conditions: vec![RecipientCondition::SameOwner],
+                operations: vec![Add(Value::UnitGoldMaintenanceReduction(100))],
+            })],
         },
         PolicyRule {
             key: "containment",
@@ -773,7 +777,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     class: None,
                     percent: 100,
                 },
-                CombatMaintenance(100),
+                UnitGoldMaintenanceModifier(Rule {
+                    recipient: RecipientKind::Unit,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::MilitaryCombatUnit,
+                    ],
+                    operations: vec![Add(Value::UnitGoldMaintenanceSurcharge(100))],
+                }),
             ],
         },
         PolicyRule {
@@ -1719,7 +1730,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![UnitMaintenanceReduction(200)],
+            effects: vec![UnitGoldMaintenanceModifier(Rule {
+                recipient: RecipientKind::Unit,
+                conditions: vec![RecipientCondition::SameOwner],
+                operations: vec![Add(Value::UnitGoldMaintenanceReduction(200))],
+            })],
         },
         PolicyRule {
             key: "liberalism",
@@ -3348,7 +3363,14 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                         class: None,
                         percent: 100,
                     },
-                    CombatMaintenance(200),
+                    UnitGoldMaintenanceModifier(Rule {
+                        recipient: RecipientKind::Unit,
+                        conditions: vec![
+                            RecipientCondition::SameOwner,
+                            RecipientCondition::MilitaryCombatUnit,
+                        ],
+                        operations: vec![Add(Value::UnitGoldMaintenanceSurcharge(200))],
+                    }),
                 ];
             }
             "collectivism" => {

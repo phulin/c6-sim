@@ -331,6 +331,99 @@ fn add_district(
 }
 
 #[test]
+fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scaling() {
+    use c6_sim::{
+        environment::Age,
+        model::Era,
+        ordinary_content::{PolicyEffect, unit_maintenance_reduction},
+    };
+
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let warrior = sim.game.players.get(actor).unwrap().units[0];
+    sim.game
+        .systems
+        .tactics
+        .units
+        .entry(warrior)
+        .or_default()
+        .formation = 2;
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .wildcard_slots = 1;
+    rules.units.get_mut("warrior").unwrap().maintenance = 101;
+    rules.units.get_mut("builder").unwrap().maintenance = 50;
+    let archer = rules.units.get_mut("archer").unwrap();
+    archer.melee = 0;
+    archer.maintenance = 0;
+    for kind in ["archer", "builder", "spy"] {
+        add_unit(&mut sim, actor, kind, center);
+    }
+    let upkeep = |sim: &Simulator| {
+        (
+            unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor),
+            unit_maintenance_reduction(&sim.rules, &sim.game, actor),
+        )
+    };
+    // 101 Gold hundredths become 152 in a Corps, alongside the Builder and Spy.
+    assert_eq!(upkeep(&sim), (602, 0));
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("state_workforce".into());
+    player.policies.insert("conscription".into());
+    assert_eq!(upkeep(&sim), (352, 100));
+
+    sim.game.world.era = Era::Industrial;
+    sim.game
+        .systems
+        .environment
+        .eras
+        .entry(actor)
+        .or_default()
+        .age = Age::Dark;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.policies.insert("elite_forces".into());
+    // Elite Forces adds 200 each to the Corps and the ranged-only Archer.
+    // The same card leaves the Spy and Builder exempt from its surcharge.
+    assert_eq!(upkeep(&sim), (652, 100));
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics.insert("mobilization".into());
+    player.policies.remove("conscription");
+    player.policies.insert("levee_en_masse".into());
+    assert_eq!(upkeep(&sim), (352, 200));
+
+    let rules = Arc::make_mut(&mut sim.rules);
+    for (key, effect) in [
+        ("elite_forces", r#"{"CombatMaintenance":200}"#),
+        ("levee_en_masse", r#"{"UnitMaintenanceReduction":200}"#),
+    ] {
+        rules.policies.get_mut(key).unwrap().effects =
+            vec![serde_json::from_str::<PolicyEffect>(effect).unwrap()];
+    }
+    assert_eq!(upkeep(&sim), (352, 200));
+
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.units.get_mut("warrior").unwrap().maintenance = i32::MAX;
+    rules.units.get_mut("spy").unwrap().maintenance = 399;
+    assert_eq!(
+        unit_economy::gold_maintenance(&rules.units["warrior"], 150, 200, 200),
+        i32::MAX - 200
+    );
+    assert_eq!(upkeep(&sim), (i32::MAX - 1, 200));
+
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("spy")
+        .unwrap()
+        .maintenance += 2;
+    assert_eq!(upkeep(&sim), (i32::MAX, 200));
+}
+
+#[test]
 fn strategic_income_connects_revealed_sites_and_applies_one_building_cap() {
     use c6_sim::model::{Improvement, Terrain};
     let (mut sim, actor, city) = fixture();

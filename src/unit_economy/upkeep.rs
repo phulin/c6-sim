@@ -2,6 +2,7 @@
 use crate::{
     ids::{PlayerId, UnitId},
     model::{Game, Key},
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     ordinary_content::{self, PolicyEffect},
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
 };
@@ -24,23 +25,105 @@ pub struct State {
     pub upkeep: BTreeMap<PlayerId, BTreeMap<Key, UpkeepFact>>,
 }
 
+impl Rule {
+    pub(crate) fn is_unit_gold_maintenance_rule(&self, rules: &Ruleset) -> bool {
+        use RecipientCondition::{MilitaryCombatUnit, SameOwner, UnitClass, UnitDomain, UnitKind};
+        self.recipient == RecipientKind::Unit
+            && self.conditions.contains(&SameOwner)
+            && self.conditions.iter().all(|condition| match condition {
+                SameOwner | MilitaryCombatUnit | UnitDomain(_) | UnitClass(_) => true,
+                UnitKind(kind) => rules.units.contains_key(kind),
+                _ => false,
+            })
+            && !self.operations.is_empty()
+            && self.operations.iter().all(|operation| {
+                matches!(
+                    operation,
+                    Operation::Add(
+                        Value::UnitGoldMaintenanceReduction(0..)
+                            | Value::UnitGoldMaintenanceSurcharge(0..)
+                    )
+                )
+            })
+    }
+
+    fn applies_to_owned_unit(&self, unit: Option<(&str, &UnitDef)>) -> bool {
+        use RecipientCondition::{MilitaryCombatUnit, SameOwner, UnitClass, UnitDomain, UnitKind};
+        self.recipient == RecipientKind::Unit
+            && self.conditions.iter().all(|condition| {
+                // The owner roster and active policies have the same owner.
+                *condition == SameOwner
+                    || unit.is_some_and(|(kind, def)| match condition {
+                        MilitaryCombatUnit => is_military_combat_unit(def),
+                        UnitDomain(domain) => def.domain == *domain,
+                        UnitClass(class) => def.class == *class,
+                        UnitKind(unit_kind) => kind == unit_kind,
+                        _ => false,
+                    })
+            })
+    }
+}
+
+impl PolicyEffect {
+    /// Without a recipient, returns only adjustments shared by every owned unit.
+    pub(crate) fn unit_gold_maintenance_operations(
+        &self,
+        unit: Option<(&str, &UnitDef)>,
+    ) -> impl Iterator<Item = Operation> + '_ {
+        let (legacy, operations) = match self {
+            Self::UnitGoldMaintenanceModifier(rule) if rule.applies_to_owned_unit(unit) => {
+                (None, rule.operations.as_slice())
+            }
+            Self::UnitMaintenanceReduction(amount) => {
+                (Some(Value::UnitGoldMaintenanceReduction(*amount)), &[][..])
+            }
+            Self::CombatMaintenance(amount)
+                if unit.is_some_and(|(_, def)| is_military_combat_unit(def)) =>
+            {
+                (Some(Value::UnitGoldMaintenanceSurcharge(*amount)), &[][..])
+            }
+            _ => (None, &[][..]),
+        };
+        legacy
+            .into_iter()
+            .map(Operation::Add)
+            .chain(operations.iter().copied())
+    }
+}
+
+fn is_military_combat_unit(def: &UnitDef) -> bool {
+    !matches!(
+        def.class,
+        UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+    ) && (def.melee > 0 || def.ranged > 0 || def.bombard > 0)
+}
+
 pub fn gold_maintenance(
     def: &UnitDef,
     formation_percent: i32,
     per_unit_discount: i32,
     combat_surcharge: i32,
 ) -> i32 {
-    let military = !matches!(
-        def.class,
-        UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-    ) && (def.melee > 0 || def.ranged > 0 || def.bombard > 0);
+    let surcharge = if is_military_combat_unit(def) {
+        combat_surcharge
+    } else {
+        0
+    };
+    adjusted_gold_maintenance(def, formation_percent, per_unit_discount, surcharge)
+}
+
+fn adjusted_gold_maintenance(
+    def: &UnitDef,
+    formation_percent: i32,
+    discount: i32,
+    surcharge: i32,
+) -> i32 {
     // Formation rates can exceed 100%, unlike retained acquisition prices.
     let base = ((i64::from(def.maintenance.max(0)) * i64::from(formation_percent.max(0)) + 99)
         / 100)
         .min(i64::from(i32::MAX)) as i32;
-    let additional = if military { combat_surcharge } else { 0 };
-    base.saturating_add(additional)
-        .saturating_sub(per_unit_discount)
+    base.saturating_add(surcharge)
+        .saturating_sub(discount)
         .max(0)
 }
 
@@ -51,26 +134,40 @@ pub fn total_gold_maintenance(rules: &Ruleset, game: &Game, actor: PlayerId) -> 
     if !player.kind.uses_gold_budget() {
         return 0;
     }
-    let mut discount = crate::civilization::complete::maintenance_discount(rules, player);
-    let mut surcharge: i32 = 0;
-    for effect in ordinary_content::active_policy_effects(rules, game, actor) {
-        match effect {
-            PolicyEffect::UnitMaintenanceReduction(amount) => {
-                discount = discount.saturating_add(*amount)
-            }
-            PolicyEffect::CombatMaintenance(amount) => {
-                surcharge = surcharge.saturating_add(*amount)
-            }
-            _ => {}
-        }
-    }
+    let trait_discount = crate::civilization::complete::maintenance_discount(rules, player);
+    let policy_effects: Vec<_> = ordinary_content::active_policy_effects(rules, game, actor)
+        .filter(|effect| {
+            matches!(
+                effect,
+                PolicyEffect::UnitGoldMaintenanceModifier(_)
+                    | PolicyEffect::UnitMaintenanceReduction(_)
+                    | PolicyEffect::CombatMaintenance(_)
+            )
+        })
+        .collect();
     player
         .units
         .iter()
         .filter_map(|&id| {
             let unit = game.units.get(id).filter(|unit| unit.owner == actor)?;
             let def = rules.units.get(&unit.kind)?;
-            Some(gold_maintenance(
+            let mut discount = trait_discount;
+            let mut surcharge: i32 = 0;
+            for operation in policy_effects
+                .iter()
+                .flat_map(|effect| effect.unit_gold_maintenance_operations(Some((&unit.kind, def))))
+            {
+                match operation {
+                    Operation::Add(Value::UnitGoldMaintenanceReduction(amount)) => {
+                        discount = discount.saturating_add(amount);
+                    }
+                    Operation::Add(Value::UnitGoldMaintenanceSurcharge(amount)) => {
+                        surcharge = surcharge.saturating_add(amount);
+                    }
+                    _ => {}
+                }
+            }
+            Some(adjusted_gold_maintenance(
                 def,
                 crate::tactics::maintenance_percent(game, id),
                 discount,

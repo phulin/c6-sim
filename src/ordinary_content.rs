@@ -146,8 +146,12 @@ pub enum PolicyEffect {
     TradeDestinationDistrictGold(i32),
     AlliancePoints(i32),
     TraderImmune,
+    /// Legacy serialized Gold maintenance reduction for every owned unit.
     UnitMaintenanceReduction(i32),
+    /// Legacy serialized Gold maintenance surcharge for owned military combat units.
     CombatMaintenance(i32),
+    /// Flat Gold maintenance adjustments applied per eligible owned unit.
+    UnitGoldMaintenanceModifier(crate::modifier::Rule),
     UpgradeGoldDiscount(i32),
     UpgradeResourceDiscount(i32),
     PlotPurchaseDiscount(i32),
