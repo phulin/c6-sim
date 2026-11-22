@@ -14,6 +14,13 @@ impl PlayerView<'_> {
             .flatten()
     }
 
+    pub(crate) fn optional_espionage_spies(&self) -> impl Iterator<Item = UnitId> + use<> {
+        self.espionage_choices()
+            .map(|choices| choices.optional_ids())
+            .into_iter()
+            .flatten()
+    }
+
     /// Selectable espionage families for one spy, in advertisement order.
     /// A held prisoner offers Release. An agent awaiting escape offers its known routes.
     pub fn espionage_options(&self, spy: UnitId) -> Vec<Family> {

@@ -24,6 +24,7 @@ enum OptionalKind {
     Upgrade,
     DefensiveStrike,
     CivilianCapture,
+    Espionage,
     Compatibility,
 }
 
@@ -87,7 +88,8 @@ impl RandomPolicy {
         units.sort_unstable_by_key(|unit| unit.id);
         let has_city = view.owned_cities().next().is_some();
         let mut strike_sites = view.defensive_strike_sites().peekable();
-        let mut kinds = Vec::with_capacity(12);
+        let mut spies = view.optional_espionage_spies().peekable();
+        let mut kinds = Vec::with_capacity(13);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -120,6 +122,9 @@ impl RandomPolicy {
         }
         if units.iter().any(|unit| unit.can_capture) && view.has_civilian_capture_contacts() {
             kinds.push(OptionalKind::CivilianCapture);
+        }
+        if spies.peek().is_some() {
+            kinds.push(OptionalKind::Espionage);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -221,6 +226,16 @@ impl RandomPolicy {
                             })
                     },
                 ),
+                OptionalKind::Espionage => self.choose_owned_order(spies.by_ref(), |spy| {
+                    view.espionage_options(spy)
+                        .into_iter()
+                        .filter_map(|family| match family.choices {
+                            ActionFamily::Espionage(orders) => Some(orders),
+                            _ => None,
+                        })
+                        .flatten()
+                        .map(|order| Command::System(SystemCommand::Espionage(order)))
+                }),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -262,7 +277,8 @@ impl RandomPolicy {
                 | ActionFamily::FoundCity(_)
                 | ActionFamily::Attack(_)
                 | ActionFamily::CityEconomy(_)
-                | ActionFamily::Trade(_) => false,
+                | ActionFamily::Trade(_)
+                | ActionFamily::Espionage(_) => false,
                 ActionFamily::Tactics(commands) => {
                     commands.iter().any(|command| !borrowed_tactics(command))
                 }
@@ -380,7 +396,7 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                 | Command::Purchase { .. }
                 | Command::Attack { .. }
                 | Command::UpgradeUnit { .. }
-                | Command::System(SystemCommand::Trade(_))
+                | Command::System(SystemCommand::Trade(_) | SystemCommand::Espionage(_))
         )
         && !matches!(command, Command::System(SystemCommand::Tactics(order)) if borrowed_tactics(order))
         && !is_city_economy(command)
@@ -490,6 +506,91 @@ mod tests {
         (0..)
             .find(|&seed| Rng::new(seed).below(count) == Some(kind))
             .unwrap()
+    }
+
+    #[test]
+    fn stock_optional_espionage_samples_a_held_prisoner_without_compatibility() {
+        use crate::{
+            espionage::{self, MissionState},
+            ids::PlayerId,
+            policy::DecisionInputMode,
+        };
+
+        let mut sim = optional_sim(0, false);
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let prisoner = sim.game.units.insert(Unit {
+            kind: "spy".into(),
+            owner: rival,
+            hp: 100,
+            ..Unit::default()
+        });
+        sim.game
+            .players
+            .get_mut(rival)
+            .unwrap()
+            .units
+            .push(prisoner);
+        espionage::initialize(&mut sim.game, prisoner, rival);
+        sim.game
+            .systems
+            .espionage
+            .spies
+            .get_mut(&prisoner)
+            .unwrap()
+            .status = MissionState::Captured { captor: actor };
+        let release = Command::System(SystemCommand::Espionage(espionage::Command::Release {
+            spy: prisoner,
+        }));
+        let before = sim.game.rng.clone();
+
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        assert!(view.allows(&release).unwrap());
+        assert_eq!(
+            view.optional_espionage_spies().collect::<Vec<_>>(),
+            [prisoner]
+        );
+        let full = session.decision_frame().unwrap();
+        assert!(full.action_space().contains(&release));
+        let (facts, residual) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(facts.espionage.prisoners.is_empty());
+        assert!(facts.espionage.travel_quotes.is_empty());
+        assert!(!residual.contains(&release));
+        let seed = seed_for_kind(3, 5);
+        let mut first = RandomPolicy::new(seed);
+        let mut second = RandomPolicy::new(seed);
+        for policy in [&mut first, &mut second] {
+            let chosen =
+                policy.choose_stock_view(&view, || panic!("espionage requested compatibility"));
+            assert_eq!(chosen.unwrap(), Some(release.clone()));
+        }
+        assert_eq!(first.rng, second.rng);
+        assert_eq!(session.game().rng, before);
+        drop(session);
+
+        let agent = sim.game.systems.espionage.spies.get_mut(&prisoner).unwrap();
+        agent.owner = actor;
+        agent.status = MissionState::Captured { captor: rival };
+        sim.game.units.get_mut(prisoner).unwrap().owner = actor;
+        sim.game
+            .players
+            .get_mut(rival)
+            .unwrap()
+            .units
+            .retain(|&id| id != prisoner);
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .units
+            .push(prisoner);
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.espionage_spies().collect::<Vec<_>>(), [prisoner]);
+        assert!(view.optional_espionage_spies().next().is_none());
     }
 
     #[test]

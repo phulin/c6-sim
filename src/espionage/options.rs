@@ -260,6 +260,12 @@ impl<'a> Borrowed<'a> {
             .collect()
     }
 
+    pub(crate) fn optional_ids(&self) -> BTreeSet<UnitId> {
+        let mut ids = self.ids();
+        ids.retain(|&id| self.holds(id) || self.own_agent(id).is_none_or(can_recall));
+        ids
+    }
+
     pub(crate) fn options(&self, id: UnitId) -> Vec<Family> {
         if !self.enabled() {
             return Vec::new();

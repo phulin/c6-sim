@@ -1263,7 +1263,11 @@ fn observe_base(
             .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
         air.arsenals.retain(|id, _| *id == player_id);
         air.fallout.retain(|id, _| player.visible.contains(id));
-        let espionage = crate::espionage::observe(rules, game, player_id);
+        let espionage = if include_borrowed {
+            crate::espionage::observe(rules, game, player_id)
+        } else {
+            Default::default()
+        };
         let founding = if include_borrowed {
             player
                 .units

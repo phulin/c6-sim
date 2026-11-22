@@ -168,9 +168,9 @@ pub(crate) fn from_observation_with_indexes(
             "Owned diplomacy action context was not requested",
         );
     }
-    out.families
-        .extend(crate::espionage::action_options(rules, o));
     if include_borrowed {
+        out.families
+            .extend(crate::espionage::action_options(rules, o));
         super::trade::add_trade(&mut out, rules, o);
         add_construction(&mut out, rules, o, indexes);
     }
