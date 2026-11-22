@@ -671,7 +671,7 @@ fn malformed_typed_site_snapshots_and_legacy_ledger_are_rejected() {
 }
 
 #[test]
-fn excavation_themes_from_catalog_era_and_keeps_both_historical_roles() {
+fn excavation_balances_the_catalog_and_themes_independently_of_historical_roles() {
     let (mut sim, city, unit, collector) = fixture_with_major_players(3);
     sim.game
         .players
@@ -679,7 +679,31 @@ fn excavation_themes_from_catalog_era_and_keeps_both_historical_roles() {
         .unwrap()
         .civics
         .insert("cultural_heritage".into());
+    let state = &mut sim.game.systems.culture;
+    // These came from another collection. Four count for Antiquity, including a
+    // destroyed artifact. The fifth belongs to a different era's catalog.
+    for ordinal in 0..5u8 {
+        state
+            .artifact_catalog_variants
+            .insert(u32::from(ordinal), ordinal);
+        state.works.push(culture::Work {
+            name: format!("Earlier artifact {ordinal}"),
+            creator: String::new(),
+            kind: culture::WorkKind::Artifact,
+            era: if ordinal == 4 {
+                Era::Classical
+            } else {
+                Era::Ancient
+            },
+            origin: PlayerId(1),
+            location: culture::WorkLocation::Reserve { owner: PlayerId(1) },
+        });
+    }
+    state.destroyed_works.insert(0);
+    let first_id = state.works.len() as u32;
     let mut expected = std::collections::BTreeMap::new();
+    let mut expected_rng = sim.game.rng.clone();
+    let mut previous = 0;
     for (index, civilization) in [PlayerId(0), PlayerId(1), PlayerId(2)]
         .into_iter()
         .enumerate()
@@ -701,7 +725,8 @@ fn excavation_themes_from_catalog_era_and_keeps_both_historical_roles() {
                 era: Era::Renaissance,
             }),
         };
-        expected.insert(index as u32, provenance);
+        let id = first_id + index as u32;
+        expected.insert(id, provenance);
         sim.game.systems.culture.sites.insert(
             plot,
             Site {
@@ -720,20 +745,62 @@ fn excavation_themes_from_catalog_era_and_keeps_both_historical_roles() {
             .unwrap()
             .visible
             .insert(plot);
-        let command = Dig::Excavate {
+        let command_for = |origin| Dig::Excavate {
             unit,
             site: plot,
-            origin: civilization,
+            origin,
             to: Slot {
                 city,
                 building: "archaeological_museum".into(),
                 index: index as u8,
             },
         };
-        culture::validate(&sim.rules, &sim.game, collector, &command).unwrap();
-        culture::apply(&sim.rules, &mut sim.game, collector, command);
-        let work = &sim.game.systems.culture.works[index];
-        assert_eq!((work.origin, work.era), (civilization, Era::Medieval));
+        let expected_pool: Vec<_> = match index {
+            0 => vec![4],
+            1 => (0..5).collect(),
+            _ => (0..5).filter(|&id| id != previous).collect(),
+        };
+        let draw = expected_rng
+            .gameplay
+            .below(expected_pool.len() as u32)
+            .unwrap();
+        previous = expected_pool[draw as usize];
+        if index == 0 {
+            c6_sim::cliffs::reconcile(&mut sim.game.board);
+            let before = sim.snapshot_json().unwrap();
+            culture::apply(
+                &sim.rules,
+                &mut sim.game,
+                collector,
+                command_for(PlayerId(999)),
+            );
+            assert_eq!(sim.snapshot_json().unwrap(), before);
+            let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
+            culture::apply(
+                &replay.rules,
+                &mut replay.game,
+                collector,
+                command_for(other),
+            );
+            let state = &replay.game.systems.culture;
+            let work = &state.works[id as usize];
+            assert_eq!((work.origin, work.era), (other, Era::Ancient));
+            assert_eq!(state.artifact_catalog_variants[&id], previous);
+            assert_eq!(state.artifact_provenance[&id], provenance);
+            assert_eq!(replay.game.rng, expected_rng);
+        }
+        culture::validate(&sim.rules, &sim.game, collector, &command_for(civilization)).unwrap();
+        culture::apply(
+            &sim.rules,
+            &mut sim.game,
+            collector,
+            command_for(civilization),
+        );
+        let state = &sim.game.systems.culture;
+        let work = &state.works[id as usize];
+        assert_eq!((work.origin, work.era), (civilization, Era::Ancient));
+        assert_eq!(state.artifact_catalog_variants[&id], previous);
+        assert_eq!(sim.game.rng, expected_rng);
     }
     assert!(culture::themed(&sim.game, city, "archaeological_museum"));
     assert_eq!(sim.game.systems.culture.artifact_provenance, expected);
@@ -751,11 +818,14 @@ fn excavation_themes_from_catalog_era_and_keeps_both_historical_roles() {
     let replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(replay.snapshot_json().unwrap(), snapshot);
     let mut malformed: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
-    assert_eq!(
-        malformed["game"]["systems"]["culture"]["artifact_provenance"]["0"]["artifact_type"],
-        4
-    );
-    malformed["game"]["systems"]["culture"]["artifact_provenance"]["0"]["target"]["civilization"] =
-        serde_json::json!(7777);
+    let first_id = first_id.to_string();
+    let state = &mut malformed["game"]["systems"]["culture"];
+    assert_eq!(state["artifact_provenance"][&first_id]["artifact_type"], 4);
+    let original = state["artifact_catalog_variants"][&first_id].clone();
+    state["artifact_catalog_variants"][&first_id] = serde_json::json!(5);
+    assert!(Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string()).is_err());
+    let state = &mut malformed["game"]["systems"]["culture"];
+    state["artifact_catalog_variants"][&first_id] = original;
+    state["artifact_provenance"][&first_id]["target"]["civilization"] = serde_json::json!(7777);
     assert!(Simulator::from_snapshot_json(sim.rules.clone(), &malformed.to_string()).is_err());
 }

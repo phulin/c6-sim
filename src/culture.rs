@@ -136,6 +136,9 @@ pub struct State {
     /// Historical details retained by stable Great Work ID, even after transfer.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifact_provenance: BTreeMap<u32, ArtifactProvenance>,
+    /// Era-local catalog ordinal by Great Work ID, including destroyed instances.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub artifact_catalog_variants: BTreeMap<u32, u8>,
     /// One candidate per plot, retained until its kind first becomes available.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub site_history: BTreeMap<PlotId, SiteHistory>,

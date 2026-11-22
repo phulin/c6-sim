@@ -80,7 +80,7 @@ impl From<SiteHistory> for Site {
         };
         Self {
             kind: history.source.kind(),
-            era: history.era,
+            era: provenance.map_or(history.era, ArtifactProvenance::catalog_era),
             civilizations,
             provenance,
         }

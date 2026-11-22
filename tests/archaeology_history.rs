@@ -185,7 +185,7 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
         grant_civic(next, "natural_history", land);
         let site = observed_site(next, ACTOR, land).unwrap();
         assert_eq!(site.kind, SiteKind::Antiquity);
-        assert_eq!(site.era, Era::Classical);
+        assert_eq!(site.era, Era::Medieval);
         assert_eq!(site.civilizations, [RIVAL, ACTOR]);
         assert_eq!(site.historical_era_for(RIVAL), Some(Era::Renaissance));
         assert_eq!(site.historical_era_for(ACTOR), Some(Era::Medieval));
@@ -261,7 +261,7 @@ fn only_collecting_a_village_records_its_collector_and_era() {
 
     grant_civic(&mut sim, "natural_history", PlotId(202));
     let site = observed_site(&sim, ACTOR, plot).unwrap();
-    assert_eq!(site.era, Era::Renaissance);
+    assert_eq!(site.era, Era::Medieval);
     assert_eq!(site.civilizations, [ACTOR]);
     assert_eq!(site.historical_era_for(ACTOR), Some(Era::Medieval));
     let provenance = site.provenance.unwrap();
@@ -381,7 +381,7 @@ fn actual_outpost_clear_archives_the_actor_before_deferred_dispatch() {
     let plot = PlotId(101);
     npc::place_camp(&mut sim.game, plot).unwrap();
     let scout = unit(&mut sim.game, ACTOR, plot, "scout", 100);
-    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Classical;
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Modern;
     assert!(c6_sim::tactics::clear_outpost(
         &sim.rules,
         &mut sim.game,
@@ -389,7 +389,7 @@ fn actual_outpost_clear_archives_the_actor_before_deferred_dispatch() {
         plot
     ));
     assert!(sim.game.systems.culture.site_history.is_empty());
-    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Medieval;
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Future;
     assert!(!c6_sim::tactics::clear_outpost(
         &sim.rules,
         &mut sim.game,
@@ -401,7 +401,8 @@ fn actual_outpost_clear_archives_the_actor_before_deferred_dispatch() {
     let provenance = site.provenance.unwrap();
     assert_eq!(provenance.artifact_type, ArtifactType::BarbarianOutpost);
     assert_eq!(provenance.actor.civilization, ACTOR);
-    assert_eq!(provenance.actor.era, Era::Classical);
+    assert_eq!(provenance.actor.era, Era::Modern);
+    assert_eq!(site.era, Era::Industrial);
     assert!(provenance.target.is_none());
     assert_eq!(site.civilizations, [ACTOR]);
 }

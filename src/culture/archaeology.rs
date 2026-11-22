@@ -1,6 +1,9 @@
 //! Home collections for ordinary GS-style museums; exceptional loss is simulator policy.
 use super::*;
 
+const MAX_CATALOG_ERA: Era = Era::Industrial;
+const CATALOG_VARIANT_COUNT: u8 = 5;
+
 /// The type of historical activity that supplied the artifact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -46,6 +49,13 @@ pub struct ArtifactProvenance {
 }
 
 impl ArtifactProvenance {
+    pub(super) fn catalog_era(self) -> Era {
+        self.actor
+            .era
+            .min(self.target.map_or(MAX_CATALOG_ERA, |target| target.era))
+            .min(MAX_CATALOG_ERA)
+    }
+
     fn origins(self) -> impl Iterator<Item = ArtifactOrigin> {
         std::iter::once(self.actor).chain(self.target)
     }
@@ -101,6 +111,47 @@ pub(super) fn valid_artifact_provenance(game: &Game) -> bool {
                 work.kind == WorkKind::Artifact && provenance.era_for(work.origin).is_some()
             })
     })
+}
+
+pub(super) fn valid_artifact_catalog(game: &Game) -> bool {
+    let state = &game.systems.culture;
+    state
+        .artifact_catalog_variants
+        .iter()
+        .all(|(&id, &ordinal)| {
+            ordinal < CATALOG_VARIANT_COUNT
+                && state.works.get(id as usize).is_some_and(|work| {
+                    work.kind == WorkKind::Artifact
+                        && work.era <= MAX_CATALOG_ERA
+                        && state
+                            .artifact_provenance
+                            .get(&id)
+                            .is_none_or(|provenance| provenance.catalog_era() == work.era)
+                })
+        })
+}
+
+fn choose_catalog_variant(game: &mut Game, era: Era) -> u8 {
+    let state = &game.systems.culture;
+    let mut counts = [0u32; CATALOG_VARIANT_COUNT as usize];
+    // Destroyed artifacts still count as created instances. Old works without a
+    // catalog identity never contribute to an individual variant's count.
+    for (&id, &ordinal) in &state.artifact_catalog_variants {
+        if state
+            .works
+            .get(id as usize)
+            .is_some_and(|work| work.era == era)
+            && let Some(count) = counts.get_mut(usize::from(ordinal))
+        {
+            *count += 1;
+        }
+    }
+    let least_used = counts.iter().min().unwrap();
+    let candidates: Vec<_> = (0..CATALOG_VARIANT_COUNT)
+        .filter(|&ordinal| &counts[usize::from(ordinal)] == least_used)
+        .collect();
+    let selected = game.rng.gameplay.below(candidates.len() as u32).unwrap();
+    candidates[selected as usize]
 }
 
 /// Stock Gathering Storm museums have three slots while operational.
@@ -346,7 +397,9 @@ impl Excavation {
             unit,
             plot,
             kind: site.kind,
-            era: site.era,
+            era: site
+                .provenance
+                .map_or(site.era, ArtifactProvenance::catalog_era),
             origin,
             provenance: site.provenance,
             destination: destination.clone(),
@@ -369,6 +422,7 @@ impl Excavation {
             victim,
         } = self;
         exhaust_site(game, plot).expect("prepared excavation site");
+        let variant = provenance.map(|_| choose_catalog_variant(game, era));
         if kind == SiteKind::Shipwreck {
             historic_moment(game, actor, HistoricMoment::FirstShipwreck);
         }
@@ -380,10 +434,12 @@ impl Excavation {
             },
         );
         let state = &mut game.systems.culture;
+        let id = state.works.len() as u32;
         if let Some(provenance) = provenance {
-            state
-                .artifact_provenance
-                .insert(state.works.len() as u32, provenance);
+            state.artifact_provenance.insert(id, provenance);
+        }
+        if let Some(variant) = variant {
+            state.artifact_catalog_variants.insert(id, variant);
         }
         state.works.push(Work {
             name: format!("Artifact from site {}", plot.0),

@@ -231,6 +231,9 @@ pub fn validate_state(game: &Game) -> Vec<String> {
     if !archaeology::valid_artifact_provenance(game) {
         errors.push("invalid excavated artifact provenance".into());
     }
+    if !archaeology::valid_artifact_catalog(game) {
+        errors.push("invalid excavated artifact catalog variant".into());
+    }
     for (plot, site) in &game.systems.culture.sites {
         if game.board.get(*plot).and_then(site_kind_for_plot) != Some(site.kind)
             || !crate::geography::passable(game, *plot)
