@@ -38,7 +38,7 @@ pub fn fixture() -> (Simulator, CityId, CityId, DistrictId, DistrictId) {
         .collect();
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
-        p.visible = all.clone();
+        p.visible = all.clone().into();
         p.discovered = all.clone();
         p.known_cliff_edges.clear();
         p.civilization = "rome".into();

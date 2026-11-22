@@ -124,7 +124,7 @@ impl<'a> Network<'a> {
                 .find(|(other, _)| *other == id)?
                 .1
                 .owned
-                .as_ref(),
+                .as_deref(),
         }
         .filter(|unit| unit.owner == self.actor)
     }

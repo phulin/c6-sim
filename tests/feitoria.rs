@@ -43,7 +43,7 @@ fn base_fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.civilization = "america".into();
         p.leader = "teddy_roosevelt".into();
         p.visible = g.board.ids().collect();
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
         p.civics.insert("foreign_trade".into());
         p.met.insert(PlayerId(1 - id.0));
     }
@@ -60,7 +60,7 @@ fn base_fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     g.players.get_mut(PlayerId(0)).unwrap().units.push(u);
     configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(0));
     configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(1));
-    for (_, p) in g.players.iter_mut() { p.visible = g.board.ids().collect(); p.discovered = p.visible.clone(); }
+    for (_, p) in g.players.iter_mut() { p.visible = g.board.ids().collect(); p.discovered = (*p.visible).clone(); }
     (rules, g, a, b, u)
 }
 fn city(g: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
@@ -146,7 +146,7 @@ fn fixture() -> (Ruleset, Game, CityId, CityId, UnitId, UnitId) {
         .map(|id| (id, g.board.get(id).unwrap().clone()))
         .collect();
     for (_, p) in g.players.iter_mut() {
-        p.known_plots = known.clone();
+        p.known_plots = known.clone().into();
     }
     (r, g, a, b, trader, nau)
 }

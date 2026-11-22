@@ -132,7 +132,7 @@ fn fixture() -> (Simulator, CityId, CityId, UnitId) {
         .collect();
     for (_, p) in g.players.iter_mut() {
         p.discovered.extend((0..140).map(PlotId));
-        p.known_plots = known.clone();
+        p.known_plots = known.clone().into();
     }
     (Simulator { rules, game: g }, own, foreign, engineer)
 }
@@ -155,7 +155,7 @@ fn select(sim: &mut Simulator, city: CityId, item: Production) {
         .map(|(i, p)| (PlotId(i as u32), p.clone()))
         .collect();
     for (_, player) in sim.game.players.iter_mut() {
-        player.known_plots = known.clone();
+        player.known_plots = known.clone().into();
     }
     sim.execute(
         DUTCH,

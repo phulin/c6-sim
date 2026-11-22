@@ -94,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ids()
                     .map(|id| (id, sim.game.board.get(id).unwrap().clone()))
                     .collect();
-                player.discovered = player.visible.clone();
+                player.discovered = (*player.visible).clone();
             }
             let actor = sim.game.active_player;
             let before = sim.snapshot_json()?;

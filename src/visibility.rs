@@ -62,10 +62,18 @@ pub struct UnitView {
     /// Whether this visible aircraft is grounded at an intact Aerodrome or Airstrip.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grounded_at_airfield: bool,
-    pub owned: Option<Unit>,
+    pub owned: Option<Shared<Unit>>,
 }
 impl UnitView {
     pub fn from_unit(unit: &Unit, observer: PlayerId) -> Self {
+        Self::new(unit, (unit.owner == observer).then(|| unit.clone().into()))
+    }
+
+    fn from_shared_unit(unit: &Shared<Unit>, observer: PlayerId) -> Self {
+        Self::new(unit, (unit.owner == observer).then(|| unit.clone()))
+    }
+
+    fn new(unit: &Unit, owned: Option<Shared<Unit>>) -> Self {
         Self {
             owner: unit.owner,
             kind: unit.kind.to_string(),
@@ -74,7 +82,7 @@ impl UnitView {
             embarked: unit.embarked,
             patrolling: false,
             grounded_at_airfield: false,
-            owned: (unit.owner == observer).then(|| unit.clone()),
+            owned,
         }
     }
 }
@@ -105,7 +113,7 @@ pub struct Observation {
     pub known_players: BTreeMap<PlayerId, KnownPlayerView>,
     #[serde(default)]
     #[serde(with = "crate::cliffs::knowledge_serde")]
-    pub known_cliff_edges: BTreeMap<(PlotId, PlotId), bool>,
+    pub known_cliff_edges: KnownCliffEdges,
     pub cliff_harbors: BTreeSet<PlotId>,
     pub known_river_edges: BTreeSet<(PlotId, PlotId)>,
     #[serde(default)]
@@ -133,7 +141,7 @@ pub struct Observation {
     #[serde(default)]
     pub action_choices: Option<Vec<crate::engine::Command>>,
     pub player_id: PlayerId,
-    /// Own private state; knowledge maps are moved into the top-level fields below.
+    /// Own private state. Remembered plots and current sight are in the top-level fields.
     pub player: Player,
     /// Own active expedition's rate under the currently delivered city power.
     #[serde(default)]
@@ -156,8 +164,8 @@ pub struct Observation {
     pub width: u32,
     pub height: u32,
     pub wrap_x: bool,
-    pub known_tiles: BTreeMap<PlotId, Plot>,
-    pub visible: BTreeSet<PlotId>,
+    pub known_tiles: Shared<BTreeMap<PlotId, Plot>>,
+    pub visible: Shared<BTreeSet<PlotId>>,
     pub cities: Vec<(CityId, CityView)>,
     pub units: Vec<(UnitId, UnitView)>,
     /// Current civilian slots used by standalone Great People.
@@ -780,7 +788,7 @@ fn refresh(
             .filter(|&target| encountered.insert(target))
             .collect();
         let circumnavigated = major_observer
-            && observed != &observer.visible
+            && observed != &*observer.visible
             && completes_circumnavigation(game, id, observed.iter().copied());
         if let Some(player) = game.players.get_mut(id) {
             let visible = new_visible.as_ref().unwrap_or(&player.visible);
@@ -823,7 +831,7 @@ fn refresh(
                 player.known_plots.insert(plot, known);
             }
             if let Some(visible) = new_visible {
-                player.visible = visible;
+                player.visible = visible.into();
             }
             player.met.extend(new_contacts.iter().copied());
         }
@@ -904,8 +912,25 @@ impl CliffSight {
         &mut self,
         board: &crate::hex::Board,
         visible: &BTreeSet<PlotId>,
-        known: &mut BTreeMap<(PlotId, PlotId), bool>,
+        known: &mut KnownCliffEdges,
     ) {
+        let Some(unique) = known.unique_mut() else {
+            // While a snapshot is retained, detach only if an observed edge changed.
+            let mut changed = Vec::new();
+            self.visit_visible_edges(board, visible, |a, neighbors| {
+                for &(b, cliff) in neighbors {
+                    let edge = (a, b);
+                    if known.get(&edge) != Some(&cliff) {
+                        changed.push((edge, cliff));
+                    }
+                }
+            });
+            if !changed.is_empty() {
+                known.extend(changed);
+            }
+            return;
+        };
+        let known = unique;
         // Walking both sorted sequences is cheaper when a large part of the known map
         // is visible. Sparse views use point updates to avoid traversing distant history.
         if known.is_empty() || known.len() > visible.len().saturating_mul(8) {
@@ -1178,7 +1203,10 @@ fn observe_base(
         difficulty: game.world.difficulty,
         game_speed_percent: Some(crate::environment::speed_percent(game))
             .filter(|&speed| speed != 100),
-        turn_limit: game.world.finite_turn_limit().map(std::num::NonZeroU32::get),
+        turn_limit: game
+            .world
+            .finite_turn_limit()
+            .map(std::num::NonZeroU32::get),
         width: game.board.width,
         height: game.board.height,
         wrap_x: game.board.wrap_x,
@@ -1205,8 +1233,8 @@ fn observe_base(
     if mode == ObservationMode::Basic {
         view.units
             .extend(view.player.units.iter().filter_map(|&id| {
-                let unit = game.units.get(id)?;
-                (unit.owner == player_id).then(|| (id, UnitView::from_unit(unit, player_id)))
+                let unit = game.units.shared(id)?;
+                (unit.owner == player_id).then(|| (id, UnitView::from_shared_unit(unit, player_id)))
             }));
         view.units.sort_unstable_by_key(|(id, _)| *id);
     } else {
@@ -1258,11 +1286,11 @@ fn populate_movement_facts(
                 .flatten()
         })
         .collect();
-    for (id, unit) in game.units.iter() {
+    for (id, unit) in game.units.iter_shared() {
         if !unit_visible_in(rules, game, actor, (id, unit), &view.visible, None) {
             continue;
         }
-        let mut observed = UnitView::from_unit(unit, actor);
+        let mut observed = UnitView::from_shared_unit(unit, actor);
         if let Some(aircraft) = game.systems.air.aircraft.get(&id) {
             observed.patrolling = aircraft.patrol.is_some();
             observed.grounded_at_airfield =
@@ -1678,6 +1706,146 @@ mod tests {
         )
     }
 
+    #[test]
+    fn observations_share_game_state_and_survive_execution() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let (actor, rival) = (PlayerId(0), PlayerId(1));
+        let (start, destination, coast, frontier, hidden) =
+            (PlotId(1), PlotId(2), PlotId(3), PlotId(4), PlotId(12));
+        game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+        game.board.get_mut(frontier).unwrap().hills = true;
+        game.board.get_mut(frontier).unwrap().resource = Some("iron".into());
+        assert!(game.board.set_cliff(coast, frontier, true));
+        let own_unit = add_sight_unit(&mut game, actor, start, "warrior");
+        game.units
+            .get_mut(own_unit)
+            .unwrap()
+            .reset_movement(crate::MovementPoints::from_whole(2));
+        let public_unit = add_sight_unit(&mut game, rival, PlotId(0), "warrior");
+        let hidden_unit = add_sight_unit(&mut game, rival, hidden, "warrior");
+        refresh_visibility(&rules, &mut game);
+        let player = game.players.get(actor).unwrap();
+        let before = observe_with_rules(&rules, &game, actor).unwrap();
+        let basic = observe(&rules, &game, actor).unwrap();
+        let movement = observe_movement(&rules, &game, actor).unwrap();
+        for view in [&before, &basic, &movement] {
+            let owned = view.units.iter().find(|(id, _)| *id == own_unit).unwrap();
+            assert!(std::ptr::eq(
+                owned.1.owned.as_deref().unwrap(),
+                game.units.get(own_unit).unwrap(),
+            ));
+            assert!(std::ptr::eq(&*view.known_tiles, &*player.known_plots));
+            assert!(std::ptr::eq(
+                &*view.known_cliff_edges,
+                &*player.known_cliff_edges
+            ));
+            assert!(std::ptr::eq(&*view.visible, &*player.visible));
+            assert!(view.player.known_plots.is_empty());
+            assert!(view.player.visible.is_empty());
+            assert!(std::ptr::eq(
+                &*view.known_cliff_edges,
+                &*view.player.known_cliff_edges
+            ));
+            assert!(!view.visible.contains(&frontier));
+            assert!(view.units.iter().all(|(id, _)| *id != hidden_unit));
+        }
+        assert!(
+            before
+                .units
+                .iter()
+                .any(|(id, unit)| *id == public_unit && unit.owned.is_none())
+        );
+        let serialized = serde_json::to_string(&before).unwrap();
+        let mut simulator = crate::engine::Simulator {
+            rules: rules.into(),
+            game,
+        };
+        refresh_visibility_for_owners(
+            &simulator.rules,
+            &mut simulator.game,
+            None,
+            &BTreeSet::new(),
+        );
+        let player = simulator.game.players.get(actor).unwrap();
+        assert!(std::ptr::eq(&*before.known_tiles, &*player.known_plots));
+        assert!(std::ptr::eq(
+            &*before.known_cliff_edges,
+            &*player.known_cliff_edges
+        ));
+        simulator
+            .execute(
+                actor,
+                crate::engine::Command::MoveUnit {
+                    unit: own_unit,
+                    to: destination,
+                },
+            )
+            .unwrap();
+        let after = observe_with_rules(&simulator.rules, &simulator.game, actor).unwrap();
+        assert_eq!(serde_json::to_string(&before).unwrap(), serialized);
+        assert_eq!(before.units[0].1.owned.as_ref().unwrap().plot, start);
+        assert_eq!(after.units[0].1.owned.as_ref().unwrap().plot, destination);
+        assert!(after.visible.contains(&frontier));
+        assert_eq!(after.known_tiles[&frontier].resource, None);
+        assert_eq!(after.known_cliff_edges.get(&(coast, frontier)), Some(&true));
+        assert!(after.units.iter().all(|(id, _)| *id != hidden_unit));
+    }
+
+    #[test]
+    fn shared_observation_and_game_keep_named_wire_fields() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = sight_scenario(&rules, 0);
+        let actor = PlayerId(0);
+        let (first, second, third) = (PlotId(0), PlotId(1), PlotId(2));
+        let unit = add_sight_unit(&mut game, actor, first, "warrior");
+        let remembered = BTreeMap::from([
+            (first, Plot::default()),
+            (second, Plot::default()),
+            (third, Plot::default()),
+        ]);
+        let visible = BTreeSet::from([first, second]);
+        let cliff_wire = serde_json::json!([[0, 1, true], [1, 2, false]]);
+        let player = game.players.get_mut(actor).unwrap();
+        player.known_plots = remembered.clone().into();
+        player.visible = visible.clone().into();
+        player.known_cliff_edges =
+            BTreeMap::from([((second, third), false), ((first, second), true)]).into();
+        let remembered_wire = serde_json::to_value(remembered).unwrap();
+        let visible_wire = serde_json::to_value(visible).unwrap();
+        let unit_wire = serde_json::to_value(game.units.get(unit).unwrap()).unwrap();
+        let view = observe(&rules, &game, actor).unwrap();
+        let view_wire = serde_json::to_value(&view).unwrap();
+        assert_eq!(view_wire["known_tiles"], remembered_wire);
+        assert_eq!(view_wire["visible"], visible_wire);
+        assert_eq!(view_wire["known_cliff_edges"], cliff_wire);
+        assert_eq!(view_wire["player"]["known_plots"], serde_json::json!({}));
+        assert_eq!(view_wire["player"]["visible"], serde_json::json!([]));
+        assert_eq!(view_wire["player"]["known_cliff_edges"], cliff_wire);
+        assert_eq!(view_wire["units"][0][1]["owned"], unit_wire);
+        let game_wire = serde_json::to_value(&game).unwrap();
+        assert_eq!(game_wire["units"]["slots"][0], unit_wire);
+        assert_eq!(
+            game_wire["players"]["slots"][0]["known_plots"],
+            remembered_wire
+        );
+        assert_eq!(game_wire["players"]["slots"][0]["visible"], visible_wire);
+        assert_eq!(
+            game_wire["players"]["slots"][0]["known_cliff_edges"],
+            cliff_wire
+        );
+        let decoded = serde_json::from_value::<Observation>(view_wire).unwrap();
+        assert_eq!(
+            serde_json::to_string(&decoded).unwrap(),
+            serde_json::to_string(&view).unwrap()
+        );
+        let decoded = serde_json::from_value::<Game>(game_wire).unwrap();
+        assert_eq!(
+            serde_json::to_string(&decoded).unwrap(),
+            serde_json::to_string(&game).unwrap()
+        );
+    }
+
     fn check_incremental_sight(
         rules: &crate::rules::Ruleset,
         game: &mut Game,
@@ -1965,7 +2133,7 @@ mod tests {
         let own_units = player.units.clone();
         player.units.reverse();
         player.met.clear();
-        player.visible = BTreeSet::from([center, frontier]);
+        player.visible = [center, frontier].into();
         player.known_plots = BTreeMap::from([
             (
                 center,
@@ -1981,7 +2149,8 @@ mod tests {
                     ..Plot::default()
                 },
             ),
-        ]);
+        ])
+        .into();
 
         let basic = observe(&rules, &game, actor).unwrap();
         assert!(basic.domains.world_rankings.is_none());
@@ -2079,9 +2248,9 @@ mod tests {
                     .filter(|&(a, b)| a < b && visible.contains(&b))
                     .map(|edge| (edge, false))
                     .collect();
-                let mut known = BTreeMap::new();
+                let mut known = Shared::default();
                 cliff_sight.record(&board, &visible, &mut known);
-                assert_eq!(known, expected);
+                assert_eq!(*known, expected);
             }
         }
     }
@@ -2094,7 +2263,7 @@ mod tests {
         board.get_mut(below).unwrap().terrain = Terrain::Coast;
         assert!(board.set_cliff(origin, below, true));
 
-        let mut known = BTreeMap::from([((origin, east), true), ((origin, below), false)]);
+        let mut known = BTreeMap::from([((origin, east), true), ((origin, below), false)]).into();
         let mut cliff_sight = CliffSight::new(&board);
         cliff_sight.record(
             &board,
@@ -2118,10 +2287,10 @@ mod tests {
         assert!(board.set_cliff(west, east, true));
 
         let mut cliff_sight = CliffSight::new(&board);
-        let mut known = BTreeMap::new();
+        let mut known = Shared::default();
         cliff_sight.record(&board, &BTreeSet::from([west, center, east]), &mut known);
         assert_eq!(
-            known,
+            *known,
             BTreeMap::from([
                 ((west, center), false),
                 ((west, east), true),
@@ -2129,7 +2298,7 @@ mod tests {
             ])
         );
 
-        let mut other_known = BTreeMap::new();
+        let mut other_known = Shared::default();
         cliff_sight.record(&board, &BTreeSet::from([west]), &mut other_known);
         assert!(other_known.is_empty());
 

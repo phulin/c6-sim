@@ -31,7 +31,7 @@ fn fixture(water: bool) -> Simulator {
         p.units.clear();
         p.visible
             .extend((0..game.board.plots.len()).map(|i| PlotId(i as u32)));
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
         p.technologies
             .extend(["shipbuilding".into(), "cartography".into()]);
     }

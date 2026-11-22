@@ -35,7 +35,7 @@ fn fixture() -> (Ruleset, Game, CityId) {
         p.units.clear();
         p.cities.clear();
         p.capital = None;
-        p.visible = plots.clone();
+        p.visible = plots.clone().into();
         p.gold = 1_000_000;
         p.faith = 1_000_000;
         p.civilization = "rome".into();

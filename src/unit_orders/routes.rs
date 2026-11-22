@@ -108,7 +108,7 @@ fn plan_route(
             .find(|(candidate, view)| *candidate == id && view.owner == o.player_id)?
             .1
             .owned
-            .as_ref()
+            .as_deref()
     };
     let unit = owned(id)?;
     let tactics = o.domains.tactics.as_ref()?;

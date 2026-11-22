@@ -254,18 +254,13 @@ pub mod knowledge_serde {
     use super::*;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::collections::BTreeMap;
-    pub fn serialize<S: Serializer>(
-        map: &BTreeMap<(PlotId, PlotId), bool>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(map: &KnownCliffEdges, s: S) -> Result<S::Ok, S::Error> {
         map.iter()
             .map(|(&(a, b), &present)| (a, b, present))
             .collect::<Vec<_>>()
             .serialize(s)
     }
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<BTreeMap<(PlotId, PlotId), bool>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<KnownCliffEdges, D::Error> {
         let entries = Vec::<(PlotId, PlotId, bool)>::deserialize(d)?;
         let mut map = BTreeMap::new();
         for (a, b, present) in entries {
@@ -275,7 +270,7 @@ pub mod knowledge_serde {
                 ));
             }
         }
-        Ok(map)
+        Ok(map.into())
     }
 }
 

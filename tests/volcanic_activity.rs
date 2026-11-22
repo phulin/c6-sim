@@ -238,7 +238,7 @@ fn both_eyjafjallajokull_tiles_share_one_natural_eruption() {
     )
     .unwrap();
     let actor = game.active_player;
-    game.players.get_mut(actor).unwrap().visible = BTreeSet::from([NEXT_SITE]);
+    game.players.get_mut(actor).unwrap().visible = [NEXT_SITE].into();
     assert_eq!(
         environment::observation(&rules, &game, actor)
             .known_volcano_activity
@@ -272,7 +272,7 @@ fn both_eyjafjallajokull_tiles_share_one_natural_eruption() {
     let fertile_plot = affected[0];
     game.board.get_mut(fertile_plot).unwrap().terrain = Terrain::Grassland;
     game.systems.environment.climate_phase = 4;
-    game.players.get_mut(actor).unwrap().visible = footprint.clone();
+    game.players.get_mut(actor).unwrap().visible = footprint.clone().into();
     for _ in 0..2500 {
         game.turn += 1;
         environment::on_round(&rules, &mut game);

@@ -42,7 +42,7 @@ fn fixture(kind: &str) -> (Simulator, UnitId, CityId, ReligionId) {
     for (_, p) in game.players.iter_mut() {
         p.units.clear();
         p.known_cliff_edges.clear();
-        p.visible = all.clone();
+        p.visible = all.clone().into();
         p.discovered = all.clone();
     }
     let p = game.players.get_mut(PlayerId(0)).unwrap();

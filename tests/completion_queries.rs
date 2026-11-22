@@ -127,8 +127,8 @@ fn current_alliance_changes_both_route_endpoints_and_expires() {
     let player = game.players.get_mut(a).unwrap();
     player.units.push(trader);
     player.discovered = known.keys().copied().collect();
-    player.visible = player.discovered.clone();
-    player.known_plots = known;
+    player.visible = player.discovered.clone().into();
+    player.known_plots = known.into();
     player.met.insert(b);
     game.players.get_mut(b).unwrap().met.insert(a);
     let path = c6_sim::trade::find_path(&rules, &game, a, origin, destination)
@@ -1349,8 +1349,8 @@ fn reveal_construction_fixture(game: &mut Game, actor: PlayerId) {
         .collect();
     let player = game.players.get_mut(actor).unwrap();
     player.visible = known.keys().copied().collect();
-    player.discovered = player.visible.clone();
-    player.known_plots = known;
+    player.discovered = (*player.visible).clone();
+    player.known_plots = known.into();
 }
 fn construction_commands(
     rules: &Ruleset,

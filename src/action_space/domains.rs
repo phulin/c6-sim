@@ -19,7 +19,7 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
     let own_unit = |id| {
         units_by_id
             .get(&id)
-            .and_then(|view| view.owned.as_ref())
+            .and_then(|view| view.owned.as_deref())
             .filter(|unit| unit.owner == o.player_id)
     };
     for (id, view) in &o.units {

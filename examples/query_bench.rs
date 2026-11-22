@@ -101,7 +101,7 @@ fn local_tactics_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn s
         }
         let player = game.players.get_mut(actor).unwrap();
         player.visible = game.board.ids().collect();
-        player.discovered = player.visible.clone();
+        player.discovered = (*player.visible).clone();
         player.known_plots = game
             .board
             .ids()
@@ -196,7 +196,7 @@ fn navigation_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std:
         }
         let player = game.players.get_mut(actor).unwrap();
         player.visible = game.board.ids().collect();
-        player.discovered = player.visible.clone();
+        player.discovered = (*player.visible).clone();
         player.known_plots = game
             .board
             .ids()
@@ -324,7 +324,7 @@ fn trade_probe(rules: &Ruleset, iterations: u32) -> Result<(), Box<dyn std::erro
         player.civics.insert("foreign_trade".into());
         player.technologies.insert("shipbuilding".into());
         player.visible = game.board.ids().collect();
-        player.discovered = player.visible.clone();
+        player.discovered = (*player.visible).clone();
         player.known_plots = game
             .board
             .ids()
@@ -452,7 +452,7 @@ fn construction_probe(
         }
         let player = game.players.get_mut(actor).unwrap();
         player.visible = game.board.ids().collect();
-        player.discovered = player.visible.clone();
+        player.discovered = (*player.visible).clone();
         player.known_plots = game
             .board
             .ids()
@@ -946,7 +946,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .ids()
                     .map(|id| (id, game.board.get(id).unwrap().clone()))
                     .collect();
-                player.discovered = player.visible.clone();
+                player.discovered = (*player.visible).clone();
             }
             let mut sim = Simulator {
                 rules: rules.clone(),

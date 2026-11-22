@@ -49,7 +49,7 @@ fn owned(o: &crate::visibility::Observation, id: UnitId) -> Option<&Unit> {
     o.units
         .iter()
         .find(|(i, _)| *i == id)
-        .and_then(|(_, v)| v.owned.as_ref())
+        .and_then(|(_, v)| v.owned.as_deref())
 }
 fn at_war(o: &crate::visibility::Observation, actor: PlayerId) -> bool {
     o.known_players.get(&actor).is_some_and(|p| p.at_war)
@@ -149,7 +149,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     for (id, v) in &o.units {
         let Some(u) = v
             .owned
-            .as_ref()
+            .as_deref()
             .filter(|u| u.owner == o.player_id && u.hp > 0)
         else {
             continue;
@@ -163,7 +163,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
         }
         let is_military = military(rules, u);
         for (target, view) in units.at(u.plot).iter() {
-            let Some(target_unit) = view.owned.as_ref().filter(|unit| unit.plot == u.plot) else {
+            let Some(target_unit) = view.owned.as_deref().filter(|unit| unit.plot == u.plot) else {
                 continue;
             };
             let Some(link) = escorts::Link::prepare(rules, &s.units, *id, *target, |peer| {

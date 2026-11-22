@@ -81,7 +81,7 @@ fn arena(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
     let movement = game.units.get(a).unwrap().movement;
     game.units.get_mut(a).unwrap().movement_start = Some(movement);
     for (_, p) in game.players.iter_mut() {
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
         p.known_plots = game
             .board
             .plots

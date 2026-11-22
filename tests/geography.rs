@@ -189,7 +189,7 @@ fn natural_wonder_discovery_xp_stops_at_a_pending_promotion() {
     u.promotions.extend(["ranger".into(), "alpine".into()]);
     // A formation can have two abilities at one selected promotion level.
     g.systems.tactics.promotion_levels.insert(scout, 1);
-    g.players.get_mut(p).unwrap().visible = g.systems.geography.wonders[&id].tiles.clone();
+    g.players.get_mut(p).unwrap().visible = g.systems.geography.wonders[&id].tiles.clone().into();
 
     refresh_discoveries(&r, &mut g);
 
@@ -261,7 +261,7 @@ fn discover_instances_once_not_tiles_and_record_foreign_continents() {
         .insert(foreign, ContinentId(1));
     let mut seen = g.systems.geography.wonders[&id].tiles.clone();
     seen.extend([home, foreign]);
-    g.players.get_mut(p).unwrap().visible = seen.clone();
+    g.players.get_mut(p).unwrap().visible = seen.clone().into();
     g.players.get_mut(p).unwrap().discovered = seen;
     let rng = g.rng.clone();
     let score = g.players.get(p).unwrap().era_score;

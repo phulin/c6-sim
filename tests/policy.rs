@@ -5,7 +5,6 @@ use c6_sim::{
     policy::{NpcPolicy, Policy, RandomPolicy},
     visibility::{Observation, UnitView},
 };
-use std::collections::{BTreeMap, BTreeSet};
 fn observation(kind: PlayerKind) -> Observation {
     Observation {
         founding: Default::default(),
@@ -46,8 +45,8 @@ fn observation(kind: PlayerKind) -> Observation {
         width: 12,
         height: 8,
         wrap_x: true,
-        known_tiles: BTreeMap::new(),
-        visible: BTreeSet::new(),
+        known_tiles: Default::default(),
+        visible: Default::default(),
         cities: vec![],
         units: vec![],
         great_person_occupants: vec![],

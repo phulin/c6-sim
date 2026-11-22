@@ -73,7 +73,7 @@ fn add_unit(sim: &mut Simulator, owner: PlayerId, key: &str, plot: PlotId) -> Un
 fn show_all(sim: &mut Simulator) {
     let player = sim.game.players.get_mut(ACTOR).unwrap();
     player.visible = sim.game.board.ids().collect();
-    player.discovered = player.visible.clone();
+    player.discovered = (*player.visible).clone();
     player.known_plots = sim
         .game
         .board

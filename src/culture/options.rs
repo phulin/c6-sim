@@ -205,7 +205,7 @@ fn city(o: &Observation, id: CityId) -> Option<&City> {
     o.cities.iter().find(|(c, _)| *c == id)?.1.owned.as_ref()
 }
 fn unit(o: &Observation, id: UnitId) -> Option<&Unit> {
-    o.units.iter().find(|(u, _)| *u == id)?.1.owned.as_ref()
+    o.units.iter().find(|(u, _)| *u == id)?.1.owned.as_deref()
 }
 fn distance(o: &Observation, a: PlotId, b: PlotId) -> u32 {
     crate::action_space::distance(o, a, b).unwrap_or(u32::MAX)

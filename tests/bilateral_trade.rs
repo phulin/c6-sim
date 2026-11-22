@@ -51,7 +51,7 @@ fn fixture_with_city_states(
         p.cities.clear();
         p.capital = None;
         p.visible = g.board.ids().collect();
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
         if id.0 < 2 {
             p.civilization = "america".into();
             p.leader = "teddy_roosevelt".into();
@@ -79,7 +79,7 @@ fn fixture_with_city_states(
     configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(1));
     for (_, p) in g.players.iter_mut() {
         p.visible = g.board.ids().collect();
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
     }
     (rules, g, a, b, u)
 }

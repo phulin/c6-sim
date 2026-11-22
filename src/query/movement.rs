@@ -1125,7 +1125,7 @@ pub fn observed_affordability(
             .units
             .iter()
             .find(|(candidate, _)| *candidate == id)
-            .and_then(|(_, view)| view.owned.as_ref())
+            .and_then(|(_, view)| view.owned.as_deref())
             .filter(|unit| unit.owner == observation.player_id)
     };
     let Some(unit) = own_unit(id) else {

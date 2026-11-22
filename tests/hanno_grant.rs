@@ -35,7 +35,7 @@ fn fixture(rules: Ruleset, norwegian: bool) -> Simulator {
         p.resources.clear();
         p.known_cliff_edges.clear();
         p.visible.extend(game.board.ids());
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
         p.era = Era::Ancient;
         p.civilization = "rome".into();
         p.leader = "trajan".into();

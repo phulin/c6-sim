@@ -16,7 +16,11 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
-use std::{ops::Deref, sync::Arc};
+use std::sync::Arc;
+
+mod shared;
+pub use shared::Shared;
+
 pub type Key = String;
 /// Explicit rule metadata independent of custom board dimensions and roster size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +192,8 @@ impl PlayerKind {
         matches!(self, Self::Major | Self::CityState)
     }
 }
+pub type KnownCliffEdges = Shared<BTreeMap<(PlotId, PlotId), bool>>;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Player {
     pub name: String,
@@ -232,10 +238,10 @@ pub struct Player {
     pub capital: Option<CityId>,
     pub capital_identity: Option<crate::capital::CapitalIdentity>,
     #[serde(default, with = "crate::cliffs::knowledge_serde")]
-    pub known_cliff_edges: BTreeMap<(PlotId, PlotId), bool>,
-    pub known_plots: BTreeMap<PlotId, Plot>,
+    pub known_cliff_edges: KnownCliffEdges,
+    pub known_plots: Shared<BTreeMap<PlotId, Plot>>,
     pub discovered: BTreeSet<PlotId>,
-    pub visible: BTreeSet<PlotId>,
+    pub visible: Shared<BTreeSet<PlotId>>,
     pub met: BTreeSet<PlayerId>,
     pub resources: ResourceBalances,
     pub envoys: BTreeMap<PlayerId, u32>,
@@ -975,17 +981,9 @@ pub struct Unit {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct UnitStore {
-    store: Store<UnitId, Unit>,
+    store: Store<UnitId, Shared<Unit>>,
     #[serde(skip)]
     names: Option<Arc<UnitTypeNames>>,
-}
-
-impl Deref for UnitStore {
-    type Target = Store<UnitId, Unit>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.store
-    }
 }
 
 impl UnitStore {
@@ -997,19 +995,51 @@ impl UnitStore {
         if let Some(names) = &self.names {
             unit.kind.bind(names);
         }
-        self.store.insert(unit)
+        self.store.insert(unit.into())
+    }
+
+    pub fn get(&self, id: UnitId) -> Option<&Unit> {
+        self.store.get(id).map(|unit| &**unit)
+    }
+
+    pub(crate) fn shared(&self, id: UnitId) -> Option<&Shared<Unit>> {
+        self.store.get(id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (UnitId, &Unit)> {
+        self.store.iter().map(|(id, unit)| (id, &**unit))
+    }
+
+    pub(crate) fn iter_shared(&self) -> impl Iterator<Item = (UnitId, &Shared<Unit>)> {
+        self.store.iter()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = UnitId> + '_ {
+        self.store.ids()
+    }
+
+    pub fn contains(&self, id: UnitId) -> bool {
+        self.store.contains(id)
+    }
+
+    pub fn len(&self) -> usize {
+        self.store.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.store.is_empty()
     }
 
     pub fn get_mut(&mut self, id: UnitId) -> Option<&mut Unit> {
-        self.store.get_mut(id)
+        self.store.get_mut(id).map(|unit| &mut **unit)
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (UnitId, &mut Unit)> {
-        self.store.iter_mut()
+        self.store.iter_mut().map(|(id, unit)| (id, &mut **unit))
     }
 
     pub fn remove(&mut self, id: UnitId) -> Option<Unit> {
-        self.store.remove(id)
+        self.store.remove(id).map(Shared::into_inner)
     }
 
     pub(crate) fn bind_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {

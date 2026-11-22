@@ -3621,7 +3621,7 @@ fn dam_choices_distinguish_missing_local_edges_from_a_rival_dam_in_fog() {
             .copied()
             .filter(|&p| p != there || visible_rival)
             .collect();
-        player.known_plots = known;
+        player.known_plots = known.into();
         if !visible_rival {
             player.known_plots.get_mut(&there).unwrap().district = None;
         }

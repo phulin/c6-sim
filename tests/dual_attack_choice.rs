@@ -93,7 +93,7 @@ fn sim(kind: &str, distance: u32) -> (Simulator, UnitId, UnitId) {
     let a = unit(&rules, &mut game, 0, kind, from);
     let b = unit(&rules, &mut game, 1, "warrior", to);
     for (_, player) in game.players.iter_mut() {
-        player.discovered = player.visible.clone();
+        player.discovered = (*player.visible).clone();
         player.known_plots = game
             .board
             .plots

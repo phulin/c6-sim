@@ -497,6 +497,8 @@ fn run_self_play_inner(
             .ok_or_else(|| {
                 format!("policy has no legal action at turn {turn} player {player:?}")
             })?;
+        // Release this decision's snapshots before updating the game.
+        drop((observation, action_space));
         session
             .execute(player, command)
             .map_err(|e| e.to_string())?;

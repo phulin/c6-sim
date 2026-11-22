@@ -344,7 +344,7 @@ fn trade_arena(length: u32) -> (Ruleset, Game, PlayerId, CityId, CityId, UnitId,
         p.capital = None;
         p.capital_identity = None;
         p.discovered = game.board.ids().collect();
-        p.visible = p.discovered.clone();
+        p.visible = p.discovered.clone().into();
         p.known_plots.clear();
     }
     let other = game.players.iter().find(|(id, _)| *id != actor).unwrap().0;

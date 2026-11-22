@@ -41,7 +41,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
         p.civilization = "america".into();
         p.leader = "teddy_roosevelt".into();
         p.visible = g.board.ids().collect();
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
         p.civics.insert("foreign_trade".into());
         p.met.insert(PlayerId(1 - id.0));
     }
@@ -60,7 +60,7 @@ fn fixture(width: u32) -> (Ruleset, Game, CityId, CityId, UnitId) {
     configuration_fixture::repair_state(&mut rules, &mut g, PlayerId(1));
     for (_, p) in g.players.iter_mut() {
         p.visible = g.board.ids().collect();
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
     }
     (rules, g, a, b, u)
 }

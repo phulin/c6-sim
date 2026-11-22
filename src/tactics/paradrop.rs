@@ -458,7 +458,7 @@ pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
         assessment.commands(
             o.units
                 .iter()
-                .filter_map(|(id, u)| Some((*id, u.owned.as_ref()?))),
+                .filter_map(|(id, u)| Some((*id, u.owned.as_deref()?))),
         )
     })
 }

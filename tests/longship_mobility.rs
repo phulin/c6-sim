@@ -39,7 +39,7 @@ fn fixture() -> Simulator {
         p.technologies.insert("cartography".into());
         p.known_cliff_edges.clear();
         p.visible.extend(game.board.ids());
-        p.discovered = p.visible.clone();
+        p.discovered = (*p.visible).clone();
         p.research.selected = Some("pottery".into());
         p.civic_research.selected = Some("code_of_laws".into());
     }
