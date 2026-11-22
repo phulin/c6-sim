@@ -1147,7 +1147,15 @@ pub(super) fn apply(
                             BoostEvent::Occurred(Historical::GovernmentWithSixPolicies),
                         );
                     }
+                    let previously_blocked_bands =
+                        crate::ordinary_content::blocks_foreign_rock_bands(rules, game, actor);
                     game.players.get_mut(actor).unwrap().policies = policies.into_iter().collect();
+                    if !previously_blocked_bands
+                        && crate::ordinary_content::blocks_foreign_rock_bands(rules, game, actor)
+                    {
+                        use crate::diplomacy::border_expulsion::{AccessLoss, relocate};
+                        relocate(rules, game, AccessLoss::MusicCensorship(actor), &mut events);
+                    }
                 }
             }
         }

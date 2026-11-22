@@ -169,10 +169,7 @@ fn venue_for(rules: &Ruleset, game: &Game, u: &Unit, b: &Band) -> Option<Venue> 
             .parks
             .iter()
             .any(|p| p.plots.contains(&u.plot))
-            || plot
-                .wonder
-                .as_ref()
-                .is_some_and(|w| !game.world.wonders.contains_key(w)))
+            || crate::geography::natural_wonder_at(game, u.plot).is_some())
     {
         consider(1000, 1);
     }

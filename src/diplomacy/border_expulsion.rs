@@ -11,10 +11,11 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-pub(super) enum AccessLoss<'a> {
+pub(crate) enum AccessLoss<'a> {
     ExpiredAgreements(&'a BTreeSet<(PlayerId, PlayerId)>),
     LostSuzerainty(&'a BTreeSet<(PlayerId, PlayerId)>),
     EarlyEmpire(PlayerId),
+    MusicCensorship(PlayerId),
     CityTransfer(&'a BTreeSet<PlotId>),
     DeclaredWars(&'a BTreeSet<(PlayerId, PlayerId)>),
     EndedWars(&'a BTreeSet<(PlayerId, PlayerId)>),
@@ -29,7 +30,9 @@ impl AccessLoss<'_> {
             | Self::LostSuzerainty(pairs)
             | Self::DeclaredWars(pairs)
             | Self::EndedWars(pairs) => pairs.contains(&(owner, visitor)),
-            Self::EarlyEmpire(border_owner) => owner == *border_owner && visitor != owner,
+            Self::EarlyEmpire(border_owner) | Self::MusicCensorship(border_owner) => {
+                owner == *border_owner && visitor != owner
+            }
             Self::CityTransfer(plots) | Self::LoyaltyFlip(plots) => {
                 plots.contains(&plot) && visitor != owner
             }
@@ -51,6 +54,9 @@ impl AccessLoss<'_> {
         unit: &Unit,
         owner: PlayerId,
     ) -> bool {
+        if matches!(self, Self::MusicCensorship(_)) {
+            return crate::rock_bands::may_enter(rules, game, id, unit.plot) == Some(false);
+        }
         if matches!(self, Self::DeclaredWars(_)) {
             let class = rules.units[&unit.kind].class;
             return !unit_ignores_closed_borders(rules, game, unit, class);
@@ -97,7 +103,7 @@ impl AccessLoss<'_> {
 }
 
 /// Resolve displacement after the change to border access takes effect.
-pub(super) fn relocate(
+pub(crate) fn relocate(
     rules: &Ruleset,
     game: &mut Game,
     loss: AccessLoss<'_>,
@@ -117,6 +123,10 @@ pub(super) fn relocate(
         AccessLoss::EarlyEmpire(_) => (
             "A unit was expelled after Early Empire closed the borders",
             "Early Empire closed the borders with no legal tile for a displaced unit",
+        ),
+        AccessLoss::MusicCensorship(_) => (
+            "A Rock Band was expelled after Music Censorship took effect",
+            "Music Censorship left no legal tile for a displaced Rock Band",
         ),
         AccessLoss::CityTransfer(plots) if plots.is_empty() => return,
         AccessLoss::CityTransfer(_) => (
@@ -257,8 +267,10 @@ fn legal_landing(
             .owner
             .is_some_and(|owner| loss.forbids_landing(rules, game, unit, to, owner))
         || foreign_site_blocks_placement(game, unit.owner, to)
-        || matches!(loss, AccessLoss::LoyaltyFlip(_))
-            && crate::rock_bands::may_enter(rules, game, id, to) == Some(false)
+        || matches!(
+            loss,
+            AccessLoss::LoyaltyFlip(_) | AccessLoss::MusicCensorship(_)
+        ) && crate::rock_bands::may_enter(rules, game, id, to) == Some(false)
         || capabilities.domain == Domain::Sea
             && !water
             && !passage

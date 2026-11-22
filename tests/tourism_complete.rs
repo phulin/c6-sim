@@ -1890,3 +1890,184 @@ fn performance_outcomes_cover_disbanding_and_tourism_government_rules() {
         0
     );
 }
+
+fn purchase_test_band(rules: &Ruleset, game: &mut Game, city: CityId) -> UnitId {
+    let owner = game.cities.get(city).unwrap().owner;
+    let player = game.players.get_mut(owner).unwrap();
+    player.faith = 100_000;
+    player.civics.insert("cold_war".into());
+    let purchase = Command::Purchase {
+        city,
+        name: "Public Rules".into(),
+    };
+    rock_bands::validate(rules, game, owner, &purchase).unwrap();
+    rock_bands::apply(rules, game, owner, purchase);
+    *game
+        .systems
+        .culture
+        .rock_bands
+        .bands
+        .keys()
+        .next_back()
+        .unwrap()
+}
+
+#[test]
+fn music_festival_admits_concerts_on_canonical_natural_wonders() {
+    use c6_sim::geography::{NaturalWonder, natural_wonder_at, place_wonder};
+
+    let (rules, mut game, home, foreign) = fixture();
+    let owner = game.cities.get(home).unwrap().owner;
+    let host = game.cities.get(foreign).unwrap().owner;
+    let plot = game
+        .board
+        .ids()
+        .find(|&plot| {
+            let tile = game.board.get(plot).unwrap();
+            tile.owner.is_none()
+                && tile.wonder.is_none()
+                && tile.resource.is_none()
+                && !query::is_water(tile)
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+                && natural_wonder_at(&game, plot).is_none()
+                && !game.systems.npc.villages.contains(&plot)
+        })
+        .unwrap();
+    let wonder = place_wonder(&mut game, NaturalWonder::FountainOfYouth, [plot].into()).unwrap();
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(host);
+    tile.wonder = None;
+    game.cities.get_mut(foreign).unwrap().territory.insert(plot);
+
+    let band = purchase_test_band(&rules, &mut game, home);
+    let unit = game.units.get_mut(band).unwrap();
+    unit.plot = plot;
+    unit.movement = c6_sim::MovementPoints::from_whole(3);
+    let band_state = game
+        .systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&band)
+        .unwrap();
+    band_state.offered.clear();
+    assert!(rock_bands::venue(&rules, &game, band).is_none());
+    game.systems
+        .culture
+        .rock_bands
+        .bands
+        .get_mut(&band)
+        .unwrap()
+        .promotions
+        .insert(Promotion::MusicFestival);
+
+    let venue = rock_bands::venue(&rules, &game, band).unwrap();
+    assert_eq!((venue.city, venue.target), (foreign, host));
+    assert_eq!((venue.base_tourism, venue.level_bonus), (1000, 1));
+    let concert = Command::Concert { unit: band };
+    rock_bands::validate(&rules, &game, owner, &concert).unwrap();
+
+    game.systems.geography.wonders.remove(&wonder);
+    game.board.get_mut(plot).unwrap().wonder = Some("stray_marker".into());
+    assert!(rock_bands::validate(&rules, &game, owner, &concert).is_err());
+}
+
+#[test]
+fn music_censorship_ejects_foreign_rock_bands_on_policy_adoption() {
+    let (mut rules, mut game, home, foreign) = fixture();
+    let visitor = game.cities.get(home).unwrap().owner;
+    let host = game.cities.get(foreign).unwrap().owner;
+    let foreign_band = purchase_test_band(&rules, &mut game, home);
+    let host_band = purchase_test_band(&rules, &mut game, foreign);
+    let origin = PlotId(111);
+    let mut neighbors = game.board.neighbors(origin);
+    neighbors.sort_unstable();
+    let landing = neighbors
+        .iter()
+        .copied()
+        .find(|&plot| {
+            game.board.get(plot).is_some_and(|tile| tile.city.is_none())
+                && !game.units.iter().any(|(_, unit)| unit.plot == plot)
+                && c6_sim::geography::natural_wonder_at(&game, plot).is_none()
+        })
+        .unwrap();
+    for plot in neighbors
+        .iter()
+        .copied()
+        .filter(|&plot| plot != landing)
+        .chain([origin])
+    {
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = Some(host);
+        game.cities.get_mut(foreign).unwrap().territory.insert(plot);
+    }
+    *game.board.get_mut(landing).unwrap() = Plot {
+        terrain: Terrain::Grassland,
+        ..Plot::default()
+    };
+    game.board.set_river(landing, origin, false);
+    game.board.set_cliff(landing, origin, false);
+    let unit = game.units.get_mut(foreign_band).unwrap();
+    unit.plot = origin;
+    unit.movement = c6_sim::MovementPoints::from_whole(3);
+    let own_band_plot = game.units.get(host_band).unwrap().plot;
+    let band_facts =
+        serde_json::to_value(&game.systems.culture.rock_bands.bands[&foreign_band]).unwrap();
+
+    configuration_fixture::neutral_government(&mut rules, &mut game, visitor, [0, 0, 0, 0]);
+    configuration_fixture::neutral_government(&mut rules, &mut game, host, [0, 0, 1, 0]);
+    let player = game.players.get_mut(host).unwrap();
+    player.civics.insert("space_race".into());
+    player.free_configuration = true;
+    game.active_player = host;
+    let mut sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(rules),
+        game,
+    };
+    assert_eq!(
+        rock_bands::may_enter(&sim.rules, &sim.game, foreign_band, origin),
+        Some(true)
+    );
+    let report = sim
+        .execute(
+            host,
+            c6_sim::Command::SetPolicies {
+                policies: vec!["music_censorship".into()],
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        report
+            .events
+            .iter()
+            .filter(|event| event.contains("Rock Band was expelled"))
+            .count(),
+        1
+    );
+    assert_eq!(sim.game.units.get(foreign_band).unwrap().plot, landing);
+    assert_eq!(sim.game.units.get(host_band).unwrap().plot, own_band_plot);
+    assert_eq!(
+        serde_json::to_value(&sim.game.systems.culture.rock_bands.bands[&foreign_band]).unwrap(),
+        band_facts
+    );
+
+    sim.game.active_player = visitor;
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let move_back = c6_sim::Command::MoveUnit {
+        unit: foreign_band,
+        to: origin,
+    };
+    let report = sim.execute(visitor, move_back).unwrap();
+    assert_eq!(
+        report.movement.unwrap().result,
+        c6_sim::engine::MovementResult::Stopped
+    );
+    assert_eq!(sim.game.units.get(foreign_band).unwrap().plot, landing);
+    assert!(
+        report
+            .events
+            .iter()
+            .all(|event| !event.contains("Rock Band was expelled"))
+    );
+}

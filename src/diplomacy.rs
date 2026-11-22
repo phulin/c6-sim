@@ -1,6 +1,6 @@
 //! Approximate, deterministic diplomatic rules. Decisions are external commands.
 mod alliances;
-mod border_expulsion;
+pub(crate) mod border_expulsion;
 mod citystates;
 mod governors;
 mod loyalty;
