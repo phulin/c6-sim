@@ -158,19 +158,51 @@ pub fn formation(game: &Game, id: UnitId) -> u8 {
         .get(&id)
         .map_or(1, |s| s.formation)
 }
+fn command_player(
+    game: &Game,
+    actor: PlayerId,
+    resolving_liberation: bool,
+) -> Result<&Player, String> {
+    let p = game.players.get(actor).ok_or("unknown player")?;
+    if !p.alive {
+        return Err("player eliminated".into());
+    }
+    if !resolving_liberation && has_pending_decision(game, actor) {
+        return Err("resolve civilian liberation first".into());
+    }
+    Ok(p)
+}
+
+pub(crate) fn prepare_trade_plunder(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    route: TradeRouteId,
+) -> Result<crate::trade::PlunderPlan, String> {
+    command_player(game, actor, false)?;
+    crate::trade::prepare_plunder(rules, game, actor, unit, route)
+        .map_err(|_| "tactical prerequisites unmet".into())
+}
+
+pub(crate) fn apply_trade_plunder(
+    rules: &Ruleset,
+    game: &mut Game,
+    plan: crate::trade::PlunderPlan,
+) -> Vec<String> {
+    let mut events = plan.apply(rules, game);
+    cleanup(game);
+    events.push("tactical action completed".into());
+    events
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    let p = game.players.get(actor).ok_or("unknown player")?;
-    if !p.alive {
-        return Err("player eliminated".into());
-    }
-    if has_pending_decision(game, actor) && !matches!(cmd, Command::ResolveCivilian { .. }) {
-        return Err("resolve civilian liberation first".into());
-    }
+    let p = command_player(game, actor, matches!(cmd, Command::ResolveCivilian { .. }))?;
     let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
     let ready = |id| own(id).filter(|u| !u.movement.is_empty());
     let valid = match cmd {
@@ -343,6 +375,12 @@ pub fn validate(
     }
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    if let Command::PlunderTradeRoute { unit, route } = cmd {
+        return match prepare_trade_plunder(rules, game, actor, unit, route) {
+            Ok(plan) => apply_trade_plunder(rules, game, plan),
+            Err(error) => vec![error],
+        };
+    }
     if let Command::Paradrop { unit, to } = cmd {
         return match prepare_paradrop(rules, game, actor, unit, to) {
             Ok(plan) => apply_paradrop(rules, game, plan),
@@ -368,9 +406,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     let repair = matches!(cmd, Command::Repair { .. });
     match cmd {
         Command::Paradrop { .. } => unreachable!("Paradrop uses a prepared action"),
-        Command::PlunderTradeRoute { unit, route } => {
-            events.extend(crate::trade::plunder(rules, game, actor, unit, route))
-        }
+        Command::PlunderTradeRoute { .. } => unreachable!("trade plunder uses a prepared action"),
         Command::Jump { unit, to } => {
             detach_unit(rules, game, unit);
             let u = game.units.get_mut(unit).unwrap();

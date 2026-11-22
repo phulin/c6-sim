@@ -452,14 +452,12 @@ fn friendly_mandekalu_and_bireme_protect_the_trader_within_four_tiles() {
             Some(c6_sim::action_space::Availability::Conditional { .. })
         ));
         assert!(!frame.observation().units.iter().any(|(id, _)| *id == guard));
-        assert!(sim.execute(actor, order.clone()).is_err());
-        assert!(sim.game.trade_routes.contains(route));
-        assert!(sim.game.units.contains(trader));
-        assert_eq!(sim.game.players.get(actor).unwrap().gold, before);
-        assert_eq!(
-            sim.game.units.get(raider).unwrap().movement,
-            c6_sim::MovementPoints::from_whole(2)
-        );
+        let snapshot = sim.snapshot_json().unwrap();
+        assert!(matches!(
+            sim.execute(actor, order.clone()),
+            Err(c6_sim::engine::Error::Invalid(message)) if message == "tactical prerequisites unmet"
+        ));
+        assert_eq!(sim.snapshot_json().unwrap(), snapshot);
 
         sim.game.units.get_mut(guard).unwrap().plot = PlotId(6);
         add_unit(&mut sim.game, actor, guard_kind, PlotId(5));
@@ -518,11 +516,28 @@ fn land_trader_on_a_golden_gate_deck_uses_land_protection() {
     trade::validate_plunder(&rules, &game, actor, raider, route).unwrap();
     assert!(trade::validate_plunder(&rules, &game, actor, ship, route).is_err());
 
-    add_unit(&mut game, owner, "mandekalu_cavalry", PlotId(1));
+    let mut protected = game.clone();
+    add_unit(&mut protected, owner, "mandekalu_cavalry", PlotId(1));
     assert!(c6_sim::civilization::complete::trader_protected(
-        &rules, &game, trader
+        &rules, &protected, trader
     ));
-    assert!(trade::validate_plunder(&rules, &game, actor, raider, route).is_err());
+    assert!(trade::validate_plunder(&rules, &protected, actor, raider, route).is_err());
+
+    game.systems
+        .culture
+        .people_effects
+        .empire
+        .entry(actor)
+        .or_default()
+        .insert(c6_sim::culture::EmpireBonusKind::SeaPlunder, 110);
+    game.active_player = actor;
+    let before = game.players.get(actor).unwrap().gold;
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    sim.execute(actor, plunder_order(raider, route)).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 10_000);
 }
 
 #[test]
@@ -654,9 +669,71 @@ fn sea_plunder_bonus_and_reform_immunity_affect_route_action() {
         .or_default()
         .insert(c6_sim::culture::EmpireBonusKind::SeaPlunder, 110);
     trade::validate_plunder(&r, &g, PlayerId(1), ship, id).unwrap();
-    let before = g.players.get(PlayerId(1)).unwrap().gold;
-    trade::plunder(&r, &mut g, PlayerId(1), ship, id);
-    assert_eq!(g.players.get(PlayerId(1)).unwrap().gold - before, 21000);
+    let actor = PlayerId(1);
+    g.active_player = actor;
+    let raider = g.units.get_mut(ship).unwrap();
+    raider.standing_order = StandingOrder::Sleep;
+    raider.fortified = true;
+    raider.fortified_turns = 2;
+    let before = g.players.get(actor).unwrap().gold;
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    let order = plunder_order(ship, id);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&order)
+    );
+    let mut extreme = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    extreme
+        .game
+        .systems
+        .culture
+        .people_effects
+        .empire
+        .get_mut(&actor)
+        .unwrap()
+        .insert(c6_sim::culture::EmpireBonusKind::SeaPlunder, i32::MAX);
+    extreme.game.players.get_mut(actor).unwrap().gold = 500;
+    extreme.validate(actor, &order).unwrap();
+    let extreme_report = extreme.execute(actor, order.clone()).unwrap();
+    assert_eq!(extreme.game.players.get(actor).unwrap().gold, i32::MAX);
+    assert_eq!(
+        extreme_report.events[0],
+        "Trade route plundered for 21474836 Gold"
+    );
+
+    let report = sim.execute(actor, order.clone()).unwrap();
+    assert!(report.events.starts_with(&[
+        "Trade route plundered for 210 Gold".into(),
+        "tactical action completed".into(),
+    ]));
+    assert!(report.movement.is_none());
+    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 21_000);
+    assert!(!sim.game.units.contains(u));
+    assert!(
+        !sim.game
+            .players
+            .get(PlayerId(0))
+            .unwrap()
+            .units
+            .contains(&u)
+    );
+    assert!(!sim.game.trade_routes.contains(id));
+    let raider = sim.game.units.get(ship).unwrap();
+    assert_eq!(raider.movement, c6_sim::MovementPoints::ZERO);
+    assert_eq!(raider.activity, UnitActivity::Active);
+    assert_eq!(raider.standing_order, StandingOrder::None);
+    assert!(!raider.fortified);
+    assert_eq!(raider.fortified_turns, 0);
+    assert!(sim.execute(actor, order).is_err());
+    assert_eq!(sim.game.players.get(actor).unwrap().gold - before, 21_000);
 }
 #[test]
 fn district_gold_alone_receives_transport_multiplier() {

@@ -667,6 +667,32 @@ pub fn validate_plunder(
     unit: UnitId,
     route: TradeRouteId,
 ) -> Result<(), String> {
+    assess_plunder(rules, game, actor, unit, route).map(|_| ())
+}
+
+struct PlunderTarget {
+    route: TradeRouteId,
+    trader: UnitId,
+    leg: RouteDomain,
+}
+
+impl PlunderTarget {
+    fn current(game: &Game, route: TradeRouteId, active: &TradeRoute) -> Self {
+        Self {
+            route,
+            trader: active.trader,
+            leg: active.domain_at(game, active.path_index),
+        }
+    }
+}
+
+fn assess_plunder(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    route: TradeRouteId,
+) -> Result<PlunderTarget, String> {
     let r = game.trade_routes.get(route).ok_or("unknown route")?;
     let trader = game.units.get(r.trader).ok_or("missing Trader")?;
     let u = game.units.get(unit).ok_or("unknown plundering unit")?;
@@ -676,20 +702,20 @@ pub fn validate_plunder(
     {
         return Err("cannot plunder this route".into());
     }
-    let leg = r.domain_at(game, r.path_index);
+    let target = PlunderTarget::current(game, route, r);
     let coastal = game.board.distance(u.plot, trader.plot) == Some(1)
         && crate::civilization::complete::can_coastal_raid(rules, game, unit);
     if !plunder_reaches(
         rules,
         u,
         trader.plot,
-        leg,
+        target.leg,
         u.plot == trader.plot && crate::bridges::deck(rules, game, trader.plot),
         coastal,
     ) {
         return Err("plundering unit must reach the Trader".into());
     }
-    let sea = leg == RouteDomain::Sea;
+    let sea = target.leg == RouteDomain::Sea;
     if crate::ordinary_content::active_policy_effects(rules, game, r.owner)
         .any(|e| e == &crate::ordinary_content::PolicyEffect::TraderImmune)
         || crate::environment::trader_plunder_immune(game, r.owner)
@@ -698,8 +724,28 @@ pub fn validate_plunder(
     {
         return Err("cannot plunder this route".into());
     }
-    Ok(())
+    Ok(target)
 }
+
+pub(crate) struct PlunderPlan {
+    actor: PlayerId,
+    unit: UnitId,
+    target: PlunderTarget,
+    gold: i32,
+}
+
+pub(crate) fn prepare_plunder(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    route: TradeRouteId,
+) -> Result<PlunderPlan, String> {
+    let target = assess_plunder(rules, game, actor, unit, route)?;
+    Ok(PlunderPlan::resolve(rules, game, actor, unit, target))
+}
+
+/// Apply route plunder after the caller has checked its prerequisites.
 pub fn plunder(
     rules: &Ruleset,
     game: &mut Game,
@@ -707,49 +753,79 @@ pub fn plunder(
     unit: UnitId,
     route: TradeRouteId,
 ) -> Vec<String> {
-    let r = game.trade_routes.remove(route).unwrap();
-    let sea = r.domain_at(game, r.path_index) == RouteDomain::Sea;
-    let mut percent = if sea {
-        crate::culture::empire_bonus(game, actor, crate::culture::EmpireBonusKind::SeaPlunder)
-    } else {
-        0
-    };
-    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
-        match effect {
-            crate::ordinary_content::PolicyEffect::PillageYieldPercent {
-                percent: bonus,
-                trade_routes: true,
+    let active = game.trade_routes.get(route).unwrap();
+    let target = PlunderTarget::current(game, route, active);
+    PlunderPlan::resolve(rules, game, actor, unit, target).apply(rules, game)
+}
+
+impl PlunderPlan {
+    fn resolve(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        unit: UnitId,
+        target: PlunderTarget,
+    ) -> Self {
+        let mut percent = if target.leg == RouteDomain::Sea {
+            i64::from(crate::culture::empire_bonus(
+                game,
+                actor,
+                crate::culture::EmpireBonusKind::SeaPlunder,
+            ))
+        } else {
+            0
+        };
+        for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
+            match effect {
+                crate::ordinary_content::PolicyEffect::PillageYieldPercent {
+                    percent: bonus,
+                    trade_routes: true,
+                }
+                | crate::ordinary_content::PolicyEffect::TradePlunderYieldPercent(bonus) => {
+                    percent += i64::from(*bonus);
+                }
+                _ => {}
             }
-            | crate::ordinary_content::PolicyEffect::TradePlunderYieldPercent(bonus) => {
-                percent += bonus
-            }
-            _ => {}
+        }
+        if game
+            .units
+            .get(unit)
+            .and_then(|u| rules.units.get(&u.kind))
+            .is_some_and(|d| d.domain == Domain::Sea)
+            && game.players.get(actor).is_some_and(|p| {
+                crate::civilization::traits::has(
+                    rules,
+                    p,
+                    crate::civilization::traits::Trait::DrakeLegacy,
+                )
+            })
+        {
+            percent += 100;
+        }
+        let gold = (100 * (100 + percent).max(0)).min(i64::from(i32::MAX)) as i32;
+        Self {
+            actor,
+            unit,
+            target,
+            gold,
         }
     }
-    if game
-        .units
-        .get(unit)
-        .and_then(|u| rules.units.get(&u.kind))
-        .is_some_and(|d| d.domain == crate::rules::Domain::Sea)
-        && game.players.get(actor).is_some_and(|p| {
-            crate::civilization::traits::has(
-                rules,
-                p,
-                crate::civilization::traits::Trait::DrakeLegacy,
-            )
-        })
-    {
-        percent += 100;
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        game.trade_routes.remove(self.target.route).unwrap();
+        game.players
+            .get_mut(self.actor)
+            .unwrap()
+            .add_generated_gold_saturating(self.gold);
+        let unit = game.units.get_mut(self.unit).unwrap();
+        unit.mark_activity();
+        unit.movement = crate::MovementPoints::ZERO;
+        crate::lifecycle::remove_unit(rules, game, self.target.trader);
+        vec![format!(
+            "Trade route plundered for {} Gold",
+            self.gold / 100
+        )]
     }
-    let amount = (100_i64 * i64::from((100 + percent).max(0))).min(i64::from(i32::MAX)) as i32;
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .add_generated_gold(amount);
-    game.units.get_mut(unit).unwrap().mark_activity();
-    game.units.get_mut(unit).unwrap().movement = crate::MovementPoints::ZERO;
-    crate::lifecycle::remove_unit(rules, game, r.trader);
-    vec![format!("Trade route plundered for {} Gold", amount / 100)]
 }
 /// Foreign observations reveal a currently visible traveller, never its hidden itinerary.
 #[derive(Clone, Debug, Serialize, Deserialize)]
