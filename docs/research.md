@@ -26,7 +26,19 @@ Nodes reveal when their prerequisites are known or when a boost or grant reveals
 
 Government adoption and policy configuration are separate choices. Governments determine Military, Economic, Diplomatic and Wildcard slots, Influence and active abilities. The stock catalog includes Chiefdom and all four ordinary tiers. Eligible cards depend on research, obsolescence, government, era, age and legacy unlocks. Live effects can change slot capacity. The acting policy chooses a complete maximum-feasible loadout from the current eligible cards and slots. The decision frame exposes separate government and policy quotes, including free changes and paid reconfiguration. A loadout invalidated by slot changes needs explicit repair.
 
-On the activation when a civic unlocks new governments, the player can confirm policy cards, adopt one of the newly unlocked governments for free, and fill its slots for free. The government waiver expires at the end of that activation. The decision frame lists the destinations that qualify alongside the general government quote. Paid reconfiguration uses a provisional simulator price. [Gathering Storm player report](https://forums.civfanatics.com/threads/fastest-cv-guides-gathering-storm.643946/page-2) · [Government unlock and policy timing](https://forums.civfanatics.com/threads/korea-tiles-and-money-not-what-i-expected.645426/)
+On the activation when a civic unlocks new governments, the player can confirm policy cards, adopt one of the newly unlocked governments for free, and fill its slots for free. The government waiver expires at the end of that activation. The decision frame lists the destinations that qualify alongside the general government quote. [Gathering Storm player report](https://forums.civfanatics.com/threads/fastest-cv-guides-gathering-storm.643946/page-2) · [Government unlock and policy timing](https://forums.civfanatics.com/threads/korea-tiles-and-money-not-what-i-expected.645426/)
+
+Paid policy unlocks use the following base amounts in Gold.
+
+| Game Speed | Maximum | Decrease per turn | Minimum |
+| --- | ---: | ---: | ---: |
+| Online | 50 | 5 | 10 |
+| Quick | 75 | 10 | 15 |
+| Standard | 100 | 10 | 20 |
+| Epic | 150 | 15 | 30 |
+| Marathon | 300 | 30 | 60 |
+
+Let `P` be the higher of the two whole completion percentages for the Technology and Civics Trees. Multiply each base amount by `(100 + 9 × P) / 100` and truncate it to whole Gold. The first turn after the last confirmed loadout starts at the maximum. Each additional turn subtracts the scaled per-turn decrease down to the scaled minimum, and the resulting fee rounds down to a multiple of 5 Gold. At 20% completion on Standard, the scaled values are 280, 28 and 56 Gold. After three decay turns the price is 196 Gold before rounding and 195 Gold after rounding. A saved game without a recorded confirmation uses the scaled maximum until a loadout is confirmed. Paid government adoption uses a separate provisional simulator price. [Gathering Storm policy rules](https://www.civilopedia.net/en-US/gathering-storm/concepts/govt_3/) · [Player measurements of fee timing](https://game.3loumao.org/2535)
 
 Returning to a previously adopted government enters Anarchy. The destination's identity remains selected, its benefits and slots are suppressed, and new Gold, Science, Culture and Faith generation pauses. Food, Production, ordinary costs and transfers continue under their own rules. Anarchy lasts for two owner settlements plus one for each prior adoption of the selected government. Government benefits and card choices return at the next owner activation after the last affected settlement. [Gathering Storm Anarchy](https://www.civilopedia.net/en-US/gathering-storm/concepts/govt_5/)
 

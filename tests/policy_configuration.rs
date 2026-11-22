@@ -1,4 +1,4 @@
-//! Provisional independent political configuration profile, not native parity.
+//! Political configuration timing, pricing, and available commands.
 use c6_sim::{
     Command, Simulator,
     action_space::{self, ActionFamily, PolicyLoadoutOptions, PolicyOption},
@@ -9,7 +9,7 @@ use c6_sim::{
     ordinary_content,
     rng::Rng,
     rules::{GovernmentDef, PolicyDef, PolicySlot, Requirements, Ruleset},
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
 };
 use std::{collections::BTreeSet, sync::Arc};
 const A: PlayerId = PlayerId(0);
@@ -47,6 +47,9 @@ fn rules() -> Ruleset {
     r
 }
 fn fixture(r: Ruleset) -> Simulator {
+    fixture_at_speed(r, GameSpeed::Standard)
+}
+fn fixture_at_speed(r: Ruleset, game_speed: GameSpeed) -> Simulator {
     let game = new_game(
         &r,
         GameConfig {
@@ -56,6 +59,7 @@ fn fixture(r: Ruleset) -> Simulator {
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
+            game_speed,
             ..Default::default()
         },
     )
@@ -184,7 +188,8 @@ fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert_eq!(snapshot, s.snapshot_json().unwrap());
     assert_eq!(quote(&s, Kind::Government).gold_cost, 11_500);
-    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_500);
+    let paid_policy_fee = quote(&s, Kind::Policies).gold_cost;
+    assert!(paid_policy_fee > 1234);
     let view = ordinary_content::policy_loadout(&s.rules, &s.game, A).unwrap();
     assert_eq!(view.government_quote, Some(quote(&s, Kind::Government)));
     assert_eq!(
@@ -216,7 +221,7 @@ fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
     // The stock American civilization converts its diplomatic slot to a second wildcard.
     set(&mut s, &["e1", "e2", "m1", "m2"]);
     assert_eq!(s.game.players.get(A).unwrap().gold, 1234);
-    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_500);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, paid_policy_fee);
     assert!(!grant(&mut s, "political_philosophy", true));
     assert_eq!(
         government::government_configuration_quote(&s.rules, &s.game, A, "autocracy")
@@ -282,6 +287,145 @@ fn provisional_curve_speed_rounding_zero_and_overflow() {
     let game = new_game(&r, GameConfig::default()).unwrap();
     assert!(Simulator::new(Arc::new(r), game).is_err());
 }
+
+#[test]
+fn paid_policy_unlock_scales_each_amount_before_decay_and_rounding() {
+    use government::paid_policy_unlock_cost;
+
+    for (speed, maximum, after_two_turns, minimum) in [
+        (50, 5_000, 4_000, 1_000),
+        (67, 7_500, 5_500, 1_500),
+        (100, 10_000, 8_000, 2_000),
+        (150, 15_000, 12_000, 3_000),
+        (300, 30_000, 24_000, 6_000),
+    ] {
+        assert_eq!(paid_policy_unlock_cost(speed, 0, 0).unwrap(), maximum);
+        assert_eq!(
+            paid_policy_unlock_cost(speed, 0, 2).unwrap(),
+            after_two_turns
+        );
+        assert_eq!(
+            paid_policy_unlock_cost(speed, 0, u32::MAX).unwrap(),
+            minimum
+        );
+    }
+    assert_eq!(paid_policy_unlock_cost(100, 20, 3).unwrap(), 19_500);
+    assert_eq!(paid_policy_unlock_cost(100, 20, 20).unwrap(), 5_500);
+    // Quick at 1% scales to 81/10/16 Gold. Deferring the individual floors
+    // gives a different result after two decay turns.
+    assert_eq!(paid_policy_unlock_cost(67, 1, 2).unwrap(), 6_000);
+    assert_eq!(paid_policy_unlock_cost(67, 1, 20).unwrap(), 1_500);
+    assert_eq!(paid_policy_unlock_cost(0, 20, 3).unwrap(), 19_500);
+    assert!(paid_policy_unlock_cost(125, 0, 0).is_err());
+}
+
+#[test]
+fn paid_policy_unlock_reads_distinct_saved_game_speeds() {
+    for (speed, expected) in [
+        (GameSpeed::Online, 5_000),
+        (GameSpeed::Quick, 8_000),
+        (GameSpeed::Standard, 10_500),
+        (GameSpeed::Epic, 16_000),
+        (GameSpeed::Marathon, 32_500),
+    ] {
+        let mut s = fixture_at_speed(rules(), speed);
+        grant(&mut s, "code_of_laws", true);
+        assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
+        set(&mut s, &["m1", "e1"]);
+        assert_eq!(quote(&s, Kind::Policies).gold_cost, expected);
+        assert_eq!(
+            quote(&s, Kind::Government).gold_cost,
+            (10_500_u32 * speed.percent()).div_ceil(100) as i32
+        );
+    }
+}
+
+#[test]
+fn paid_policy_unlock_quote_debit_and_decay_use_confirmed_loadouts_across_snapshots() {
+    let mut s = fixture(rules());
+    grant(&mut s, "code_of_laws", true);
+    let turn = s.game.turn;
+    set(&mut s, &["m1", "e1"]);
+    assert_eq!(
+        s.game.players.get(A).unwrap().last_policy_change_turn,
+        Some(turn)
+    );
+    let civic_progress = (100 / s.rules.civics.len()) as i32;
+    let civic_fee = (100 + 9 * civic_progress) / 5 * 500;
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, civic_fee);
+
+    for player in [A, PlayerId(1)] {
+        ready_end(&mut s, player);
+        s.execute(player, Command::EndTurn).unwrap();
+    }
+    assert_eq!(s.game.turn, turn + 1);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, civic_fee);
+    for technology in [
+        "mining",
+        "animal_husbandry",
+        "sailing",
+        "astrology",
+        "irrigation",
+    ] {
+        grant(&mut s, technology, false);
+    }
+    let tech_progress = (500 / s.rules.technologies.len()) as i32;
+    assert!(tech_progress > civic_progress);
+    let maximum = 100 + 9 * tech_progress;
+    let max_fee = maximum / 5 * 500;
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, max_fee);
+
+    s.execute(A, Command::EndTurn).unwrap();
+    s.execute(PlayerId(1), Command::EndTurn).unwrap();
+    assert_eq!(s.game.turn, turn + 2);
+    let discounted_fee = (maximum - maximum / 10) / 5 * 500;
+    let cmd = Command::SetPolicies {
+        policies: vec!["m2".into(), "e1".into()],
+    };
+    s.game.players.get_mut(A).unwrap().gold = discounted_fee - 1;
+    reject_pure(&mut s, cmd.clone());
+    s.game.players.get_mut(A).unwrap().gold = discounted_fee;
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    let obs = c6_sim::visibility::observe_with_rules(&restored.rules, &restored.game, A).unwrap();
+    let observed = obs
+        .domains
+        .ordinary_content
+        .as_ref()
+        .unwrap()
+        .policy_quote
+        .as_ref()
+        .unwrap();
+    assert_eq!(observed, &quote(&restored, Kind::Policies));
+    assert_eq!(observed.gold_cost, discounted_fee);
+    assert!(observed.affordable);
+    assert!(action_space::from_observation(&restored.rules, &obs).contains(&cmd));
+    restored.execute(A, cmd).unwrap();
+    assert_eq!(restored.game.players.get(A).unwrap().gold, 0);
+    assert_eq!(
+        restored
+            .game
+            .players
+            .get(A)
+            .unwrap()
+            .last_policy_change_turn,
+        Some(turn + 2)
+    );
+    assert_eq!(quote(&restored, Kind::Policies).gold_cost, max_fee);
+
+    let mut old: serde_json::Value = serde_json::from_str(&snapshot).unwrap();
+    let player = old["game"]["players"]["slots"][0].as_object_mut().unwrap();
+    player.insert(
+        "last_policy_change_turn".into(),
+        serde_json::json!(turn + 3),
+    );
+    assert!(Simulator::from_snapshot_json(s.rules.clone(), &old.to_string()).is_err());
+    let player = old["game"]["players"]["slots"][0].as_object_mut().unwrap();
+    player.remove("last_policy_change_turn");
+    let old = Simulator::from_snapshot_json(s.rules.clone(), &old.to_string()).unwrap();
+    assert_eq!(quote(&old, Kind::Policies).gold_cost, max_fee);
+}
+
 #[test]
 fn repeatable_grants_reopen_but_count_one_identity_and_technology_does_not() {
     let mut s = fixture(rules());
@@ -291,12 +435,13 @@ fn repeatable_grants_reopen_but_count_one_identity_and_technology_does_not() {
     assert!(!s.game.players.get(A).unwrap().free_configuration);
     grant(&mut s, "future_civic", true);
     set(&mut s, &["m2", "e1"]);
-    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_000);
+    let paid_policy_fee = quote(&s, Kind::Policies).gold_cost;
+    assert!(paid_policy_fee > 0);
     grant(&mut s, "future_civic", true);
     assert!(s.game.players.get(A).unwrap().free_configuration);
     assert_eq!(s.game.players.get(A).unwrap().civics.len(), 2);
     set(&mut s, &["m1", "e2"]);
-    assert_eq!(quote(&s, Kind::Policies).gold_cost, 11_000);
+    assert_eq!(quote(&s, Kind::Policies).gold_cost, paid_policy_fee);
 }
 #[test]
 fn ineligible_cards_are_retained_pending_external_repair_and_snapshot_roundtrip() {
@@ -940,7 +1085,7 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
 }
 
 #[test]
-fn installed_zero_cost_is_usable_and_purchase_discounts_do_not_change_configuration() {
+fn zero_cost_government_is_usable_and_purchase_discounts_do_not_change_configuration() {
     let mut r = rules();
     r.governments
         .get_mut("chiefdom")
@@ -966,7 +1111,12 @@ fn installed_zero_cost_is_usable_and_purchase_discounts_do_not_change_configurat
     s.game.players.get_mut(A).unwrap().gold = 0;
     grant(&mut s, "code_of_laws", true);
     set(&mut s, &["m1", "e1"]);
-    set(&mut s, &["m2", "e2"]);
+    reject_pure(
+        &mut s,
+        Command::SetPolicies {
+            policies: vec!["m2".into(), "e2".into()],
+        },
+    );
     s.execute(
         A,
         Command::SetGovernment {

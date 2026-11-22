@@ -99,11 +99,16 @@ pub(crate) fn begin_activation(game: &mut Game, actor: PlayerId) {
         p.government_phase = GovernmentPhase::Stable;
     }
 }
-pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player) -> Result<(), String> {
+pub(crate) fn validate(rules: &Ruleset, p: &crate::model::Player, turn: u32) -> Result<(), String> {
     if p.kind != crate::model::PlayerKind::Major
         && (p.free_configuration || !p.free_government_destinations.is_empty())
     {
         return Err("nonmajor has political configuration opportunity".into());
+    }
+    if p.last_policy_change_turn
+        .is_some_and(|last| last > turn || p.kind != crate::model::PlayerKind::Major)
+    {
+        return Err("invalid last policy change turn".into());
     }
     if p.free_government_destinations.iter().any(|key| {
         key == &p.government
@@ -275,7 +280,7 @@ pub(crate) fn unit_combat_strength(rules: &Ruleset, game: &Game, unit: crate::id
         .map_or(0, |effect| effect.strength)
 }
 
-/// Chosen provisional balance curve, not an official or native-calibrated equation.
+/// Provisional price curve for paid government adoption.
 /// Values are hundredths of Gold; no purchase discounts apply.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigurationPricing {
@@ -290,6 +295,29 @@ impl Default for ConfigurationPricing {
         }
     }
 }
+
+/// Paid policy unlock price in hundredths of Gold. The first turn after a
+/// confirmed change has zero elapsed decay turns.
+pub fn paid_policy_unlock_cost(
+    speed_percent: u32,
+    research_completion_percent: i32,
+    elapsed_turns: u32,
+) -> Result<i32, String> {
+    // Maximum, decrease per turn, and minimum in whole Gold.
+    let (maximum, drop, minimum) = match speed_percent {
+        50 => (50, 5, 10),
+        67 => (75, 10, 15),
+        0 | 100 => (100, 10, 20),
+        150 => (150, 15, 30),
+        300 => (300, 30, 60),
+        _ => return Err("Game Speed does not support paid policy unlocks".into()),
+    };
+    let increase = 100 + 9 * i64::from(research_completion_percent.clamp(0, 100));
+    let scale = |gold| gold * increase / 100;
+    let price = (scale(maximum) - scale(drop) * i64::from(elapsed_turns)).max(scale(minimum));
+    Ok((price / 5 * 500) as i32)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConfigurationKind {
     Government,
@@ -393,13 +421,23 @@ fn configuration_price(
         return Err("political configuration unavailable".into());
     }
     let free_opportunity = p.free_configuration || free_adoption;
+    let speed = crate::environment::speed_percent(game);
     let gold_cost = if free_opportunity || policies && repair {
         0
+    } else if policies {
+        let elapsed_turns = p
+            .last_policy_change_turn
+            .map_or(0, |last| game.turn.saturating_sub(last).saturating_sub(1));
+        paid_policy_unlock_cost(
+            speed,
+            crate::city_economy::research_progress_percent(rules, p),
+            elapsed_turns,
+        )?
     } else {
         paid_configuration_cost(
             &rules.political_configuration_pricing,
             p.civics.len(),
-            crate::environment::speed_percent(game),
+            speed,
         )?
     };
     Ok(ConfigurationQuote {

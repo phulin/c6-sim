@@ -1139,6 +1139,7 @@ pub(super) fn apply(
                     crate::government::adopt(rules, game, actor, destination)
                 }
                 ConfigurationTarget::Policies(policies) => {
+                    p.last_policy_change_turn = Some(game.turn);
                     if policies.len() >= 6 {
                         research_boosts::record(
                             game,

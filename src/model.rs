@@ -198,6 +198,9 @@ pub struct Player {
     /// Newly unlocked government destinations available for one free adoption this activation.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub free_government_destinations: BTreeSet<Key>,
+    /// Last confirmed policy loadout turn for paid policy pricing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_policy_change_turn: Option<u32>,
     pub policies: BTreeSet<Key>,
     pub era: Era,
     pub era_score: i32,
