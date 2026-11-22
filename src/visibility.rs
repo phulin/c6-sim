@@ -10,6 +10,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod world_rankings;
+
 /// Public foreign-city facts. Private city state exists only for owned entities.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CityView {
@@ -201,6 +203,9 @@ pub struct DomainViews {
     pub tactics: Option<crate::tactics::Observation>,
     pub npc: Option<crate::npc::Observation>,
     pub culture: Option<crate::culture::CultureObservation>,
+    /// Public victory progress in full major-player observations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world_rankings: Option<world_rankings::WorldRankings>,
     pub people: Option<crate::culture::PeopleObservation>,
     pub diplomacy: Option<crate::diplomacy::Observation>,
     pub environment: Option<crate::environment::EnvironmentObservation>,
@@ -1234,6 +1239,8 @@ pub fn observe_with_rules(
     });
     view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
     view.worker = Some(crate::engine::workers::observe(rules, game, &view));
+    let culture = crate::culture::observation_with_rules(rules, game, actor);
+    let world_rankings = world_rankings::observe(rules, game, actor, &culture);
     view.domains = DomainViews {
         research_layout: Some(crate::research::layout::observe(rules, game, &view.player)),
         research_trees: Some(crate::research::planning::observe(rules, game, &view.player)),
@@ -1274,7 +1281,8 @@ pub fn observe_with_rules(
         religion: crate::religion::observe(rules, game, actor),
         tactics: Some(crate::tactics::observe(rules, game, actor)),
         npc: Some(crate::npc::observe(game, actor)),
-        culture: Some(crate::culture::observation_with_rules(rules, game, actor)),
+        culture: Some(culture),
+        world_rankings,
         people: Some(crate::culture::observe_people(game, actor)),
         diplomacy: Some(crate::diplomacy::observe_with_rules(rules, game, actor)),
         environment: Some(environment),
@@ -1516,6 +1524,7 @@ mod tests {
         ]);
 
         let basic = observe(&rules, &game, actor).unwrap();
+        assert!(basic.domains.world_rankings.is_none());
         assert_eq!(
             basic.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
             own_units
@@ -1558,6 +1567,19 @@ mod tests {
                 assert!(!view.known_players.contains_key(&hidden_rival));
             }
             assert!(movement.upgrade_facts.is_empty());
+            assert!(movement.domains.world_rankings.is_none());
+            assert_eq!(
+                full.domains
+                    .world_rankings
+                    .as_ref()
+                    .unwrap()
+                    .civilizations
+                    .keys()
+                    .copied()
+                    .collect::<Vec<_>>(),
+                [actor],
+                "visible owners without contact stay outside World Rankings"
+            );
             assert_eq!(
                 full.upgrade_facts.keys().copied().collect::<Vec<_>>(),
                 own_units

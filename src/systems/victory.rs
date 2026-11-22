@@ -1,4 +1,18 @@
 use super::*;
+
+pub(crate) const DIPLOMATIC_VICTORY_POINT_GOAL: u32 = 20;
+
+pub(crate) fn is_domination_claimant(player: &Player) -> bool {
+    player.kind == PlayerKind::Major && (player.alive || player.capital_identity.is_some())
+}
+
+pub(crate) fn domination_capital_holder(game: &Game, claimant: &Player) -> Option<PlayerId> {
+    claimant
+        .capital_identity
+        .and_then(|identity| game.cities.get(identity.domination_city))
+        .map(|city| city.owner)
+}
+
 /// All satisfied conditions in deterministic player/condition order, independent of activation.
 pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
     evaluate_victories(rules, game, None)
@@ -25,16 +39,27 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>
     let domination_owner = if competing && enabled(VictoryKind::Domination) {
         let mut holders = majors
             .iter()
-            .filter(|(_, p)| p.alive || p.capital_identity.is_some())
-            .map(|(_, p)| {
-                p.capital_identity
-                    .and_then(|identity| game.cities.get(identity.domination_city))
-                    .map(|city| city.owner)
-            });
+            .filter(|(_, p)| is_domination_claimant(p))
+            .map(|(_, p)| domination_capital_holder(game, p));
         holders
             .next()
             .flatten()
             .filter(|&owner| holders.all(|holder| holder == Some(owner)))
+    } else {
+        None
+    };
+    let prevailing_religion = if competing
+        && enabled(VictoryKind::Religion)
+        && majors.iter().any(|(_, p)| p.alive && p.religion.is_some())
+    {
+        let mut faiths = majors
+            .iter()
+            .filter(|(_, p)| p.alive)
+            .map(|(id, _)| crate::religion::empire_majority(game, *id));
+        faiths
+            .next()
+            .flatten()
+            .filter(|&faith| faiths.all(|other| other == Some(faith)))
     } else {
         None
     };
@@ -56,31 +81,11 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>
         {
             won.push(VictoryKind::Culture);
         }
-        if enabled(VictoryKind::Religion)
-            && let Some(religion) = p.religion
-            && competing
-            && majors.iter().filter(|(_, q)| q.alive).all(|(other, _)| {
-                let cities: Vec<_> = game
-                    .cities
-                    .iter()
-                    .filter(|(_, c)| c.owner == *other)
-                    .map(|(_, c)| c)
-                    .collect();
-                !cities.is_empty()
-                    && cities
-                        .iter()
-                        .filter(|c| {
-                            c.religion_followers.get(&religion).copied().unwrap_or(0)
-                                > c.population / 2
-                        })
-                        .count()
-                        > cities.len() / 2
-            })
-        {
+        if p.religion.is_some() && p.religion == prevailing_religion {
             won.push(VictoryKind::Religion);
         }
         if enabled(VictoryKind::Diplomacy)
-            && p.diplomatic_victory_points >= 20
+            && p.diplomatic_victory_points >= DIPLOMATIC_VICTORY_POINT_GOAL
             && activating.is_none_or(|next| next == id)
         {
             won.push(VictoryKind::Diplomacy);
@@ -96,9 +101,8 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>
     if enabled(VictoryKind::Score)
         && result.is_empty()
         && game.world.turn_limit_reached(game.turn)
-        && let Some((id, _)) = majors
-            .iter()
-            .filter_map(|(id, _)| score_breakdown(rules, game, *id).map(|score| (*id, score)))
+        && let Some((id, _)) = scoring_breakdowns(rules, game, majors.iter().map(|(id, _)| *id))
+            .into_iter()
             .max_by_key(|(id, score)| (score.ranking_key(), std::cmp::Reverse(*id)))
     {
         result.push(Victory {

@@ -6,10 +6,14 @@ mod victory;
 use crate::{ids::*, model::*, rules::Ruleset};
 use serde::{Deserialize, Serialize};
 pub use score::{ScoreBreakdown, score_breakdown};
+pub(crate) use score::scoring_breakdowns;
 pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
 pub use victory::victories;
-pub(crate) use victory::victories_at_activation;
+pub(crate) use victory::{
+    DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_holder, is_domination_claimant,
+    victories_at_activation,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureDisposition {
     Keep,

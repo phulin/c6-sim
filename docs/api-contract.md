@@ -50,6 +50,10 @@ Use `ActionSpace::families` for compound choices such as policy loadouts, diplom
 
 Capture and civilian dispositions block ordinary actions until the relevant pending choices are resolved, with city dispositions first. Other mandatory choices, such as selecting research or answering a Congress ballot, must be resolved before `EndTurn`. Some kinds of repair, such as an invalid policy configuration, also gate other orders. Use the obligations on the current frame.
 
+### World Rankings
+
+`DecisionFrame::observation().domains.world_rankings` gives victory progress for the observer and living major civilizations they have met. Enabled conditions provide Score, Diplomatic Victory points and goal, completed Space Race milestones, domestic and visiting tourists, and known totals for capitals held and civilizations converted. Capital totals can include a met, eliminated major's capital when it still counts toward victory. Conversion totals count living known majors, including the founder's own civilization if converted. Basic and movement-only observations omit World Rankings.
+
 ## IDs and units
 
 | Value | Representation |

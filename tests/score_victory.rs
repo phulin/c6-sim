@@ -7,17 +7,20 @@ use c6_sim::{
     engine::{Error, Report},
     ids::{CityId, PlayerId, PlotId},
     model::{
-        City, District, Game, Phase, Player, PlayerKind, Religion, Unit, Victory,
+        City, District, Game, Phase, Player, PlayerKind, Production, Religion, Unit, Victory,
         VictoryConditions, VictoryKind,
     },
     policy::run_self_play_with_action_budget,
     production::ConstructionStatus,
     rules::Ruleset,
     setup::{GameConfig, TurnLimitMode, new_game},
-    space_race::{EXPEDITION_DESTINATION, Expedition, SpaceRacePhase},
+    space_race::{EXPEDITION_DESTINATION, Expedition, SpaceProject, SpaceRacePhase},
     systems::{ScoreBreakdown, score_breakdown, victories},
     tactics::{self, PillageTarget},
-    visibility::Observation,
+    visibility::{
+        Observation, observe_with_rules,
+        world_rankings::{CultureVictoryProgress, ScienceVictoryMilestone, WorldRankings},
+    },
 };
 
 const A: PlayerId = PlayerId(0);
@@ -38,6 +41,14 @@ fn fixture() -> (Ruleset, Game) {
     let rules = Ruleset::stock();
     let game = new_game(&rules, match_config()).unwrap();
     (rules, game)
+}
+
+fn rankings(rules: &Ruleset, game: &Game) -> WorldRankings {
+    observe_with_rules(rules, game, A)
+        .unwrap()
+        .domains
+        .world_rankings
+        .unwrap()
 }
 
 fn city(game: &mut Game, owner: PlayerId, plot: u32, population: u32) -> CityId {
@@ -343,6 +354,48 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
         .insert(B, threshold);
     game.turn = game.world.turn_limit;
 
+    game.players.get_mut(A).unwrap().met.clear();
+    let first = rankings(&rules, &game);
+    assert_eq!(first.known_capital_claimants, Some(1));
+    assert_eq!(first.civilizations[&A].known_capitals_held, Some(1));
+    assert_eq!(
+        first.civilizations[&A].known_civilizations_converted,
+        Some(1)
+    );
+
+    game.players.get_mut(A).unwrap().met.insert(B);
+    let observation = observe_with_rules(&rules, &game, A).unwrap();
+    let complete = observation.domains.world_rankings.unwrap();
+    let row = &complete.civilizations[&A];
+    assert_eq!(
+        row.score,
+        Some(score_breakdown(&rules, &game, A).unwrap().total())
+    );
+    assert!(row.score > complete.civilizations[&B].score);
+    assert_eq!(
+        row.diplomatic_victory_points,
+        complete.diplomatic_victory_point_goal
+    );
+    assert_eq!(
+        row.science_milestone,
+        Some(ScienceVictoryMilestone::ExoplanetExpeditionArrived)
+    );
+    assert_eq!(row.known_capitals_held, complete.known_capital_claimants);
+    assert_eq!(row.known_civilizations_converted, Some(2));
+    assert_eq!(
+        complete.civilizations[&B].known_civilizations_converted,
+        Some(0)
+    );
+    for (id, domestic_tourists, visiting_tourists) in observation.domains.culture.unwrap().race {
+        assert_eq!(
+            complete.civilizations[&id].culture,
+            Some(CultureVictoryProgress {
+                domestic_tourists,
+                visiting_tourists
+            })
+        );
+    }
+
     let outcomes = |game: &Game| {
         victories(&rules, game)
             .iter()
@@ -360,10 +413,155 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
     for kind in VictoryKind::ALL {
         game.world.victory_conditions = VictoryConditions::from_enabled([kind]);
         assert_eq!(outcomes(&game), [(A, kind)]);
+        let observed = rankings(&rules, &game);
+        let row = &observed.civilizations[&A];
+        assert_eq!(row.score.is_some(), kind == VictoryKind::Score);
+        assert_eq!(
+            row.diplomatic_victory_points.is_some(),
+            kind == VictoryKind::Diplomacy
+        );
+        assert_eq!(
+            row.science_milestone.is_some(),
+            kind == VictoryKind::Science
+        );
+        assert_eq!(row.culture.is_some(), kind == VictoryKind::Culture);
+        assert_eq!(
+            row.known_capitals_held.is_some(),
+            kind == VictoryKind::Domination
+        );
+        assert_eq!(
+            row.known_civilizations_converted.is_some(),
+            kind == VictoryKind::Religion
+        );
     }
     game.world.victory_conditions = VictoryConditions::from_enabled([]);
     assert!(outcomes(&game).is_empty());
     assert!(score_breakdown(&rules, &game, A).unwrap().total() > 0);
+
+    game.world.victory_conditions = VictoryConditions::default();
+    game.players.get_mut(B).unwrap().alive = false;
+    let eliminated = rankings(&rules, &game);
+    assert!(!eliminated.civilizations.contains_key(&B));
+    assert_eq!(eliminated.known_capital_claimants, Some(2));
+    assert_eq!(eliminated.civilizations[&A].known_capitals_held, Some(2));
+    assert_eq!(
+        eliminated.civilizations[&A].known_civilizations_converted,
+        Some(1)
+    );
+}
+
+#[test]
+fn world_rankings_disclose_completed_milestones_and_points_after_contact() {
+    let (rules, game) = fixture();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let actor = sim.game.active_player;
+    assert_eq!(actor, A);
+    let city_state = sim.game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Player::default()
+    });
+    sim.game.players.get_mut(A).unwrap().met = [city_state].into();
+    sim.game.systems.environment.speed_percent = 50;
+    let hidden_plot = sim
+        .game
+        .board
+        .ids()
+        .find(|plot| !sim.game.players.get(A).unwrap().visible.contains(plot))
+        .unwrap();
+    let hidden_city = city(&mut sim.game, B, hidden_plot.0, 5);
+    let hidden_owner = sim.game.players.get_mut(B).unwrap();
+    hidden_owner.diplomatic_victory_points = 13;
+    hidden_owner.space_race = SpaceRacePhase::MoonLanding;
+    let unmet = rankings(&sim.rules, &sim.game);
+    assert_eq!(unmet.civilizations.keys().copied().collect::<Vec<_>>(), [A]);
+    assert_eq!(
+        unmet.civilizations[&A].science_milestone,
+        Some(ScienceVictoryMilestone::BeforeLaunch)
+    );
+    sim.game.players.get_mut(A).unwrap().met.insert(B);
+    let frame = sim.decision_frame().unwrap();
+    let observation = frame.observation();
+    assert!(!observation.cities.iter().any(|(id, _)| *id == hidden_city));
+    assert_eq!(observation.expedition_speed, None);
+    let first = observation.domains.world_rankings.as_ref().unwrap();
+    assert_eq!(
+        first.civilizations.keys().copied().collect::<Vec<_>>(),
+        [A, B]
+    );
+    assert_eq!(first.civilizations[&B].diplomatic_victory_points, Some(13));
+    assert_eq!(
+        first.civilizations[&B].science_milestone,
+        Some(ScienceVictoryMilestone::MoonLanding)
+    );
+    let encoded = serde_json::to_value(observation).unwrap();
+    let decoded: Observation = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(decoded.domains.world_rankings.as_ref(), Some(first));
+    let mut older = encoded;
+    older["domains"]
+        .as_object_mut()
+        .unwrap()
+        .remove("world_rankings");
+    let decoded: Observation = serde_json::from_value(older).unwrap();
+    assert!(decoded.domains.world_rankings.is_none());
+
+    sim.game.players.get_mut(B).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: 5,
+        lagrange_stations: 0,
+    });
+    let before = rankings(&sim.rules, &sim.game);
+    assert_eq!(
+        before.civilizations[&B].science_milestone,
+        Some(ScienceVictoryMilestone::ExoplanetExpeditionLaunched)
+    );
+    let private_project = Production::Project(SpaceProject::TerrestrialLaser.key().into());
+    let city = sim.game.cities.get_mut(hidden_city).unwrap();
+    city.production = Some(private_project.clone());
+    city.production_bank
+        .investments
+        .push(c6_sim::production::ProductionInvestment {
+            item: private_project,
+            invested: 600,
+            upfront_resources: Default::default(),
+            started_turn: sim.game.turn,
+        });
+    let hidden_owner = sim.game.players.get_mut(B).unwrap();
+    hidden_owner.gold = 100;
+    hidden_owner.resources.insert("aluminum".into(), 15);
+    hidden_owner.space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: 24,
+        lagrange_stations: 3,
+    });
+    let spare_tile = sim
+        .game
+        .board
+        .plots
+        .iter_mut()
+        .find(|tile| tile.owner.is_none())
+        .unwrap();
+    spare_tile.owner = Some(B);
+    let unchanged = rankings(&sim.rules, &sim.game);
+    assert_eq!(unchanged, before);
+    assert!(
+        !victories(&sim.rules, &sim.game)
+            .iter()
+            .any(|v| v.kind == VictoryKind::Science)
+    );
+
+    sim.game.players.get_mut(B).unwrap().space_race = SpaceRacePhase::Expedition(Expedition {
+        light_years: 25,
+        lagrange_stations: 3,
+    });
+    let after = rankings(&sim.rules, &sim.game);
+    assert_eq!(
+        after.civilizations[&B].science_milestone,
+        Some(ScienceVictoryMilestone::ExoplanetExpeditionArrived)
+    );
+    assert!(
+        victories(&sim.rules, &sim.game)
+            .iter()
+            .any(|v| v.kind == VictoryKind::Science && v.player == B)
+    );
 }
 
 #[test]
