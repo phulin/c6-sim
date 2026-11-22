@@ -223,6 +223,37 @@ execution reports and final snapshots across 17,054 actions. The snapshots
 include all RNG streams. Two interleaved CLI benchmark runs per build took
 37.73 and 37.43 seconds at baseline, and 37.46 and 37.44 seconds with the update.
 
+## Pillage and Coastal Raid discovery
+
+The tactical menu uses its existing per-plot unit index to check for guards
+at district and building targets and to find possible civilian targets for
+Coastal Raid. The checks use disclosed unit positions and preserve observation
+order. A baseline CPU-clock profile attributed 43% of 737 samples to the
+Coastal Raid civilian scan and 5% to district target selection.
+
+On 2026-11-22, release builds at `f5b3f31` and with the update ran five
+interleaved trials on vCPU 7 of an AMD EPYC 7642 guest with rustc 1.98.1.
+The temporary probe placed 2, 12, or 84 separated coastal groups on a 48×32
+board. Each group included an owned Privateer and Warrior, two hostile Campus
+districts, and five disclosed enemy units. An enemy military unit guarded one
+of the districts in every second group.
+
+Each trial timed 1,500 calls to `tactics::action_options` per fixture after
+three warmups. The timings measure tactical menu construction from a prepared
+observation. Ordered checksums of the complete families matched across both
+builds, including an imported observation with a repeated civilian ID and
+different disclosed and owned positions. Gameplay, map, and policy RNG states
+matched before and after the probe. Other builds ran concurrently on the
+shared host.
+
+| Owned units | Disclosed units | Ordered checksum | Imported checksum | Baseline µs, median (range) | Updated µs, median (range) |
+| --- | --- | --- | --- | --- | --- |
+| 4 | 14 | `8c92d9a41f304b8a` | `6aaec97bcc7b9e70` | 18.795 (18.747–19.085) | 17.678 (17.540–18.593) |
+| 24 | 84 | `d93d8198c77b5df8` | `cbe3e1578ace702c` | 142.412 (139.383–143.792) | 116.536 (111.968–119.613) |
+| 168 | 588 | `c96cc0a73b757ef3` | `f4cf184824b53b8f` | 2,208.278 (2,179.507–2,213.849) | 1,047.877 (1,044.097–1,082.472) |
+
+Median tactical menu time fell by 6%, 18%, and 53% as the fixture grew.
+
 ## Production choice discovery
 
 ```sh
@@ -639,10 +670,8 @@ versioned snapshots in memory. The seed 1 Ancient game on 24×16 completed
 - Legal-command enumeration constructs and validates production, placement,
   purchase, research and policy candidates at every decision. With more unlocks,
   construction still evaluates district and wonder layouts across city territory.
-- Attack, escort, formation and civilian capture discovery use temporary plot
-  indexes in dense observations. District pillage and Coastal Raid still scan
-  disclosed units for local occupancy. Measure those families separately if
-  dense naval or district combat is a concern.
+- Attack, escort, formation, civilian capture, district Pillage, and Coastal
+  Raid discovery use temporary plot indexes in dense observations.
 - Every accepted command refreshes sight and known tiles for every player,
   including commands that do not change map visibility. With more entities this
   repeats radius sets, tree inserts, terrain clones and entity scans. Skipping a
