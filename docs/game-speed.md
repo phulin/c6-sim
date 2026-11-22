@@ -44,6 +44,8 @@ Ordinary city Gold and Faith purchases of units and buildings scale the existing
 
 Religious units, Rock Bands, and Naturalists account for speed in their respective Faith purchase formulas. For Naturalists, Game Speed scales the base price and the increase per previous purchase before applying the government discount and land-unit cost modifier.
 
+Pantheon founding scales 25 Faith by the saved percentage and rounds down to whole Faith, with a minimum of one. [Religion](religion.md)
+
 The next cultural border claim and Gold tile purchase use the same saved cost percentage as an approximation. Game Speed scales the Standard Culture threshold after its initial rounding to hundredths and scales the Standard Gold quote after its price rounding and discount. Both results round down to hundredths. Culture income and the Culture bank keep their original amounts. See [city economy](city-economy.md).
 
 Per-turn yields, unit movement, and calendar progression are outside this speed model.

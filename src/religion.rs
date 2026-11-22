@@ -154,6 +154,13 @@ fn has(game: &Game, religion: ReligionId, key: &str) -> bool {
         .get(religion)
         .is_some_and(|r| r.beliefs.contains(key))
 }
+
+/// Pantheon founding cost in hundredths of Faith for a resolved Game Speed percentage.
+pub fn pantheon_faith_cost(speed_percent: u32) -> i32 {
+    let whole_faith = (25 * i64::from(speed_percent) / 100).clamp(1, i64::from(i32::MAX / 100));
+    whole_faith as i32 * 100
+}
+
 fn available(rules: &Ruleset, game: &Game, key: &str, category: Category) -> bool {
     rules.beliefs.contains_key(key)
         && definition(key).is_some_and(|b| b.category == category)
@@ -331,13 +338,15 @@ pub fn validate(
                     return Err("no legal capital deployment for pantheon reward".into());
                 }
             }
+            let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
             if p.pantheon.is_some()
-                || p.faith < 2500
+                || p.faith < cost
                 || !available(rules, game, belief, Category::Pantheon)
             {
-                return Err(
-                    "pantheon requires 25 faith and an unclaimed supported pantheon".into(),
-                );
+                return Err(format!(
+                    "pantheon requires {} Faith and an unclaimed supported pantheon",
+                    cost / 100
+                ));
             }
         }
         Command::Found {
@@ -717,6 +726,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             religious,
         } => promotions::condemn(rules, game, military, religious),
         Command::SelectPantheon { belief } => {
+            let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
             if matches!(belief.as_str(), "religious_settlements" | "fertility_rites") {
                 let kind = if belief == "religious_settlements" {
                     "settler"
@@ -728,7 +738,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 crate::engine::create_unit_in_city(rules, game, actor, kind, plot, city);
             }
             let p = game.players.get_mut(actor).unwrap();
-            p.faith -= 2500;
+            p.faith -= cost;
             p.pantheon = Some(belief);
             crate::engine::emit_game_event(
                 game,

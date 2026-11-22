@@ -291,7 +291,8 @@ pub fn action_options(
             .cloned()
             .collect::<Vec<_>>()
     };
-    if v.pantheon.is_none() && v.faith >= 2500 {
+    let pantheon_cost = pantheon_faith_cost(o.game_speed_percent.unwrap_or(100));
+    if v.pantheon.is_none() && v.faith >= pantheon_cost {
         for belief in choices(Category::Pantheon) {
             let reward = match belief.as_str() {
                 "religious_settlements" => Some("settler"),
