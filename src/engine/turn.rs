@@ -346,12 +346,19 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     } else {
         let heal_base =
             air_base.unwrap_or_else(|| crate::territory::healing_base(game, actor, unit.plot));
-        let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
-            + crate::religion::healing_bonus(rules, game, unit)
-            + crate::culture::healing_bonus(rules, game, id)
-            + geography_bonus.unwrap_or_else(|| crate::geography::healing_bonus(game, id))
-            + crate::congress::emergency_healing(game, actor, unit.plot);
-        (unit.hp + heal_base + heal_bonus).min(100)
+        let recovered_hp = [
+            unit.hp,
+            heal_base,
+            crate::tactics::heal_bonus(rules, game, id),
+            crate::religion::healing_bonus(rules, game, unit),
+            crate::culture::healing_bonus(rules, game, id),
+            geography_bonus.unwrap_or_else(|| crate::geography::healing_bonus(game, id)),
+            crate::congress::emergency_healing(game, actor, unit.plot),
+        ]
+        .into_iter()
+        .map(i64::from)
+        .sum::<i64>();
+        i32::try_from(recovered_hp.min(100)).unwrap_or(i32::MIN)
     };
     game.units.get_mut(id).unwrap().hp = hp;
 }

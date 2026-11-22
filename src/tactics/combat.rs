@@ -431,12 +431,8 @@ pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> boo
     })
 }
 /// Additive HP per turn; healing eligibility remains the core turn system's responsibility.
-pub fn heal_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
-    if near_support(game, id, &["medic", "supply_convoy"], 1) {
-        20
-    } else {
-        0
-    }
+pub fn heal_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    crate::unit_auras::healing_bonus(rules, game, id)
 }
 pub fn siege_range_bonus(game: &Game, id: UnitId) -> u32 {
     u32::from(near_support(game, id, &["observation_balloon", "drone"], 1))

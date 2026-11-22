@@ -1,11 +1,14 @@
 //! Public-description coverage for this independent approximate simulator.
 use c6_sim::{
+    diplomacy::{Alliance, AllianceKind},
     engine::{Command, Simulator},
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
-    model::{District, Improvement, Production, Terrain, Unit},
+    model::{Diplomacy, District, Improvement, Production, Terrain, Unit, UnitActivity},
+    modifier::{Operation, RecipientCondition, Value},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    tactics::heal_bonus,
 };
 use std::sync::Arc;
 
@@ -163,6 +166,88 @@ fn idle_skip_and_fortify_recover_and_stance_accumulates_only_on_idle_activation(
             2 * u8::from(fortify)
         );
     }
+}
+
+#[test]
+fn healing_support_uses_same_owner_radius_and_strongest_source() {
+    let (mut sim, _, _, plot) = fixture();
+    let adjacent = sim.game.board.neighbors(plot)[0];
+    let two_away = (0..sim.game.board.plots.len() as u32)
+        .map(PlotId)
+        .find(|&candidate| sim.game.board.distance(plot, candidate) == Some(2))
+        .unwrap();
+    let recipient = unit(&mut sim, OWNER, "warrior", plot, 40);
+    let medic = unit(&mut sim, OWNER, "medic", two_away, 40);
+    let allied = unit(&mut sim, OTHER, "medic", adjacent, 100);
+    sim.game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(OWNER, OTHER),
+        Alliance {
+            a: OWNER,
+            b: OTHER,
+            kind: AllianceKind::Military,
+            experience: 0,
+            until: sim.game.turn + 5,
+            boost_elapsed: 0,
+        },
+    );
+    assert!(c6_sim::diplomacy::alliance(&sim.game, OWNER, OTHER).is_some());
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 0);
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, medic), 20);
+    sim.game.systems.diplomacy.alliances.clear();
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 0);
+    let allied_city = sim.game.players.get(OTHER).unwrap().cities[0];
+    sim.game.units.get_mut(allied).unwrap().plot = sim.game.cities.get(allied_city).unwrap().plot;
+    sim.game.units.get_mut(medic).unwrap().plot = adjacent;
+    for kind in ["galley", "fighter", "warrior"] {
+        sim.game.units.get_mut(recipient).unwrap().kind = kind.into();
+        assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 20);
+    }
+    unit(&mut sim, OWNER, "supply_convoy", plot, 100);
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 20);
+    sim.game.units.get_mut(medic).unwrap().plot = two_away;
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), 20);
+
+    let active = unit(&mut sim, OWNER, "warrior", adjacent, 40);
+    sim.game.units.get_mut(active).unwrap().activity = UnitActivity::Active;
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, active), 20);
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.units.get(recipient).unwrap().hp, 40);
+    activate(&mut sim, OWNER);
+    assert_eq!(sim.game.units.get(recipient).unwrap().hp, 75);
+    assert_eq!(sim.game.units.get(active).unwrap().hp, 40);
+}
+
+#[test]
+fn healing_support_uses_deserialized_custom_definitions_and_caps_recovery() {
+    let (mut sim, _, _, plot) = fixture();
+    let adjacent = sim.game.board.neighbors(plot)[0];
+    let recipient = unit(&mut sim, OWNER, "warrior", plot, 40);
+    let medic = unit(&mut sim, OWNER, "medic", adjacent, 40);
+    let rules = Arc::make_mut(&mut sim.rules);
+    let mut custom = rules.units["medic"].support_modifier.clone().unwrap();
+    rules.units.get_mut("medic").unwrap().support_modifier = None;
+    let old_definition = serde_json::to_value(&rules.units["medic"]).unwrap();
+    assert!(old_definition.get("support_modifier").is_none());
+    rules.units.insert(
+        "medic".into(),
+        serde_json::from_value(old_definition).unwrap(),
+    );
+    assert_eq!(heal_bonus(rules, &sim.game, recipient), 0);
+
+    custom.conditions.push(RecipientCondition::OtherUnit);
+    custom.operations = vec![Operation::Add(Value::Healing(i32::MAX))];
+    rules
+        .units
+        .get_mut("military_engineer")
+        .unwrap()
+        .support_modifier =
+        Some(serde_json::from_value(serde_json::to_value(custom).unwrap()).unwrap());
+    sim.game.units.get_mut(medic).unwrap().kind = "military_engineer".into();
+    let mut sim = Simulator::new(sim.rules, sim.game).unwrap();
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, recipient), i32::MAX);
+    assert_eq!(heal_bonus(&sim.rules, &sim.game, medic), 0);
+    activate(&mut sim, OWNER);
+    assert_eq!(sim.game.units.get(recipient).unwrap().hp, 100);
 }
 
 #[test]

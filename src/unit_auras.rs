@@ -13,25 +13,32 @@ pub enum Strength {
     Religious,
 }
 
-impl Strength {
-    fn adjustment(self, operations: &[Operation]) -> i32 {
-        operations
-            .iter()
-            .filter_map(|operation| match (self, operation) {
-                (Self::Combat, Operation::Add(Value::CombatStrength(strength)))
-                | (Self::Religious, Operation::Add(Value::ReligiousStrength(strength))) => {
-                    Some(*strength)
-                }
-                _ => None,
-            })
-            .fold(0, i32::saturating_add)
-    }
+/// Strength support from the strongest matching other unit.
+pub fn strength_bonus(rules: &Ruleset, game: &Game, id: UnitId, effect: Strength) -> i32 {
+    strongest_bonus(rules, game, id, |operation| match (effect, operation) {
+        (Strength::Combat, Operation::Add(Value::CombatStrength(strength)))
+        | (Strength::Religious, Operation::Add(Value::ReligiousStrength(strength))) => {
+            Some(strength)
+        }
+        _ => None,
+    })
 }
 
-/// Strongest matching same-owner source within its declared radius, excluding
-/// the recipient itself. Distinct units sharing a hex are within radius zero.
-/// Multiple sources never stack; zero is the baseline for absent support.
-pub fn strength_bonus(rules: &Ruleset, game: &Game, id: UnitId, effect: Strength) -> i32 {
+/// Additional HP during recovery, which can include support from the recipient itself.
+pub(crate) fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    strongest_bonus(rules, game, id, |operation| match operation {
+        Operation::Add(Value::Healing(amount)) => Some(amount),
+        _ => None,
+    })
+}
+
+/// Distinct units sharing a hex are within radius zero. Sources never stack.
+fn strongest_bonus(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    operation_amount: impl Fn(Operation) -> Option<i32>,
+) -> i32 {
     let Some(unit) = game.units.get(id) else {
         return 0;
     };
@@ -66,7 +73,11 @@ pub fn strength_bonus(rules: &Ruleset, game: &Game, id: UnitId, effect: Strength
                             _ => false,
                         })
                 }) {
-                    effect.adjustment(operations)
+                    operations
+                        .iter()
+                        .copied()
+                        .filter_map(&operation_amount)
+                        .fold(0, i32::saturating_add)
                 } else {
                     0
                 }

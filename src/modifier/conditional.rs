@@ -89,6 +89,8 @@ pub enum Value {
     CityDefenseStrength(i32),
     CityRangedStrikeStrength(i32),
     ReligiousStrength(i32),
+    /// Additional HP on ordinary unit recovery.
+    Healing(i32),
     /// Whole Movement points.
     Movement(i32),
     /// Whole housing units.
@@ -231,6 +233,7 @@ impl Values {
             Value::CityRangedStrikeStrength(n) => (&mut self.city_ranged_strike_strength, n),
             Value::CombatStrength(_)
             | Value::ReligiousStrength(_)
+            | Value::Healing(_)
             | Value::Movement(_)
             | Value::GreatPersonPoints { .. } => return,
         };

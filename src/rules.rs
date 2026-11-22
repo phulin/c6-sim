@@ -138,7 +138,7 @@ pub struct UnitDef {
     pub worker: WorkerCapabilities,
     /// Installed ordinary attack capabilities, independent of defensive strengths.
     pub attack_modes: Vec<AttackMode>,
-    /// Contextual support for other units, including a different unit on this hex.
+    /// Contextual support for units, including the source if its conditions allow it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_modifier: Option<Rule>,
     /// Backward-compatible input for contextual unit support.

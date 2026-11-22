@@ -2,6 +2,7 @@
 use crate::{
     civilization::{ContentKind, UniqueContent},
     model::Era,
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     npc::{BARBARIAN_HORSE_ARCHER, BARBARIAN_HORSEMAN},
     rules::{Domain, Requirements, Ruleset, UnitAcquisition, UnitClass, UnitDef},
 };
@@ -175,6 +176,14 @@ pub(super) fn install(rules: &mut Ruleset) {
                     },
                 ),
                 adjacent_start_movement_bonus: u8::from(id == "supply_convoy"),
+                support_modifier: matches!(id, "medic" | "supply_convoy").then(|| Rule {
+                    recipient: RecipientKind::Unit,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::WithinRadius(1),
+                    ],
+                    operations: vec![Operation::Add(Value::Healing(20))],
+                }),
                 name: name.into(),
                 era,
                 class,

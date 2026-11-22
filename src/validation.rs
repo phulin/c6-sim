@@ -954,14 +954,22 @@ fn validate_unit_support_modifier(key: &str, rule: &Rule) -> Result<(), String> 
             && rule.operations.iter().all(|operation| {
                 matches!(
                     operation,
-                    Operation::Add(Value::CombatStrength(_) | Value::ReligiousStrength(_))
+                    Operation::Add(
+                        Value::CombatStrength(_) | Value::ReligiousStrength(_) | Value::Healing(_)
+                    )
                 )
             }),
-        format!("unit support modifier requires additive unit strength: {key}"),
+        format!("unit support modifier requires additive unit strength or healing: {key}"),
     )?;
+    let grants_strength = rule.operations.iter().any(|operation| {
+        matches!(
+            operation,
+            Operation::Add(Value::CombatStrength(_) | Value::ReligiousStrength(_))
+        )
+    });
     require(
         rule.conditions.contains(&RecipientCondition::SameOwner)
-            && rule.conditions.contains(&RecipientCondition::OtherUnit)
+            && (!grants_strength || rule.conditions.contains(&RecipientCondition::OtherUnit))
             && rule
                 .conditions
                 .iter()
