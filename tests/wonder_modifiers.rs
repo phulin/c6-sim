@@ -1213,6 +1213,173 @@ fn temple_of_artemis_amenities_follow_owned_improvements_and_tile_swaps() {
 }
 
 #[test]
+fn wonder_appeal_follows_tile_assignment_and_the_captured_city() {
+    let (rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 4, 4);
+    let friendly = city(&mut game, OWNER, 6, 4);
+    city(&mut game, RIVAL, 16, 4);
+    let shared = plot(&game, 6, 3);
+    let local = plot(&game, 4, 5);
+    let friendly_tile = plot(&game, 6, 5);
+    let owner_unassigned = plot(&game, 8, 2);
+    let rival_unassigned = plot(&game, 16, 2);
+    let unowned = plot(&game, 12, 2);
+    claim(&mut game, host, shared);
+    claim(&mut game, host, local).appeal = -3;
+    claim(&mut game, friendly, friendly_tile);
+    game.board.get_mut(owner_unassigned).unwrap().owner = Some(OWNER);
+    game.board.get_mut(rival_unassigned).unwrap().owner = Some(RIVAL);
+
+    let recipients = [
+        shared,
+        local,
+        friendly_tile,
+        owner_unassigned,
+        rival_unassigned,
+        unowned,
+    ];
+    let check = |game: &Game, baseline: [i16; 6], expected: [i16; 6]| {
+        assert_eq!(
+            recipients.map(|tile| ordinary_content::appeal_bonus(&rules, game, tile)),
+            expected
+        );
+        assert_eq!(
+            recipients.map(|tile| c6_sim::geography::appeal_value(game, tile)),
+            std::array::from_fn(|i| baseline[i] + expected[i])
+        );
+    };
+    for (key, q, r) in [("eiffel_tower", 3, 4), ("golden_gate_bridge", 4, 3)] {
+        let site = plot(&game, q, r);
+        claim(&mut game, host, site).wonder = Some(key.into());
+    }
+    let baseline = recipients.map(|tile| c6_sim::geography::appeal_value(&game, tile));
+    check(&game, baseline, [0; 6]);
+
+    game.world.wonders.insert("eiffel_tower".into(), host);
+    check(&game, baseline, [2, 2, 2, 2, 0, 0]);
+    game.world.wonders.insert("golden_gate_bridge".into(), host);
+    check(&game, baseline, [6, 6, 2, 2, 0, 0]);
+
+    let swap = city_economy::Command::SwapTile {
+        from_city: host,
+        city: friendly,
+        plot: shared,
+    };
+    city_economy::validate(&rules, &game, OWNER, &swap).unwrap();
+    city_economy::apply(&rules, &mut game, OWNER, swap);
+    check(&game, baseline, [2, 6, 2, 2, 0, 0]);
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    check(&game, baseline, [0, 6, 0, 0, 2, 0]);
+}
+
+#[test]
+fn wonder_appeal_uses_declared_plot_facts_and_keeps_serialized_flat_effects() {
+    let (mut rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 4, 4);
+    let site = plot(&game, 4, 5);
+    let local = plot(&game, 5, 4);
+    let unassigned = plot(&game, 5, 5);
+    let distant = plot(&game, 8, 4);
+    claim(&mut game, host, site).wonder = Some("eiffel_tower".into());
+    claim(&mut game, host, local).feature = Some(Feature::Marsh);
+    for tile in [unassigned, distant] {
+        let plot = game.board.get_mut(tile).unwrap();
+        plot.owner = Some(OWNER);
+        plot.feature = Some(Feature::Marsh);
+    }
+    game.world.wonders.insert("eiffel_tower".into(), host);
+
+    let wonder = rules.wonders.get_mut("eiffel_tower").unwrap();
+    wonder.effects = vec![
+        serde_json::from_str(r#"{"Appeal":2}"#).unwrap(),
+        serde_json::from_str(r#"{"CityAppeal":4}"#).unwrap(),
+    ];
+    wonder.modifier_rules[0].conditions.extend([
+        RecipientCondition::WithinRadius(1),
+        RecipientCondition::HasFeature(Feature::Marsh),
+        RecipientCondition::NoImprovement,
+        RecipientCondition::Fact(Condition::HasTechnology("writing".into())),
+    ]);
+    wonder.modifier_rules[0].operations = vec![
+        Operation::Add(Value::Appeal(10)),
+        Operation::Add(Value::Appeal(-3)),
+    ];
+    let check = |game: &Game, expected| {
+        assert_eq!(
+            [local, unassigned, distant]
+                .map(|tile| ordinary_content::appeal_bonus(&rules, game, tile)),
+            expected
+        );
+    };
+    check(&game, [6, 2, 2]);
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    check(&game, [13, 9, 2]);
+    game.board.get_mut(unassigned).unwrap().feature = None;
+    check(&game, [13, 2, 2]);
+}
+
+#[test]
+fn wonder_appeal_rule_validation_requires_owned_plot_scope_and_flat_values() {
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let key = "eiffel_tower";
+    let valid = rules.wonders[key].modifier_rules[0].clone();
+    rules.wonders.get_mut(key).unwrap().modifier_rules[0]
+        .conditions
+        .extend([
+            RecipientCondition::WithinRadius(2),
+            RecipientCondition::NoImprovement,
+            RecipientCondition::Fact(Condition::HasTechnology("writing".into())),
+        ]);
+    validate_game(&rules, &game).unwrap();
+    let mut invalid = vec![
+        Rule {
+            recipient: RecipientKind::City,
+            ..valid.clone()
+        },
+        Rule {
+            recipient: RecipientKind::PlotInCityContext,
+            ..valid.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Appeal(1))],
+            ..valid.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::Science(100))],
+            ..valid.clone()
+        },
+        Rule {
+            conditions: vec![],
+            ..valid.clone()
+        },
+    ];
+    for condition in [
+        RecipientCondition::SameCity,
+        RecipientCondition::LoyaltyAtLeast(50),
+        RecipientCondition::Fact(Condition::PopulationAtLeast(3)),
+    ] {
+        invalid.push(Rule {
+            conditions: vec![RecipientCondition::SameOwner, condition],
+            ..valid.clone()
+        });
+    }
+    for rule in invalid {
+        rules.wonders.get_mut(key).unwrap().modifier_rules = vec![rule];
+        assert!(
+            validate_game(&rules, &game)
+                .unwrap_err()
+                .contains("modifier")
+        );
+    }
+}
+
+#[test]
 fn wonder_plot_amenity_rules_require_owned_plot_scope_and_flat_values() {
     let mut rules = Ruleset::stock();
     let game = new_game(&rules, GameConfig::default()).unwrap();

@@ -12,6 +12,7 @@ use crate::{
 use WonderEffect::*;
 use WonderGrant::*;
 use WonderPlacement::*;
+use std::sync::LazyLock;
 const fn y(
     food: i32,
     production: i32,
@@ -68,6 +69,36 @@ fn plot_yields_in_city_context(
         conditions: vec![scope, condition],
         operations,
     }
+}
+
+pub(super) static STOCK_APPEAL_RULES: LazyLock<[(&str, Rule); 2]> = LazyLock::new(|| {
+    [
+        (
+            "eiffel_tower",
+            Rule {
+                recipient: RecipientKind::OwnedPlot,
+                conditions: vec![RecipientCondition::SameOwner],
+                operations: vec![Add(Value::Appeal(2))],
+            },
+        ),
+        (
+            "golden_gate_bridge",
+            Rule {
+                recipient: RecipientKind::Plot,
+                conditions: vec![RecipientCondition::SameOwner, RecipientCondition::SameCity],
+                operations: vec![Add(Value::Appeal(4))],
+            },
+        ),
+    ]
+});
+
+fn stock_appeal_rule(key: &str) -> Rule {
+    STOCK_APPEAL_RULES
+        .iter()
+        .find(|(wonder, _)| *wonder == key)
+        .unwrap()
+        .1
+        .clone()
 }
 
 fn build_wonder_rules() -> Vec<WonderRule> {
@@ -339,8 +370,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Land, Flat, AdjacentDistrict("city_center".into())],
             amenities: 0,
-            effects: vec![Appeal(2)],
-            modifier_rules: Vec::new(),
+            effects: vec![],
+            modifier_rules: vec![stock_appeal_rule("eiffel_tower")],
             grants: vec![],
         },
         WonderRule {
@@ -412,8 +443,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Coast, Bridge],
             amenities: 3,
-            effects: vec![CityAppeal(4), Tourism(TourismSource::NationalParks, 100)],
-            modifier_rules: Vec::new(),
+            effects: vec![Tourism(TourismSource::NationalParks, 100)],
+            modifier_rules: vec![stock_appeal_rule("golden_gate_bridge")],
             grants: vec![],
         },
         WonderRule {

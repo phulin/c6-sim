@@ -28,6 +28,8 @@ pub enum RecipientKind {
     /// A plot assessed using the selected city's owner for source eligibility.
     /// The plot need not belong to that city or be available to work.
     PlotInCityContext,
+    /// A plot with an owner, including plots outside a city's territory.
+    OwnedPlot,
 }
 
 /// A plot is evaluated with the supplied city as context.
@@ -99,6 +101,7 @@ pub enum Value {
     Movement(i32),
     /// Whole housing units.
     Housing(i32),
+    Appeal(i32),
     /// A Great Person class's flat points in hundredths.
     GreatPersonPoints {
         class: Class,
@@ -127,6 +130,13 @@ pub enum Operation {
 }
 
 impl Operation {
+    fn appeal(self) -> Option<i32> {
+        match self {
+            Self::Add(Value::Appeal(amount)) => Some(amount),
+            _ => None,
+        }
+    }
+
     fn great_person_points(self) -> Option<(Class, i32)> {
         match self {
             Self::Add(Value::GreatPersonPoints { class, amount }) => Some((class, amount)),
@@ -238,6 +248,7 @@ pub struct Values {
     pub loyalty: i32,
     pub growth: i32,
     pub housing: i32,
+    pub appeal: i32,
     pub city_defense_strength: i32,
     pub city_ranged_strike_strength: i32,
 }
@@ -255,6 +266,7 @@ impl Values {
             Value::Loyalty(n) => (&mut self.loyalty, n),
             Value::Growth(n) => (&mut self.growth, n),
             Value::Housing(n) => (&mut self.housing, n),
+            Value::Appeal(n) => (&mut self.appeal, n),
             Value::CityDefenseStrength(n) => (&mut self.city_defense_strength, n),
             Value::CityRangedStrikeStrength(n) => (&mut self.city_ranged_strike_strength, n),
             Value::CombatStrength(_)
@@ -274,6 +286,7 @@ impl Values {
         self.loyalty = self.loyalty.saturating_add(other.loyalty);
         self.growth = self.growth.saturating_add(other.growth);
         self.housing = self.housing.saturating_add(other.housing);
+        self.appeal = self.appeal.saturating_add(other.appeal);
         self.city_defense_strength = self
             .city_defense_strength
             .saturating_add(other.city_defense_strength);
@@ -403,11 +416,49 @@ impl RecipientLocation {
             _ => None,
         }
     }
+
+    fn matches_plot_condition(
+        self,
+        rules: Option<&Ruleset>,
+        game: &Game,
+        plot: Option<&Plot>,
+        condition: &RecipientCondition,
+    ) -> Option<bool> {
+        Some(match condition {
+            RecipientCondition::ExcludesFeature(feature) => {
+                plot.is_some_and(|plot| plot.feature != Some(*feature))
+            }
+            RecipientCondition::HasFeature(feature) => {
+                plot.is_some_and(|plot| plot.feature == Some(*feature))
+            }
+            RecipientCondition::Lake => crate::ordinary_content::is_lake(game, self.plot),
+            RecipientCondition::OperatingImprovement(kind) => {
+                plot.and_then(operating_improvement) == Some(kind.as_str())
+            }
+            RecipientCondition::NoImprovement => {
+                plot.is_some_and(|plot| plot.improvement.is_none())
+            }
+            RecipientCondition::Freshwater => crate::geography::has_freshwater(game, self.plot),
+            RecipientCondition::ResourceClass(class) => plot
+                .and_then(|plot| plot.resource.as_ref())
+                .and_then(|resource| rules?.resources.get(resource))
+                .is_some_and(|resource| resource.class == *class),
+            RecipientCondition::Fact(Condition::Terrain(terrain)) => {
+                plot.is_some_and(|plot| plot.terrain == *terrain)
+            }
+            RecipientCondition::Fact(Condition::District(kind)) => plot
+                .and_then(|plot| game.districts.get(plot.district?))
+                .is_some_and(|district| {
+                    crate::production::district_operational(district) && district.kind == *kind
+                }),
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone)]
 pub(crate) struct RecipientFacts<'a> {
-    rules: &'a Ruleset,
+    rules: Option<&'a Ruleset>,
     kind: RecipientKind,
     city_id: CityId,
     city: &'a City,
@@ -447,7 +498,7 @@ impl<'a> RecipientFacts<'a> {
             RecipientKind::City
         };
         Some(Self {
-            rules,
+            rules: Some(rules),
             kind,
             city_id,
             city,
@@ -468,17 +519,16 @@ impl<'a> RecipientFacts<'a> {
             _ => None,
         };
         self.kind == RecipientKind::City
-            && known.unwrap_or_else(|| city_condition(self.rules, game, self.city_id, condition))
+            && known.unwrap_or_else(|| {
+                self.rules
+                    .is_some_and(|rules| city_condition(rules, game, self.city_id, condition))
+            })
     }
 
     fn context(&self, game: &'a Game) -> &Context<'a> {
         self.context.get_or_init(|| {
             let mut context = crate::query::city_context(game, self.city);
             context.terrain = self.plot.map(|plot| plot.terrain);
-            context.district = self.plot.and_then(|plot| {
-                let district = game.districts.get(plot.district?)?;
-                crate::production::district_operational(district).then_some(district.kind.as_str())
-            });
             context
         })
     }
@@ -499,36 +549,19 @@ impl<'a> RecipientFacts<'a> {
         } else {
             condition
         };
-        if let Some(matches) =
-            self.location
-                .matches_condition(&game.board, source_owner, source_plot, condition)
+        if let Some(matches) = self
+            .location
+            .matches_condition(&game.board, source_owner, source_plot, condition)
+            .or_else(|| {
+                self.location
+                    .matches_plot_condition(self.rules, game, self.plot, condition)
+            })
         {
             return matches;
         }
         match condition {
             RecipientCondition::SameCity => source_city == Some(self.city_id),
             RecipientCondition::OtherCity => source_city.is_some_and(|city| city != self.city_id),
-            RecipientCondition::ExcludesFeature(feature) => {
-                self.plot.is_some_and(|plot| plot.feature != Some(*feature))
-            }
-            RecipientCondition::HasFeature(feature) => {
-                self.plot.is_some_and(|plot| plot.feature == Some(*feature))
-            }
-            RecipientCondition::Lake => crate::ordinary_content::is_lake(game, self.location.plot),
-            RecipientCondition::OperatingImprovement(kind) => {
-                self.plot.and_then(operating_improvement) == Some(kind.as_str())
-            }
-            RecipientCondition::NoImprovement => {
-                self.plot.is_some_and(|plot| plot.improvement.is_none())
-            }
-            RecipientCondition::Freshwater => {
-                crate::geography::has_freshwater(game, self.location.plot)
-            }
-            RecipientCondition::ResourceClass(class) => self
-                .plot
-                .and_then(|plot| plot.resource.as_ref())
-                .and_then(|resource| self.rules.resources.get(resource))
-                .is_some_and(|resource| resource.class == *class),
             RecipientCondition::LoyaltyAtLeast(minimum) => self.city.loyalty >= *minimum,
             RecipientCondition::ForeignContinentFromOriginalCapital => {
                 crate::geography::continent(game, self.city.plot)
@@ -559,9 +592,6 @@ impl<'a> RecipientFacts<'a> {
                         .take(*minimum as usize)
                         .count()
                         == *minimum as usize
-            }
-            RecipientCondition::Fact(Condition::Terrain(terrain)) => {
-                self.plot.is_some_and(|plot| plot.terrain == *terrain)
             }
             RecipientCondition::Fact(Condition::Capital) => {
                 crate::capital::is_current(game, self.city_id)
@@ -596,7 +626,10 @@ impl<'a> RecipientFacts<'a> {
 
     fn selects_recipient(&self, kind: RecipientKind) -> bool {
         self.kind == kind
-            || (kind == RecipientKind::PlotInCityContext && self.kind == RecipientKind::Plot)
+            || (matches!(
+                kind,
+                RecipientKind::PlotInCityContext | RecipientKind::OwnedPlot
+            ) && self.kind == RecipientKind::Plot)
     }
 
     pub(crate) fn assess(
@@ -643,6 +676,205 @@ impl<'a> RecipientFacts<'a> {
         )
         .then(|| Adjustments::from_operations(&rule.operations))
     }
+}
+
+struct AppealRecipient<'a> {
+    rules: Option<&'a Ruleset>,
+    location: RecipientLocation,
+    plot: &'a Plot,
+    context: OnceCell<Context<'a>>,
+}
+
+impl<'a> AppealRecipient<'a> {
+    fn new(rules: Option<&'a Ruleset>, plot: PlotId, tile: &'a Plot) -> Option<Self> {
+        Some(Self {
+            rules,
+            location: RecipientLocation {
+                owner: tile.owner?,
+                plot,
+            },
+            plot: tile,
+            context: OnceCell::new(),
+        })
+    }
+
+    fn assigned_city(&self, game: &'a Game) -> Option<(CityId, &'a City)> {
+        game.cities.iter().find(|(_, city)| {
+            self.location.same_owner(city.owner) && city.territory.contains(&self.location.plot)
+        })
+    }
+
+    fn matches_owned_plot(
+        &self,
+        game: &'a Game,
+        source_owner: PlayerId,
+        source_plot: impl FnOnce() -> Option<PlotId>,
+        condition: &RecipientCondition,
+    ) -> bool {
+        if let Some(matches) = self
+            .location
+            .matches_condition(&game.board, source_owner, source_plot, condition)
+            .or_else(|| {
+                self.location
+                    .matches_plot_condition(self.rules, game, Some(self.plot), condition)
+            })
+        {
+            return matches;
+        }
+        match condition {
+            RecipientCondition::Fact(Condition::Always) => true,
+            RecipientCondition::Fact(
+                condition @ (Condition::HasTechnology(_)
+                | Condition::HasCivic(_)
+                | Condition::AtWar),
+            ) => condition.matches(self.context.get_or_init(|| {
+                let owner = self.location.owner;
+                let player = game.players.get(owner);
+                Context {
+                    technologies: player.map(|p| &p.technologies),
+                    civics: player.map(|p| &p.civics),
+                    at_war: game
+                        .players
+                        .ids()
+                        .any(|id| crate::query::at_war(game, owner, id)),
+                    ..Context::default()
+                }
+            })),
+            _ => false,
+        }
+    }
+
+    fn rule_amount(
+        &self,
+        game: &'a Game,
+        source_city: CityId,
+        source_owner: PlayerId,
+        source_plot: impl Fn() -> Option<PlotId>,
+        assigned_city: impl FnOnce() -> Option<(CityId, &'a City)>,
+        rule: &Rule,
+    ) -> i64 {
+        if !rule.operations.iter().any(|op| op.appeal().is_some()) {
+            return 0;
+        }
+        let applies = match rule.recipient {
+            RecipientKind::OwnedPlot => rule.conditions.iter().all(|condition| {
+                self.matches_owned_plot(game, source_owner, &source_plot, condition)
+            }),
+            RecipientKind::Plot => assigned_city().is_some_and(|(city_id, city)| {
+                let facts = RecipientFacts {
+                    rules: self.rules,
+                    kind: RecipientKind::Plot,
+                    city_id,
+                    city,
+                    location: self.location,
+                    plot: Some(self.plot),
+                    context: OnceCell::new(),
+                    policy_loyalty: CityPolicyLoyaltyFacts::default(),
+                };
+                facts.rule_applies(game, Some(source_city), source_owner, source_plot, 0, rule)
+            }),
+            _ => false,
+        };
+        if applies {
+            rule.operations
+                .iter()
+                .filter_map(|op| op.appeal())
+                .map(i64::from)
+                .sum()
+        } else {
+            0
+        }
+    }
+}
+
+pub(crate) fn stock_wonder_plot_appeal(
+    game: &Game,
+    plot: PlotId,
+    tile: &Plot,
+    rules: &[(&str, Rule)],
+) -> i32 {
+    let Some(facts) = AppealRecipient::new(None, plot, tile) else {
+        return 0;
+    };
+    rules
+        .iter()
+        .filter_map(|(key, rule)| {
+            let &city_id = game.world.wonders.get(*key)?;
+            let city = game.cities.get(city_id)?;
+            facts.location.same_owner(city.owner).then(|| {
+                facts.rule_amount(
+                    game,
+                    city_id,
+                    city.owner,
+                    || crate::ordinary_content::wonder_plot(game, city_id, key),
+                    || city.territory.contains(&plot).then_some((city_id, city)),
+                    rule,
+                ) as i32
+            })
+        })
+        .sum()
+}
+
+pub(crate) fn installed_wonder_plot_appeal(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    marsh_sources: impl FnOnce(&Plot) -> i32,
+) -> i64 {
+    let Some(facts) = game
+        .board
+        .get(plot)
+        .and_then(|tile| AppealRecipient::new(Some(rules), plot, tile))
+    else {
+        return 0;
+    };
+    let assigned = OnceCell::new();
+    let assigned_city = || *assigned.get_or_init(|| facts.assigned_city(game));
+    let marsh_sources = LazyCell::new(|| marsh_sources(facts.plot));
+    wonder_sources(rules, game)
+        .filter(|source| facts.location.same_owner(source.owner))
+        .map(|source| {
+            let site = OnceCell::new();
+            let source_plot = || {
+                *site.get_or_init(|| {
+                    crate::ordinary_content::wonder_plot(game, source.city, source.key)
+                })
+            };
+            let flat = source
+                .definition
+                .modifier_rules
+                .iter()
+                .map(|rule| {
+                    facts.rule_amount(
+                        game,
+                        source.city,
+                        source.owner,
+                        source_plot,
+                        assigned_city,
+                        rule,
+                    )
+                })
+                .sum::<i64>();
+            let legacy = source
+                .definition
+                .effects
+                .iter()
+                .map(|effect| match *effect {
+                    WonderEffect::Appeal(amount) => i64::from(amount),
+                    WonderEffect::CityAppeal(amount)
+                        if assigned_city().is_some_and(|(city, _)| city == source.city) =>
+                    {
+                        i64::from(amount)
+                    }
+                    WonderEffect::MarshAdjacentAppeal(amount) => {
+                        i64::from(amount) * i64::from(*marsh_sources)
+                    }
+                    _ => 0,
+                })
+                .sum::<i64>();
+            flat + legacy
+        })
+        .sum()
 }
 
 #[derive(Clone, Copy)]

@@ -1155,32 +1155,21 @@ pub fn grievances_do_not_decay(rules: &Ruleset, game: &Game, actor: PlayerId) ->
 pub(crate) const BIOSPHERE_KEY: &str = "biosphere";
 pub(crate) const BIOSPHERE_APPEAL_PER_NEIGHBOR: i32 = 1;
 
+pub(crate) fn stock_flat_wonder_appeal(game: &Game, plot: PlotId, tile: &Plot) -> i32 {
+    crate::modifier::stock_wonder_plot_appeal(
+        game,
+        plot,
+        tile,
+        &*super::wonders::STOCK_APPEAL_RULES,
+    )
+}
+
 /// Evaluate the installed rules' Wonder modifiers for a plot's Appeal.
 pub fn appeal_bonus(rules: &Ruleset, game: &Game, plot: PlotId) -> i16 {
-    let Some(p) = game.board.get(plot) else {
-        return 0;
-    };
-    let Some(actor) = p.owner else { return 0 };
-    let city = game
-        .cities
-        .iter()
-        .find(|(_, c)| c.owner == actor && c.territory.contains(&plot))
-        .map(|(id, _)| id);
-    let mut marsh_sources = None;
-    wonder_effects(rules, game, actor)
-        .map(|(_, source, e)| match *e {
-            WonderEffect::Appeal(n) => i64::from(n),
-            WonderEffect::CityAppeal(n) if city == Some(source) => i64::from(n),
-            WonderEffect::MarshAdjacentAppeal(n) => {
-                let sources = marsh_sources.get_or_insert_with(|| {
-                    crate::geography::marsh_adjacent_appeal_sources(game, plot, p)
-                });
-                i64::from(n) * i64::from(*sources)
-            }
-            _ => 0,
-        })
-        .sum::<i64>()
-        .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
+    crate::modifier::installed_wonder_plot_appeal(rules, game, plot, |tile| {
+        crate::geography::marsh_adjacent_appeal_sources(game, plot, tile)
+    })
+    .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }
 pub fn tourism_percent(
     rules: &Ruleset,

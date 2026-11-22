@@ -4,7 +4,7 @@ use crate::{
     hex::{Board, Hex, HexGeometry},
     ids::*,
     model::*,
-    ordinary_content::{BIOSPHERE_APPEAL_PER_NEIGHBOR, BIOSPHERE_KEY},
+    ordinary_content::{BIOSPHERE_APPEAL_PER_NEIGHBOR, BIOSPHERE_KEY, stock_flat_wonder_appeal},
     query,
     rules::{Domain, Ruleset},
     yields::Yields,
@@ -1017,20 +1017,7 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
         }) {
             score += 1;
         }
-        for (key, bonus) in [("eiffel_tower", 2), ("golden_gate_bridge", 4)] {
-            if game
-                .world
-                .wonders
-                .get(key)
-                .and_then(|c| game.cities.get(*c))
-                .is_some_and(|c| {
-                    Some(c.owner) == p.owner
-                        && (key != "golden_gate_bridge" || c.territory.contains(&plot))
-                })
-            {
-                score += bonus
-            }
-        }
+        score += stock_flat_wonder_appeal(game, plot, p);
     }
     score.clamp(i16::MIN as i32, i16::MAX as i32) as i16
 }

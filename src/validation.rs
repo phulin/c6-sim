@@ -775,7 +775,7 @@ fn validate_city_or_plot_condition(
         | RecipientCondition::ResourceClass(_) => require(
             matches!(
                 recipient,
-                RecipientKind::Plot | RecipientKind::PlotInCityContext
+                RecipientKind::Plot | RecipientKind::PlotInCityContext | RecipientKind::OwnedPlot
             ),
             "modifier condition requires a plot recipient",
         ),
@@ -928,6 +928,36 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
         !rule.operations.is_empty(),
         "wonder modifier requires a city or plot recipient and at least one operation",
     )?;
+    if rule.recipient == RecipientKind::OwnedPlot {
+        require(
+            rule.operations
+                .iter()
+                .all(|op| matches!(op, Operation::Add(Value::Appeal(_))))
+                && rule.conditions.iter().all(|condition| {
+                    matches!(
+                        condition,
+                        RecipientCondition::SameOwner
+                            | RecipientCondition::WithinRadius(_)
+                            | RecipientCondition::ExcludesFeature(_)
+                            | RecipientCondition::HasFeature(_)
+                            | RecipientCondition::Lake
+                            | RecipientCondition::OperatingImprovement(_)
+                            | RecipientCondition::NoImprovement
+                            | RecipientCondition::Freshwater
+                            | RecipientCondition::ResourceClass(_)
+                            | RecipientCondition::Fact(
+                                Condition::Always
+                                    | Condition::Terrain(_)
+                                    | Condition::HasTechnology(_)
+                                    | Condition::HasCivic(_)
+                                    | Condition::AtWar
+                                    | Condition::District(_)
+                            )
+                    )
+                }),
+            "owned plot wonder modifiers require flat Appeal and conditions independent of city assignment",
+        )?;
+    }
     for operation in &rule.operations {
         let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
         require(
@@ -941,6 +971,12 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
                         || matches!(operation, Operation::AddPercent(Value::Growth(_))))
                 || matches!(operation, Operation::Add(Value::Amenities(_)))
                     && rule.recipient == RecipientKind::Plot
+                    && rule.conditions.contains(&RecipientCondition::SameOwner)
+                || matches!(operation, Operation::Add(Value::Appeal(_)))
+                    && matches!(
+                        rule.recipient,
+                        RecipientKind::Plot | RecipientKind::OwnedPlot
+                    )
                     && rule.conditions.contains(&RecipientCondition::SameOwner),
             "wonder modifier value is invalid for its recipient",
         )?;
