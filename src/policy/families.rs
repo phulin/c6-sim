@@ -2,10 +2,12 @@ use super::{Activation, RandomPolicy};
 use crate::{
     action_space::{ActionFamily, ActionSpace, Availability},
     engine::{Command, Currency, Error, workers},
+    fortifications::FortifiedSiteId,
     ids::{CityId, UnitId},
     player_view::{ConstructionCategory, ConstructionMethod, PlayerView},
     rng::Rng,
     systems::SystemCommand,
+    tactics::{Command as TacticalCommand, local_actions::TacticalAvailability},
     unit_orders::policy as unit_orders,
 };
 use std::ops::ControlFlow;
@@ -17,6 +19,11 @@ enum OptionalKind {
     Attack,
     Worker,
     CityEconomy,
+    Trade,
+    Promotion,
+    Upgrade,
+    DefensiveStrike,
+    CivilianCapture,
     Compatibility,
 }
 
@@ -26,6 +33,10 @@ struct OwnedUnit {
     movable: bool,
     can_attack: bool,
     can_work: bool,
+    can_trade: bool,
+    can_promote: bool,
+    can_upgrade: bool,
+    can_capture: bool,
 }
 
 const PURCHASE_CATEGORIES: [ConstructionCategory; 3] = [
@@ -67,11 +78,17 @@ impl RandomPolicy {
                     && unit.attacks_remaining > 0
                     && view.has_ordinary_attack_modes(unit),
                 can_work: view.may_offer_worker_options(id, unit),
+                can_trade: view.may_offer_trade_options(unit),
+                can_promote: view.may_offer_promotion_options(id, unit),
+                can_upgrade: view.may_offer_upgrade_option(unit),
+                can_capture: view.may_offer_civilian_captures(id, unit),
             })
             .collect();
         units.sort_unstable_by_key(|unit| unit.id);
         let has_city = view.owned_cities().next().is_some();
-        let mut kinds = Vec::with_capacity(7);
+        let mut strike_sites: Vec<_> = view.defensive_strike_sites().collect();
+        strike_sites.sort_unstable();
+        let mut kinds = Vec::with_capacity(12);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -89,6 +106,21 @@ impl RandomPolicy {
         }
         if has_city {
             kinds.push(OptionalKind::CityEconomy);
+        }
+        if units.iter().any(|unit| unit.can_trade) {
+            kinds.push(OptionalKind::Trade);
+        }
+        if units.iter().any(|unit| unit.can_promote) {
+            kinds.push(OptionalKind::Promotion);
+        }
+        if units.iter().any(|unit| unit.can_upgrade) {
+            kinds.push(OptionalKind::Upgrade);
+        }
+        if !strike_sites.is_empty() {
+            kinds.push(OptionalKind::DefensiveStrike);
+        }
+        if units.iter().any(|unit| unit.can_capture) && view.has_civilian_capture_contacts() {
+            kinds.push(OptionalKind::CivilianCapture);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -136,6 +168,57 @@ impl RandomPolicy {
                     .choose_owned_order(owned_city_ids(view).into_iter(), |city| {
                         view.city_economy_options(city)
                     }),
+                OptionalKind::Trade => self.choose_owned_order(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.can_trade.then_some(unit.id)),
+                    |trader| {
+                        view.trade_options(trader)
+                            .into_iter()
+                            .map(|order| Command::System(SystemCommand::Trade(order)))
+                    },
+                ),
+                OptionalKind::Promotion => self.choose_owned_order(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.can_promote.then_some(unit.id)),
+                    |unit| {
+                        view.promotion_options(unit).map(move |promotion| {
+                            tactical_order(TacticalCommand::Promote {
+                                unit,
+                                promotion: promotion.into(),
+                            })
+                        })
+                    },
+                ),
+                OptionalKind::Upgrade => self.choose_owned_order(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.can_upgrade.then_some(unit.id)),
+                    |unit| {
+                        view.upgrade_option(unit)
+                            .map(|_| Command::UpgradeUnit { unit })
+                    },
+                ),
+                OptionalKind::DefensiveStrike => self
+                    .choose_owned_order(strike_sites.iter().copied(), |site| {
+                        defensive_strike_orders(view, site)
+                    }),
+                OptionalKind::CivilianCapture => self.choose_owned_order(
+                    units
+                        .iter()
+                        .filter_map(|unit| unit.can_capture.then_some(unit.id)),
+                    |unit| {
+                        view.civilian_capture_options(unit)
+                            .into_iter()
+                            .map(move |entry| {
+                                tactical_order(TacticalCommand::CaptureCivilian {
+                                    unit,
+                                    target: entry.target,
+                                })
+                            })
+                    },
+                ),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -176,7 +259,11 @@ impl RandomPolicy {
                 | ActionFamily::MoveTo(_)
                 | ActionFamily::FoundCity(_)
                 | ActionFamily::Attack(_)
-                | ActionFamily::CityEconomy(_) => false,
+                | ActionFamily::CityEconomy(_)
+                | ActionFamily::Trade(_) => false,
+                ActionFamily::Tactics(commands) => {
+                    commands.iter().any(|command| !borrowed_tactics(command))
+                }
                 ActionFamily::Base(commands) => commands
                     .iter()
                     .any(|command| compatibility_allows(&self.activation, command)),
@@ -235,6 +322,28 @@ fn attack_orders(view: &PlayerView<'_>, attacker: UnitId) -> impl Iterator<Item 
         })
 }
 
+fn tactical_order(order: TacticalCommand) -> Command {
+    Command::System(SystemCommand::Tactics(order))
+}
+
+fn defensive_strike_orders(
+    view: &PlayerView<'_>,
+    site: FortifiedSiteId,
+) -> impl Iterator<Item = Command> + use<> {
+    view.defensive_strike_options(site)
+        .into_iter()
+        .filter(|entry| entry.availability == TacticalAvailability::Conditional)
+        .map(move |entry| {
+            let target = entry.target;
+            tactical_order(match site {
+                FortifiedSiteId::City(city) => TacticalCommand::CityRangedAttack { city, target },
+                FortifiedSiteId::District(district) => {
+                    TacticalCommand::DistrictRangedAttack { district, target }
+                }
+            })
+        })
+}
+
 fn compatibility_member(
     rng: &mut Rng,
     activation: &Activation,
@@ -268,10 +377,23 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                 | Command::FoundCity { .. }
                 | Command::Purchase { .. }
                 | Command::Attack { .. }
+                | Command::UpgradeUnit { .. }
+                | Command::System(SystemCommand::Trade(_))
         )
+        && !matches!(command, Command::System(SystemCommand::Tactics(order)) if borrowed_tactics(order))
         && !is_city_economy(command)
         && workers::builder(command).is_none()
         && unit_orders::unit(command).is_none()
+}
+
+fn borrowed_tactics(command: &TacticalCommand) -> bool {
+    matches!(
+        command,
+        TacticalCommand::Promote { .. }
+            | TacticalCommand::CityRangedAttack { .. }
+            | TacticalCommand::DistrictRangedAttack { .. }
+            | TacticalCommand::CaptureCivilian { .. }
+    )
 }
 
 fn is_city_economy(command: &Command) -> bool {
@@ -961,5 +1083,253 @@ mod tests {
         );
         assert!(view.allows(&command).unwrap());
         assert!(view.action_space().unwrap().contains(&command));
+    }
+
+    fn optional_trade_and_tactics_sim() -> Simulator {
+        use crate::{ids::PlayerId, model::City, visibility::refresh_visibility};
+
+        let mut sim = optional_sim(0, true);
+        let actor = sim.game.active_player;
+        let city = sim.game.players.get(actor).unwrap().cities[0];
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let [
+            civilian_plot,
+            military_plot,
+            district_plot,
+            second_unit_plot,
+            second_city_plot,
+            _,
+        ] = <[_; 6]>::try_from(sim.game.board.neighbors(center)).unwrap();
+        for id in sim.game.board.ids().collect::<Vec<_>>() {
+            let plot = sim.game.board.get_mut(id).unwrap();
+            plot.terrain = Terrain::Grassland;
+            plot.feature = None;
+        }
+        sim.game.board.cliff_edges.clear();
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("foreign_trade".into());
+        let alternate = crate::lifecycle::insert_city(
+            &mut sim.game,
+            City {
+                owner: actor,
+                founder: actor,
+                plot: second_city_plot,
+                name: "Second city".into(),
+                population: 1,
+                hp: 200,
+                territory: [second_city_plot].into(),
+                production: Some(crate::model::Production::Unit("warrior".into())),
+                ..Default::default()
+            },
+        );
+        let alternate_center = sim.game.insert_district(crate::model::District {
+            city: alternate,
+            kind: "city_center".into(),
+            plot: second_city_plot,
+            ..Default::default()
+        });
+        sim.game
+            .cities
+            .get_mut(alternate)
+            .unwrap()
+            .districts
+            .push(alternate_center);
+        let tile = sim.game.board.get_mut(second_city_plot).unwrap();
+        tile.city = Some(alternate);
+        tile.district = Some(alternate_center);
+        let district = sim.game.insert_district(crate::model::District {
+            city,
+            kind: "encampment".into(),
+            plot: district_plot,
+            fortification: Some(Default::default()),
+            ..Default::default()
+        });
+        let city = sim.game.cities.get_mut(city).unwrap();
+        city.districts.push(district);
+        city.territory.extend([district_plot, second_unit_plot]);
+        let tile = sim.game.board.get_mut(district_plot).unwrap();
+        tile.district = Some(district);
+        tile.owner = Some(actor);
+        sim.game.board.get_mut(second_unit_plot).unwrap().owner = Some(actor);
+
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player
+            .technologies
+            .extend(["iron_working".into(), "steel".into()]);
+        player.resources.insert("iron".into(), 50);
+        let warrior = player
+            .units
+            .iter()
+            .copied()
+            .find(|&unit| sim.game.units.get(unit).unwrap().kind == "warrior")
+            .unwrap();
+        let first = sim.game.units.get_mut(warrior).unwrap();
+        first.plot = center;
+        first.promotion_ready = true;
+        let second = Unit {
+            plot: second_unit_plot,
+            ..first.clone()
+        };
+        let trader = Unit {
+            owner: actor,
+            kind: "trader".into(),
+            plot: center,
+            hp: 100,
+            movement: crate::MovementPoints::ONE,
+            ..Default::default()
+        };
+        for unit in [second, trader] {
+            player.units.push(sim.game.units.insert(unit));
+        }
+        let rival = PlayerId(1);
+        let enemy_ids = sim.game.players.get(rival).unwrap().units.clone();
+        for id in enemy_ids {
+            let unit = sim.game.units.get_mut(id).unwrap();
+            unit.plot = if unit.kind == "warrior" {
+                military_plot
+            } else {
+                civilian_plot
+            };
+        }
+        sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
+        refresh_visibility(&sim.rules, &mut sim.game);
+        sim
+    }
+
+    fn is_migrated_order(command: &Command) -> bool {
+        match command {
+            Command::UpgradeUnit { .. } | Command::System(SystemCommand::Trade(_)) => true,
+            Command::System(SystemCommand::Tactics(order)) => borrowed_tactics(order),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn stock_optional_trade_and_tactics_match_named_export_and_replay() {
+        let mut sim = optional_trade_and_tactics_sim();
+        let view = sim.player_view().unwrap();
+        assert!(view.obligations().is_empty(), "{:?}", view.obligations());
+        let named = view.action_space().unwrap();
+        let mut trade = Vec::new();
+        let mut promotions = Vec::new();
+        let mut upgrades = Vec::new();
+        let mut captures = Vec::new();
+        for (unit, _) in view.owned_units() {
+            trade.extend(
+                view.trade_options(unit)
+                    .into_iter()
+                    .map(|order| Command::System(SystemCommand::Trade(order))),
+            );
+            promotions.extend(view.promotion_options(unit).map(|promotion| {
+                tactical_order(TacticalCommand::Promote {
+                    unit,
+                    promotion: promotion.into(),
+                })
+            }));
+            if view.upgrade_option(unit).is_some() {
+                upgrades.push(Command::UpgradeUnit { unit });
+            }
+            captures.extend(
+                view.civilian_capture_options(unit)
+                    .into_iter()
+                    .map(|entry| {
+                        tactical_order(TacticalCommand::CaptureCivilian {
+                            unit,
+                            target: entry.target,
+                        })
+                    }),
+            );
+        }
+        let strikes: Vec<_> = view
+            .defensive_strike_sites()
+            .flat_map(|site| defensive_strike_orders(&view, site))
+            .collect();
+        assert!(strikes.iter().any(|order| matches!(
+            order,
+            Command::System(SystemCommand::Tactics(
+                TacticalCommand::CityRangedAttack { .. }
+            ))
+        )));
+        assert!(strikes.iter().any(|order| matches!(
+            order,
+            Command::System(SystemCommand::Tactics(
+                TacticalCommand::DistrictRangedAttack { .. }
+            ))
+        )));
+        assert_eq!(upgrades.len(), 2);
+
+        let kinds = [trade, promotions, upgrades, strikes, captures];
+        let candidates: Vec<_> = kinds.iter().flatten().collect();
+        let exported: Vec<_> = named
+            .representative_commands()
+            .into_iter()
+            .filter(is_migrated_order)
+            .collect();
+        assert_eq!(candidates.len(), exported.len());
+        for order in &candidates {
+            assert!(named.contains(order), "{order:?}");
+            assert!(view.allows(order).unwrap(), "{order:?}");
+        }
+        let draw = |offset, view: &PlayerView<'_>| {
+            let seed = seed_for_kind(5 + offset, 11);
+            let mut stock = StockPolicy::Random(RandomPolicy::new(seed));
+            stock
+                .choose_view(view, |_| panic!("migrated kind requested compatibility"))
+                .unwrap()
+                .unwrap()
+        };
+        let original: Vec<_> = (0..5).map(|offset| draw(offset, &view)).collect();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.units.reverse();
+        player.cities.reverse();
+        let restored =
+            Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
+                .unwrap();
+        let replay = restored.player_view().unwrap();
+        for (offset, (orders, command)) in kinds.iter().zip(original).enumerate() {
+            assert!(orders.contains(&command), "{offset}: {command:?}");
+            assert_eq!(command, draw(u32::try_from(offset).unwrap(), &replay));
+        }
+    }
+
+    #[test]
+    fn stock_optional_exhausted_trade_draw_retries_compatibility() {
+        let sim = optional_trade_and_tactics_sim();
+        let view = sim.player_view().unwrap();
+        let trade: Vec<_> = view
+            .owned_units()
+            .flat_map(|(id, _)| view.trade_options(id))
+            .collect();
+        assert!(!trade.is_empty());
+        let seed = (0..)
+            .find(|&seed| {
+                let mut rng = Rng::new(seed);
+                rng.below(11) == Some(5) && rng.below(1) == Some(0) && rng.below(10) == Some(5)
+            })
+            .unwrap();
+        let mut policy = RandomPolicy::new(seed);
+        policy.activation.begin(view.turn(), view.player());
+        for order in trade {
+            policy
+                .activation
+                .record(&Command::System(SystemCommand::Trade(order)));
+        }
+        let mut used_compatibility = false;
+        let order = policy
+            .choose_stock_view(&view, || {
+                used_compatibility = true;
+                view.action_space()
+            })
+            .unwrap()
+            .unwrap();
+        assert!(used_compatibility);
+        assert!(!is_migrated_order(&order));
+        assert!(view.allows(&order).unwrap());
     }
 }

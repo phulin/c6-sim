@@ -435,6 +435,10 @@ impl<'g> PlayerView<'g> {
         }
     }
 
+    pub(crate) fn may_offer_trade_options(&self, unit: &Unit) -> bool {
+        trade::is_trader(&unit.kind) && !unit.movement.is_empty() && !self.player.cities.is_empty()
+    }
+
     /// Selectable research commands for one tree, in direct, destination and
     /// cancellation order. Future Era choices follow the actor's disclosures.
     pub fn research_options(&self, kind: ResearchKind) -> Vec<Command> {
@@ -569,6 +573,15 @@ impl<'g> PlayerView<'g> {
         self.promotion_options(unit).any(|key| key == promotion)
     }
 
+    pub(crate) fn may_offer_promotion_options(&self, id: UnitId, unit: &Unit) -> bool {
+        unit.hp > 0
+            && !unit.movement.is_empty()
+            && (unit.promotion_ready
+                || unit.experience > 0
+                || crate::tactics::free_promotion_count(self.game, id) > 0)
+            && self.rules.units.contains_key(unit.kind.as_str())
+    }
+
     /// The selectable field upgrade for an owned unit and its Gold and resource quote.
     pub fn upgrade_option(&self, unit: UnitId) -> Option<crate::unit_economy::UpgradePlan<'g>> {
         let u = self.owned_unit(unit)?;
@@ -583,6 +596,32 @@ impl<'g> PlayerView<'g> {
             unit,
             u,
         )
+    }
+
+    pub(crate) fn may_offer_upgrade_option(&self, unit: &Unit) -> bool {
+        use crate::civilization::{ContentKind, replacement_for};
+
+        if unit.movement.is_empty()
+            || !self.is_visible(unit.plot)
+            || !self.known_plot(unit.plot).is_some_and(|plot| {
+                crate::territory::from_visible_border(
+                    self.game,
+                    self.actor,
+                    self.player,
+                    plot.owner,
+                )
+                .is_friendly()
+            })
+        {
+            return false;
+        }
+        self.rules
+            .units
+            .get(unit.kind.as_str())
+            .and_then(|def| def.upgrades_to.as_deref())
+            .map(|base| replacement_for(self.rules, self.player, ContentKind::Unit, base))
+            .and_then(|target| crate::unit_economy::availability(self.rules, self.player, target))
+            .is_some_and(|state| state.owned_identity && state.unlocked)
     }
 
     /// Tactical choices for one owned attacker, grouped by mode and availability.
@@ -633,6 +672,54 @@ impl<'g> PlayerView<'g> {
     pub fn civilian_capture_options(&self, unit: UnitId) -> Vec<TacticalTarget> {
         self.local_tactics()
             .map_or_else(Vec::new, |choices| choices.capture_options(unit))
+    }
+
+    pub(crate) fn may_offer_civilian_captures(&self, id: UnitId, unit: &Unit) -> bool {
+        use crate::rules::Domain;
+
+        unit.hp > 0
+            && !unit.movement.is_empty()
+            && crate::tactics::military_kind(self.rules, &unit.kind)
+            && self
+                .rules
+                .units
+                .get(unit.kind.as_str())
+                .is_some_and(|def| matches!(def.domain, Domain::Land | Domain::Sea))
+            && !crate::tactics::is_escorted(self.game, id)
+    }
+
+    pub(crate) fn has_civilian_capture_contacts(&self) -> bool {
+        self.entity_knowledge().is_some_and(|knowledge| {
+            knowledge.units.current_entries().any(|(_, unit)| {
+                self.rules.units.get(unit.kind.as_str()).is_some_and(|def| {
+                    def.class == crate::rules::UnitClass::Civilian
+                        && (def.can_found || def.can_improve)
+                }) && crate::query::at_war(self.game, self.actor, unit.owner)
+            })
+        })
+    }
+
+    pub(crate) fn defensive_strike_sites(&self) -> impl Iterator<Item = FortifiedSiteId> + '_ {
+        self.owned_cities()
+            .filter(|(_, city)| city.hp > 0)
+            .map(|(id, _)| FortifiedSiteId::City(id))
+            .chain(self.owned_districts().filter_map(|(id, district)| {
+                let fortification = district.fortification.as_ref()?;
+                (fortification.inner_hp > 0 && fortification.shots_used == 0)
+                    .then_some(FortifiedSiteId::District(id))
+            }))
+            .filter(|&id| {
+                crate::fortifications::site(self.rules, self.game, id).is_some_and(|site| {
+                    site.remaining > 0
+                        && match id {
+                            FortifiedSiteId::City(city) => {
+                                site.shots_used
+                                    <= crate::diplomacy::extra_city_ranged_attacks(self.game, city)
+                            }
+                            FortifiedSiteId::District(_) => true,
+                        }
+                })
+            })
     }
 
     fn allows_defensive_strike(&self, site: FortifiedSiteId, target: UnitId) -> bool {
