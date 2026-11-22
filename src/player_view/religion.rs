@@ -3,7 +3,7 @@ use crate::{
     action_space::Family,
     ids::{CityId, UnitId},
     model::PlayerKind,
-    religion::{Choices, Command},
+    religion::{Choices, Command, DecisionScope},
 };
 
 impl PlayerView<'_> {
@@ -30,6 +30,23 @@ impl PlayerView<'_> {
     /// Founding choices for one owned Great Prophet, including the name constraint.
     pub fn religion_founding_options(&self, prophet: UnitId) -> Option<Family> {
         self.religion_choices()?.founding_options(prophet)
+    }
+
+    pub(crate) fn religion_scopes(&self) -> Vec<DecisionScope> {
+        self.religion_choices()
+            .map_or_else(Vec::new, |choices| choices.scopes())
+    }
+
+    pub(crate) fn religion_scope_options(&self, scope: DecisionScope) -> Vec<Family> {
+        match scope {
+            DecisionScope::Pantheon => self.pantheon_options(),
+            DecisionScope::Founding(prophet) => self
+                .religion_founding_options(prophet)
+                .into_iter()
+                .collect(),
+            DecisionScope::Unit(unit) => self.religion_unit_options(unit),
+            DecisionScope::City(city) => self.religion_city_options(city),
+        }
     }
 
     pub(super) fn allows_religion(&self, command: &Command) -> bool {

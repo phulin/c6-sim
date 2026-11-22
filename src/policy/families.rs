@@ -5,6 +5,7 @@ use crate::{
     fortifications::FortifiedSiteId,
     ids::{CityId, UnitId},
     player_view::{ConstructionCategory, ConstructionMethod, PlayerView},
+    religion::DecisionScope as ReligionScope,
     rng::Rng,
     systems::SystemCommand,
     tactics::{Command as TacticalCommand, local_actions::TacticalAvailability},
@@ -26,6 +27,7 @@ enum OptionalKind {
     CivilianCapture,
     Espionage,
     Air,
+    Religion,
     Compatibility,
 }
 
@@ -88,7 +90,8 @@ impl RandomPolicy {
         let mut strike_sites = view.defensive_strike_sites().peekable();
         let mut spies = view.optional_espionage_spies().peekable();
         let air = view.air_scopes();
-        let mut kinds = Vec::with_capacity(14);
+        let mut religion_scopes = view.religion_scopes();
+        let mut kinds = Vec::with_capacity(15);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -127,6 +130,9 @@ impl RandomPolicy {
         }
         if !air.is_empty() {
             kinds.push(OptionalKind::Air);
+        }
+        if !religion_scopes.is_empty() {
+            kinds.push(OptionalKind::Religion);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -248,6 +254,7 @@ impl RandomPolicy {
                         .flatten()
                         .map(|order| Command::System(SystemCommand::Air(order)))
                 }),
+                OptionalKind::Religion => self.choose_religion(view, &mut religion_scopes),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -279,6 +286,29 @@ impl RandomPolicy {
         None
     }
 
+    fn choose_religion(
+        &mut self,
+        view: &PlayerView<'_>,
+        scopes: &mut Vec<ReligionScope>,
+    ) -> Option<Command> {
+        let allowed = |command: &Command| self.activation.can_choose_optional(command);
+        while let Some(scope) = draw(&mut self.rng, scopes) {
+            let families = view.religion_scope_options(scope);
+            if let Some(command) =
+                ActionSpace::sample_families(&mut self.rng, families.iter(), &[], |family, rng| {
+                    if matches!(family, ActionFamily::FoundReligion(_)) {
+                        (0..32).filter_map(|_| family.sample(rng)).find(allowed)
+                    } else {
+                        family.sample(rng).filter(allowed)
+                    }
+                })
+            {
+                return Some(command);
+            }
+        }
+        None
+    }
+
     fn choose_compatibility(&mut self, actions: &ActionSpace) -> Option<Command> {
         let families = actions
             .families
@@ -291,7 +321,9 @@ impl RandomPolicy {
                 | ActionFamily::CityEconomy(_)
                 | ActionFamily::Trade(_)
                 | ActionFamily::Espionage(_)
-                | ActionFamily::Air(_) => false,
+                | ActionFamily::Air(_)
+                | ActionFamily::Religion(_)
+                | ActionFamily::FoundReligion(_) => false,
                 ActionFamily::Tactics(commands) => {
                     commands.iter().any(|command| !borrowed_tactics(command))
                 }
@@ -391,7 +423,6 @@ fn compatibility_member(
             | ActionFamily::CongressBallot(_)
             | ActionFamily::CongressAid(_)
             | ActionFamily::CongressInvitation(_)
-            | ActionFamily::FoundReligion(_)
     ) {
         return (0..32).filter_map(|_| family.sample(rng)).find(allowed);
     }
@@ -409,7 +440,12 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                 | Command::Purchase { .. }
                 | Command::Attack { .. }
                 | Command::UpgradeUnit { .. }
-                | Command::System(SystemCommand::Trade(_) | SystemCommand::Espionage(_))
+                | Command::System(
+                    SystemCommand::Trade(_)
+                        | SystemCommand::Espionage(_)
+                        | SystemCommand::Religion(_)
+                        | SystemCommand::SpreadReligion { .. }
+                )
         )
         && !matches!(command, Command::System(SystemCommand::Tactics(order)) if borrowed_tactics(order))
         && !is_city_economy(command)
@@ -1227,7 +1263,7 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_projection_keeps_authored_pantheon_air_deployment() {
+    fn stock_optional_uses_borrowed_authored_pantheon_air_deployment() {
         use crate::policy::DecisionInputMode;
 
         let sim = optional_sim(0, true);
@@ -1294,7 +1330,9 @@ mod tests {
             .self_play_inputs(DecisionInputMode::StockOptional)
             .unwrap();
         assert!(full.contains(&order));
-        assert!(projected.contains(&order));
+        assert!(!projected.contains(&order));
+        assert!(session.player_view().unwrap().allows(&order).unwrap());
+        assert!(projected_facts.domains.religion.is_none());
         assert!(full.contains(&patrol));
         assert!(!projected.contains(&patrol));
         assert!(session.player_view().unwrap().allows(&patrol).unwrap());
@@ -1313,13 +1351,71 @@ mod tests {
                 .any(|(id, unit)| *id == fighter && unit.grounded_at_airfield)
         );
         let full_city = &full_facts.construction.as_ref().unwrap().cities[&city];
-        let projected_city = &projected_facts.construction.as_ref().unwrap().cities[&city];
-        assert!(projected_city.air_deployment_plots.contains(&plot));
-        assert_eq!(
-            full_city.air_deployment_plots,
-            projected_city.air_deployment_plots
+        assert!(full_city.air_deployment_plots.contains(&plot));
+        assert!(
+            projected_facts
+                .construction
+                .as_ref()
+                .unwrap()
+                .cities
+                .is_empty()
         );
-        assert!(projected_city.prices.is_empty());
+    }
+
+    #[test]
+    fn stock_optional_pantheon_skips_compatibility_export() {
+        use crate::{policy::DecisionInputMode, religion};
+
+        let mut sim = optional_sim(0, false);
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.faith = 100_000;
+        for unit in std::mem::take(&mut player.units) {
+            sim.game.units.remove(unit);
+        }
+        let before = sim.game.rng.clone();
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        assert_eq!(view.religion_scopes().len(), 1);
+
+        let seed = seed_for_kind(0, 2);
+        let mut first = RandomPolicy::new(seed);
+        let mut second = RandomPolicy::new(seed);
+        let choose = |policy: &mut RandomPolicy| {
+            policy
+                .choose_stock_view(&view, || panic!("Religion requested compatibility"))
+                .unwrap()
+                .unwrap()
+        };
+        let chosen = choose(&mut first);
+        assert_eq!(chosen, choose(&mut second));
+        assert_eq!(first.rng, second.rng);
+        assert_eq!(session.game().rng, before);
+        assert!(matches!(
+            chosen,
+            Command::System(SystemCommand::Religion(
+                religion::Command::SelectPantheon { .. }
+            ))
+        ));
+        assert!(view.allows(&chosen).unwrap());
+        let full = view.action_space().unwrap();
+        assert!(full.contains(&chosen));
+        let (facts, residual) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(!residual.contains(&chosen));
+        assert!(facts.domains.religion.is_none());
+
+        for seed in 0..16 {
+            let mut legacy = RandomPolicy::new(seed);
+            let mut projected = RandomPolicy::new(seed);
+            assert_eq!(
+                legacy.choose_compatibility(&full),
+                projected.choose_compatibility(&residual)
+            );
+            assert_eq!(legacy.rng, projected.rng);
+        }
     }
 
     #[test]

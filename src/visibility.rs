@@ -1653,7 +1653,9 @@ pub(crate) fn observe_decision(
         } else {
             crate::trade::observe_routes(rules, game, actor)
         }),
-        religion: crate::religion::observe(rules, game, actor),
+        religion: include_borrowed
+            .then(|| crate::religion::observe(rules, game, actor))
+            .flatten(),
         tactics: Some(crate::tactics::observe_with_borrowed_orders(
             rules,
             game,
@@ -1695,16 +1697,8 @@ fn optional_construction_facts(
         wonder_sites: observe_wonder_sites(game, actor),
         ..Default::default()
     };
-    // Religion and Culture commands can deploy these units outside ordinary acquisition.
-    if [
-        "settler",
-        "builder",
-        "warrior_monk",
-        "naturalist",
-        "rock_band",
-    ]
-    .into_iter()
-    .any(|key| {
+    // Culture commands can deploy these units outside ordinary acquisition.
+    if ["naturalist", "rock_band"].into_iter().any(|key| {
         rules
             .units
             .get(key)

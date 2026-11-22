@@ -47,6 +47,15 @@ impl<'a> Contact<'a> {
     }
 }
 
+/// One owned source of optional Religion orders.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Scope {
+    Pantheon,
+    Founding(UnitId),
+    Unit(UnitId),
+    City(CityId),
+}
+
 pub(crate) struct Choices<'a> {
     rules: &'a Ruleset,
     game: &'a Game,
@@ -72,6 +81,63 @@ impl<'a> Choices<'a> {
                 .then(|| game.systems.entity_knowledge.for_player(actor))
                 .flatten(),
         }
+    }
+
+    pub(crate) fn scopes(&self) -> Vec<Scope> {
+        let mut scopes = Vec::new();
+        if self.may_select_pantheon() {
+            scopes.push(Scope::Pantheon);
+        }
+        let may_found = founding::can_found(self.rules, self.game, self.actor, self.player);
+        let religious_contacts = std::cell::OnceCell::new();
+        for &id in &self.player.units {
+            let Some(unit) = self.owned_unit(id) else {
+                continue;
+            };
+            if may_found && unit.kind == "great_prophet" {
+                scopes.push(Scope::Founding(id));
+            }
+            if Self::may_offer_religious_unit(unit)
+                || promotions::can_condemn_with(self.rules, unit)
+                    && religious_contacts
+                        .get_or_init(|| self.religious_contact_plots())
+                        .contains(&unit.plot)
+            {
+                scopes.push(Scope::Unit(id));
+            }
+        }
+        for &id in &self.player.cities {
+            if self.owned_city(id).is_some_and(|city| {
+                majority(city).is_some() && holy_site(self.rules, self.game, id)
+            }) {
+                scopes.push(Scope::City(id));
+            }
+        }
+        scopes.sort_unstable();
+        scopes
+    }
+
+    fn religious_contact_plots(&self) -> BTreeSet<PlotId> {
+        if let Some(knowledge) = self.knowledge {
+            return knowledge
+                .units
+                .current_entries()
+                .filter_map(|(_, unit)| {
+                    (religious_kind(&unit.kind) && self.player.visible.contains(&unit.plot))
+                        .then_some(unit.plot)
+                })
+                .collect();
+        }
+        self.game
+            .units
+            .iter()
+            .filter_map(|(id, unit)| {
+                (unit.owner != self.actor
+                    && religious_kind(&unit.kind)
+                    && visibility::unit_visible(self.rules, self.game, self.actor, id))
+                .then_some(unit.plot)
+            })
+            .collect()
     }
 
     pub(crate) fn unit_options(&self, id: UnitId) -> Vec<Family> {
@@ -326,11 +392,13 @@ impl<'a> Choices<'a> {
     }
 
     fn may_offer_unit(&self, unit: &Unit) -> bool {
-        unit.hp > 0
-            && (unit.kind == "apostle"
-                || religious_kind(&unit.kind) && charged_religious_unit(unit)
-                || theological_attacker_ready(unit)
-                || promotions::can_condemn_with(self.rules, unit))
+        Self::may_offer_religious_unit(unit) || promotions::can_condemn_with(self.rules, unit)
+    }
+
+    fn may_offer_religious_unit(unit: &Unit) -> bool {
+        unit.kind == "apostle"
+            || religious_kind(&unit.kind) && charged_religious_unit(unit)
+            || theological_attacker_ready(unit)
     }
 
     fn owned_unit(&self, id: UnitId) -> Option<&'a Unit> {

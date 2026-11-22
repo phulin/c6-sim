@@ -148,17 +148,17 @@ pub(crate) fn from_observation_with_indexes(
     if include_borrowed {
         out.families.extend(crate::air::action_options(rules, o));
     }
-    // Domain owners are replacing the old truth-filtered compatibility lists.
-    // A missing adapter remains explicit during that integration.
-    if o.domains.religion.is_some() {
-        out.families
-            .extend(crate::religion::action_options(rules, o));
-    } else {
-        missing(
-            &mut out,
-            ActionDomain::Religion,
-            "Owned religion action context was not requested",
-        );
+    if include_borrowed {
+        if o.domains.religion.is_some() {
+            out.families
+                .extend(crate::religion::action_options(rules, o));
+        } else {
+            missing(
+                &mut out,
+                ActionDomain::Religion,
+                "Owned religion action context was not requested",
+            );
+        }
     }
     if o.domains.diplomacy.is_some() {
         out.families
