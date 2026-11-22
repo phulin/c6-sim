@@ -5,6 +5,9 @@ use crate::{
     modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     npc::{BARBARIAN_HORSE_ARCHER, BARBARIAN_HORSEMAN},
     rules::{Domain, Requirements, Ruleset, UnitAcquisition, UnitClass, UnitDef},
+    unit_auras::{
+        STOCK_DRONE_SIEGE_STRENGTH, STOCK_SIEGE_SUPPORT_RADIUS, STOCK_SIEGE_SUPPORT_RANGE,
+    },
 };
 type Row = (
     &'static str,
@@ -176,14 +179,35 @@ pub(super) fn install(rules: &mut Ruleset) {
                     },
                 ),
                 adjacent_start_movement_bonus: u8::from(id == "supply_convoy"),
-                support_modifier: matches!(id, "medic" | "supply_convoy").then(|| Rule {
-                    recipient: RecipientKind::Unit,
-                    conditions: vec![
-                        RecipientCondition::SameOwner,
-                        RecipientCondition::WithinRadius(1),
-                    ],
-                    operations: vec![Operation::Add(Value::Healing(20))],
-                }),
+                support_modifier: match id {
+                    "medic" | "supply_convoy" => Some(Rule {
+                        recipient: RecipientKind::Unit,
+                        conditions: vec![
+                            RecipientCondition::SameOwner,
+                            RecipientCondition::WithinRadius(1),
+                        ],
+                        operations: vec![Operation::Add(Value::Healing(20))],
+                    }),
+                    "observation_balloon" | "drone" => {
+                        let mut operations =
+                            vec![Operation::Add(Value::SiegeRange(STOCK_SIEGE_SUPPORT_RANGE))];
+                        if id == "drone" {
+                            operations.push(Operation::Add(Value::SiegeStrength(
+                                STOCK_DRONE_SIEGE_STRENGTH,
+                            )));
+                        }
+                        Some(Rule {
+                            recipient: RecipientKind::Unit,
+                            conditions: vec![
+                                RecipientCondition::SameOwner,
+                                RecipientCondition::UnitClass(UnitClass::Siege),
+                                RecipientCondition::WithinRadius(STOCK_SIEGE_SUPPORT_RADIUS),
+                            ],
+                            operations,
+                        })
+                    }
+                    _ => None,
+                },
                 name: name.into(),
                 era,
                 class,

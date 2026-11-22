@@ -958,11 +958,17 @@ fn validate_unit_support_modifier(key: &str, rule: &Rule) -> Result<(), String> 
                 matches!(
                     operation,
                     Operation::Add(
-                        Value::CombatStrength(_) | Value::ReligiousStrength(_) | Value::Healing(_)
+                        Value::CombatStrength(_)
+                            | Value::ReligiousStrength(_)
+                            | Value::Healing(_)
+                            | Value::SiegeRange(_)
+                            | Value::SiegeStrength(_)
                     )
                 )
             }),
-        format!("unit support modifier requires additive unit strength or healing: {key}"),
+        format!(
+            "unit support modifier requires additive unit strength, healing or siege range: {key}"
+        ),
     )?;
     let grants_strength = rule.operations.iter().any(|operation| {
         matches!(
@@ -984,6 +990,7 @@ fn validate_unit_support_modifier(key: &str, rule: &Rule) -> Result<(), String> 
                         | RecipientCondition::OtherUnit
                         | RecipientCondition::WithinRadius(_)
                         | RecipientCondition::UnitDomain(_)
+                        | RecipientCondition::UnitClass(_)
                 )
             }),
         format!("invalid unit support modifier conditions: {key}"),

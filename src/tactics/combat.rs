@@ -434,12 +434,28 @@ pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> boo
 pub fn heal_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     crate::unit_auras::healing_bonus(rules, game, id)
 }
+/// Legacy stock proximity query. Effective range comes from [`crate::query::unit_stats`].
 pub fn siege_range_bonus(game: &Game, id: UnitId) -> u32 {
-    u32::from(near_support(game, id, &["observation_balloon", "drone"], 1))
+    if near_support(
+        game,
+        id,
+        &["observation_balloon", "drone"],
+        crate::unit_auras::STOCK_SIEGE_SUPPORT_RADIUS,
+    ) {
+        crate::unit_auras::STOCK_SIEGE_SUPPORT_RANGE as u32
+    } else {
+        0
+    }
 }
+/// Legacy stock proximity query. Effective strength comes from [`crate::query::unit_stats`].
 pub fn siege_strength_bonus(game: &Game, id: UnitId) -> i32 {
-    if near_support(game, id, &["drone"], 1) {
-        5
+    if near_support(
+        game,
+        id,
+        &["drone"],
+        crate::unit_auras::STOCK_SIEGE_SUPPORT_RADIUS,
+    ) {
+        crate::unit_auras::STOCK_DRONE_SIEGE_STRENGTH
     } else {
         0
     }

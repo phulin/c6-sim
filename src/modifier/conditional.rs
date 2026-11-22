@@ -91,6 +91,10 @@ pub enum Value {
     ReligiousStrength(i32),
     /// Additional HP on ordinary unit recovery.
     Healing(i32),
+    /// Whole attack range from siege support.
+    SiegeRange(i32),
+    /// Unit strength from siege support, independent of nearby combat-strength bonuses.
+    SiegeStrength(i32),
     /// Whole Movement points.
     Movement(i32),
     /// Whole housing units.
@@ -256,6 +260,8 @@ impl Values {
             Value::CombatStrength(_)
             | Value::ReligiousStrength(_)
             | Value::Healing(_)
+            | Value::SiegeRange(_)
+            | Value::SiegeStrength(_)
             | Value::Movement(_)
             | Value::GreatPersonPoints { .. } => return,
         };

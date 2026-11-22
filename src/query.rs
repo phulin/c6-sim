@@ -895,18 +895,18 @@ fn unescorted_stats(
     let (retired_strength, retired_movement, _) =
         crate::culture::unit_retirement_bonuses(rules, game, id);
     let class = class_key(d.class);
+    let (siege_range, siege_strength) = if d.class == UnitClass::Siege {
+        crate::unit_auras::siege_bonuses(rules, game, id)
+    } else {
+        (0, 0)
+    };
     let mut strength = crate::government::unit_combat_strength(rules, game, id)
         + aura_strength
         + crate::unit_economy::shortage_strength(rules, game, id)
         + retired_strength
         + crate::tactics::formation_strength(rules, game, id)
         + crate::diplomacy::levied_strength_bonus(game, id)
-        + crate::congress::combat_modifier(game, class)
-        + if d.class == UnitClass::Siege {
-            crate::tactics::siege_strength_bonus(game, id)
-        } else {
-            0
-        };
+        + crate::congress::combat_modifier(game, class);
     let mut movement = d.movement;
     for effect in unit_modifier_effects(rules, game, unit, d.class) {
         match *effect {
@@ -942,31 +942,22 @@ fn unescorted_stats(
     } else {
         0
     };
+    let effective_strength = |base: i32| {
+        if base > 0 {
+            (base - wounded + strength)
+                .saturating_add(siege_strength)
+                .max(0)
+        } else {
+            0
+        }
+    };
     Some(UnitStats {
-        melee: if melee > 0 {
-            (melee - wounded + strength).max(0)
-        } else {
-            0
-        },
-        ranged: if d.ranged > 0 {
-            (d.ranged - wounded + strength).max(0)
-        } else {
-            0
-        },
-        bombard: if d.bombard > 0 {
-            (d.bombard - wounded + strength).max(0)
-        } else {
-            0
-        },
+        melee: effective_strength(melee),
+        ranged: effective_strength(d.ranged),
+        bombard: effective_strength(d.bombard),
         movement: crate::MovementPoints::from_whole(movement.max(1)),
-        range: d.range
-            + policy_range
-            + crate::tactics::range_bonus(rules, game, id)
-            + if d.class == UnitClass::Siege {
-                crate::tactics::siege_range_bonus(game, id)
-            } else {
-                0
-            },
+        range: (d.range + policy_range + crate::tactics::range_bonus(rules, game, id))
+            .saturating_add(siege_range),
         sight: effective_sight(rules, game, id, unit, d, None),
     })
 }

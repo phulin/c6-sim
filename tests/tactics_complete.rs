@@ -6,6 +6,8 @@ use c6_sim::{
     engine::{Command as EngineCommand, Error, Simulator},
     ids::*,
     model::*,
+    modifier::{Operation, Value},
+    query::unit_stats,
     rules::{Ruleset, UnitClass},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -196,6 +198,93 @@ fn support_auras_are_local_and_do_not_stack() {
     assert_eq!(tactics::siege_range_bonus(&g, id), 1);
     assert_eq!(tactics::siege_strength_bonus(&g, id), 5);
 }
+
+#[test]
+fn siege_stats_use_the_strongest_installed_support_for_each_bonus() {
+    let (mut r, mut g) = fixture();
+    let from = PlotId(0);
+    let near = g.board.neighbors(from)[0];
+    let far = g
+        .board
+        .ids()
+        .find(|&p| g.board.distance(from, p) == Some(2))
+        .unwrap();
+    let siege = unit(&mut g, 0, "catapult", from);
+    let archer = unit(&mut g, 0, "archer", near);
+    let baseline = unit_stats(&r, &g, siege).unwrap();
+    let archer_baseline = unit_stats(&r, &g, archer).unwrap();
+    let stats = |r: &Ruleset, g: &Game| unit_stats(r, g, siege).unwrap();
+
+    unit(&mut g, 1, "drone", near);
+    unit(&mut g, 0, "drone", far);
+    assert_eq!(stats(&r, &g).range, baseline.range);
+    assert_eq!(stats(&r, &g).bombard, baseline.bombard);
+
+    unit(&mut g, 0, "observation_balloon", near);
+    assert_eq!(stats(&r, &g).range, baseline.range + 1);
+    assert_eq!(stats(&r, &g).bombard, baseline.bombard);
+
+    unit(&mut g, 0, "drone", from);
+    unit(&mut g, 0, "drone", near);
+    let supported = stats(&r, &g);
+    assert_eq!(supported.range, baseline.range + 1);
+    assert_eq!(supported.melee, baseline.melee + 5);
+    assert_eq!(supported.bombard, baseline.bombard + 5);
+    let archer_stats = unit_stats(&r, &g, archer).unwrap();
+    assert_eq!(archer_stats.range, archer_baseline.range);
+    assert_eq!(archer_stats.ranged, archer_baseline.ranged);
+
+    let balloon = r.units.get_mut("observation_balloon").unwrap();
+    let mut custom_rule = balloon.support_modifier.take().unwrap();
+    custom_rule.operations = vec![Operation::Add(Value::SiegeRange(2))];
+    r.units
+        .get_mut("military_engineer")
+        .unwrap()
+        .support_modifier = Some(custom_rule);
+    unit(&mut g, 0, "military_engineer", from);
+    assert_eq!(stats(&r, &g).range, baseline.range + 2);
+    assert_eq!(stats(&r, &g).bombard, baseline.bombard + 5);
+    r.units.get_mut("drone").unwrap().support_modifier = None;
+    assert_eq!(stats(&r, &g).bombard, baseline.bombard);
+}
+
+#[test]
+fn drone_and_tagma_both_add_to_bombard_strength_once() {
+    let (r, mut g) = fixture();
+    let from = PlotId(0);
+    let to = g.board.neighbors(from)[0];
+    let support = g.board.neighbors(from)[1];
+    let attacker = unit(&mut g, 0, "catapult", from);
+    let defender = unit(&mut g, 1, "warrior", to);
+    let base_difference =
+        unit_stats(&r, &g, attacker).unwrap().bombard - unit_stats(&r, &g, defender).unwrap().melee;
+    let catapult = g.units.get_mut(attacker).unwrap();
+    catapult.movement = c6_sim::MovementPoints::from_whole(r.units["catapult"].movement);
+    catapult.movement_start = Some(catapult.movement);
+    unit(&mut g, 0, "drone", from);
+    unit(&mut g, 0, "tagma", support);
+    let mut rng = g.rng.clone();
+    let roll = 24 + rng.gameplay.below(13).unwrap();
+    let mut sim = Simulator {
+        rules: Arc::new(r),
+        game: g,
+    };
+    sim.execute(
+        PlayerId(0),
+        EngineCommand::Attack {
+            mode: c6_sim::engine::AttackMode::Bombard,
+            attacker,
+            target: c6_sim::engine::AttackTarget::Unit(defender),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.units.get(defender).unwrap().hp,
+        100 - tactics::combat_damage(base_difference + 5 + 4, roll),
+    );
+    assert_eq!(sim.game.rng, rng);
+}
+
 #[test]
 fn engineer_commands_charge_resources_and_preserve_rng() {
     let (r, mut g) = fixture();
