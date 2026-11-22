@@ -1048,39 +1048,40 @@ fn observation_with_tourism(game: &Game, actor: PlayerId, tourism: i32) -> Cultu
     }
 }
 
-/// Permanent park amenities are derived so capture and razing cannot leave stale bonuses.
+/// National Park Amenities in hundredths.
 pub fn park_amenities(game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
+    park_amenity_points(game, city) * 100
+}
+
+/// Whole Amenities from the parks and their host cities' current owners.
+pub(crate) fn park_amenity_points(game: &Game, city: CityId) -> i32 {
+    let Some(recipient) = game.cities.get(city) else {
         return 0;
     };
     game.systems
         .culture
         .parks
         .iter()
-        .filter_map(|park| game.cities.get(park.city).map(|owner| (park, owner)))
-        .filter(|(_, owner)| owner.owner == c.owner)
-        .map(|(park, owner)| {
+        .filter_map(|park| game.cities.get(park.city).map(|host| (park, host)))
+        .filter(|(_, host)| host.owner == recipient.owner)
+        .map(|(park, host)| {
             if park.city == city {
-                200
-            } else {
-                let mut closest: Vec<_> = game
-                    .cities
-                    .iter()
-                    .filter(|(id, c)| *id != park.city && c.owner == owner.owner)
-                    .map(|(id, c)| {
-                        (
-                            game.board.distance(owner.plot, c.plot).unwrap_or(u32::MAX),
-                            id,
-                        )
-                    })
-                    .collect();
-                closest.sort();
-                if closest.into_iter().take(4).any(|(_, id)| id == city) {
-                    100
-                } else {
-                    0
-                }
+                return 2;
             }
+            // Approximate proximity by City Center distance, breaking ties by CityId.
+            let rank = |id, plot| (game.board.distance(host.plot, plot).unwrap_or(u32::MAX), id);
+            let recipient_rank = rank(city, recipient.plot);
+            let closer = game
+                .cities
+                .iter()
+                .filter(|(id, other)| {
+                    *id != park.city
+                        && other.owner == host.owner
+                        && rank(*id, other.plot) < recipient_rank
+                })
+                .take(4)
+                .count();
+            i32::from(closer < 4)
         })
         .sum()
 }

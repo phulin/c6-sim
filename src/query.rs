@@ -219,6 +219,7 @@ fn non_luxury_amenities_with_modifiers(
         + crate::diplomacy::citystate_amenities(game, city_id)
         + crate::diplomacy::special_improvement_amenities(game, city_id)
         + crate::culture::regional_bonuses(game, city_id).1
+        + crate::culture::park_amenity_points(game, city_id)
         - crate::bankruptcy::amenity_penalty(game, city.owner)
         - amenity_demand(city.population);
     AmenityBalance {

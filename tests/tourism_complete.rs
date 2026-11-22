@@ -1,10 +1,13 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
+    city_economy,
     content::stock_ruleset,
     culture::{self, ArtKind, Slot, Work, WorkKind},
+    hex::{Board, Hex},
     ids::*,
     model::*,
+    query,
     rock_bands::{self, Command, Promotion},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -334,6 +337,7 @@ fn park_is_vertical_and_amenities_follow_city() {
         city: c,
         plots: vertical,
     };
+    let before = query::amenities(&r, &g, c);
     culture::validate(&r, &g, actor, &cmd).unwrap();
     culture::apply(&r, &mut g, actor, cmd);
     // The local modifiers sum to 12, while current Appeal also includes
@@ -350,8 +354,101 @@ fn park_is_vertical_and_amenities_follow_city() {
     assert_eq!(current_appeal, 2200);
     assert_eq!(culture::tourism(&r, &g, actor), current_appeal);
     assert_eq!(culture::park_amenities(&g, c), 200);
+    assert_eq!(query::amenities(&r, &g, c), before + 2);
     assert!(!g.units.contains(unit));
 }
+
+#[test]
+fn park_amenities_reach_the_four_closest_cities_of_the_same_owner() {
+    let rules = stock_ruleset();
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            width: 32,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    game.board = Board::new(32, 14, true, Plot::default());
+    let [owner, neighbor] = [PlayerId(0), PlayerId(1)];
+    let cases = [
+        (0, 6, owner, 2),
+        (4, 6, owner, 1),
+        (-4, 6, owner, 1), // Across the wrap seam.
+        (0, 11, owner, 1),
+        (8, 6, owner, 1), // Beyond six tiles, wins the distance tie by CityId.
+        (-8, 6, owner, 0),
+        (0, 3, neighbor, 0),
+    ]
+    .map(|(q, r, owner, delta)| {
+        let plot = game.board.id_at(Hex { q, r }).unwrap();
+        let id = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population: 1,
+            loyalty: 100,
+            housing_bonus: 10,
+            territory: [plot].into(),
+            ..City::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(id);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.city = Some(id);
+        (id, delta)
+    });
+    let [(host, _), .., (fifth, _), _] = cases;
+    let plots = [(1, 5), (2, 5), (2, 4), (1, 6)].map(|(q, r)| {
+        let plot = game.board.id_at(Hex { q, r }).unwrap();
+        game.board.get_mut(plot).unwrap().owner = Some(owner);
+        game.cities.get_mut(host).unwrap().territory.insert(plot);
+        plot
+    });
+    let before = cases.map(|(id, _)| query::amenities(&rules, &game, id));
+    let growth = city_economy::growth_percent(&rules, &game, host);
+    let production = query::city_yields(&rules, &game, host).production;
+    game.systems
+        .culture
+        .parks
+        .push(culture::Park { city: host, plots });
+
+    for ((id, delta), baseline) in cases.into_iter().zip(before) {
+        assert_eq!(
+            query::amenities(&rules, &game, id),
+            baseline + delta,
+            "{id:?}"
+        );
+    }
+    assert!(city_economy::growth_percent(&rules, &game, host) > growth);
+    assert!(query::city_yields(&rules, &game, host).production > production);
+
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .insert("honey".into(), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, host), 0);
+    assert_eq!(query::luxury_amenities(&rules, &game, fifth), 1);
+
+    culture::on_city_removed(&mut game, host);
+    assert_eq!(query::luxury_amenities(&rules, &game, host), 1);
+    assert_eq!(query::luxury_amenities(&rules, &game, fifth), 0);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .remove("honey");
+    assert_eq!(
+        cases.map(|(id, _)| query::amenities(&rules, &game, id)),
+        before
+    );
+}
+
 #[test]
 fn rock_band_decisions_rng_venue_and_retirement() {
     let (r, mut g, c, foreign) = fixture();
