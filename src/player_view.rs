@@ -2,13 +2,14 @@
 use crate::{
     MovementPoints,
     action_space::{ActionSpace, Availability, FoundCityOptions, NameConstraint, from_observation},
-    engine::{Command, Error, Obligation, observed_obligations},
+    engine::{Command, Error, Obligation, blocking_obligations, observed_obligations},
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{City, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
+    unit_orders::policy as unit_orders,
     visibility::{Observation, observe_with_rules},
 };
 use std::sync::OnceLock;
@@ -142,6 +143,11 @@ impl<'g> PlayerView<'g> {
     /// infrastructure checks during execution can still reject an admitted order.
     /// Commands without a borrowed assessment use the exported mask.
     pub fn allows(&self, command: &Command) -> Result<bool, Error> {
+        if let Some(unit) = unit_orders::unit(command) {
+            return Ok(self.can_offer_unit_orders()
+                && unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
+                    .allows(unit, command));
+        }
         match command {
             Command::FoundCity { settler, name } => Ok(self.can_offer_founding()
                 && self.owned_unit(*settler).is_some_and(|unit| {
@@ -268,6 +274,18 @@ impl<'g> PlayerView<'g> {
         self.construction().assess_queue_edit(city, edit)
     }
 
+    /// Available attention and exploration orders for this unit in advertisement order.
+    pub fn unit_order_options(&self, unit: UnitId) -> impl Iterator<Item = Command> + '_ {
+        unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
+            .options(unit, self.can_offer_unit_orders())
+    }
+
+    fn can_offer_unit_orders(&self) -> bool {
+        blocking_obligations(self.rules, self.game, self.actor)
+            .next()
+            .is_none()
+    }
+
     /// End Turn can be offered when the actor has resolved all obligations.
     pub fn can_end_turn(&self) -> bool {
         self.is_alive() && self.obligations().is_empty()
@@ -340,10 +358,203 @@ fn city_name_constraint() -> NameConstraint {
 mod tests {
     use super::*;
     use crate::{
-        engine::Simulator,
+        MovementPoints,
+        engine::{Simulator, observed_primitive_choices},
+        model::StandingOrder,
         setup::{GameConfig, new_game},
+        visibility::observe_movement,
     };
     use std::sync::Arc;
+
+    fn unit_order_fixture() -> Simulator {
+        let rules = Arc::new(Ruleset::stock());
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                seed: 42,
+                major_players: 2,
+                city_states: 0,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        game.units = Default::default();
+        for (_, player) in game.players.iter_mut() {
+            player.units.clear();
+            player.visible.clear();
+        }
+        Simulator { rules, game }
+    }
+
+    fn add_unit(game: &mut Game, owner: PlayerId, plot: PlotId, kind: &str, hp: i32) -> UnitId {
+        let id = game.units.insert(Unit {
+            owner,
+            plot,
+            kind: kind.into(),
+            hp,
+            movement: MovementPoints::ONE,
+            ..Default::default()
+        });
+        game.players.get_mut(owner).unwrap().units.push(id);
+        id
+    }
+
+    fn exported_orders(sim: &Simulator, id: UnitId) -> Vec<Command> {
+        let actor = sim.game.active_player;
+        let mut view = observe_movement(&sim.rules, &sim.game, actor).unwrap();
+        view.pending_obligations = observed_obligations(&sim.rules, &sim.game, actor);
+        observed_primitive_choices(&sim.rules, &sim.game, &view)
+            .into_iter()
+            .filter(|command| unit_orders::unit(command) == Some(id))
+            .collect()
+    }
+
+    #[test]
+    fn borrowed_unit_orders_match_exported_primitives_in_order() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let warrior = add_unit(&mut sim.game, actor, PlotId(0), "warrior", 65);
+        let galley = add_unit(&mut sim.game, actor, PlotId(1), "galley", 75);
+        let scout = add_unit(&mut sim.game, actor, PlotId(2), "scout", 100);
+        sim.game.units.get_mut(scout).unwrap().standing_order = StandingOrder::Sleep;
+        sim.game.units.get_mut(scout).unwrap().movement = MovementPoints::ZERO;
+        let view = sim.player_view().unwrap();
+        for (unit, expected) in [
+            (
+                warrior,
+                vec![
+                    Command::SkipUnit { unit: warrior },
+                    Command::FortifyUnit { unit: warrior },
+                    Command::FortifyUntilHealed { unit: warrior },
+                    Command::SleepUnit { unit: warrior },
+                    Command::AlertUnit { unit: warrior },
+                    Command::AutomateExploration { unit: warrior },
+                ],
+            ),
+            (
+                galley,
+                vec![
+                    Command::SkipUnit { unit: galley },
+                    Command::RestAndRepair { unit: galley },
+                    Command::SleepUnit { unit: galley },
+                    Command::AlertUnit { unit: galley },
+                    Command::AutomateExploration { unit: galley },
+                ],
+            ),
+            (
+                scout,
+                vec![
+                    Command::WakeUnit { unit: scout },
+                    Command::DisbandUnit { unit: scout },
+                    Command::AutomateExploration { unit: scout },
+                ],
+            ),
+        ] {
+            assert_eq!(expected, exported_orders(&sim, unit));
+            assert_eq!(expected, view.unit_order_options(unit).collect::<Vec<_>>());
+            for order in expected {
+                assert!(view.allows(&order).unwrap());
+            }
+        }
+        assert!(
+            !view
+                .allows(&Command::DisbandUnit { unit: warrior })
+                .unwrap()
+        );
+        assert!(!view.allows(&Command::SkipUnit { unit: scout }).unwrap());
+    }
+
+    #[test]
+    fn borrowed_unit_orders_use_the_actor_and_blocking_obligations() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let plot = PlotId(0);
+        let trader = add_unit(&mut sim.game, actor, plot, "trader", 100);
+        let warrior = add_unit(&mut sim.game, actor, plot, "warrior", 100);
+        let foreign = add_unit(&mut sim.game, rival, plot, "warrior", 100);
+        sim.game.trade_routes.insert(crate::trade::TradeRoute {
+            owner: actor,
+            origin: CityId(0),
+            destination: CityId(1),
+            trader,
+            path: vec![plot],
+            path_domains: Vec::new(),
+            path_index: 0,
+            returning: false,
+            elapsed_turns: 0,
+        });
+        let view = sim.player_view().unwrap();
+        for unit in [trader, foreign, UnitId(u32::MAX)] {
+            assert_eq!(view.unit_order_options(unit).count(), 0);
+            assert!(!view.allows(&Command::SkipUnit { unit }).unwrap());
+            assert!(!view.allows(&Command::DisbandUnit { unit }).unwrap());
+        }
+        let skip = Command::SkipUnit { unit: warrior };
+        assert!(view.allows(&skip).unwrap());
+        sim.game.systems.pending_captures.insert(
+            CityId(0),
+            crate::systems::PendingCapture {
+                captor: actor,
+                previous_owner: rival,
+            },
+        );
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.unit_order_options(warrior).count(), 0);
+        assert!(!view.allows(&skip).unwrap());
+        assert!(sim.validate(actor, &skip).is_err());
+    }
+
+    #[test]
+    fn borrowed_unit_orders_ignore_hidden_spies_and_patrolling_aircraft() {
+        let mut clear = unit_order_fixture();
+        let actor = clear.game.active_player;
+        let rival = PlayerId(1);
+        let fogged = PlotId(0);
+        let visible = PlotId(1);
+        let warrior = add_unit(&mut clear.game, actor, fogged, "warrior", 100);
+        let scout = add_unit(&mut clear.game, actor, visible, "scout", 100);
+        clear
+            .game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .insert(visible);
+        let mut hidden = Simulator {
+            rules: Arc::clone(&clear.rules),
+            game: clear.game.clone(),
+        };
+        add_unit(&mut hidden.game, rival, visible, "spy", 100);
+        let fighter = add_unit(&mut hidden.game, rival, fogged, "fighter", 100);
+        hidden.game.systems.air.aircraft.insert(
+            fighter,
+            crate::air::Aircraft {
+                base: crate::air::Base::City(CityId(0)),
+                patrol: Some(fogged),
+            },
+        );
+        let a = clear.player_view().unwrap();
+        let b = hidden.player_view().unwrap();
+        for unit in [warrior, scout] {
+            let skip = Command::SkipUnit { unit };
+            assert!(a.allows(&skip).unwrap());
+            assert!(b.allows(&skip).unwrap());
+            let choices = a.unit_order_options(unit).collect::<Vec<_>>();
+            assert_eq!(choices, b.unit_order_options(unit).collect::<Vec<_>>());
+            assert_eq!(choices, exported_orders(&hidden, unit));
+        }
+        let skip = Command::SkipUnit { unit: warrior };
+        assert!(clear.validate(actor, &skip).is_ok());
+        let error = hidden.validate(actor, &skip).unwrap_err();
+        assert!(error.to_string().contains("overstacked"));
+
+        crate::visibility::refresh_visibility(&hidden.rules, &mut hidden.game);
+        let view = hidden.player_view().unwrap();
+        assert!(view.is_visible(fogged));
+        assert!(!view.allows(&skip).unwrap());
+        assert!(!exported_orders(&hidden, warrior).contains(&skip));
+    }
 
     #[test]
     fn borrowed_knowledge_ignores_truth_outside_sight() {

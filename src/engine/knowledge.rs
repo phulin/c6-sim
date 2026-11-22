@@ -27,24 +27,9 @@ pub(crate) fn observed_primitive_choices(
         });
     }
     for (id, unit) in &view.units {
-        let Some(own) = &unit.owned else { continue };
-        choices.push(Command::SkipUnit { unit: *id });
-        if !own.movement.is_empty() {
-            choices.extend([
-                Command::FortifyUnit { unit: *id },
-                Command::FortifyUntilHealed { unit: *id },
-                Command::RestAndRepair { unit: *id },
-                Command::SleepUnit { unit: *id },
-                Command::AlertUnit { unit: *id },
-            ]);
+        if let Some(owned) = &unit.owned {
+            choices.extend(crate::unit_orders::policy::choices(*id, owned));
         }
-        if !own.needs_orders() {
-            choices.push(Command::WakeUnit { unit: *id });
-        }
-        if own.hp == 100 {
-            choices.push(Command::DisbandUnit { unit: *id });
-        }
-        choices.push(Command::AutomateExploration { unit: *id });
     }
     for (id, city) in &view.cities {
         let Some(own) = &city.owned else { continue };
@@ -89,13 +74,7 @@ pub(crate) fn observed_primitive_choices(
     // Validation here is confined to the own-state primitive predicates above.
     // No Move, Attack, diplomacy, ballot, policy-product or spatial-production
     // target is ever passed through a truth legality oracle for advertisement.
-    actions::retain_observed_primitives(
-        rules,
-        game,
-        actor,
-        &view.pending_obligations,
-        &mut choices,
-    );
+    actions::retain_observed_primitives(rules, game, view, &mut choices);
     let mut ordered: Vec<_> = ResearchKind::ALL
         .into_iter()
         .flat_map(|kind| research.direct(kind))

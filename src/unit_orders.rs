@@ -8,6 +8,7 @@ use crate::{
 };
 
 mod hold_placement;
+pub(crate) mod policy;
 mod routes;
 pub use routes::plan_move_to;
 pub(crate) use routes::{plan_exploration_route, plan_move_to_route, validate_move_to_endpoint};
@@ -57,7 +58,9 @@ impl Plan {
             Command::AutomateExploration { .. } => {
                 prepare_route(rules, game, id, unit, StandingOrder::AutomateExploration)?
             }
-            Command::SkipUnit { .. } => prepare_hold(rules, game, id, unit)?,
+            Command::SkipUnit { .. } => prepare_hold(game, id, unit, || {
+                hold_placement::overstacked(rules, game, id)
+            })?,
             _ => prepare_attention(rules, game, id, unit, command)?,
         };
         Ok(Self { unit: id, effect })
@@ -99,10 +102,10 @@ impl Plan {
 }
 
 fn prepare_hold(
-    rules: &Ruleset,
     game: &Game,
     id: UnitId,
     unit: &Unit,
+    overstacked: impl FnOnce() -> bool,
 ) -> Result<OrderEffect, String> {
     if crate::air::deployed(game, id) {
         return Err("aircraft on patrol cannot use Skip Turn".into());
@@ -124,9 +127,7 @@ fn prepare_hold(
             StandingOrder::Hold => "unit has already used Skip Turn",
             StandingOrder::Sleep => "sleeping unit cannot use Skip Turn",
             _ if unit.fortified_turns > 0 => "fortified unit cannot use Skip Turn",
-            _ if hold_placement::overstacked(rules, game, id) => {
-                "an overstacked unit or escort member cannot use Skip Turn"
-            }
+            _ if overstacked() => "an overstacked unit or escort member cannot use Skip Turn",
             _ => return Ok(OrderEffect::Hold),
         };
         return Err(reason.into());

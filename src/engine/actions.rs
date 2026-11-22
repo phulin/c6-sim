@@ -14,11 +14,11 @@ use crate::{
 };
 use std::{borrow::Borrow, collections::BTreeSet};
 
-fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
+pub(crate) fn own_unit(game: &Game, actor: PlayerId, id: UnitId) -> Result<&Unit, String> {
     game.units
         .get(id)
         .filter(|u| u.owner == actor && !crate::trade::is_active_trader(game, id))
-        .ok_or("unit is not owned".into())
+        .ok_or_else(|| "unit is not owned".into())
 }
 fn own_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String> {
     game.cities
@@ -249,21 +249,38 @@ fn validate_action_actor<'g>(
 pub(super) fn retain_observed_primitives(
     rules: &Ruleset,
     game: &Game,
-    actor: PlayerId,
-    observed_obligations: &[Obligation],
+    view: &Observation,
     choices: &mut Vec<Command>,
 ) {
+    use crate::unit_orders::policy;
+
+    let actor = view.player_id;
     let Some(player) = game.players.get(actor) else {
         choices.clear();
         return;
     };
+    let observed_obligations = &view.pending_obligations;
     let blocking = highest_blocking_priority(observed_obligations.iter().map(Obligation::priority));
+    let orders = policy::Orders::new(rules, game, actor, player);
+    let observed_units = policy::observed_units_by_plot(view);
     choices.retain(|cmd| {
-        blocking.is_none_or(|(priority, _)| {
-            observed_obligations
+        if blocking.is_some_and(|(priority, _)| {
+            !observed_obligations
                 .iter()
                 .any(|need| priority.resolved_by(need, cmd))
-        }) && prepare_admitted(
+        }) {
+            return false;
+        }
+        if let Some(unit) = policy::unit(cmd) {
+            return orders.allows_with_units(unit, cmd, |plot| {
+                observed_units
+                    .get(&plot)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|&id| game.units.get(id))
+            });
+        }
+        prepare_admitted(
             rules,
             game,
             actor,
@@ -1026,7 +1043,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
     .map(|_| PreparedAction::Legacy(command))
 }
 
-pub(super) fn blocking_obligations<'a>(
+pub(crate) fn blocking_obligations<'a>(
     rules: &Ruleset,
     game: &'a Game,
     actor: PlayerId,

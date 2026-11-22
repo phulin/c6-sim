@@ -1,6 +1,6 @@
 use crate::{
     culture,
-    ids::UnitId,
+    ids::{PlayerId, PlotId, UnitId},
     model::{Game, Unit},
     query,
     rules::{Domain, FormationClass, Ruleset, UnitDef},
@@ -31,12 +31,34 @@ impl PlotLayer {
 }
 
 pub(super) fn overstacked(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
-    tactics::movement_participants(game, id)
-        .filter_map(|member| game.units.get(member).filter(|unit| unit.hp > 0))
-        .any(|unit| member_overstacked(rules, game, unit))
+    overstacked_with(
+        rules,
+        game,
+        id,
+        |_| game.units.iter().map(|(_, unit)| unit),
+        |_, _| true,
+    )
 }
 
-fn member_overstacked(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
+pub(super) fn overstacked_with<'g, I: Iterator<Item = &'g Unit>>(
+    rules: &Ruleset,
+    game: &'g Game,
+    id: UnitId,
+    units_at: impl Fn(PlotId) -> I,
+    includes_person: impl Fn(PlayerId, PlotId) -> bool,
+) -> bool {
+    tactics::movement_participants(game, id)
+        .filter_map(|member| game.units.get(member).filter(|unit| unit.hp > 0))
+        .any(|unit| member_overstacked(rules, game, unit, units_at(unit.plot), &includes_person))
+}
+
+fn member_overstacked<'g>(
+    rules: &Ruleset,
+    game: &Game,
+    unit: &Unit,
+    units: impl Iterator<Item = &'g Unit>,
+    includes_person: impl Fn(PlayerId, PlotId) -> bool,
+) -> bool {
     const LIMIT: usize = 1;
 
     let layer = PlotLayer::for_kind(&unit.kind);
@@ -48,7 +70,7 @@ fn member_overstacked(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
     };
 
     // The subject is in the candidate list and must pass the same checks.
-    let units = game.units.iter().filter_map(|(_, candidate)| {
+    let units = units.filter_map(|candidate| {
         if candidate.plot != unit.plot
             || candidate.hp <= 0
             || PlotLayer::for_kind(&candidate.kind) != layer
@@ -72,6 +94,7 @@ fn member_overstacked(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
         if layer != PlotLayer::Default
             || plot != unit.plot
             || person.charges == 0
+            || !includes_person(person.owner, plot)
             || query::at_war(game, unit.owner, person.owner)
         {
             return None;
