@@ -313,19 +313,20 @@ pub fn unit_visible(
     let Some(player) = game.players.get(actor) else {
         return false;
     };
-    unit_visible_in(rules, game, actor, id, &player.visible, None)
+    let Some(unit) = game.units.get(id) else {
+        return false;
+    };
+    unit_visible_in(rules, game, actor, (id, unit), &player.visible, None)
 }
 fn unit_visible_in(
     rules: &crate::rules::Ruleset,
     game: &Game,
     actor: PlayerId,
-    id: UnitId,
+    target: (UnitId, &Unit),
     visible: &BTreeSet<PlotId>,
     carrier_ranges: Option<&BTreeMap<UnitId, u32>>,
 ) -> bool {
-    let Some(unit) = game.units.get(id) else {
-        return false;
-    };
+    let (id, unit) = target;
     if unit.owner == actor {
         return true;
     }
@@ -640,16 +641,22 @@ pub(crate) fn refresh_visibility_with_passage(
             .iter()
             .filter(|(unit, u)| {
                 needs_contact(u.owner)
-                    && (unit_visible_in(rules, game, id, *unit, observed, Some(&carrier_ranges))
-                        || passage_for_player.is_some_and(|passage| {
-                            detects_in_passage
-                                && journey_sight.contains(&u.plot)
-                                && passage.participants.iter().any(|&observer| {
-                                    passage
-                                        .sights(rules, game, observer)
-                                        .any(|sight| sight.spots(*unit))
-                                })
-                        }))
+                    && (unit_visible_in(
+                        rules,
+                        game,
+                        id,
+                        (*unit, u),
+                        observed,
+                        Some(&carrier_ranges),
+                    ) || passage_for_player.is_some_and(|passage| {
+                        detects_in_passage
+                            && journey_sight.contains(&u.plot)
+                            && passage.participants.iter().any(|&observer| {
+                                passage
+                                    .sights(rules, game, observer)
+                                    .any(|sight| sight.spots(*unit))
+                            })
+                    }))
             })
             .map(|(_, u)| u.owner)
             .chain(
@@ -867,12 +874,19 @@ fn reveal_radius(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ObservationMode {
+    Basic,
+    Movement,
+    Full,
+}
+
 pub fn observe(
     rules: &crate::rules::Ruleset,
     game: &Game,
     player_id: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, player_id, true)?;
+    let mut view = observe_base(rules, game, player_id, ObservationMode::Basic)?;
     view.expedition_speed = crate::space_race::expedition_speed(rules, game, player_id);
     Ok(view)
 }
@@ -881,41 +895,41 @@ fn observe_base(
     rules: &crate::rules::Ruleset,
     game: &Game,
     player_id: PlayerId,
-    include_policy_facts: bool,
+    mode: ObservationMode,
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
+    let include_policy_facts = mode != ObservationMode::Movement;
     if include_policy_facts {
         let mut governors = std::mem::take(&mut player.governors);
         crate::diplomacy::filter_observed_governor_history(&mut governors, &player);
         player.governors = governors;
-        for key in rules
-            .resources
-            .keys()
-            .filter(|key| rules.resources[*key].class == crate::rules::ResourceClass::Luxury)
-        {
-            player.resources.remove(key);
-        }
+        player.resources.retain(|key, _| {
+            !rules
+                .resources
+                .get(key)
+                .is_some_and(|resource| resource.class == crate::rules::ResourceClass::Luxury)
+        });
         player
             .resources
             .extend(crate::resources::luxury_availability(
                 rules, game, player_id,
             ));
     }
-    let cities = game
-        .cities
-        .iter()
-        .filter(|(_, c)| c.owner == player_id || player.visible.contains(&c.plot))
-        .map(|(id, c)| (id, CityView::new(rules, game, id, c, player_id)))
-        .collect();
-    let (units, city_economy, air, espionage, founding) = if include_policy_facts {
-        let units = game
-            .units
-            .iter()
-            // Rule-free observation cannot determine promotion/class concealment.
-            // Foreign unit visibility is populated by observe_with_rules below.
-            .filter(|(_, u)| u.owner == player_id)
-            .map(|(id, u)| (id, UnitView::from_unit(u, player_id)))
-            .collect();
+    let mut cities = Vec::new();
+    let mut owned_districts = Vec::new();
+    for (id, city) in game.cities.iter() {
+        if city.owner == player_id {
+            owned_districts.extend(city.districts.iter().filter_map(|&district_id| {
+                let district = game.districts.get(district_id)?;
+                (district.city == id).then(|| (district_id, district.clone()))
+            }));
+        } else if !player.visible.contains(&city.plot) {
+            continue;
+        }
+        cities.push((id, CityView::new(rules, game, id, city, player_id)));
+    }
+    owned_districts.sort_unstable_by_key(|(id, _)| *id);
+    let (city_economy, air, espionage, founding) = if include_policy_facts {
         let mut city_economy = game.systems.city_economy.clone();
         city_economy
             .cities
@@ -933,7 +947,7 @@ fn observe_base(
                 crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
             })
             .collect();
-        (units, city_economy, air, espionage, founding)
+        (city_economy, air, espionage, founding)
     } else {
         Default::default()
     };
@@ -942,19 +956,10 @@ fn observe_base(
     let expedition_destination_hundredths =
         matches!(player.space_race, SpaceRacePhase::Expedition(_))
             .then(|| expedition_destination(game));
-    Ok(Observation {
+    let mut view = Observation {
         domains: DomainViews::default(),
         construction: None,
-        owned_districts: game
-            .districts
-            .iter()
-            .filter(|(_, d)| {
-                game.cities
-                    .get(d.city)
-                    .is_some_and(|c| c.owner == player_id)
-            })
-            .map(|(id, d)| (id, d.clone()))
-            .collect(),
+        owned_districts,
         known_players: player
             .met
             .iter()
@@ -977,15 +982,7 @@ fn observe_base(
             .collect(),
         known_cliff_edges: player.known_cliff_edges.clone(),
         cliff_harbors: crate::cliffs::own_harbors(game, player_id),
-        known_river_edges: game
-            .board
-            .river_edges
-            .iter()
-            .filter(|(a, b)| {
-                player.known_plots.contains_key(a) && player.known_plots.contains_key(b)
-            })
-            .copied()
-            .collect(),
+        known_river_edges: known_river_edges(game, &player.known_plots),
         founding,
         unit_movement: BTreeMap::new(),
         embark_facilities: BTreeSet::new(),
@@ -1013,7 +1010,7 @@ fn observe_base(
         expedition_speed: None,
         expedition_destination_hundredths,
         cities,
-        units,
+        units: Vec::new(),
         great_person_occupants,
         city_economy,
         air,
@@ -1026,7 +1023,36 @@ fn observe_base(
                 ..Default::default()
             }
         },
-    })
+    };
+    if mode == ObservationMode::Basic {
+        view.units
+            .extend(view.player.units.iter().filter_map(|&id| {
+                let unit = game.units.get(id)?;
+                (unit.owner == player_id).then(|| (id, UnitView::from_unit(unit, player_id)))
+            }));
+        view.units.sort_unstable_by_key(|(id, _)| *id);
+    } else {
+        populate_movement_facts(rules, game, player_id, &mut view, mode);
+    }
+    Ok(view)
+}
+
+fn known_river_edges(
+    game: &Game,
+    known_tiles: &BTreeMap<PlotId, Plot>,
+) -> BTreeSet<(PlotId, PlotId)> {
+    let Some((&first, _)) = known_tiles.first_key_value() else {
+        return BTreeSet::new();
+    };
+    let (&last, _) = known_tiles
+        .last_key_value()
+        .expect("nonempty plot knowledge");
+    game.board
+        .river_edges
+        .range((first, PlotId(0))..=(last, PlotId(u32::MAX)))
+        .filter(|(a, b)| known_tiles.contains_key(a) && known_tiles.contains_key(b))
+        .copied()
+        .collect()
 }
 
 fn populate_movement_facts(
@@ -1034,39 +1060,74 @@ fn populate_movement_facts(
     game: &Game,
     actor: PlayerId,
     view: &mut Observation,
+    mode: ObservationMode,
 ) {
-    view.units = game
-        .units
-        .iter()
-        .filter(|(id, _)| unit_visible(rules, game, actor, *id))
-        .map(|(id, u)| {
-            let mut unit = UnitView::from_unit(u, actor);
-            unit.patrolling = game
-                .systems
-                .air
-                .aircraft
-                .get(&id)
-                .is_some_and(|a| a.patrol.is_some());
-            unit.grounded_at_airfield = crate::air::grounded_at_airfield(rules, game, id, u);
-            (id, unit)
-        })
-        .collect();
-    let visible_owners: BTreeSet<_> = view
+    let archaeology_access =
+        crate::ordinary_content::archaeologist_open_borders(rules, game, actor);
+    for (id, unit) in game.units.iter() {
+        if !unit_visible_in(rules, game, actor, (id, unit), &view.visible, None) {
+            continue;
+        }
+        let mut observed = UnitView::from_unit(unit, actor);
+        if let Some(aircraft) = game.systems.air.aircraft.get(&id) {
+            observed.patrolling = aircraft.patrol.is_some();
+            observed.grounded_at_airfield =
+                !observed.patrolling && crate::air::grounded_at_airfield(rules, game, id, unit);
+        }
+        view.units.push((id, observed));
+        if unit.owner == actor {
+            if let Some(capabilities) = crate::query::movement_capabilities_with_archaeology_access(
+                rules,
+                game,
+                id,
+                archaeology_access,
+            ) {
+                view.unit_movement.insert(id, capabilities);
+            }
+            if let Some(profile) = crate::query::movement::cost_profile(rules, game, id) {
+                view.movement_cost_profiles.insert(id, profile);
+            }
+            if let Some(stats) = crate::query::unit_stats(rules, game, id) {
+                view.owned_unit_stats.insert(id, stats);
+            }
+            if mode == ObservationMode::Full {
+                view.upgrade_facts
+                    .insert(id, crate::unit_economy::adapter::upgrade_facts(game, id));
+            }
+        }
+    }
+    let mut visible_owners: BTreeSet<_> = view
         .units
         .iter()
         .map(|(_, u)| u.owner)
         .chain(view.great_person_occupants.iter().map(|p| p.owner))
         .chain(view.cities.iter().map(|(_, c)| c.owner))
-        // A visible border identifies its owner even when their units and cities
-        // are out of sight. Navigation needs the same current entry grant that
-        // execution checks; stale remembered territory grants no current facts.
-        .chain(
-            view.visible
-                .iter()
-                .filter_map(|plot| view.known_tiles.get(plot).and_then(|tile| tile.owner)),
-        )
         .filter(|id| *id != actor)
         .collect();
+    // Walk dense coverage in order and use point lookups when most knowledge is out of sight.
+    let mut remembered = (view.visible.len().saturating_mul(2) >= view.known_tiles.len())
+        .then(|| view.known_tiles.iter().peekable());
+    for &plot in &view.visible {
+        let known = if let Some(remembered) = &mut remembered {
+            while remembered.next_if(|&(&id, _)| id < plot).is_some() {}
+            remembered
+                .next_if(|&(&id, _)| id == plot)
+                .map(|(_, tile)| tile)
+        } else {
+            view.known_tiles.get(&plot)
+        };
+        // Only visible borders disclose their remembered owner and current access.
+        if let Some(owner) = known.and_then(|tile| tile.owner).filter(|&id| id != actor) {
+            visible_owners.insert(owner);
+        }
+        if game
+            .board
+            .get(plot)
+            .is_some_and(|tile| crate::query::movement::embark_facility(game, tile))
+        {
+            view.embark_facilities.insert(plot);
+        }
+    }
     for id in visible_owners {
         if let Some(p) = game.players.get(id) {
             view.known_players
@@ -1080,41 +1141,6 @@ fn populate_movement_facts(
                 });
         }
     }
-    let archaeology_access = crate::ordinary_content::archaeologist_open_borders(rules, game, actor);
-    view.unit_movement = game
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == actor)
-        .filter_map(|(id, _)| {
-            crate::query::movement_capabilities_with_archaeology_access(
-                rules, game, id, archaeology_access,
-            ).map(|c| (id, c))
-        })
-        .collect();
-    view.embark_facilities = view
-        .visible
-        .iter()
-        .copied()
-        .filter(|&plot| {
-            game.board
-                .get(plot)
-                .is_some_and(|tile| crate::query::movement::embark_facility(game, tile))
-        })
-        .collect();
-    view.movement_cost_profiles = game
-        .units
-        .iter()
-        .filter(|(_, unit)| unit.owner == actor)
-        .filter_map(|(id, _)| {
-            crate::query::movement::cost_profile(rules, game, id).map(|profile| (id, profile))
-        })
-        .collect();
-    view.owned_unit_stats = game
-        .units
-        .iter()
-        .filter(|(_, u)| u.owner == actor)
-        .filter_map(|(id, _)| crate::query::unit_stats(rules, game, id).map(|c| (id, c)))
-        .collect();
 }
 
 /// Uses the same disclosed movement facts as a policy frame without computing
@@ -1124,8 +1150,7 @@ pub(crate) fn observe_movement(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, actor, false)?;
-    populate_movement_facts(rules, game, actor, &mut view);
+    let mut view = observe_base(rules, game, actor, ObservationMode::Movement)?;
     view.construction = Some(crate::query::construction::ConstructionFacts {
         wonder_sites: crate::query::construction::observe_wonder_sites(game, actor),
         ..Default::default()
@@ -1148,8 +1173,7 @@ pub fn observe_with_rules(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    let mut view = observe_base(rules, game, actor, true)?;
-    populate_movement_facts(rules, game, actor, &mut view);
+    let mut view = observe_base(rules, game, actor, ObservationMode::Full)?;
     let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
     // Both WMD and environmental radiation share the same visible cleanup facts.
     for (&plot, hazard) in &game.systems.environment.hazards {
@@ -1169,12 +1193,6 @@ pub fn observe_with_rules(
     ));
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
     view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
-    view.upgrade_facts = game
-        .units
-        .iter()
-        .filter(|(_, unit)| unit.owner == actor)
-        .map(|(id, _)| (id, crate::unit_economy::adapter::upgrade_facts(game, id)))
-        .collect();
     let environment = crate::environment::observation(rules, game, actor);
     view.expedition_speed = crate::space_race::expedition_speed_with_power(game, actor, |city| {
         environment
@@ -1378,6 +1396,142 @@ impl<'a> UnitSight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observation_modes_preserve_unit_and_district_order_and_disclosure() {
+        let rules = crate::rules::Ruleset::stock();
+        let mut game = crate::setup::new_game(
+            &rules,
+            crate::setup::GameConfig {
+                major_players: 4,
+                city_states: 0,
+                barbarians: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let actor = game.active_player;
+        let (rival, hidden_rival, border_owner) = (PlayerId(1), PlayerId(2), PlayerId(3));
+        let (center, remembered, frontier) = (PlotId(0), PlotId(1), PlotId(2));
+        let city = crate::lifecycle::insert_city(
+            &mut game,
+            City {
+                owner: actor,
+                founder: actor,
+                plot: center,
+                population: 1,
+                territory: BTreeSet::from([center, frontier]),
+                ..City::default()
+            },
+        );
+        let center_district = game.districts.insert(District {
+            city,
+            kind: "city_center".into(),
+            plot: center,
+            ..District::default()
+        });
+        let campus = game.districts.insert(District {
+            city,
+            kind: "campus".into(),
+            plot: frontier,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts = vec![campus, center_district];
+        game.board.get_mut(center).unwrap().city = Some(city);
+        game.board.get_mut(center).unwrap().district = Some(center_district);
+        game.board.get_mut(frontier).unwrap().district = Some(campus);
+
+        for (_, unit) in game.units.iter_mut() {
+            unit.plot = remembered;
+        }
+        let add_unit = |game: &mut Game, kind: &str| {
+            crate::lifecycle::insert_unit(
+                game,
+                Unit {
+                    owner: rival,
+                    kind: kind.into(),
+                    plot: frontier,
+                    hp: 100,
+                    ..Unit::default()
+                },
+            )
+        };
+        let shown = add_unit(&mut game, "warrior");
+        add_unit(&mut game, "spy");
+        game.board.river_edges.clear();
+        assert!(game.board.set_river(center, remembered, true));
+        assert!(game.board.set_river(remembered, frontier, true));
+        let player = game.players.get_mut(actor).unwrap();
+        let own_units = player.units.clone();
+        player.units.reverse();
+        player.met.clear();
+        player.visible = BTreeSet::from([center, frontier]);
+        player.known_plots = BTreeMap::from([
+            (
+                center,
+                Plot {
+                    owner: Some(border_owner),
+                    ..Plot::default()
+                },
+            ),
+            (
+                remembered,
+                Plot {
+                    owner: Some(hidden_rival),
+                    ..Plot::default()
+                },
+            ),
+        ]);
+
+        let basic = observe(&rules, &game, actor).unwrap();
+        assert_eq!(
+            basic.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            own_units
+        );
+        assert!(basic.unit_movement.is_empty());
+
+        for sparse in [false, true] {
+            if sparse {
+                let known = &mut game.players.get_mut(actor).unwrap().known_plots;
+                known.extend((3..10).map(|id| (PlotId(id), Plot::default())));
+            }
+            let movement = observe_movement(&rules, &game, actor).unwrap();
+            let full = observe_with_rules(&rules, &game, actor).unwrap();
+            let expected_units: Vec<_> = own_units.iter().copied().chain([shown]).collect();
+            for view in [&basic, &movement, &full] {
+                assert_eq!(
+                    view.owned_districts
+                        .iter()
+                        .map(|(id, _)| *id)
+                        .collect::<Vec<_>>(),
+                    [center_district, campus]
+                );
+                assert_eq!(
+                    view.known_river_edges,
+                    BTreeSet::from([(center, remembered)])
+                );
+            }
+            for view in [&movement, &full] {
+                assert_eq!(
+                    view.units.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                    expected_units
+                );
+                assert_eq!(
+                    view.unit_movement.keys().copied().collect::<Vec<_>>(),
+                    own_units
+                );
+                assert_eq!(view.embark_facilities, BTreeSet::from([center]));
+                assert_eq!(view.known_tiles[&center].owner, Some(border_owner));
+                assert!(view.known_players.contains_key(&border_owner));
+                assert!(!view.known_players.contains_key(&hidden_rival));
+            }
+            assert!(movement.upgrade_facts.is_empty());
+            assert_eq!(
+                full.upgrade_facts.keys().copied().collect::<Vec<_>>(),
+                own_units
+            );
+        }
+    }
 
     #[test]
     fn sight_plots_stage_each_dense_plot_once_and_keep_out_of_bounds_plots() {
