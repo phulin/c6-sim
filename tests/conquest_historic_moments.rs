@@ -8,7 +8,7 @@ use c6_sim::{
     engine::{self, AttackMode, AttackTarget},
     environment::{Event, HistoricMoment},
     ids::{CityId, PlayerId, PlotId},
-    model::{Player, PlayerKind},
+    model::{Player, PlayerKind, VictoryConditions, VictoryKind},
     systems::{CaptureDisposition, SystemCommand},
     tactics,
 };
@@ -19,6 +19,11 @@ const RIVAL: PlayerId = PlayerId(1);
 
 fn capital_fixture() -> (Simulator, CityId, CityId) {
     let (mut sim, own, rival, _, _) = support::fixture();
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
+    );
     for (owner, capital) in [(ACTOR, own), (RIVAL, rival)] {
         let plot = sim.game.cities.get(capital).unwrap().plot;
         let player = sim.game.players.get_mut(owner).unwrap();

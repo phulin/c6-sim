@@ -5,7 +5,7 @@ use c6_sim::{
     engine::{AttackTarget, Command, Simulator},
     geography::ContinentId,
     ids::*,
-    model::{District, Era, Production, Terrain, Unit, VictoryKind},
+    model::{District, Era, Production, Terrain, Unit, VictoryConditions, VictoryKind},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
@@ -213,10 +213,20 @@ fn palace_slots(sim: &Simulator, city: CityId) -> usize {
         .count()
 }
 
-fn won(sim: &Simulator, actor: PlayerId) -> bool {
-    victories(&sim.rules, &sim.game)
+fn has_domination_claims(sim: &Simulator, actor: PlayerId) -> bool {
+    let mut game = sim.game.clone();
+    game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Domination]);
+    victories(&sim.rules, &game)
         .iter()
         .any(|v| v.player == actor && v.kind == VictoryKind::Domination)
+}
+
+fn disable_domination(sim: &mut Simulator) {
+    sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+        VictoryKind::ALL
+            .into_iter()
+            .filter(|&kind| kind != VictoryKind::Domination),
+    );
 }
 
 #[test]
@@ -322,7 +332,7 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
 
     capture(&mut sim, ROME, old);
-    assert!(!won(&sim, ROME));
+    assert!(!has_domination_claims(&sim, ROME));
     sim.execute(ROME, disposition(old, CaptureDisposition::Raze))
         .unwrap();
     assert!(!sim.game.cities.contains(old));
@@ -337,8 +347,20 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     // grants no tier Favor; system upkeep must leave this balance unchanged.
     assert_eq!(sim.game.players.get(ROME).unwrap().diplomatic_favor, 20);
 
+    let mut ongoing = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    disable_domination(&mut ongoing);
     capture(&mut sim, ROME, next);
-    assert!(won(&sim, ROME));
+    let victory = sim.game.world.winner.unwrap();
+    assert_eq!(
+        (victory.player, victory.kind),
+        (ROME, VictoryKind::Domination)
+    );
+
+    capture(&mut ongoing, ROME, next);
+    let mut sim = ongoing;
     let captured = observe(&sim.rules, &sim.game, ROME)
         .unwrap()
         .cities
@@ -360,17 +382,12 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     // Keeping the relocated capital claim incurs exactly the existing -5
     // occupied-capital penalty, without the removed flat +1 upkeep grant.
     assert_eq!(sim.game.players.get(ROME).unwrap().diplomatic_favor, 15);
-    settle(&mut sim, ROME);
-    let victory = sim.game.world.winner.unwrap();
-    assert_eq!(
-        (victory.player, victory.kind),
-        (ROME, VictoryKind::Domination)
-    );
 }
 
 #[test]
 fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibility() {
     let mut sim = fixture();
+    disable_domination(&mut sim);
     let original = found(&mut sim, DIDO, PlotId(100));
     let small = found(&mut sim, DIDO, PlotId(110));
     let large = found(&mut sim, DIDO, PlotId(210));
@@ -389,7 +406,7 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     relocate(&mut sim, small);
     assert_eq!(capital_seat(&sim, DIDO), Some(small));
     assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));
-    assert!(won(&sim, ROME));
+    assert!(has_domination_claims(&sim, ROME));
 
     capture(&mut sim, DIDO, foreign);
     keep(&mut sim, DIDO, foreign);
@@ -400,7 +417,7 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     assert!(sim.validate(DIDO, &move_capital(foreign)).is_err());
     capture(&mut sim, DIDO, roman_capital);
     keep(&mut sim, DIDO, roman_capital);
-    assert!(!won(&sim, DIDO));
+    assert!(!has_domination_claims(&sim, DIDO));
 
     sim.game.cities.get_mut(foreign).unwrap().population = 5;
     capture(&mut sim, ROME, small);
@@ -414,7 +431,7 @@ fn lost_claim_stays_fixed_while_the_palace_moves_and_recapture_restores_eligibil
     keep(&mut sim, DIDO, original);
     assert_eq!(capital_seat(&sim, DIDO), Some(foreign));
     assert_eq!(sim.game.cities.get(original).unwrap().founder, DIDO);
-    assert!(won(&sim, DIDO));
+    assert!(has_domination_claims(&sim, DIDO));
     relocate(&mut sim, original);
     assert_eq!(capital_seat(&sim, DIDO), Some(original));
     assert_eq!(capital::domination_city(&sim.game, DIDO), Some(original));

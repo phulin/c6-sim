@@ -133,6 +133,7 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
     let (r, mut g, a, b) = fixture();
     let actor = PlayerId(0);
     let faith = found(&r, &mut g, a);
+    g.cities.get_mut(b).unwrap().population = 3;
     let unit = add_unit(&mut g, actor, PlotId(10), "missionary", Some(faith), 1);
     let cmd = Command::Spread { unit, city: b };
     g.players
@@ -172,6 +173,13 @@ fn spread_consumes_last_charge_and_hides_unknown_targets() {
                 .insert(PlotId(11));
             let report = sim.execute(actor, command).unwrap();
             assert!(report.movement.is_none());
+            assert_eq!(report.next_player, None);
+            assert_eq!(sim.game.phase, Phase::Finished);
+            let victory = sim.game.world.winner.as_ref().unwrap();
+            assert_eq!(
+                (victory.player, victory.kind, victory.turn),
+                (actor, VictoryKind::Religion, report.round),
+            );
             assert!(
                 report
                     .events

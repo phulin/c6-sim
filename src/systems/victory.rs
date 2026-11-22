@@ -15,7 +15,7 @@ pub(crate) fn domination_capital_holder(game: &Game, claimant: &Player) -> Optio
 
 /// All satisfied conditions in deterministic player/condition order, independent of activation.
 pub fn victories(rules: &Ruleset, game: &Game) -> Vec<Victory> {
-    evaluate_victories(rules, game, None)
+    evaluate_victories(rules, game, VictoryCheck::All)
 }
 
 /// Diplomatic Victory is adjudicated only for the player whose activation is starting.
@@ -24,11 +24,27 @@ pub(crate) fn victories_at_activation(
     game: &Game,
     next: PlayerId,
 ) -> Vec<Victory> {
-    evaluate_victories(rules, game, Some(next))
+    evaluate_victories(rules, game, VictoryCheck::Activation(next))
 }
 
-fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>) -> Vec<Victory> {
-    let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
+pub(crate) fn victory_after_action(rules: &Ruleset, game: &Game) -> Option<Victory> {
+    evaluate_victories(rules, game, VictoryCheck::Action)
+        .into_iter()
+        .next()
+}
+
+enum VictoryCheck {
+    All,
+    Activation(PlayerId),
+    Action,
+}
+
+fn evaluate_victories(rules: &Ruleset, game: &Game, check: VictoryCheck) -> Vec<Victory> {
+    let enabled = |kind| {
+        (!matches!(check, VictoryCheck::Action)
+            || matches!(kind, VictoryKind::Domination | VictoryKind::Religion))
+            && game.world.victory_conditions.is_enabled(kind)
+    };
     let expedition_destination = crate::space_race::expedition_destination(game);
     let majors: Vec<_> = game
         .players
@@ -86,7 +102,7 @@ fn evaluate_victories(rules: &Ruleset, game: &Game, activating: Option<PlayerId>
         }
         if enabled(VictoryKind::Diplomacy)
             && p.diplomatic_victory_points >= DIPLOMATIC_VICTORY_POINT_GOAL
-            && activating.is_none_or(|next| next == id)
+            && !matches!(check, VictoryCheck::Activation(next) if next != id)
         {
             won.push(VictoryKind::Diplomacy);
         }

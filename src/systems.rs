@@ -12,7 +12,7 @@ pub use upkeep::{on_player_turn, on_round};
 pub use victory::victories;
 pub(crate) use victory::{
     DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_holder, is_domination_claimant,
-    victories_at_activation,
+    victories_at_activation, victory_after_action,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureDisposition {

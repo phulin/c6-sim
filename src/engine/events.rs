@@ -263,7 +263,12 @@ pub(super) fn publish_decisions_with_passage(
     }
     // Resolve all queued recruitments before failing any remaining Great Person quests.
     crate::diplomacy::reconcile_great_person_quests(rules, game);
-    finish_if_no_surviving_majors(game, trace);
+    if !finish_if_no_surviving_majors(game, trace)
+        && let Some(victory) = crate::systems::victory_after_action(rules, game)
+    {
+        game.world.winner = Some(victory);
+        game.phase = Phase::Finished;
+    }
     game.flow.phase = ResolutionPhase::Decisions;
 }
 

@@ -1,10 +1,14 @@
+#[path = "support/fortified_sites.rs"]
+mod fortified_sites;
+
 use std::sync::Arc;
 
 use c6_sim::{
     Command, Simulator,
-    engine::{AttackMode, AttackTarget},
+    engine::{AttackMode, AttackTarget, Error},
     ids::{PlayerId, PlotId},
-    model::{Phase, Terrain, VictoryKind},
+    model::{OriginalVegetation, Phase, Religion, Terrain, VictoryKind},
+    religion,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::{self, CaptureDisposition, SystemCommand},
@@ -30,7 +34,7 @@ fn end_turn(sim: &mut Simulator, actor: PlayerId) {
 }
 
 #[test]
-fn domination_after_an_unfounded_rival_loses_its_starting_settler() {
+fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_eliminated() {
     let [unfounded, conqueror, rival] = [PlayerId(0), PlayerId(1), PlayerId(2)];
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
@@ -56,6 +60,9 @@ fn domination_after_an_unfounded_rival_loses_its_starting_settler() {
     ];
     let attack_plot = PlotId(299);
     sim.game.board.cliff_edges.clear();
+    for (_, player) in sim.game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for plot in setup
         .into_iter()
         .flat_map(|(_, settler, warrior)| [PlotId(settler), PlotId(warrior)])
@@ -64,6 +71,7 @@ fn domination_after_an_unfounded_rival_loses_its_starting_settler() {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
         tile.feature = None;
+        tile.original_vegetation = OriginalVegetation::Absent;
         tile.hills = false;
     }
     let starting_units = setup.map(|(actor, settler_plot, warrior_plot)| {
@@ -136,30 +144,110 @@ fn domination_after_an_unfounded_rival_loses_its_starting_settler() {
     sim.game.units.get_mut(attacker).unwrap().plot = attack_plot;
     sim.game.cities.get_mut(rival_capital).unwrap().hp = 1;
     refresh_visibility(&sim.rules, &mut sim.game);
-    sim.execute(
-        conqueror,
-        Command::Attack {
-            mode: AttackMode::Melee,
-            attacker,
-            target: AttackTarget::City(rival_capital),
-        },
-    )
-    .unwrap();
-    sim.execute(
-        conqueror,
-        Command::System(SystemCommand::ResolveCapturedCity {
-            city: rival_capital,
-            disposition: CaptureDisposition::Keep,
-        }),
-    )
-    .unwrap();
+    let attack_turn = sim.game.turn;
+    let report = sim
+        .execute(
+            conqueror,
+            Command::Attack {
+                mode: AttackMode::Melee,
+                attacker,
+                target: AttackTarget::City(rival_capital),
+            },
+        )
+        .unwrap();
     assert!(!sim.game.players.get(rival).unwrap().alive);
-    assert!(sim.game.world.winner.is_none());
-
-    end_turn(&mut sim, conqueror);
+    assert_eq!(sim.game.cities.get(rival_capital).unwrap().owner, conqueror);
     assert_eq!(sim.game.phase, Phase::Finished);
-    let victory = sim.game.world.winner.unwrap();
-    assert_eq!(victory.player, conqueror);
-    assert_eq!(victory.kind, VictoryKind::Domination);
-    assert_eq!(victory.turn, sim.game.world.turn_limit);
+    let victory = sim.game.world.winner.as_ref().unwrap();
+    assert_eq!(
+        (victory.player, victory.kind, victory.turn),
+        (conqueror, VictoryKind::Domination, attack_turn),
+    );
+    assert_eq!(report.round, attack_turn);
+    assert_eq!(report.next_player, None);
+    assert!(attack_turn < sim.game.world.turn_limit);
+    assert!(sim.decision().mandatory.is_empty());
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+    assert_eq!(
+        restored.validate(
+            conqueror,
+            &Command::System(SystemCommand::ResolveCapturedCity {
+                city: rival_capital,
+                disposition: CaptureDisposition::Keep,
+            }),
+        ),
+        Err(Error::GameOver),
+    );
+}
+
+#[test]
+fn religious_victory_can_go_to_the_defender_on_capture_or_raze() {
+    let [conqueror, founder] = [PlayerId(0), PlayerId(1)];
+    for captured_city_is_converted in [true, false] {
+        let (mut sim, own, target, _, _) = fortified_sites::fixture();
+        let holy_city = sim.game.players.get(founder).unwrap().cities[1];
+        let faith = sim.game.world.religions.insert(Religion {
+            founder,
+            holy_city: Some(holy_city),
+            ..Default::default()
+        });
+        sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
+        let converted_conqueror_city = if captured_city_is_converted {
+            fortified_sites::city(&mut sim.game, conqueror.0, PlotId(131))
+        } else {
+            own
+        };
+        for city in [holy_city, converted_conqueror_city]
+            .into_iter()
+            .chain(captured_city_is_converted.then_some(target))
+        {
+            let city = sim.game.cities.get_mut(city).unwrap();
+            city.religious_pressure.insert(faith, 10_000);
+            religion::recompute_followers(city);
+        }
+        assert!(systems::victories(&sim.rules, &sim.game).is_empty());
+
+        let target_city = sim.game.cities.get_mut(target).unwrap();
+        target_city.hp = 1;
+        let from = sim.game.board.neighbors(target_city.plot)[0];
+        let attacker = fortified_sites::unit(&mut sim, conqueror.0, "warrior", from);
+        fortified_sites::activate(&mut sim, conqueror);
+        let capture_turn = sim.game.turn;
+        let report = sim
+            .execute(
+                conqueror,
+                fortified_sites::attack(attacker, AttackTarget::City(target), AttackMode::Melee),
+            )
+            .unwrap();
+        assert_eq!(sim.game.cities.get(target).unwrap().owner, conqueror);
+        assert!(sim.game.players.get(founder).unwrap().alive);
+        assert!(sim.game.systems.pending_captures.contains_key(&target));
+        let final_report = if captured_city_is_converted {
+            assert!(sim.decision().mandatory.is_empty());
+            report
+        } else {
+            assert_eq!(report.next_player, Some(conqueror));
+            assert!(sim.game.world.winner.is_none());
+            sim.execute(
+                conqueror,
+                Command::System(SystemCommand::ResolveCapturedCity {
+                    city: target,
+                    disposition: CaptureDisposition::Raze,
+                }),
+            )
+            .unwrap()
+        };
+        assert_eq!(final_report.next_player, None);
+        assert_eq!(final_report.round, capture_turn);
+        assert_eq!(sim.game.phase, Phase::Finished);
+        assert_eq!(sim.game.cities.contains(target), captured_city_is_converted);
+        let victory = sim.game.world.winner.as_ref().unwrap();
+        assert_eq!(
+            (victory.player, victory.kind, victory.turn),
+            (founder, VictoryKind::Religion, capture_turn),
+        );
+    }
 }
