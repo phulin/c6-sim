@@ -1063,7 +1063,7 @@ fn malformed_formation_investments_are_rejected_by_snapshot_validation() {
 
 #[test]
 fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or_repair() {
-    use query::construction::{PurchaseItem, observe_facts};
+    use query::construction::{CityConstructionFacts, PurchaseItem, observe_facts};
     let (mut s, city, district) = fixture();
     let a = s.game.active_player;
     s.game
@@ -1125,6 +1125,19 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
         let facts = observe_facts(&s.rules, &s.game, a);
         let cf = &facts.cities[&city];
         assert_eq!(cf.unit_recruitment[&unit_order], Err(expected.into()));
+        let mut wire = serde_json::to_value(cf).unwrap();
+        let encoded_order = serde_json::to_value(&unit_order).unwrap();
+        let entry = wire["unit_recruitment"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry[0] == encoded_order)
+            .unwrap();
+        assert_eq!(entry[1], serde_json::json!({ "Err": expected }));
+        entry[1]["Err"] = "Imported recruitment restriction".into();
+        let decoded: CityConstructionFacts = serde_json::from_value(wire).unwrap();
+        let imported = decoded.unit_recruitment[&unit_order].as_ref().unwrap_err();
+        assert_eq!(imported.as_str(), "Imported recruitment restriction");
         assert!(!cf.prices.contains_key(&price_key));
         assert_eq!(
             query::can_produce(&s.rules, &s.game, city, &item),

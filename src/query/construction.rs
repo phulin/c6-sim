@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum PurchaseItem {
@@ -139,6 +141,73 @@ pub(super) fn truth_district_purchase_cost(
     district_purchase_terms(rules, game, city)?.cost(price, currency, game.world.start_era)
 }
 
+/// A unit recruitment denial, serialized as the original reason string.
+#[derive(Clone)]
+pub struct RecruitmentDenial(RecruitmentDenialText);
+
+#[derive(Clone)]
+enum RecruitmentDenialText {
+    Static(&'static str),
+    Shared(Arc<str>),
+}
+
+impl RecruitmentDenial {
+    fn from_static(reason: &'static str) -> Self {
+        Self(RecruitmentDenialText::Static(reason))
+    }
+
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            RecruitmentDenialText::Static(reason) => reason,
+            RecruitmentDenialText::Shared(reason) => reason,
+        }
+    }
+}
+
+impl From<&str> for RecruitmentDenial {
+    fn from(reason: &str) -> Self {
+        Self(RecruitmentDenialText::Shared(reason.into()))
+    }
+}
+
+impl From<String> for RecruitmentDenial {
+    fn from(reason: String) -> Self {
+        Self(RecruitmentDenialText::Shared(reason.into()))
+    }
+}
+
+impl PartialEq for RecruitmentDenial {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for RecruitmentDenial {}
+
+impl fmt::Display for RecruitmentDenial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Debug for RecruitmentDenial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl Serialize for RecruitmentDenial {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for RecruitmentDenial {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CityConstructionFacts {
     pub extra_specialty_districts: u32,
@@ -146,7 +215,7 @@ pub struct CityConstructionFacts {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_military_academy: bool,
     #[serde(with = "recruitment_entries")]
-    pub unit_recruitment: BTreeMap<UnitOrder, Result<(), String>>,
+    pub unit_recruitment: BTreeMap<UnitOrder, Result<(), RecruitmentDenial>>,
     pub building_restrictions: BTreeMap<Key, Result<(), String>>,
     pub project_restrictions: BTreeMap<Key, Result<(), String>>,
     #[serde(with = "price_entries")]
@@ -204,32 +273,39 @@ fn unit_gate(
     city: CityId,
     kind: &str,
     air_training: &OnceCell<Result<(), &'static str>>,
-) -> Result<(), String> {
-    let owner = game.cities.get(city).ok_or("unknown city")?.owner;
+) -> Result<(), RecruitmentDenial> {
+    let deny = RecruitmentDenial::from_static;
+    let owner = game
+        .cities
+        .get(city)
+        .ok_or_else(|| deny("unknown city"))?
+        .owner;
     if let Some(required) = missing_unit_local_building(rules, game, city, kind) {
         let name = rules
             .buildings
             .get(required)
             .map_or(required, |d| d.name.as_str());
-        return Err(format!("unit requires an operating {name} in this city"));
+        return Err(format!("unit requires an operating {name} in this city").into());
     }
     if kind == "spy" && !crate::espionage::can_produce_spy_in_city(game, owner, city) {
-        return Err("spy capacity reached".into());
+        return Err(deny("spy capacity reached"));
     }
     if kind == "nihang" && !crate::diplomacy::citystate_unit_available(game, owner, kind) {
-        return Err("unit requires its city-state recruitment ability".into());
+        return Err(deny("unit requires its city-state recruitment ability"));
     }
     if kind == "archaeologist" {
-        crate::culture::archaeologist_recruitment_capacity(game, city)?;
+        crate::culture::archaeologist_recruitment_capacity(game, city).map_err(deny)?;
     } else if !crate::culture::unit_available(game, city, kind) {
-        return Err("unit requires its domain recruitment or building".into());
+        return Err(deny("unit requires its domain recruitment or building"));
     }
     if rules
         .units
         .get(kind)
         .is_some_and(|d| d.domain == Domain::Air)
     {
-        (*air_training.get_or_init(|| crate::air::check_training(rules, game, city)))?;
+        air_training
+            .get_or_init(|| crate::air::check_training(rules, game, city))
+            .map_err(deny)?;
     }
     Ok(())
 }
@@ -305,10 +381,12 @@ fn city_facts<'a>(
     let mut project_restrictions = Vec::new();
     let mut prices = Vec::new();
     // The observation catalog groups all formations of each unit kind.
-    let mut last_unit_gate = None::<(&str, Result<(), String>)>;
+    let mut last_unit_gate = None::<(&str, Result<(), RecruitmentDenial>)>;
     let mut unit_terms = None;
     let air_training = OnceCell::new();
     let wall_upgrade = OnceCell::new();
+    // The city requirements for eligible formations depend only on domain and rank.
+    let formation_gates = [const { [const { OnceCell::new() }; 2] }; 2];
     for item in items {
         match item {
             Production::Unit(k) => {
@@ -322,9 +400,22 @@ fn city_facts<'a>(
                             .1
                     }
                 };
-                let recruitment = gate
-                    .clone()
-                    .and_then(|()| crate::formation_production::gate(rules, game, city, k));
+                let recruitment = gate.clone().and_then(|()| {
+                    crate::formation_production::gate_with_city(rules, k, |domain| {
+                        let naval = usize::from(domain == Domain::Sea);
+                        let rank = usize::from(k.formation == UnitFormation::ArmyOrArmada);
+                        *formation_gates[naval][rank].get_or_init(|| {
+                            crate::formation_production::city_gate(
+                                rules,
+                                game,
+                                city,
+                                domain,
+                                k.formation,
+                            )
+                        })
+                    })
+                    .map_err(RecruitmentDenial::from_static)
+                });
                 if recruitment.is_ok() {
                     let [gold, faith] = unit_terms.get_or_insert_with(|| {
                         city_quotes.as_ref().map_or([None, None], |quotes| {
@@ -394,16 +485,16 @@ mod recruitment_entries {
     use super::*;
     use serde::{Deserializer, Serializer};
     pub fn serialize<S: Serializer>(
-        value: &BTreeMap<UnitOrder, Result<(), String>>,
+        value: &BTreeMap<UnitOrder, Result<(), RecruitmentDenial>>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         value.iter().collect::<Vec<_>>().serialize(serializer)
     }
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<BTreeMap<UnitOrder, Result<(), String>>, D::Error> {
+    ) -> Result<BTreeMap<UnitOrder, Result<(), RecruitmentDenial>>, D::Error> {
         Ok(
-            Vec::<(UnitOrder, Result<(), String>)>::deserialize(deserializer)?
+            Vec::<(UnitOrder, Result<(), RecruitmentDenial>)>::deserialize(deserializer)?
                 .into_iter()
                 .collect(),
         )
@@ -641,9 +732,12 @@ fn check_tile(tile: Option<&Plot>, predicate: impl FnOnce(&Plot) -> bool) -> Che
     tile.map_or(Check::Unknown, |p| Check::from(predicate(p)))
 }
 
-fn gate(gate: Option<&Result<(), String>>, uncertain: &mut Option<String>) -> Result<(), String> {
+fn gate(
+    gate: Option<&Result<(), impl ToString>>,
+    uncertain: &mut Option<String>,
+) -> Result<(), String> {
     match gate {
-        Some(result) => result.clone(),
+        Some(result) => result.as_ref().map_err(ToString::to_string).copied(),
         None => {
             uncertain.get_or_insert("own construction context unavailable".into());
             Ok(())
@@ -2117,6 +2211,7 @@ fn checks_unit_supersession(city: &City, item: &Production, method: AcquisitionM
 struct ObservedUnit<'a> {
     def: &'a UnitDef,
     successors: &'a OnceCell<Vec<UnitOrder>>,
+    recruitment: Option<&'a Result<(), RecruitmentDenial>>,
 }
 
 fn eligibility(
@@ -2181,7 +2276,9 @@ fn eligibility(
                 }
                 _ => {}
             }
-            gate(cf.unit_recruitment.get(k), unknown)?;
+            let recruitment =
+                observed_unit.map_or_else(|| cf.unit_recruitment.get(k), |unit| unit.recruitment);
+            gate(recruitment, unknown)?;
             // Selected orders finish even if capacity falls. Switching away retains the
             // bank but resuming is a new selection; simultaneous orders do not reserve slots.
             if d.can_trade
@@ -3496,14 +3593,24 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             // undiscounted result across cities, and share other results only
             // across methods for this city and order.
             let local_successors = OnceCell::new();
-            let observed_unit = unit.map(|(def, shared_successors)| ObservedUnit {
-                def,
-                successors: if retained == 100 && !cf.has_military_academy {
-                    shared_successors
-                } else {
-                    &local_successors
-                },
-            });
+            let observed_unit = match (item, unit) {
+                (Production::Unit(order), Some((def, shared_successors))) => {
+                    let recruitment = cf.unit_recruitment.get(order);
+                    if recruitment.is_some_and(Result::is_err) {
+                        continue;
+                    }
+                    Some(ObservedUnit {
+                        def,
+                        recruitment,
+                        successors: if retained == 100 && !cf.has_military_academy {
+                            shared_successors
+                        } else {
+                            &local_successors
+                        },
+                    })
+                }
+                _ => None,
+            };
             let spatial = spatial_site(item).is_some();
             let can_append = check_append(rules, c, item).is_ok();
             let append_order = || edit_queue(QueueEdit::Append { item: item.clone() });

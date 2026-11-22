@@ -16,35 +16,57 @@ pub fn orders(kind: &str) -> impl Iterator<Item = UnitOrder> + '_ {
     .map(move |formation| UnitOrder::new(kind, formation))
 }
 pub fn gate(rules: &Ruleset, game: &Game, city: CityId, order: &UnitOrder) -> Result<(), String> {
+    gate_with_city(rules, order, |domain| {
+        city_gate(rules, game, city, domain, order.formation)
+    })
+    .map_err(str::to_owned)
+}
+
+pub(crate) fn gate_with_city(
+    rules: &Ruleset,
+    order: &UnitOrder,
+    check_city: impl FnOnce(Domain) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
     if order.formation == UnitFormation::Single {
         return Ok(());
     }
     let d = rules.units.get(&order.kind).ok_or("unknown unit")?;
     if !eligible(d) {
-        return Err("unit cannot form a military formation".into());
+        return Err("unit cannot form a military formation");
     }
+    check_city(d.domain)
+}
+
+pub(crate) fn city_gate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    domain: Domain,
+    formation: UnitFormation,
+) -> Result<(), &'static str> {
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown player")?;
+    let naval = domain == Domain::Sea;
     if !player
         .civics
         .contains(crate::civilization::complete::formation_civic(
             rules,
             player,
-            d.domain == Domain::Sea,
-            order.formation.size(),
+            naval,
+            formation.size(),
         ))
     {
-        return Err("formation civic not unlocked".into());
+        return Err("formation civic not unlocked");
     }
-    let facility = if d.domain == Domain::Sea {
-        "seaport"
-    } else {
-        "military_academy"
-    };
+    let facility = if naval { "seaport" } else { "military_academy" };
     if !crate::ordinary_content::has_building(rules, game, city, facility)
-        && !(d.domain == Domain::Land && land_formation_facility(rules, game, city))
+        && !(domain == Domain::Land && land_formation_facility(rules, game, city))
     {
-        return Err(format!("formation requires operating {facility}"));
+        return Err(if naval {
+            "formation requires operating seaport"
+        } else {
+            "formation requires operating military_academy"
+        });
     }
     Ok(())
 }
