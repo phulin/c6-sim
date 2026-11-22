@@ -1615,6 +1615,49 @@ fn park_amenities_reach_the_four_closest_cities_of_the_same_owner() {
 }
 
 #[test]
+fn rock_band_purchase_uses_owned_city_deployment_and_name_constraint() {
+    use c6_sim::action_space::{ActionFamily, Availability};
+
+    let (mut rules, mut game, city, foreign) = fixture();
+    let actor = game.active_player;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("cold_war".into());
+    game.players.get_mut(actor).unwrap().faith = 500_000;
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let sim = c6_sim::Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let view = sim.player_view().unwrap();
+    let named = view.action_space().unwrap();
+    for (city, name, available) in [
+        (city, "Café del Mar", true),
+        (city, "\n", false),
+        (foreign, "Foreign Band", false),
+    ] {
+        let order = Command::Purchase {
+            city,
+            name: name.into(),
+        };
+        let command = c6_sim::Command::System(SystemCommand::RockBand(order.clone()));
+        assert_eq!(
+            view.rock_band_availability(&order),
+            available.then_some(Availability::Known)
+        );
+        assert_eq!(view.allows(&command).unwrap(), named.contains(&command));
+    }
+    let family = view.rock_band_purchase_options(city).unwrap();
+    assert!(
+        matches!(family.choices, ActionFamily::RockBandPurchase(choice) if choice.city == city)
+    );
+    assert!(view.rock_band_purchase_options(foreign).is_none());
+}
+
+#[test]
 fn rock_band_decisions_rng_venue_and_retirement() {
     let (r, mut g, c, foreign) = fixture();
     let actor = PlayerId(0);
@@ -1625,7 +1668,8 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         p.civics.insert("cultural_hegemony".into());
         p.government = "democracy".into();
         p.government_history = c6_sim::government::initial_history(&p.government);
-        p.last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &p.government);
+        p.last_adopted_government_by_tier =
+            c6_sim::government::initial_tier_history(&r, &p.government);
     }
     let purchase = Command::Purchase {
         city: c,
@@ -1642,28 +1686,37 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         game: g,
     };
     let rng = sim.game.rng.clone();
-    sim.game.players.get_mut(
-        actor)
-    .unwrap().free_configuration = true;
+    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     configuration_fixture::select(&mut sim, actor, &["future_victory_culture"]);
     let observer = rock_bands::observation(&sim.rules, &sim.game, actor);
+    sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::ONE;
+    let view = sim.player_view().unwrap();
+    let options = view.rock_band_options(unit);
+    use c6_sim::action_space::ActionFamily;
+    assert!(options.iter().any(
+        |option| matches!(&option.choices, ActionFamily::RockBand(promotions)
+        if promotions.len() == 12)
+    ));
+    assert!(
+        options
+            .iter()
+            .any(|option| matches!(&option.choices, ActionFamily::RockBandName(_)))
+    );
+    assert!(view.rock_band_options(UnitId(u32::MAX)).is_empty());
     assert_eq!(observer.bands[&unit].offered.len(), 12);
     assert!(
         rock_bands::observation(&sim.rules, &sim.game, PlayerId(1))
             .bands
             .is_empty()
     );
-    sim.game.players.get_mut(actor)
-        .unwrap().free_configuration = true;
+    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     configuration_fixture::select(&mut sim, actor, &[]);
     assert_eq!(
         sim.game.systems.culture.rock_bands.bands[&unit].offered,
         sampled
     );
     assert_eq!(sim.game.rng, rng);
-    sim.game.players.get_mut(
-        actor)
-    .unwrap().free_configuration = true;
+    sim.game.players.get_mut(actor).unwrap().free_configuration = true;
     configuration_fixture::select(&mut sim, actor, &["future_victory_culture"]);
     let mut r = (*sim.rules).clone();
     let mut g = sim.game;
@@ -1716,6 +1769,14 @@ fn rock_band_decisions_rng_venue_and_retirement() {
         .policies
         .insert("music_censorship".into());
     for sim in [&engine, &censored] {
+        let view = sim.player_view().unwrap();
+        let named = view.action_space().unwrap();
+        assert_eq!(
+            view.rock_band_availability(&concert).as_ref(),
+            named.availability(&command)
+        );
+        assert!(view.allows(&command).unwrap());
+        assert!(view.rock_band_options(unit).iter().any(|option| matches!(&option.choices, ActionFamily::RockBand(choices) if choices.contains(&concert))));
         assert!(matches!(
             sim.decision_frame()
                 .unwrap()
@@ -1756,8 +1817,7 @@ fn rock_band_decisions_rng_venue_and_retirement() {
     flower
         .game
         .players
-        .get_mut(
-            actor)
+        .get_mut(actor)
         .unwrap()
         .free_configuration = true;
     configuration_fixture::select(&mut flower, actor, &["flower_power"]);

@@ -13,7 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-mod observed;
+pub(crate) mod observed;
 pub(crate) use observed::Navigation;
 use observed::{Facts, Occupant};
 mod transit;

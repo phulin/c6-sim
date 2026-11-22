@@ -3153,25 +3153,45 @@ impl<'a> GreatPersonPlacement<'a> {
         admiral: bool,
         source: Option<PlotId>,
     ) -> impl Iterator<Item = (PlotId, Check)> {
+        Self::candidate_checks(&self.map, rules, city, admiral, source, move |plot| {
+            deployment_occupancy_blocks(
+                &self.occupants,
+                OccupancyLayer::Civilian,
+                city.owner,
+                plot,
+                !admiral,
+                source.is_none(),
+            )
+        })
+    }
+
+    fn candidate_checks(
+        map: &PlacementMap<'_>,
+        rules: &Ruleset,
+        city: &City,
+        admiral: bool,
+        source: Option<PlotId>,
+        blocks: impl Fn(PlotId) -> bool,
+    ) -> impl Iterator<Item = (PlotId, Check)> {
         let recruitment = source.is_none();
         let mut choices = Vec::new();
-        let mut adjacent = self.map.geometry.neighbors(city.plot);
+        let mut adjacent = map.geometry.neighbors(city.plot);
         adjacent.sort_unstable();
         if admiral {
-            let mut harbors: Vec<_> = deployment_district_plots(rules, city, &self.map, "harbor")
-                .map(|plot| (plot, self.map.check(plot, super::is_navigable_water)))
+            let mut harbors: Vec<_> = deployment_district_plots(rules, city, map, "harbor")
+                .map(|plot| (plot, map.check(plot, super::is_navigable_water)))
                 .collect();
             harbors.sort_unstable_by_key(|(plot, _)| *plot);
             choices.extend(harbors);
-            let coast = self.map.any(adjacent.iter().copied(), |plot| {
-                self.map.check(plot, super::is_navigable_water)
+            let coast = map.any(adjacent.iter().copied(), |plot| {
+                map.check(plot, super::is_navigable_water)
             });
             choices.push((city.plot, coast));
             if recruitment {
                 choices.extend(adjacent.into_iter().map(|plot| {
                     (
                         plot,
-                        self.map.check(plot, |tile| {
+                        map.check(plot, |tile| {
                             tile.terrain == TileTerrain::Coast && super::is_navigable_water(tile)
                         }),
                     )
@@ -3180,30 +3200,21 @@ impl<'a> GreatPersonPlacement<'a> {
         } else {
             choices.push((
                 city.plot,
-                self.map.check(city.plot, land_deployment_terrain),
+                map.check(city.plot, land_deployment_terrain),
             ));
             if recruitment {
                 choices.extend(
                     adjacent
                         .into_iter()
-                        .map(|plot| (plot, self.map.check(plot, land_deployment_terrain))),
+                        .map(|plot| (plot, map.check(plot, land_deployment_terrain))),
                 );
             }
         }
         choices.into_iter().filter_map(move |(plot, terrain)| {
-            if source == Some(plot)
-                || deployment_occupancy_blocks(
-                    &self.occupants,
-                    OccupancyLayer::Civilian,
-                    city.owner,
-                    plot,
-                    !admiral,
-                    recruitment,
-                )
-            {
+            if source == Some(plot) || blocks(plot) {
                 return None;
             }
-            let territory = self.map.check(plot, |tile| {
+            let territory = map.check(plot, |tile| {
                 tile.owner.is_none_or(|owner| owner == city.owner)
             });
             Some((plot, territory.and(terrain)))
@@ -3229,8 +3240,11 @@ impl<'a> GreatPersonPlacement<'a> {
         admiral: bool,
         source: Option<PlotId>,
     ) -> Option<bool> {
-        let check = self
-            .candidates(rules, city, admiral, source)
+        Self::candidate_availability(self.candidates(rules, city, admiral, source))
+    }
+
+    fn candidate_availability(candidates: impl Iterator<Item = (PlotId, Check)>) -> Option<bool> {
+        let check = candidates
             .fold(Check::No, |prior, (_, check)| prior.or(check));
         match check {
             Check::Yes => Some(false),

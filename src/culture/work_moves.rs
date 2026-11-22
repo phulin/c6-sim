@@ -61,7 +61,7 @@ pub fn work_move_allowed(game: &Game, id: u32) -> bool {
     active_work(game, id).is_some_and(|work| unlocked(game, id, work))
 }
 
-fn active_work(game: &Game, id: u32) -> Option<&Work> {
+pub(super) fn active_work(game: &Game, id: u32) -> Option<&Work> {
     let state = &game.systems.culture;
     state
         .works

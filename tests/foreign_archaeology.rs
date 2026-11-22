@@ -104,6 +104,44 @@ fn has_choice(sim: &Simulator, actor: PlayerId, command: &Dig) -> bool {
         .iter()
         .any(|f| matches!(&f.choices, ActionFamily::Culture(cs) if cs.contains(command)))
 }
+#[test]
+fn borrowed_excavation_requires_a_current_civic_revealed_site() {
+    let (mut sim, city, unit, actor) = fixture();
+    configuration_fixture::repair(&mut sim, actor);
+    let plot = sim.game.units.get(unit).unwrap().plot;
+    site(&mut sim, plot, SiteKind::Antiquity);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let order = dig(unit, plot, city, 0);
+    let command = Command::System(c6_sim::systems::SystemCommand::Culture(order.clone()));
+    let compare = |sim: &Simulator, allowed| {
+        let view = sim.player_view().unwrap();
+        let named = view.action_space().unwrap();
+        assert_eq!(named.contains(&command), allowed);
+        assert_eq!(view.allows(&command).unwrap(), allowed);
+        assert_eq!(
+            view.culture_options(culture::DecisionScope::Unit(unit))
+                .iter()
+                .any(|choice| choice.command == order),
+            allowed,
+        );
+    };
+    compare(&sim, false);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("natural_history".into());
+    compare(&sim, true);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&plot);
+    compare(&sim, false);
+}
+
 use c6_sim::diplomacy::{self as d, PromiseKind, Terms, Treaty};
 fn foreign() -> (Simulator, CityId, UnitId, PlayerId, PlotId) {
     let (mut sim, city, unit, actor) = fixture();

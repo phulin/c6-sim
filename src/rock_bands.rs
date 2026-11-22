@@ -1,5 +1,7 @@
 //! Public-reference Rock Band rules with portable simulator RNG.
 //! Performance probabilities use the rounded public table, not native RNG reconstruction.
+mod decisions;
+pub(crate) use decisions::{Decisions, concert_availability};
 use crate::{culture, ids::*, model::*, rules::*};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

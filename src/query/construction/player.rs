@@ -45,6 +45,34 @@ pub(crate) struct ConstructionView<'a, 'r> {
 }
 
 impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
+    pub(crate) fn great_person_deployment(
+        &self,
+        city: CityId,
+        admiral: bool,
+        source: Option<PlotId>,
+    ) -> Option<bool> {
+        let city = self.city(city).ok()?;
+        GreatPersonPlacement::candidate_availability(GreatPersonPlacement::candidate_checks(
+            &city.map,
+            self.quotes.rules,
+            city.city,
+            admiral,
+            source,
+            |plot| {
+                self.with_special_occupants_at(plot, |occupants| {
+                    deployment_occupancy_blocks(
+                        occupants,
+                        OccupancyLayer::Civilian,
+                        city.city.owner,
+                        plot,
+                        !admiral,
+                        source.is_none(),
+                    )
+                })
+            },
+        ))
+    }
+
     pub(crate) fn new(
         rules: &'r Ruleset,
         game: &'r Game,

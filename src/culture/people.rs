@@ -310,7 +310,7 @@ pub(super) fn points_convert_to_faith(
         })
 }
 
-fn has_received_prophet(game: &Game, actor: PlayerId) -> bool {
+pub(super) fn has_received_prophet(game: &Game, actor: PlayerId) -> bool {
     game.systems.culture.people.iter().any(|person| {
         person.owner == actor
             && roster()

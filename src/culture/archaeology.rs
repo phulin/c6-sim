@@ -158,7 +158,7 @@ fn choose_catalog_variant(game: &mut Game, era: Era) -> u8 {
 }
 
 /// Stock Gathering Storm museums hold three artifacts, including through damage.
-fn museum_capacity(game: &Game, city: CityId, include_pillaged: bool) -> Option<u32> {
+pub(super) fn museum_capacity(game: &Game, city: CityId, include_pillaged: bool) -> Option<u32> {
     game.cities
         .get(city)?
         .districts

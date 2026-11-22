@@ -194,16 +194,17 @@ impl ParkDesignation {
 fn vertical(game: &Game, plots: &[PlotId; 4]) -> bool {
     // The two middle hexes share a horizontal edge, with one shared neighbor above and below.
     plots.iter().any(|&left| {
-        let Some(hex) = game.board.hex(left) else {
-            return false;
-        };
-        [
-            Some(left),
-            game.board.id_at(hex.neighbor(0)),
-            game.board.id_at(hex.neighbor(1)),
-            game.board.id_at(hex.neighbor(5)),
-        ]
-        .into_iter()
-        .all(|plot| plot.is_some_and(|plot| plots.contains(&plot)))
+        park_diamond(game.board.geometry(), left)
+            .is_some_and(|diamond| diamond.iter().all(|plot| plots.contains(plot)))
     })
+}
+
+pub(super) fn park_diamond(geometry: crate::hex::HexGeometry, left: PlotId) -> Option<[PlotId; 4]> {
+    let hex = geometry.hex(left)?;
+    Some([
+        left,
+        geometry.id_at(hex.neighbor(0))?,
+        geometry.id_at(hex.neighbor(1))?,
+        geometry.id_at(hex.neighbor(5))?,
+    ])
 }

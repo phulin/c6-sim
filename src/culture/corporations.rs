@@ -26,7 +26,7 @@ fn controls_connected_deposit(
     (owner == actor || crate::diplomacy::suzerain(game, owner) == Some(actor))
         && crate::resources::connected_deposit(rules, game, plot).is_some()
 }
-fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
+pub(super) fn control_count(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> usize {
     game.board
         .plots
         .iter()

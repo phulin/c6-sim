@@ -7,7 +7,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum Facts<'a> {
+pub(crate) enum Facts<'a> {
     Snapshot(&'a Observation),
     Borrowed {
         game: &'a Game,
@@ -17,7 +17,7 @@ pub(super) enum Facts<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Occupant<'a> {
+pub(crate) struct Occupant<'a> {
     pub id: UnitId,
     pub owner: PlayerId,
     pub kind: &'a str,
@@ -402,6 +402,16 @@ impl<'a> Facts<'a> {
         self,
         rules: &Ruleset,
         plot: PlotId,
+        predicate: impl FnMut(Occupant<'a>) -> bool,
+    ) -> bool {
+        self.units_at_with_publication(rules, plot, true, predicate)
+    }
+
+    pub(crate) fn units_at_with_publication(
+        self,
+        rules: &Ruleset,
+        plot: PlotId,
+        published: bool,
         mut predicate: impl FnMut(Occupant<'a>) -> bool,
     ) -> bool {
         let Self::Borrowed {
@@ -435,7 +445,7 @@ impl<'a> Facts<'a> {
         }) {
             return true;
         }
-        if let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
+        if published && let Some(knowledge) = game.systems.entity_knowledge.for_player(actor) {
             return knowledge.current_units_at(plot).any(|(id, unit)| {
                 predicate(Occupant {
                     id,
@@ -489,7 +499,7 @@ impl<'a> Facts<'a> {
         }
     }
 
-    pub fn projects_zoc(
+    pub(super) fn projects_zoc(
         self,
         occupant: Occupant<'_>,
         definition: &UnitDef,

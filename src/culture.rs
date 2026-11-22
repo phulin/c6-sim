@@ -2,6 +2,9 @@
 mod archaeology;
 pub use archaeology::*;
 mod corporations;
+mod decisions;
+pub use decisions::{DecisionChoice, DecisionScope};
+pub(crate) use decisions::Decisions;
 mod dominance;
 pub(crate) use dominance::prune_dominance;
 pub use dominance::{DominanceFacts, culturally_dominates, settle_dominance};

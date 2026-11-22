@@ -278,6 +278,28 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
             .action_space()
             .contains(&command)
     );
+    let order = Command::Recruit {
+        class: Class::Writer,
+        payment: culture::Payment::Gold,
+    };
+    let check_view = |sim: &Simulator| {
+        let view = sim.player_view().unwrap();
+        let named = view.action_space().unwrap();
+        assert_eq!(
+            view.culture_availability(&order).as_ref(),
+            named.availability(&command)
+        );
+        assert_eq!(view.allows(&command).unwrap(), named.contains(&command));
+        let scope = view.culture_options(culture::DecisionScope::Recruitment(Class::Writer));
+        assert_eq!(
+            scope
+                .iter()
+                .find(|choice| choice.command == order)
+                .map(|choice| &choice.availability),
+            named.availability(&command),
+        );
+    };
+    check_view(&sim);
     let before = serde_json::to_value(&sim.game).unwrap();
     assert!(sim.execute(actor, command.clone()).is_err());
     assert!(culture::grant_person(&sim.rules, &mut sim.game, actor, Class::Writer).is_err());
@@ -293,6 +315,7 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
             .availability(&command),
         Some(Availability::Conditional { .. })
     ));
+    check_view(&sim);
     let before = serde_json::to_value(&sim.game).unwrap();
     assert!(sim.execute(actor, command.clone()).is_err());
     assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
@@ -315,6 +338,7 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
             .action_space()
             .contains(&command)
     );
+    check_view(&sim);
     sim.execute(actor, command).unwrap();
     assert!(sim.game.systems.culture.claimed.contains(&candidate));
     assert_eq!(
@@ -494,6 +518,14 @@ fn concealed_naval_occupant_stops_an_admiral_after_commitment() {
             .any(|(id, _)| *id == raider)
     );
     assert!(frame.action_space().contains(&command));
+    let player = sim.player_view().unwrap();
+    assert!(player.allows(&command).unwrap());
+    assert!(
+        player
+            .culture_options(culture::DecisionScope::Person(admiral))
+            .iter()
+            .any(|option| stacking_command(option.command.clone()) == command)
+    );
     sim.validate(actor, &command).unwrap();
     let rng = serde_json::to_value(&sim.game.rng).unwrap();
     let report = sim.execute(actor, command.clone()).unwrap();
@@ -522,6 +554,14 @@ fn concealed_naval_occupant_stops_an_admiral_after_commitment() {
             .unwrap()
             .action_space()
             .contains(&command)
+    );
+    let player = sim.player_view().unwrap();
+    assert!(!player.allows(&command).unwrap());
+    assert!(
+        !player
+            .culture_options(culture::DecisionScope::Person(admiral))
+            .iter()
+            .any(|option| stacking_command(option.command.clone()) == command)
     );
     assert!(sim.validate(actor, &command).is_err());
 }
@@ -1006,6 +1046,15 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
         };
         let check = |sim: &Simulator, targets: &[Target], expected| {
             let frame = sim.decision_frame().unwrap();
+            let view = sim.player_view().unwrap();
+            let advertised = view.culture_options(culture::DecisionScope::Person(id));
+            for choice in &advertised {
+                let order = stacking_command(choice.command.clone());
+                assert_eq!(
+                    frame.action_space().availability(&order),
+                    Some(&choice.availability)
+                );
+            }
             for target in targets {
                 let command = stacking_command(Command::Activate {
                     person: id,
@@ -1015,6 +1064,14 @@ fn loyalty_retirements_require_the_owned_district_under_the_person() {
                     sim.validate(actor, &command).is_ok(),
                     expected,
                     "{key}: {command:?}"
+                );
+                assert_eq!(view.allows(&command).unwrap(), expected);
+                assert_eq!(
+                    advertised
+                        .iter()
+                        .any(|choice| stacking_command(choice.command.clone()) == command),
+                    expected,
+                    "{key}: {command:?}",
                 );
                 assert_eq!(
                     frame.action_space().contains(&command),
@@ -2368,6 +2425,27 @@ fn culture_action_space_uses_observed_local_targets_and_work_locks() {
         ..ActionSpace::default()
     };
     let wrap = |c| engine::Command::System(SystemCommand::Culture(c));
+    let sim = engine::Simulator {
+        rules: rules.clone().into(),
+        game: game.clone(),
+    };
+    let view = sim.player_view().unwrap();
+    for person in [homer, galileo] {
+        let scoped = view.culture_options(culture::DecisionScope::Person(person));
+        let named: Vec<_> = space.representative_commands().into_iter().filter(|order| {
+            matches!(order, engine::Command::System(SystemCommand::Culture(
+                Command::Activate { person: id, .. } | Command::MovePerson { person: id, .. }
+                | Command::TransferPerson { person: id, .. } | Command::CreateCorporation { person: id, .. }
+            )) if *id == person)
+        }).collect();
+        assert_eq!(scoped.len(), named.len());
+        for choice in scoped {
+            let command = wrap(choice.command);
+            assert_eq!(space.availability(&command), Some(&choice.availability));
+            assert!(view.allows(&command).unwrap());
+        }
+    }
+
     assert!(space.contains(&wrap(Command::Recruit {
         class: Class::Writer,
         payment: culture::Payment::Points
@@ -2469,6 +2547,38 @@ fn culture_action_space_targets_visible_city_state_district_without_private_buil
     let families = culture::action_options(&rules, &observation);
     assert!(families.iter().any(|f| f.availability==Availability::Known && matches!(&f.choices,ActionFamily::Culture(commands) if commands.contains(&command))));
     culture::validate(&rules, &game, PlayerId(0), &command).unwrap();
+}
+
+#[test]
+fn borrowed_transfer_uses_a_linked_prophets_unit_charge() {
+    use c6_sim::engine::Simulator;
+
+    let (rules, mut game, city) = fixture();
+    let actor = game.active_player;
+    let origin = game.cities.get(city).unwrap().plot;
+    let city = add_stacking_city(&mut game, actor, PlotId(90));
+    let unit = stacking_unit(&mut game, actor, "great_prophet", origin);
+    let id = person(&mut game, "confucius", origin);
+    let prophet = &mut game.systems.culture.people[id as usize];
+    prophet.location = culture::PersonLocation::Unit(unit);
+    prophet.charges = 0;
+    remember_stacking_map(&mut game, actor);
+
+    let sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let order = Command::TransferPerson { person: id, city };
+    let command = stacking_command(order.clone());
+    let view = sim.player_view().unwrap();
+    assert!(view.action_space().unwrap().contains(&command));
+    assert!(view.allows(&command).unwrap());
+    assert!(
+        view.culture_options(culture::DecisionScope::Person(id))
+            .iter()
+            .any(|choice| choice.command == order)
+    );
+    sim.validate(actor, &command).unwrap();
 }
 
 #[test]

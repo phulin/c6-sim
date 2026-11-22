@@ -1,5 +1,6 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 mod air;
+mod culture;
 mod diplomacy;
 mod espionage;
 mod npc;
@@ -359,6 +360,12 @@ impl<'g> PlayerView<'g> {
             Command::System(crate::systems::SystemCommand::CityEconomy(command)) => Ok(self
                 .city_economy_choices(command.city())
                 .is_some_and(|choices| choices.allows(command))),
+            Command::System(SystemCommand::Culture(order)) => {
+                Ok(self.culture_availability(order).is_some())
+            }
+            Command::System(SystemCommand::RockBand(order)) => {
+                Ok(self.rock_band_availability(order).is_some())
+            }
             Command::System(SystemCommand::Espionage(order)) => Ok(self.allows_espionage(order)),
             Command::System(SystemCommand::Air(order)) => {
                 Ok(self.air_orders().is_some_and(|orders| orders.allows(order)))

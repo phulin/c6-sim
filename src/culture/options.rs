@@ -130,22 +130,7 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
             .flat_map(|(city, _)| slots(game, city))
             .filter_map(|s| {
                 let city = game.cities.get(s.city)?;
-                let plot = game
-                    .board
-                    .ids()
-                    .find(|&id| {
-                        game.board.get(id).is_some_and(|t| {
-                            t.owner == Some(actor) && t.wonder.as_ref() == Some(&s.building)
-                        })
-                    })
-                    .or_else(|| {
-                        city.districts
-                            .iter()
-                            .filter_map(|id| game.districts.get(*id))
-                            .find(|d| d.building_operational(&s.building))
-                            .map(|d| d.plot)
-                    })
-                    .unwrap_or(city.plot);
+                let plot = slot_plot(game, actor, city, &s);
                 Some((s, plot))
             })
             .collect(),
@@ -188,11 +173,14 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
             .collect(),
     }
 }
+pub(super) const CONDITIONAL_REASON: &str =
+    "Eligibility also depends on undisclosed foreign or global state";
+
 fn family(commands: Vec<Command>, conditional: bool) -> Option<Family> {
     (!commands.is_empty()).then(|| Family {
         availability: if conditional {
             Availability::Conditional {
-                reason: "Eligibility also depends on undisclosed foreign or global state".into(),
+                reason: CONDITIONAL_REASON.into(),
             }
         } else {
             Availability::Known
@@ -241,105 +229,337 @@ fn movable(
                 .count()
     })
 }
-fn target_city(o: &Observation, t: &Target) -> Option<CityId> {
-    match t {
-        Target::City(c) | Target::Slot(Slot { city: c, .. }) => Some(*c),
-        Target::District(id) => o
-            .owned_districts
-            .iter()
-            .find(|(d, _)| d == id)
-            .map(|(_, d)| d.city)
-            .or_else(|| {
-                o.domains
-                    .tactics
-                    .as_ref()?
-                    .visible_districts
-                    .get(id)
-                    .map(|d| d.city)
-            }),
-        Target::Plot(p) => o
-            .known_tiles
-            .get(p)
-            .and_then(|t| {
-                t.city.or_else(|| {
-                    t.district.and_then(|id| {
-                        o.domains
-                            .tactics
-                            .as_ref()?
-                            .visible_districts
-                            .get(&id)
-                            .map(|d| d.city)
+#[derive(Clone, Copy)]
+pub(super) enum ActivationFacts<'a> {
+    Snapshot {
+        observation: &'a Observation,
+        culture: &'a CultureObservation,
+        actions: &'a CultureActionFacts,
+    },
+    Borrowed {
+        game: &'a Game,
+        actor: PlayerId,
+        player: &'a Player,
+    },
+}
+
+impl<'a> ActivationFacts<'a> {
+    fn actor(self) -> PlayerId {
+        match self {
+            Self::Snapshot { observation, .. } => observation.player_id,
+            Self::Borrowed { actor, .. } => actor,
+        }
+    }
+
+    fn player(self) -> &'a Player {
+        match self {
+            Self::Snapshot { observation, .. } => &observation.player,
+            Self::Borrowed { player, .. } => player,
+        }
+    }
+
+    fn tile(self, plot: PlotId) -> Option<&'a Plot> {
+        match self {
+            Self::Snapshot { observation, .. } => observation.known_tiles.get(&plot),
+            Self::Borrowed { player, .. } => player.known_plots.get(&plot),
+        }
+    }
+
+    fn visible(self, plot: PlotId) -> bool {
+        match self {
+            Self::Snapshot { observation, .. } => observation.visible.contains(&plot),
+            Self::Borrowed { player, .. } => player.visible.contains(&plot),
+        }
+    }
+
+    fn distance(self, from: PlotId, to: PlotId) -> u32 {
+        match self {
+            Self::Snapshot { observation, .. } => distance(observation, from, to),
+            Self::Borrowed { game, .. } => game.board.distance(from, to).unwrap_or(u32::MAX),
+        }
+    }
+
+    fn city(self, id: CityId) -> Option<&'a City> {
+        match self {
+            Self::Snapshot { observation, .. } => city(observation, id),
+            Self::Borrowed { game, actor, .. } => {
+                game.cities.get(id).filter(|city| city.owner == actor)
+            }
+        }
+    }
+
+    fn city_site(self, id: CityId) -> Option<(PlayerId, PlotId)> {
+        match self {
+            Self::Snapshot { observation, .. } => observation
+                .cities
+                .iter()
+                .find(|(city, _)| *city == id)
+                .map(|(_, city)| (city.owner, city.plot)),
+            Self::Borrowed { game, actor, .. } => {
+                let city = game.cities.get(id)?;
+                if city.owner == actor {
+                    return Some((city.owner, city.plot));
+                }
+                self.visible(city.plot).then_some((city.owner, city.plot))
+            }
+        }
+    }
+
+    fn city_state(self, id: CityId) -> bool {
+        let Some((owner, _)) = self.city_site(id) else {
+            return false;
+        };
+        match self {
+            Self::Snapshot { observation, .. } => observation
+                .known_players
+                .get(&owner)
+                .is_some_and(|player| player.kind == PlayerKind::CityState),
+            Self::Borrowed { game, player, .. } => {
+                player.met.contains(&owner)
+                    && game
+                        .players
+                        .get(owner)
+                        .is_some_and(|player| player.kind == PlayerKind::CityState)
+            }
+        }
+    }
+
+    fn any_city(self, predicate: impl Fn(&City) -> bool) -> bool {
+        match self {
+            Self::Snapshot { observation, .. } => observation
+                .cities
+                .iter()
+                .filter_map(|(_, city)| city.owned.as_ref())
+                .any(predicate),
+            Self::Borrowed { game, .. } => self
+                .player()
+                .cities
+                .iter()
+                .filter_map(|&id| {
+                    game.cities
+                        .get(id)
+                        .filter(|city| city.owner == self.actor())
+                })
+                .any(predicate),
+        }
+    }
+
+    fn unit(self, id: UnitId) -> Option<&'a Unit> {
+        match self {
+            Self::Snapshot { observation, .. } => unit(observation, id),
+            Self::Borrowed { game, actor, .. } => {
+                game.units.get(id).filter(|unit| unit.owner == actor)
+            }
+        }
+    }
+
+    fn unit_formation(self, id: UnitId) -> u8 {
+        match self {
+            Self::Snapshot { observation, .. } => observation
+                .domains
+                .tactics
+                .as_ref()
+                .and_then(|s| s.units.get(&id))
+                .map_or(1, |unit| unit.formation),
+            Self::Borrowed { game, .. } => crate::tactics::formation(game, id),
+        }
+    }
+
+    fn unit_can_promote(self, rules: &Ruleset, id: UnitId) -> bool {
+        match self {
+            Self::Snapshot { observation, .. } => observation
+                .domains
+                .tactics
+                .as_ref()
+                .and_then(|s| s.promotion_choices.get(&id))
+                .is_some_and(|choices| !choices.is_empty()),
+            Self::Borrowed { .. } => self
+                .unit(id)
+                .is_some_and(|unit| !crate::tactics::promotion_choices(rules, unit).is_empty()),
+        }
+    }
+
+    fn slot_accepts(self, slot: &Slot, kind: WorkKind) -> bool {
+        match self {
+            Self::Snapshot { culture, .. } => {
+                culture.slots.contains(slot) && accepts(slot, kind) && free_slot(culture, slot)
+            }
+            Self::Borrowed { game, actor, .. } => {
+                slot_valid(game, actor, slot, kind) && free(game, slot)
+            }
+        }
+    }
+
+    pub(super) fn district_site(self, id: DistrictId) -> Option<(CityId, PlotId)> {
+        match self {
+            Self::Snapshot { observation, .. } => observation
+                .owned_districts
+                .iter()
+                .find(|(d, _)| *d == id)
+                .map(|(_, d)| (d.city, d.plot))
+                .or_else(|| {
+                    observation
+                        .domains
+                        .tactics
+                        .as_ref()?
+                        .visible_districts
+                        .get(&id)
+                        .map(|d| (d.city, d.plot))
+                }),
+            Self::Borrowed { game, .. } => {
+                let district = game.districts.get(id)?;
+                (self.city(district.city).is_some() || self.visible(district.plot))
+                    .then_some((district.city, district.plot))
+            }
+        }
+    }
+
+    fn target_city(self, target: &Target) -> Option<CityId> {
+        match target {
+            Target::City(c) | Target::Slot(Slot { city: c, .. }) => Some(*c),
+            Target::District(id) => self.district_site(*id).map(|(city, _)| city),
+            Target::Plot(plot) => self
+                .tile(*plot)
+                .and_then(|tile| {
+                    tile.city.or_else(|| {
+                        if let Self::Snapshot { observation, .. } = self {
+                            Some(
+                                observation
+                                    .domains
+                                    .tactics
+                                    .as_ref()?
+                                    .visible_districts
+                                    .get(&tile.district?)?
+                                    .city,
+                            )
+                        } else if self.visible(*plot) {
+                            self.district_site(tile.district?).map(|(city, _)| city)
+                        } else {
+                            None
+                        }
                     })
                 })
-            })
-            .or_else(|| {
-                o.cities
-                    .iter()
-                    .find(|(_, c)| c.owned.as_ref().is_some_and(|c| c.territory.contains(p)))
-                    .map(|(id, _)| *id)
-            }),
-        _ => None,
+                .or_else(|| {
+                    self.player()
+                        .cities
+                        .iter()
+                        .copied()
+                        .filter(|&id| {
+                            self.city(id)
+                                .is_some_and(|city| city.territory.contains(plot))
+                        })
+                        .min()
+                }),
+            Target::Unit(_) => None,
+        }
     }
-}
-fn district<'a>(
-    rules: &Ruleset,
-    o: &'a Observation,
-    t: &Target,
-    kind: &str,
-) -> Option<&'a District> {
-    o.owned_districts
-        .iter()
-        .find(|(id, d)| {
-            crate::production::district_operational(d)
-                && match t {
-                    Target::District(wanted) => id == wanted,
-                    _ => target_city(o, t) == Some(d.city),
-                }
+
+    fn district(self, rules: &Ruleset, target: &Target, kind: &str) -> Option<&'a District> {
+        let allowed = |district: &District| {
+            crate::production::district_operational(district)
                 && (kind.is_empty()
-                    || civilization::is_kind(rules, ContentKind::District, &d.kind, kind))
-        })
-        .map(|(_, d)| d)
-}
-fn target_plot(
-    rules: &Ruleset,
-    o: &Observation,
-    facts: &CultureActionFacts,
-    d: &PersonDef,
-    t: &Target,
-) -> Option<PlotId> {
-    match t {
-        Target::Slot(s) => facts
-            .slot_plots
-            .iter()
-            .find(|(slot, _)| slot == s)
-            .map(|(_, p)| *p),
-        Target::City(c) => required_district(d)
-            .and_then(|kind| district(rules, o, t, kind))
-            .map(|d| d.plot)
-            .or_else(|| o.cities.iter().find(|(id, _)| id == c).map(|(_, c)| c.plot)),
-        Target::District(id) => o
-            .owned_districts
-            .iter()
-            .find(|(d, _)| id == d)
-            .map(|(_, d)| d.plot)
-            .or_else(|| {
-                o.domains
-                    .tactics
-                    .as_ref()?
-                    .visible_districts
-                    .get(id)
-                    .map(|d| d.plot)
-            }),
-        Target::Unit(id) => unit(o, *id).map(|u| u.plot),
-        Target::Plot(p) => Some(*p),
+                    || civilization::is_kind(rules, ContentKind::District, &district.kind, kind))
+        };
+        match self {
+            Self::Snapshot { observation, .. } => observation
+                .owned_districts
+                .iter()
+                .find(|(id, district)| {
+                    allowed(district)
+                        && match target {
+                            Target::District(wanted) => id == wanted,
+                            _ => self.target_city(target) == Some(district.city),
+                        }
+                })
+                .map(|(_, district)| district),
+            Self::Borrowed { game, .. } => {
+                let city_id = self.target_city(target)?;
+                let city = self.city(city_id)?;
+                city.districts
+                    .iter()
+                    .copied()
+                    .filter(|id| !matches!(target, Target::District(wanted) if id != wanted))
+                    .filter(|id| game.districts.get(*id).is_some_and(allowed))
+                    .min()
+                    .and_then(|id| game.districts.get(id))
+            }
+        }
+    }
+
+    pub(super) fn slot_plot(self, slot: &Slot) -> Option<PlotId> {
+        match self {
+            Self::Snapshot { actions, .. } => actions
+                .slot_plots
+                .iter()
+                .find(|(s, _)| s == slot)
+                .map(|(_, plot)| *plot),
+            Self::Borrowed { game, actor, .. } => {
+                let city = self.city(slot.city)?;
+                slots(game, slot.city)
+                    .contains(slot)
+                    .then(|| slot_plot(game, actor, city, slot))
+            }
+        }
+    }
+
+    fn target_plot(
+        self,
+        rules: &Ruleset,
+        definition: &PersonDef,
+        target: &Target,
+    ) -> Option<PlotId> {
+        match target {
+            Target::Slot(slot) => self.slot_plot(slot),
+            Target::City(id) => required_district(definition)
+                .and_then(|kind| self.district(rules, target, kind))
+                .map(|district| district.plot)
+                .or_else(|| self.city_site(*id).map(|(_, plot)| plot)),
+            Target::District(id) => self.district_site(*id).map(|(_, plot)| plot),
+            Target::Unit(id) => self.unit(*id).map(|unit| unit.plot),
+            Target::Plot(plot) => Some(*plot),
+        }
+    }
+
+    pub(super) fn contextual_site(
+        self,
+        rules: &Ruleset,
+        current: PlotId,
+    ) -> Option<ActivationSiteContext> {
+        match self {
+            Self::Snapshot { actions, .. } => actions.activation_sites.get(&current).cloned(),
+            Self::Borrowed { game, actor, .. } => self
+                .visible(current)
+                .then(|| people::activation_site_context(rules, game, actor, current))
+                .flatten(),
+        }
     }
 }
+
+fn slot_plot(game: &Game, actor: PlayerId, city: &City, slot: &Slot) -> PlotId {
+    game.world
+        .wonders
+        .get(&slot.building)
+        .and_then(|_| {
+            game.board.ids().find(|&id| {
+                game.board.get(id).is_some_and(|tile| {
+                    tile.owner == Some(actor) && tile.wonder.as_ref() == Some(&slot.building)
+                })
+            })
+        })
+        .or_else(|| {
+            city.districts
+                .iter()
+                .filter_map(|id| game.districts.get(*id))
+                .find(|district| district.building_operational(&slot.building))
+                .map(|district| district.plot)
+        })
+        .unwrap_or(city.plot)
+}
+
 /// Evaluate target restrictions using own snapshots and observed geography only.
-fn activation(
+pub(super) fn activation(
     rules: &Ruleset,
-    o: &Observation,
-    view: &CultureObservation,
-    facts: &CultureActionFacts,
+    facts: ActivationFacts<'_>,
     p: &Person,
     d: &PersonDef,
     t: &Target,
@@ -352,50 +572,52 @@ fn activation(
             && p.charges > 0
             && people::contextual_site_allows(
                 d.activation_site,
-                o.player_id,
+                facts.actor(),
                 current,
                 t,
-                facts.activation_sites.get(&current),
+                facts.contextual_site(rules, current).as_ref(),
             );
     }
-    let Some(plot) = target_plot(rules, o, facts, d, t) else {
+    let Some(plot) = facts.target_plot(rules, d, t) else {
         return false;
     };
     if movement.is_empty()
         || p.charges == 0
-        || distance(o, current, plot) > u32::from(matches!(t, Target::Unit(_)))
+        || facts.distance(current, plot) > u32::from(matches!(t, Target::Unit(_)))
     {
         return false;
     }
     if let Ability::Works(works) = &d.ability {
-        return matches!(t,Target::Slot(s) if works.get(p.activations as usize).is_some_and(|(_,kind)|view.slots.contains(s)&&accepts(s,*kind)&&free_slot(view,s)));
+        return matches!(t,Target::Slot(s) if works.get(p.activations as usize).is_some_and(|(_,kind)|facts.slot_accepts(s,*kind)));
     }
     let Ability::Effects(effects) = &d.ability else {
         return false;
     };
     if let Some(kind) = required_district(d)
-        && !district(rules, o, t, kind).is_some_and(|d| city(o, d.city).is_some())
+        && !facts
+            .district(rules, t, kind)
+            .is_some_and(|d| facts.city(d.city).is_some())
     {
         return false;
     }
-    let target_city = target_city(o, t);
+    let target_city = facts.target_city(t);
     let mut pending_grants = Vec::new();
     effects.iter().all(|e|match e{
-        PersonEffect::Promotion{..}|PersonEffect::Formation(_)=>matches!(t,Target::Unit(id) if unit(o,*id).and_then(|u|rules.units.get(u.kind.as_str())).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}&&u.class!=UnitClass::GiantDeathRobot)&&match e{
-            PersonEffect::Formation(n)=>o.domains.tactics.as_ref().and_then(|s|s.units.get(id)).map_or(1,|u|u.formation)<n.size(),
-            _=>o.domains.tactics.as_ref().and_then(|s|s.promotion_choices.get(id)).is_some_and(|c|!c.is_empty()),
+        PersonEffect::Promotion{..}|PersonEffect::Formation(_)=>matches!(t,Target::Unit(id) if facts.unit(*id).and_then(|u|rules.units.get(u.kind.as_str())).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}&&u.class!=UnitClass::GiantDeathRobot)&&match e{
+            PersonEffect::Formation(n)=>facts.unit_formation(*id)<n.size(),
+            _=>facts.unit_can_promote(rules,*id),
         }),
-        PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>target_city.and_then(|c|city(o,c)).is_some_and(|c|matches!(c.production,Some(Production::Wonder{..}))),
-        PersonEffect::ProjectProduction(_)=>target_city.and_then(|c|city(o,c)).is_some_and(|c|matches!(&c.production,Some(Production::Project(k)) if super::people::space_project(k))),
-        PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain|PersonEffect::AbsorbCityState=>target_city.and_then(|id|o.cities.iter().find(|(c,_)|*c==id)).is_some_and(|(_,c)|o.known_players.get(&c.owner).is_some_and(|p|p.kind==PlayerKind::CityState)),
-        PersonEffect::AnnexTile=>matches!(t,Target::Plot(id) if o.known_tiles.get(id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&o.cities.iter().any(|(_,c)|c.owned.is_some()&&distance(o,c.plot,*id)<=3)),
-        PersonEffect::TileLuxury=>o.known_tiles.get(&plot).and_then(|t|t.resource.as_ref()).and_then(|k|rules.resources.get(k)).is_some_and(|r|r.class==ResourceClass::Luxury),
+        PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>target_city.and_then(|c|facts.city(c)).is_some_and(|c|matches!(c.production,Some(Production::Wonder{..}))),
+        PersonEffect::ProjectProduction(_)=>target_city.and_then(|c|facts.city(c)).is_some_and(|c|matches!(&c.production,Some(Production::Project(k)) if super::people::space_project(k))),
+        PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain|PersonEffect::AbsorbCityState=>target_city.is_some_and(|id|facts.city_state(id)),
+        PersonEffect::AnnexTile=>matches!(t,Target::Plot(id) if facts.tile(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&facts.any_city(|c|facts.distance(c.plot,*id)<=3)),
+        PersonEffect::TileLuxury=>facts.tile(plot).and_then(|t|t.resource.as_ref()).and_then(|k|rules.resources.get(k)).is_some_and(|r|r.class==ResourceClass::Luxury),
         PersonEffect::Building(base) => {
-            let key = civilization::replacement_for(rules, &o.player, ContentKind::Building, base);
+            let key = civilization::replacement_for(rules, facts.player(), ContentKind::Building, base);
             let Some(definition) = rules.buildings.get(key) else {
                 return false;
             };
-            let Some(district) = district(rules, o, t, &definition.district) else {
+            let Some(district) = facts.district(rules, t, &definition.district) else {
                 return false;
             };
             let pending = pending_grants
@@ -409,20 +631,146 @@ fn activation(
             }
             true
         }
-        PersonEffect::Spawn { unit, .. } => o.known_tiles.get(&plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
+        PersonEffect::Spawn { unit, .. } => facts.tile(plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
             tile.feature != Some(Feature::Ice)
                 && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
         }),
-        PersonEffect::NavalMelee=>o.known_tiles.get(&plot).is_some_and(query::is_navigable_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
+        PersonEffect::NavalMelee=>facts.tile(plot).is_some_and(query::is_navigable_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
         PersonEffect::Musketmen => target_city
-            .is_some_and(|id| city(o, id).is_some() || o.visible.contains(&plot))
+            .is_some_and(|id| facts.city(id).is_some() || facts.visible(plot))
             && rules.units.contains_key("musketman"),
-        PersonEffect::Relic=>matches!(t,Target::Slot(s) if view.slots.contains(s)&&accepts(s,WorkKind::Relic)&&free_slot(view,s)),
-        PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city.and_then(|c|city(o,c)).is_some(),
-        PersonEffect::DistrictBonus{..}=>district(rules,o,t,"").is_some(),
+        PersonEffect::Relic=>matches!(t,Target::Slot(s) if facts.slot_accepts(s,WorkKind::Relic)),
+        PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city.and_then(|c|facts.city(c)).is_some(),
+        PersonEffect::DistrictBonus{..}=>facts.district(rules,t,"").is_some(),
         _=>true,
     })
 }
+/// The step consumes the actor's movement allowance and two disclosed plots.
+pub(super) fn person_step_allowed(
+    rules: &Ruleset,
+    facts: crate::query::movement::observed::Facts<'_>,
+    person: &Person,
+    definition: &PersonDef,
+    to: PlotId,
+    allowance: Option<&crate::MovementPoints>,
+    published_sightings: bool,
+) -> bool {
+    use crate::query::movement::observed::Facts;
+    let Some((current, movement)) = person.on_map() else {
+        return false;
+    };
+    let (player, naval_ocean_access) = match facts {
+        Facts::Snapshot(observation) => (
+            &observation.player,
+            observation
+                .domains
+                .culture
+                .as_ref()
+                .and_then(|culture| culture.actions.as_ref())
+                .is_some_and(|actions| actions.naval_ocean_access),
+        ),
+        Facts::Borrowed {
+            player,
+            game,
+            actor,
+        } => (
+            player,
+            definition.class == Class::Admiral
+                && empire_bonus(game, actor, EmpireBonusKind::NavalOcean) > 0,
+        ),
+    };
+    let Some(tile) = facts.tile(to).filter(|_| facts.visible(to)) else {
+        return false;
+    };
+    let embarked = matches!(
+        person.location,
+        PersonLocation::OnMap { embarked: true, .. }
+    );
+    let admiral = definition.class == Class::Admiral;
+    let deck_edge = !admiral && !embarked && facts.land_edge(rules, current, to);
+    let water = query::is_water(tile) && !deck_edge;
+    if !admiral {
+        let cliff = match facts {
+            Facts::Snapshot(observation) => {
+                crate::cliffs::observed_surface_blocked(observation, current, to, embarked, water)
+            }
+            Facts::Borrowed { game, actor, .. } => {
+                crate::cliffs::known_surface_blocked(game, actor, current, to, embarked, water)
+            }
+        };
+        if cliff || !embarked && facts.deck(rules, current) && !query::is_water(tile) && !deck_edge
+        {
+            return false;
+        }
+    }
+    if let Some(from) = facts.tile(current) {
+        let step = PersonStepSurface {
+            admiral,
+            embarked,
+            deck_edge,
+        };
+        let cost = step.cost(
+            from,
+            tile,
+            facts.river(current, to),
+            facts.embark_facility(current) || facts.embark_facility(to),
+            crate::civilization::traits::has(
+                rules,
+                player,
+                crate::civilization::traits::Trait::Knarr,
+            ),
+        );
+        if step
+            .remaining_movement(tile, movement, allowance, cost)
+            .is_none()
+        {
+            return false;
+        }
+    }
+    if tile.terrain == Terrain::Mountain
+        || tile.feature == Some(Feature::Ice)
+        || water && !admiral && !player.technologies.contains("shipbuilding")
+        || tile.terrain == Terrain::Ocean
+            && !player.technologies.contains("cartography")
+            && !(admiral && naval_ocean_access)
+        || admiral
+            && (!facts.naval_edge(current, to)
+                || !water && tile.city.is_none() && !facts.naval_passage(rules, to))
+    {
+        return false;
+    }
+    let actor = facts.actor();
+    let surface = facts.deck(rules, to).then_some(!admiral && deck_edge);
+    if facts.people_at(to, |person| {
+        person.blocks(OccupancyLayer::Civilian, actor, surface)
+    }) || facts.units_at_with_publication(rules, to, published_sightings, |unit| {
+        query::great_person_slot_blocks_unit(
+            rules,
+            unit.kind,
+            unit.embarked,
+            unit.owner == actor,
+            surface,
+        )
+    }) {
+        return false;
+    }
+    tile.owner.is_none_or(|owner| {
+        owner == actor
+            || matches!(definition.id.as_str(), "matthew_perry" | "zhou_daguan")
+            || player.met.contains(&owner)
+                && match facts {
+                    Facts::Snapshot(observation) => observation
+                        .known_players
+                        .get(&owner)
+                        .is_some_and(|contact| contact.open_borders || contact.at_war),
+                    Facts::Borrowed { game, .. } => {
+                        crate::visibility::known_player(rules, game, actor, owner)
+                            .is_some_and(|contact| contact.open_borders || contact.at_war)
+                    }
+                }
+    })
+}
+
 /// Complete finite culture choices, derived exclusively from owner-safe observations.
 pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
     let (Some(view), Some(people)) = (&o.domains.culture, &o.domains.people) else {
@@ -542,99 +890,15 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             .into_iter()
             .filter(|_| !linked)
         {
-            let Some(t) = o.known_tiles.get(&to).filter(|_| o.visible.contains(&to)) else {
-                continue;
-            };
-            let edge = (current.min(to), current.max(to));
-            let embarked = match p.location {
-                PersonLocation::OnMap { embarked, .. } => embarked,
-                _ => false,
-            };
-            let deck_edge = d.class != Class::Admiral
-                && !embarked
-                && crate::bridges::observed_land_edge(rules, o, current, to);
-            if d.class != Class::Admiral
-                && (crate::cliffs::observed_surface_blocked(
-                    o,
-                    current,
-                    to,
-                    embarked,
-                    crate::query::is_water(t) && !deck_edge,
-                ) || !embarked
-                    && crate::bridges::observed_deck(rules, o, current)
-                    && !crate::query::is_water(t)
-                    && !deck_edge)
-            {
-                continue;
-            }
-            if let Some(from) = o.known_tiles.get(&current) {
-                let step = PersonStepSurface {
-                    admiral: d.class == Class::Admiral,
-                    embarked,
-                    deck_edge,
-                };
-                let cost = step.cost(
-                    from,
-                    t,
-                    o.known_river_edges.contains(&edge),
-                    o.embark_facilities.contains(&current) || o.embark_facilities.contains(&to),
-                    crate::civilization::traits::has(
-                        rules,
-                        &o.player,
-                        crate::civilization::traits::Trait::Knarr,
-                    ),
-                );
-                if step
-                    .remaining_movement(t, movement, people.person_movement_start.get(id), cost)
-                    .is_none()
-                {
-                    continue;
-                }
-            }
-            if d.class == Class::Admiral && !crate::canals::observed_naval_edge(o, current, to) {
-                continue;
-            }
-            let water = crate::query::is_water(t) && !deck_edge;
-            if t.terrain == Terrain::Mountain
-                || t.feature == Some(Feature::Ice)
-                || water
-                    && d.class != Class::Admiral
-                    && !o.player.technologies.contains("shipbuilding")
-                || t.terrain == Terrain::Ocean
-                    && !o.player.technologies.contains("cartography")
-                    && !(d.class == Class::Admiral && facts.naval_ocean_access)
-                || d.class == Class::Admiral
-                    && !water
-                    && t.city.is_none()
-                    && !crate::canals::observed_naval_passage(rules, o, to)
-            {
-                continue;
-            }
-            let surface = crate::bridges::observed_deck(rules, o, to)
-                .then_some(d.class != Class::Admiral && deck_edge);
-            if o.great_person_occupants
-                .iter()
-                .any(|p| p.plot == to && p.blocks(OccupancyLayer::Civilian, o.player_id, surface))
-                || o.units.iter().any(|(_, unit)| {
-                    unit.plot == to
-                        && query::great_person_slot_blocks_unit(
-                            rules,
-                            &unit.kind,
-                            unit.embarked,
-                            unit.owner == o.player_id,
-                            surface,
-                        )
-                })
-            {
-                continue;
-            }
-            if t.owner.is_none_or(|owner| owner == o.player_id)
-                || matches!(d.id.as_str(), "matthew_perry" | "zhou_daguan")
-                || t.owner.is_some_and(|owner| {
-                    o.known_players.get(&owner).is_some_and(|p| p.open_borders)
-                        || o.known_players.get(&owner).is_some_and(|p| p.at_war)
-                })
-            {
+            if person_step_allowed(
+                rules,
+                crate::query::movement::observed::Facts::Snapshot(o),
+                p,
+                d,
+                to,
+                people.person_movement_start.get(id),
+                true,
+            ) {
                 known.push(Command::MovePerson { person: *id, to });
             }
         }
@@ -720,7 +984,17 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             targets
         };
         for target in targets {
-            if activation(rules, o, view, facts, p, d, &target) {
+            if activation(
+                rules,
+                ActivationFacts::Snapshot {
+                    observation: o,
+                    culture: view,
+                    actions: facts,
+                },
+                p,
+                d,
+                &target,
+            ) {
                 let cmd = Command::Activate {
                     person: *id,
                     target,
@@ -985,10 +1259,7 @@ fn rock_band_options(
     }
     if !concerts.is_empty() {
         out.push(Family {
-            availability: Availability::Conditional {
-                reason: "Foreign venue buildings, parks and Music Censorship may be undisclosed"
-                    .into(),
-            },
+            availability: crate::rock_bands::concert_availability(),
             resolves: vec![],
             choices: ActionFamily::RockBand(concerts),
         });
@@ -1007,34 +1278,14 @@ fn parks(
     if o.known_tiles.get(&current).is_none_or(query::is_water) {
         return;
     }
-    // A valid four-hex diamond containing this unit has its left middle no farther than one hex.
-    for left in std::iter::once(current).chain(crate::action_space::neighbors(o, current)) {
-        let row = left.0 / o.width;
-        let h = crate::hex::Hex {
-            q: (left.0 % o.width) as i32 - ((row as i32) - (row as i32 & 1)) / 2,
-            r: row as i32,
-        };
-        let board = |h: crate::hex::Hex| -> Option<PlotId> {
-            if h.r < 0 || h.r >= o.height as i32 {
-                return None;
-            }
-            let mut col = h.q + (h.r - (h.r & 1)) / 2;
-            if o.wrap_x {
-                col = col.rem_euclid(o.width as i32)
-            }
-            (col >= 0 && col < o.width as i32)
-                .then_some(PlotId(h.r as u32 * o.width + col.max(0) as u32))
-        };
-        let shape = [
-            Some(left),
-            board(h.neighbor(0)),
-            board(h.neighbor(1)),
-            board(h.neighbor(5)),
-        ];
-        let [Some(a), Some(b), Some(c), Some(d)] = shape else {
+    let Some(geometry) = crate::hex::HexGeometry::new(o.width, o.height, o.wrap_x) else {
+        return;
+    };
+    // A diamond containing this unit has its left middle at most one hex away.
+    for left in std::iter::once(current).chain(geometry.neighbors(current)) {
+        let Some(plots) = super::national_parks::park_diamond(geometry, left) else {
             continue;
         };
-        let plots = [a, b, c, d];
         if !plots.contains(&current) || plots.iter().copied().collect::<BTreeSet<_>>().len() != 4 {
             continue;
         }
