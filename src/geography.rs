@@ -628,29 +628,41 @@ impl GroundSight {
         })
     }
 
-    pub(crate) fn unobstructed(
+    pub(crate) fn unobstructed_in_radius(
         &self,
         board: &Board,
-        from: PlotId,
-        to: PlotId,
+        from: (PlotId, Hex),
+        to: (PlotId, Hex),
+        radius: u32,
         ignore_woods: bool,
     ) -> bool {
-        sight_on_geometry(
-            self.geometry,
-            self.wrap_width,
-            from,
-            to,
-            ignore_woods,
-            |p| {
-                let tile = board.get(p)?;
-                let mountain = self
-                    .mountain_wonders
-                    .get(p.index())
-                    .copied()
-                    .unwrap_or(false);
-                Some((tile, mountain))
-            },
-        ) == Sight::Clear
+        let facts = |p: PlotId| {
+            let tile = board.get(p)?;
+            let mountain = self
+                .mountain_wonders
+                .get(p.index())
+                .copied()
+                .unwrap_or(false);
+            Some((tile, mountain))
+        };
+        // This image is within the radius. On a wide map, every other wrapped
+        // image has a horizontal displacement greater than the radius.
+        let sight = if self
+            .wrap_width
+            .is_none_or(|width| width as u32 > radius.saturating_mul(2))
+        {
+            sight_between_hexes(self.geometry, from, to, ignore_woods, facts)
+        } else {
+            sight_on_geometry(
+                self.geometry,
+                self.wrap_width,
+                from.0,
+                to.0,
+                ignore_woods,
+                facts,
+            )
+        };
+        sight == Sight::Clear
     }
 }
 
@@ -707,6 +719,16 @@ fn sight_on_geometry<'a>(
         .min_by_key(|h| a.distance(*h))
         .unwrap();
     }
+    sight_between_hexes(geometry, (from, a), (to, b), ignore_woods, facts)
+}
+
+fn sight_between_hexes<'a>(
+    geometry: HexGeometry,
+    (from, a): (PlotId, Hex),
+    (to, b): (PlotId, Hex),
+    ignore_woods: bool,
+    facts: impl Fn(PlotId) -> Option<(&'a Plot, bool)>,
+) -> Sight {
     let steps = a.distance(b);
     if steps < 2 {
         return Sight::Clear;

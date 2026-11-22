@@ -327,6 +327,46 @@ fn sight_refresh_preserves_first_wonder_on_a_wrapped_ray() {
 }
 
 #[test]
+fn sight_radius_matches_canonical_rays_on_narrow_and_wide_boards() {
+    let (rules, mut game, player) = fixture();
+    let range = rules.units["scout"].sight;
+    for (width, wrap_x) in [(1, true), (4, true), (5, true), (12, true), (12, false)] {
+        game.board = Board::new(width, 6, wrap_x, Plot::default());
+        game.units = Store::default();
+        game.players.get_mut(player).unwrap().units.clear();
+        for (index, tile) in game.board.plots.iter_mut().enumerate() {
+            tile.hills = index % 5 == 3;
+            tile.feature = (index % 3 == 2).then_some(Feature::Woods);
+        }
+        let observer = unit(&mut game, player, "scout", (0, 1));
+        let source = game.units.get(observer).unwrap().plot;
+        for sentry in [false, true] {
+            if sentry {
+                game.units
+                    .get_mut(observer)
+                    .unwrap()
+                    .promotions
+                    .insert("sentry".into());
+            }
+            let expected = game
+                .board
+                .ids()
+                .filter(|&plot| {
+                    game.board.distance(source, plot).unwrap() <= range
+                        && line_of_sight_with_woods(&game, source, plot, sentry)
+                })
+                .collect();
+            c6_sim::visibility::refresh_visibility(&rules, &mut game);
+            assert_eq!(
+                game.players.get(player).unwrap().visible,
+                expected,
+                "width={width}, wrap_x={wrap_x}, sentry={sentry}"
+            );
+        }
+    }
+}
+
+#[test]
 fn appeal_is_pure_and_changes_after_adjacent_development() {
     let (r, mut g, _) = fixture();
     let a = at(&g, 2, 3);

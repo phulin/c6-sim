@@ -497,6 +497,53 @@ across these two repetitions. Both builds also produced matching summaries and
 byte-identical final snapshots after resuming the same 48×32 Renaissance start
 checkpoint for 900 actions. The snapshots include all RNG streams.
 
+## Sight and cliff geometry
+
+```sh
+cargo build --locked --release --bin c6-sim --example query_bench
+taskset -c 10 target/release/examples/query_bench 120
+taskset -c 10 target/release/examples/query_bench 120 --city-yield-settlement
+taskset -c 10 target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 2 --city-states 2 --barbarians true --games 2 --benchmark --json
+```
+
+A CPU-clock sample of stock self-play at `37ebbb4` placed 2.19% of samples
+in cliff recording and 1.22% in ground ray checks. Visibility refresh reuses
+the unwrapped axial target of each radius candidate when it is the unique
+shortest image. Narrow wrapped boards retain the existing ray selection. Cliff
+recording scans the directions that can reach higher plot IDs, including the
+horizontal wrap seam. Known cliff edges are updated only while both endpoints
+are observed together.
+
+On 2026-11-22, default release builds at `37ebbb4` and with these changes ran
+`query_bench 120` three times each, interleaved on vCPU 10 of the AMD EPYC 7642
+guest with rustc 1.98.1. Legal-command and known-tile counts matched, and the
+probe's RNG assertions passed.
+
+| Board | Total units | Baseline refresh µs, median (range) | Updated refresh µs, median (range) |
+| --- | --- | --- | --- |
+| 24×16 | 10 | 55.91 (54.59–56.65) | 51.45 (50.98–52.71) |
+| 24×16 | 74 | 468.91 (467.60–493.80) | 450.73 (445.11–464.26) |
+| 24×16 | 266 | 916.33 (882.86–941.70) | 867.05 (865.66–882.29) |
+| 48×32 | 10 | 62.22 (60.66–64.45) | 60.76 (58.21–61.68) |
+| 48×32 | 74 | 642.00 (627.59–652.87) | 595.62 (591.83–602.46) |
+| 48×32 | 266 | 2,285.84 (2,252.82–2,308.43) | 2,186.22 (2,166.97–2,208.31) |
+
+Median refresh time fell by 2–8%. Timing ranges overlapped on the 48×32
+starting fixture. Development builds ran concurrently on the shared host.
+
+The End Turn probe used three interleaved trials of 120 executions per fixture
+on the same vCPU. The one-city fixture's median fell from 293.94 µs
+(287.49–399.28) to 273.48 µs (271.91–276.53). The 16-city fixture's median was
+5,409.59 µs (5,367.67–5,592.69) at baseline and 5,499.56 µs
+(5,486.81–5,556.05) with the update. Both fixtures' ordered checksums of the
+command report and resulting game matched across all trials.
+
+Three interleaved CLI runs per build completed 10,710 actions across seeds 1
+and 2. The baseline median was 22.348 seconds (22.137–22.893) and the updated
+median was 22.356 seconds (22.350–22.584). Both builds produced matching CLI
+summaries and byte-identical final in-memory snapshots for those games and a
+900-action 48×32 Renaissance start. The snapshots include all RNG streams.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,
@@ -508,9 +555,9 @@ checkpoint for 900 actions. The snapshots include all RNG streams.
   dense naval or district combat is a concern.
 - Every accepted command refreshes sight and known tiles for every player,
   including commands that do not change map visibility. With more entities this
-  repeats radius sets, tree inserts, terrain clones and entity scans. A narrow
-  command-effect classification is the next candidate; it must retain updates
-  for movement, conquest, new units, resource reveals and changed visible tiles.
+  repeats radius sets, tree inserts, terrain clones and entity scans. Skipping a
+  refresh would require accounting for public `Game` edits and synchronous
+  effects such as research boost quests that can change City-State suzerainty.
 - Observations now move knowledge and visibility out of their cloned player into
   the top-level fields, eliminating duplicate tree copies. This is documented in
   `Observation`; policies use the top-level maps. Observation cost still scales

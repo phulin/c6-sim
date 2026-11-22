@@ -761,7 +761,6 @@ impl CliffSight {
                 *mark |= Self::VISIBLE;
             }
         }
-        let mut neighbors = [PlotId(0); 6];
         for &a in visible {
             let Some(mark) = self.marks.get_mut(a.index()) else {
                 continue;
@@ -769,13 +768,22 @@ impl CliffSight {
             // Clear sight in PlotId order to visit each edge from its lower endpoint.
             *mark &= !Self::VISIBLE;
             let cliff_start = *mark & Self::CLIFF_START != 0;
-            for &b in geometry.neighbors_into(a, &mut neighbors) {
-                if self
-                    .marks
-                    .get(b.index())
-                    .map_or_else(|| visible.contains(&b), |mark| mark & Self::VISIBLE != 0)
+            let Some(hex) = geometry.hex(a) else {
+                continue;
+            };
+            // Plots in the two directions toward the previous row always have
+            // lower IDs. Both horizontal directions can reach a higher ID
+            // when the board wraps.
+            for direction in [0, 3, 4, 5] {
+                if let Some(b) = geometry.id_at(hex.neighbor(direction))
+                    && b > a
+                    && self
+                        .marks
+                        .get(b.index())
+                        .map_or_else(|| visible.contains(&b), |mark| mark & Self::VISIBLE != 0)
                 {
                     // Plots without outgoing cliff edges need no search of the board's set.
+                    // Wrapped duplicates on narrow maps record the same edge value.
                     known.insert((a, b), cliff_start && board.cliff_edges.contains(&(a, b)));
                 }
             }
@@ -832,18 +840,21 @@ fn reveal_radius(
     let Some(hex) = geometry.hex(center) else {
         return;
     };
-    let radius = radius as i32;
-    for dq in -radius..=radius {
-        for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
-            if let Some(p) = geometry.id_at(crate::hex::Hex {
+    let offset = radius as i32;
+    for dq in -offset..=offset {
+        for dr in (-offset).max(-dq - offset)..=offset.min(-dq + offset) {
+            let target = crate::hex::Hex {
                 q: hex.q + dq,
                 r: hex.r + dr,
-            }) && !visible.contains(p)
+            };
+            if let Some(p) = geometry.id_at(target)
+                && !visible.contains(p)
                 && (matches!(line, SightLine::Flying)
-                    || ground_sight.unobstructed(
+                    || ground_sight.unobstructed_in_radius(
                         board,
-                        center,
-                        p,
+                        (center, hex),
+                        (p, target),
+                        radius,
                         matches!(line, SightLine::ThroughWoods),
                     ))
             {
@@ -1364,6 +1375,29 @@ impl<'a> UnitSight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cliff_sight_records_every_visible_edge_on_small_boards() {
+        for (width, wrap_x) in [(1, true), (2, true), (3, true), (5, true), (5, false)] {
+            let board = crate::hex::Board::new(width, 4, wrap_x, Plot::default());
+            let mut cliff_sight = CliffSight::new(&board);
+            for hidden_remainder in 0..4 {
+                let visible: BTreeSet<_> = board
+                    .ids()
+                    .filter(|plot| plot.0 % 4 != hidden_remainder)
+                    .collect();
+                let expected = visible
+                    .iter()
+                    .flat_map(|&a| board.neighbors(a).into_iter().map(move |b| (a, b)))
+                    .filter(|&(a, b)| a < b && visible.contains(&b))
+                    .map(|edge| (edge, false))
+                    .collect();
+                let mut known = BTreeMap::new();
+                cliff_sight.record(&board, &visible, &mut known);
+                assert_eq!(known, expected);
+            }
+        }
+    }
 
     #[test]
     fn wrapped_cliff_knowledge_updates_only_when_both_endpoints_are_visible() {
