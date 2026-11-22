@@ -300,7 +300,7 @@ mod tests {
         drop(session);
         let player = sim.game.players.get_mut(actor).unwrap();
         if found_city {
-            player.gold = 10_000;
+            player.gold = 100_000;
         }
         let mut template = None;
         for id in &player.units {
