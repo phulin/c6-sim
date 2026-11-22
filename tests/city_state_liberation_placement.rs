@@ -121,7 +121,7 @@ fn military_placement_uses_suzerainty_and_keeps_lawful_outer_ring_units() {
     let outer_unit = unit(&mut sim, LIBERATOR.0, "archer", outer[0]);
     let wartime_visitor = unit(&mut sim, OCCUPIER.0, "archer", outer[1]);
     let attacker = capture(&mut sim, city);
-    let rng = sim.game.rng.clone();
+    let mut expected_rng = sim.game.rng.clone();
 
     assert_eq!(placements(&liberate(&mut sim, city)), 1);
     assert_eq!(sim.game.cities.get(city).unwrap().owner, FOUNDER);
@@ -135,7 +135,11 @@ fn military_placement_uses_suzerainty_and_keeps_lawful_outer_ring_units() {
     assert_eq!(at(&sim, outer_unit), outer[0]);
     assert_eq!(at(&sim, wartime_visitor), outer[1]);
     assert_eq!(at(&sim, attacker), outer[2]);
-    assert_eq!(sim.game.rng, rng);
+    // The three Envoy border grants each have a tied winning score.
+    for _ in 0..3 {
+        expected_rng.gameplay.next_u64();
+    }
+    assert_eq!(sim.game.rng, expected_rng);
 }
 
 #[test]
