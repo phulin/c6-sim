@@ -292,47 +292,58 @@ fn recover_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let unit = game.units.get(id).unwrap();
     let actor = unit.owner;
     let definition = rules.units.get(&unit.kind);
-    let heal_base = if definition.is_some_and(|d| d.domain == crate::rules::Domain::Air) {
+    let air_base = if definition.is_some_and(|d| d.domain == crate::rules::Domain::Air) {
         let Some(amount) = crate::air::recovery_base(rules, game, id) else {
             return;
         };
-        amount
+        Some(amount)
     } else {
-        crate::territory::healing_base(game, actor, unit.plot)
+        None
     };
-    let territory = game.board.get(unit.plot).and_then(|p| p.owner);
-    let territory_class = crate::territory::from_game(game, actor, territory);
-    let sea = definition.is_some_and(|d| d.domain == crate::rules::Domain::Sea);
-    let can_heal = definition.is_none_or(|d| d.class != crate::rules::UnitClass::Religious)
-        && crate::unit_economy::can_heal(rules, game, id)
-        && (territory == Some(actor)
-            || !crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
-                effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
-            }))
-        && (!(sea || unit.embarked)
-            || territory_class.is_friendly()
-            || crate::geography::healing_bonus(game, id) >= 100
-            || (sea
-                && (crate::tactics::heals_neutral_sea(game, id)
-                    || crate::civilization::complete::heals_neutral_sea(rules, game, id))));
-    let full_heal = sea && city_naval_full_heal(rules, game, actor, unit.plot);
-    let active_heal = crate::tactics::heals_after_attack(game, id);
-    let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
-        + crate::religion::healing_bonus(rules, game, unit)
-        + crate::culture::healing_bonus(rules, game, id)
-        + crate::geography::healing_bonus(game, id)
-        + crate::congress::emergency_healing(game, actor, unit.plot);
-    let unit = game.units.get_mut(id).unwrap();
-    let rested = unit.activity == crate::model::UnitActivity::Idle;
-    if can_heal && (rested || active_heal) {
-        // The district changes recovery amount, not the need to spend a turn
-        // resting (or have an explicit capability that allows active healing).
-        unit.hp = if full_heal && (rested || active_heal) {
-            100
-        } else {
-            (unit.hp + heal_base + heal_bonus).min(100)
-        };
+    if definition.is_some_and(|d| d.class == crate::rules::UnitClass::Religious)
+        || !crate::unit_economy::can_heal(rules, game, id)
+        || (unit.activity != crate::model::UnitActivity::Idle
+            && !crate::tactics::heals_after_attack(game, id))
+    {
+        return;
     }
+    let territory = game.board.get(unit.plot).and_then(|p| p.owner);
+    if territory != Some(actor)
+        && crate::ordinary_content::active_policy_effects(rules, game, actor).any(|effect| {
+            effect == &crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
+        })
+    {
+        return;
+    }
+    let sea = definition.is_some_and(|d| d.domain == crate::rules::Domain::Sea);
+    let geography_bonus = if (sea || unit.embarked)
+        && !crate::territory::from_game(game, actor, territory).is_friendly()
+    {
+        let bonus = crate::geography::healing_bonus(game, id);
+        if bonus < 100
+            && !(sea
+                && (crate::tactics::heals_neutral_sea(game, id)
+                    || crate::civilization::complete::heals_neutral_sea(rules, game, id)))
+        {
+            return;
+        }
+        Some(bonus)
+    } else {
+        None
+    };
+    let hp = if sea && city_naval_full_heal(rules, game, actor, unit.plot) {
+        100
+    } else {
+        let heal_base =
+            air_base.unwrap_or_else(|| crate::territory::healing_base(game, actor, unit.plot));
+        let heal_bonus = crate::tactics::heal_bonus(rules, game, id)
+            + crate::religion::healing_bonus(rules, game, unit)
+            + crate::culture::healing_bonus(rules, game, id)
+            + geography_bonus.unwrap_or_else(|| crate::geography::healing_bonus(game, id))
+            + crate::congress::emergency_healing(game, actor, unit.plot);
+        (unit.hp + heal_base + heal_bonus).min(100)
+    };
+    game.units.get_mut(id).unwrap().hp = hp;
 }
 
 fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {

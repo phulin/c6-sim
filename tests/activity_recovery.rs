@@ -166,6 +166,23 @@ fn idle_skip_and_fortify_recover_and_stance_accumulates_only_on_idle_activation(
 }
 
 #[test]
+fn signed_land_healing_applies_to_a_full_health_unit() {
+    let (mut sim, _, _, plot) = fixture();
+    let id = unit(&mut sim, OWNER, "warrior", plot, 100);
+    sim.game
+        .systems
+        .culture
+        .people_effects
+        .empire
+        .entry(OWNER)
+        .or_default()
+        .insert(c6_sim::culture::EmpireBonusKind::LandHealing, -30);
+
+    activate(&mut sim, OWNER);
+    assert_eq!(sim.game.units.get(id).unwrap().hp, 85);
+}
+
+#[test]
 fn move_then_fortify_cannot_restore_rest_and_snapshot_continues_identically() {
     let (mut sim, _, _, plot) = fixture();
     let id = unit(&mut sim, OWNER, "warrior", plot, 40);
