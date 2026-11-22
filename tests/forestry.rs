@@ -537,17 +537,17 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
         .find(|id| game.units.get(*id).unwrap().kind == "settler")
         .unwrap();
     let plot = game.units.get(settler).unwrap().plot;
-    let observer = game.players.insert(Player {
-        kind: PlayerKind::Barbarian,
-        alive: true,
-        met: [actor].into(),
-        ..Default::default()
-    });
     assert_eq!(game.board.get(plot).unwrap().owner, None);
     game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     game.board.get_mut(plot).unwrap().original_vegetation =
         OriginalVegetation::Intact(VegetationKind::Woods);
     let mut sim = Simulator::new(rules, game).unwrap();
+    let observer = sim.game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        met: [actor].into(),
+        ..Default::default()
+    });
     sim.execute(
         actor,
         Command::FoundCity {
