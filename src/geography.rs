@@ -812,18 +812,18 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
     } else {
         None
     };
+    let mut neighbor_ids = [PlotId(0); 6];
+    let neighbors = game.board.neighbors_into(plot, &mut neighbor_ids);
     let mut score = i32::from(p.appeal) + fixed.unwrap_or(0);
     if fixed.is_none() {
         score += i32::from(p.river);
-        if game
-            .board
-            .neighbors(plot)
+        if neighbors
             .iter()
             .any(|n| water(game.board.get(*n).unwrap().terrain))
         {
             score += 1
         }
-        for n in game.board.neighbors(plot) {
+        for &n in neighbors {
             let t = game.board.get(n).unwrap();
             if let Some((_, k)) = natural_wonder_at(game, n) {
                 score += i32::from(definition(k).adjacent_appeal);
@@ -838,11 +838,15 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
                 Some(feature) if feature.is_fire_affected() => -1,
                 _ => 0,
             };
-            if let Some(i) = &t.improvement
-                && !i.pillaged
-            {
+            let district = t.district.and_then(|id| game.districts.get(id));
+            score -= i32::from(
+                t.improvement.as_ref().is_some_and(|i| i.pillaged)
+                    || district.is_some_and(|d| d.pillaged),
+            );
+            if let Some(i) = &t.improvement {
                 score += match i.kind.as_str() {
                     "mine" | "quarry" | "oil_well" | "offshore_oil_rig" | "airstrip" => -1,
+                    _ if i.pillaged => 0,
                     "city_park" => 2,
                     "sphinx" => 2,
                     "golf_course" => 1,
@@ -855,13 +859,15 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
             if t.wonder.is_some() {
                 score += 1
             }
-            if let Some(d) = t.district.and_then(|id| game.districts.get(id)) {
+            if let Some(d) = district {
                 score += match d.kind.as_str() {
                     "holy_site"
                     | "theater_square"
                     | "entertainment_complex"
                     | "water_park"
-                    | "preserve" => 1,
+                    | "preserve"
+                    | "dam"
+                    | "canal" => 1,
                     "industrial_zone" | "encampment" | "aerodrome" | "spaceport" => -1,
                     _ => 0,
                 };
@@ -870,9 +876,7 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
     }
     if let Some(owner) = p.owner.and_then(|o| game.players.get(o)) {
         if fixed.is_none() && owner.civilization == "brazil" {
-            score += 2 * game
-                .board
-                .neighbors(plot)
+            score += 2 * neighbors
                 .iter()
                 .filter(|n| {
                     game.board
@@ -884,9 +888,7 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
         if fixed.is_none()
             && (owner.leader == "cleopatra_ptolemaic" || owner.leader == "ptolemaic_cleopatra")
         {
-            score += 2 * game
-                .board
-                .neighbors(plot)
+            score += 2 * neighbors
                 .iter()
                 .filter(|n| {
                     game.board

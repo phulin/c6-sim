@@ -383,11 +383,56 @@ fn appeal_is_pure_and_changes_after_adjacent_development() {
         pillaged: false,
     });
     assert_eq!(appeal(&r, &g, a), -1);
+    let mine = g.board.get_mut(n).unwrap().improvement.as_mut().unwrap();
+    mine.pillaged = true;
+    assert_eq!(appeal_value(&g, a), -2);
+    let mine = g.board.get_mut(n).unwrap().improvement.as_mut().unwrap();
+    mine.pillaged = false;
+    assert_eq!(appeal_value(&g, a), -1);
     assert_eq!(g.rng, rng);
     let (r, mut g, _) = fixture();
     put(&mut g, NaturalWonder::CliffsOfDover);
     assert!(appeal(&r, &g, at(&g, 2, 3)) >= 4);
     assert_eq!(appeal(&r, &g, at(&g, 3, 3)), 5);
+}
+#[test]
+fn dams_and_canals_each_raise_adjacent_appeal() {
+    let (_, mut game, _) = fixture();
+    let plot = at(&game, 2, 3);
+    let dam = at(&game, 3, 3);
+    let canal = at(&game, 1, 3);
+    game.board.get_mut(dam).unwrap().feature = Some(Feature::Floodplains);
+    assert_eq!(appeal_value(&game, plot), -1);
+    for (site, kind, expected) in [(dam, "dam", 0), (canal, "canal", 1)] {
+        let district = game.districts.insert(District {
+            kind: kind.into(),
+            plot: site,
+            ..Default::default()
+        });
+        game.board.get_mut(site).unwrap().district = Some(district);
+        assert_eq!(appeal_value(&game, plot), expected);
+    }
+}
+#[test]
+fn pillaged_improvements_and_districts_each_lower_adjacent_appeal() {
+    let (_, mut game, _) = fixture();
+    let plot = at(&game, 2, 3);
+    let farm = at(&game, 3, 3);
+    let industrial_zone = at(&game, 1, 3);
+    let district = game.districts.insert(District {
+        kind: "industrial_zone".into(),
+        plot: industrial_zone,
+        ..Default::default()
+    });
+    game.board.get_mut(industrial_zone).unwrap().district = Some(district);
+    assert_eq!(appeal_value(&game, plot), -1);
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(appeal_value(&game, plot), -2);
+    game.board.get_mut(farm).unwrap().improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: true,
+    });
+    assert_eq!(appeal_value(&game, plot), -3);
 }
 #[test]
 fn observer_does_not_leak_hidden_continents_or_wonder_footprints() {
