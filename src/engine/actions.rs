@@ -142,6 +142,7 @@ pub(super) enum PreparedAction<'r, C> {
     DefectionResponse(crate::diplomacy::DefectionResponse),
     LevyArmy(crate::diplomacy::LevyPlan),
     Governor(crate::diplomacy::GovernorPlan),
+    SendEnvoy(crate::diplomacy::EnvoyDispatch),
     CongressBallot(crate::congress::BallotPlan),
     CongressEmergency(crate::congress::EmergencyPlan),
     Environment(crate::environment::Plan<'r>),
@@ -794,6 +795,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::diplomacy::GovernorPlan::prepare(game, actor, cmd)
                 .map(PreparedAction::Governor);
         }
+        Command::System(
+            SystemCommand::Diplomacy(crate::diplomacy::Command::SendEnvoy { city_state })
+            | SystemCommand::SendEnvoy { city_state },
+        ) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::EnvoyDispatch::prepare(rules, game, actor, *city_state)
+                .map(PreparedAction::SendEnvoy);
+        }
         Command::System(SystemCommand::Congress(
             cmd
             @ (crate::congress::Command::Vote { .. } | crate::congress::Command::Abstain { .. }),
@@ -1280,6 +1289,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Governor(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::SendEnvoy(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::CongressBallot(plan) => {

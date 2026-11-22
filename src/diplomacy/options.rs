@@ -127,14 +127,13 @@ pub(super) fn observe_eligibility(
             })
             .collect(),
         wartime_envoy_targets: peers
-            .keys()
-            .copied()
-            .filter(|&target| {
-                game.players
-                    .get(target)
-                    .is_some_and(|p| p.alive && p.kind == PlayerKind::CityState)
-                    && aligned_war_suzerain(game, actor, target).is_some()
+            .iter()
+            .filter(|&(&target, peer)| {
+                peer.relation.at_war
+                    && is_living_city_state(game, target)
+                    && aligned_enemy_suzerain(game, actor, target).is_some()
             })
+            .map(|(&target, _)| target)
             .collect(),
         peers,
         incidents: state
@@ -387,9 +386,9 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
             continue;
         };
         if known.kind == PlayerKind::CityState {
-            if (!known.at_war || view.eligibility.wartime_envoy_targets.contains(&target))
-                && o.player.unassigned_envoys > 0
-            {
+            if can_dispatch_envoy(o.player.unassigned_envoys, known.at_war, || {
+                view.eligibility.wartime_envoy_targets.contains(&target)
+            }) {
                 finite(
                     &mut out,
                     Command::SendEnvoy { city_state: target },

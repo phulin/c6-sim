@@ -1,12 +1,14 @@
 use c6_sim::{
     Command, MovementPoints, Simulator,
+    action_space::Availability,
     congress::{self, Agenda, Resolution, Session, Side, Target},
     content::stock_ruleset,
     diplomacy::{self, Command as DiplomaticCommand, GovernorKind, Promotion},
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, Game, Governor, Plot, Terrain, Unit},
+    model::{City, Diplomacy, Game, Governor, Plot, Terrain, Unit},
     setup::{GameConfig, new_game},
+    systems::{SystemCommand, is_at_war},
 };
 
 const FORMER: PlayerId = PlayerId(0);
@@ -213,6 +215,113 @@ fn war_with_the_new_suzerain_preserves_access_after_city_state_alignment() {
     assert_eq!(diplomacy::suzerain(&sim.game, CITY_STATE), Some(RIVAL));
     assert!(c6_sim::systems::is_at_war(&sim.game, FORMER, CITY_STATE));
     assert_eq!(sim.game.units.get(warrior).unwrap().plot, BORDER);
+}
+
+#[test]
+fn aligned_wartime_dispatch_ends_the_war_and_expels_the_former_suzerains_unit() {
+    let (mut sim, host) = fixture();
+    sim.game.active_player = RIVAL;
+    let rival = sim.game.players.get_mut(RIVAL).unwrap();
+    rival.civics.remove("early_empire");
+    rival.unassigned_envoys = 1;
+    let warrior = unit(&mut sim.game, FORMER, "warrior", BORDER);
+    let border_tiles = sim.game.cities.get(host).unwrap().territory.len();
+    diplomacy::apply_checked(
+        &sim.rules,
+        &mut sim.game,
+        RIVAL,
+        DiplomaticCommand::DeclareWar {
+            target: FORMER,
+            casus_belli: diplomacy::CasusBelli::Surprise,
+        },
+    )
+    .unwrap();
+
+    let envoy = DiplomaticCommand::SendEnvoy {
+        city_state: CITY_STATE,
+    };
+    let dispatched = Command::System(SystemCommand::Diplomacy(envoy.clone()));
+    let war_key = Diplomacy::key(RIVAL, CITY_STATE);
+    assert_eq!(sim.game.systems.diplomacy.aligned_wars[&war_key], FORMER);
+    assert!(is_at_war(&sim.game, RIVAL, CITY_STATE));
+    assert!(!diplomacy::has_open_borders(
+        &sim.rules, &sim.game, CITY_STATE, RIVAL
+    ));
+    assert!(diplomacy::has_open_borders(
+        &sim.rules, &sim.game, CITY_STATE, FORMER
+    ));
+    let frame = sim.decision_frame().unwrap();
+    assert_eq!(
+        frame.action_space().availability(&dispatched),
+        Some(&Availability::Known)
+    );
+
+    let mut direct_war = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    direct_war
+        .game
+        .systems
+        .diplomacy
+        .aligned_wars
+        .remove(&war_key);
+    assert!(
+        !direct_war
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&dispatched)
+    );
+    assert!(direct_war.execute(RIVAL, dispatched.clone()).is_err());
+    assert!(
+        diplomacy::apply_checked(&sim.rules, &mut direct_war.game, RIVAL, envoy.clone()).is_err()
+    );
+    let p = direct_war.game.players.get(RIVAL).unwrap();
+    assert_eq!((p.unassigned_envoys, p.envoys[&CITY_STATE]), (1, 2));
+
+    let mut standalone = sim.game.clone();
+    let events = diplomacy::apply_checked(&sim.rules, &mut standalone, RIVAL, envoy).unwrap();
+    assert_eq!(
+        events,
+        [
+            "A unit was expelled after losing suzerainty",
+            "Diplomatic action completed",
+        ]
+    );
+    let mut legacy = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    sim.execute(RIVAL, dispatched).unwrap();
+    legacy
+        .execute(
+            RIVAL,
+            Command::System(SystemCommand::SendEnvoy {
+                city_state: CITY_STATE,
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        legacy.snapshot_json().unwrap()
+    );
+
+    for game in [&standalone, &sim.game] {
+        let p = game.players.get(RIVAL).unwrap();
+        assert_eq!((p.unassigned_envoys, p.envoys[&CITY_STATE]), (0, 3));
+        assert!(is_at_war(game, RIVAL, FORMER));
+        assert!(!is_at_war(game, RIVAL, CITY_STATE));
+        assert_eq!(diplomacy::suzerain(game, CITY_STATE), None);
+        assert!(!diplomacy::has_open_borders(
+            &sim.rules, game, CITY_STATE, FORMER
+        ));
+        assert!(diplomacy::has_open_borders(
+            &sim.rules, game, CITY_STATE, RIVAL
+        ));
+        assert_ne!(game.units.get(warrior).unwrap().plot, BORDER);
+        assert_eq!(game.cities.get(host).unwrap().territory.len(), border_tiles);
+    }
 }
 
 #[test]

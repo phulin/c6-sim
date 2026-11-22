@@ -255,14 +255,13 @@ fn contact(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
             .is_some_and(|p| p.alive && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
 }
 
-fn aligned_war_suzerain(game: &Game, actor: PlayerId, city_state: PlayerId) -> Option<PlayerId> {
-    use crate::systems::is_at_war;
+fn aligned_enemy_suzerain(game: &Game, actor: PlayerId, city_state: PlayerId) -> Option<PlayerId> {
     game.systems
         .diplomacy
         .aligned_wars
         .get(&Diplomacy::key(actor, city_state))
         .copied()
-        .filter(|&suzerain| is_at_war(game, actor, city_state) && is_at_war(game, actor, suzerain))
+        .filter(|&suzerain| is_at_war(game, actor, suzerain))
 }
 /// The issuer owns the resulting quest-offer grant; recipient private state is
 /// used here only to establish that grant, never exposed as a foreign inventory.
@@ -480,6 +479,9 @@ pub fn validate(
         | Command::PromoteGovernor { .. } => {
             return GovernorPlan::prepare(game, actor, cmd).map(|_| ());
         }
+        Command::SendEnvoy { city_state } => {
+            return EnvoyDispatch::validate(game, actor, *city_state).map(|_| ());
+        }
         _ => {}
     }
     let p = diplomatic_actor(game, actor)?;
@@ -513,18 +515,6 @@ pub fn validate(
             target,
             casus_belli,
         } => validate_war(game, actor, *target, *casus_belli),
-        Command::SendEnvoy { city_state } => {
-            if p.unassigned_envoys == 0
-                || !contact(game, actor, *city_state)
-                || game.players.get(*city_state).unwrap().kind != PlayerKind::CityState
-                || (crate::systems::is_at_war(game, actor, *city_state)
-                    && aligned_war_suzerain(game, actor, *city_state).is_none())
-            {
-                Err("cannot send envoy".into())
-            } else {
-                Ok(())
-            }
-        }
         Command::Propose { .. }
         | Command::SendMission { .. }
         | Command::Withdraw { .. }
@@ -535,7 +525,8 @@ pub fn validate(
         | Command::RespondPromise { .. }
         | Command::AppointGovernor { .. }
         | Command::AssignGovernor { .. }
-        | Command::PromoteGovernor { .. } => unreachable!(),
+        | Command::PromoteGovernor { .. }
+        | Command::SendEnvoy { .. } => unreachable!(),
     }
 }
 
@@ -904,15 +895,10 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             };
         }
         Command::SendEnvoy { city_state } => {
-            let p = game.players.get_mut(actor).unwrap();
-            p.unassigned_envoys -= 1;
-            events.extend(place_envoys(
-                _rules,
-                game,
-                actor,
-                city_state,
-                EnvoyAward::Dispatch,
-            ));
+            return match EnvoyDispatch::prepare(_rules, game, actor, city_state) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("envoy dispatch rejected: {e}")],
+            };
         }
         Command::IssueQuest { target, quest } => {
             ensure_city_states(game);
@@ -1707,6 +1693,9 @@ pub fn apply_checked(
         | Command::PromoteGovernor { .. }) => {
             GovernorPlan::prepare(game, actor, &command)?.apply(rules, game)
         }
+        Command::SendEnvoy { city_state } => {
+            EnvoyDispatch::prepare(rules, game, actor, city_state)?.apply(rules, game)
+        }
         command => {
             validate(rules, game, actor, &command)?;
             apply(rules, game, actor, command)
@@ -1716,6 +1705,63 @@ pub fn apply_checked(
     crate::culture::reconcile_archaeologists(rules, game);
     Ok(events)
 }
+
+fn can_dispatch_envoy(
+    unassigned_envoys: u32,
+    at_war: bool,
+    has_wartime_alignment: impl FnOnce() -> bool,
+) -> bool {
+    unassigned_envoys > 0 && (!at_war || has_wartime_alignment())
+}
+
+pub(crate) struct EnvoyDispatch(EnvoyPlacement);
+
+impl EnvoyDispatch {
+    fn validate(game: &Game, actor: PlayerId, city_state: PlayerId) -> Result<&Player, String> {
+        let p = diplomatic_actor(game, actor)?;
+        require_diplomatic_actor_kind(p, false)?;
+        if !p.met.contains(&city_state)
+            || !is_living_city_state(game, city_state)
+            || !can_dispatch_envoy(
+                p.unassigned_envoys,
+                is_at_war(game, actor, city_state),
+                || aligned_enemy_suzerain(game, actor, city_state).is_some(),
+            )
+        {
+            return Err("cannot send envoy".into());
+        }
+        Ok(p)
+    }
+
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        city_state: PlayerId,
+    ) -> Result<Self, String> {
+        let p = Self::validate(game, actor, city_state)?;
+        Ok(Self(prepare_envoy_placement(
+            rules,
+            game,
+            actor,
+            p,
+            city_state,
+            EnvoyAward::Dispatch,
+        )))
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self(placement) = self;
+        game.players
+            .get_mut(placement.actor)
+            .unwrap()
+            .unassigned_envoys -= 1;
+        let mut events = apply_envoy_placement(rules, game, placement);
+        finish_action(rules, game, &mut events);
+        events
+    }
+}
+
 #[derive(Clone, Copy)]
 enum EnvoyAward {
     Dispatch,
@@ -1790,12 +1836,31 @@ fn place_envoys(
     let Some(p) = game.players.get(actor) else {
         return Vec::new();
     };
+    let placement = prepare_envoy_placement(rules, game, actor, p, city_state, award);
+    apply_envoy_placement(rules, game, placement)
+}
+
+struct EnvoyPlacement {
+    actor: PlayerId,
+    city_state: PlayerId,
+    previous_suzerain: Option<PlayerId>,
+    previous_access: bool,
+    actual: u32,
+    border_tiles: u32,
+}
+
+fn prepare_envoy_placement(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    p: &Player,
+    city_state: PlayerId,
+    award: EnvoyAward,
+) -> EnvoyPlacement {
     let previous_suzerain = suzerain(game, city_state);
-    let previous_access = previous_suzerain
-        .filter(|&major| {
-            is_living_city_state(game, city_state) && !is_at_war(game, city_state, major)
-        })
-        .map(|major| (city_state, major));
+    let previous_access = previous_suzerain.is_some_and(|major| {
+        is_living_city_state(game, city_state) && !is_at_war(game, city_state, major)
+    });
     let previous = p.envoys.get(&city_state).copied().unwrap_or(0);
     let count = match award {
         EnvoyAward::Dispatch | EnvoyAward::Quest => 1,
@@ -1821,22 +1886,45 @@ fn place_envoys(
         EnvoyAward::Liberation(count) => count,
     };
     use crate::ordinary_content::{PolicyEffect, active_policy_effects};
-    let league = previous == 0
-        && active_policy_effects(rules, game, actor)
-            .any(|effect| effect == &PolicyEffect::FirstEnvoyDouble);
-    let containment = active_policy_effects(rules, game, actor)
-        .any(|effect| effect == &PolicyEffect::DifferentGovernmentEnvoyDouble)
-        && previous_suzerain
-            .filter(|&s| s != actor)
-            .and_then(|s| game.players.get(s))
-            .is_some_and(|q| q.government != p.government);
-    let policy_multiplier = if league || containment { 2 } else { 1 };
+    let different_government = previous_suzerain
+        .filter(|&s| s != actor)
+        .and_then(|s| game.players.get(s))
+        .is_some_and(|q| q.government != p.government);
+    let doubles_envoys = active_policy_effects(rules, game, actor).any(|effect| match effect {
+        PolicyEffect::FirstEnvoyDouble => previous == 0,
+        PolicyEffect::DifferentGovernmentEnvoyDouble => different_government,
+        _ => false,
+    });
+    let policy_multiplier = if doubles_envoys { 2 } else { 1 };
     let actual = count
         .saturating_mul(policy_multiplier)
         .saturating_mul(crate::civilization::complete::envoy_multiplier(
             rules, game, actor, city_state,
         ))
         .min(u32::MAX - previous);
+    EnvoyPlacement {
+        actor,
+        city_state,
+        previous_suzerain,
+        previous_access,
+        actual,
+        border_tiles: border_tiles.min(actual),
+    }
+}
+
+fn apply_envoy_placement(
+    rules: &Ruleset,
+    game: &mut Game,
+    placement: EnvoyPlacement,
+) -> Vec<String> {
+    let EnvoyPlacement {
+        actor,
+        city_state,
+        previous_suzerain,
+        previous_access,
+        actual,
+        border_tiles,
+    } = placement;
     *game
         .players
         .get_mut(actor)
@@ -1845,11 +1933,14 @@ fn place_envoys(
         .entry(city_state)
         .or_default() += actual;
     crate::religion::on_envoys_added(game, actor, city_state, actual);
+    // Religious Unity can grant another Envoy during the conversion hook.
     let displaced = previous_suzerain.filter(|&former| {
         actual > 0 && former != actor && suzerain(game, city_state) != Some(former)
     });
-    let aligned_war =
-        displaced.filter(|&former| aligned_war_suzerain(game, actor, city_state) == Some(former));
+    let aligned_war = displaced.filter(|&former| {
+        is_at_war(game, actor, city_state)
+            && aligned_enemy_suzerain(game, actor, city_state) == Some(former)
+    });
     let enemy_controller = displaced.filter(|&former| {
         crate::systems::is_at_war(game, actor, former)
             && !crate::systems::is_at_war(game, former, city_state)
@@ -1868,7 +1959,6 @@ fn place_envoys(
         );
     }
     finish_envoy_levies(rules, game, actor, city_state, enemy_controller);
-    let border_tiles = border_tiles.min(actual);
     if border_tiles > 0
         && let Some(capital) = game
             .players
@@ -1883,8 +1973,9 @@ fn place_envoys(
         crate::city_economy::grant_border_tiles(rules, game, capital, border_tiles);
     }
     let mut events = Vec::new();
-    let lost = previous_access
-        .filter(|&(_, former)| displaced == Some(former))
+    let lost = displaced
+        .filter(|_| previous_access)
+        .map(|former| (city_state, former))
         .into_iter()
         .collect();
     expel_former_suzerains(rules, game, &lost, &mut events);
