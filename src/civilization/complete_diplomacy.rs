@@ -114,11 +114,12 @@ pub fn alliance_experience_percent(g: &Game, a: PlayerId, b: PlayerId) -> i32 {
 
 /// Conquest population policy, evaluated before citizen/follower normalization.
 /// The installed ability governs this even for custom civilization definitions.
+/// Ordinary capture loses a quarter of the population, rounded down.
 pub fn conquest_population(r: &Ruleset, g: &Game, captor: PlayerId, population: u32) -> u32 {
     if owns(r, g, captor, Trait::GreatTurkishBombard) {
         population
     } else {
-        population.saturating_sub(1).max(1)
+        (population - population / 4).max(1)
     }
 }
 

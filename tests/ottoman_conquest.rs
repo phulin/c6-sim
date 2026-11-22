@@ -15,6 +15,9 @@ use std::sync::Arc;
 const O: PlayerId = PlayerId(0);
 const R: PlayerId = PlayerId(1);
 fn fixture() -> (Simulator, CityId) {
+    fixture_with_population(6)
+}
+fn fixture_with_population(population: u32) -> (Simulator, CityId) {
     let rules = Arc::new(Ruleset::stock());
     let roster =
         [("ottoman", "suleiman"), ("rome", "trajan")].map(|(c, l)| CivilizationSelection {
@@ -57,8 +60,8 @@ fn fixture() -> (Simulator, CityId) {
     found(&mut s, O, PlotId(30));
     found(&mut s, R, PlotId(200));
     let city = found(&mut s, R, PlotId(350));
-    s.game.cities.get_mut(city).unwrap().population = 6;
-    s.game.systems.religion.population.insert(city, 6);
+    s.game.cities.get_mut(city).unwrap().population = population;
+    s.game.systems.religion.population.insert(city, population);
     let religion = s.game.world.religions.insert(c6_sim::model::Religion {
         founder: R,
         name: "Fixture faith".into(),
@@ -69,13 +72,13 @@ fn fixture() -> (Simulator, CityId) {
         .get_mut(city)
         .unwrap()
         .religion_followers
-        .insert(religion, 6);
+        .insert(religion, population);
     s.game
         .cities
         .get_mut(city)
         .unwrap()
         .religious_pressure
-        .insert(religion, 600);
+        .insert(religion, i32::try_from(population).unwrap() * 100);
     s.game.systems.religion.secular_pressure.insert(city, 0);
     s.game.active_player = O;
     (s, city)
@@ -387,4 +390,49 @@ fn removed_ability_uses_ordinary_conquest_population_loss() {
     assert_eq!(s.game.systems.religion.population[&city], 5);
     assert_eq!(benefits(&s, city), (0, 0));
     assert!(c.occupied);
+}
+
+#[test]
+fn large_city_capture_loses_a_quarter_and_normalizes_followers() {
+    let (mut s, city) = fixture_with_population(17);
+    remove_trait(Arc::make_mut(&mut s.rules));
+
+    capture(&mut s, O, city);
+    let captured = s.game.cities.get(city).unwrap();
+    assert_eq!(captured.population, 13);
+    assert_eq!(captured.religion_followers.values().sum::<u32>(), 13);
+    assert_eq!(s.game.systems.religion.population[&city], 13);
+    assert!(captured.occupied);
+
+    disposition(&mut s, city, CaptureDisposition::Keep);
+    capture(&mut s, R, city);
+    assert_eq!(s.game.cities.get(city).unwrap().population, 10);
+}
+
+#[test]
+fn ordinary_capture_starts_losing_population_at_four() {
+    for (before, after) in [(1, 1), (2, 2), (3, 3), (4, 3)] {
+        let (mut s, city) = fixture_with_population(before);
+        remove_trait(Arc::make_mut(&mut s.rules));
+        capture(&mut s, O, city);
+        let captured = s.game.cities.get(city).unwrap();
+        assert_eq!(
+            captured.population, after,
+            "population before capture: {before}"
+        );
+        assert_eq!(captured.worked_plots.len(), after as usize);
+    }
+}
+
+#[test]
+fn great_turkish_bombard_and_peaceful_transfer_preserve_large_city_population() {
+    let (mut s, city) = fixture_with_population(17);
+    capture(&mut s, O, city);
+    assert_eq!(s.game.cities.get(city).unwrap().population, 17);
+
+    let (mut s, city) = fixture_with_population(17);
+    remove_trait(Arc::make_mut(&mut s.rules));
+    gift(&mut s, city, O);
+    assert_eq!(s.game.cities.get(city).unwrap().population, 17);
+    assert!(!s.game.cities.get(city).unwrap().occupied);
 }

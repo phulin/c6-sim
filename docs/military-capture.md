@@ -1,6 +1,10 @@
 # Military city-capture aftermath
 
-This is the independent approximate simulator's deterministic profile, not exact Civilization VI behavior or native parity. Existing conquest traits, population loss, occupation, conversion ordering and external Keep/Raze/Liberate decisions remain in their existing domains.
+This is the independent approximate simulator's deterministic profile for military capture.
+
+Ordinary military capture, including founder recapture, removes one quarter of the pre-capture population rounded down, with at least one citizen surviving. A city of size 1–3 keeps its population, size 4 falls to 3, and size 17 falls to 13. This rounding is a simulator choice based on public descriptions of roughly 25% loss. [Population reference](https://civilization.fandom.com/wiki/Population_(Civ6)) · [Gathering Storm gameplay discussion](https://forums.civfanatics.com/threads/captured-cities-yield-too-much.662213/)
+
+The Spring 2017 update compares city size to the world average when calculating the diplomatic warmonger penalty. The simulator's population rule uses only the city's own population and the captor's installed Great Turkish Bombard ability, which preserves population. Peaceful transfers preserve population. Military capture updates citizen assignments and religious followers after population is settled. [Spring 2017 patch notes](https://steamcommunity.com/games/289070/announcements/detail/562228356583764249)
 
 At the military capture boundary, a newly occupied city with a foreign founder starts at 50 Loyalty. The captor's Statue of Liberty protection can set it to 100 immediately. Founder recapture uses the existing Loyalty value, subject to protection. The peaceful transfer path preserves the current meter subject to its own effects, and the Liberate decision restores 100 Loyalty for the founder. [City combat and occupied cities](https://civilization.fandom.com/wiki/City_combat_%28Civ6%29#Occupied_cities)
 
