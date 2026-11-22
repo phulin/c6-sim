@@ -1278,6 +1278,7 @@ fn rollover_single_precheck_keeps_old_front_until_stock_covers_the_successor() {
     let (mut s, actor, city, _) = fixture();
     enable_land_formations(&mut s, actor, city);
     unlock(&mut s, actor, "swordsman");
+    configuration_fixture::repair(&mut s, actor);
     let old = Production::Unit(UnitOrder::new("swordsman", UnitFormation::CorpsOrFleet));
     let successor = Production::Unit(UnitOrder::new("man_at_arms", UnitFormation::CorpsOrFleet));
     let waiting = Production::Unit("scout".into());
