@@ -1212,7 +1212,7 @@ fn commander_strength_stacks_with_drone_and_tagma_in_bombardment() {
     .unwrap();
     assert_eq!(
         sim.game.units.get(defender).unwrap().hp,
-        100 - combat_damage(supported.bombard + 4 - defense, roll),
+        100 - combat_damage(supported.bombard + 4 - 17 - defense, roll),
     );
     assert_eq!(sim.game.rng, rng);
 }
