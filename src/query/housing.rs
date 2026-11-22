@@ -6,7 +6,7 @@ use crate::{
     ids::*,
     model::{City, District, Game, Plot, Terrain},
     modifier::{Context, Effect, Modifier, Target},
-    ordinary_content::{CityCondition, city_condition, has_building},
+    ordinary_content::has_building,
     rules::Ruleset,
 };
 
@@ -99,10 +99,6 @@ pub(crate) enum HousingEffect<'a> {
         amount: i32,
         district: &'a District,
     },
-    PolicyCity {
-        amount: i32,
-        condition: &'a CityCondition,
-    },
     PolicyWall {
         amount: i32,
         wall: &'static str,
@@ -181,11 +177,6 @@ impl<'a> HousingEvaluator<'a, '_> {
                 return;
             }
             District { amount, district } if crate::production::district_operational(district) => {
-                amount
-            }
-            PolicyCity { amount, condition }
-                if city_condition(self.rules, self.game, self.city_id, condition) =>
-            {
                 amount
             }
             PolicyWall { amount, wall }

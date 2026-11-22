@@ -58,7 +58,8 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::UnitProduction(modifier) => modifier.is_valid(rules),
         PolicyEffect::WonderProduction(modifier) => modifier.is_valid(),
         PolicyEffect::ItemProduction(modifier) => modifier.is_valid(rules),
-        PolicyEffect::CityYieldModifier(rule) => city_yield_modifier_valid(rules, rule),
+        PolicyEffect::CityYieldModifier(rule) => city_modifier_valid(rules, rule, true),
+        PolicyEffect::CityModifier(rule) => city_modifier_valid(rules, rule, false),
         PolicyEffect::CityYields(condition, _)
         | PolicyEffect::CityYieldPercent(condition, _)
         | PolicyEffect::Housing(condition, _)
@@ -86,8 +87,8 @@ pub(crate) fn validate_policy_definition(
     Ok(())
 }
 
-fn city_yield_modifier_valid(rules: &Ruleset, rule: &Rule) -> bool {
-    crate::validation::validate_city_yield_rule(rules, rule).is_ok()
+fn city_modifier_valid(rules: &Ruleset, rule: &Rule, yields_only: bool) -> bool {
+    crate::validation::validate_city_policy_rule(rules, rule, yields_only).is_ok()
         && !rule.conditions.iter().any(|condition| {
             matches!(
                 condition,

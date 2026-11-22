@@ -2,11 +2,12 @@ use c6_sim::{
     Command, GameConfig, Simulator, engine,
     government::GovernmentPhase,
     ids::{CityId, PlayerId, PlotId},
-    model::{City, Game, Plot},
+    model::{City, District, Era, Game, Plot},
     modifier::{
         Condition, Operation, RecipientCondition, RecipientKind, Rule, Value, city_policy_modifiers,
     },
     ordinary_content::{self, CityCondition, PolicyEffect},
+    production::ConstructionStatus,
     query,
     rules::Ruleset,
     setup::new_game,
@@ -201,12 +202,145 @@ fn validation_rejects_inapplicable_policy_modifier_conditions() {
         RecipientCondition::SameCity,
         RecipientCondition::WithinRadius(1),
         RecipientCondition::Fact(Condition::HasTechnology("missing".into())),
+        RecipientCondition::City(CityCondition::District("missing".into())),
+        RecipientCondition::City(CityCondition::BuildingEither(
+            "factory".into(),
+            "missing".into(),
+        )),
     ] {
         rules.policies.get_mut("urban_planning").unwrap().effects =
             vec![PolicyEffect::CityYieldModifier(Rule {
                 recipient: RecipientKind::City,
                 conditions: vec![condition],
                 operations: vec![Operation::Add(Value::Production(100))],
+            })];
+        assert_eq!(
+            validate_game(&rules, &game),
+            Err("invalid policy effect: urban_planning".into())
+        );
+    }
+}
+
+#[test]
+fn stock_monasticism_conditions_science_on_operating_holy_sites() {
+    let (mut rules, mut game) = fixture();
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .wildcard_slots = 1;
+    game.world.era = Era::Classical;
+    game.systems.environment.eras.get_mut(&OWNER).unwrap().age = c6_sim::environment::Age::Dark;
+    let empire_science_percent = query::recurring_science_percent(&rules, &game, OWNER);
+    game.players.get_mut(OWNER).unwrap().policies = ["monasticism".into()].into();
+    let temple_city = add_city(&mut game, OWNER, PlotId(0));
+    let second = add_city(&mut game, OWNER, PlotId(2));
+    let holy_site = game.districts.insert(District {
+        city: temple_city,
+        plot: PlotId(1),
+        kind: "holy_site".into(),
+        construction: ConstructionStatus::Complete,
+        ..District::default()
+    });
+    game.cities
+        .get_mut(temple_city)
+        .unwrap()
+        .districts
+        .push(holy_site);
+
+    let expected = Yields {
+        culture: -25,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        ordinary_content::city_yield_percent(&rules, &game, second),
+        expected
+    );
+    assert_eq!(
+        ordinary_content::city_yield_percent(&rules, &game, temple_city),
+        Yields {
+            science: 75,
+            ..expected
+        },
+    );
+    assert_eq!(
+        query::recurring_science_percent(&rules, &game, OWNER),
+        empire_science_percent
+    );
+    game.districts.get_mut(holy_site).unwrap().pillaged = true;
+    assert_eq!(
+        ordinary_content::city_yield_percent(&rules, &game, temple_city),
+        expected
+    );
+}
+
+#[test]
+fn typed_and_legacy_housing_keep_policy_source_order_and_whole_units() {
+    use query::housing::{HousingSource, breakdown};
+
+    let (mut rules, game) = fixture();
+    let legacy = serde_json::from_value(serde_json::json!({
+        "Housing": [{"PopulationAtLeast": 1}, 2]
+    }))
+    .unwrap();
+    for (key, effect) in [
+        ("god_king", legacy),
+        (
+            "urban_planning",
+            PolicyEffect::CityModifier(Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![RecipientCondition::City(CityCondition::PopulationAtLeast(
+                    2,
+                ))],
+                operations: vec![
+                    Operation::Add(Value::Housing(3)),
+                    Operation::Add(Value::Amenities(1)),
+                ],
+            }),
+        ),
+    ] {
+        rules.policies.get_mut(key).unwrap().effects.push(effect);
+    }
+    let mut s = Simulator::new(Arc::new(rules), game).unwrap();
+    let city = add_city(&mut s.game, OWNER, PlotId(0));
+    slot_policies(&mut s);
+
+    let policy_housing = |s: &Simulator| {
+        breakdown(&s.rules, &s.game, city)
+            .contributions
+            .into_iter()
+            .filter_map(|contribution| {
+                if let HousingSource::Policy(key) = contribution.source {
+                    return Some((key.to_owned(), contribution.hundredths));
+                }
+                None
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(policy_housing(&s), [("god_king".into(), 200)]);
+    assert_eq!(ordinary_content::amenities(&s.rules, &s.game, city), 0);
+    s.game.cities.get_mut(city).unwrap().population = 2;
+    assert_eq!(ordinary_content::housing(&s.rules, &s.game, city), 5);
+    assert_eq!(ordinary_content::amenities(&s.rules, &s.game, city), 1);
+    assert_eq!(
+        policy_housing(&s),
+        [("god_king".into(), 200), ("urban_planning".into(), 300)]
+    );
+}
+
+#[test]
+fn generalized_city_rules_accept_only_flat_housing_and_amenities() {
+    let (mut rules, game) = fixture();
+    for operation in [
+        Operation::AddPercent(Value::Housing(10)),
+        Operation::AddPercent(Value::Amenities(10)),
+        Operation::Add(Value::Loyalty(10)),
+    ] {
+        rules.policies.get_mut("urban_planning").unwrap().effects =
+            vec![PolicyEffect::CityModifier(Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![],
+                operations: vec![operation],
             })];
         assert_eq!(
             validate_game(&rules, &game),

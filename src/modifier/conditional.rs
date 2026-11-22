@@ -4,7 +4,10 @@ use crate::{
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, Feature, Game, Key, Plot},
-    ordinary_content::{PolicyEffect, active_policy_definitions, operating_building_definitions},
+    ordinary_content::{
+        CityCondition, PolicyEffect, active_policy_definitions, city_condition,
+        operating_building_definitions,
+    },
     rules::{Domain, Ruleset},
     yields::Yields,
 };
@@ -45,6 +48,8 @@ pub enum RecipientCondition {
     /// The recipient city differs from its current owner's original capital continent.
     ForeignContinentFromOriginalCapital,
     Fact(Condition),
+    /// A condition on the recipient city itself, including its operating infrastructure.
+    City(CityCondition),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +64,8 @@ pub enum Value {
     Loyalty(i32),
     CombatStrength(i32),
     ReligiousStrength(i32),
+    /// Whole housing units.
+    Housing(i32),
 }
 
 impl Value {
@@ -96,6 +103,7 @@ pub struct Values {
     pub yields: Yields,
     pub amenities: i32,
     pub loyalty: i32,
+    pub housing: i32,
 }
 
 impl Values {
@@ -109,6 +117,7 @@ impl Values {
             Value::Faith(n) => (&mut self.yields.faith, n),
             Value::Amenities(n) => (&mut self.amenities, n),
             Value::Loyalty(n) => (&mut self.loyalty, n),
+            Value::Housing(n) => (&mut self.housing, n),
             Value::CombatStrength(_) | Value::ReligiousStrength(_) => return,
         };
         *total = total.saturating_add(amount);
@@ -118,6 +127,7 @@ impl Values {
         self.yields += other.yields;
         self.amenities = self.amenities.saturating_add(other.amenities);
         self.loyalty = self.loyalty.saturating_add(other.loyalty);
+        self.housing = self.housing.saturating_add(other.housing);
     }
 }
 
@@ -181,7 +191,19 @@ pub struct BuildingModifier<'a> {
 
 pub(crate) enum CityPolicyEffect<'a> {
     Modifier(PolicyModifier<'a>),
-    Other(&'a PolicyEffect),
+    Other {
+        policy: &'a str,
+        effect: &'a PolicyEffect,
+    },
+}
+
+impl<'a> CityPolicyEffect<'a> {
+    pub(crate) fn modifier(self) -> Option<PolicyModifier<'a>> {
+        match self {
+            Self::Modifier(modifier) => Some(modifier),
+            Self::Other { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -221,6 +243,7 @@ impl RecipientLocation {
 
 #[derive(Clone)]
 struct RecipientFacts<'a> {
+    rules: &'a Ruleset,
     kind: RecipientKind,
     city_id: CityId,
     city: &'a City,
@@ -230,7 +253,7 @@ struct RecipientFacts<'a> {
 }
 
 impl<'a> RecipientFacts<'a> {
-    fn resolve(game: &'a Game, recipient: Recipient) -> Option<Self> {
+    fn resolve(rules: &'a Ruleset, game: &'a Game, recipient: Recipient) -> Option<Self> {
         let (city_id, explicit_plot) = match recipient {
             Recipient::City(city) => (city, None),
             Recipient::Plot { city, plot } => (city, Some(plot)),
@@ -248,6 +271,7 @@ impl<'a> RecipientFacts<'a> {
             RecipientKind::City
         };
         Some(Self {
+            rules,
             kind,
             city_id,
             city,
@@ -258,6 +282,11 @@ impl<'a> RecipientFacts<'a> {
             plot,
             context: OnceCell::new(),
         })
+    }
+
+    fn matches_city(&self, game: &Game, condition: &CityCondition) -> bool {
+        self.kind == RecipientKind::City
+            && city_condition(self.rules, game, self.city_id, condition)
     }
 
     fn context(&self, game: &'a Game) -> &Context<'a> {
@@ -309,6 +338,7 @@ impl<'a> RecipientFacts<'a> {
                     ))
                     .is_some_and(|(city, home)| city != home)
             }
+            RecipientCondition::City(condition) => self.matches_city(game, condition),
             RecipientCondition::Fact(Condition::Terrain(terrain)) => {
                 self.plot.is_some_and(|plot| plot.terrain == *terrain)
             }
@@ -321,6 +351,23 @@ impl<'a> RecipientFacts<'a> {
         }
     }
 
+    fn rule_applies(
+        &self,
+        game: &'a Game,
+        source_city: Option<CityId>,
+        source_owner: PlayerId,
+        source_plot: impl Fn() -> Option<PlotId>,
+        rule: &Rule,
+    ) -> bool {
+        let selects_recipient = rule.recipient == self.kind
+            || (rule.recipient == RecipientKind::PlotInCityContext
+                && self.kind == RecipientKind::Plot);
+        selects_recipient
+            && rule.conditions.iter().all(|condition| {
+                self.matches(game, source_city, source_owner, &source_plot, condition)
+            })
+    }
+
     fn assess(
         &self,
         game: &'a Game,
@@ -329,14 +376,8 @@ impl<'a> RecipientFacts<'a> {
         source_plot: impl Fn() -> Option<PlotId>,
         rule: &Rule,
     ) -> Option<Adjustments> {
-        let selects_recipient = rule.recipient == self.kind
-            || (rule.recipient == RecipientKind::PlotInCityContext
-                && self.kind == RecipientKind::Plot);
-        (selects_recipient
-            && rule.conditions.iter().all(|condition| {
-                self.matches(game, source_city, source_owner, &source_plot, condition)
-            }))
-        .then(|| Adjustments::from_operations(&rule.operations))
+        self.rule_applies(game, source_city, source_owner, source_plot, rule)
+            .then(|| Adjustments::from_operations(&rule.operations))
     }
 }
 
@@ -347,7 +388,7 @@ pub fn wonder_modifiers<'a>(
     game: &'a Game,
     recipient: Recipient,
 ) -> impl Iterator<Item = WonderModifier<'a>> + 'a {
-    let facts = RecipientFacts::resolve(game, recipient);
+    let facts = RecipientFacts::resolve(rules, game, recipient);
     game.world
         .wonders
         .iter()
@@ -409,24 +450,23 @@ pub fn wonder_modifiers<'a>(
         })
 }
 
-/// Resolve matching city policy rules in active policy key and effect order.
+/// Resolve recurring city adjustments in active policy key and effect order.
 pub fn city_policy_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = PolicyModifier<'a>> + 'a {
-    city_policy_effects(rules, game, city).filter_map(|effect| match effect {
-        CityPolicyEffect::Modifier(modifier) => Some(modifier),
-        CityPolicyEffect::Other(_) => None,
-    })
+    city_policy_effects(rules, game, city, |_| true).filter_map(CityPolicyEffect::modifier)
 }
 
+/// A city query supplies its adjustment channel so unrelated rules skip condition checks.
 pub(crate) fn city_policy_effects<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
+    include: impl Fn(&Adjustments) -> bool + Copy + 'a,
 ) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
-    RecipientFacts::resolve(game, Recipient::City(city))
+    RecipientFacts::resolve(rules, game, Recipient::City(city))
         .into_iter()
         .flat_map(move |facts| {
             let owner = facts.location.owner;
@@ -439,10 +479,28 @@ pub(crate) fn city_policy_effects<'a>(
                         .map(move |(index, effect)| (key, index, effect))
                 })
                 .filter_map(move |(policy, effect_index, effect)| {
-                    let PolicyEffect::CityYieldModifier(rule) = effect else {
-                        return Some(CityPolicyEffect::Other(effect));
+                    let adjustments = match effect {
+                        PolicyEffect::CityModifier(rule)
+                        | PolicyEffect::CityYieldModifier(rule) => {
+                            let adjustments = Adjustments::from_operations(&rule.operations);
+                            if !include(&adjustments)
+                                || !facts.rule_applies(game, None, owner, || None, rule)
+                            {
+                                return None;
+                            }
+                            adjustments
+                        }
+                        _ => {
+                            let Some((condition, adjustments)) = legacy_policy_adjustments(effect)
+                            else {
+                                return Some(CityPolicyEffect::Other { policy, effect });
+                            };
+                            if !include(&adjustments) || !facts.matches_city(game, condition) {
+                                return None;
+                            }
+                            adjustments
+                        }
                     };
-                    let adjustments = facts.assess(game, None, owner, || None, rule)?;
                     Some(CityPolicyEffect::Modifier(PolicyModifier {
                         policy,
                         owner,
@@ -453,13 +511,38 @@ pub(crate) fn city_policy_effects<'a>(
         })
 }
 
+// Keep the original effect order and support serialized rulesets with these variants.
+fn legacy_policy_adjustments(effect: &PolicyEffect) -> Option<(&CityCondition, Adjustments)> {
+    let mut adjustments = Adjustments::default();
+    let condition = match effect {
+        PolicyEffect::CityYields(condition, yields) => {
+            adjustments.add.yields = *yields;
+            condition
+        }
+        PolicyEffect::CityYieldPercent(condition, yields) => {
+            adjustments.percent.yields = *yields;
+            condition
+        }
+        PolicyEffect::Amenities(condition, amount) => {
+            adjustments.add.amenities = *amount;
+            condition
+        }
+        PolicyEffect::Housing(condition, amount) => {
+            adjustments.add.housing = *amount;
+            condition
+        }
+        _ => return None,
+    };
+    Some((condition, adjustments))
+}
+
 /// Resolve matching rules in city district order, then building key and rule order.
 pub fn city_building_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
-    let facts = RecipientFacts::resolve(game, Recipient::City(city));
+    let facts = RecipientFacts::resolve(rules, game, Recipient::City(city));
     operating_building_definitions(rules, game, city)
         .flat_map(|(district, plot, building, definition)| {
             definition

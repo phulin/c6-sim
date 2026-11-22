@@ -762,6 +762,7 @@ fn validate_modifiers(
 
 fn validate_city_or_plot_condition(
     rules: &Ruleset,
+    recipient: RecipientKind,
     condition: &RecipientCondition,
 ) -> Result<(), String> {
     match condition {
@@ -779,23 +780,35 @@ fn validate_city_or_plot_condition(
             Err("modifier condition requires a unit recipient".into())
         }
         RecipientCondition::Fact(condition) => validate_modifier_condition(rules, condition),
+        RecipientCondition::City(condition) => require(
+            recipient == RecipientKind::City
+                && crate::ordinary_content::city_condition_references_valid(rules, condition),
+            "modifier condition requires a city recipient and known district and building keys",
+        ),
         _ => Ok(()),
     }
 }
 
-pub(crate) fn validate_city_yield_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+pub(crate) fn validate_city_policy_rule(
+    rules: &Ruleset,
+    rule: &Rule,
+    yields_only: bool,
+) -> Result<(), String> {
     require(
         rule.recipient == RecipientKind::City
             && !rule.operations.is_empty()
-            && rule.operations.iter().all(|operation| {
-                let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
-                value.is_yield()
-            }),
-        "modifier requires city yields",
+            && rule
+                .operations
+                .iter()
+                .all(|operation| match (operation, yields_only) {
+                    (Operation::Add(Value::Amenities(_) | Value::Housing(_)), false) => true,
+                    (Operation::Add(value) | Operation::AddPercent(value), _) => value.is_yield(),
+                }),
+        "policy modifier requires supported city values",
     )?;
     rule.conditions
         .iter()
-        .try_for_each(|condition| validate_city_or_plot_condition(rules, condition))
+        .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
 }
 
 pub(crate) fn validate_additive_city_yield_rule(
@@ -813,7 +826,7 @@ pub(crate) fn validate_additive_city_yield_rule(
     )?;
     rule.conditions
         .iter()
-        .try_for_each(|condition| validate_city_or_plot_condition(rules, condition))
+        .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
@@ -832,7 +845,7 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
     }
     rule.conditions
         .iter()
-        .try_for_each(|condition| validate_city_or_plot_condition(rules, condition))
+        .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
 }
 
 fn validate_unit_support_modifier(key: &str, rule: &Rule) -> Result<(), String> {

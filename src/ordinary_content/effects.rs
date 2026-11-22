@@ -187,18 +187,15 @@ pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: 
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in city_policy_effects(rules, game, city) {
+    for effect in city_policy_effects(rules, game, city, |a| a.add.yields != Yields::ZERO) {
         let effect = match effect {
             CityPolicyEffect::Modifier(modifier) => {
                 out += modifier.adjustments.add.yields;
                 continue;
             }
-            CityPolicyEffect::Other(effect) => effect,
+            CityPolicyEffect::Other { effect, .. } => effect,
         };
         match effect {
-            PolicyEffect::CityYields(cond, y) if city_condition(rules, game, city, cond) => {
-                out += *y
-            }
             PolicyEffect::BuildingYields(kinds, y) => {
                 for k in kinds {
                     if has_building(rules, game, city, k) {
@@ -320,18 +317,15 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
         return Yields::ZERO;
     };
     let mut out = Yields::ZERO;
-    for effect in city_policy_effects(rules, game, city) {
+    for effect in city_policy_effects(rules, game, city, |a| a.percent.yields != Yields::ZERO) {
         let effect = match effect {
             CityPolicyEffect::Modifier(modifier) => {
                 out += modifier.adjustments.percent.yields;
                 continue;
             }
-            CityPolicyEffect::Other(effect) => effect,
+            CityPolicyEffect::Other { effect, .. } => effect,
         };
         match effect {
-            PolicyEffect::CityYieldPercent(cond, y) if city_condition(rules, game, city, cond) => {
-                out += *y
-            }
             PolicyEffect::SuzerainYieldPercent(y) => {
                 let mut local = *y;
                 local.science = 0;
@@ -380,34 +374,29 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
 }
 pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
     use crate::query::housing::{HousingEffect, HousingSource};
-    if evaluation.game.players.contains(evaluation.city.owner) {
-        for key in active_policy_keys(evaluation.rules, evaluation.game, evaluation.city.owner) {
-            let Some(policy) = evaluation.rules.policies.get(key) else {
-                continue;
-            };
-            for effect in &policy.effects {
-                match effect {
-                    PolicyEffect::Housing(condition, amount) => evaluation.add(
-                        HousingSource::Policy(key),
-                        HousingEffect::PolicyCity {
+    for effect in city_policy_effects(evaluation.rules, evaluation.game, evaluation.city_id, |a| {
+        a.add.housing != 0
+    }) {
+        match effect {
+            CityPolicyEffect::Modifier(modifier) => evaluation.add(
+                HousingSource::Policy(modifier.policy),
+                HousingEffect::Flat(modifier.adjustments.add.housing),
+            ),
+            CityPolicyEffect::Other {
+                policy,
+                effect: PolicyEffect::WallHousing(amount),
+            } => {
+                for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"] {
+                    evaluation.add(
+                        HousingSource::PolicyWall { policy, wall },
+                        HousingEffect::PolicyWall {
                             amount: *amount,
-                            condition,
+                            wall,
                         },
-                    ),
-                    PolicyEffect::WallHousing(amount) => {
-                        for wall in ["ancient_walls", "medieval_walls", "renaissance_walls"] {
-                            evaluation.add(
-                                HousingSource::PolicyWall { policy: key, wall },
-                                HousingEffect::PolicyWall {
-                                    amount: *amount,
-                                    wall,
-                                },
-                            );
-                        }
-                    }
-                    _ => {}
+                    );
                 }
             }
+            _ => {}
         }
     }
     if let Some(player) = evaluation.game.players.get(evaluation.city.owner)
@@ -462,11 +451,9 @@ pub(crate) fn amenities_without_modifiers(rules: &Ruleset, game: &Game, city: Ci
         }
     });
     let mut n = government
-        + active_policy_effects(rules, game, c.owner)
-            .map(|e| match e {
-                PolicyEffect::Amenities(cond, n) if city_condition(rules, game, city, cond) => *n,
-                _ => 0,
-            })
+        + city_policy_effects(rules, game, city, |a| a.add.amenities != 0)
+            .filter_map(CityPolicyEffect::modifier)
+            .map(|modifier| modifier.adjustments.add.amenities)
             .sum::<i32>();
     for (key, source, e) in wonder_effects(rules, game, c.owner) {
         n += match *e {

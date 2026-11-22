@@ -209,6 +209,8 @@ pub enum PolicyEffect {
     FavorFromAlliancesAndSuzerainty(i32),
     SpaceportResourcesAndPower,
     CombatRange(i32),
+    /// Recurring city yields, amenities or housing.
+    CityModifier(crate::modifier::Rule),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {
