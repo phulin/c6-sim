@@ -77,21 +77,19 @@ pub struct PlayerEra {
 }
 
 fn era_score_thresholds(era: Era, speed: u32, cities: usize, history: &PlayerEra) -> (i32, i32) {
-    // A bounded point adjustment approximates the light Game Speed scaling.
-    let speed_difference = i64::from(speed) - 100;
-    let percent_per_point = if speed_difference < 0 { 25 } else { 50 };
-    let speed_shift = (speed_difference / percent_per_point).clamp(-2, 3);
-    let (normal_base, golden_base, city_shift) = if era == Era::Ancient {
-        // The opening Golden Age target drops further on faster speeds.
-        (11, 25 + 2 * speed_shift.min(0), 0)
-    } else {
-        (14, 28, i32::try_from(cities).unwrap_or(i32::MAX))
+    let percent = match speed {
+        50 => 80,
+        67 => 90,
+        150 => 110,
+        300 => 120,
+        _ => 100,
     };
+    let ancient_shift = if era == Era::Ancient { -3 } else { 0 };
+    let city_shift = i64::from(i32::try_from(cities).unwrap_or(i32::MAX));
     let history_shift = 5 * (i64::from(history.golden_ages) - i64::from(history.dark_ages));
-    let shift = i64::from(city_shift) + speed_shift + history_shift;
-    let normal = (normal_base + shift).clamp(0, i64::from(i32::MAX - 1)) as i32;
-    let golden = (golden_base + shift).clamp(i64::from(normal) + 1, i64::from(i32::MAX)) as i32;
-    (normal, golden)
+    let shift = ancient_shift + city_shift + history_shift;
+    let threshold = |base: i64| (base * percent / 100 + shift).clamp(0, i64::from(i32::MAX)) as i32;
+    (threshold(14), threshold(28))
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1527,6 +1525,13 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     let state = &game.systems.environment;
+    if state
+        .eras
+        .values()
+        .any(|era| era.dark_threshold < 0 || era.golden_threshold < era.dark_threshold)
+    {
+        return Err("invalid Era Score thresholds".into());
+    }
     if state
         .volcano_active_until
         .iter()
