@@ -2393,20 +2393,90 @@ fn local_building_modifiers<'a>(
         })
 }
 
-fn regional_building_rules(
-    definition: &BuildingDef,
-) -> impl Iterator<Item = ((u32, i32), Option<&Rule>)> {
+fn regional_building_values(definition: &BuildingDef) -> impl Iterator<Item = (u32, i32)> {
     let declared = definition
         .modifier_rules
         .iter()
-        .filter_map(|rule| Some((rule.regional_building_value()?, Some(rule))));
+        .filter_map(Rule::regional_building_value);
     let legacy = definition.effects.iter().filter_map(|effect| {
         let BuildingEffect::RegionalAmenities { radius, amount } = *effect else {
             return None;
         };
-        Some(((radius, amount), None))
+        Some((radius, amount))
     });
     declared.chain(legacy)
+}
+
+#[derive(Clone, Copy)]
+struct RegionalBuildingSource<'a> {
+    city: CityId,
+    plot: PlotId,
+    building: &'a str,
+    value: (u32, i32),
+}
+
+fn regional_building_sources<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+) -> impl Iterator<Item = RegionalBuildingSource<'a>> + 'a {
+    game.cities
+        .iter()
+        .filter(move |(_, city)| city.owner == owner)
+        .flat_map(move |(city, _)| {
+            operating_building_definitions(rules, game, city).flat_map(
+                move |(_, plot, building, definition)| {
+                    regional_building_values(definition).map(move |value| RegionalBuildingSource {
+                        city,
+                        plot,
+                        building,
+                        value,
+                    })
+                },
+            )
+        })
+}
+
+/// Discover operating regional grants once for a group of city Amenity queries.
+pub(crate) struct RegionalBuildingAmenities<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+    sources: OnceCell<Vec<RegionalBuildingSource<'a>>>,
+    range_bonus: OnceCell<u32>,
+}
+
+impl<'a> RegionalBuildingAmenities<'a> {
+    pub(crate) fn new(rules: &'a Ruleset, game: &'a Game, owner: PlayerId) -> Self {
+        Self {
+            rules,
+            game,
+            owner,
+            sources: OnceCell::new(),
+            range_bonus: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn for_city(&self, city: CityId, plot: PlotId) -> i32 {
+        let sources = self
+            .sources
+            .get_or_init(|| regional_building_sources(self.rules, self.game, self.owner).collect());
+        regional_amenities_from_sources(
+            self.rules,
+            &self.game.board,
+            city,
+            RecipientLocation {
+                owner: self.owner,
+                plot,
+            },
+            || {
+                *self.range_bonus.get_or_init(|| {
+                    crate::diplomacy::citystate_regional_range(self.game, self.owner)
+                })
+            },
+            sources.iter().copied(),
+        )
+    }
 }
 
 fn building_parent<'a>(rules: &'a Ruleset, building: &str) -> Option<&'a str> {
@@ -2432,58 +2502,55 @@ impl RegionalCoverage {
 }
 
 pub(crate) fn regional_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(facts) = RecipientFacts::resolve(rules, game, Recipient::City(city)) else {
+    let Some(recipient) = game.cities.get(city) else {
         return 0;
     };
-    let owner = facts.location.owner;
+    let owner = recipient.owner;
     let range_bonus = LazyCell::new(|| crate::diplomacy::citystate_regional_range(game, owner));
+    regional_amenities_from_sources(
+        rules,
+        &game.board,
+        city,
+        RecipientLocation {
+            owner,
+            plot: recipient.plot,
+        },
+        || *range_bonus,
+        regional_building_sources(rules, game, owner),
+    )
+}
+
+fn regional_amenities_from_sources<'a>(
+    rules: &'a Ruleset,
+    board: &Board,
+    city: CityId,
+    recipient: RecipientLocation,
+    range_bonus: impl Fn() -> u32,
+    sources: impl Iterator<Item = RegionalBuildingSource<'a>>,
+) -> i32 {
     let mut families = BTreeMap::<&str, BTreeMap<(u32, i32), RegionalCoverage>>::new();
-    for (source, source_city) in game
-        .cities
-        .iter()
-        .filter(|(_, source)| source.owner == owner)
-    {
-        for (_, plot, building, definition) in operating_building_definitions(rules, game, source) {
-            for (value, declared_rule) in regional_building_rules(definition) {
-                let extended = if source == city {
-                    None
-                } else {
-                    let legacy_rule;
-                    let rule = if let Some(rule) = declared_rule {
-                        rule
-                    } else {
-                        legacy_rule = Rule::regional_building_amenities(value.0, value.1);
-                        &legacy_rule
-                    };
-                    let Some(adjustments) = facts.assess_with_range_bonus(
-                        game,
-                        Some(source),
-                        source_city.owner,
-                        || Some(plot),
-                        *range_bonus,
-                        rule,
-                    ) else {
-                        continue;
-                    };
-                    Some(adjustments.add.amenities)
-                };
-                if infrastructure::root(rules, ContentKind::Building, building).is_err() {
-                    continue;
-                }
-                let family = building_parent(rules, building).unwrap_or(building);
-                for ancestor in
-                    std::iter::successors(Some(building), |key| building_parent(rules, key))
-                {
-                    let coverage = families
-                        .entry(ancestor)
-                        .or_default()
-                        .entry(value)
-                        .or_default();
-                    coverage.declared |= ancestor == family;
-                    coverage.local |= source == city;
-                    coverage.extended = coverage.extended.or(extended);
-                }
-            }
+    for source in sources {
+        let local = source.city == city;
+        let (radius, amount) = source.value;
+        if !local && !recipient.within_radius_with_bonus(board, source.plot, radius, &range_bonus) {
+            continue;
+        }
+        if infrastructure::root(rules, ContentKind::Building, source.building).is_err() {
+            continue;
+        }
+        let family = building_parent(rules, source.building).unwrap_or(source.building);
+        let extended = (!local).then_some(amount);
+        for ancestor in
+            std::iter::successors(Some(source.building), |key| building_parent(rules, key))
+        {
+            let coverage = families
+                .entry(ancestor)
+                .or_default()
+                .entry(source.value)
+                .or_default();
+            coverage.declared |= ancestor == family;
+            coverage.local |= local;
+            coverage.extended = coverage.extended.or(extended);
         }
     }
 
@@ -2504,7 +2571,7 @@ pub(crate) fn regional_building_amenities(rules: &Ruleset, game: &Game, city: Ci
             if building_parent(rules, family).is_none()
                 && let Some(definition) = rules.buildings.get(*family)
             {
-                for (value, _) in regional_building_rules(definition) {
+                for value in regional_building_values(definition) {
                     if let Some(coverage) = values.get_mut(&value) {
                         coverage.declared = true;
                     }
@@ -2518,7 +2585,7 @@ pub(crate) fn regional_building_amenities(rules: &Ruleset, game: &Game, city: Ci
                 && values.values().any(RegionalCoverage::needs_declaration)
                 && let Some(definition) = rules.buildings.get(key)
             {
-                for (value, _) in regional_building_rules(definition) {
+                for value in regional_building_values(definition) {
                     if let Some(coverage) = values.get_mut(&value) {
                         coverage.declared = true;
                     }

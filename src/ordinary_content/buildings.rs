@@ -652,7 +652,20 @@ pub fn ordinary_building_housing(rules: &Ruleset, game: &Game, city: CityId) -> 
     crate::query::housing::subset_whole(rules, game, city, ordinary_building_housing_sources)
 }
 pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let mut n = regional_building_amenities(rules, game, city);
+    building_amenities_with_regional(
+        rules,
+        game,
+        city,
+        regional_building_amenities(rules, game, city),
+    )
+}
+
+pub(crate) fn building_amenities_with_regional(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    mut n: i32,
+) -> i32 {
     for effect in building_effects(rules, game, city) {
         if let AmenitiesPerLocalLuxuryType(amount) = effect {
             n += amount

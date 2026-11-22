@@ -421,11 +421,16 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let wonder = city_modifiers(rules, game, city, WonderChannel::Amenities);
     crate::query::apply_percent(
-        amenities_without_modifiers(rules, game, city).saturating_add(wonder.add.amenities),
+        amenities_without_modifiers(rules, game, city, None).saturating_add(wonder.add.amenities),
         wonder.percent.amenities,
     )
 }
-pub(crate) fn amenities_without_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+pub(crate) fn amenities_without_modifiers(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    regional_buildings: Option<i32>,
+) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
@@ -482,7 +487,11 @@ pub(crate) fn amenities_without_modifiers(rules: &Ruleset, game: &Game, city: Ci
         }
         n += wonder_plot_amenities(rules, game, city, source, key, definition);
     }
-    n + infrastructure_amenities(rules, game, city) + ordinary_building_amenities(rules, game, city)
+    n + infrastructure_amenities(rules, game, city)
+        + regional_buildings.map_or_else(
+            || ordinary_building_amenities(rules, game, city),
+            |regional| building_amenities_with_regional(rules, game, city, regional),
+        )
 }
 pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
     if game.world.wonders.get(key) != Some(&city) {
