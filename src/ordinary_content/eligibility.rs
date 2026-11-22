@@ -61,6 +61,10 @@ pub(crate) fn validate_policy_definition(
         PolicyEffect::CityModifier(rule) => {
             crate::validation::validate_city_policy_rule(rules, rule, false).is_ok()
         }
+        PolicyEffect::RegionalBuildingModifier {
+            building: key,
+            rule,
+        } => building(key) && rule.regional_building_value().is_some(),
         PolicyEffect::PlotModifier(rule) => {
             crate::validation::validate_plot_policy_rule(rules, rule).is_ok()
         }

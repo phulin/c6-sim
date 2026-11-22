@@ -1901,6 +1901,22 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
                         PolicyEffect::PublicTransport => {
                             district_adjustments(public_transportation_yield_rules())?
                         }
+                        PolicyEffect::RegionalBuildingModifier { building, rule } => {
+                            let (radius, _) = rule.regional_building_value()?;
+                            let adjustments = Adjustments::from_operations(&rule.operations);
+                            if !include(&adjustments)
+                                || !regional_policy_building_in_range(
+                                    rules,
+                                    game,
+                                    facts.location,
+                                    building,
+                                    radius,
+                                )
+                            {
+                                return None;
+                            }
+                            adjustments
+                        }
                         PolicyEffect::CityModifier(rule)
                         | PolicyEffect::CityYieldModifier(rule) => {
                             let adjustments = Adjustments::from_operations(&rule.operations);
@@ -1930,6 +1946,25 @@ pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
                     }))
                 },
             )
+        })
+}
+
+fn regional_policy_building_in_range(
+    rules: &Ruleset,
+    game: &Game,
+    location: RecipientLocation,
+    building: &str,
+    radius: u32,
+) -> bool {
+    let range_bonus =
+        LazyCell::new(|| crate::diplomacy::citystate_regional_range(game, location.owner));
+    game.cities
+        .iter()
+        .filter(|(_, source)| location.same_owner(source.owner))
+        .flat_map(|(source, _)| operating_building_definitions(rules, game, source))
+        .any(|(_, plot, key, _)| {
+            infrastructure::matches_ancestor(rules, ContentKind::Building, key, building)
+                && location.within_radius_with_bonus(&game.board, plot, radius, || *range_bonus)
         })
 }
 

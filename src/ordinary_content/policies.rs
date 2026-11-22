@@ -2946,7 +2946,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 Adjacency("theater_square".into(), 100),
-                city_modifier(Building("stadium".into()), vec![Add(Value::Amenities(1))]),
+                RegionalBuildingModifier {
+                    building: "stadium".into(),
+                    rule: Rule::regional_building_amenities(6, 1),
+                },
             ],
         },
         PolicyRule {

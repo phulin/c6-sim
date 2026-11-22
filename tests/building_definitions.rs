@@ -3,14 +3,17 @@ use c6_sim::{
     civilization::{ContentKind, UniqueContent},
     culture,
     diplomacy::{CityState, CityStateCategory, CityStateIdentity},
+    government::GovernmentPhase,
     hex::Board,
     ids::*,
-    model::{City, District, Feature, Game, Improvement, Player, PlayerKind, Plot, Terrain},
+    model::{
+        City, District, Feature, Game, Improvement, Player, PlayerKind, Plot, Production, Terrain,
+    },
     modifier::{
         Condition, Operation, RecipientCondition, RecipientKind, Rule, Value,
-        city_building_modifiers,
+        city_building_modifiers, city_policy_modifiers,
     },
-    ordinary_content::{self as ordinary, BuildingEffect::*},
+    ordinary_content::{self as ordinary, BuildingEffect::*, CityCondition, PolicyEffect},
     production::ConstructionStatus,
     query,
     rules::{BuildingDef, FlightTourismSource, ResourceClass, Ruleset},
@@ -865,6 +868,164 @@ fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
         ordinary::ordinary_building_amenities(&rules, &game, rival),
         4
     );
+}
+
+#[test]
+fn sports_media_grants_regional_stadium_amenities_once_per_city() {
+    let (mut rules, mut game, host, _) = fixture();
+    game.board = Board::new(24, 8, false, Plot::default());
+    let actor = game.cities.get(host).unwrap().owner;
+    let rival = PlayerId(1);
+    let mut city = |owner, plot| {
+        game.cities.insert(City {
+            owner,
+            plot: PlotId(plot),
+            ..City::default()
+        })
+    };
+    let second_host = city(actor, 14);
+    let target = city(actor, 8);
+    let distant = city(actor, 20);
+    let foreign = city(rival, 7);
+    let mut district = |city, plot, kind: &str, building: Option<&str>| {
+        let id = game.districts.insert(District {
+            city,
+            plot: PlotId(plot),
+            kind: kind.into(),
+            buildings: building.into_iter().map(str::to_owned).collect(),
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(id);
+        id
+    };
+    let first = district(host, 2, "entertainment_complex", Some("stadium"));
+    let second = district(second_host, 11, "entertainment_complex", Some("stadium"));
+    district(host, 1, "industrial_zone", None);
+
+    let policy_bonus = |rules: &Ruleset, game: &Game, city| {
+        city_policy_modifiers(rules, game, city)
+            .filter(|modifier| modifier.policy == "sports_media")
+            .map(|modifier| modifier.adjustments.add.amenities)
+            .sum::<i32>()
+    };
+    let baseline = query::amenities(&rules, &game, target);
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, target),
+        1
+    );
+    assert_eq!(policy_bonus(&rules, &game, target), 0);
+    for owner in [actor, rival] {
+        let player = game.players.get_mut(owner).unwrap();
+        player.civics.insert("professional_sports".into());
+        player.policies.insert("sports_media".into());
+    }
+    assert_eq!(
+        ordinary::district_adjacency_percent(&rules, &game, actor, "theater_square"),
+        100
+    );
+    for (city, amount) in [
+        (host, 1),
+        (second_host, 1),
+        (target, 1),
+        (distant, 0),
+        (foreign, 0),
+    ] {
+        assert_eq!(policy_bonus(&rules, &game, city), amount);
+    }
+    assert_eq!(query::amenities(&rules, &game, target), baseline + 1);
+    assert_eq!(
+        c6_sim::environment::city_amenities(&rules, &game, target),
+        0
+    );
+    game.cities.get_mut(host).unwrap().production =
+        Some(Production::Project("industrial_zone_logistics".into()));
+    assert_eq!(query::amenities(&rules, &game, target), baseline + 3);
+    game.players.get_mut(actor).unwrap().government_phase = GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    assert_eq!(query::amenities(&rules, &game, target), baseline + 2);
+    game.players.get_mut(actor).unwrap().government_phase = GovernmentPhase::Stable;
+
+    game.districts.get_mut(second).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!(policy_bonus(&rules, &game, target), 1);
+    game.districts
+        .get_mut(first)
+        .unwrap()
+        .buildings
+        .set_pillaged("stadium", true);
+    assert_eq!(policy_bonus(&rules, &game, target), 0);
+    game.districts
+        .get_mut(first)
+        .unwrap()
+        .buildings
+        .set_pillaged("stadium", false);
+    game.districts.get_mut(second).unwrap().construction = ConstructionStatus::Complete;
+    game.cities.get_mut(second_host).unwrap().owner = rival;
+    assert_eq!(policy_bonus(&rules, &game, foreign), 1);
+    assert_eq!(policy_bonus(&rules, &game, distant), 0);
+    game.cities.get_mut(second_host).unwrap().owner = actor;
+
+    let mexico_city = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Player::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        mexico_city,
+        CityState {
+            identity: CityStateIdentity::Other("mexico_city".into()),
+            category: CityStateCategory::Industrial,
+            quests: Default::default(),
+        },
+    );
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .envoys
+        .insert(mexico_city, 3);
+    assert_eq!(policy_bonus(&rules, &game, distant), 1);
+
+    // Custom rulesets can still declare an Amenity for the host city alone.
+    rules.policies.get_mut("sports_media").unwrap().effects[1] = PolicyEffect::CityModifier(Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::City(CityCondition::Building("stadium".into())),
+        ],
+        operations: vec![Operation::Add(Value::Amenities(2))],
+    });
+    assert_eq!(policy_bonus(&rules, &game, host), 2);
+    assert_eq!(policy_bonus(&rules, &game, target), 0);
+}
+
+#[test]
+fn regional_building_policy_requires_a_known_building_and_a_regional_amenity_rule() {
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    for (building, rule) in [
+        ("unknown", regional_rule(6, 1)),
+        (
+            "stadium",
+            Rule {
+                conditions: vec![RecipientCondition::SameCity],
+                ..regional_rule(6, 1)
+            },
+        ),
+    ] {
+        rules.policies.get_mut("sports_media").unwrap().effects[1] =
+            PolicyEffect::RegionalBuildingModifier {
+                building: building.into(),
+                rule,
+            };
+        let error = Simulator::new(Arc::new(rules.clone()), game.clone())
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("invalid policy effect: sports_media")
+        );
+    }
 }
 
 #[test]

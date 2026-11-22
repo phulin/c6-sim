@@ -226,6 +226,11 @@ pub enum PolicyEffect {
     UnitMovementModifier(crate::modifier::Rule),
     /// Conditional additive plot yields for an operating improvement.
     PlotModifier(crate::modifier::Rule),
+    /// A regional city modifier applied once if an operating building is in range.
+    RegionalBuildingModifier {
+        building: Key,
+        rule: crate::modifier::Rule,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {
