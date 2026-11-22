@@ -298,10 +298,10 @@ fn all_advertised_trade_orders_submit_with_unchanged_rng_and_identity() {
                         .iter()
                         .all(|d| *d == trade::RouteDomain::Land)
                 );
-                assert_eq!(route.path_index, 0);
+                assert_eq!(route.path_index, 1);
                 assert!(!route.returning);
-                assert_eq!(route.elapsed_turns, 0);
-                assert_eq!(unit.plot, g.cities.get(origin).unwrap().plot);
+                assert_eq!(route.elapsed_turns, 1);
+                assert_eq!(unit.plot, route.path[1]);
             }
             Command::ChangeOrigin { city, .. } => {
                 assert_eq!(unit.plot, g.cities.get(city).unwrap().plot);

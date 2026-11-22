@@ -15,6 +15,8 @@ use c6_sim::{
 
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
 
 const ACTOR: PlayerId = PlayerId(0);
 const OWNER: PlayerId = PlayerId(1);
@@ -160,7 +162,7 @@ fn friendly_combat_support_and_civilian_share_a_tile() {
 #[test]
 fn support_recruitment_uses_the_city_center_beside_a_builder() {
     let (mut sim, city) = city_with_only_center_deployment();
-    add_friendly_unit(&mut sim, "builder", FROM);
+    let builder = add_friendly_unit(&mut sim, "builder", FROM);
     {
         let player = sim.game.players.get_mut(ACTOR).unwrap();
         player.research.selected = Some("pottery".into());
@@ -181,7 +183,10 @@ fn support_recruitment_uses_the_city_center_beside_a_builder() {
     sim.execute(ACTOR, select).unwrap();
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &production).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
-    sim.execute(ACTOR, Command::EndTurn).unwrap();
+    owner_activation::next_activation(&mut sim, ACTOR);
+    let builder = sim.game.units.get(builder).unwrap();
+    assert_eq!(builder.kind, "builder");
+    assert_eq!(builder.plot, FROM);
     assert!(sim.game.units.iter().any(|(_, unit)| {
         unit.owner == ACTOR && unit.kind == "battering_ram" && unit.plot == FROM
     }));
