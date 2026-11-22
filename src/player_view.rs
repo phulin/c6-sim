@@ -382,6 +382,9 @@ impl<'g> PlayerView<'g> {
             Command::System(SystemCommand::Environment(
                 crate::environment::Command::ChooseDedication { dedication },
             )) => Ok(self.allows_dedication(*dedication)),
+            Command::System(SystemCommand::Environment(
+                crate::environment::Command::ClaimUnitReward { kind, plot },
+            )) => Ok(self.allows_unit_reward(kind, *plot)),
             Command::System(SystemCommand::Diplomacy(
                 crate::diplomacy::Command::RespondDefection { city, accept },
             )) => Ok(self.allows_defection(*city, *accept)),

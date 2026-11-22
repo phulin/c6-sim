@@ -59,6 +59,82 @@ mod tests {
         assert!(!invitation.contains_votes(0));
         assert!(!invitation.contains_votes(19));
     }
+
+    #[test]
+    fn optional_congress_choices_match_export_and_keep_aid_treasury_private() {
+        use crate::{
+            congress::{Competition, EmergencyKind},
+            engine::Command as EngineCommand,
+            setup::{GameConfig, new_game},
+            systems::SystemCommand,
+        };
+
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let (recipient, _) = game
+            .players
+            .iter()
+            .find(|(id, player)| *id != actor && player.kind == crate::model::PlayerKind::Major)
+            .unwrap();
+        game.players.get_mut(actor).unwrap().gold = 12345;
+        game.players.get_mut(actor).unwrap().diplomatic_favor = 1000;
+        game.players.get_mut(recipient).unwrap().gold = i32::MAX;
+        super::super::disaster(&mut game, actor);
+        game.systems.congress.last_session = 1;
+        game.systems.congress.competitions.push(Competition {
+            kind: EmergencyKind::Aid { victim: recipient },
+            invited: vec![actor],
+            responses: [(actor, true)].into(),
+            scores: Default::default(),
+            deadline: game.turn + 10,
+            started: true,
+            resolved: false,
+            ballots: Default::default(),
+            opens: 0,
+            announced: true,
+            last_scored_turn: game.turn,
+            away_turns: 0,
+            previous_open_borders: Default::default(),
+        });
+        let optional = optional_decision_families(&game, actor);
+        assert!(!optional.is_empty());
+        assert!(optional.iter().all(|family| family.resolves.is_empty()));
+        let exported = observe(&rules, &game, actor);
+        let favor = game.players.get(actor).unwrap().diplomatic_favor;
+        let exported = action_options_from_view(&exported, favor);
+        let orders = [
+            EmergencyCommand::Propose { opportunity: 0 },
+            EmergencyCommand::SendAid {
+                competition: 0,
+                gold: 1234,
+            },
+        ];
+        for order in orders {
+            let order = Command::Emergency(order);
+            assert!(allows_order(&rules, &game, actor, &order));
+            let command = EngineCommand::System(SystemCommand::Congress(order));
+            for families in [&optional, &exported] {
+                assert!(
+                    families
+                        .iter()
+                        .any(|family| family.choices.contains(&command))
+                );
+            }
+        }
+        assert!(
+            super::super::validate(
+                &rules,
+                &game,
+                actor,
+                &Command::Emergency(EmergencyCommand::SendAid {
+                    competition: 0,
+                    gold: 1234,
+                }),
+            )
+            .is_err()
+        );
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -252,6 +328,16 @@ pub(crate) fn borrowed_decision_families(
         aid_options(game, actor),
         proposal_options(game, actor).chain(responses),
         favor,
+    )
+}
+
+pub(crate) fn optional_decision_families(game: &Game, actor: PlayerId) -> Vec<Family> {
+    decision_families(
+        &[],
+        &[],
+        aid_options(game, actor),
+        proposal_options(game, actor),
+        favor(game, actor),
     )
 }
 

@@ -5,7 +5,7 @@ use crate::{
     congress, diplomacy,
     engine::{Command, Obligation, capture},
     environment,
-    ids::CityId,
+    ids::{CityId, PlotId},
     model::PlayerKind,
     systems::{CaptureDisposition, SystemCommand},
 };
@@ -59,6 +59,14 @@ impl PlayerView<'_> {
         self.congress_families(true)
     }
 
+    /// Selectable emergency proposals and aid contributions.
+    pub fn optional_congress_options(&self) -> Vec<Family> {
+        if !self.can_offer_major_decisions() {
+            return Vec::new();
+        }
+        congress::optional_decision_families(self.game, self.actor)
+    }
+
     fn congress_families(&self, required_only: bool) -> Vec<Family> {
         if !self.can_offer_major_decisions() {
             return Vec::new();
@@ -82,6 +90,27 @@ impl PlayerView<'_> {
     pub(super) fn allows_dedication(&self, dedication: environment::Dedication) -> bool {
         self.can_offer_major_decisions()
             && environment::validate_dedication(self.game, self.actor, dedication).is_ok()
+    }
+
+    /// Selectable placements for an Automaton Warfare Giant Death Robot reward.
+    pub fn unit_reward_options(&self) -> Option<Family> {
+        self.unit_reward_choices()?.family()
+    }
+
+    pub(super) fn allows_unit_reward(&self, kind: &str, plot: PlotId) -> bool {
+        self.unit_reward_choices()
+            .is_some_and(|choices| choices.allows(kind, plot))
+    }
+
+    fn unit_reward_choices(&self) -> Option<environment::UnitRewardOptions<'_>> {
+        let choices = environment::UnitRewardOptions::new(
+            self.rules,
+            self.game,
+            self.actor,
+            self.player,
+            self.has_published_sightings(),
+        )?;
+        self.can_offer_major_decisions().then_some(choices)
     }
 
     /// Selectable responses to one pending Loyalty accession.

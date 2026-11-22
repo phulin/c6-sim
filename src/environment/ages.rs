@@ -1,11 +1,13 @@
 use super::*;
 use crate::modifier::{
-    DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
-    Operation, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteContext,
-    Value, YieldChannel, city_district_yields,
+    DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient, Operation,
+    RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteContext, Value,
+    YieldChannel, city_district_yields,
 };
 use crate::rules::Domain;
 use std::sync::LazyLock;
+
+pub(crate) const AUTOMATON_WARFARE_REWARD: &str = "giant_death_robot";
 
 const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier<'static>); 3] = [
     (
@@ -855,7 +857,7 @@ pub fn dedication_chosen(
             .pending_unit_rewards
             .entry(actor)
             .or_default()
-            .push("giant_death_robot".into());
+            .push(AUTOMATON_WARFARE_REWARD.into());
     }
 }
 
@@ -878,6 +880,7 @@ pub struct EnvironmentObservation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub world_era_rounds_remaining: Option<u32>,
 }
+
 pub fn observation(rules: &Ruleset, game: &Game, actor: PlayerId) -> EnvironmentObservation {
     let p = game.players.get(actor);
     let known_hazards = p
@@ -1474,7 +1477,7 @@ pub(super) fn building_era(rules: &Ruleset, key: &str) -> Era {
 }
 
 fn unit_reward_definition<'r>(rules: &'r Ruleset, kind: &str) -> Option<&'r crate::rules::UnitDef> {
-    if kind != "giant_death_robot" {
+    if kind != AUTOMATON_WARFARE_REWARD {
         return None;
     }
     rules.units.get(kind)
@@ -1491,19 +1494,141 @@ fn reward_capital(game: &Game, actor: PlayerId) -> Option<PlotId> {
 fn reward_plot_available(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
     game.board
         .get(plot)
-        .is_some_and(|p| query::is_passable_land(p) && p.owner.is_none_or(|owner| owner == actor))
+        .is_some_and(|tile| reward_terrain_allows(actor, tile))
         && !game.units.iter().any(|(_, u)| {
-            u.plot == plot
-                && (u.owner != actor
-                    || rules.units.get(u.kind.as_str()).is_some_and(|d| {
-                        !matches!(
-                            d.class,
-                            crate::rules::UnitClass::Civilian
-                                | crate::rules::UnitClass::Religious
-                                | crate::rules::UnitClass::Support
-                        )
-                    }))
+            u.plot == plot && reward_occupant_blocks(rules, actor, u.owner, u.kind.as_str())
         })
+}
+
+pub(crate) fn reward_terrain_allows(actor: PlayerId, tile: &Plot) -> bool {
+    query::is_passable_land(tile) && tile.owner.is_none_or(|owner| owner == actor)
+}
+
+pub(crate) fn reward_occupant_blocks(
+    rules: &Ruleset,
+    actor: PlayerId,
+    owner: PlayerId,
+    kind: &str,
+) -> bool {
+    use crate::rules::UnitClass::{Civilian, Religious, Support};
+
+    owner != actor
+        || rules
+            .units
+            .get(kind)
+            .is_some_and(|d| !matches!(d.class, Civilian | Religious | Support))
+}
+
+pub(crate) fn reward_family(commands: Vec<Command>) -> Option<crate::action_space::Family> {
+    use crate::action_space::{ActionFamily, Availability, Family};
+
+    (!commands.is_empty()).then(|| Family {
+        choices: ActionFamily::Environment(commands),
+        availability: Availability::Conditional {
+            reason: "Reward placement may meet a concealed occupant".into(),
+        },
+        resolves: vec![],
+    })
+}
+
+/// The owned capital and disclosed blockers are sufficient to assess a reward attempt.
+pub(crate) struct UnitRewardOptions<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    player: &'a Player,
+    capital: PlotId,
+    sightings: Option<&'a crate::visibility::intelligence::PlayerEntityKnowledge>,
+}
+
+impl<'a> UnitRewardOptions<'a> {
+    pub(crate) fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        player: &'a Player,
+        published_sightings: bool,
+    ) -> Option<Self> {
+        let rewards = game.systems.environment.pending_unit_rewards.get(&actor)?;
+        if !rewards.iter().any(|kind| kind == AUTOMATON_WARFARE_REWARD) {
+            return None;
+        }
+        unit_reward_definition(rules, AUTOMATON_WARFARE_REWARD)?;
+        Some(Self {
+            rules,
+            game,
+            actor,
+            player,
+            capital: reward_capital(game, actor)?,
+            sightings: published_sightings
+                .then(|| game.systems.entity_knowledge.for_player(actor))
+                .flatten(),
+        })
+    }
+
+    pub(crate) fn allows(&self, kind: &str, plot: PlotId) -> bool {
+        let mut neighbors = [PlotId(0); 6];
+        kind == AUTOMATON_WARFARE_REWARD
+            && (plot == self.capital
+                || self
+                    .game
+                    .board
+                    .neighbors_into(self.capital, &mut neighbors)
+                    .contains(&plot))
+            && self.disclosed_plot_available(plot)
+    }
+
+    pub(crate) fn family(&self) -> Option<crate::action_space::Family> {
+        let mut neighbors = [PlotId(0); 6];
+        reward_family(
+            std::iter::once(self.capital)
+                .chain(
+                    self.game
+                        .board
+                        .neighbors_into(self.capital, &mut neighbors)
+                        .iter()
+                        .copied(),
+                )
+                .filter(|&plot| self.disclosed_plot_available(plot))
+                .map(|plot| Command::ClaimUnitReward {
+                    kind: AUTOMATON_WARFARE_REWARD.into(),
+                    plot,
+                })
+                .collect(),
+        )
+    }
+
+    fn disclosed_plot_available(&self, plot: PlotId) -> bool {
+        self.player
+            .known_plots
+            .get(&plot)
+            .is_none_or(|tile| reward_terrain_allows(self.actor, tile))
+            && !self.player.units.iter().any(|&id| {
+                self.game.units.get(id).is_some_and(|unit| {
+                    unit.owner == self.actor
+                        && unit.plot == plot
+                        && reward_occupant_blocks(
+                            self.rules,
+                            self.actor,
+                            unit.owner,
+                            unit.kind.as_str(),
+                        )
+                })
+            })
+            && !self.known_foreign_occupant(plot)
+    }
+
+    fn known_foreign_occupant(&self, plot: PlotId) -> bool {
+        self.player.visible.contains(&plot)
+            && match self.sightings {
+                Some(sightings) => sightings.current_units_at(plot).next().is_some(),
+                None => self.game.units.iter().any(|(id, unit)| {
+                    unit.owner != self.actor
+                        && unit.plot == plot
+                        && crate::visibility::unit_visible(self.rules, self.game, self.actor, id)
+                }),
+            }
+    }
 }
 
 pub fn unit_reward_plots(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> Vec<PlotId> {

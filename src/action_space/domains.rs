@@ -1,11 +1,6 @@
 //! Adjacent navigation, founding, and bounded era reward placement.
 use super::*;
-use crate::{
-    model::{PlayerKind, Terrain},
-    query::movement,
-    rules::{Ruleset, UnitClass},
-    visibility::Observation,
-};
+use crate::{model::PlayerKind, query::movement, rules::Ruleset, visibility::Observation};
 use std::collections::BTreeMap;
 
 pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
@@ -133,7 +128,9 @@ pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observ
         .find(|(id, _)| Some(*id) == o.player.capital)
     {
         for kind in &environment.pending_unit_rewards {
-            if kind != "giant_death_robot" || !rules.units.contains_key(kind) {
+            if kind != crate::environment::AUTOMATON_WARFARE_REWARD
+                || !rules.units.contains_key(kind)
+            {
                 continue;
             }
             let mut plots = vec![capital.plot];
@@ -141,25 +138,19 @@ pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observ
             let commands = plots
                 .into_iter()
                 .filter(|p| {
-                    o.known_tiles.get(p).is_none_or(|t| {
-                        !matches!(
-                            t.terrain,
-                            Terrain::Coast | Terrain::Ocean | Terrain::Mountain
-                        ) && t.owner.is_none_or(|owner| owner == o.player_id)
+                    o.known_tiles.get(p).is_none_or(|tile| {
+                        crate::environment::reward_terrain_allows(o.player_id, tile)
                     })
                 })
                 .filter(|p| {
                     !o.units.iter().any(|(_, u)| {
                         u.plot == *p
-                            && (u.owner != o.player_id
-                                || rules.units.get(&u.kind).is_some_and(|d| {
-                                    !matches!(
-                                        d.class,
-                                        UnitClass::Civilian
-                                            | UnitClass::Religious
-                                            | UnitClass::Support
-                                    )
-                                }))
+                            && crate::environment::reward_occupant_blocks(
+                                rules,
+                                o.player_id,
+                                u.owner,
+                                &u.kind,
+                            )
                     })
                 })
                 .map(|plot| crate::environment::Command::ClaimUnitReward {
@@ -167,15 +158,8 @@ pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observ
                     plot,
                 })
                 .collect::<Vec<_>>();
-            if !commands.is_empty() {
-                out.push(
-                    ActionFamily::Environment(commands),
-                    Availability::Conditional {
-                        reason: "Reward placement may meet a concealed occupant".into(),
-                    },
-                    vec![],
-                );
-            }
+            out.families
+                .extend(crate::environment::reward_family(commands));
         }
     }
 }

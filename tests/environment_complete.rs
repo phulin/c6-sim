@@ -2239,6 +2239,132 @@ fn automaton_reward_remains_pending_until_an_external_legal_placement() {
 }
 
 #[test]
+fn borrowed_automaton_reward_uses_disclosed_placement_facts() {
+    use c6_sim::{
+        Command as EngineCommand, Simulator,
+        action_space::Availability,
+        engine::Obligation,
+        systems::{PendingCapture, SystemCommand},
+    };
+    use std::sync::Arc;
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let actor = game.active_player;
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, EngineCommand::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let (rival, _) = sim
+        .game
+        .players
+        .iter()
+        .find(|(id, p)| *id != actor && p.kind == PlayerKind::Major)
+        .unwrap();
+    let player = sim.game.players.get(actor).unwrap();
+    let city = player.capital.unwrap();
+    let capital = sim.game.cities.get(city).unwrap().plot;
+    let neighbors = sim.game.board.neighbors(capital);
+    let [concealed, visible, own_military, mountain, border, ..] = neighbors.as_slice() else {
+        panic!("capital needs five adjacent locations");
+    };
+    let [concealed, visible, own_military, mountain, border] =
+        [*concealed, *visible, *own_military, *mountain, *border];
+    for &plot in &neighbors {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.owner = Some(actor);
+    }
+    sim.game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+    sim.game.board.get_mut(border).unwrap().owner = Some(rival);
+    for (owner, kind, plot) in [
+        (rival, "spy", concealed),
+        (rival, "scout", visible),
+        (actor, "warrior", own_military),
+    ] {
+        let id = sim.game.units.insert(Unit {
+            owner,
+            kind: kind.into(),
+            plot,
+            hp: 100,
+            ..Default::default()
+        });
+        sim.game.players.get_mut(owner).unwrap().units.push(id);
+    }
+    sim.game
+        .systems
+        .environment
+        .pending_unit_rewards
+        .insert(actor, vec!["giant_death_robot".into()]);
+    c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
+
+    let claim = |kind: &str, plot| {
+        EngineCommand::System(SystemCommand::Environment(Command::ClaimUnitReward {
+            kind: kind.into(),
+            plot,
+        }))
+    };
+    let view = sim.player_view().unwrap();
+    let exported = view.action_space().unwrap();
+    let candidates = view.unit_reward_options().unwrap();
+    assert!(matches!(
+        candidates.availability,
+        Availability::Conditional { .. }
+    ));
+    for plot in std::iter::once(capital)
+        .chain(neighbors.iter().copied())
+        .chain(std::iter::once(PlotId(u32::MAX)))
+    {
+        let command = claim("giant_death_robot", plot);
+        assert_eq!(view.allows(&command).unwrap(), exported.contains(&command));
+        assert_eq!(
+            view.allows(&command).unwrap(),
+            candidates.choices.contains(&command)
+        );
+    }
+    let hidden_blocker = claim("giant_death_robot", concealed);
+    assert!(view.allows(&hidden_blocker).unwrap());
+    assert!(sim.validate(actor, &hidden_blocker).is_err());
+    for plot in [visible, own_military, mountain, border] {
+        assert!(!view.allows(&claim("giant_death_robot", plot)).unwrap());
+    }
+    assert!(!view.allows(&claim("warrior", capital)).unwrap());
+
+    let before = sim.game.rng.clone();
+    let session = sim.decision_session();
+    let published = session.player_view().unwrap();
+    assert!(published.allows(&hidden_blocker).unwrap());
+    assert!(
+        !published
+            .allows(&claim("giant_death_robot", visible))
+            .unwrap()
+    );
+    assert_eq!(session.game().rng, before);
+    drop(session);
+
+    sim.game.systems.pending_captures.insert(
+        city,
+        PendingCapture {
+            captor: actor,
+            previous_owner: rival,
+        },
+    );
+    let blocked = sim.player_view().unwrap();
+    assert!(
+        blocked
+            .obligations()
+            .contains(&Obligation::CapturedCity(city))
+    );
+    assert!(blocked.unit_reward_options().is_none());
+    assert!(!blocked.allows(&hidden_blocker).unwrap());
+    assert!(!blocked.action_space().unwrap().contains(&hidden_blocker));
+}
+
+#[test]
 fn denied_environment_commands_preserve_pending_choices_and_rewards() {
     use c6_sim::{Command as EngineCommand, Simulator, engine::Error, systems::SystemCommand};
     use std::sync::Arc;
