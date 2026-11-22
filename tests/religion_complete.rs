@@ -682,7 +682,7 @@ fn territorial_beliefs_apply_once_to_ranged_attack_and_defense() {
         sim.execute(actor, command.clone()).unwrap();
         100 - sim.game.units.get(defender).unwrap().hp
     };
-    let roll = 24 + game.rng.gameplay.clone().below(13).unwrap();
+    let roll = 24 + game.rng.gameplay.clone().below(12).unwrap();
     let baseline = rules.units["archer"].ranged - rules.units["warrior"].melee;
     assert_eq!(damage(game.clone()), combat_damage(baseline, roll));
 
