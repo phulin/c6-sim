@@ -145,7 +145,9 @@ pub(crate) fn from_observation_with_indexes(
             "Owned Rock Band state was not requested",
         );
     }
-    out.families.extend(crate::air::action_options(rules, o));
+    if include_borrowed {
+        out.families.extend(crate::air::action_options(rules, o));
+    }
     // Domain owners are replacing the old truth-filtered compatibility lists.
     // A missing adapter remains explicit during that integration.
     if o.domains.religion.is_some() {

@@ -1258,11 +1258,16 @@ fn observe_base(
         } else {
             Default::default()
         };
-        let mut air = game.systems.air.clone();
-        air.aircraft
-            .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
-        air.arsenals.retain(|id, _| *id == player_id);
-        air.fallout.retain(|id, _| player.visible.contains(id));
+        let air = if include_borrowed {
+            let mut air = game.systems.air.clone();
+            air.aircraft
+                .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
+            air.arsenals.retain(|id, _| *id == player_id);
+            air.fallout.retain(|id, _| player.visible.contains(id));
+            air
+        } else {
+            Default::default()
+        };
         let espionage = if include_borrowed {
             crate::espionage::observe(rules, game, player_id)
         } else {
@@ -1548,14 +1553,16 @@ pub(crate) fn observe_decision(
     )?;
     let compiled = indexes.map(|indexes| indexes.research);
     let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
-    // Both WMD and environmental radiation share the same visible cleanup facts.
-    for (&plot, hazard) in &game.systems.environment.hazards {
-        if view.visible.contains(&plot) && hazard.fallout_until > game.turn {
-            view.air
-                .fallout
-                .entry(plot)
-                .and_modify(|until| *until = (*until).max(hazard.fallout_until))
-                .or_insert(hazard.fallout_until);
+    if include_borrowed {
+        // Both WMD and environmental radiation share the same visible cleanup facts.
+        for (&plot, hazard) in &game.systems.environment.hazards {
+            if view.visible.contains(&plot) && hazard.fallout_until > game.turn {
+                view.air
+                    .fallout
+                    .entry(plot)
+                    .and_modify(|until| *until = (*until).max(hazard.fallout_until))
+                    .or_insert(hazard.fallout_until);
+            }
         }
     }
     view.construction = Some(match mode {
@@ -1627,13 +1634,13 @@ pub(crate) fn observe_decision(
         tile_purchases: include_borrowed
             .then(|| crate::city_economy::purchase_permissions(rules, game, &view)),
         tile_swaps: include_borrowed.then(|| crate::city_economy::swap_permissions(game, actor)),
-        air_rebase: Some(crate::air::rebase_permissions(
-            rules,
-            game,
-            &view,
-            &air_access,
-        )),
-        airlift_landing_restrictions: crate::air::observe_airlift_restrictions(rules, game, &view),
+        air_rebase: include_borrowed
+            .then(|| crate::air::rebase_permissions(rules, game, &view, &air_access)),
+        airlift_landing_restrictions: if include_borrowed {
+            crate::air::observe_airlift_restrictions(rules, game, &view)
+        } else {
+            Default::default()
+        },
         ordinary_content: if view.player.kind == PlayerKind::Major {
             Some(crate::ordinary_content::policy_loadout(rules, game, actor)?)
         } else {

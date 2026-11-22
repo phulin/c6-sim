@@ -25,6 +25,7 @@ enum OptionalKind {
     DefensiveStrike,
     CivilianCapture,
     Espionage,
+    Air,
     Compatibility,
 }
 
@@ -86,7 +87,8 @@ impl RandomPolicy {
         let has_city = view.owned_cities().next().is_some();
         let mut strike_sites = view.defensive_strike_sites().peekable();
         let mut spies = view.optional_espionage_spies().peekable();
-        let mut kinds = Vec::with_capacity(13);
+        let air = view.air_scopes();
+        let mut kinds = Vec::with_capacity(14);
         if units.iter().any(|unit| unit.movable) {
             kinds.push(OptionalKind::Navigation);
         }
@@ -122,6 +124,9 @@ impl RandomPolicy {
         }
         if spies.peek().is_some() {
             kinds.push(OptionalKind::Espionage);
+        }
+        if !air.is_empty() {
+            kinds.push(OptionalKind::Air);
         }
         kinds.push(OptionalKind::Compatibility);
         let mut legacy_actions = Some(legacy_actions);
@@ -233,6 +238,16 @@ impl RandomPolicy {
                         .flatten()
                         .map(|order| Command::System(SystemCommand::Espionage(order)))
                 }),
+                OptionalKind::Air => self.choose_owned_order(air.iter().copied(), |scope| {
+                    view.air_scope_options(scope)
+                        .into_iter()
+                        .filter_map(|family| match family.choices {
+                            ActionFamily::Air(orders) => Some(orders),
+                            _ => None,
+                        })
+                        .flatten()
+                        .map(|order| Command::System(SystemCommand::Air(order)))
+                }),
                 OptionalKind::Compatibility => {
                     let actions = legacy_actions.take().expect("one compatibility draw")()?;
                     self.choose_compatibility(&actions)
@@ -275,7 +290,8 @@ impl RandomPolicy {
                 | ActionFamily::Attack(_)
                 | ActionFamily::CityEconomy(_)
                 | ActionFamily::Trade(_)
-                | ActionFamily::Espionage(_) => false,
+                | ActionFamily::Espionage(_)
+                | ActionFamily::Air(_) => false,
                 ActionFamily::Tactics(commands) => {
                     commands.iter().any(|command| !borrowed_tactics(command))
                 }
@@ -588,6 +604,80 @@ mod tests {
         let view = sim.player_view().unwrap();
         assert_eq!(view.espionage_spies().collect::<Vec<_>>(), [prisoner]);
         assert!(view.optional_espionage_spies().next().is_none());
+    }
+
+    #[test]
+    fn stock_optional_samples_a_missile_silo_without_compatibility() {
+        use crate::{
+            air::{Arsenal, Command as AirCommand, DecisionScope, Device, Launcher},
+            policy::DecisionInputMode,
+        };
+
+        let mut sim = optional_sim(0, false);
+        let actor = sim.game.active_player;
+        let plot = sim
+            .player_view()
+            .unwrap()
+            .owned_units()
+            .next()
+            .unwrap()
+            .1
+            .plot;
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.improvement = Some(crate::model::Improvement {
+            kind: "missile_silo".into(),
+            pillaged: false,
+        });
+        sim.game.systems.air.arsenals.insert(
+            actor,
+            Arsenal {
+                nuclear: 1,
+                ..Arsenal::default()
+            },
+        );
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let before = sim.game.rng.clone();
+
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        assert_eq!(view.air_scopes(), [DecisionScope::MissileSilo(plot)]);
+        let full = session.decision_frame().unwrap();
+        let (facts, residual) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(facts.air.arsenals.is_empty());
+        assert!(
+            residual
+                .families
+                .iter()
+                .all(|family| !matches!(family.choices, ActionFamily::Air(_)))
+        );
+        let seed = seed_for_kind(3, 5);
+        let mut first = RandomPolicy::new(seed);
+        let mut second = RandomPolicy::new(seed);
+        let selected = first
+            .choose_stock_view(&view, || panic!("Air requested compatibility"))
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(selected, Command::System(SystemCommand::Air(AirCommand::Launch {
+            launcher: Launcher::MissileSilo(origin),
+            device: Device::Nuclear,
+            plot: target,
+        })) if origin == plot && origin != target)
+        );
+        assert!(view.allows(&selected).unwrap());
+        assert!(full.action_space().contains(&selected));
+        assert_eq!(
+            second
+                .choose_stock_view(&view, || panic!("Air requested compatibility"))
+                .unwrap(),
+            Some(selected)
+        );
+        assert_eq!(first.rng, second.rng);
+        assert_eq!(session.game().rng, before);
     }
 
     #[test]
@@ -1206,7 +1296,22 @@ mod tests {
         assert!(full.contains(&order));
         assert!(projected.contains(&order));
         assert!(full.contains(&patrol));
-        assert!(projected.contains(&patrol));
+        assert!(!projected.contains(&patrol));
+        assert!(session.player_view().unwrap().allows(&patrol).unwrap());
+        assert!(projected_facts.air.aircraft.is_empty());
+        assert!(projected_facts.domains.air_rebase.is_none());
+        assert!(
+            projected_facts
+                .domains
+                .airlift_landing_restrictions
+                .is_empty()
+        );
+        assert!(
+            projected_facts
+                .units
+                .iter()
+                .any(|(id, unit)| *id == fighter && unit.grounded_at_airfield)
+        );
         let full_city = &full_facts.construction.as_ref().unwrap().cities[&city];
         let projected_city = &projected_facts.construction.as_ref().unwrap().cities[&city];
         assert!(projected_city.air_deployment_plots.contains(&plot));
