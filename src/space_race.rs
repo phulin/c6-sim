@@ -230,12 +230,16 @@ pub(crate) fn complete_project(
     }
     if project != SpaceProject::LagrangeLaser {
         let item = Production::Project(project.key().into());
-        for &id in &game.players.get(actor).unwrap().cities {
-            let city = game.cities.get_mut(id).unwrap();
-            if city.production.as_ref() == Some(&item) {
-                city.production = None;
+        let cities = game.players.get(actor).unwrap().cities.clone();
+        for id in cities {
+            if game.cities.get(id).unwrap().production.as_ref() == Some(&item) {
+                crate::production::retire_active(rules, game, id);
             }
-            city.production_bank.remove(&item);
+            game.cities
+                .get_mut(id)
+                .unwrap()
+                .production_bank
+                .remove(&item);
         }
     }
 }
