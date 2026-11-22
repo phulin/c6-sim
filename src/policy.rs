@@ -201,11 +201,12 @@ impl NpcPolicy {
                 use crate::tactics::Command as Tactical;
                 match command {
                     Tactical::DistrictRangedAttack { .. }
-                    | Tactical::CityRangedAttack { .. } | Tactical::CaptureCivilian { .. } => 9000,
+                    | Tactical::CityRangedAttack { .. }
+                    | Tactical::CaptureCivilian { .. } => 9000,
                     Tactical::Promote { .. } => 8500,
                     Tactical::Pillage { .. } | Tactical::Repair { .. } => 8000,
                     Tactical::FormFormation { .. } => 5500,
-                    Tactical::LinkEscort { .. } => 1500,
+                    Tactical::LinkEscort { .. } | Tactical::LinkEscortFrom { .. } => 1500,
                     Tactical::UnlinkEscort { .. } => -200,
                     Tactical::ResolveCivilian { .. } => 9500,
                     Tactical::CoastalRaid { .. } => 8000,
@@ -543,6 +544,14 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             T::LinkEscort { military, civilian } => {
                 ready(*military) && ready(*civilian) && !captive(*civilian) && !escorting(*military)
             }
+            T::LinkEscortFrom { unit, target } => {
+                ready(*unit)
+                    && ready(*target)
+                    && !captive(*unit)
+                    && !captive(*target)
+                    && !escorting(*unit)
+                    && !escorting(*target)
+            }
             T::UnlinkEscort { unit } => ready(*unit) && !escorting(*unit),
             T::FormFormation { unit, other } => {
                 ready(*unit) && ready(*other) && !escorting(*unit) && !escorting(*other)
@@ -556,7 +565,8 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             | T::Promote { unit, .. }
             | T::CoastalRaid { unit, .. }
             | T::Engineer { unit, .. } => ready(*unit),
-            T::ResolveCivilian { .. } | T::CityRangedAttack { .. }
+            T::ResolveCivilian { .. }
+            | T::CityRangedAttack { .. }
             | T::DistrictRangedAttack { .. } => true,
         },
         _ => true,

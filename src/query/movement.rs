@@ -421,6 +421,11 @@ pub(crate) fn prepare_step(
     let player = game.players.get(unit.owner).ok_or("unknown unit owner")?;
     let visible = player.visible.contains(&to);
     let group = tactics::escort_group_from(&game.systems.tactics.units, id)?;
+    if group.is_some_and(|group| {
+        !group.co_located(unit.plot, |peer| game.units.get(peer).map(|unit| unit.plot))
+    }) {
+        return Err("movement requires all escort members on the same tile".into());
+    }
     if group.is_some() && tactics::active_escort(rules, game, id).is_none() {
         return Err("invalid movement formation".into());
     }

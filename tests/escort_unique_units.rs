@@ -645,3 +645,64 @@ fn snapshot_rejects_an_escort_roster_with_a_duplicate_companion() {
     assert!(matches!(error, c6_sim::engine::Error::Snapshot(message)
         if message.contains("invalid reciprocal escort roster")));
 }
+
+#[test]
+fn unlink_retains_insertion_order_without_the_military_member() {
+    let mut s = fixture(false);
+    let builder = add(&mut s, "builder", Mp::from_whole(2));
+    let support = add(&mut s, "battering_ram", Mp::from_whole(2));
+    let military = add(&mut s, "warrior", Mp::from_whole(2));
+    let actor = PlayerId(0);
+    let invalid = Command::System(SystemCommand::Tactics(Tactical::LinkEscortFrom {
+        unit: support,
+        target: builder,
+    }));
+    assert!(s.validate(actor, &invalid).is_err());
+    order(
+        &mut s,
+        Tactical::LinkEscortFrom {
+            unit: support,
+            target: military,
+        },
+    );
+    let reverse = Tactical::LinkEscortFrom {
+        unit: builder,
+        target: support,
+    };
+    let offered = Command::System(SystemCommand::Tactics(reverse.clone()));
+    let observe = c6_sim::visibility::observe_with_rules(&s.rules, &s.game, actor).unwrap();
+    let space = c6_sim::action_space::from_observation(&s.rules, &observe);
+    assert!(s.validate(actor, &invalid).is_err());
+    assert!(!space.contains(&invalid));
+    assert!(space.contains(&offered));
+    assert!(tactics::legal_commands(&s.rules, &s.game, actor).contains(&reverse));
+    s.execute(actor, offered).unwrap();
+    assert_eq!(
+        tactics::escort_members(&s.game, military),
+        [support, military, builder]
+    );
+    order(&mut s, Tactical::UnlinkEscort { unit: military });
+    assert!(tactics::escort_members(&s.game, military).is_empty());
+    assert_eq!(
+        tactics::escort_members(&s.game, builder),
+        [support, builder]
+    );
+    let snapshot = s.snapshot_json().unwrap();
+    let mut s = Simulator::from_snapshot_json(s.rules, &snapshot).unwrap();
+    order(
+        &mut s,
+        Tactical::LinkEscortFrom {
+            unit: military,
+            target: builder,
+        },
+    );
+    assert_eq!(
+        tactics::escort_members(&s.game, military),
+        [support, builder, military]
+    );
+    order(&mut s, Tactical::UnlinkEscort { unit: support });
+    assert_eq!(
+        tactics::escort_members(&s.game, builder),
+        [builder, military]
+    );
+}

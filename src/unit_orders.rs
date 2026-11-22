@@ -46,13 +46,14 @@ impl Plan {
             Command::MoveTo { destination, .. } => prepare_route(
                 rules,
                 game,
+                id,
                 unit,
                 StandingOrder::MoveTo {
                     destination: *destination,
                 },
             )?,
             Command::AutomateExploration { .. } => {
-                prepare_route(rules, game, unit, StandingOrder::AutomateExploration)?
+                prepare_route(rules, game, id, unit, StandingOrder::AutomateExploration)?
             }
             Command::SkipUnit { .. } => {
                 require_movement(unit)?;
@@ -101,11 +102,18 @@ impl Plan {
 fn prepare_route(
     rules: &Ruleset,
     game: &Game,
+    id: UnitId,
     unit: &Unit,
     order: StandingOrder,
 ) -> Result<OrderEffect, String> {
     if !has_route_domain(rules, unit) {
         return Err("unit requires a domain-specific movement order".into());
+    }
+    let group = crate::tactics::escort_group_from(&game.systems.tactics.units, id)?;
+    if group.is_some_and(|group| {
+        !group.co_located(unit.plot, |peer| game.units.get(peer).map(|unit| unit.plot))
+    }) {
+        return Err("movement requires all escort members on the same tile".into());
     }
     if let StandingOrder::MoveTo { destination } = order {
         if destination == unit.plot {

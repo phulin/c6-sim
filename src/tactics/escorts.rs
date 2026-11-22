@@ -1,7 +1,7 @@
 use super::{UnitTactics, has, military};
 use crate::{
     MovementPoints,
-    ids::UnitId,
+    ids::{PlotId, UnitId},
     model::{Game, StandingOrder, Unit},
     rules::{Domain, Ruleset, UnitClass},
 };
@@ -18,12 +18,35 @@ pub enum EscortMembership {
 pub(crate) struct EscortGroup<'a> {
     pub anchor: UnitId,
     pub companions: &'a [UnitId],
+    anchor_index: usize,
 }
 
 impl EscortGroup<'_> {
+    /// Anchor-first iteration for movement compatibility checks.
     pub(crate) fn members(self) -> impl Iterator<Item = UnitId> {
         std::iter::once(self.anchor).chain(self.companions.iter().copied())
     }
+
+    pub(crate) fn co_located(
+        self,
+        origin: PlotId,
+        member_plot: impl Fn(UnitId) -> Option<PlotId>,
+    ) -> bool {
+        self.members().all(|id| member_plot(id) == Some(origin))
+    }
+
+    pub(crate) fn ordered_members(self) -> impl Iterator<Item = UnitId> {
+        let (before, after) = self.companions.split_at(self.anchor_index);
+        before
+            .iter()
+            .copied()
+            .chain(std::iter::once(self.anchor))
+            .chain(after.iter().copied())
+    }
+}
+
+pub(super) fn anchor_first(index: &usize) -> bool {
+    *index == 0
 }
 
 pub(crate) fn group_from(
@@ -36,63 +59,88 @@ pub(crate) fn group_from(
         Some(EscortMembership::Companion { anchor }) => *anchor,
         None => return Ok(None),
     };
-    let Some(EscortMembership::Anchor { companions }) = membership(anchor) else {
+    let Some(UnitTactics {
+        escort: Some(EscortMembership::Anchor { companions }),
+        escort_anchor_index: anchor_index,
+        ..
+    }) = units.get(&anchor)
+    else {
         return Err("missing escort anchor");
     };
     if !(1..=2).contains(&companions.len())
-        || companions.windows(2).any(|pair| pair[0] >= pair[1])
+        || *anchor_index > companions.len()
         || id != anchor && !companions.contains(&id)
-        || companions.iter().any(|&peer| {
-            peer == anchor || membership(peer) != Some(&EscortMembership::Companion { anchor })
+        || companions.iter().enumerate().any(|(index, &peer)| {
+            peer == anchor
+                || companions[..index].contains(&peer)
+                || !units.get(&peer).is_some_and(|state| {
+                    state.escort == Some(EscortMembership::Companion { anchor })
+                        && state.escort_anchor_index == 0
+                })
         })
     {
         return Err("invalid reciprocal escort roster");
     }
-    Ok(Some(EscortGroup { anchor, companions }))
+    Ok(Some(EscortGroup {
+        anchor,
+        companions,
+        anchor_index: *anchor_index,
+    }))
 }
 
 pub(crate) fn group(game: &Game, id: UnitId) -> Option<EscortGroup<'_>> {
     group_from(&game.systems.tactics.units, id).ok().flatten()
 }
 
-pub(crate) fn link_slot(
-    rules: &Ruleset,
-    anchor: &Unit,
-    anchor_embarked: bool,
-    companion: &Unit,
-    companion_embarked: bool,
-) -> Option<u8> {
+fn membership_slot(rules: &Ruleset, anchor: &Unit, companion: &Unit) -> Option<u8> {
     let m = rules.units.get(&anchor.kind)?;
     let c = rules.units.get(&companion.kind)?;
-    if !military(rules, anchor)
-        || c.domain != Domain::Land
-        || crate::trade::is_trader(&companion.kind)
+    if c.domain != Domain::Land
+        || matches!(m.domain, Domain::Air)
+        || [anchor, companion]
+            .iter()
+            .any(|unit| unit.kind == "spy" || crate::trade::is_trader(&unit.kind))
     {
         return None;
     }
-    let slot = match c.class {
-        UnitClass::Civilian | UnitClass::Support => crate::query::stacking_layer(c.class),
-        _ if m.domain == Domain::Sea && military(rules, companion) => {
-            crate::query::stacking_layer(c.class)
+    match c.class {
+        UnitClass::Civilian | UnitClass::Support
+            if military(rules, anchor)
+                || (m.class != c.class
+                    && matches!(m.class, UnitClass::Civilian | UnitClass::Support)) =>
+        {
+            Some(crate::query::stacking_layer(c.class))
         }
-        _ => return None,
-    };
-    match m.domain {
-        Domain::Land if anchor_embarked == companion_embarked => Some(slot),
-        Domain::Sea if companion_embarked => Some(slot),
+        _ if m.domain == Domain::Sea && military(rules, anchor) && military(rules, companion) => {
+            Some(crate::query::stacking_layer(c.class))
+        }
         _ => None,
     }
 }
 
+fn shares_surface(rules: &Ruleset, anchor: &Unit, embarked: bool, peer_embarked: bool) -> bool {
+    match rules.units[&anchor.kind].domain {
+        Domain::Land => embarked == peer_embarked,
+        Domain::Sea => peer_embarked,
+        Domain::Air => false,
+    }
+}
+
 pub fn escort_compatible(rules: &Ruleset, anchor: &Unit, companion: &Unit) -> bool {
-    link_slot(
-        rules,
-        anchor,
-        anchor.embarked,
-        companion,
-        companion.embarked,
-    )
-    .is_some()
+    military(rules, anchor)
+        && membership_slot(rules, anchor, companion).is_some()
+        && shares_surface(rules, anchor, anchor.embarked, companion.embarked)
+}
+
+fn distinct_slots(slots: impl IntoIterator<Item = Option<u8>>) -> bool {
+    let mut occupied = 0u8;
+    slots.into_iter().all(|slot| {
+        let Some(slot) = slot else { return false };
+        let bit = 1 << slot;
+        let available = occupied & bit == 0;
+        occupied |= bit;
+        available
+    })
 }
 
 pub(crate) fn compatible_members<'a>(
@@ -101,16 +149,23 @@ pub(crate) fn compatible_members<'a>(
     embarked: bool,
     companions: impl IntoIterator<Item = (&'a Unit, bool)>,
 ) -> bool {
-    let mut occupied = 0u8;
-    companions.into_iter().all(|(peer, peer_embarked)| {
-        let Some(slot) = link_slot(rules, anchor, embarked, peer, peer_embarked) else {
-            return false;
-        };
-        let bit = 1 << slot;
-        let available = occupied & bit == 0;
-        occupied |= bit;
-        available
-    })
+    distinct_slots(companions.into_iter().map(|(peer, peer_embarked)| {
+        membership_slot(rules, anchor, peer)
+            .filter(|_| shares_surface(rules, anchor, embarked, peer_embarked))
+    }))
+}
+
+pub(super) fn valid_members(rules: &Ruleset, game: &Game, group: EscortGroup<'_>) -> bool {
+    let Some(anchor) = game.units.get(group.anchor) else {
+        return false;
+    };
+    distinct_slots(group.companions.iter().map(|&id| {
+        let member = game
+            .units
+            .get(id)
+            .filter(|peer| peer.owner == anchor.owner)?;
+        membership_slot(rules, anchor, member)
+    }))
 }
 
 pub(crate) fn active_group<'a>(
@@ -152,7 +207,7 @@ pub fn escort(game: &Game, id: UnitId) -> Option<UnitId> {
         .flatten()
 }
 
-/// Compatibility getter for a valid two-unit formation.
+/// Compatibility getter for a co-located two-unit formation.
 pub fn reciprocal_escort(rules: &Ruleset, game: &Game, id: UnitId) -> Option<UnitId> {
     let group = active_group(rules, game, id)?;
     (group.companions.len() == 1)
@@ -160,10 +215,10 @@ pub fn reciprocal_escort(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Uni
         .flatten()
 }
 
-/// All members of the linked formation, with its anchor first.
+/// All members of the linked formation in insertion order.
 pub fn escort_members(game: &Game, id: UnitId) -> Vec<UnitId> {
     group(game, id)
-        .map(|group| group.members().collect())
+        .map(|group| group.ordered_members().collect())
         .unwrap_or_default()
 }
 
@@ -177,40 +232,102 @@ pub(crate) fn participants(game: &Game, id: UnitId) -> impl Iterator<Item = Unit
     )
 }
 
-pub(super) fn can_link<'a>(
-    rules: &Ruleset,
-    states: &'a BTreeMap<UnitId, UnitTactics>,
-    anchor_id: UnitId,
-    anchor: &'a Unit,
-    companion_id: UnitId,
-    companion: &'a Unit,
-    unit: impl Fn(UnitId) -> Option<&'a Unit>,
-) -> bool {
-    if anchor_id == companion_id
-        || anchor.owner != companion.owner
-        || anchor.plot != companion.plot
-        || states
-            .get(&companion_id)
-            .is_some_and(|state| state.escort.is_some())
-    {
-        return false;
-    }
-    let Ok(group) = group_from(states, anchor_id) else {
-        return false;
-    };
-    match group {
-        None => escort_compatible(rules, anchor, companion),
-        Some(group) if group.anchor == anchor_id && group.companions.len() == 1 => {
-            unit(group.companions[0]).is_some_and(|peer| {
-                compatible_members(
-                    rules,
-                    anchor,
-                    anchor.embarked,
-                    [(peer, peer.embarked), (companion, companion.embarked)],
-                )
-            })
+pub(super) struct Link {
+    anchor: UnitId,
+    newcomer: UnitId,
+    incumbent: UnitId,
+    members: Vec<UnitId>,
+}
+
+impl Link {
+    pub(super) fn prepare<'a>(
+        rules: &Ruleset,
+        states: &BTreeMap<UnitId, UnitTactics>,
+        actor_id: UnitId,
+        target_id: UnitId,
+        unit: impl Fn(UnitId) -> Option<&'a Unit>,
+    ) -> Option<Self> {
+        let (actor, target) = unit(actor_id).zip(unit(target_id))?;
+        if actor_id == target_id || actor.owner != target.owner || actor.plot != target.plot {
+            return None;
         }
-        _ => false,
+        let actor_group = group_from(states, actor_id).ok()?;
+        let target_group = group_from(states, target_id).ok()?;
+        let actor_class = rules.units.get(&actor.kind)?.class;
+        let target_class = rules.units.get(&target.kind)?.class;
+        // A singleton Support or Civilian cannot receive the opposite class.
+        if target_group.is_none()
+            && matches!(
+                (actor_class, target_class),
+                (UnitClass::Support, UnitClass::Civilian)
+                    | (UnitClass::Civilian, UnitClass::Support)
+            )
+        {
+            return None;
+        }
+        let (group, newcomer, joining) = match (actor_group, target_group) {
+            (Some(_), Some(_)) => return None,
+            (Some(group), None) => (group, target_id, target),
+            (None, Some(group)) => (group, actor_id, actor),
+            (None, None) => {
+                let anchor = if escort_compatible(rules, actor, target) {
+                    actor_id
+                } else if escort_compatible(rules, target, actor) {
+                    target_id
+                } else {
+                    return None;
+                };
+                let newcomer = if anchor == actor_id {
+                    target_id
+                } else {
+                    actor_id
+                };
+                return Some(Self {
+                    anchor,
+                    newcomer,
+                    incumbent: anchor,
+                    members: vec![actor_id, target_id],
+                });
+            }
+        };
+        if group.companions.len() != 1 {
+            return None;
+        }
+        let mut members: Vec<_> = group.ordered_members().collect();
+        let first = unit(members[0])?;
+        if first.plot != joining.plot {
+            return None;
+        }
+        let anchor_id = if military(rules, unit(group.anchor)?) {
+            group.anchor
+        } else {
+            newcomer
+        };
+        let anchor = unit(anchor_id)?;
+        members.push(newcomer);
+        distinct_slots(
+            members
+                .iter()
+                .copied()
+                .filter(|id| *id != anchor_id)
+                .map(|id| {
+                    let peer = unit(id).filter(|peer| peer.owner == anchor.owner)?;
+                    membership_slot(rules, anchor, peer).filter(|_| {
+                        anchor.plot != peer.plot
+                            || shares_surface(rules, anchor, anchor.embarked, peer.embarked)
+                    })
+                }),
+        )
+        .then_some(Self {
+            anchor: anchor_id,
+            newcomer,
+            incumbent: group.anchor,
+            members,
+        })
+    }
+
+    pub(super) fn matches_legacy(&self, military: UnitId, civilian: UnitId) -> bool {
+        self.anchor == military && self.newcomer == civilian
     }
 }
 
@@ -290,33 +407,51 @@ fn lend_movement(rules: &Ruleset, game: &mut Game, id: UnitId, only: Option<Unit
     }
 }
 
-pub(super) fn link(rules: &Ruleset, game: &mut Game, anchor: UnitId, companion: UnitId) {
-    let original = group(game, anchor);
-    let already_linked = original.is_some();
-    let original_provider = original.and_then(|group| movement_provider(rules, game, group));
-    let mut companions = original
-        .map(|group| group.companions.to_vec())
-        .unwrap_or_default();
-    let mut previous = crate::query::escort_allowances(rules, game, anchor);
-    previous.extend(crate::query::escort_allowances(rules, game, companion));
-    companions.push(companion);
-    companions.sort_unstable();
-    for member in std::iter::once(anchor).chain(companions.iter().copied()) {
-        game.units.get_mut(member).unwrap().standing_order = StandingOrder::None;
-    }
+fn set_group(game: &mut Game, anchor: UnitId, members: Vec<UnitId>) {
+    let anchor_index = members.iter().position(|&member| member == anchor).unwrap();
+    let companions: Vec<_> = members
+        .into_iter()
+        .filter(|&member| member != anchor)
+        .collect();
     let units = &mut game.systems.tactics.units;
-    units.entry(anchor).or_default().escort = Some(EscortMembership::Anchor { companions });
-    units.entry(companion).or_default().escort = Some(EscortMembership::Companion { anchor });
+    for &peer in &companions {
+        let state = units.entry(peer).or_default();
+        state.escort = Some(EscortMembership::Companion { anchor });
+        state.escort_anchor_index = 0;
+    }
+    let state = units.entry(anchor).or_default();
+    state.escort = Some(EscortMembership::Anchor { companions });
+    state.escort_anchor_index = anchor_index;
+}
 
-    let updated = group(game, anchor).expect("created escort");
-    let provider = movement_provider(rules, game, updated);
-    match (already_linked, provider) {
-        (false, Some(_)) => lend_movement(rules, game, anchor, None),
-        (_, None) => crate::query::reconcile_escort_allowances(rules, game, previous),
-        (true, Some(provider)) if Some(provider) == original_provider => {
-            lend_movement(rules, game, anchor, Some(companion));
+impl Link {
+    pub(super) fn apply(self, rules: &Ruleset, game: &mut Game) {
+        let Self {
+            anchor,
+            newcomer,
+            incumbent,
+            members,
+        } = self;
+        let original = active_group(rules, game, incumbent);
+        let already_linked = original.is_some();
+        let original_provider = original.and_then(|group| movement_provider(rules, game, group));
+        let mut previous = crate::query::escort_allowances(rules, game, incumbent);
+        previous.extend(crate::query::escort_allowances(rules, game, newcomer));
+        for &member in &members {
+            game.units.get_mut(member).unwrap().standing_order = StandingOrder::None;
         }
-        (true, Some(_)) => crate::query::reconcile_escort_allowances(rules, game, previous),
+        set_group(game, anchor, members);
+
+        let provider = active_group(rules, game, anchor)
+            .and_then(|group| movement_provider(rules, game, group));
+        match (already_linked, provider) {
+            (false, Some(_)) => lend_movement(rules, game, anchor, None),
+            (_, None) => crate::query::reconcile_escort_allowances(rules, game, previous),
+            (true, Some(provider)) if Some(provider) == original_provider => {
+                lend_movement(rules, game, anchor, Some(newcomer));
+            }
+            (true, Some(_)) => crate::query::reconcile_escort_allowances(rules, game, previous),
+        }
     }
 }
 
@@ -326,24 +461,35 @@ pub(super) fn loan_after_promotion(rules: &Ruleset, game: &mut Game, id: UnitId)
     }
 }
 
-pub(super) fn unlink(game: &mut Game, id: UnitId) {
+fn clear_member(game: &mut Game, id: UnitId) {
+    let state = game.systems.tactics.units.get_mut(&id).unwrap();
+    state.escort = None;
+    state.escort_anchor_index = 0;
+}
+
+fn unlink(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(group) = group(game, id) else { return };
-    let anchor = group.anchor;
-    let mut affected = group.members().collect::<Vec<_>>();
-    let remaining = group
-        .companions
-        .iter()
-        .copied()
-        .find(|&member| member != id);
-    if id != anchor && group.companions.len() > 1 {
-        game.systems.tactics.units.get_mut(&anchor).unwrap().escort =
-            Some(EscortMembership::Anchor {
-                companions: vec![remaining.unwrap()],
-            });
-        affected.retain(|&member| member == id);
-    }
-    for member in affected {
-        game.systems.tactics.units.get_mut(&member).unwrap().escort = None;
+    let mut anchor = group.anchor;
+    let remaining: Vec<_> = group
+        .ordered_members()
+        .filter(|&member| member != id)
+        .collect();
+    clear_member(game, id);
+    if let [peer] = remaining.as_slice() {
+        clear_member(game, *peer);
+    } else {
+        if id == anchor {
+            anchor = remaining
+                .iter()
+                .copied()
+                .find(|&peer| {
+                    game.units
+                        .get(peer)
+                        .is_some_and(|unit| military(rules, unit))
+                })
+                .unwrap_or(remaining[0]);
+        }
+        set_group(game, anchor, remaining);
     }
 }
 
@@ -353,7 +499,7 @@ pub fn detach_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
     }
     let previous = crate::query::escort_allowances(rules, game, id);
     let members: Vec<_> = participants(game, id).collect();
-    unlink(game, id);
+    unlink(rules, game, id);
     for member in members {
         if let Some(unit) = game.units.get_mut(member)
             && unit.standing_order.automates_movement()
@@ -365,8 +511,7 @@ pub fn detach_unit(rules: &Ruleset, game: &mut Game, id: UnitId) {
 }
 
 pub(super) fn clear_invalid(game: &mut Game) {
-    // All normal relocations detach before they mutate position. The cleanup
-    // also handles externally edited, stale or removed units.
+    // Placement can leave a formation split across plots.
     let units = &game.systems.tactics.units;
     let invalid: Vec<_> = units
         .iter()
@@ -379,13 +524,13 @@ pub(super) fn clear_invalid(game: &mut Game) {
                 group.members().all(|member| {
                     game.units
                         .get(member)
-                        .is_some_and(|unit| unit.plot == anchor.plot && unit.owner == anchor.owner)
+                        .is_some_and(|unit| unit.owner == anchor.owner)
                 })
             });
             (!valid).then_some(id)
         })
         .collect();
     for id in invalid {
-        game.systems.tactics.units.get_mut(&id).unwrap().escort = None;
+        clear_member(game, id);
     }
 }

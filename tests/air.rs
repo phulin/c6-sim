@@ -2699,9 +2699,6 @@ fn airlift_requires_own_operational_airports_and_admissible_land_tiles() {
     g.systems.tactics.liberation.remove(&soldier);
     g.units.get_mut(soldier).unwrap().movement = MovementPoints::ZERO;
     rejected(&r, &g, &order);
-    g.units.get_mut(soldier).unwrap().movement = MovementPoints::ONE;
-    g.units.get_mut(soldier).unwrap().embarked = true;
-    rejected(&r, &g, &order);
 }
 
 #[test]
@@ -3021,7 +3018,7 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
 }
 
 #[test]
-fn airlift_escort_abort_is_atomic_and_known_exhaustion_is_rejected() {
+fn airlift_escort_attempt_uses_only_the_selected_units_movement_for_admission() {
     use c6_sim::{MovementPoints, tactics};
     let (mut r, mut g) = fixture();
     let actor = PlayerId(0);
@@ -3047,9 +3044,15 @@ fn airlift_escort_abort_is_atomic_and_known_exhaustion_is_rejected() {
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(civilian, destination, 9);
     g.units.get_mut(soldier).unwrap().movement = MovementPoints::ZERO;
-    assert!(!airlift_advertised(&r, &g, &order));
-    assert!(air::validate(&r, &g, actor, &order).is_err());
-    g.units.get_mut(soldier).unwrap().movement = MovementPoints::ONE;
+    let exhausted = airlift_order(soldier, destination, 9);
+    assert!(!airlift_advertised(&r, &g, &exhausted));
+    assert!(air::validate(&r, &g, actor, &exhausted).is_err());
+    assert!(airlift_advertised(&r, &g, &order));
+    assert!(air::validate(&r, &g, actor, &order).is_ok());
+    let mut clear = g.clone();
+    air::apply(&r, &mut clear, actor, order.clone());
+    assert_eq!(clear.units.get(soldier).unwrap().plot, PlotId(9));
+    assert_eq!(clear.units.get(civilian).unwrap().plot, PlotId(9));
 
     let hidden = unit(&mut g, 1, "ranger", 9);
     g.units
@@ -3065,4 +3068,181 @@ fn airlift_escort_abort_is_atomic_and_known_exhaustion_is_rejected() {
         assert!(unit.movement.is_empty());
         assert_eq!(tactics::escort(&g, id), Some(peer));
     }
+}
+
+#[test]
+fn airlift_stops_in_insertion_order_and_saves_a_split_formation() {
+    use c6_sim::{MovementPoints, action_space, engine::GameEvent, tactics};
+
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let source = airport(&mut game, 0, 0, 2);
+    let destination = airport(&mut game, 0, 8, 9);
+    let guarded_city = city(&mut game, 1, 7);
+    let soldier = unit(&mut game, 0, "warrior", 0);
+    let support = unit(&mut game, 0, "battering_ram", 0);
+    let builder = unit(&mut game, 0, "builder", 0);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    let link = Core::System(SystemCommand::Tactics(tactics::Command::LinkEscortFrom {
+        unit: builder,
+        target: soldier,
+    }));
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(matches!(
+        action_space::from_observation(&sim.rules, &view).availability(&link),
+        Some(action_space::Availability::Known)
+    ));
+    sim.execute(actor, link).unwrap();
+    sim.execute(
+        actor,
+        Core::System(SystemCommand::Tactics(tactics::Command::LinkEscortFrom {
+            unit: support,
+            target: soldier,
+        })),
+    )
+    .unwrap();
+    let formation = [builder, soldier, support];
+    assert_eq!(tactics::escort_members(&sim.game, soldier), formation);
+    let json = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &json).unwrap();
+    assert_eq!(tactics::escort_members(&sim.game, soldier), formation);
+
+    // The Warrior is selected and passes preview, but the Builder is placed first.
+    let order = airlift_order(soldier, destination, 7);
+    assert!(airlift_advertised(&sim.rules, &sim.game, &order));
+    assert!(air::legal_commands(&sim.rules, &sim.game, actor).contains(&order));
+    let mut direct = sim.game.clone();
+    let event_start = direct.flow.pending_events.len();
+    assert_eq!(
+        air::apply(&sim.rules, &mut direct, actor, order.clone()),
+        ["Airlift stopped: landing tile unavailable"]
+    );
+    let moved: Vec<_> = direct
+        .flow
+        .pending_events
+        .iter()
+        .skip(event_start)
+        .filter_map(|event| match event {
+            GameEvent::UnitMoved { unit, from, to, .. } => Some((*unit, *from, *to)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moved, [(builder, PlotId(0), PlotId(7))]);
+    sim.execute(actor, Core::System(SystemCommand::Air(order)))
+        .unwrap();
+    for (id, expected) in [
+        (builder, PlotId(7)),
+        (soldier, PlotId(0)),
+        (support, PlotId(0)),
+    ] {
+        let unit = sim.game.units.get(id).unwrap();
+        assert_eq!(unit.plot, expected);
+        assert!(unit.movement.is_empty());
+        assert_eq!(tactics::escort_members(&sim.game, id), formation);
+    }
+    assert_eq!(
+        sim.game.cities.get(guarded_city).unwrap().owner,
+        PlayerId(1)
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules, &snapshot).unwrap();
+    tactics::cleanup(&mut sim.game);
+    assert_eq!(tactics::escort_members(&sim.game, builder), formation);
+    sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::ONE;
+    for order in [
+        Core::MoveUnit {
+            unit: builder,
+            to: PlotId(8),
+        },
+        Core::MoveTo {
+            unit: builder,
+            destination: PlotId(8),
+        },
+    ] {
+        let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        assert!(
+            action_space::from_observation(&sim.rules, &view)
+                .availability(&order)
+                .is_none()
+        );
+        assert!(
+            sim.validate(actor, &order)
+                .unwrap_err()
+                .to_string()
+                .contains("same tile")
+        );
+    }
+
+    // A later Airlift uses the selected member's airport even with remote, exhausted peers.
+    let return_order = airlift_order(builder, source, 2);
+    assert!(airlift_advertised(&sim.rules, &sim.game, &return_order));
+    let mut direct = sim.game.clone();
+    let event_start = direct.flow.pending_events.len();
+    air::apply(&sim.rules, &mut direct, actor, return_order.clone());
+    let moved: Vec<_> = direct
+        .flow
+        .pending_events
+        .iter()
+        .skip(event_start)
+        .filter_map(|event| match event {
+            GameEvent::UnitMoved { unit, from, to, .. } => Some((*unit, *from, *to)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        moved,
+        [
+            (builder, PlotId(7), PlotId(2)),
+            (soldier, PlotId(0), PlotId(2)),
+            (support, PlotId(0), PlotId(2))
+        ]
+    );
+    sim.execute(actor, Core::System(SystemCommand::Air(return_order)))
+        .unwrap();
+    for id in formation {
+        assert_eq!(sim.game.units.get(id).unwrap().plot, PlotId(2));
+        assert!(sim.game.units.get(id).unwrap().movement.is_empty());
+        assert_eq!(tactics::escort_members(&sim.game, id), formation);
+    }
+}
+
+#[test]
+fn embarked_land_unit_can_airlift_from_an_airport_neighborhood() {
+    let (mut rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    airport(&mut game, 0, 0, 2);
+    let destination = airport(&mut game, 0, 8, 9);
+    let builder = unit(&mut game, 0, "builder", 1);
+    game.board.get_mut(PlotId(1)).unwrap().terrain = Terrain::Coast;
+    game.units.get_mut(builder).unwrap().embarked = true;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let order = airlift_order(builder, destination, 9);
+    assert!(airlift_advertised(&rules, &game, &order));
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    sim.execute(actor, Core::System(SystemCommand::Air(order)))
+        .unwrap();
+    let builder = sim.game.units.get(builder).unwrap();
+    assert_eq!(builder.plot, PlotId(9));
+    assert!(!builder.embarked);
+    assert!(builder.movement.is_empty());
 }

@@ -32,12 +32,16 @@ pub struct TacticsState {
 pub struct UnitTactics {
     pub formation: u8,
     pub escort: Option<EscortMembership>,
+    /// The compatibility anchor's position in the ordered formation.
+    #[serde(default, skip_serializing_if = "escorts::anchor_first")]
+    pub escort_anchor_index: usize,
 }
 impl Default for UnitTactics {
     fn default() -> Self {
         Self {
             formation: 1,
             escort: None,
+            escort_anchor_index: 0,
         }
     }
 }
@@ -89,9 +93,15 @@ pub enum Command {
         unit: UnitId,
         other: UnitId,
     },
+    /// Select the military anchor and link a unit to it.
     LinkEscort {
         military: UnitId,
         civilian: UnitId,
+    },
+    /// Select either unit as the initiator, preserving formation insertion order.
+    LinkEscortFrom {
+        unit: UnitId,
+        target: UnitId,
     },
     UnlinkEscort {
         unit: UnitId,
@@ -197,6 +207,25 @@ pub(crate) fn apply_trade_plunder(
     events
 }
 
+fn prepare_escort_link(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    command: &Command,
+) -> Option<escorts::Link> {
+    let (unit, target, legacy) = match *command {
+        Command::LinkEscort { military, civilian } => (military, civilian, true),
+        Command::LinkEscortFrom { unit, target } => (unit, target, false),
+        _ => return None,
+    };
+    let link = escorts::Link::prepare(rules, &game.systems.tactics.units, unit, target, |id| {
+        game.units.get(id).filter(|unit| {
+            unit.owner == actor && unit.hp > 0 && !crate::trade::is_active_trader(game, id)
+        })
+    })?;
+    (!legacy || link.matches_legacy(unit, target)).then_some(link)
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -249,21 +278,9 @@ pub fn validate(
         Command::FormFormation { unit, other } => {
             return FormationPlan::prepare(rules, game, actor, p, *unit, *other).map(|_| ());
         }
-        Command::LinkEscort {
-            military: m,
-            civilian: c,
-        } => own(*m).zip(own(*c)).is_some_and(|(anchor, companion)| {
-            !crate::trade::is_active_trader(game, *c)
-                && escorts::can_link(
-                    rules,
-                    &game.systems.tactics.units,
-                    *m,
-                    anchor,
-                    *c,
-                    companion,
-                    own,
-                )
-        }),
+        Command::LinkEscort { .. } | Command::LinkEscortFrom { .. } => {
+            prepare_escort_link(rules, game, actor, cmd).is_some()
+        }
         Command::UnlinkEscort { unit } => own(*unit).is_some() && is_escorted(game, *unit),
         Command::Promote { unit, promotion } => {
             promotions::prepare_for_player(rules, game, actor, p, *unit, promotion).is_some()
@@ -377,8 +394,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             unreachable!("defensive strikes use a prepared action")
         }
         Command::FormFormation { .. } => unreachable!("formation merges use a prepared action"),
-        Command::LinkEscort { military, civilian } => {
-            escorts::link(rules, game, military, civilian);
+        Command::LinkEscort { .. } | Command::LinkEscortFrom { .. } => {
+            prepare_escort_link(rules, game, actor, &cmd)
+                .expect("validated escort link")
+                .apply(rules, game);
         }
         Command::UnlinkEscort { unit } => {
             let members: Vec<_> = movement_participants(game, unit).collect();
@@ -732,6 +751,23 @@ fn resolve_hostile_civilian_loss(
 }
 
 pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String> {
+    on_unit_enter_with_capture(rules, game, id, true)
+}
+
+pub(crate) fn on_unit_enter_without_capture(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+) -> Vec<String> {
+    on_unit_enter_with_capture(rules, game, id, false)
+}
+
+fn on_unit_enter_with_capture(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    capture: bool,
+) -> Vec<String> {
     let Some(u) = game.units.get(id) else {
         return vec![];
     };
@@ -758,7 +794,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
             rules, game, actor, plot,
         ));
     }
-    if !is_military || embarked {
+    if !capture || !is_military || embarked {
         return events;
     }
     events.extend(crate::culture::on_hostile_person_entry_on_surface(
@@ -931,24 +967,18 @@ pub(crate) fn form_captive_escort(
     captor: UnitId,
     captive: UnitId,
 ) -> bool {
-    let own = |id| game.units.get(id).filter(|unit| unit.hp > 0);
-    let Some((escort, civilian)) = own(captor).zip(own(captive)) else {
-        return false;
-    };
-    if is_escorted(game, captor)
-        || !escorts::can_link(
-            rules,
-            &game.systems.tactics.units,
-            captor,
-            escort,
-            captive,
-            civilian,
-            own,
-        )
-    {
+    if is_escorted(game, captor) {
         return false;
     }
-    escorts::link(rules, game, captor, captive);
+    let Some(link) =
+        escorts::Link::prepare(rules, &game.systems.tactics.units, captor, captive, |id| {
+            game.units.get(id).filter(|unit| unit.hp > 0)
+        })
+        .filter(|link| link.matches_legacy(captor, captive))
+    else {
+        return false;
+    };
+    link.apply(rules, game);
     true
 }
 
@@ -1091,10 +1121,20 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         }
         for &other in &p.units {
             out.push(Command::FormFormation { unit, other });
-            out.push(Command::LinkEscort {
-                military: unit,
-                civilian: other,
-            });
+            let link = Command::LinkEscortFrom {
+                unit,
+                target: other,
+            };
+            if let Some(plan) = prepare_escort_link(rules, game, actor, &link) {
+                out.push(if plan.matches_legacy(unit, other) {
+                    Command::LinkEscort {
+                        military: unit,
+                        civilian: other,
+                    }
+                } else {
+                    link
+                });
+            }
         }
         for (route, r) in game.trade_routes.iter() {
             if game
@@ -1199,10 +1239,13 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         {
             return Err("invalid military formation".into());
         }
+        if state.escort.is_none() && state.escort_anchor_index != 0 {
+            return Err("invalid escort anchor position".into());
+        }
         if state.escort.is_some() {
             let group = escort_group_from(&game.systems.tactics.units, id)?
                 .ok_or("missing escort formation")?;
-            if active_escort(rules, game, id).is_none()
+            if !escorts::valid_members(rules, game, group)
                 || crate::trade::is_active_trader(game, id)
                 || group
                     .members()

@@ -47,9 +47,19 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
             );
             continue;
         };
+        let group = o.domains.tactics.as_ref().and_then(|t| {
+            crate::tactics::escort_group_from(&t.units, *id)
+                .ok()
+                .flatten()
+        });
+        let formation_can_move = group.is_none_or(|group| {
+            group.co_located(u.plot, |peer| own_unit(peer).map(|unit| unit.plot))
+        });
         // Local endpoint suggestions require only a two-ring geometry lookup.
         // Route search runs on demand for the chosen unit and destination.
-        if let Some(geometry) = geometry {
+        if let Some(geometry) = geometry
+            && formation_can_move
+        {
             let mut neighbor_buffer = [PlotId(0); 6];
             let neighbors = geometry.neighbors_into(u.plot, &mut neighbor_buffer);
             let mut destinations: BTreeSet<_> = neighbors
@@ -106,13 +116,9 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
             continue;
         }
         if let Some(geometry) = geometry
+            && formation_can_move
             && let Some(observed_unit) = own_unit(*id)
         {
-            let group = o.domains.tactics.as_ref().and_then(|t| {
-                crate::tactics::escort_group_from(&t.units, *id)
-                    .ok()
-                    .flatten()
-            });
             let destinations =
                 movement::observed_destinations_for(o, *id, observed_unit.plot, geometry)
                     .into_iter()

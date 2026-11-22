@@ -162,29 +162,42 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             known.push(Command::UnlinkEscort { unit: *id });
         }
         let is_military = military(rules, u);
-        if is_military
-            && escort_group_from(&s.units, *id).is_ok_and(|group| {
-                group.is_none_or(|group| group.anchor == *id && group.companions.len() < 2)
-            })
-        {
-            for (civilian_id, civilian_view) in units.at(u.plot).iter() {
-                if civilian_view.owned.as_ref().is_some_and(|c| {
-                    c.owner == o.player_id
-                        && c.hp > 0
-                        && escorts::can_link(rules, &s.units, *id, u, *civilian_id, c, |peer| {
-                            owned(o, peer)
+        for (target, view) in units.at(u.plot).iter() {
+            let Some(target_unit) = view.owned.as_ref().filter(|unit| unit.plot == u.plot) else {
+                continue;
+            };
+            let Some(link) = escorts::Link::prepare(rules, &s.units, *id, *target, |peer| {
+                let unit = if peer == *id {
+                    Some(u)
+                } else if peer == *target {
+                    Some(target_unit)
+                } else {
+                    owned(o, peer)
+                };
+                unit.filter(|unit| {
+                    unit.owner == o.player_id
+                        && unit.hp > 0
+                        && !o.domains.trade.as_ref().is_some_and(|trade| {
+                            trade
+                                .routes
+                                .iter()
+                                .any(|r| r.owner == o.player_id && r.trader == peer)
                         })
-                }) && !o.domains.trade.as_ref().is_some_and(|t| {
-                    t.routes
-                        .iter()
-                        .any(|r| r.owner == o.player_id && r.trader == *civilian_id)
-                }) {
-                    known.push(Command::LinkEscort {
-                        military: *id,
-                        civilian: *civilian_id,
-                    });
+                })
+            }) else {
+                continue;
+            };
+            known.push(if link.matches_legacy(*id, *target) {
+                Command::LinkEscort {
+                    military: *id,
+                    civilian: *target,
                 }
-            }
+            } else {
+                Command::LinkEscortFrom {
+                    unit: *id,
+                    target: *target,
+                }
+            });
         }
         if let Some(assessment) = combat_assessment::Assessment::observed(rules, o, *id, u) {
             for mode in &d.attack_modes {

@@ -115,42 +115,37 @@ impl<'a> Network<'a> {
         })
     }
 
-    fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<(&Unit, OccupancyLayer)> {
-        let unit = match self.view {
-            View::Game(game) => {
-                if tactics::unit_pending(game, id) {
-                    return None;
-                }
-                game.units.get(id)?
-            }
-            View::Observation(o) => {
-                let tactics = o.domains.tactics.as_ref()?;
-                if tactics.liberation.contains_key(&id) {
-                    return None;
-                }
-                o.units
-                    .iter()
-                    .find(|(other, _)| *other == id)?
-                    .1
-                    .owned
-                    .as_ref()?
-            }
+    fn own_unit(&self, id: UnitId) -> Option<&Unit> {
+        match self.view {
+            View::Game(game) => game.units.get(id),
+            View::Observation(o) => o
+                .units
+                .iter()
+                .find(|(other, _)| *other == id)?
+                .1
+                .owned
+                .as_ref(),
+        }
+        .filter(|unit| unit.owner == self.actor)
+    }
+
+    fn ready(&self, rules: &Ruleset, id: UnitId) -> Option<&Unit> {
+        let pending = match self.view {
+            View::Game(game) => tactics::unit_pending(game, id),
+            View::Observation(o) => o.domains.tactics.as_ref()?.liberation.contains_key(&id),
         };
+        if pending {
+            return None;
+        }
+        let unit = self.own_unit(id)?;
         let def = rules.units.get(&unit.kind)?;
-        let origin = match self.view {
-            View::Game(game) => game.players.get(self.actor)?.known_plots.get(&unit.plot),
-            View::Observation(o) => o.known_tiles.get(&unit.plot),
-        };
-        (origin.is_some_and(query::is_passable_land)
-            && unit.owner == self.actor
-            && unit.hp > 0
+        (unit.hp > 0
             && !unit.movement.is_empty()
-            && !unit.embarked
             && unit.kind != "great_prophet"
             && !def.can_trade
             && crate::unit_orders::has_route_domain(rules, unit)
             && def.domain == Domain::Land)
-            .then_some((unit, OccupancyLayer::new(Domain::Land, def.class, false)))
+            .then_some(unit)
     }
 
     fn landing_known(&self, plot: PlotId) -> Option<&Plot> {
@@ -209,12 +204,13 @@ impl<'a> Network<'a> {
             .ok_or("airlift landing tile is protected or lacks border access")
     }
 
-    fn occupied(&self, rules: &Ruleset, plot: PlotId, layer: OccupancyLayer) -> bool {
+    fn occupied(&self, rules: &Ruleset, id: UnitId, plot: PlotId, layer: OccupancyLayer) -> bool {
         match self.view {
-            View::Game(game) => game_occupied(rules, game, self.actor, plot, layer, true),
+            View::Game(game) => game_occupied(rules, game, self.actor, id, plot, layer, true),
             View::Observation(o) => {
-                o.units.iter().any(|(_, unit)| {
-                    unit.plot == plot
+                o.units.iter().any(|(other, unit)| {
+                    *other != id
+                        && unit.plot == plot
                         && unit_blocks(
                             rules,
                             layer,
@@ -236,8 +232,8 @@ impl<'a> Network<'a> {
         unit: UnitId,
         airport: DistrictId,
         plot: PlotId,
-    ) -> Result<Assessment, &'static str> {
-        let (mover, layer) = self
+    ) -> Result<Vec<UnitId>, &'static str> {
+        let mover = self
             .ready(rules, unit)
             .ok_or("airlift requires a ready land unit")?;
         let destination = self
@@ -268,29 +264,22 @@ impl<'a> Network<'a> {
                     .units
             }
         };
-        let mut plan = Assessment {
-            from: mover.plot,
-            unit,
-            layer,
-            companions: Vec::new(),
+        let members: Vec<_> = if let Some(group) = tactics::escort_group_from(units, unit)? {
+            group.ordered_members().collect()
+        } else {
+            vec![unit]
         };
-        if let Some(group) = tactics::escort_group_from(units, unit)? {
-            for peer in group.members().filter(|&peer| peer != unit) {
-                let (member, peer_layer) = self
-                    .ready(rules, peer)
-                    .filter(|(other, _)| other.plot == mover.plot)
-                    .ok_or("airlift requires all escort members to be ready land units")?;
-                self.check_site(rules, peer, member, plot, landing)?;
-                plan.companions.push((peer, peer_layer));
+        for &id in &members {
+            let member = self
+                .own_unit(id)
+                .ok_or("airlift requires a valid escort formation")?;
+            let layer = OccupancyLayer::for_unit(rules, &member.kind, false)
+                .ok_or("airlift requires a valid escort formation")?;
+            if self.occupied(rules, id, plot, layer) {
+                return Err("airlift landing tile is occupied");
             }
         }
-        if plan
-            .members()
-            .any(|(_, layer)| self.occupied(rules, plot, layer))
-        {
-            return Err("airlift landing tile is occupied");
-        }
-        Ok(plan)
+        Ok(members)
     }
 
     fn commands(&self, rules: &Ruleset, units: impl IntoIterator<Item = UnitId>) -> Vec<Command> {
@@ -299,7 +288,7 @@ impl<'a> Network<'a> {
         }
         let mut commands = Vec::new();
         for unit in units {
-            let Some((mover, _)) = self.ready(rules, unit) else {
+            let Some(mover) = self.ready(rules, unit) else {
                 continue;
             };
             let departure: BTreeSet<_> = self
@@ -326,19 +315,6 @@ impl<'a> Network<'a> {
             }
         }
         commands
-    }
-}
-
-struct Assessment {
-    from: PlotId,
-    unit: UnitId,
-    layer: OccupancyLayer,
-    companions: Vec<(UnitId, OccupancyLayer)>,
-}
-
-impl Assessment {
-    fn members(&self) -> impl Iterator<Item = (UnitId, OccupancyLayer)> {
-        std::iter::once((self.unit, self.layer)).chain(self.companions.iter().copied())
     }
 }
 
@@ -432,12 +408,14 @@ fn game_occupied(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
+    mover: UnitId,
     plot: PlotId,
     layer: OccupancyLayer,
     known_only: bool,
 ) -> bool {
     game.units.iter().any(|(id, unit)| {
-        unit.plot == plot
+        id != mover
+            && unit.plot == plot
             && unit_blocks(rules, layer, &unit.kind, unit.embarked, unit.owner == actor)
             && (!known_only || visibility::unit_visible(rules, game, actor, id))
     }) || layer != OccupancyLayer::Religious
@@ -455,17 +433,9 @@ fn game_occupied(
 /// Single-use airlift payload prepared against the current game.
 pub(crate) struct Plan {
     actor: PlayerId,
-    from: PlotId,
     plot: PlotId,
     unit: UnitId,
-    companions: Vec<UnitId>,
-    blocked: bool,
-}
-
-impl Plan {
-    fn members(&self) -> impl Iterator<Item = UnitId> {
-        std::iter::once(self.unit).chain(self.companions.iter().copied())
-    }
+    members: Vec<UnitId>,
 }
 
 pub(crate) fn prepare(
@@ -476,31 +446,15 @@ pub(crate) fn prepare(
     airport: DistrictId,
     plot: PlotId,
 ) -> Result<Plan, String> {
-    let assessment = Network::from_game(game, actor)
+    let members = Network::from_game(game, actor)
         .ok_or("airlift requires Rapid Deployment")?
         .assess(rules, unit, airport, plot)?;
 
-    // The relocation check applies stricter defense rules and sees concealed occupants.
-    let blocked = !game.board.get(plot).is_some_and(|tile| {
-        query::is_passable_land(tile)
-            && geography::passable(game, plot)
-            && assessment.members().all(|(id, layer)| {
-                game.units.get(id).is_some_and(|unit| {
-                    game_site_open(rules, game, id, unit, tile, LandingCheck::Execution)
-                }) && !game_occupied(rules, game, actor, plot, layer, false)
-            })
-    });
     Ok(Plan {
         actor,
-        from: assessment.from,
         plot,
         unit,
-        companions: assessment
-            .companions
-            .into_iter()
-            .map(|(id, _)| id)
-            .collect(),
-        blocked,
+        members,
     })
 }
 
@@ -535,24 +489,55 @@ pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
     })
 }
 
+fn execution_landing_open(rules: &Ruleset, game: &Game, plan: &Plan, id: UnitId) -> bool {
+    let Some(tile) = game.board.get(plan.plot) else {
+        return false;
+    };
+    let Some(unit) = game.units.get(id) else {
+        return false;
+    };
+    let embarked = crate::bridges::embarked_after(rules, game, unit, plan.plot);
+    let Some(layer) = OccupancyLayer::for_unit(rules, &unit.kind, embarked) else {
+        return false;
+    };
+    // Placement has stricter rules than the preview and includes concealed units.
+    query::is_passable_land(tile)
+        && geography::passable(game, plan.plot)
+        && query::movement_capabilities(rules, game, id).is_some_and(|capabilities| {
+            let passage = capabilities.domain == Domain::Sea
+                && crate::canals::naval_passage(rules, game, plan.plot);
+            query::terrain_entry_allowed_with_passage(&capabilities, tile, passage)
+        })
+        && game_site_open(rules, game, id, unit, tile, LandingCheck::Execution)
+        && !game_occupied(rules, game, plan.actor, id, plan.plot, layer, false)
+}
+
 pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<String> {
-    if plan.blocked {
-        for id in plan.members() {
-            game.units.get_mut(id).unwrap().mark_activity();
-            game.units
-                .get_mut(id)
-                .expect("prepared airlift unit")
-                .movement = MovementPoints::ZERO;
+    let mut moved = Vec::new();
+    let mut placed = 0;
+    for &id in &plan.members {
+        let from = game.units.get(id).expect("prepared airlift unit").plot;
+        if from != plan.plot {
+            if !execution_landing_open(rules, game, &plan, id) {
+                break;
+            }
+            tactics::move_escort(rules, game, id, plan.plot, MovementPoints::ZERO);
+            moved.push((id, from));
         }
+        placed += 1;
+    }
+    for &id in &plan.members {
+        let unit = game.units.get_mut(id).expect("prepared airlift unit");
+        unit.mark_activity();
+        unit.movement = MovementPoints::ZERO;
+    }
+    if moved.is_empty() && placed != plan.members.len() {
         return vec!["Airlift aborted: landing tile unavailable".into()];
     }
 
-    for id in plan.members() {
-        tactics::move_escort(rules, game, id, plan.plot, MovementPoints::ZERO);
-    }
     let mut events = Vec::new();
-    for id in plan.members() {
-        events.extend(tactics::on_unit_enter(rules, game, id));
+    for (id, from) in moved {
+        events.extend(tactics::on_unit_enter_without_capture(rules, game, id));
         geography::unit_moved(rules, game, id);
         let to = game.units.get(id).map_or(plan.plot, |unit| unit.plot);
         crate::engine::emit_game_event(
@@ -560,12 +545,16 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
             crate::engine::GameEvent::UnitMoved {
                 actor: plan.actor,
                 unit: id,
-                from: plan.from,
+                from,
                 to,
             },
         );
     }
     crate::religion::on_unit_moved(rules, game);
-    events.push(format!("Unit {} airlifted to {}", plan.unit.0, plan.plot.0));
+    if placed == plan.members.len() {
+        events.push(format!("Unit {} airlifted to {}", plan.unit.0, plan.plot.0));
+    } else {
+        events.push("Airlift stopped: landing tile unavailable".into());
+    }
     events
 }
