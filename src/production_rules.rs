@@ -10,6 +10,7 @@ use crate::{
     rules::{Domain, Ruleset, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
+use std::ops::RangeBounds;
 
 pub mod adapter;
 pub mod catalog;
@@ -85,14 +86,12 @@ impl UnitSelector {
         match self {
             Self::All => true,
             Self::Key(k) => key == k,
-            Self::Classes { classes, through } => {
-                classes.contains(&unit.class) && unit.era <= *through
-            }
+            Self::Classes { classes, through } => Self::classes_match(unit, classes, ..=*through),
             Self::ClassesBetween {
                 classes,
                 from,
                 through,
-            } => classes.contains(&unit.class) && (*from..=*through).contains(&unit.era),
+            } => Self::classes_match(unit, classes, *from..=*through),
             Self::Military { through } => {
                 unit.era <= *through
                     && !matches!(
@@ -114,6 +113,10 @@ impl UnitSelector {
             Self::ExceptKeys(keys) => !keys.iter().any(|k| k == key),
             Self::Any(selectors) => selectors.iter().any(|s| s.matches(key, unit)),
         }
+    }
+
+    fn classes_match(unit: &UnitDef, classes: &[UnitClass], eras: impl RangeBounds<Era>) -> bool {
+        classes.contains(&unit.class) && eras.contains(&unit.era)
     }
 }
 /// Named bindings expose neutral world facts, never per-target eligibility or prices.
@@ -263,9 +266,9 @@ fn policy_selector_matches(selector: &ProductionSelector, key: &str, unit: &Unit
     use ProductionSelector::*;
     match selector {
         Unit(kind) => key == kind,
-        Classes(classes, through) => classes.contains(&unit.class) && unit.era <= *through,
+        Classes(classes, through) => UnitSelector::classes_match(unit, classes, ..=*through),
         ClassesBetween(classes, from, through) => {
-            classes.contains(&unit.class) && (*from..=*through).contains(&unit.era)
+            UnitSelector::classes_match(unit, classes, *from..=*through)
         }
         Military => UnitSelector::CombatStrength.matches(key, unit),
         Naval(through) => UnitSelector::Naval { through: *through }.matches(key, unit),

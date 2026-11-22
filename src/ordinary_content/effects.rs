@@ -593,6 +593,7 @@ fn non_unit_production_matches(
     item: &Production,
     s: &ProductionSelector,
 ) -> bool {
+    use crate::modifier::ItemProductionSelector as ItemSelector;
     use ProductionSelector::*;
     match s {
         Unit(_)
@@ -602,29 +603,24 @@ fn non_unit_production_matches(
         | Naval(_)
         | AircraftAndCarriers
         | AllUnitsExceptRockBands => false,
-        DefensiveBuildings => {
-            crate::modifier::ItemProductionSelector::DefensiveBuildings.matches(rules, item)
-        }
-        DistrictsAndBuildings(keys) => {
-            crate::modifier::ItemProductionSelector::DistrictsAndBuildings(keys.clone())
-                .matches(rules, item)
-        }
-        Districts(keys) => {
-            crate::modifier::ItemProductionSelector::Districts(keys.clone()).matches(rules, item)
-        }
-        NonSpecialtyDistricts => {
-            crate::modifier::ItemProductionSelector::NonSpecialtyDistricts.matches(rules, item)
-        }
+        DefensiveBuildings => ItemSelector::DefensiveBuildings.matches(rules, item),
+        DistrictsAndBuildings(keys) => ItemSelector::districts_match(rules, item, keys, true),
+        Districts(keys) => ItemSelector::districts_match(rules, item, keys, false),
+        NonSpecialtyDistricts => ItemSelector::NonSpecialtyDistricts.matches(rules, item),
         Wonders(from, through) => wonder_production_matches(rules, item, *from, *through),
-        Projects => matches!(item, Production::Project(_)),
+        Projects => ItemSelector::Projects.matches(rules, item),
         SpaceProjectsWithInfrastructure => {
-            matches!(item,Production::Project(k)if crate::space_race::SpaceProject::from_key(k).is_some())
-                && (has_building(rules, game, city, "military_academy")
-                    || has_building(rules, game, city, "seaport"))
+            matches!(
+                item,
+                Production::Project(key) if crate::space_race::SpaceProject::from_key(key).is_some()
+            ) && city_condition(
+                rules,
+                game,
+                city,
+                &CityCondition::BuildingEither("military_academy", "seaport"),
+            )
         }
-        Nuclear => {
-            matches!(item,Production::Project(k)if matches!(k.as_str(),"manhattan_project"|"operation_ivy"|"build_nuclear_device"|"build_thermonuclear_device"))
-        }
+        Nuclear => ItemSelector::NuclearProjects.matches(rules, item),
     }
 }
 fn wonder_production_matches(rules: &Ruleset, item: &Production, from: Era, through: Era) -> bool {

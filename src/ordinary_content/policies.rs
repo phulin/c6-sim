@@ -12,7 +12,6 @@ use CityCondition::*;
 use CombatCondition::*;
 use Operation::{Add, AddPercent};
 use PolicyEffect::*;
-use ProductionSelector::*;
 use TourismSource::*;
 const fn y(
     food: i32,
@@ -41,6 +40,15 @@ fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> Policy
         recipient: RecipientKind::City,
         conditions,
         operations,
+    })
+}
+
+fn unit_production(selector: UnitSelector, percent: i32) -> PolicyEffect {
+    UnitProduction(UnitProductionModifier {
+        selector,
+        operation: Operation::AddPercent(Value::Production(percent)),
+        requires: None,
+        scale: None,
     })
 }
 
@@ -137,7 +145,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                Production(Projects, 20),
+                ItemProduction(ItemProductionModifier {
+                    selector: ItemProductionSelector::Projects,
+                    operation: Operation::AddPercent(Value::Production(20)),
+                }),
                 city_modifier(CityCondition::All, vec![Add(Value::Amenities(-1))]),
                 Loyalty(CityCondition::All, -5),
             ],
@@ -208,11 +219,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["lightning_warfare"],
-            effects: vec![Production(
-                Classes(
-                    vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
-                    Era::Industrial,
-                ),
+            effects: vec![unit_production(
+                UnitSelector::Classes {
+                    classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
+                    through: Era::Industrial,
+                },
                 50,
             )],
         },
@@ -348,7 +359,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["expropriation"],
-            effects: vec![Production(Unit("settler".into()), 50)],
+            effects: vec![unit_production(UnitSelector::Key("settler".into()), 50)],
         },
         PolicyRule {
             key: "communications_office",
@@ -529,8 +540,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 HomeWarWearinessImmune,
-                Production(
-                    ClassesBetween(vec![UnitClass::Support], Era::Modern, Era::Information),
+                unit_production(
+                    UnitSelector::ClassesBetween {
+                        classes: vec![UnitClass::Support],
+                        from: Era::Modern,
+                        through: Era::Information,
+                    },
                     100,
                 ),
             ],
@@ -746,7 +761,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                Production(Unit("settler".into()), 50),
+                unit_production(UnitSelector::Key("settler".into()), 50),
                 PlotPurchaseDiscount(20),
             ],
         },
@@ -764,11 +779,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["grande_armee"],
-            effects: vec![Production(
-                Classes(
-                    vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    Era::Renaissance,
-                ),
+            effects: vec![unit_production(
+                UnitSelector::Classes {
+                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                    through: Era::Renaissance,
+                },
                 50,
             )],
         },
@@ -1016,7 +1031,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 MovementEnemy(1),
-                Production(Classes(vec![UnitClass::GiantDeathRobot], Era::Future), 50),
+                unit_production(
+                    UnitSelector::Classes {
+                        classes: vec![UnitClass::GiantDeathRobot],
+                        through: Era::Future,
+                    },
+                    50,
+                ),
             ],
         },
         PolicyRule {
@@ -1306,11 +1327,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["military_first"],
-            effects: vec![Production(
-                Classes(
-                    vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    Era::Industrial,
-                ),
+            effects: vec![unit_production(
+                UnitSelector::Classes {
+                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                    through: Era::Industrial,
+                },
                 50,
             )],
         },
@@ -1385,7 +1406,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["serfdom"],
-            effects: vec![Production(Unit("builder".into()), 30)],
+            effects: vec![unit_production(UnitSelector::Key("builder".into()), 30)],
         },
         PolicyRule {
             key: "inquisition",
@@ -1456,7 +1477,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(SpaceProjectsWithInfrastructure, 15)],
+            effects: vec![Production(
+                ProductionSelector::SpaceProjectsWithInfrastructure,
+                15,
+            )],
         },
         PolicyRule {
             key: "international_space_agency",
@@ -1488,7 +1512,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(Naval(Era::Future), 100)],
+            effects: vec![unit_production(
+                UnitSelector::Naval {
+                    through: Era::Future,
+                },
+                100,
+            )],
         },
         PolicyRule {
             key: "invention",
@@ -1642,11 +1671,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(
-                Classes(
-                    vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
-                    Era::Future,
-                ),
+            effects: vec![unit_production(
+                UnitSelector::Classes {
+                    classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
+                    through: Era::Future,
+                },
                 50,
             )],
         },
@@ -1735,7 +1764,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(Unit("spy".into()), 50), SpyTimePercent(-25)],
+            effects: vec![
+                unit_production(UnitSelector::Key("spy".into()), 50),
+                SpyTimePercent(-25),
+            ],
         },
         PolicyRule {
             key: "mandala_state",
@@ -1773,11 +1805,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["chivalry", "lightning_warfare"],
-            effects: vec![Production(
-                Classes(
-                    vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
-                    Era::Classical,
-                ),
+            effects: vec![unit_production(
+                UnitSelector::Classes {
+                    classes: vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
+                    through: Era::Classical,
+                },
                 50,
             )],
         },
@@ -1795,7 +1827,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["press_gangs", "international_waters"],
-            effects: vec![Production(Naval(Era::Classical), 100)],
+            effects: vec![unit_production(
+                UnitSelector::Naval {
+                    through: Era::Classical,
+                },
+                100,
+            )],
         },
         PolicyRule {
             key: "market_economy",
@@ -1903,11 +1940,11 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(
-                Classes(
-                    vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
-                    Era::Future,
-                ),
+            effects: vec![unit_production(
+                UnitSelector::Classes {
+                    classes: vec![UnitClass::Melee, UnitClass::AntiCavalry, UnitClass::Ranged],
+                    through: Era::Future,
+                },
                 50,
             )],
         },
@@ -2309,7 +2346,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["international_waters"],
-            effects: vec![Production(Naval(Era::Industrial), 100)],
+            effects: vec![unit_production(
+                UnitSelector::Naval {
+                    through: Era::Industrial,
+                },
+                100,
+            )],
         },
         PolicyRule {
             key: "professional_army",
@@ -2373,7 +2415,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(Unit("builder".into()), 30), BuilderCharges(2)],
+            effects: vec![
+                unit_production(UnitSelector::Key("builder".into()), 30),
+                BuilderCharges(2),
+            ],
         },
         PolicyRule {
             key: "raid",
@@ -2575,7 +2620,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(Nuclear, 50), NoInfluence],
+            effects: vec![
+                ItemProduction(ItemProductionModifier {
+                    selector: ItemProductionSelector::NuclearProjects,
+                    operation: Operation::AddPercent(Value::Production(50)),
+                }),
+                NoInfluence,
+            ],
         },
         PolicyRule {
             key: "sakdina",
@@ -2822,7 +2873,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Production(AircraftAndCarriers, 50)],
+            effects: vec![unit_production(UnitSelector::AircraftAndCarriers, 50)],
         },
         PolicyRule {
             key: "strategos",
@@ -2937,7 +2988,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     class: None,
                     percent: 50,
                 },
-                Production(Military, 15),
+                unit_production(UnitSelector::CombatStrength, 15),
             ],
         },
         PolicyRule {
@@ -3234,7 +3285,13 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         dramatic_age_only: false,
         obsolete_by: &[],
         effects: vec![
-            Production(Classes(vec![UnitClass::NavalRaider], Era::Future), 100),
+            unit_production(
+                UnitSelector::Classes {
+                    classes: vec![UnitClass::NavalRaider],
+                    through: Era::Future,
+                },
+                100,
+            ),
             MovementClass(UnitClass::NavalRaider, 2),
             TradePlunderYieldPercent(100),
             TradeYieldPercent {

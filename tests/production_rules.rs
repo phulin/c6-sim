@@ -3,13 +3,14 @@ use c6_sim::{
     engine::{Command, Simulator},
     ids::{CityId, PlotId},
     model::{
-        City, DistrictLayout, Era, OriginalVegetation, Player, Production, Terrain, WonderLayout,
+        City, District, DistrictLayout, Era, Game, OriginalVegetation, Player, Production, Terrain,
+        WonderLayout,
     },
     modifier::{
         Context, ItemProductionModifier, ItemProductionSelector, Operation, Value,
         WonderProductionModifier,
     },
-    ordinary_content::{PolicyEffect, ProductionSelector},
+    ordinary_content::{self, PolicyEffect, ProductionSelector},
     production_rules::{
         self, ActivatedSource, ProductionContext, ProductionFact, ProductionFactKind as Fact,
         ProductionRuleSource as Source, ProductionScope, UnitProductionModifier,
@@ -201,6 +202,102 @@ fn selectors_respect_class_era_and_city_source_scope() {
     };
     context.unit = &ranged;
     assert_eq!(production_rules::evaluate(&context, 100).amount, 100);
+}
+
+#[test]
+fn stock_unit_operations_agree_with_legacy_selectors_and_attribution() {
+    let mut typed = Ruleset::stock();
+    let external = "external_rock_band_exception";
+    typed.policies.insert(
+        external.into(),
+        PolicyDef {
+            effects: vec![PolicyEffect::UnitProduction(UnitProductionModifier {
+                selector: UnitSelector::ExceptKeys(vec!["rock_band".into()]),
+                operation: Operation::AddPercent(Value::Production(-10)),
+                requires: None,
+                scale: None,
+            })],
+            ..Default::default()
+        },
+    );
+    let mut legacy = typed.clone();
+    let comparisons = [
+        (
+            "colonization",
+            0,
+            ProductionSelector::Unit("settler".into()),
+            50,
+        ),
+        (
+            "chivalry",
+            0,
+            ProductionSelector::Classes(
+                vec![UnitClass::LightCavalry, UnitClass::HeavyCavalry],
+                Era::Industrial,
+            ),
+            50,
+        ),
+        (
+            "defense_of_motherland",
+            1,
+            ProductionSelector::ClassesBetween(
+                vec![UnitClass::Support],
+                Era::Modern,
+                Era::Information,
+            ),
+            100,
+        ),
+        ("to_arms", 1, ProductionSelector::Military, 15),
+        (
+            "maritime_industries",
+            0,
+            ProductionSelector::Naval(Era::Classical),
+            100,
+        ),
+        (
+            "strategic_air_force",
+            0,
+            ProductionSelector::AircraftAndCarriers,
+            50,
+        ),
+        (
+            external,
+            0,
+            ProductionSelector::AllUnitsExceptRockBands,
+            -10,
+        ),
+    ];
+    let eligible_policies = comparisons.iter().map(|(key, ..)| (*key).into()).collect();
+    for (key, index, selector, percent) in comparisons {
+        assert!(matches!(
+            typed.policies[key].effects[index],
+            PolicyEffect::UnitProduction(_)
+        ));
+        legacy.policies.get_mut(key).unwrap().effects[index] =
+            PolicyEffect::Production(selector, percent);
+    }
+    let player = Player::default();
+    let city = City::default();
+    for (key, unit) in &typed.units {
+        let rate = |rules| {
+            production_rules::evaluate(
+                &ProductionContext {
+                    rules,
+                    player: &player,
+                    eligible_policies: &eligible_policies,
+                    city: &city,
+                    unit_key: key,
+                    unit,
+                    activated: &[],
+                    facts: &[],
+                    modifiers: &[],
+                    modifier_context: Context::default(),
+                },
+                103,
+            )
+        };
+        assert_eq!(rate(&typed), rate(&legacy), "{key}");
+    }
 }
 
 #[test]
@@ -603,6 +700,16 @@ fn installed_wonder_modifiers_stack_with_legacy_policy_percentages_and_accrue() 
     );
 
     let mut edited = (*sim.rules).clone();
+    edited
+        .policies
+        .get_mut("legacy_wonder_rate")
+        .unwrap()
+        .effects = vec![PolicyEffect::WonderProduction(WonderProductionModifier {
+        from: Era::Ancient,
+        through: Era::Classical,
+        operation: Operation::AddPercent(Value::Production(15)),
+    })];
+    assert_eq!(query::production_yield(&edited, &sim.game, city, 104), 135);
     let [PolicyEffect::ItemProduction(modifier)] = edited
         .policies
         .get_mut("custom_wonder_rate")
@@ -664,10 +771,12 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
     let actor = game.active_player;
     let plot = game.cities.get(city).unwrap().plot;
     let displayed = query::city_yields(&rules, &game, city);
-    for (policy, civic, items) in [
+    for (policy, civic, legacy_selector, percent, items) in [
         (
             "limes",
             "defensive_tactics",
+            ProductionSelector::DefensiveBuildings,
+            100,
             vec![
                 (Production::Building("ancient_walls".into()), 206),
                 (Production::Building("medieval_walls".into()), 206),
@@ -677,6 +786,8 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
         (
             "veterancy",
             "military_training",
+            ProductionSelector::DistrictsAndBuildings(vec!["encampment".into(), "harbor".into()]),
+            30,
             vec![
                 (Production::Building("barracks".into()), 133),
                 (Production::Building("lighthouse".into()), 133),
@@ -720,6 +831,9 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
             rules.policies[policy].effects.as_slice(),
             [PolicyEffect::ItemProduction(_)]
         ));
+        let mut legacy = rules.clone();
+        legacy.policies.get_mut(policy).unwrap().effects[0] =
+            PolicyEffect::Production(legacy_selector, percent);
         let player = game.players.get_mut(actor).unwrap();
         player.policies = [policy.into()].into();
         player.civics.insert(civic.into());
@@ -735,8 +849,174 @@ fn stock_building_and_district_operations_keep_item_scope_and_replacements() {
                 expected,
                 "{policy}: {item:?}"
             );
+            assert_eq!(query::production_yield(&legacy, &game, city, 103), expected);
             assert_eq!(query::city_yields(&rules, &game, city), displayed);
         }
+    }
+}
+
+#[test]
+fn stock_project_operations_match_legacy_order_scope_and_accrue() {
+    let (mut rules, mut game, city) = fixture(Ruleset::stock());
+    let chiefdom = rules.governments.get_mut("chiefdom").unwrap();
+    chiefdom.military_slots = 0;
+    chiefdom.economic_slots = 0;
+    chiefdom.wildcard_slots = 1;
+    let actor = game.active_player;
+    game.world.era = Era::Future;
+    game.systems.environment.eras.entry(actor).or_default().age = c6_sim::environment::Age::Dark;
+    let plot = game.cities.get(city).unwrap().plot;
+    let initial_production = game.cities.get(city).unwrap().production.clone();
+    for (policy, selector, typed_selector, bonus) in [
+        (
+            "automated_workforce",
+            ProductionSelector::Projects,
+            ItemProductionSelector::Projects,
+            20,
+        ),
+        (
+            "rogue_state",
+            ProductionSelector::Nuclear,
+            ItemProductionSelector::NuclearProjects,
+            50,
+        ),
+    ] {
+        assert_eq!(
+            rules.policies[policy].effects[0],
+            PolicyEffect::ItemProduction(ItemProductionModifier {
+                selector: typed_selector,
+                operation: Operation::AddPercent(Value::Production(bonus)),
+            })
+        );
+        let mut legacy = rules.clone();
+        legacy.policies.get_mut(policy).unwrap().effects[0] =
+            PolicyEffect::Production(selector, bonus);
+        game.players.get_mut(actor).unwrap().policies = [policy.into()].into();
+        let displayed = query::city_yields(&rules, &game, city).production;
+        for (item, expected_percent) in [
+            (Production::Project("manhattan_project".into()), bonus),
+            (Production::Project("operation_ivy".into()), bonus),
+            (Production::Project("build_nuclear_device".into()), bonus),
+            (
+                Production::Project("build_thermonuclear_device".into()),
+                bonus,
+            ),
+            (
+                Production::Project("campus_research_grants".into()),
+                if policy == "automated_workforce" {
+                    bonus
+                } else {
+                    0
+                },
+            ),
+            (Production::Unit("warrior".into()), 0),
+            (Production::Building("monument".into()), 0),
+            (wonder_order("pyramids", plot), 0),
+        ] {
+            game.cities.get_mut(city).unwrap().production = Some(item.clone());
+            let amount = query::production_yield(&rules, &game, city, 103);
+            assert_eq!(
+                amount,
+                103 * (100 + expected_percent) / 100,
+                "{policy}: {item:?}"
+            );
+            assert_eq!(amount, query::production_yield(&legacy, &game, city, 103));
+            assert_eq!(
+                query::city_yields(&rules, &game, city).production,
+                displayed
+            );
+        }
+    }
+    game.cities.get_mut(city).unwrap().production = initial_production;
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("nuclear_fission".into());
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for command in [
+        Command::SetProduction {
+            city,
+            production: Production::Project("manhattan_project".into()),
+        },
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    ] {
+        sim.execute(actor, command).unwrap();
+    }
+    let base = query::city_yields(&sim.rules, &sim.game, city).production;
+    let before = c6_sim::production::progress(&sim.game, city);
+    sim.execute(actor, Command::EndTurn).unwrap();
+    assert!(base > 0);
+    assert_eq!(
+        c6_sim::production::progress(&sim.game, city) - before,
+        base * 150 / 100
+    );
+}
+
+#[test]
+fn integrated_space_cell_requires_operating_building_families() {
+    use c6_sim::civilization::{ContentKind, UniqueContent};
+
+    let (mut rules, mut game, city) = fixture(Ruleset::stock());
+    let actor = game.active_player;
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert("space_race".into());
+    player.policies = ["integrated_space_cell".into()].into();
+    let replacement = "custom_military_academy";
+    rules.buildings.insert(
+        replacement.into(),
+        rules.buildings["military_academy"].clone(),
+    );
+    rules.unique_content.insert(
+        replacement.into(),
+        UniqueContent {
+            constructible: true,
+            kind: ContentKind::Building,
+            civilization: None,
+            leader: None,
+            replaces: Some("military_academy".into()),
+        },
+    );
+    let space = Production::Project("launch_earth_satellite".into());
+    let other = Production::Project("campus_research_grants".into());
+    let percent = |game: &Game, item: &Production| {
+        ordinary_content::production_percent(&rules, game, city, item)
+    };
+    assert_eq!(percent(&game, &space), 0);
+    for (kind, building) in [
+        ("encampment", "military_academy"),
+        ("harbor", "seaport"),
+        ("encampment", replacement),
+    ] {
+        let district = game.districts.insert(District {
+            city,
+            kind: kind.into(),
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .install(building.into());
+        assert_eq!(percent(&game, &space), 15, "{building}");
+        assert_eq!(percent(&game, &other), 0);
+
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .set_pillaged(building, true);
+        assert_eq!(percent(&game, &space), 0);
+        let district = game.districts.get_mut(district).unwrap();
+        district.buildings.set_pillaged(building, false);
+        district.pillaged = true;
+        assert_eq!(percent(&game, &space), 0);
     }
 }
 

@@ -14,7 +14,7 @@ pub(crate) use conditional::{
     CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,
 };
 
-/// Selects a non-unit construction item independently of its rate operation.
+/// Selects a non-unit production order independently of its rate operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemProductionSelector {
     Buildings(Vec<Key>),
@@ -23,6 +23,8 @@ pub enum ItemProductionSelector {
     DistrictsAndBuildings(Vec<Key>),
     NonSpecialtyDistricts,
     Wonders { from: Era, through: Era },
+    Projects,
+    NuclearProjects,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +57,10 @@ impl ItemProductionSelector {
                 !keys.is_empty() && keys.iter().all(|k| rules.districts.contains_key(k))
             }
             Self::Wonders { from, through } => from <= through,
-            Self::DefensiveBuildings | Self::NonSpecialtyDistricts => true,
+            Self::DefensiveBuildings
+            | Self::NonSpecialtyDistricts
+            | Self::Projects
+            | Self::NuclearProjects => true,
         }
     }
 
@@ -68,10 +73,6 @@ impl ItemProductionSelector {
             civilization::{ContentKind, is_kind},
             model::Production,
         };
-        let district_matches = |kind: &str, keys: &[Key]| {
-            keys.iter()
-                .any(|base| is_kind(rules, ContentKind::District, kind, base))
-        };
         match (self, item) {
             (Self::Buildings(keys), Production::Building(kind)) => keys
                 .iter()
@@ -80,14 +81,10 @@ impl ItemProductionSelector {
                 .buildings
                 .get(kind)
                 .is_some_and(|building| building.defense > 0),
-            (
-                Self::Districts(keys) | Self::DistrictsAndBuildings(keys),
-                Production::District { kind, .. },
-            ) => district_matches(kind, keys),
-            (Self::DistrictsAndBuildings(keys), Production::Building(kind)) => rules
-                .buildings
-                .get(kind)
-                .is_some_and(|building| district_matches(&building.district, keys)),
+            (Self::Districts(keys), _) => Self::districts_match(rules, item, keys, false),
+            (Self::DistrictsAndBuildings(keys), _) => {
+                Self::districts_match(rules, item, keys, true)
+            }
             (Self::NonSpecialtyDistricts, Production::District { kind, .. }) => rules
                 .districts
                 .get(kind)
@@ -110,8 +107,39 @@ impl ItemProductionSelector {
                         })
                 })
                 .is_some_and(|research| (*from..=*through).contains(&research.era)),
+            (Self::Projects, Production::Project(_)) => true,
+            (Self::NuclearProjects, Production::Project(key)) => matches!(
+                key.as_str(),
+                "manhattan_project"
+                    | "operation_ivy"
+                    | "build_nuclear_device"
+                    | "build_thermonuclear_device"
+            ),
             _ => false,
         }
+    }
+
+    pub(crate) fn districts_match(
+        rules: &crate::rules::Ruleset,
+        item: &crate::model::Production,
+        keys: &[Key],
+        include_buildings: bool,
+    ) -> bool {
+        use crate::{
+            civilization::{ContentKind, is_kind},
+            model::Production,
+        };
+        let district = match item {
+            Production::District { kind, .. } => Some(kind),
+            Production::Building(kind) if include_buildings => {
+                rules.buildings.get(kind).map(|building| &building.district)
+            }
+            _ => None,
+        };
+        district.is_some_and(|kind| {
+            keys.iter()
+                .any(|base| is_kind(rules, ContentKind::District, kind, base))
+        })
     }
 }
 
