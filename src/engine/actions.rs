@@ -129,6 +129,7 @@ pub(super) enum PreparedAction<'r, C> {
     DefectionResponse(crate::diplomacy::DefectionResponse),
     LevyArmy(crate::diplomacy::LevyPlan),
     CongressBallot(crate::congress::BallotPlan),
+    CongressEmergency(crate::congress::EmergencyPlan),
     CityEconomy(city_economy::Plan),
     RockBand(rock_bands::Plan),
     Configuration {
@@ -695,6 +696,11 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::congress::prepare_ballot(rules, game, actor, cmd)
                 .map(PreparedAction::CongressBallot);
         }
+        Command::System(SystemCommand::Congress(crate::congress::Command::Emergency(cmd))) => {
+            require(p.alive, "player eliminated")?;
+            return crate::congress::prepare_emergency(game, actor, cmd)
+                .map(PreparedAction::CongressEmergency);
+        }
         Command::System(SystemCommand::CityEconomy(cmd)) => {
             require(p.alive, "player eliminated")?;
             return city_economy::prepare(rules, game, actor, cmd).map(PreparedAction::CityEconomy);
@@ -1126,6 +1132,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::CongressBallot(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::CongressEmergency(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::CityEconomy(plan) => {

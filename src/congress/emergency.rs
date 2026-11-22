@@ -333,9 +333,9 @@ fn reason_valid(game: &Game, kind: &EmergencyKind) -> bool {
     }
 }
 fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
-    if !majors(game).contains(&actor) {
+    let Some(player) = game.players.get(actor).filter(|p| is_living_major(p)) else {
         return false;
-    }
+    };
     if actor == kind.victim() && kind.aid() {
         return false;
     }
@@ -352,9 +352,6 @@ fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
             return false;
         }
     }
-    let Some(player) = game.players.get(actor) else {
-        return false;
-    };
     match *kind {
         EmergencyKind::CityState { victim, .. } => {
             player.met.contains(&victim)
@@ -391,88 +388,141 @@ pub(super) fn emergency_pending(game: &Game, actor: PlayerId) -> Option<String> 
         })
         .then(|| "Congress emergency ballot: explicitly approve/join or reject".into())
 }
+const PROPOSAL_COST: i32 = 30;
+
+pub(crate) struct EmergencyPlan {
+    actor: PlayerId,
+    action: EmergencyAction,
+}
+
+enum EmergencyAction {
+    Propose {
+        opportunity: usize,
+        session: Competition,
+    },
+    Ballot {
+        competition: usize,
+        ballot: EmergencyBallot,
+    },
+    SendAid {
+        competition: usize,
+        recipient: PlayerId,
+        gold: i32,
+        score: i64,
+    },
+}
+
+pub(crate) fn prepare_emergency(
+    game: &Game,
+    actor: PlayerId,
+    cmd: &EmergencyCommand,
+) -> Result<EmergencyPlan, String> {
+    living_major(game, actor)?;
+    let action = prepare_emergency_action(game, actor, cmd)?;
+    Ok(EmergencyPlan { actor, action })
+}
+
 pub(super) fn validate_emergency(
     game: &Game,
     actor: PlayerId,
     cmd: &EmergencyCommand,
 ) -> Result<(), String> {
-    match *cmd {
+    if let EmergencyCommand::Propose { opportunity } = *cmd {
+        return proposal_kind(game, actor, opportunity).map(|_| ());
+    }
+    prepare_emergency_action(game, actor, cmd).map(|_| ())
+}
+
+fn proposal_kind(
+    game: &Game,
+    actor: PlayerId,
+    opportunity: usize,
+) -> Result<&EmergencyKind, String> {
+    let state = &game.systems.congress;
+    let o = state
+        .opportunities
+        .get(opportunity)
+        .ok_or("unknown emergency opportunity")?;
+    if !o.kind.supported() {
+        return Err("emergency effect integration is incomplete".into());
+    }
+    let sponsor = o.eligible_proposers.contains(&actor)
+        || (o.eligible_proposers.is_empty() && o.kind.victim() == actor);
+    let sponsor_eligible = o.kind.aid() || eligible(game, actor, &o.kind);
+    if o.proposed
+        || o.expires < game.turn
+        || !sponsor
+        || !sponsor_eligible
+        || !reason_valid(game, &o.kind)
+        || state.last_session == 0
+        || game
+            .players
+            .get(actor)
+            .is_none_or(|p| p.diplomatic_favor < PROPOSAL_COST)
+    {
+        return Err("emergency unavailable or sponsor ineligible".into());
+    }
+    Ok(&o.kind)
+}
+
+fn prepare_emergency_action(
+    game: &Game,
+    actor: PlayerId,
+    cmd: &EmergencyCommand,
+) -> Result<EmergencyAction, String> {
+    let state = &game.systems.congress;
+    Ok(match *cmd {
         EmergencyCommand::Propose { opportunity } => {
-            let o = game
-                .systems
-                .congress
-                .opportunities
-                .get(opportunity)
-                .ok_or("unknown emergency opportunity")?;
-            if !o.kind.supported() {
-                return Err("emergency effect integration is incomplete".into());
-            }
-            let sponsor = o.eligible_proposers.contains(&actor)
-                || (o.eligible_proposers.is_empty() && o.kind.victim() == actor);
-            let sponsor_eligible = o.kind.aid() || eligible(game, actor, &o.kind);
-            if o.proposed
-                || o.expires < game.turn
-                || !sponsor
-                || !sponsor_eligible
-                || !reason_valid(game, &o.kind)
-                || game.systems.congress.last_session == 0
-                || game
-                    .players
-                    .get(actor)
-                    .is_none_or(|p| p.diplomatic_favor < 30)
+            let kind = proposal_kind(game, actor, opportunity)?.clone();
+            let invited = majors(game)
+                .into_iter()
+                .filter(|p| eligible(game, *p, &kind))
+                .collect();
+            let session_gap = scaled_turns(game, 15);
+            let next_regular = state.last_session.saturating_add(scaled_turns(game, 30));
+            let opens = if next_regular > game.turn
+                && next_regular <= game.turn.saturating_add(session_gap)
             {
-                return Err("emergency unavailable or sponsor ineligible".into());
+                next_regular
+            } else {
+                game.turn
+                    .saturating_add(1)
+                    .max(state.last_any_session.saturating_add(session_gap))
+            };
+            EmergencyAction::Propose {
+                opportunity,
+                session: Competition {
+                    kind,
+                    invited,
+                    responses: BTreeMap::new(),
+                    scores: BTreeMap::new(),
+                    deadline: 0,
+                    started: false,
+                    resolved: false,
+                    ballots: BTreeMap::new(),
+                    opens,
+                    announced: false,
+                    last_scored_turn: game.turn,
+                    away_turns: 0,
+                    previous_open_borders: BTreeMap::new(),
+                },
             }
+        }
+        EmergencyCommand::Respond { competition, join } => {
+            prepare_emergency_ballot(game, actor, competition, join, 1)?
         }
         EmergencyCommand::Vote {
-            competition, votes, ..
-        } => {
-            validate_emergency(
-                game,
-                actor,
-                &EmergencyCommand::Respond {
-                    competition,
-                    join: false,
-                },
-            )?;
-            let favor = game
-                .players
-                .get(actor)
-                .map_or(0, |p| p.diplomatic_favor.max(0));
-            if VotePrice::for_game(game)
-                .affordable_cost(votes, favor)
-                .is_none()
-            {
-                return Err("invalid or unaffordable emergency votes".into());
-            }
-        }
-        EmergencyCommand::Respond { competition, .. } => {
-            let c = game
-                .systems
-                .congress
-                .competitions
-                .get(competition)
-                .ok_or("unknown emergency")?;
-            if game
-                .players
-                .get(actor)
-                .is_none_or(|p| !p.alive || p.kind != PlayerKind::Major)
-                || c.resolved
-                || c.started
-                || c.opens > game.turn
-                || !c.invited.contains(&actor)
-                || c.responses.contains_key(&actor)
-            {
-                return Err("invitation unavailable".into());
-            }
-        }
+            competition,
+            approve,
+            votes,
+        } => prepare_emergency_ballot(game, actor, competition, approve, votes)?,
         EmergencyCommand::SendAid { competition, gold } => {
-            let c = game
-                .systems
-                .congress
+            let c = state
                 .competitions
                 .get(competition)
                 .ok_or("unknown emergency")?;
+            let recipient = c.kind.victim();
+            let unavailable = "aid unavailable or unaffordable";
             if !c.kind.aid()
                 || c.resolved
                 || !c.started
@@ -482,103 +532,106 @@ pub(super) fn validate_emergency(
                 || game.players.get(actor).is_none_or(|p| p.gold < gold)
                 || game
                     .players
-                    .get(c.kind.victim())
+                    .get(recipient)
                     .is_none_or(|p| p.gold.checked_add(gold).is_none())
             {
-                return Err("aid unavailable or unaffordable".into());
+                return Err(unavailable.into());
+            }
+            let score = c
+                .scores
+                .get(&actor)
+                .copied()
+                .unwrap_or_default()
+                .checked_add(i64::from(gold) * 10)
+                .ok_or(unavailable)?;
+            EmergencyAction::SendAid {
+                competition,
+                recipient,
+                gold,
+                score,
             }
         }
-    }
-    Ok(())
+    })
 }
-pub(super) fn apply_emergency(
-    rules: &Ruleset,
-    game: &mut Game,
+
+fn prepare_emergency_ballot(
+    game: &Game,
     actor: PlayerId,
-    cmd: EmergencyCommand,
-) -> Vec<String> {
-    match cmd {
-        EmergencyCommand::Propose { opportunity } => {
-            game.players.get_mut(actor).unwrap().diplomatic_favor -= 30;
-            game.systems.congress.opportunities[opportunity].proposed = true;
-            let kind = game.systems.congress.opportunities[opportunity]
-                .kind
-                .clone();
-            let invited = majors(game)
-                .into_iter()
-                .filter(|p| eligible(game, *p, &kind))
-                .collect();
-            let mut opens = game.turn.saturating_add(1).max(
-                game.systems
-                    .congress
-                    .last_any_session
-                    .saturating_add(scaled_turns(game, 15)),
-            );
-            let next_regular = game
-                .systems
-                .congress
-                .last_session
-                .saturating_add(scaled_turns(game, 30));
-            if next_regular > game.turn
-                && next_regular <= game.turn.saturating_add(scaled_turns(game, 15))
-            {
-                opens = next_regular;
-            }
-            game.systems.congress.competitions.push(Competition {
-                kind,
-                invited,
-                responses: BTreeMap::new(),
-                scores: BTreeMap::new(),
-                deadline: 0,
-                started: false,
-                resolved: false,
-                ballots: BTreeMap::new(),
-                opens,
-                announced: false,
-                last_scored_turn: game.turn,
-                away_turns: 0,
-                previous_open_borders: BTreeMap::new(),
-            });
-        }
-        EmergencyCommand::Respond { competition, join } => {
-            vote_emergency(game, actor, competition, join, 1)
-        }
-        EmergencyCommand::Vote {
-            competition,
-            approve,
-            votes,
-        } => vote_emergency(game, actor, competition, approve, votes),
-        EmergencyCommand::SendAid { competition, gold } => {
-            let c = &mut game.systems.congress.competitions[competition];
-            let victim = c.kind.victim();
-            *c.scores.entry(actor).or_default() += i64::from(gold) * 10;
-            game.players.get_mut(actor).unwrap().gold -= gold;
-            game.players.get_mut(victim).unwrap().gold += gold;
-        }
+    competition: usize,
+    approve: bool,
+    votes: u32,
+) -> Result<EmergencyAction, String> {
+    let c = game
+        .systems
+        .congress
+        .competitions
+        .get(competition)
+        .ok_or("unknown emergency")?;
+    let player = game
+        .players
+        .get(actor)
+        .filter(|p| is_living_major(p))
+        .ok_or("invitation unavailable")?;
+    if c.resolved
+        || c.started
+        || c.opens > game.turn
+        || !c.invited.contains(&actor)
+        || c.responses.contains_key(&actor)
+    {
+        return Err("invitation unavailable".into());
     }
-    let mut events = vec!["Congress emergency decision recorded".into()];
-    events.extend(emergency_round(rules, game));
-    events
-}
-fn vote_emergency(game: &mut Game, actor: PlayerId, index: usize, approve: bool, votes: u32) {
-    let price = VotePrice::for_game(game);
-    let p = game.players.get_mut(actor).unwrap();
-    let favor_before = p.diplomatic_favor.max(0);
-    let cost = price
+    let favor_before = player.diplomatic_favor.max(0);
+    let cost = VotePrice::for_game(game)
         .affordable_cost(votes, favor_before)
-        .expect("validated Special Session vote is affordable");
-    p.diplomatic_favor -= cost;
-    let c = &mut game.systems.congress.competitions[index];
-    c.responses.insert(actor, approve);
-    c.ballots.insert(
-        actor,
-        EmergencyBallot {
+        .ok_or("invalid or unaffordable emergency votes")?;
+    Ok(EmergencyAction::Ballot {
+        competition,
+        ballot: EmergencyBallot {
             approve,
             votes,
             cost,
             favor_before,
         },
-    );
+    })
+}
+
+impl EmergencyPlan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let actor = self.actor;
+        let state = &mut game.systems.congress;
+        match self.action {
+            EmergencyAction::Propose {
+                opportunity,
+                session,
+            } => {
+                game.players.get_mut(actor).unwrap().diplomatic_favor -= PROPOSAL_COST;
+                state.opportunities[opportunity].proposed = true;
+                state.competitions.push(session);
+            }
+            EmergencyAction::Ballot {
+                competition,
+                ballot,
+            } => {
+                game.players.get_mut(actor).unwrap().diplomatic_favor -= ballot.cost;
+                let c = &mut state.competitions[competition];
+                c.responses.insert(actor, ballot.approve);
+                c.ballots.insert(actor, ballot);
+            }
+            EmergencyAction::SendAid {
+                competition,
+                recipient,
+                gold,
+                score,
+            } => {
+                state.competitions[competition].scores.insert(actor, score);
+                game.players.get_mut(actor).unwrap().gold -= gold;
+                game.players.get_mut(recipient).unwrap().gold += gold;
+            }
+        }
+        let mut events = vec!["Congress emergency decision recorded".into()];
+        events.extend(emergency_round(rules, game));
+        events
+    }
 }
 pub fn record_emergency_contribution(
     game: &mut Game,

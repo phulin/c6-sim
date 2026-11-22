@@ -277,7 +277,10 @@ pub(crate) fn prepare_ballot(
 
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     if let Command::Emergency(c) = cmd {
-        return apply_emergency(rules, game, actor, c);
+        return match prepare_emergency(game, actor, &c) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![format!("rejected Congress emergency: {error}")],
+        };
     }
     match prepare_ballot(rules, game, actor, &cmd) {
         Ok(plan) => plan.apply(rules, game),

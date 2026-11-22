@@ -186,6 +186,86 @@ fn special_ballot_price_bounds_and_refunds_follow_saved_speed() {
     }
 }
 #[test]
+fn rejected_special_session_and_aid_commands_preserve_state() {
+    let (rules, mut game) = fixture();
+    let rules = Arc::new(rules);
+    let sponsor = PlayerId(0);
+    let donor = PlayerId(1);
+    let assert_rejected = |game: &Game, cmd: EmergencyCommand, expected: &str| {
+        let actor = game.active_player;
+        let command = c::Command::Emergency(cmd);
+        let mut direct = game.clone();
+        let before = serde_json::to_value(&direct).unwrap();
+        assert_eq!(
+            c::apply(&rules, &mut direct, actor, command.clone()),
+            [format!("rejected Congress emergency: {expected}")]
+        );
+        assert_eq!(serde_json::to_value(&direct).unwrap(), before);
+
+        let mut sim = Simulator::new(rules.clone(), game.clone()).unwrap();
+        let before = sim.snapshot_json().unwrap();
+        let command = EngineCommand::System(SystemCommand::Congress(command));
+        let error = c6_sim::engine::Error::Invalid(expected.into());
+        assert_eq!(sim.validate(actor, &command), Err(error.clone()));
+        assert_eq!(sim.execute(actor, command).unwrap_err(), error);
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    };
+
+    game.active_player = sponsor;
+    c::disaster(&mut game, sponsor);
+    assert_rejected(
+        &game,
+        EmergencyCommand::Propose { opportunity: 1 },
+        "unknown emergency opportunity",
+    );
+    command(
+        &rules,
+        &mut game,
+        sponsor.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+
+    game.active_player = donor;
+    let vote = |competition, votes| EmergencyCommand::Vote {
+        competition,
+        approve: true,
+        votes,
+    };
+    assert_rejected(&game, vote(1, 1), "unknown emergency");
+    assert_rejected(&game, vote(0, 0), "invalid or unaffordable emergency votes");
+    assert_rejected(
+        &game,
+        vote(0, u32::MAX),
+        "invalid or unaffordable emergency votes",
+    );
+    for actor in [donor.0, 2] {
+        command(
+            &rules,
+            &mut game,
+            actor,
+            EmergencyCommand::Respond {
+                competition: 0,
+                join: true,
+            },
+        );
+    }
+
+    let aid = |gold| EmergencyCommand::SendAid {
+        competition: 0,
+        gold,
+    };
+    let aid_error = "aid unavailable or unaffordable";
+    assert_rejected(&game, aid(50_001), aid_error);
+    game.players.get_mut(sponsor).unwrap().gold = i32::MAX;
+    assert_rejected(&game, aid(1), aid_error);
+    game.players.get_mut(sponsor).unwrap().gold = 50_000;
+    game.systems.congress.competitions[0]
+        .scores
+        .insert(donor, i64::MAX);
+    assert_rejected(&game, aid(1), aid_error);
+}
+
+#[test]
 fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {
     let (rules, mut game) = fixture();
     c::disaster(&mut game, PlayerId(0));
