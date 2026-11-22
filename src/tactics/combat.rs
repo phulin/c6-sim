@@ -648,12 +648,18 @@ pub fn wall_level(game: &Game, city: CityId) -> u8 {
         .unwrap_or(0)
 }
 
+pub(crate) fn roll_damage_base(rng: &mut crate::rng::Rng) -> u32 {
+    24 + rng.below(12).unwrap()
+}
+
+/// Keep the rounded amount wide until any Outer Defenses modifiers have been applied.
+pub(crate) fn rounded_combat_damage(difference: i32, base: u32) -> i64 {
+    (f64::from(base) * (0.04 * f64::from(difference)).exp()).round() as i64
+}
+
 /// Multiply the base roll by exp(0.04 * strength difference).
-/// Each combat path chooses its own roll and RNG order.
 pub fn combat_damage(difference: i32, base: u32) -> i32 {
-    (f64::from(base) * (0.04 * f64::from(difference)).exp())
-        .round()
-        .clamp(1.0, f64::from(i32::MAX)) as i32
+    rounded_combat_damage(difference, base).clamp(1, i64::from(i32::MAX)) as i32
 }
 /// Converts whole Gold at Standard speed to hundredths at the saved speed.
 pub(super) fn scaled_naval_promotion_gold(game: &Game, standard_gold: i32) -> i32 {

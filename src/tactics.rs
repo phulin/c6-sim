@@ -478,7 +478,10 @@ impl DefensiveStrikePlan {
             + crate::diplomacy::defensive_unit_bonus(game, owner, plot);
         let strength_difference = strength - defense;
         let mut events = Vec::new();
-        let roll = 24 + game.rng.gameplay.below(13).unwrap();
+        let roll = match site {
+            FortifiedSiteId::City(_) => roll_damage_base(&mut game.rng.gameplay),
+            FortifiedSiteId::District(_) => 24 + game.rng.gameplay.below(13).unwrap(),
+        };
         let damage = combat_damage(strength_difference, roll);
         let lost = hp <= damage;
         let location = match site {

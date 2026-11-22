@@ -193,15 +193,37 @@ pub fn set_inner(game: &mut Game, id: FortifiedSiteId, hp: i32) {
 }
 /// One layered damage kernel. Caller owns RNG and city-only capture/trait effects.
 #[derive(Clone, Copy, Debug)]
-pub struct Damage {
-    pub inner_amount: i32,
-    pub wall_amount: i32,
+pub struct Damage<Amount = i32> {
+    pub inner_amount: Amount,
+    pub wall_amount: Amount,
     pub wall_percent: i32,
     pub bypass: bool,
     pub full_inner: bool,
     pub melee: bool,
 }
 pub fn damage(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId, hit: Damage) -> bool {
+    let rolled_amount = |amount| (amount > 0).then_some(i64::from(amount));
+    damage_rolled(
+        rules,
+        game,
+        id,
+        Damage {
+            inner_amount: rolled_amount(hit.inner_amount),
+            wall_amount: rolled_amount(hit.wall_amount),
+            wall_percent: hit.wall_percent,
+            bypass: hit.bypass,
+            full_inner: hit.full_inner,
+            melee: hit.melee,
+        },
+    )
+}
+
+pub(crate) fn damage_rolled(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: FortifiedSiteId,
+    hit: Damage<Option<i64>>,
+) -> bool {
     let Damage {
         inner_amount,
         wall_amount,
@@ -211,21 +233,20 @@ pub fn damage(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId, hit: Damage
         melee,
     } = hit;
     let s = site(rules, game, id).expect("validated site");
-    let inner_amount = inner_amount.max(0);
-    let wall_amount = wall_amount.max(0);
     let has_wall_layer = s.remaining > 0 && !bypass;
-    let inner = if has_wall_layer && !full_inner {
-        // Protection depends on the wall's integrity before this attack.
-        let missing = s.capacity - s.remaining;
-        ((i64::from(inner_amount) * i64::from(missing) / i64::from(s.capacity)) as i32)
-            .max(i32::from(inner_amount > 0))
-    } else {
-        inner_amount
-    };
-    let outer = if has_wall_layer {
-        (i64::from(wall_amount) * i64::from(wall_percent) / 100)
-            .max(i64::from(wall_amount > 0))
-            .min(i64::from(s.remaining)) as u32
+    let inner = inner_amount.map_or(0, |amount| {
+        let amount = i128::from(amount);
+        let amount = if has_wall_layer && !full_inner {
+            // Protection depends on the wall's integrity before this attack.
+            amount * i128::from(s.capacity - s.remaining) / i128::from(s.capacity)
+        } else {
+            amount
+        };
+        amount.clamp(1, i128::from(i32::MAX)) as i32
+    });
+    let outer = if has_wall_layer && let Some(amount) = wall_amount {
+        (i128::from(amount) * i128::from(wall_percent) / 100).clamp(1, i128::from(s.remaining))
+            as u32
     } else {
         0
     };

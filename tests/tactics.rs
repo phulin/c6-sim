@@ -513,19 +513,19 @@ fn city_center_injury_reduces_ranged_damage_and_defense_at_rounded_thresholds() 
     tile.owner = Some(actor);
     unit(&mut game, actor.0, "archer", origin.0);
     let target = unit(&mut game, 1, "warrior", target_plot.0);
-    // The first draw at seed 0 yields base damage of 33.
+    // The first draw at seed 0 yields base damage of 31.
     game.rng.gameplay = Rng::new(0);
     let rules = Arc::new(rules);
     let full_defense = tactics::city_defense_strength(&rules, &game, city);
 
     for (inner_hp, outer_damage, penalty, damage) in [
-        (200, 0, 0, 40),
-        (200, 25, 0, 40),
-        (191, 0, 0, 40),
-        (190, 0, 1, 39),
-        (171, 0, 1, 39),
-        (170, 0, 2, 37),
-        (42, 0, 8, 29),
+        (200, 0, 0, 38),
+        (200, 25, 0, 38),
+        (191, 0, 0, 38),
+        (190, 0, 1, 36),
+        (171, 0, 1, 36),
+        (170, 0, 2, 35),
+        (42, 0, 8, 27),
     ] {
         let mut sim = Simulator {
             rules: Arc::clone(&rules),

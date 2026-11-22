@@ -383,13 +383,18 @@ fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
     unit(&mut sim, actor.0, "archer", PlotId(39));
     let target = unit(&mut sim, 0, "warrior", plot);
     activate(&mut sim, actor);
+    sim.game.rng.gameplay.state = 20;
 
-    let mut expected_rng = sim.game.rng.clone();
-    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
-    for command in [
-        tactics::Command::CityRangedAttack { city, target },
-        tactics::Command::DistrictRangedAttack { district, target },
+    for (command, outcomes, roll) in [
+        (tactics::Command::CityRangedAttack { city, target }, 12, 24),
+        (
+            tactics::Command::DistrictRangedAttack { district, target },
+            13,
+            36,
+        ),
     ] {
+        let mut expected_rng = sim.game.rng.clone();
+        assert_eq!(24 + expected_rng.gameplay.below(outcomes).unwrap(), roll);
         for (hills, feature, fortified_turns, bonus) in [
             (false, None, 0, 0),
             (true, None, 0, 3),
@@ -798,7 +803,11 @@ fn independent_explicit_city_and_district_shots_use_real_origin() {
         s.validate(actor, &cmd).unwrap();
         assert_eq!(s.snapshot_json().unwrap(), before);
         let mut rng = s.game.rng.clone();
-        rng.gameplay.below(13).unwrap();
+        let outcomes = match site {
+            S::City(_) => 12,
+            S::District(_) => 13,
+        };
+        rng.gameplay.below(outcomes).unwrap();
         let report = s.execute(actor, cmd.clone()).unwrap();
         assert_eq!(report.events[0], "tactical action completed");
         assert_eq!(s.game.rng, rng);
@@ -870,6 +879,88 @@ fn inner_damage_uses_each_sites_pre_attack_outer_defense_integrity() {
     let after = view(&s, site);
     assert_eq!(after.remaining, 260);
     assert_eq!(after.inner_hp, 82);
+}
+
+#[test]
+fn city_melee_draws_retaliation_garrison_and_outer_defenses_in_order() {
+    for (wall_tier, wall_damage, siege_tower, expected_inner, expected_outer) in [
+        (0, 0, false, 169, 0),
+        (1, 50, false, 185, 54),
+        (1, 50, true, 169, 50),
+    ] {
+        let (mut sim, _, _, _, _) = fixture();
+        let city = siege_city(&sim);
+        let site = S::City(city);
+        let target = view(&sim, site).plot;
+        let origin = sim.game.board.neighbors(target)[0];
+        walls(&mut sim.game, city, wall_tier);
+        f::outer_mut(&mut sim.game, site).unwrap().damage = wall_damage;
+        sim.game
+            .systems
+            .tactics
+            .strongest_melee
+            .insert(PlayerId(1), 50);
+        let defense = tactics::city_defense_strength(&sim.rules, &sim.game, city);
+        std::sync::Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("warrior")
+            .unwrap()
+            .melee = defense;
+        let actor = PlayerId(0);
+        let attacker = unit(&mut sim, actor.0, "warrior", origin);
+        if siege_tower {
+            unit(&mut sim, actor.0, "siege_tower", origin);
+        }
+        sim.game.rng.gameplay.state = 42;
+        let mut rng = sim.game.rng.clone();
+        assert_eq!(
+            [0; 3].map(|_| 24 + rng.gameplay.below(12).unwrap()),
+            [25, 31, 30]
+        );
+
+        let command = attack(attacker, AttackTarget::City(city), AttackMode::Melee);
+        sim.validate(actor, &command).unwrap();
+        sim.execute(actor, command).unwrap();
+        assert_eq!(sim.game.units.get(attacker).unwrap().hp, 75);
+        assert_eq!(view(&sim, site).inner_hp, expected_inner);
+        assert_eq!(view(&sim, site).damage, expected_outer);
+        assert_eq!(sim.game.rng, rng);
+    }
+}
+
+#[test]
+fn city_outer_defenses_attenuate_large_rolls_before_clamping() {
+    let (mut sim, _, _, _, _) = fixture();
+    let city = siege_city(&sim);
+    let site = S::City(city);
+    let target = view(&sim, site).plot;
+    let origin = sim.game.board.neighbors(target)[0];
+    walls(&mut sim.game, city, 1);
+    let rules = std::sync::Arc::make_mut(&mut sim.rules);
+    rules.buildings.get_mut("ancient_walls").unwrap().defense = 1_000_000_000;
+    let attack_strength = tactics::city_defense_strength(rules, &sim.game, city) + 500;
+    rules.units.get_mut("warrior").unwrap().melee = attack_strength;
+    let attacker = unit(&mut sim, 0, "warrior", origin);
+    sim.game.rng.gameplay.state = 42;
+    // The third base roll is 30. Fifteen percent of round(30 * exp(20))
+    // exceeds the full wall pool. Starting at i32::MAX would deal 322,122,547.
+    // With one HP of walls missing, the second base roll of 31 deals 15 garrison damage.
+    for (prior_wall_damage, expected_inner_hp) in [(0, 199), (1, 185)] {
+        let mut trial = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        f::outer_mut(&mut trial.game, site).unwrap().damage = prior_wall_damage;
+        trial
+            .execute(
+                PlayerId(0),
+                attack(attacker, AttackTarget::City(city), AttackMode::Melee),
+            )
+            .unwrap();
+        assert_eq!(view(&trial, site).damage, 1_000_000_000);
+        assert_eq!(view(&trial, site).inner_hp, expected_inner_hp);
+        assert_eq!(trial.game.units.get(attacker).unwrap().hp, 99);
+    }
 }
 
 #[test]

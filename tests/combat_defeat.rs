@@ -202,7 +202,7 @@ fn city_bombardment_death_and_survivor_xp() {
         let before = gold(&g, 0);
         let moment = g.systems.environment.next_moment_event;
         let mut expected = g.rng.clone();
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
         let mut s = sim(r, g);
         execute(
             &mut s,

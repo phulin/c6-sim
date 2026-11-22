@@ -148,7 +148,6 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
         ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
         let mut wall_roll = copy(&unwalled);
         wall_roll.game.rng.gameplay.below(12).unwrap();
-        wall_roll.game.rng.gameplay.below(12).unwrap();
         let before = full.snapshot_json().unwrap();
         let command = order(a, c);
         full.validate(PlayerId(0), &command).unwrap();
@@ -181,9 +180,7 @@ fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
             100 - reduced
         );
         assert_eq!(full.game.rng, ordinary.game.rng);
-        let mut expected = unwalled.game.rng.clone();
-        expected.gameplay.below(12).unwrap();
-        assert_eq!(full.game.rng, expected);
+        assert_eq!(full.game.rng, unwalled.game.rng);
         assert_eq!(
             full.game.units.get(a).unwrap().hp,
             ordinary.game.units.get(a).unwrap().hp

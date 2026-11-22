@@ -260,6 +260,54 @@ fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
     }
 }
 #[test]
+fn land_ranged_attacks_apply_the_naval_strength_penalty() {
+    for (attacker_kind, defender_kind, target_terrain, embarked, damage) in [
+        ("archer", "galley", Terrain::Coast, false, 13),
+        ("archer", "warrior", Terrain::Grassland, false, 25),
+        ("archer", "warrior", Terrain::Coast, true, 83),
+        ("quadrireme", "galley", Terrain::Coast, false, 25),
+    ] {
+        let (mut rules, mut game) = fixture();
+        let actor = PlayerId(0);
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        game.board.get_mut(to).unwrap().terrain = target_terrain;
+        if attacker_kind == "quadrireme" {
+            game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
+        }
+        game.rng.gameplay.state = 42;
+        rules.units.get_mut(attacker_kind).unwrap().ranged = 40;
+        rules.units.get_mut(defender_kind).unwrap().melee = 40;
+        let attacker = unit(&rules, &mut game, 0, attacker_kind, from);
+        let defender = unit(&rules, &mut game, 1, defender_kind, to);
+        game.units.get_mut(defender).unwrap().embarked = embarked;
+        let mut expected_rng = game.rng.clone();
+        assert_eq!(expected_rng.gameplay.below(12), Some(1));
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let command = Command::Attack {
+            mode: AttackMode::Ranged,
+            attacker,
+            target: AttackTarget::Unit(defender),
+        };
+        let observation =
+            c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        assert!(
+            c6_sim::action_space::from_observation(&sim.rules, &observation).contains(&command)
+        );
+        sim.execute(actor, command.clone()).unwrap();
+        assert_eq!(sim.game.units.get(defender).unwrap().hp, 100 - damage);
+        assert_eq!(sim.game.rng, expected_rng);
+
+        let after = sim.snapshot_json().unwrap();
+        assert!(sim.execute(actor, command).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), after);
+    }
+}
+
+#[test]
 fn siege_bombard_strength_penalty_applies_to_land_units() {
     for (kind, terrain, damage) in [
         ("warrior", Terrain::Grassland, 23),

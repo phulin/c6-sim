@@ -139,18 +139,24 @@ fn city_and_encampment_fire_share_embarked_defense() {
         .strongest_ranged
         .insert(DEFENDER, 35);
     activate(&mut sim, DEFENDER);
-    let mut rng = sim.game.rng.clone();
-    let roll = 24 + rng.gameplay.below(13).unwrap();
-    for command in [
-        tactics::Command::CityRangedAttack {
-            city,
-            target: defender,
-        },
-        tactics::Command::DistrictRangedAttack {
-            district,
-            target: defender,
-        },
+    for (command, outcomes) in [
+        (
+            tactics::Command::CityRangedAttack {
+                city,
+                target: defender,
+            },
+            12,
+        ),
+        (
+            tactics::Command::DistrictRangedAttack {
+                district,
+                target: defender,
+            },
+            13,
+        ),
     ] {
+        let mut rng = sim.game.rng.clone();
+        let roll = 24 + rng.gameplay.below(outcomes).unwrap();
         let mut trial = Simulator {
             rules: sim.rules.clone(),
             game: sim.game.clone(),
