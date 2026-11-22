@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../dockyard_training.rs"]
 mod dockyard_training;
 #[path = "../domrey.rs"]

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../dharma.rs"]
 mod dharma;
 #[path = "../lavra_borders.rs"]

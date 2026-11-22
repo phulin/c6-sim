@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../babylon_traits.rs"]
 mod babylon_traits;
 #[path = "../catalog_roster.rs"]

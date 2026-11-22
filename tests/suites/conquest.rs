@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../alcazar_fortification.rs"]
 mod alcazar_fortification;
 #[path = "../captured_infrastructure.rs"]

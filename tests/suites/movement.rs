@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../activity_recovery.rs"]
 mod activity_recovery;
 #[path = "../canals.rs"]

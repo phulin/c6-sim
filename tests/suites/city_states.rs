@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../city_state_border_access.rs"]
 mod city_state_border_access;
 #[path = "../city_state_border_growth.rs"]

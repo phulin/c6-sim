@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../ordinary_boost_consumers.rs"]
 mod ordinary_boost_consumers;
 #[path = "../research_boosts.rs"]

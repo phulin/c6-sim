@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../engineer_harvesting.rs"]
 mod engineer_harvesting;
 #[path = "../feature_removal.rs"]

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../activation_lifecycle.rs"]
 mod activation_lifecycle;
 #[path = "../completion_queries.rs"]

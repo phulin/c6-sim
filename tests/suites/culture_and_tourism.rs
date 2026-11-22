@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../archaeologist_home.rs"]
 mod archaeologist_home;
 #[path = "../biosphere_tourism.rs"]

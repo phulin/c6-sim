@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../city_policy_modifiers.rs"]
 mod city_policy_modifiers;
 #[path = "../colonial_policies.rs"]

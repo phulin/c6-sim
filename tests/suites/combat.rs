@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../basil_city_damage.rs"]
 mod basil_city_damage;
 #[path = "../chariot_readiness.rs"]

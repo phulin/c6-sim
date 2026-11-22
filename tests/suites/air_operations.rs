@@ -1,3 +1,8 @@
+#![allow(
+    clippy::duplicate_mod,
+    reason = "Case modules load fixtures through their existing paths"
+)]
+
 #[path = "../air_combat.rs"]
 mod air_combat;
 #[path = "../air_pillage.rs"]
