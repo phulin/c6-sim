@@ -935,17 +935,18 @@ fn city_outer_defenses_attenuate_large_rolls_before_clamping() {
     let site = S::City(city);
     let target = view(&sim, site).plot;
     let origin = sim.game.board.neighbors(target)[0];
-    walls(&mut sim.game, city, 1);
+    walls(&mut sim.game, city, 2);
     let rules = std::sync::Arc::make_mut(&mut sim.rules);
     rules.buildings.get_mut("ancient_walls").unwrap().defense = 1_000_000_000;
-    let attack_strength = tactics::city_defense_strength(rules, &sim.game, city) + 500;
+    rules.buildings.get_mut("medieval_walls").unwrap().defense = 2_000_000_000;
+    let attack_strength = tactics::city_defense_strength(rules, &sim.game, city) + 550;
     rules.units.get_mut("warrior").unwrap().melee = attack_strength;
     let attacker = unit(&mut sim, 0, "warrior", origin);
     sim.game.rng.gameplay.state = 42;
-    // The third base roll is 30. Fifteen percent of round(30 * exp(20))
-    // exceeds the full wall pool. Starting at i32::MAX would deal 322,122,547.
-    // With one HP of walls missing, the second base roll of 31 deals 15 garrison damage.
-    for (prior_wall_damage, expected_inner_hp) in [(0, 199), (1, 185)] {
+    // The third base roll is 30. Fifteen percent of round(30 * exp(22))
+    // exceeds the damage cap. Starting at i32::MAX would deal 322,122,547.
+    // With one HP of walls missing, the second base roll of 31 deals 37 garrison damage.
+    for (prior_wall_damage, expected_inner_hp) in [(0, 199), (1, 163)] {
         let mut trial = Simulator {
             rules: sim.rules.clone(),
             game: sim.game.clone(),
@@ -957,7 +958,10 @@ fn city_outer_defenses_attenuate_large_rolls_before_clamping() {
                 attack(attacker, AttackTarget::City(city), AttackMode::Melee),
             )
             .unwrap();
-        assert_eq!(view(&trial, site).damage, 1_000_000_000);
+        assert_eq!(
+            view(&trial, site).damage,
+            prior_wall_damage + i32::MAX as u32
+        );
         assert_eq!(view(&trial, site).inner_hp, expected_inner_hp);
         assert_eq!(trial.game.units.get(attacker).unwrap().hp, 99);
     }

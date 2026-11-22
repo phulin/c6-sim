@@ -245,8 +245,8 @@ pub(crate) fn damage_rolled(
         amount.clamp(1, i128::from(i32::MAX)) as i32
     });
     let outer = if has_wall_layer && let Some(amount) = wall_amount {
-        (i128::from(amount) * i128::from(wall_percent) / 100).clamp(1, i128::from(s.remaining))
-            as u32
+        let maximum = s.remaining.min(i32::MAX as u32);
+        (i128::from(amount) * i128::from(wall_percent) / 100).clamp(1, i128::from(maximum)) as u32
     } else {
         0
     };
