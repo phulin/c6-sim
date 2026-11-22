@@ -92,15 +92,16 @@ fn unclaimed_border_plot(game: &Game, plot: PlotId) -> Option<&Plot> {
     })
 }
 
-/// Approximate tile purchase quote at the saved Game Speed, in hundredths of Gold.
+/// Tile purchase quote at the saved Game Speed, in hundredths of Gold.
 pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Option<i32> {
     let c = game.cities.get(city)?;
-    Some(tile_purchase_quote(rules, game, city, c, plot)?.cost)
+    Some(tile_purchase_quote(rules, game, c, plot)?.cost)
 }
 
 struct TilePurchaseOwnerFacts {
-    progress: i32,
+    progress: (i128, i128),
     discount: i32,
+    last_best_west: bool,
     speed: u32,
     gold: i32,
 }
@@ -111,17 +112,36 @@ impl TilePurchaseOwnerFacts {
         if player.kind == PlayerKind::CityState {
             return None;
         }
+        let progress =
+            |completed: usize, total: usize| (completed.min(total) as i128, total.max(1) as i128);
+        let tech = progress(player.technologies.len(), rules.technologies.len());
+        let civic = progress(player.civics.len(), rules.civics.len());
+        let progress = if tech.0 * civic.1 >= civic.0 * tech.1 {
+            tech
+        } else {
+            civic
+        };
         Some(Self {
-            progress: tile_purchase_research_percent(rules, player, game.world.start_era),
+            progress,
             discount: crate::ordinary_content::plot_purchase_discount(rules, game, owner),
+            last_best_west: crate::civilization::traits::has(
+                rules,
+                player,
+                crate::civilization::traits::Trait::LastBestWest,
+            ),
             speed: crate::environment::speed_percent(game),
             gold: player.gold,
         })
     }
 
-    fn quote(&self, distance: u32, bought: u32) -> TilePurchaseQuote {
+    fn quote(&self, distance: u32, terrain: Terrain) -> TilePurchaseQuote {
+        let cost = tile_cost_at_speed(self.progress, distance, self.discount, self.speed);
         TilePurchaseQuote {
-            cost: tile_cost_at_speed(self.progress, distance, bought, self.discount, self.speed),
+            cost: if self.last_best_west && matches!(terrain, Terrain::Snow | Terrain::Tundra) {
+                cost / 2
+            } else {
+                cost
+            },
             gold: self.gold,
         }
     }
@@ -138,34 +158,27 @@ impl TilePurchaseQuote {
     }
 }
 
-fn purchased_tiles(game: &Game, city: CityId) -> u32 {
-    city_state(game, city).map_or(0, |s| s.purchased_tiles)
-}
-
 fn tile_purchase_quote(
     rules: &Ruleset,
     game: &Game,
-    city: CityId,
     c: &City,
     plot: PlotId,
 ) -> Option<TilePurchaseQuote> {
     let distance = eligible_border_distance(game, c, plot, TILE_PURCHASE_RADIUS)?;
     let owner = TilePurchaseOwnerFacts::read(rules, game, c.owner)?;
-    Some(owner.quote(distance, purchased_tiles(game, city)))
+    Some(owner.quote(distance, game.board.get(plot)?.terrain))
 }
 
-/// Standard-speed quote, including the five-Gold rounding before the discount.
-pub fn tile_cost_for_facts(progress: i32, distance: u32, bought: u32, discount: i32) -> i32 {
-    tile_cost_at_speed(progress, distance, bought, discount, 100)
-}
-
-fn tile_cost_at_speed(progress: i32, distance: u32, bought: u32, discount: i32, speed: u32) -> i32 {
-    let distance = i128::from(distance);
-    let bought = i128::from(bought);
-    let progress = i128::from(progress);
-    let gold = ((50 + 15 * (distance - 1) + 5 * bought) * (100 + progress) / 100 / 5) * 5;
+fn tile_cost_at_speed(
+    (completed, total): (i128, i128),
+    distance: u32,
+    discount: i32,
+    speed: u32,
+) -> i32 {
+    let gold =
+        25 * i128::from(distance) * (total + 4 * completed) * i128::from(speed) / (total * 500) * 5;
     let discounted_hundredths = gold * (100 - i128::from(discount)).max(0);
-    (discounted_hundredths * i128::from(speed) / 100).min(i128::from(i32::MAX)) as i32
+    discounted_hundredths.min(i128::from(i32::MAX)) as i32
 }
 /// Current Purchase button permission for one actor-known local city lot.
 /// A blocked lot discloses no owner, development, identity or obstruction detail.
@@ -182,7 +195,7 @@ fn prepare_purchase(
     plot: PlotId,
 ) -> Result<i32, String> {
     let c = owned_city(game, actor, city)?;
-    tile_purchase_quote(rules, game, city, c, plot)
+    tile_purchase_quote(rules, game, c, plot)
         .ok_or("tile must be unowned, connected to this city and within three tiles")?
         .affordable_cost()
         .ok_or_else(|| "insufficient gold".into())
@@ -216,7 +229,6 @@ pub(crate) fn purchase_permissions(
                 })
                 .collect();
             let authoritative_city = game.cities.get(*city).filter(|c| c.owner == actor);
-            let mut bought = None;
             Some((
                 *city,
                 lots.into_iter()
@@ -229,9 +241,9 @@ pub(crate) fn purchase_permissions(
                                     TilePurchaseOwnerFacts::read(rules, game, actor)
                                 })
                                 .as_ref()?;
-                            let bought =
-                                *bought.get_or_insert_with(|| purchased_tiles(game, *city));
-                            owner.quote(distance, bought).affordable_cost()
+                            owner
+                                .quote(distance, game.board.get(plot)?.terrain)
+                                .affordable_cost()
                         });
                         (plot, PurchaseAssessment { cost })
                     })
@@ -852,12 +864,28 @@ pub fn border_culture_threshold_for_game(game: &Game, culture_tiles: u32) -> i32
         as i32
 }
 
-/// Shared deterministic approximation of the next culture-border tile.
+/// Preview the next culture-border tile without advancing the gameplay RNG.
 pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<PlotId> {
-    let c = game.cities.get(city)?;
+    select_border_tile(
+        &border_tile_choices(rules, game, city),
+        &mut game.rng.gameplay.clone(),
+    )
+}
+
+fn select_border_tile(choices: &[PlotId], rng: &mut crate::rng::Rng) -> Option<PlotId> {
+    match choices {
+        [] => None,
+        [plot] => Some(*plot),
+        _ => Some(choices[rng.below(choices.len() as u32).unwrap() as usize]),
+    }
+}
+
+fn border_tile_choices(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
+    let Some(c) = game.cities.get(city) else {
+        return Vec::new();
+    };
     let mut neighbors = [PlotId(0); 6];
     let mut frontier = BTreeSet::new();
-    let mut best = None;
     for &source in &c.territory {
         if !game
             .board
@@ -866,53 +894,97 @@ pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<Pl
         {
             continue;
         }
-        for &plot in game.board.neighbors_into(source, &mut neighbors) {
-            let Some(tile) = unclaimed_border_plot(game, plot) else {
-                continue;
-            };
-            if !frontier.insert(plot) {
-                continue;
-            }
-            let Some(distance) = game
-                .board
-                .distance(c.plot, plot)
-                .filter(|distance| (1..=5).contains(distance))
-            else {
-                continue;
-            };
-            let resource = std::cmp::Reverse(
-                crate::query::revealed_tile_resource(rules, game, c.owner, tile).is_some(),
-            );
-            // Yields only break ties on distance and revealed resource presence.
-            if best.is_some_and(|(d, r, _, _)| (d, r) < (distance, resource)) {
-                continue;
-            }
-            let score = (
-                distance,
-                resource,
-                std::cmp::Reverse(focus_score(
-                    CitizenFocus::Balanced,
-                    crate::query::tile_yields_for_actor(rules, game, c.owner, plot),
-                )),
-                plot,
-            );
-            best = Some(best.map_or(score, |previous| score.min(previous)));
+        frontier.extend(game.board.neighbors_into(source, &mut neighbors));
+    }
+    let mut best_score = i64::MAX;
+    let mut choices = Vec::new();
+    for plot in frontier {
+        let Some(tile) = unclaimed_border_plot(game, plot) else {
+            continue;
+        };
+        let Some(distance) = game
+            .board
+            .distance(c.plot, plot)
+            .filter(|d| (1..=5).contains(d))
+        else {
+            continue;
+        };
+        let score = border_tile_score(rules, game, c, plot, tile, distance);
+        if score < best_score {
+            best_score = score;
+            choices.clear();
+        }
+        if score == best_score {
+            choices.push(plot);
         }
     }
-    best.map(|(_, _, _, plot)| plot)
+    choices
+}
+
+fn border_tile_score(
+    rules: &Ruleset,
+    game: &Game,
+    city: &City,
+    plot: PlotId,
+    tile: &Plot,
+    distance: u32,
+) -> i64 {
+    let resource_visible =
+        |tile| crate::query::revealed_tile_resource(rules, game, city.owner, tile).is_some();
+    let natural_wonder = |plot| crate::geography::natural_wonder_at(game, plot).is_some();
+    let mut score = 200 * i64::from(distance);
+    if resource_visible(tile) {
+        score -= 105 * i64::from(distance <= 3);
+    } else {
+        score += 25 * i64::from(crate::query::is_water(tile));
+        score += 100 * i64::from(distance > 3);
+    }
+    score -= 5 * i64::from(tile.improvement.is_some());
+    score += 100 * i64::from(game.world.camps.contains_key(&plot));
+    score -= 105 * i64::from(natural_wonder(plot));
+    let mut neighbors = [PlotId(0); 6];
+    let mut wonder_within_four = false;
+    for &neighbor in game.board.neighbors_into(plot, &mut neighbors) {
+        let adjacent = game.board.get(neighbor).unwrap();
+        let wonder = natural_wonder(neighbor);
+        if adjacent.owner.is_none() {
+            score -= i64::from(resource_visible(adjacent));
+            score -= i64::from(wonder);
+        }
+        wonder_within_four |= wonder
+            && game
+                .board
+                .distance(city.plot, neighbor)
+                .is_some_and(|d| d <= 4);
+    }
+    score -= i64::from(wonder_within_four);
+    let yields = crate::query::tile_yields_for_actor(rules, game, city.owner, plot);
+    let yield_total: i64 = [
+        yields.food,
+        yields.production,
+        yields.gold,
+        yields.science,
+        yields.culture,
+        yields.faith,
+    ]
+    .into_iter()
+    .map(i64::from)
+    .sum();
+    score * 100 - yield_total
 }
 /// Free expansion shares ordinary culture-border placement and ownership hooks.
 /// It consumes no culture or purchase investment and does not advance their costs.
 pub fn grant_border_tiles(rules: &Ruleset, game: &mut Game, city: CityId, count: u32) {
     for _ in 0..count {
-        let Some(plot) = next_border_tile(rules, game, city) else {
+        let choices = border_tile_choices(rules, game, city);
+        let Some(plot) = select_border_tile(&choices, &mut game.rng.gameplay) else {
             break;
         };
         claim(rules, game, city, plot);
     }
     assign_citizens(rules, game, city);
 }
-/// Public progression formula; tile desirability is a documented simulator policy.
+/// Accrue Culture and claim each newly earned border tile.
 pub fn advance_borders(
     rules: &Ruleset,
     game: &mut Game,
@@ -945,7 +1017,8 @@ pub fn advance_borders(
         if s.border_culture < needed {
             break;
         }
-        let next = next_border_tile(rules, game, city);
+        let choices = border_tile_choices(rules, game, city);
+        let next = select_border_tile(&choices, &mut game.rng.gameplay);
         let Some(plot) = next else {
             break;
         };
@@ -965,28 +1038,6 @@ pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {
     tech.max(civic).min(100) as i32
 }
 
-fn tile_purchase_research_percent(
-    rules: &Ruleset,
-    p: &Player,
-    start: crate::setup::StartEra,
-) -> i32 {
-    if start.is_ancient() || p.kind != crate::model::PlayerKind::Major {
-        return research_progress_percent(rules, p);
-    }
-    use crate::research::ResearchKind;
-    ResearchKind::ALL
-        .into_iter()
-        .map(|kind| {
-            let defs = kind.definitions(rules);
-            let completed = defs
-                .iter()
-                .filter(|(key, def)| def.era >= start.era() && kind.completed(p, key))
-                .count();
-            (completed as u64 * 100 / defs.len().max(1) as u64) as i32
-        })
-        .max()
-        .unwrap_or(0)
-}
 /// Shared fresh production quote; physical district sites retain their placement cost.
 pub fn district_cost(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Option<i32> {
     crate::district_pricing::cost(rules, game, city, kind, false)

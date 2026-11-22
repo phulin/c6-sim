@@ -78,9 +78,10 @@ fn assert_quick_purchase(
     let player = sim.game.players.get(actor).unwrap();
     let center = sim.game.cities.get(city).unwrap().plot;
     let distance = sim.game.board.distance(center, plot).unwrap() as i32;
-    let progress = economy::research_progress_percent(&sim.rules, player);
-    let rounded_gold = (50 + 15 * (distance - 1)) * (100 + progress) / 500 * 5;
-    let cost = rounded_gold * (100 - discount) * 67 / 100;
+    let completed = player.civics.len() as i32;
+    let total = sim.rules.civics.len() as i32;
+    let rounded_gold = 25 * distance * (total + 4 * completed) * 67 / (total * 500) * 5;
+    let cost = rounded_gold * (100 - discount);
     assert_eq!(
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
         Some(cost)
@@ -246,7 +247,7 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
         state.border_culture = 321;
         let center = sim.game.cities.get(city).unwrap().plot;
         let distance = sim.game.board.distance(center, plot).unwrap() as i32;
-        let cost = (50 + 15 * (distance - 1) + 15) * percent;
+        let cost = 25 * distance * percent / 500 * 500;
         assert_eq!(
             economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
             Some(cost)
@@ -328,4 +329,28 @@ fn permissions_are_bounded_to_known_local_lots_and_missing_facts_never_guess() {
             .iter()
             .any(|d| d.domain == c6_sim::action_space::ActionDomain::CityEconomy)
     );
+}
+
+#[test]
+fn last_best_west_halves_each_cold_terrain_quote_after_the_policy() {
+    use c6_sim::model::Terrain;
+    for (terrain, hills, retained) in [
+        (Terrain::Snow, false, 40),
+        (Terrain::Snow, true, 40),
+        (Terrain::Tundra, false, 40),
+        (Terrain::Tundra, true, 40),
+        (Terrain::Grassland, false, 80),
+    ] {
+        let (mut sim, actor, city, plot) = fixture(GameSpeed::Quick);
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        tile.terrain = terrain;
+        tile.hills = hills;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civilization = "canada".into();
+        player.leader = "wilfrid_laurier".into();
+        player.civics.insert("early_empire".into());
+        player.policies.insert("land_surveyors".into());
+        configuration_fixture::repair(&mut sim, actor);
+        assert_quick_purchase(&mut sim, actor, city, plot, 100 - retained);
+    }
 }

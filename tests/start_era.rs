@@ -437,9 +437,13 @@ fn old_wonders_are_unavailable_and_initial_discoveries_do_not_inflate_plot_price
         .ids()
         .find(|&plot| city_economy::eligible_border_tile(&sim.game, city, plot, 3))
         .unwrap();
-    let distance = sim.game.board.distance(center, plot).unwrap();
+    let distance = f64::from(sim.game.board.distance(center, plot).unwrap());
+    let player = sim.game.players.get(ACTOR).unwrap();
+    let tech = player.technologies.len() as f64 / sim.rules.technologies.len() as f64;
+    let civic = player.civics.len() as f64 / sim.rules.civics.len() as f64;
+    let gold = (25.0 * distance * (1.0 + 4.0 * tech.max(civic)) / 5.0).floor() as i32 * 5;
     assert_eq!(
         city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
-        Some(city_economy::tile_cost_for_facts(0, distance, 0, 0))
+        Some(gold * 100)
     );
 }
