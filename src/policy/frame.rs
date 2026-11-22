@@ -2,8 +2,9 @@ use crate::{
     action_space::{ActionSpace, from_observation},
     engine::{Decision, Error, Obligation, Simulator},
     ids::PlayerId,
-    model::Phase,
-    visibility::{Observation, observe_with_rules},
+    model::{Game, Phase},
+    rules::Ruleset,
+    visibility::{Observation, observe_self_play, observe_with_rules},
 };
 
 /// The active player's observation and choices at one decision boundary.
@@ -61,15 +62,124 @@ impl Simulator {
     /// Returns `Error::GameOver` when play has ended and `Error::Invalid`
     /// if the active player's observation cannot be constructed.
     pub fn decision_frame(&self) -> Result<DecisionFrame, Error> {
-        if self.game.phase == Phase::Finished || self.game.world.winner.is_some() {
-            return Err(Error::GameOver);
-        }
-        let observation = observe_with_rules(&self.rules, &self.game, self.game.active_player)
-            .map_err(Error::Invalid)?;
-        let action_space = from_observation(&self.rules, &observation);
+        let (observation, action_space) =
+            decision_inputs(&self.rules, &self.game, observe_with_rules)?;
         Ok(DecisionFrame {
             observation,
             action_space,
         })
+    }
+}
+
+pub(crate) fn self_play_inputs(
+    rules: &Ruleset,
+    game: &Game,
+) -> Result<(Observation, ActionSpace), Error> {
+    decision_inputs(rules, game, observe_self_play)
+}
+
+fn decision_inputs(
+    rules: &Ruleset,
+    game: &Game,
+    observe: fn(&Ruleset, &Game, PlayerId) -> Result<Observation, String>,
+) -> Result<(Observation, ActionSpace), Error> {
+    if game.phase == Phase::Finished || game.world.winner.is_some() {
+        return Err(Error::GameOver);
+    }
+    let observation = observe(rules, game, game.active_player).map_err(Error::Invalid)?;
+    let action_space = from_observation(rules, &observation);
+    Ok((observation, action_space))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Policy, StockPolicy, run_self_play_with_action_budget};
+    use super::*;
+    use crate::{
+        model::PlayerKind,
+        setup::{GameConfig, new_game},
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn self_play_inputs_preserve_ordered_choices_and_seeded_stock_policies() {
+        const BUDGET: u64 = 128;
+        let rules = Arc::new(Ruleset::stock());
+        let game = new_game(
+            &rules,
+            GameConfig {
+                seed: 42,
+                major_players: 2,
+                city_states: 1,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let mut oracle = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
+        let mut selective = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let mut session = oracle.decision_session();
+        let mut policies = None;
+        let mut saw_major = false;
+        let mut saw_npc = false;
+        let mut saw_obligation = false;
+        for step in 0..BUDGET {
+            let full = session.decision_frame().unwrap();
+            let (observation, actions) = session.self_play_inputs().unwrap();
+            assert_eq!(actions.obligations, full.obligations());
+            assert!(
+                serde_json::to_vec(&actions).unwrap()
+                    == serde_json::to_vec(full.action_space()).unwrap(),
+                "action space changed at decision {step}"
+            );
+            saw_obligation |= !full.obligations().is_empty();
+
+            let boundary = (full.turn(), full.player());
+            if policies
+                .as_ref()
+                .is_none_or(|(previous, _, _)| *previous != boundary)
+            {
+                let mut projected = full.observation().clone();
+                let kind = projected.player.kind;
+                assert!(projected.domains.research_layout.take().is_some());
+                assert!(projected.domains.research_trees.is_some());
+                let is_major = kind == PlayerKind::Major;
+                assert_eq!(projected.domains.world_rankings.take().is_some(), is_major);
+                assert!(
+                    serde_json::to_vec(&observation).unwrap()
+                        == serde_json::to_vec(&projected).unwrap(),
+                    "policy observation changed at activation {boundary:?}"
+                );
+                saw_major |= is_major;
+                saw_npc |= !is_major;
+                let seed = session.next_policy_seed();
+                policies = Some((
+                    boundary,
+                    StockPolicy::new(kind, seed),
+                    StockPolicy::new(kind, seed),
+                ));
+            }
+            let (_, full_policy, selective_policy) = policies.as_mut().unwrap();
+            let (expected, expected_rng) = match full_policy {
+                StockPolicy::Random(policy) => (policy.choose_frame(&full), policy.rng.state),
+                StockPolicy::Npc(policy) => (policy.choose_frame(&full), policy.rng.state),
+            };
+            let actual = selective_policy.choose(&observation, &actions);
+            let actual_rng = match selective_policy {
+                StockPolicy::Random(policy) => policy.rng.state,
+                StockPolicy::Npc(policy) => policy.rng.state,
+            };
+            assert_eq!(actual, expected, "stock choice changed at decision {step}");
+            assert_eq!(
+                actual_rng, expected_rng,
+                "policy RNG changed at decision {step}"
+            );
+            session.execute(full.player(), expected.unwrap()).unwrap();
+        }
+        drop(session);
+        assert!(saw_major && saw_npc && saw_obligation);
+        let summary = run_self_play_with_action_budget(&mut selective, BUDGET).unwrap();
+        assert_eq!(summary.actions, BUDGET);
+        assert_eq!(oracle.game.rng, selective.game.rng);
+        assert!(oracle.snapshot_json().unwrap() == selective.snapshot_json().unwrap());
     }
 }

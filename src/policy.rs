@@ -2,6 +2,7 @@
 //! NPC priorities are approximate strategies, not the original game's AI.
 mod frame;
 pub use frame::DecisionFrame;
+pub(crate) use frame::self_play_inputs;
 
 use crate::action_space::{ActionFamily, ActionSpace, resolves};
 use crate::engine::{AttackTarget, Command, Decision, Error, Obligation, Simulator};
@@ -407,6 +408,35 @@ impl Policy for NpcPolicy {
     }
 }
 
+enum StockPolicy {
+    Random(RandomPolicy),
+    Npc(NpcPolicy),
+}
+
+impl StockPolicy {
+    fn new(kind: PlayerKind, seed: u64) -> Self {
+        if kind == PlayerKind::Major {
+            Self::Random(RandomPolicy::new(seed))
+        } else {
+            Self::Npc(NpcPolicy::new(seed))
+        }
+    }
+
+    fn choose(&mut self, observation: &Observation, actions: &ActionSpace) -> Option<Command> {
+        let (turn, player) = (observation.turn, observation.player_id);
+        match self {
+            Self::Random(policy) => {
+                policy.activation.begin(turn, player);
+                policy.choose_available(actions)
+            }
+            Self::Npc(policy) => {
+                policy.activation.begin(turn, player);
+                policy.choose_available(observation, actions, &actions.obligations)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArenaSummary {
     pub seed: u64,
@@ -443,34 +473,27 @@ fn run_self_play_inner(
             .saturating_mul(sim.game.players.len() as u64)
             .saturating_mul(512)
     });
-    let mut policies: BTreeMap<PlayerId, Box<dyn Policy>> = BTreeMap::new();
+    let mut policies = BTreeMap::new();
     let mut activation = None;
     let mut actions = 0u64;
     let mut session = sim.decision_session();
     while action_budget.is_none_or(|budget| actions < budget) {
-        let frame = match session.decision_frame() {
+        let (observation, action_space) = match session.self_play_inputs() {
             Ok(frame) => frame,
             Err(Error::GameOver) => break,
             Err(error) => return Err(error.to_string()),
         };
-        let player = frame.player();
-        let turn = frame.turn();
+        let (turn, player) = (observation.turn, observation.player_id);
         if activation != Some((turn, player)) {
-            let kind = frame.observation().player.kind;
             // Only the persisted policy stream advances; gameplay and map streams stay independent.
             let seed = session.next_policy_seed();
-            let policy: Box<dyn Policy> = if kind == PlayerKind::Major {
-                Box::new(RandomPolicy::new(seed))
-            } else {
-                Box::new(NpcPolicy::new(seed))
-            };
-            policies.insert(player, policy);
+            policies.insert(player, StockPolicy::new(observation.player.kind, seed));
             activation = Some((turn, player));
         }
         let command = policies
             .get_mut(&player)
             .unwrap()
-            .choose_frame(&frame)
+            .choose(&observation, &action_space)
             .ok_or_else(|| {
                 format!("policy has no legal action at turn {turn} player {player:?}")
             })?;

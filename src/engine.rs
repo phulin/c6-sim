@@ -22,10 +22,12 @@ mod commands;
 mod routes;
 mod turn;
 use crate::{
+    action_space::ActionSpace,
     ids::*,
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
     modifier::UnitAcquisitionSource,
     rules::Ruleset,
+    visibility::Observation,
 };
 pub use commands::*;
 use serde::{Deserialize, Serialize};
@@ -52,6 +54,10 @@ impl DecisionSession<'_> {
 
     pub fn decision_frame(&self) -> Result<crate::policy::DecisionFrame, Error> {
         self.simulator.decision_frame()
+    }
+
+    pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {
+        crate::policy::self_play_inputs(&self.simulator.rules, &self.simulator.game)
     }
 
     pub(crate) fn next_policy_seed(&mut self) -> u64 {

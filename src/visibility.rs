@@ -1343,6 +1343,24 @@ pub fn observe_with_rules(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
+    observe_decision(rules, game, actor, true)
+}
+
+/// Decision inputs for the built-in policies and action enumerator.
+pub(crate) fn observe_self_play(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> Result<Observation, String> {
+    observe_decision(rules, game, actor, false)
+}
+
+fn observe_decision(
+    rules: &crate::rules::Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    include_display_fields: bool,
+) -> Result<Observation, String> {
     let mut view = observe_base(rules, game, actor, ObservationMode::Full)?;
     let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
     // Both WMD and environmental radiation share the same visible cleanup facts.
@@ -1373,10 +1391,19 @@ pub fn observe_with_rules(
     view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
     view.worker = Some(crate::engine::workers::observe(rules, game, &view));
     let culture = crate::culture::observation_with_rules(rules, game, actor);
-    let world_rankings = world_rankings::observe(rules, game, actor, &culture);
+    let world_rankings = if include_display_fields {
+        world_rankings::observe(rules, game, actor, &culture)
+    } else {
+        None
+    };
     view.domains = DomainViews {
-        research_layout: Some(crate::research::layout::observe(rules, game, &view.player)),
-        research_trees: Some(crate::research::planning::observe(rules, game, &view.player)),
+        research_layout: include_display_fields
+            .then(|| crate::research::layout::observe(rules, game, &view.player)),
+        research_trees: Some(crate::research::planning::observe(
+            rules,
+            game,
+            &view.player,
+        )),
         derived_appeal: Some(
             view.visible
                 .iter()
