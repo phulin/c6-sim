@@ -247,6 +247,142 @@ fn numeric_unit_rates_match_ordered_breakdowns_with_signed_and_wide_totals() {
 }
 
 #[test]
+fn physical_unit_rate_sources_preserve_ownership_scope_and_presence() {
+    use c6_sim::civilization::{ContentKind, UniqueContent};
+
+    let (mut rules, mut game, host) = fixture(Ruleset::stock());
+    let owner = game.active_player;
+    let rival = game.players.ids().find(|&id| id != owner).unwrap();
+    let host_plot = game.cities.get(host).unwrap().plot;
+    let mut other_plots = game.board.ids().filter(|&plot| plot != host_plot);
+    let [remote_plot, damaged_plot, foreign_plot] =
+        std::array::from_fn(|_| other_plots.next().unwrap());
+    let replacement = "custom_barracks";
+    rules
+        .buildings
+        .insert(replacement.into(), rules.buildings["barracks"].clone());
+    rules.unique_content.insert(
+        replacement.into(),
+        UniqueContent {
+            constructible: true,
+            kind: ContentKind::Building,
+            civilization: None,
+            leader: None,
+            replaces: Some("barracks".into()),
+        },
+    );
+
+    let district = Source::District("encampment".into());
+    let building = Source::Building("barracks".into());
+    rules.unit_production_rules = [
+        ("local_district", district.clone(), ProductionScope::City, 7),
+        (
+            "empire_building",
+            building.clone(),
+            ProductionScope::Empire,
+            11,
+        ),
+        (
+            "empire_district",
+            district.clone(),
+            ProductionScope::Empire,
+            13,
+        ),
+        (
+            "local_building",
+            building.clone(),
+            ProductionScope::City,
+            17,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, source, scope, percent)| UnitProductionRule {
+        scope,
+        selector: UnitSelector::Key("warrior".into()),
+        ..declaration(id, source, percent)
+    })
+    .collect();
+
+    let mut insert_city = |owner, plot| {
+        game.cities.insert(City {
+            owner,
+            plot,
+            ..Default::default()
+        })
+    };
+    let colocated = insert_city(owner, host_plot);
+    let remote = insert_city(owner, remote_plot);
+    let damaged = insert_city(owner, damaged_plot);
+    let foreign = insert_city(rival, foreign_plot);
+    for (city, pillaged_district, pillaged_building) in [
+        (host, false, false),
+        (host, false, false),
+        (colocated, false, false),
+        (remote, false, true),
+        (damaged, true, false),
+        (foreign, false, false),
+    ] {
+        let city_state = game.cities.get_mut(city).unwrap();
+        let mut district = District {
+            city,
+            plot: city_state.plot,
+            kind: "encampment".into(),
+            pillaged: pillaged_district,
+            ..Default::default()
+        };
+        district.buildings.install(replacement.into());
+        district
+            .buildings
+            .set_pillaged(replacement, pillaged_building);
+        city_state.districts.push(game.districts.insert(district));
+    }
+
+    let check = |rules: &Ruleset, city, expected, contributions: &[(&str, &Source, i32)]| {
+        let breakdown = production_rules::adapter::unit_production_breakdown(
+            rules, &game, city, "warrior", 103,
+        )
+        .unwrap();
+        assert_eq!(
+            breakdown.percent,
+            contributions.iter().map(|c| c.2).sum::<i32>()
+        );
+        assert_eq!(breakdown.amount, expected);
+        assert_eq!(
+            unit_production_rate(rules, &game, city, "warrior", 103),
+            expected
+        );
+        assert_eq!(
+            breakdown
+                .contributions
+                .iter()
+                .map(|c| (c.rule.as_str(), &c.source, c.percent))
+                .collect::<Vec<_>>(),
+            contributions
+        );
+    };
+    let local_sources = [
+        ("local_district", &district, 7),
+        ("empire_building", &building, 22),
+        ("empire_district", &district, 26),
+        ("local_building", &building, 34),
+    ];
+    check(&rules, host, 194, &local_sources);
+    check(&rules, colocated, 194, &local_sources);
+    check(&rules, remote, 159, &local_sources[..3]);
+    let builder =
+        production_rules::adapter::unit_production_breakdown(&rules, &game, host, "builder", 103)
+            .unwrap();
+    assert_eq!(builder.amount, 103);
+    assert!(builder.contributions.is_empty());
+
+    rules
+        .unit_production_rules
+        .retain(|rule| rule.scope == ProductionScope::City);
+    check(&rules, host, 145, &[local_sources[0], local_sources[3]]);
+    check(&rules, remote, 110, &[local_sources[0]]);
+}
+
+#[test]
 fn selectors_respect_class_era_and_city_source_scope() {
     let mut rule = declaration("local", Source::Building("custom_foundry".into()), 50);
     rule.scope = ProductionScope::City;

@@ -9,7 +9,7 @@ use crate::{
     ids::CityId,
     model::{Game, UnitFormation, UnitOrder},
 };
-use std::cell::OnceCell;
+use std::{cell::OnceCell, collections::BTreeMap};
 
 pub fn unit_production_rate(
     rules: &Ruleset,
@@ -78,36 +78,49 @@ fn unit_production_total(
     let player = game.players.get(c.owner)?;
     let unit = rules.units.get(key)?;
     let mut activated = Vec::new();
-    // Traverse only building identities that actually declare a rate source;
-    // neither the target unit nor a cached eligibility map enters this set.
-    let building_sources: std::collections::BTreeSet<_> = rules
-        .unit_production_rules
-        .iter()
-        .filter_map(|rule| match &rule.source {
-            Source::Building(key) => Some(key.as_str()),
-            _ => None,
-        })
-        .collect();
-    for (source_id, source_city) in game
-        .cities
-        .iter()
-        .filter(|(_, candidate)| candidate.owner == c.owner)
-    {
+    // Each source key records whether any matching rule can use it empire-wide.
+    let mut district_sources = BTreeMap::new();
+    let mut building_sources = BTreeMap::new();
+    for rule in &rules.unit_production_rules {
+        let (sources, source_key) = match &rule.source {
+            Source::District(kind) => (&mut district_sources, kind),
+            Source::Building(kind) => (&mut building_sources, kind),
+            _ => continue,
+        };
+        if rule.percent != 0 && rule.selector.matches(key, unit) {
+            *sources.entry(source_key.as_str()).or_default() |=
+                rule.scope == ProductionScope::Empire;
+        }
+    }
+    let has_empire_sources = district_sources
+        .values()
+        .chain(building_sources.values())
+        .any(|&empire| empire);
+    let has_city_sources = !district_sources.is_empty() || !building_sources.is_empty();
+    for (source_id, source_city) in game.cities.iter().filter(|(_, candidate)| {
+        candidate.owner == c.owner
+            && (has_empire_sources || has_city_sources && candidate.plot == c.plot)
+    }) {
+        let local = source_city.plot == c.plot;
         for district in source_city
             .districts
             .iter()
             .filter_map(|id| game.districts.get(*id))
-            .filter(|d| crate::production::district_operational(d))
+            .filter(|d| {
+                district_sources
+                    .get(d.kind.as_str())
+                    .is_some_and(|&empire| local || empire)
+                    && crate::production::district_operational(d)
+            })
         {
-            // The old Cothon hook was presence-based; do not stack duplicate
-            // districts in a synthetic city. Other domain sources use identity.
-            let source = Source::District(district.kind.clone());
-            if !activated
-                .iter()
-                .any(|a: &ActivatedSource| a.source == source && a.city_plot == source_city.plot)
-            {
+            // Districts of the same kind on the same city plot count once,
+            // including duplicates in synthetic worlds.
+            if !activated.iter().any(|a: &ActivatedSource| {
+                a.city_plot == source_city.plot
+                    && matches!(&a.source, Source::District(kind) if kind == &district.kind)
+            }) {
                 activated.push(ActivatedSource {
-                    source,
+                    source: Source::District(district.kind.clone()),
                     city_plot: source_city.plot,
                     quantity: 1,
                 });
@@ -115,10 +128,12 @@ fn unit_production_total(
         }
         // Match building families and pillaged-building state through the shared
         // physical-building query, without looking up any stock effect table.
-        for building in &building_sources {
-            if crate::ordinary_content::has_building(rules, game, source_id, building) {
+        for (&building, &empire) in &building_sources {
+            if (local || empire)
+                && crate::ordinary_content::has_building(rules, game, source_id, building)
+            {
                 activated.push(ActivatedSource {
-                    source: Source::Building((*building).into()),
+                    source: Source::Building(building.into()),
                     city_plot: source_city.plot,
                     quantity: 1,
                 });
