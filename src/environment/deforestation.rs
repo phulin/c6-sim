@@ -66,6 +66,41 @@ impl Deforestation {
         }
         Ok(())
     }
+
+    pub(super) fn record_removed_feature(
+        &mut self,
+        players: &crate::store::Store<PlayerId, Player>,
+        owner: Option<PlayerId>,
+    ) {
+        // The generic setter sends a feature index as the placement payload.
+        self.record_feature_notifications(players, owner, 1, None);
+    }
+
+    fn record_feature_notifications(
+        &mut self,
+        players: &crate::store::Store<PlayerId, Player>,
+        owner: Option<PlayerId>,
+        removals: u64,
+        placement: Option<Feature>,
+    ) {
+        let Some(owner) = owner else {
+            return;
+        };
+        for (id, player) in players.iter() {
+            if player.kind == PlayerKind::Barbarian && id != owner && player.met.contains(&owner) {
+                let changes = self
+                    .observed
+                    .entry(id)
+                    .or_default()
+                    .entry(owner)
+                    .or_default();
+                changes.removals = changes.removals.saturating_add(removals);
+                if placement == Some(Feature::Woods) {
+                    changes.woods_placements = changes.woods_placements.saturating_add(1);
+                }
+            }
+        }
+    }
 }
 
 fn points_for_percent(percent: i128) -> i64 {
@@ -111,25 +146,11 @@ pub(super) fn modifier(game: &Game) -> i32 {
     game.systems.environment.deforestation.modifier
 }
 
-pub(crate) fn record_feature_notifications(
-    game: &mut Game,
-    owner: Option<PlayerId>,
-    removals: u64,
-    placement: Option<Feature>,
-) {
-    let Some(owner) = owner else {
-        return;
-    };
-    let observed = &mut game.systems.environment.deforestation.observed;
-    for (id, player) in game.players.iter() {
-        if player.kind == PlayerKind::Barbarian && id != owner && player.met.contains(&owner) {
-            let changes = observed.entry(id).or_default().entry(owner).or_default();
-            changes.removals = changes.removals.saturating_add(removals);
-            if placement == Some(Feature::Woods) {
-                changes.woods_placements = changes.woods_placements.saturating_add(1);
-            }
-        }
-    }
+pub(crate) fn record_removed_feature(game: &mut Game, owner: Option<PlayerId>) {
+    game.systems
+        .environment
+        .deforestation
+        .record_removed_feature(&game.players, owner);
 }
 
 #[cfg(test)]
@@ -275,10 +296,11 @@ mod tests {
             .deforestation
             .initial_removable_features = Some(100);
         record_carbon_use(&mut game, actor, "uranium", 1, CarbonUsage::Building);
-        record_feature_notifications(&mut game, Some(actor), 100, None);
-        record_feature_notifications(&mut game, Some(first), 100, None);
-        record_feature_notifications(&mut game, None, 100, None);
-        record_feature_notifications(&mut game, Some(minor), 26, Some(Feature::Woods));
+        let state = &mut game.systems.environment.deforestation;
+        state.record_feature_notifications(&game.players, Some(actor), 100, None);
+        state.record_feature_notifications(&game.players, Some(first), 100, None);
+        state.record_feature_notifications(&game.players, None, 100, None);
+        state.record_feature_notifications(&game.players, Some(minor), 26, Some(Feature::Woods));
         game.players.get_mut(minor).unwrap().alive = false;
         update(&mut game);
         assert_eq!(game.systems.environment.deforestation.points, 3);

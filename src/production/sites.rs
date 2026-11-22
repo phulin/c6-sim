@@ -49,14 +49,14 @@ pub(crate) fn place_wonder(
     );
     let owner = game.cities.get(city).unwrap().owner;
     let road = crate::RouteTier::for_era(game.players.get(owner).unwrap().era);
+    if !wonder_preserves_feature(rules, kind, admitted_feature) {
+        crate::vegetation::set_feature(game, plot, None);
+    }
     let tile = game.board.get_mut(plot).unwrap();
     if !crate::query::is_water(tile) {
         tile.upgrade_route(road);
     }
     tile.improvement = None;
-    if !wonder_preserves_feature(rules, kind, tile.feature) {
-        crate::vegetation::remove(tile);
-    }
     if tile.resource.as_ref().is_some_and(|key| {
         rules
             .resources

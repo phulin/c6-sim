@@ -537,6 +537,13 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
         .find(|id| game.units.get(*id).unwrap().kind == "settler")
         .unwrap();
     let plot = game.units.get(settler).unwrap().plot;
+    let observer = game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        met: [actor].into(),
+        ..Default::default()
+    });
+    assert_eq!(game.board.get(plot).unwrap().owner, None);
     game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     game.board.get_mut(plot).unwrap().original_vegetation =
         OriginalVegetation::Intact(VegetationKind::Woods);
@@ -549,6 +556,8 @@ fn original_destruction_by_founding_volcano_and_sea_rise_is_durable() {
         },
     )
     .unwrap();
+    let environment = serde_json::to_value(&sim.game.systems.environment).unwrap();
+    assert!(environment["deforestation"]["observed"][observer.0.to_string()].is_null());
     assert_eq!(
         sim.game.board.get(plot).unwrap().original_vegetation,
         OriginalVegetation::Removed(VegetationKind::Woods)

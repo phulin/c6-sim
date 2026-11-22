@@ -79,13 +79,14 @@ fn record(game: &mut Game, epicenter: PlotId, severity: u32, affected: Vec<PlotI
 
 fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     let city = owning_city(game, plot);
-    let tile = game.board.get_mut(plot).expect("checked fire site");
-    let owner = tile.owner;
-    tile.feature = match tile.feature {
+    let feature = match game.board.get(plot).expect("checked fire site").feature {
         Some(Feature::Woods) => Some(Feature::BurningWoods),
         Some(Feature::Rainforest) => Some(Feature::BurningRainforest),
         _ => unreachable!("checked fire vegetation"),
     };
+    crate::vegetation::set_feature(game, plot, feature);
+    let tile = game.board.get_mut(plot).expect("checked fire site");
+    let owner = tile.owner;
     let destroy = tile
         .improvement
         .as_ref()
@@ -124,11 +125,18 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
 }
 
 fn advance_phase(game: &mut Game, plot: PlotId) {
-    let h = game.systems.environment.hazards.get_mut(&plot).unwrap();
+    let state = &mut game.systems.environment;
+    let h = state.hazards.get_mut(&plot).unwrap();
     let tile = game.board.get_mut(plot).expect("validated fire site");
+    let mut set_feature = |tile: &mut Plot, feature| {
+        let owner = crate::vegetation::replace_feature(tile, feature);
+        state
+            .deforestation
+            .record_removed_feature(&game.players, owner);
+    };
     if !query::is_passable_land(tile) || h.submerged {
         if tile.feature.is_some_and(Feature::is_fire_affected) {
-            crate::vegetation::remove(tile);
+            set_feature(tile, None);
         }
         h.fire_until = 0;
         h.fire_regrowth_until = 0;
@@ -150,10 +158,10 @@ fn advance_phase(game: &mut Game, plot: PlotId) {
             }
         };
         if h.fire_until > game.turn {
-            tile.feature = Some(burning);
+            set_feature(tile, Some(burning));
             return;
         }
-        tile.feature = Some(burnt);
+        set_feature(tile, Some(burnt));
         credit_fertility(h, 100, 0);
         h.fire_regrowth_until = h.fire_until.saturating_add(REGROWTH_TURNS);
         h.fire_until = 0;
@@ -165,7 +173,7 @@ fn advance_phase(game: &mut Game, plot: PlotId) {
             _ => None,
         };
         if let Some(regrown) = regrown {
-            tile.feature = Some(regrown);
+            set_feature(tile, Some(regrown));
             credit_fertility(h, 0, 100);
         }
         h.fire_regrowth_until = 0;

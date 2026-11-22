@@ -1023,7 +1023,7 @@ impl Plan {
                 crate::vegetation::set_feature(game, plot, None);
                 let owner = game.board.get(plot).unwrap().owner;
                 // The Builder operation reports a second removal after the plot setter.
-                crate::environment::record_feature_notifications(game, owner, 1, None);
+                crate::environment::record_removed_feature(game, owner);
                 super::actions::consume_charge(rules, game, unit);
                 if let Some((id, food, production, gold)) = credit {
                     let p = game.players.get_mut(actor).unwrap();

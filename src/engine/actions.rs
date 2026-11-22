@@ -2616,12 +2616,14 @@ pub(super) fn complete_production(
                         game.players.get(actor).unwrap(),
                         crate::civilization::traits::Trait::NineDragonRiverDelta,
                     );
+                    if !preserve_feature
+                        && game.board.get(plot).unwrap().feature != Some(Feature::Floodplains)
+                    {
+                        crate::vegetation::set_feature(game, plot, None);
+                    }
                     let tile = game.board.get_mut(plot).unwrap();
                     tile.district = Some(id);
                     tile.improvement = None;
-                    if !preserve_feature && tile.feature != Some(Feature::Floodplains) {
-                        crate::vegetation::remove(tile);
-                    }
                     if tile.resource.as_ref().is_some_and(|key| {
                         rules.resources.get(key).is_some_and(|resource| {
                             resource.class == crate::rules::ResourceClass::Bonus
@@ -2864,6 +2866,9 @@ fn found_city(
             "city_center",
         ))
         .collect();
+    if game.board.get(plot).unwrap().feature != Some(Feature::Floodplains) {
+        crate::vegetation::set_feature(game, plot, None);
+    }
     let (city, donors) = crate::lifecycle::insert_founded_city(game, founded);
     let district = game.insert_district(District {
         city,
@@ -2877,9 +2882,6 @@ fn found_city(
     tile.city = Some(city);
     tile.district = Some(district);
     tile.improvement = None;
-    if tile.feature != Some(Feature::Floodplains) {
-        crate::vegetation::remove(tile);
-    }
     crate::capital::city_founded(game, actor, city);
     remove_unit(rules, game, settler);
     if opening_settler {

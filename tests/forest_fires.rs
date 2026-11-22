@@ -4,8 +4,8 @@ use c6_sim::{
     hex::Board,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{
-        City, District, Feature, Game, Governor, Improvement, OriginalVegetation, Plot, Production,
-        Terrain, Unit, VegetationKind,
+        City, District, Feature, Game, Governor, Improvement, OriginalVegetation, Player,
+        PlayerKind, Plot, Production, Terrain, Unit, VegetationKind,
     },
     rng::Rng,
     rules::Ruleset,
@@ -116,6 +116,32 @@ fn a_fire_starts_locally_and_spreads_one_ring_per_round() {
             .as_ref()
             .unwrap()
             .pillaged
+    );
+}
+
+#[test]
+fn owned_woods_fire_and_regrowth_report_each_actual_feature_transition() {
+    let rules = Ruleset::stock();
+    let mut game = scenario(&rules, 0);
+    let origin = PlotId(85);
+    let owner = game.active_player;
+    let observer = game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        met: [owner].into(),
+        ..Player::default()
+    });
+    woods(&mut game, origin);
+    game.board.get_mut(origin).unwrap().owner = Some(owner);
+    ignite(&rules, &mut game, origin);
+    for _ in 0..6 {
+        round(&rules, &mut game);
+    }
+    assert_eq!(feature(&game, origin), Some(Feature::Woods));
+    let state = serde_json::to_value(&game.systems.environment).unwrap();
+    assert_eq!(
+        state["deforestation"]["observed"][observer.0.to_string()][owner.0.to_string()],
+        serde_json::json!({"removals":3,"woods_placements":0})
     );
 }
 

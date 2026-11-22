@@ -35,7 +35,7 @@ pub use carbon::{
 pub(crate) use carbon::{
     CarbonUsage, is_carbon_fuel, record_carbon_payment, record_carbon_use, sample_carbon_round,
 };
-pub(crate) use deforestation::record_feature_notifications;
+pub(crate) use deforestation::record_removed_feature;
 pub use meteors::has_meteor_site;
 pub(crate) use meteors::{collect_meteor_site, collect_meteor_site_on_entry};
 pub use power::*;
@@ -1177,10 +1177,14 @@ fn resolve_disaster_footprint(
             }
             d.pillaged = true;
         }
+        let state = &mut game.systems.environment;
         if volcanic_destruction && p.feature != Some(Feature::Floodplains) {
-            crate::vegetation::remove(p);
+            let owner = crate::vegetation::replace_feature(p, None);
+            state
+                .deforestation
+                .record_removed_feature(&game.players, owner);
         }
-        let h = game.systems.environment.hazards.entry(id).or_default();
+        let h = state.hazards.entry(id).or_default();
         if kind == DisasterKind::Volcano {
             h.volcanic_soil = true;
         }
@@ -1313,17 +1317,19 @@ fn plan_ice_melt(game: &mut Game) {
 }
 
 fn melt_ice(game: &mut Game, phase: u8) {
-    game.systems
-        .environment
-        .ice_melt_phases
-        .retain(|&plot, &mut melt_phase| {
-            if melt_phase <= phase {
-                game.board.get_mut(plot).unwrap().feature = None;
-                false
-            } else {
-                true
-            }
-        });
+    let state = &mut game.systems.environment;
+    state.ice_melt_phases.retain(|&plot, &mut melt_phase| {
+        if melt_phase <= phase {
+            let tile = game.board.get_mut(plot).unwrap();
+            let owner = crate::vegetation::replace_feature(tile, None);
+            state
+                .deforestation
+                .record_removed_feature(&game.players, owner);
+            false
+        } else {
+            true
+        }
+    });
 }
 
 fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
@@ -1364,7 +1370,8 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
         {
             crate::religion::on_natural_disaster_district_pillaged(game, did);
         }
-        let h = game.systems.environment.hazards.get_mut(&id).unwrap();
+        let state = &mut game.systems.environment;
+        let h = state.hazards.get_mut(&id).unwrap();
         if h.submerged {
             continue;
         }
@@ -1386,7 +1393,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             h.fertility = Yields::ZERO;
             h.desertifiable_fertility = Yields::ZERO;
             h.river_floods = 0;
-            if let Some(history) = &mut game.systems.environment.river_flood_history {
+            if let Some(history) = &mut state.river_flood_history {
                 history.remove(&id);
             }
             h.volcanic_soil = false;
@@ -1394,8 +1401,11 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             h.fire_until = 0;
             h.fire_regrowth_until = 0;
             h.meteor_site = false;
+            let owner = crate::vegetation::replace_feature(p, None);
+            state
+                .deforestation
+                .record_removed_feature(&game.players, owner);
             p.terrain = Terrain::Coast;
-            crate::vegetation::remove(p);
             p.resource = None;
             p.improvement = None;
             p.wonder = None;

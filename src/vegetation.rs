@@ -1,5 +1,5 @@
 //! Original and planted vegetation. See `docs/environment.md#power-and-climate`.
-use crate::ids::PlotId;
+use crate::ids::{PlayerId, PlotId};
 use crate::model::{Feature, Game, OriginalVegetation, Plot, VegetationKind};
 
 pub(crate) fn initial(feature: Option<Feature>) -> OriginalVegetation {
@@ -35,8 +35,14 @@ pub(crate) fn remove(tile: &mut Plot) {
 /// The generic plot setter reports a removal even when the old feature was absent.
 pub(crate) fn set_feature(game: &mut Game, plot: PlotId, feature: Option<Feature>) {
     let tile = game.board.get_mut(plot).expect("validated feature plot");
+    let owner = replace_feature(tile, feature);
+    crate::environment::record_removed_feature(game, owner);
+}
+
+/// The owner of the plot at the time of an actual transition, if owned.
+pub(crate) fn replace_feature(tile: &mut Plot, feature: Option<Feature>) -> Option<PlayerId> {
     if tile.feature == feature {
-        return;
+        return None;
     }
     if let OriginalVegetation::Intact(kind) = tile.original_vegetation
         && initial(feature) != OriginalVegetation::Intact(kind)
@@ -44,9 +50,7 @@ pub(crate) fn set_feature(game: &mut Game, plot: PlotId, feature: Option<Feature
         tile.original_vegetation = OriginalVegetation::Removed(kind);
     }
     tile.feature = feature;
-    let owner = tile.owner;
-    // The setter's placement notification carries a feature index, not the Woods hash.
-    crate::environment::record_feature_notifications(game, owner, 1, None);
+    tile.owner
 }
 pub(crate) fn valid(tile: &Plot) -> bool {
     match tile.original_vegetation {
