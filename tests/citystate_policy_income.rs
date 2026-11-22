@@ -1,6 +1,7 @@
 //! Independent public-reference approximation, without native-parity claims.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use crate::owner_activation::next_activation;
 use c6_sim::{
     action_space::Knowledge,
     civilization,
@@ -141,15 +142,13 @@ fn cs(s: &mut Simulator, envoys: u32) -> PlayerId {
         government_history: c6_sim::government::initial_history("chiefdom"),
         ..Default::default()
     });
+    diplomacy::ensure_city_states(&mut s.game);
     s.game.players.get_mut(A).unwrap().envoys.insert(id, envoys);
     c6_sim::district_pricing::refresh(&s.rules, &mut s.game, id);
     id
 }
 fn income(s: &Simulator) -> Yields {
     ordinary::policy_recurring_yields(&s.rules, &s.game, A)
-}
-fn end(s: &mut Simulator) {
-    s.execute(A, Command::EndTurn).unwrap();
 }
 fn city(s: &Simulator) -> CityId {
     s.game.players.get(A).unwrap().cities[0]
@@ -211,7 +210,7 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
     let science = query::player_recurring_science(&s.rules, &s.game, A);
     let culture = query::player_recurring_culture(&s.rules, &s.game, A);
     let before = s.game.players.get(A).unwrap().clone();
-    end(&mut s);
+    next_activation(&mut s, A);
     assert_eq!(s.game.cities.get(c).unwrap().population, population + 1);
     let after_growth = query::city_yields(&s.rules, &s.game, c);
     assert!(after_growth.science > local.science);
@@ -230,7 +229,7 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
         s.game.players.get(A).unwrap().faith - before.faith,
         local.faith + 200
     );
-    end(&mut without);
+    next_activation(&mut without, A);
     assert_eq!(
         s.game.systems.city_economy.cities[&c].border_culture,
         without.game.systems.city_economy.cities[&c].border_culture
@@ -384,12 +383,12 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         holy_city: None,
     });
     s.game.players.get_mut(A).unwrap().religion = Some(religion);
-    s.game.cities.insert(City {
+    let foreign_city = s.game.cities.insert(City {
         owner: PlayerId(1),
         population: 8,
-        religion_followers: [(religion, 8)].into(),
         ..Default::default()
     });
+    c6_sim::religion::add_pressure(&mut s.game, foreign_city, religion, 10_000);
     s.game.world.difficulty = Some(DifficultySettings {
         level: GameDifficulty::Prince,
         human_player: PlayerId(1),
@@ -424,7 +423,7 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         .get(&A)
         .copied()
         .unwrap_or(0);
-    end(&mut s);
+    next_activation(&mut s, A);
     assert_eq!(investment(&s, true), 678);
     assert_eq!(investment(&s, false), 452);
     assert_eq!(
@@ -432,7 +431,7 @@ fn living_cityless_kupe_and_world_church_flow_once_through_national_culture() {
         678
     );
     assert_eq!(s.game.players.get(A).unwrap().faith, 216);
-    end(&mut anarchy);
+    next_activation(&mut anarchy, A);
     assert_eq!(investment(&anarchy, true), 0);
     assert_eq!(investment(&anarchy, false), 0);
 }
@@ -623,7 +622,7 @@ fn one_time_research_income_and_recurring_credit_compose_independently() {
         query::player_recurring_culture(&s.rules, &s.game, A),
         culture
     );
-    end(&mut s);
+    next_activation(&mut s, A);
     assert_eq!(investment(&s, false), 101 + science);
     assert_eq!(investment(&s, true), 101 + culture);
 }
@@ -673,8 +672,8 @@ fn pure_queries_snapshot_and_failed_selection_preserve_all_rng_and_state() {
     );
     assert_eq!(s.snapshot_json().unwrap(), before);
     let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
-    end(&mut s);
-    end(&mut restored);
+    next_activation(&mut s, A);
+    next_activation(&mut restored, A);
     assert_eq!(
         s.snapshot_json().unwrap(),
         restored.snapshot_json().unwrap()
@@ -808,8 +807,8 @@ fn policy_income_changes_actual_bankruptcy_threshold_without_special_casing() {
     s.game.players.get_mut(A).unwrap().gold = 0;
     let mut without = fork(&s);
     select(&mut without, &[]);
-    end(&mut s);
-    end(&mut without);
+    next_activation(&mut s, A);
+    next_activation(&mut without, A);
     assert_eq!(s.game.players.get(A).unwrap().gold, -500);
     assert_eq!(without.game.players.get(A).unwrap().gold, -1000);
     assert!(s.game.units.contains(warrior));
@@ -828,7 +827,7 @@ fn civic_completion_overflow_and_historical_culture_use_existing_spent_credit_ow
         .cost = 100;
     let expected = query::player_recurring_culture(&s.rules, &s.game, A);
     assert!(expected > 100);
-    end(&mut s);
+    next_activation(&mut s, A);
     let p = s.game.players.get(A).unwrap();
     assert!(p.civics.contains("code_of_laws"));
     assert_eq!(p.civic_research.overflow, expected - 100);
@@ -948,12 +947,7 @@ fn lay_ministry_uses_national_culture_once_in_actual_settlement() {
         holy_city: Some(c),
     });
     s.game.players.get_mut(A).unwrap().religion = Some(religion);
-    s.game
-        .cities
-        .get_mut(c)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 1);
+    c6_sim::religion::add_pressure(&mut s.game, c, religion, 10_000);
     let district = s.game.districts.insert(District {
         city: c,
         plot: PlotId(0),
@@ -979,8 +973,8 @@ fn lay_ministry_uses_national_culture_once_in_actual_settlement() {
         expected - query::player_recurring_culture(&without.rules, &without.game, A),
         105
     );
-    end(&mut s);
-    end(&mut without);
+    next_activation(&mut s, A);
+    next_activation(&mut without, A);
     assert_eq!(investment(&s, true), expected);
     assert_eq!(investment(&s, true) - investment(&without, true), 105);
 }

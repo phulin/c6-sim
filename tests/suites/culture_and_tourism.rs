@@ -3,6 +3,9 @@
     reason = "Case modules load fixtures through their existing paths"
 )]
 
+#[path = "../support/owner_activation.rs"]
+mod owner_activation;
+
 #[path = "../archaeologist_home.rs"]
 mod archaeologist_home;
 #[path = "../archaeology_history.rs"]

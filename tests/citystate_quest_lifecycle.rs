@@ -1,6 +1,7 @@
 //! Independent approximate public-rule profile; no original-engine parity claim.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use crate::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
     content::stock_ruleset,
@@ -365,11 +366,10 @@ fn reserved_replacement_is_eligible_and_rewards_only_when_finished() {
     let cost =
         c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &production).unwrap();
     c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
-    s.execute(A, Command::EndTurn).unwrap();
+    next_activation(&mut s, A);
     assert!(c6_sim::production::district_completed(
         s.game.districts.get(district).unwrap()
     ));
-    assert_eq!(s.game.active_player, B);
     assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, true));
     assert_eq!(envoys(&s, A), 1);
@@ -1007,8 +1007,8 @@ fn skirmisher_blocks_fresh_scout_quests_unless_a_scout_can_be_finished_or_levied
     s.game.board.get_mut(deployment).unwrap().terrain = Terrain::Grassland;
     let cost = c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &scout).unwrap();
     c6_sim::production::add(&s.rules, &mut s.game, city, cost).unwrap();
-    let report = s.execute(A, Command::EndTurn).unwrap();
-    assert!(pending(&s, A).is_none(), "{:?}", report.events);
+    next_activation(&mut s, A);
+    assert!(pending(&s, A).is_none());
     assert!(resolution(&s, A, true));
     assert_eq!(envoys(&s, A), 1);
 
@@ -1218,7 +1218,7 @@ fn late_outpost_event_cannot_reward_a_different_new_objective() {
     assert_eq!(envoys(&s, A), 0);
 }
 #[test]
-fn actual_end_turn_yields_fail_unboosted_requests_before_next_decision() {
+fn opening_yields_fail_unboosted_requests_before_next_decision() {
     for (civic, key) in [(false, "pottery"), (true, "craftsmanship")] {
         let mut s = fixture();
         s.game.active_player = A;
@@ -1294,7 +1294,7 @@ fn actual_end_turn_yields_fail_unboosted_requests_before_next_decision() {
         )
         .unwrap();
         configuration_fixture::repair(&mut s, A);
-        s.execute(A, Command::EndTurn).unwrap();
+        next_activation(&mut s, A);
         assert!(kind.completed(s.game.players.get(A).unwrap(), key));
         assert!(pending(&s, A).is_none());
         assert!(resolution(&s, A, false));

@@ -1,4 +1,5 @@
 //! Public-documentation scenarios for the independent approximate simulator.
+use crate::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
     civilization::traits,
@@ -279,7 +280,7 @@ fn captured_marae_normalizes_to_recipient_amphitheater() {
 }
 
 #[test]
-fn end_turn_settles_worked_culture_faith_and_all_feature_tourism_once() {
+fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() {
     let r = Ruleset::stock();
     let game = new_game(
         &r,
@@ -383,6 +384,7 @@ fn end_turn_settles_worked_culture_faith_and_all_feature_tourism_once() {
     let yields = query::city_yields(&sim.rules, &sim.game, city);
     let faith = sim.game.players.get(actor).unwrap().faith;
     let gold = sim.game.players.get(actor).unwrap().gold;
+    let theater_square_upkeep = sim.rules.districts["theater_square"].maintenance;
     let lifetime_culture = sim
         .game
         .systems
@@ -403,14 +405,14 @@ fn end_turn_settles_worked_culture_faith_and_all_feature_tourism_once() {
         .and_then(|m| m.get(&PlayerId(1)))
         .copied()
         .unwrap_or(0);
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert_eq!(
         sim.game.players.get(actor).unwrap().faith - faith,
         yields.faith
     );
     assert_eq!(
         sim.game.players.get(actor).unwrap().gold - gold,
-        yields.gold
+        yields.gold - theater_square_upkeep
     );
     assert_eq!(
         sim.game.systems.culture.lifetime_culture[&actor] - lifetime_culture,

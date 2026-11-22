@@ -1,3 +1,6 @@
+#[path = "../support/owner_activation.rs"]
+mod owner_activation;
+
 #[path = "../amenity_rebel_partisans.rs"]
 mod amenity_rebel_partisans;
 #[path = "../building_definitions.rs"]

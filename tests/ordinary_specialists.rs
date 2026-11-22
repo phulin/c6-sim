@@ -1,3 +1,4 @@
+use crate::owner_activation::next_activation;
 use c6_sim::{
     action_space::{self, ActionFamily, Availability},
     city_economy::{self as economy, Command as Economy},
@@ -868,8 +869,8 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
         .selected
         .clone()
         .unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
-    paired.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
+    next_activation(&mut paired, actor);
     let a = sim.game.players.get(actor).unwrap();
     let b = paired.game.players.get(actor).unwrap();
     assert_eq!(a.gold - b.gold, 200);
@@ -901,7 +902,7 @@ fn all_yields_reach_actual_turn_sinks_once_and_assignments_add_no_great_person_p
 }
 
 #[test]
-fn tier_three_completion_does_not_retroactively_change_frozen_turn_yields() {
+fn tier_three_completion_preserves_opening_science_snapshot() {
     let (mut sim, actor, city) = fixture();
     let rules = Arc::make_mut(&mut sim.rules);
     for def in rules
@@ -952,7 +953,7 @@ fn tier_three_completion_does_not_retroactively_change_frozen_turn_yields() {
         economy::specialist_yields(&sim.rules, &sim.game, city).science,
         400
     );
-    sim.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
     assert!(
         sim.game
             .districts
@@ -1041,7 +1042,7 @@ fn actual_pillage_and_production_repair_clamp_without_restoring_removed_assignme
     .unwrap();
     let cost = c6_sim::tactics::repair_cost(&sim.rules, &sim.game, city, &target).unwrap();
     c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
-    sim.execute(owner, Command::EndTurn).unwrap();
+    next_activation(&mut sim, owner);
     assert!(
         sim.game
             .districts
@@ -1253,6 +1254,7 @@ fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
     assert!(sim.game.districts.get(d).unwrap().pillaged);
     let snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    sim.game.active_player = owner;
     for target in [
         RepairTarget::District(d),
         RepairTarget::Building {
@@ -1260,7 +1262,6 @@ fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
             building: "library".into(),
         },
     ] {
-        sim.game.active_player = owner;
         choose_required(&mut sim, owner);
         sim.execute(
             owner,
@@ -1272,7 +1273,7 @@ fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
         .unwrap();
         let cost = c6_sim::tactics::repair_cost(&sim.rules, &sim.game, city, &target).unwrap();
         c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
-        sim.execute(owner, Command::EndTurn).unwrap();
+        next_activation(&mut sim, owner);
         assert_eq!(specialist_count(&sim, city, d), 0);
     }
     assert_eq!(economy::specialist_slots(&sim.rules, &sim.game, d), 1);

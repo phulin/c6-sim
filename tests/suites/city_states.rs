@@ -3,6 +3,9 @@
     reason = "Case modules load fixtures through their existing paths"
 )]
 
+#[path = "../support/owner_activation.rs"]
+mod owner_activation;
+
 #[path = "../city_state_border_access.rs"]
 mod city_state_border_access;
 #[path = "../city_state_border_growth.rs"]

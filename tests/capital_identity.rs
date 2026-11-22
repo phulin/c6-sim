@@ -1,3 +1,4 @@
+use crate::owner_activation::next_activation;
 use c6_sim::{
     capital,
     civilization::CivilizationSelection,
@@ -172,36 +173,6 @@ fn keep(sim: &mut Simulator, actor: PlayerId, city: CityId) {
         .unwrap();
 }
 
-fn settle(sim: &mut Simulator, actor: PlayerId) {
-    for city in sim.game.players.get(actor).unwrap().cities.clone() {
-        if sim.game.cities.get(city).unwrap().production.is_none() {
-            sim.execute(
-                actor,
-                Command::SetProduction {
-                    city,
-                    production: Production::Unit("warrior".into()),
-                },
-            )
-            .unwrap();
-        }
-    }
-    sim.execute(
-        actor,
-        Command::ChooseResearch {
-            technology: "pottery".into(),
-        },
-    )
-    .unwrap();
-    sim.execute(
-        actor,
-        Command::ChooseCivic {
-            civic: "code_of_laws".into(),
-        },
-    )
-    .unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
-}
-
 fn capital_seat(sim: &Simulator, actor: PlayerId) -> Option<CityId> {
     sim.game.players.get(actor).unwrap().capital
 }
@@ -307,7 +278,7 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     sim.execute(DIDO, move_capital(next)).unwrap();
     assert!(sim.validate(DIDO, &move_capital(parallel)).is_err());
     fund_move(&mut sim, next);
-    settle(&mut sim, DIDO);
+    next_activation(&mut sim, DIDO);
     assert_eq!(capital_seat(&sim, DIDO), Some(next));
     assert_eq!(capital::domination_city(&sim.game, DIDO), Some(next));
     assert_eq!(capital::domination_city(&sim.game, ROME), Some(rival));

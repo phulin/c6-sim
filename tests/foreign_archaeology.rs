@@ -565,6 +565,12 @@ fn existing_permission_policy_applies_to_entry_and_dig_with_documented_incident_
                 }
             }
             "dead" => {
+                // Keep the excavation playable after this fixture removes the only rival.
+                sim.game.world.victory_conditions = VictoryConditions::from_enabled(
+                    VictoryKind::ALL
+                        .into_iter()
+                        .filter(|kind| *kind != VictoryKind::Domination),
+                );
                 sim.game.players.get_mut(PlayerId(1)).unwrap().alive = false;
                 grant(&mut sim, PlayerId(1), actor);
             }

@@ -1,3 +1,4 @@
+use crate::owner_activation::next_activation;
 use std::{num::NonZeroU8, sync::Arc};
 
 use c6_sim::{
@@ -299,11 +300,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
         beliefs: ["work_ethic".into()].into(),
         holy_city: Some(city),
     });
-    game.cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 1);
+    c6_sim::religion::add_pressure(&mut game, city, religion, 10_000);
     let expected = Yields {
         production: 450,
         ..Yields::ZERO
@@ -362,7 +359,7 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     }
     let current = query::city_yields(&sim.rules, &sim.game, city).production;
     let expected_progress = query::production_yield(&sim.rules, &sim.game, city, current);
-    sim.execute(OWNER, Command::EndTurn).unwrap();
+    next_activation(&mut sim, OWNER);
     assert_eq!(production::progress(&sim.game, city), expected_progress);
 
     game.districts.get_mut(lavra).unwrap().construction = ConstructionStatus::Placed;
@@ -706,7 +703,7 @@ fn installed_rules_round_trip_and_produce_the_same_science_in_queries_and_settle
     )
     .unwrap();
     let expected = query::player_recurring_science(&sim.rules, &sim.game, OWNER);
-    sim.execute(OWNER, Command::EndTurn).unwrap();
+    next_activation(&mut sim, OWNER);
     assert_eq!(
         sim.game
             .players

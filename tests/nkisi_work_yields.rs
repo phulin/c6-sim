@@ -1,4 +1,5 @@
 //! Public-reference Nkisi scenarios for the independent approximate simulator.
+use crate::owner_activation::next_activation;
 use c6_sim::{
     Command, Simulator,
     civilization::{Ability, traits::Trait},
@@ -247,7 +248,7 @@ fn moves_capture_and_custom_trait_definitions_follow_current_owner_and_location(
     assert_eq!(culture::city_yields(&r, &g, city).faith, 400);
 }
 #[test]
-fn end_turn_collects_the_bonus_into_faith_stock_once_and_snapshot_replays() {
+fn opening_activation_collects_the_bonus_into_faith_stock_once_and_snapshot_replays() {
     let (r, mut g, city) = fixture();
     let actor = g.active_player;
     work(&mut g, city, "palace", 0, WorkKind::Relic);
@@ -283,8 +284,8 @@ fn end_turn_collects_the_bonus_into_faith_stock_once_and_snapshot_replays() {
     assert_eq!(yields.faith - baseline.faith, 300);
     let json = sim.snapshot_json().unwrap();
     let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
-    replay.execute(actor, Command::EndTurn).unwrap();
+    next_activation(&mut sim, actor);
+    next_activation(&mut replay, actor);
     assert_eq!(
         sim.game.players.get(actor).unwrap().faith - faith,
         yields.faith
