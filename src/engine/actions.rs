@@ -1,7 +1,7 @@
 use super::*;
 use crate::research::{self, ResearchKind};
 use crate::{
-    civilization,
+    city_economy, civilization,
     hex::Hex,
     model::Player,
     query, religion,
@@ -115,6 +115,7 @@ pub(super) enum PreparedAction<'r, C> {
     CoastalRaid(crate::tactics::CoastalRaidPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
     CongressBallot(crate::congress::BallotPlan),
+    CityEconomy(city_economy::Plan),
     Configuration {
         target: ConfigurationTarget,
         gold_cost: i32,
@@ -431,16 +432,15 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             kind.track(p).destination.is_some(),
             "no research destination to cancel",
         ),
-        Command::AssignCitizen { city, plot, worked } => crate::city_economy::validate(
-            rules,
-            game,
-            actor,
-            &crate::city_economy::Command::LockTile {
+        Command::AssignCitizen { city, plot, worked } => {
+            let command = city_economy::Command::LockTile {
                 city: *city,
                 plot: *plot,
                 locked: *worked,
-            },
-        ),
+            };
+            return city_economy::prepare(rules, game, actor, &command)
+                .map(PreparedAction::CityEconomy);
+        }
         Command::SetCitizenFocus { city, focus } => {
             let c = own_city(game, actor, *city)?;
             require(c.focus != *focus, "focus unchanged")
@@ -590,6 +590,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
         )) => {
             return crate::congress::prepare_ballot(rules, game, actor, cmd)
                 .map(PreparedAction::CongressBallot);
+        }
+        Command::System(SystemCommand::CityEconomy(cmd)) => {
+            require(p.alive, "player eliminated")?;
+            return city_economy::prepare(rules, game, actor, cmd).map(PreparedAction::CityEconomy);
         }
         Command::System(crate::systems::SystemCommand::Religion(
             crate::religion::Command::Purchase { city, kind },
@@ -913,6 +917,9 @@ pub(super) fn apply(
         PreparedAction::CongressBallot(plan) => {
             events.extend(plan.apply(rules, game));
         }
+        PreparedAction::CityEconomy(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
         PreparedAction::Legacy(command) => apply_legacy(rules, game, actor, command, &mut events),
     }
     AppliedAction { events, movement }
@@ -1115,16 +1122,9 @@ fn apply_legacy(
         Command::CancelResearchDestination { kind } => {
             research::cancel_destination(game, actor, kind);
         }
-        Command::AssignCitizen { city, plot, worked } => events.extend(crate::city_economy::apply(
-            rules,
-            game,
-            actor,
-            crate::city_economy::Command::LockTile {
-                city,
-                plot,
-                locked: worked,
-            },
-        )),
+        Command::AssignCitizen { .. } | Command::System(SystemCommand::CityEconomy(_)) => {
+            unreachable!("city economy decisions carry a prepared action")
+        }
         Command::SetCitizenFocus { city, focus } => {
             game.cities.get_mut(city).unwrap().focus = focus;
             assign_citizens(rules, game, city);

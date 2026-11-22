@@ -137,6 +137,12 @@ fn assert_swap_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) 
             .contains(&command)
     );
     assert!(sim.validate(actor, &command).is_err());
+    let Command::System(SystemCommand::CityEconomy(city_command)) = &command else {
+        panic!("expected a city economy command");
+    };
+    let events = city_economy::apply(&sim.rules, &mut sim.game, actor, city_command.clone());
+    assert!(events[0].starts_with("rejected city economy command"));
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), original);
     assert!(sim.execute(actor, command).is_err());
     assert_eq!(serde_json::to_vec(&sim.game).unwrap(), original);
 }

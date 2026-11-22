@@ -9,6 +9,7 @@ use c6_sim::{
     query,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
+    systems::SystemCommand,
     yields::Yields,
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -239,6 +240,10 @@ fn purchase_is_explicit_connected_and_insufficient_gold_does_not_mutate() {
     game.players.get_mut(actor).unwrap().gold = 0;
     let before = serde_json::to_string(&game).unwrap();
     assert!(economy::validate(&rules, &game, actor, &command).is_err());
+    assert_eq!(
+        economy::apply(&rules, &mut game, actor, command.clone()),
+        ["rejected city economy command: insufficient gold"]
+    );
     assert_eq!(serde_json::to_string(&game).unwrap(), before);
     let cost = economy::tile_purchase_cost(&rules, &game, city, plot).unwrap();
     assert!(cost >= 5000);
@@ -449,19 +454,18 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     economy::apply(&rules, &mut game, actor, command);
     assert_eq!(economy::citizen_tiles(&rules, &game, city), vec![tile]);
     assert_eq!(economy::specialist_yields(&rules, &game, city).science, 200);
-    assert!(
-        economy::validate(
-            &rules,
-            &game,
-            actor,
-            &Command::AssignSpecialists {
-                city,
-                district,
-                count: 2
-            }
-        )
-        .is_err()
+    let invalid = Command::AssignSpecialists {
+        city,
+        district,
+        count: 2,
+    };
+    let before = serde_json::to_vec(&game).unwrap();
+    assert!(economy::validate(&rules, &game, actor, &invalid).is_err());
+    assert_eq!(
+        economy::apply(&rules, &mut game, actor, invalid),
+        ["rejected city economy command: invalid district specialist assignment"]
     );
+    assert_eq!(serde_json::to_vec(&game).unwrap(), before);
     let command = Command::AssignSpecialists {
         city,
         district,
@@ -470,6 +474,43 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     economy::apply(&rules, &mut game, actor, command);
     assert_eq!(economy::citizen_tiles(&rules, &game, city).len(), 2);
     assert_eq!(economy::specialist_yields(&rules, &game, city).science, 0);
+}
+
+#[test]
+fn legacy_citizen_assignment_matches_typed_tile_lock() {
+    let (rules, game, actor, city) = fixture();
+    let mut typed = Simulator::new(Arc::new(rules), game.clone()).unwrap();
+    let mut legacy = Simulator::new(typed.rules.clone(), game).unwrap();
+    let plot = economy::citizen_tiles(&typed.rules, &typed.game, city)[0];
+    for locked in [true, false] {
+        let lock = EngineCommand::System(SystemCommand::CityEconomy(Command::LockTile {
+            city,
+            plot,
+            locked,
+        }));
+        let alias = EngineCommand::AssignCitizen {
+            city,
+            plot,
+            worked: locked,
+        };
+        assert!(typed.decision().legal_commands.contains(&lock));
+        assert!(legacy.decision().legal_commands.contains(&alias));
+        let typed_report = typed.execute(actor, lock.clone()).unwrap();
+        let legacy_report = legacy.execute(actor, alias.clone()).unwrap();
+        assert_eq!(typed_report.events, legacy_report.events);
+        assert_eq!(
+            typed.game.systems.city_economy.cities[&city]
+                .locked_tiles
+                .contains(&plot),
+            locked
+        );
+        let after = typed.snapshot_json().unwrap();
+        assert_eq!(legacy.snapshot_json().unwrap(), after);
+        assert!(typed.execute(actor, lock).is_err());
+        assert!(legacy.execute(actor, alias).is_err());
+        assert_eq!(typed.snapshot_json().unwrap(), after);
+        assert_eq!(legacy.snapshot_json().unwrap(), after);
+    }
 }
 
 #[test]

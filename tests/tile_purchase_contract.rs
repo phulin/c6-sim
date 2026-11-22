@@ -117,7 +117,9 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
             None
         );
         assert!(!from_observation(&sim.rules, &obs).contains(&command(city, plot)));
+        let before = sim.snapshot_json().unwrap();
         assert!(sim.execute(actor, command(city, plot)).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
 
         sim.game.players.get_mut(actor).unwrap().gold = cost;
         let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
@@ -136,7 +138,8 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
         assert!(!foreign.domains.tile_purchases.unwrap().contains_key(&city));
 
         let rng = serde_json::to_string(&sim.game.rng).unwrap();
-        sim.execute(actor, command(city, plot)).unwrap();
+        let report = sim.execute(actor, command(city, plot)).unwrap();
+        assert_eq!(report.events[0], "City economy decision applied");
         assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
         assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
         assert!(sim.game.cities.get(city).unwrap().territory.contains(&plot));

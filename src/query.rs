@@ -33,39 +33,55 @@ pub fn is_passable_land(plot: &Plot) -> bool {
 }
 
 pub fn workable_plots(game: &Game, city: CityId) -> Vec<PlotId> {
-    workable_plots_inner(None, game, city, false)
+    workable_plots_inner(None, game, city)
 }
 pub fn workable_plots_with_rules(rules: &Ruleset, game: &Game, city: CityId) -> Vec<PlotId> {
-    let mountains = game
-        .cities
-        .get(city)
-        .and_then(|c| game.players.get(c.owner))
-        .is_some_and(|p| crate::civilization::traits::can_work_mountains(rules, p));
-    workable_plots_inner(Some(rules), game, city, mountains)
+    workable_plots_inner(Some(rules), game, city)
 }
-fn workable_plots_inner(
-    rules: Option<&Ruleset>,
+pub(crate) fn is_workable_plot_with_rules(
+    rules: &Ruleset,
     game: &Game,
-    city: CityId,
-    mountains: bool,
-) -> Vec<PlotId> {
+    city: &City,
+    plot: PlotId,
+) -> bool {
+    city.territory.contains(&plot)
+        && workable_city_plot(
+            Some(rules),
+            game,
+            city,
+            plot,
+            city_can_work_mountains(rules, game, city),
+        )
+}
+fn city_can_work_mountains(rules: &Ruleset, game: &Game, city: &City) -> bool {
+    game.players
+        .get(city.owner)
+        .is_some_and(|p| crate::civilization::traits::can_work_mountains(rules, p))
+}
+fn workable_plots_inner(rules: Option<&Ruleset>, game: &Game, city: CityId) -> Vec<PlotId> {
     let Some(city) = game.cities.get(city) else {
         return Vec::new();
     };
+    let mountains = rules.is_some_and(|rules| city_can_work_mountains(rules, game, city));
     city.territory
         .iter()
         .copied()
-        .filter(|p| {
-            !crate::production::wonder_site_reserved(game, *p)
-                && game.board.distance(city.plot, *p).is_some_and(|d| d <= 3)
-                && game.board.get(*p).is_some_and(|p| match rules {
-                    Some(rules) => {
-                        workable_plot_from_facts_with_rules(rules, city.owner, p, mountains)
-                    }
-                    None => workable_plot_from_facts(city.owner, p, mountains),
-                })
-        })
+        .filter(|plot| workable_city_plot(rules, game, city, *plot, mountains))
         .collect()
+}
+fn workable_city_plot(
+    rules: Option<&Ruleset>,
+    game: &Game,
+    city: &City,
+    plot: PlotId,
+    mountains: bool,
+) -> bool {
+    !crate::production::wonder_site_reserved(game, plot)
+        && game.board.distance(city.plot, plot).is_some_and(|d| d <= 3)
+        && game.board.get(plot).is_some_and(|plot| match rules {
+            Some(rules) => workable_plot_from_facts_with_rules(rules, city.owner, plot, mountains),
+            None => workable_plot_from_facts(city.owner, plot, mountains),
+        })
 }
 pub fn workable_plot_from_facts(owner: PlayerId, plot: &Plot, can_work_mountains: bool) -> bool {
     plot.owner == Some(owner)

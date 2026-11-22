@@ -117,26 +117,20 @@ pub struct PurchaseAssessment {
     pub cost: Option<i32>,
 }
 
-struct PreparedPurchase {
-    city: CityId,
-    plot: PlotId,
-    cost: i32,
-}
-
 fn prepare_purchase(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     city: CityId,
     plot: PlotId,
-) -> Result<PreparedPurchase, String> {
+) -> Result<i32, String> {
     owned_city(game, actor, city)?;
     let cost = tile_purchase_cost(rules, game, city, plot)
         .ok_or("tile must be unowned, connected to this city and within three tiles")?;
     if game.players.get(actor).is_none_or(|p| p.gold < cost) {
         return Err("insufficient gold".into());
     }
-    Ok(PreparedPurchase { city, plot, cost })
+    Ok(cost)
 }
 
 /// Bounded permissions for known lots adjacent to an owned city's territory.
@@ -172,9 +166,7 @@ pub(crate) fn purchase_permissions(
                 lots.into_iter()
                     .map(|plot| {
                         let cost =
-                            prepare_purchase(rules, game, observation.player_id, *city, plot)
-                                .ok()
-                                .map(|p| p.cost);
+                            prepare_purchase(rules, game, observation.player_id, *city, plot).ok();
                         (plot, PurchaseAssessment { cost })
                     })
                     .collect(),
@@ -307,9 +299,44 @@ pub fn validate(
     actor: PlayerId,
     command: &Command,
 ) -> Result<(), String> {
-    match *command {
+    prepare(rules, game, actor, command).map(|_| ())
+}
+
+pub(crate) struct Plan {
+    city: CityId,
+    operation: Operation,
+}
+
+enum Operation {
+    BuyTile {
+        actor: PlayerId,
+        plot: PlotId,
+        cost: i32,
+    },
+    SwapTile {
+        from_city: CityId,
+        plot: PlotId,
+    },
+    LockTile {
+        plot: PlotId,
+        locked: bool,
+    },
+    AssignSpecialists {
+        district: DistrictId,
+        count: u32,
+    },
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    command: &Command,
+) -> Result<Plan, String> {
+    let (city, operation) = match *command {
         Command::BuyTile { city, plot } => {
-            prepare_purchase(rules, game, actor, city, plot)?;
+            let cost = prepare_purchase(rules, game, actor, city, plot)?;
+            (city, Operation::BuyTile { actor, plot, cost })
         }
         Command::SwapTile {
             from_city,
@@ -320,12 +347,11 @@ pub fn validate(
                 return Err("tile must belong exclusively to the source city".into());
             }
             validate_tile_swap(game, actor, from_city, city, plot)?;
+            (city, Operation::SwapTile { from_city, plot })
         }
         Command::LockTile { city, plot, locked } => {
             let c = owned_city(game, actor, city)?;
-            if plot == c.plot
-                || !crate::query::workable_plots_with_rules(rules, game, city).contains(&plot)
-            {
+            if plot == c.plot || !crate::query::is_workable_plot_with_rules(rules, game, c, plot) {
                 return Err("tile is not a workable citizen tile".into());
             }
             let s = city_state(game, city);
@@ -334,12 +360,13 @@ pub fn validate(
             }
             if locked
                 && s.map_or(0, |s| {
-                    s.locked_tiles.len()
-                        + s.specialists.values().map(|v| *v as usize).sum::<usize>()
-                }) >= c.population as usize
+                    s.locked_tiles.len() as u64
+                        + s.specialists.values().map(|n| u64::from(*n)).sum::<u64>()
+                }) >= u64::from(c.population)
             {
                 return Err("all citizens already assigned".into());
             }
+            (city, Operation::LockTile { plot, locked })
         }
         Command::AssignSpecialists {
             city,
@@ -359,72 +386,70 @@ pub fn validate(
                 return Err("specialist assignment unchanged".into());
             }
             let others = s.map_or(0, |s| {
-                s.locked_tiles.len() as u32
+                s.locked_tiles.len() as u64
                     + s.specialists
                         .iter()
                         .filter(|(d, _)| **d != district)
-                        .map(|(_, n)| *n)
-                        .sum::<u32>()
+                        .map(|(_, n)| u64::from(*n))
+                        .sum::<u64>()
             });
-            if others.saturating_add(count) > c.population {
+            if others + u64::from(count) > u64::from(c.population) {
                 return Err("not enough citizens".into());
             }
-        }
-    }
-    Ok(())
-}
-/// Engine must validate first. Validation is immutable and consumes no RNG.
-pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command) -> Vec<String> {
-    let mut events = vec!["City economy decision applied".into()];
-    let city = match command {
-        Command::BuyTile { city, plot } => {
-            let purchase =
-                prepare_purchase(rules, game, actor, city, plot).expect("validated tile purchase");
-            game.players.get_mut(actor).unwrap().gold -= purchase.cost;
-            events.extend(claim(rules, game, purchase.city, purchase.plot));
-            let s = game.systems.city_economy.cities.entry(city).or_default();
-            s.purchased_tiles = s.purchased_tiles.saturating_add(1);
-            city
-        }
-        Command::SwapTile {
-            from_city,
-            city,
-            plot,
-        } => {
-            game.cities
-                .get_mut(from_city)
-                .unwrap()
-                .territory
-                .remove(&plot);
-            game.cities.get_mut(city).unwrap().territory.insert(plot);
-            assign_citizens(rules, game, from_city);
-            city
-        }
-        Command::LockTile { city, plot, locked } => {
-            let s = game.systems.city_economy.cities.entry(city).or_default();
-            if locked {
-                s.locked_tiles.insert(plot);
-            } else {
-                s.locked_tiles.remove(&plot);
-            }
-            city
-        }
-        Command::AssignSpecialists {
-            city,
-            district,
-            count,
-        } => {
-            let s = game.systems.city_economy.cities.entry(city).or_default();
-            if count == 0 {
-                s.specialists.remove(&district);
-            } else {
-                s.specialists.insert(district, count);
-            }
-            city
+            (city, Operation::AssignSpecialists { district, count })
         }
     };
-    assign_citizens(rules, game, city);
-    events
+    Ok(Plan { city, operation })
+}
+
+/// Apply a checked city economy command or report its rejection without changing the game.
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, command: Command) -> Vec<String> {
+    match prepare(rules, game, actor, &command) {
+        Ok(plan) => plan.apply(rules, game),
+        Err(error) => vec![format!("rejected city economy command: {error}")],
+    }
+}
+
+impl Plan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self { city, operation } = self;
+        let mut events = vec!["City economy decision applied".into()];
+        match operation {
+            Operation::BuyTile { actor, plot, cost } => {
+                game.players.get_mut(actor).unwrap().gold -= cost;
+                events.extend(claim(rules, game, city, plot));
+                let s = game.systems.city_economy.cities.entry(city).or_default();
+                s.purchased_tiles = s.purchased_tiles.saturating_add(1);
+            }
+            Operation::SwapTile { from_city, plot } => {
+                game.cities
+                    .get_mut(from_city)
+                    .unwrap()
+                    .territory
+                    .remove(&plot);
+                game.cities.get_mut(city).unwrap().territory.insert(plot);
+                assign_citizens(rules, game, from_city);
+            }
+            Operation::LockTile { plot, locked } => {
+                let s = game.systems.city_economy.cities.entry(city).or_default();
+                if locked {
+                    s.locked_tiles.insert(plot);
+                } else {
+                    s.locked_tiles.remove(&plot);
+                }
+            }
+            Operation::AssignSpecialists { district, count } => {
+                let s = game.systems.city_economy.cities.entry(city).or_default();
+                if count == 0 {
+                    s.specialists.remove(&district);
+                } else {
+                    s.specialists.insert(district, count);
+                }
+            }
+        }
+        assign_citizens(rules, game, city);
+        events
+    }
 }
 fn claim(rules: &Ruleset, game: &mut Game, city: CityId, plot: PlotId) -> Option<String> {
     let c = game.cities.get_mut(city).unwrap();
