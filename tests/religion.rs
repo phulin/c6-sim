@@ -634,11 +634,11 @@ fn holy_site_prayers_boost_only_the_active_city_source() {
 
     // Scripture increases both city sources. The second site and route contribute
     // the same 2.5 and 1 pressure throughout while their source remains religious.
-    assert_eq!(pressure_at_target(game.clone()), 13);
+    assert_eq!(pressure_at_target(game.clone()), 8);
     let prayers = Production::Project("holy_site_prayers".into());
     production::select(&rules, &mut game, source, prayers.clone()).unwrap();
     production::add(&rules, &mut game, source, 100).unwrap();
-    assert_eq!(pressure_at_target(game.clone()), 23);
+    assert_eq!(pressure_at_target(game.clone()), 13);
 
     let mut pillaged = game.clone();
     let site = pillaged.cities.get(source).unwrap().districts[0];
@@ -653,11 +653,11 @@ fn holy_site_prayers_boost_only_the_active_city_source() {
 
     let scout = Production::Unit("scout".into());
     production::select(&rules, &mut game, source, scout).unwrap();
-    assert_eq!(pressure_at_target(game.clone()), 13);
+    assert_eq!(pressure_at_target(game.clone()), 8);
     let city = game.cities.get_mut(source).unwrap();
     assert_eq!(city.production_bank.invested(&prayers), 100);
     city.production_bank.queue.push(prayers);
-    assert_eq!(pressure_at_target(game), 13);
+    assert_eq!(pressure_at_target(game), 8);
 }
 #[test]
 fn purchased_units_use_local_faith_and_beliefs_not_owner_faith() {

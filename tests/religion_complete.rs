@@ -270,7 +270,51 @@ fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
         g.cities.get(b).unwrap().religious_pressure[&faith],
         without.cities.get(b).unwrap().religious_pressure[&faith] + 1
     );
-    assert_eq!(without.cities.get(b).unwrap().religious_pressure[&faith], 8);
+    assert_eq!(without.cities.get(b).unwrap().religious_pressure[&faith], 4);
+}
+#[test]
+fn holy_cities_and_jerusalem_use_a_single_passive_base_rate() {
+    use c6_sim::diplomacy::{CityState, CityStateCategory, CityStateIdentity};
+
+    let (rules, mut game, source, target) = fixture();
+    let faith = found(&rules, &mut game, source);
+    let owner = game.cities.get(source).unwrap().owner;
+    let site = game.cities.get(source).unwrap().districts[0];
+    let pressure_at_target = |mut game: Game| {
+        religion::on_round(&rules, &mut game);
+        game.cities.get(target).unwrap().religious_pressure[&faith]
+    };
+
+    assert_eq!(pressure_at_target(game.clone()), 4);
+    game.districts.get_mut(site).unwrap().pillaged = true;
+    assert_eq!(pressure_at_target(game.clone()), 4);
+
+    game.world.religions.get_mut(faith).unwrap().holy_city = None;
+    assert_eq!(pressure_at_target(game.clone()), 1);
+    game.districts.get_mut(site).unwrap().pillaged = false;
+    assert_eq!(pressure_at_target(game.clone()), 2);
+
+    let jerusalem = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        jerusalem,
+        CityState {
+            identity: CityStateIdentity::Jerusalem,
+            category: CityStateCategory::Religious,
+            quests: Default::default(),
+        },
+    );
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .envoys
+        .insert(jerusalem, 3);
+    assert_eq!(pressure_at_target(game.clone()), 4);
+    game.districts.get_mut(site).unwrap().pillaged = true;
+    assert_eq!(pressure_at_target(game), 1);
 }
 #[test]
 fn remaining_enhancer_follower_and_founder_beliefs_have_effects() {

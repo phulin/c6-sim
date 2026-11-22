@@ -402,8 +402,8 @@ fn holy_site_prayers_sample_the_selected_order_after_turn_production() {
     sim.execute(neighbor, Command::EndTurn).unwrap();
     let pressure_at_target =
         |sim: &Simulator| sim.game.cities.get(target).unwrap().religious_pressure[&faith];
-    assert_eq!(pressure_at_target(&completing), 8);
-    assert_eq!(pressure_at_target(&sim), 16);
+    assert_eq!(pressure_at_target(&completing), 4);
+    assert_eq!(pressure_at_target(&sim), 8);
 }
 
 #[test]

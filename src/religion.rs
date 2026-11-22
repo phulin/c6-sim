@@ -1158,13 +1158,21 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             && has_site;
         let holy = holy_city == Some(source.id) || jerusalem;
         // Sample the selected order at round upkeep, after production settlement.
-        let prayers =
-            has_site && district_projects::active(rules, game, source.id, "holy_site_prayers");
-        let base = 100
-            * if holy { 4 } else { 1 }
-            * if has_site { 2 } else { 1 }
-            * if prayers { 2 } else { 1 };
-        let amount = base * percent / 100
+        let prayers_multiplier =
+            if has_site && district_projects::active(rules, game, source.id, "holy_site_prayers") {
+                2
+            } else {
+                1
+            };
+        // Holy Cities, Holy Sites, and ordinary cities have separate base rates.
+        let base = if holy {
+            400
+        } else if has_site {
+            200
+        } else {
+            100
+        };
+        let amount = base * prayers_multiplier * percent / 100
             * crate::diplomacy::religious_pressure_percent(game, source.id)
             / 100;
         for destination in &cities {
