@@ -92,7 +92,7 @@ fn budgeted_stock_npcs_bypass_the_export_and_draw_once_for_end_turn() {
         assert_eq!(legacy.choose_frame(&frame), Some(Command::EndTurn));
         assert_eq!(
             stock
-                .choose_view(&view, || panic!("budgeted NPC built a frame"))
+                .choose_view(&view, |_| panic!("budgeted NPC built a frame"))
                 .unwrap(),
             Some(Command::EndTurn)
         );
