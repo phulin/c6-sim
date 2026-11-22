@@ -9,7 +9,7 @@ use crate::{
         BuildingEffect, CityCondition, PolicyEffect, active_policy_definitions, city_condition,
         operating_building_definitions,
     },
-    rules::{BuildingDef, Domain, ResourceClass, Ruleset},
+    rules::{BuildingDef, Domain, ResourceClass, Ruleset, UnitClass},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,9 @@ pub enum RecipientCondition {
     WithinRadius(u32),
     OtherUnit,
     UnitDomain(Domain),
+    UnitClass(UnitClass),
+    /// Matches the unit's current definition key.
+    UnitKind(Key),
     ExcludesFeature(Feature),
     HasFeature(Feature),
     Lake,
@@ -80,6 +83,8 @@ pub enum Value {
     Growth(i32),
     CombatStrength(i32),
     ReligiousStrength(i32),
+    /// Whole Movement points.
+    Movement(i32),
     /// Whole housing units.
     Housing(i32),
 }
@@ -195,7 +200,7 @@ impl Values {
             Value::Loyalty(n) => (&mut self.loyalty, n),
             Value::Growth(n) => (&mut self.growth, n),
             Value::Housing(n) => (&mut self.housing, n),
-            Value::CombatStrength(_) | Value::ReligiousStrength(_) => return,
+            Value::CombatStrength(_) | Value::ReligiousStrength(_) | Value::Movement(_) => return,
         };
         *total = total.saturating_add(amount);
     }

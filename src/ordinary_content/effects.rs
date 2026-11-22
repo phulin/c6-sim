@@ -9,12 +9,20 @@ pub fn wonder_effects<'a>(
     game: &'a Game,
     actor: PlayerId,
 ) -> impl Iterator<Item = (&'a str, CityId, &'a WonderEffect)> + 'a {
+    owned_wonder_definitions(rules, game, actor)
+        .flat_map(|(key, city, w)| w.effects.iter().map(move |effect| (key, city, effect)))
+}
+
+pub(crate) fn owned_wonder_definitions<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+) -> impl Iterator<Item = (&'a str, CityId, &'a WonderDef)> + 'a {
     game.world
         .wonders
         .iter()
         .filter(move |(_, city)| game.cities.get(**city).is_some_and(|c| c.owner == actor))
         .filter_map(|(key, city)| rules.wonders.get(key).map(|w| (key.as_str(), *city, w)))
-        .flat_map(|(key, city, w)| w.effects.iter().map(move |effect| (key, city, effect)))
 }
 pub fn has_building(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> bool {
     game.cities
@@ -851,33 +859,8 @@ pub fn trade_capacity_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> us
         .sum()
 }
 pub fn unit_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {
-    let Some(u) = game.units.get(unit) else {
-        return 0;
-    };
-    let Some(d) = rules.units.get(&u.kind) else {
-        return 0;
-    };
     // Readiness adds territory-dependent allowances separately from continuous movement bonuses.
-    active_policy_effects(rules, game, u.owner)
-        .map(|e| match e {
-            PolicyEffect::MovementClass(c, n) if *c == d.class => *n,
-            PolicyEffect::MovementUnit(k, n) if *k == u.kind => *n,
-            _ => 0,
-        })
-        .sum::<i32>()
-        + if d.domain == Domain::Sea {
-            wonder_effects(rules, game, u.owner)
-                .filter_map(|(_, _, e)| {
-                    if let WonderEffect::NavalMovement(n) = *e {
-                        Some(n)
-                    } else {
-                        None
-                    }
-                })
-                .sum()
-        } else {
-            0
-        }
+    crate::modifier::unit_movement_modifier(rules, game, unit)
 }
 pub fn influence_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<i32> {
     if active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::NoInfluence) {

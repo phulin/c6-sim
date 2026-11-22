@@ -4,10 +4,13 @@ use c6_sim::{
     Command, MovementPoints as Mp, Simulator, action_space,
     content::stock_ruleset,
     engine,
+    environment::Age,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Feature, Terrain, Unit},
+    model::{City, Era, Feature, Terrain, Unit},
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+    ordinary_content::{PolicyEffect, WonderEffect, unit_movement_bonus},
     query, readiness,
-    rules::{StartMovementBonus, StartMovementCondition},
+    rules::{Domain, Ruleset, StartMovementBonus, StartMovementCondition, UnitClass},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     tactics::Command as Tactical,
@@ -92,6 +95,202 @@ fn no_step(s: &mut Simulator, id: UnitId, to: PlotId) {
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(A, cmd).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
+}
+
+#[test]
+fn continuous_movement_policies_match_legacy_class_and_exact_unit_selectors() {
+    let cases = [
+        (
+            "exodus_of_the_evangelists",
+            vec![(RecipientCondition::UnitClass(UnitClass::Religious), 2)],
+            vec![PolicyEffect::MovementClass(UnitClass::Religious, 2)],
+            [("missionary", 2), ("guru", 2), ("warrior", 0)],
+        ),
+        (
+            "monumentality",
+            vec![
+                (RecipientCondition::UnitKind("builder".into()), 2),
+                (RecipientCondition::UnitKind("settler".into()), 2),
+            ],
+            vec![
+                PolicyEffect::MovementUnit("builder".into(), 2),
+                PolicyEffect::MovementUnit("settler".into(), 2),
+            ],
+            [("builder", 2), ("settler", 2), ("trader", 0)],
+        ),
+    ];
+    for (policy, conditions, legacy_effects, recipients) in cases {
+        let mut s = fixture();
+        s.game.world.era = Era::Classical;
+        let rules = Arc::make_mut(&mut s.rules);
+        configuration_fixture::neutral_government(rules, &mut s.game, A, [0, 0, 0, 1]);
+        s.game.players.get_mut(A).unwrap().policies = [policy.into()].into();
+        let expected: Vec<_> = conditions
+            .into_iter()
+            .map(|(condition, amount)| {
+                PolicyEffect::UnitMovementModifier(Rule {
+                    recipient: RecipientKind::Unit,
+                    conditions: vec![RecipientCondition::SameOwner, condition],
+                    operations: vec![Operation::Add(Value::Movement(amount))],
+                })
+            })
+            .collect();
+        assert_eq!(
+            &s.rules.policies[policy].effects[..expected.len()],
+            expected
+        );
+
+        let units = recipients.map(|(kind, amount)| (add(&mut s, kind), amount));
+        for (unit, _) in units {
+            assert_eq!(unit_movement_bonus(&s.rules, &s.game, unit), 0);
+        }
+
+        let card = Arc::make_mut(&mut s.rules)
+            .policies
+            .get_mut(policy)
+            .unwrap();
+        card.eligibility.golden_age = false;
+        card.eligibility.dramatic_age_only = false;
+        let typed: Ruleset =
+            serde_json::from_value(serde_json::to_value(&*s.rules).unwrap()).unwrap();
+        let mut legacy = serde_json::to_value(&typed).unwrap();
+        legacy["policies"][policy]["effects"] = serde_json::to_value(legacy_effects).unwrap();
+        let legacy: Ruleset = serde_json::from_value(legacy).unwrap();
+        for (unit, amount) in units {
+            assert_eq!(unit_movement_bonus(&typed, &s.game, unit), amount);
+            assert_eq!(unit_movement_bonus(&legacy, &s.game, unit), amount);
+            assert_eq!(
+                query::unit_stats(&typed, &s.game, unit).unwrap().movement,
+                query::unit_stats(&legacy, &s.game, unit).unwrap().movement,
+            );
+        }
+    }
+}
+
+#[test]
+fn great_lighthouse_movement_stacks_with_letters_of_marque_and_follows_current_owner() {
+    let mut s = fixture();
+    s.game.world.era = Era::Modern;
+    s.game.systems.environment.eras.entry(A).or_default().age = Age::Dark;
+    let rules = Arc::make_mut(&mut s.rules);
+    configuration_fixture::neutral_government(rules, &mut s.game, A, [0, 0, 0, 1]);
+    s.game.players.get_mut(A).unwrap().policies = ["letters_of_marque".into()].into();
+    let privateer = add(&mut s, "privateer");
+    let galley = add(&mut s, "galley");
+    let warrior = add(&mut s, "warrior");
+    let rival = add_at(&mut s, B, "galley", PlotId(3));
+    let port = s.game.cities.insert(City {
+        owner: A,
+        plot: PlotId(2),
+        ..Default::default()
+    });
+    let bonuses = |rules: &Ruleset, s: &Simulator| {
+        [privateer, galley, warrior, rival].map(|unit| unit_movement_bonus(rules, &s.game, unit))
+    };
+    assert_eq!(bonuses(&s.rules, &s), [2, 0, 0, 0]);
+    s.game.world.wonders.insert("great_lighthouse".into(), port);
+    assert_eq!(bonuses(&s.rules, &s), [3, 1, 0, 0]);
+    let base = s.rules.units["privateer"].movement;
+    assert_eq!(
+        query::unit_stats(&s.rules, &s.game, privateer)
+            .unwrap()
+            .movement,
+        Mp::from_whole(base + 3)
+    );
+    assert_eq!(
+        readiness::movement_allowance(&s.rules, &s.game, privateer),
+        Mp::from_whole(base + 3)
+    );
+    assert_eq!(budget(&s, privateer), Mp::ZERO);
+
+    let mut legacy = (*s.rules).clone();
+    let wonder = legacy.wonders.get_mut("great_lighthouse").unwrap();
+    let movement = wonder.modifier_rules.pop().unwrap();
+    assert_eq!(movement.recipient, RecipientKind::Unit);
+    assert_eq!(movement.operations, [Operation::Add(Value::Movement(1))]);
+    wonder.effects.push(WonderEffect::NavalMovement(1));
+    legacy
+        .policies
+        .get_mut("letters_of_marque")
+        .unwrap()
+        .effects = vec![PolicyEffect::MovementClass(UnitClass::NavalRaider, 2)];
+    let legacy: Ruleset = serde_json::from_value(serde_json::to_value(legacy).unwrap()).unwrap();
+    assert_eq!(bonuses(&legacy, &s), [3, 1, 0, 0]);
+
+    s.game.cities.get_mut(port).unwrap().owner = B;
+    assert_eq!(bonuses(&s.rules, &s), [2, 0, 0, 1]);
+    assert_eq!(bonuses(&legacy, &s), [2, 0, 0, 1]);
+    s.game.systems.environment.eras.get_mut(&A).unwrap().age = Age::Normal;
+    assert_eq!(bonuses(&s.rules, &s), [0, 0, 0, 1]);
+}
+
+#[test]
+fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
+    let s = fixture();
+    let valid = Rule {
+        recipient: RecipientKind::Unit,
+        conditions: vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::UnitDomain(Domain::Sea),
+        ],
+        operations: vec![Operation::Add(Value::Movement(1))],
+    };
+    for rule in [
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Movement(1))],
+            ..valid.clone()
+        },
+        Rule {
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::UnitDomain(Domain::Sea),
+                RecipientCondition::WithinRadius(2),
+            ],
+            ..valid.clone()
+        },
+        Rule {
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::UnitDomain(Domain::Sea),
+                RecipientCondition::UnitKind("missing".into()),
+            ],
+            ..valid.clone()
+        },
+    ] {
+        let mut rules = (*s.rules).clone();
+        rules.policies.get_mut("letters_of_marque").unwrap().effects =
+            vec![PolicyEffect::UnitMovementModifier(rule.clone())];
+        let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
+        assert_eq!(err, "invalid policy effect: letters_of_marque");
+
+        let mut rules = (*s.rules).clone();
+        rules
+            .wonders
+            .get_mut("great_lighthouse")
+            .unwrap()
+            .modifier_rules = vec![rule];
+        let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
+        assert_eq!(
+            err,
+            "wonder unit modifier requires additive Movement, an explicit Sea domain, and supported recipient conditions"
+        );
+    }
+    let mut rules = (*s.rules).clone();
+    rules
+        .wonders
+        .get_mut("great_lighthouse")
+        .unwrap()
+        .modifier_rules = vec![Rule {
+        conditions: vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::UnitDomain(Domain::Land),
+        ],
+        ..valid
+    }];
+    assert_eq!(
+        c6_sim::validation::validate_game(&rules, &s.game).unwrap_err(),
+        "wonder unit modifier requires additive Movement, an explicit Sea domain, and supported recipient conditions"
+    );
 }
 
 #[test]

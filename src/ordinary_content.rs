@@ -215,6 +215,8 @@ pub enum PolicyEffect {
     CityModifier(crate::modifier::Rule),
     /// An ordinary combat strength adjustment for the owner's units.
     CombatModifier(crate::modifier::CombatModifier),
+    /// A continuous Movement adjustment for the owner's units.
+    UnitMovementModifier(crate::modifier::Rule),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {

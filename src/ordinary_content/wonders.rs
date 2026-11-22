@@ -494,14 +494,21 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Coast, AdjacentLand, AdjacentBuilding("lighthouse".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                NavalMovement(1),
-                GreatPeople {
-                    class: crate::culture::Class::Admiral,
-                    points: 100,
+            effects: vec![GreatPeople {
+                class: crate::culture::Class::Admiral,
+                points: 100,
+            }],
+            modifier_rules: vec![
+                local_city_yields(vec![Add(Value::Gold(300))]),
+                Rule {
+                    recipient: RecipientKind::Unit,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::UnitDomain(Domain::Sea),
+                    ],
+                    operations: vec![Add(Value::Movement(1))],
                 },
             ],
-            modifier_rules: vec![local_city_yields(vec![Add(Value::Gold(300))])],
             grants: vec![],
         },
         WonderRule {

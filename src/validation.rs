@@ -6,7 +6,7 @@ use crate::{
         Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
         Value,
     },
-    rules::{Requirements, Ruleset},
+    rules::{Domain, Requirements, Ruleset},
     yields::Yields,
 };
 use std::collections::BTreeSet;
@@ -785,6 +785,8 @@ fn validate_city_or_plot_condition(
         ),
         RecipientCondition::OtherUnit
         | RecipientCondition::UnitDomain(_)
+        | RecipientCondition::UnitClass(_)
+        | RecipientCondition::UnitKind(_)
         | RecipientCondition::Fact(Condition::UnitClass(_)) => {
             Err("modifier condition requires a unit recipient".into())
         }
@@ -861,8 +863,17 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if rule.recipient == RecipientKind::Unit {
+        return require(
+            rule.is_unit_movement_rule(rules)
+                && rule
+                    .conditions
+                    .contains(&RecipientCondition::UnitDomain(Domain::Sea)),
+            "wonder unit modifier requires additive Movement, an explicit Sea domain, and supported recipient conditions",
+        );
+    }
     require(
-        rule.recipient != RecipientKind::Unit && !rule.operations.is_empty(),
+        !rule.operations.is_empty(),
         "wonder modifier requires a city or plot recipient and at least one operation",
     )?;
     for operation in &rule.operations {

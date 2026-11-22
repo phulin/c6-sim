@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 mod combat;
 mod conditional;
+mod movement;
 pub use combat::{
     CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
 };
@@ -19,6 +20,7 @@ pub(crate) use conditional::{
     city_modifiers, city_policy_effects, city_policy_effects_with_loyalty_facts,
     plot_building_effects, plot_modifiers, regional_building_amenities,
 };
+pub(crate) use movement::unit_movement_modifier;
 
 /// Selects a non-unit production order independently of its rate operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
