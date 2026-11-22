@@ -1980,12 +1980,19 @@ fn combat(
         AttackTarget::Unit(t) => game.units.get(t).is_some_and(|u| u.hp <= damage),
         _ => false,
     };
+    let location = match target {
+        AttackTarget::City(_) => crate::diplomacy::BattleLocation::CityCenter {
+            target_plot: plot,
+            city_owner: owner,
+        },
+        _ => crate::diplomacy::BattleLocation::Plot(plot),
+    };
     crate::diplomacy::record_battle(
         rules,
         game,
         attacker.owner,
         owner,
-        plot,
+        location,
         attacker.hp <= retaliation,
         victim_lost,
     );

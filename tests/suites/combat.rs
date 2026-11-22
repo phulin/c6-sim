@@ -7,6 +7,8 @@
 mod basil_city_damage;
 #[path = "../chariot_readiness.rs"]
 mod chariot_readiness;
+#[path = "../city_combat_war_weariness.rs"]
+mod city_combat_war_weariness;
 #[path = "../combat_assessment.rs"]
 mod combat_assessment;
 #[path = "../combat_defeat.rs"]

@@ -481,7 +481,14 @@ impl DefensiveStrikePlan {
         let roll = 24 + game.rng.gameplay.below(13).unwrap();
         let damage = combat_damage(strength_difference, roll);
         let lost = hp <= damage;
-        crate::diplomacy::record_battle(rules, game, actor, owner, plot, false, lost);
+        let location = match site {
+            FortifiedSiteId::City(_) => crate::diplomacy::BattleLocation::CityCenter {
+                target_plot: plot,
+                city_owner: actor,
+            },
+            FortifiedSiteId::District(_) => crate::diplomacy::BattleLocation::Plot(plot),
+        };
+        crate::diplomacy::record_battle(rules, game, actor, owner, location, false, lost);
         let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
         crate::air::mark_patrol_combat(game, target);
         game.units.get_mut(target).unwrap().hp -= damage;
@@ -786,7 +793,7 @@ pub fn on_unit_enter(rules: &Ruleset, game: &mut Game, id: UnitId) -> Vec<String
                 game,
                 actor,
                 victim.owner,
-                victim.plot,
+                crate::diplomacy::BattleLocation::Plot(victim.plot),
                 false,
                 true,
             );
