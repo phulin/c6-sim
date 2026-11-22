@@ -770,6 +770,15 @@ fn validate_city_or_plot_condition(
             rules.improvements.contains_key(kind),
             "unknown modifier improvement",
         ),
+        RecipientCondition::NoImprovement
+        | RecipientCondition::Freshwater
+        | RecipientCondition::ResourceClass(_) => require(
+            matches!(
+                recipient,
+                RecipientKind::Plot | RecipientKind::PlotInCityContext
+            ),
+            "modifier condition requires a plot recipient",
+        ),
         RecipientCondition::LoyaltyAtLeast(minimum) => require(
             (0..=100).contains(minimum),
             "modifier Loyalty threshold must be 0 to 100",
@@ -815,18 +824,17 @@ pub(crate) fn validate_city_policy_rule(
         .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
 }
 
-pub(crate) fn validate_additive_city_yield_rule(
-    rules: &Ruleset,
-    rule: &Rule,
-) -> Result<(), String> {
+fn validate_additive_building_yield_rule(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
     require(
-        rule.recipient == RecipientKind::City
-            && !rule.operations.is_empty()
+        matches!(
+            rule.recipient,
+            RecipientKind::City | RecipientKind::Plot | RecipientKind::PlotInCityContext
+        ) && !rule.operations.is_empty()
             && rule
                 .operations
                 .iter()
                 .all(|operation| matches!(operation, Operation::Add(value) if value.is_yield())),
-        "modifier requires additive city yields",
+        "modifier requires additive city or plot yields",
     )?;
     rule.conditions
         .iter()
@@ -845,7 +853,7 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
             "regional building modifier requires a city, SameOwner and WithinRadius conditions, and one additive Amenities operation",
         );
     }
-    validate_additive_city_yield_rule(rules, rule)
+    validate_additive_building_yield_rule(rules, rule)
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {

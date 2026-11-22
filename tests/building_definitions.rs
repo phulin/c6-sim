@@ -1,10 +1,11 @@
 use c6_sim::{
     Simulator,
     civilization::{ContentKind, UniqueContent},
+    culture,
     diplomacy::{CityState, CityStateCategory, CityStateIdentity},
     hex::Board,
     ids::*,
-    model::{City, District, Game, Player, PlayerKind, Plot, Terrain},
+    model::{City, District, Feature, Game, Improvement, Player, PlayerKind, Plot, Terrain},
     modifier::{
         Condition, Operation, RecipientCondition, RecipientKind, Rule, Value,
         city_building_modifiers,
@@ -12,8 +13,9 @@ use c6_sim::{
     ordinary_content::{self as ordinary, BuildingEffect::*},
     production::ConstructionStatus,
     query,
-    rules::{BuildingDef, Ruleset},
+    rules::{BuildingDef, FlightTourismSource, ResourceClass, Ruleset},
     setup::{GameConfig, new_game},
+    yields::Yields,
 };
 use std::sync::Arc;
 
@@ -63,27 +65,41 @@ fn stock_replacements_inherit_except_explicit_palgum_override_and_serialize_all_
             continue;
         };
         for effect in &rules.buildings[base].effects {
-            // Palgum substitutes freshwater Food for the Water Mill's farm bonus.
-            let expected =
-                usize::from(!(key == "palgum" && matches!(effect, FarmBonusResourceFood(_))));
             assert_eq!(
                 rules.buildings[key]
                     .effects
                     .iter()
                     .filter(|e| *e == effect)
                     .count(),
-                expected,
+                1,
                 "{key}: {effect:?}"
+            );
+        }
+        for rule in &rules.buildings[base].modifier_rules {
+            let expected = usize::from(
+                !(key == "palgum"
+                    && rule
+                        .conditions
+                        .contains(&RecipientCondition::ResourceClass(ResourceClass::Bonus))),
+            );
+            assert_eq!(
+                rules.buildings[key]
+                    .modifier_rules
+                    .iter()
+                    .filter(|candidate| *candidate == rule)
+                    .count(),
+                expected,
+                "{key}: {rule:?}"
             );
         }
     }
     assert_eq!(
-        rules.buildings["palgum"]
-            .effects
-            .iter()
-            .filter(|e| matches!(e, FreshwaterPlotFood(100)))
-            .count(),
-        1
+        rules.buildings["palgum"].modifier_rules,
+        [Rule {
+            recipient: RecipientKind::PlotInCityContext,
+            conditions: vec![RecipientCondition::Freshwater],
+            operations: vec![Operation::Add(Value::Food(100))],
+        }]
     );
     let json = serde_json::to_string(&rules).unwrap();
     let restored: Ruleset = serde_json::from_str(&json).unwrap();
@@ -95,6 +111,172 @@ fn stock_replacements_inherit_except_explicit_palgum_override_and_serialize_all_
     old.as_object_mut().unwrap().remove("modifier_rules");
     let old: BuildingDef = serde_json::from_value(old).unwrap();
     assert!(old.modifier_rules.is_empty());
+}
+
+#[test]
+fn stock_plot_rules_apply_in_city_context_and_follow_terrain_improvements_and_operation() {
+    let (rules, mut game, city, district) = fixture();
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .extend(["lighthouse", "shipyard", "seaport", "zoo", "water_mill"].map(String::from));
+    let coast = PlotId(1);
+    let coast_bonus = Yields {
+        food: 100,
+        production: 100,
+        gold: 200,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, coast),
+        coast_bonus
+    );
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, city, coast),
+        Yields::ZERO
+    );
+    let tile = game.board.get_mut(coast).unwrap();
+    tile.owner = Some(PlayerId(0));
+    game.cities.get_mut(city).unwrap().territory.insert(coast);
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, city, coast),
+        query::tile_yields(&rules, &game, coast) + coast_bonus
+    );
+    game.board.get_mut(coast).unwrap().improvement = Some(Improvement {
+        kind: "fishing_boats".into(),
+        pillaged: true,
+    });
+    let coast_bonus = Yields {
+        production: 0,
+        ..coast_bonus
+    };
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, coast),
+        coast_bonus
+    );
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("lighthouse", true);
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, coast),
+        Yields {
+            food: 0,
+            ..coast_bonus
+        }
+    );
+
+    let farm = PlotId(20);
+    let tile = game.board.get_mut(farm).unwrap();
+    tile.resource = Some("wheat".into());
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, farm).food,
+        100
+    );
+    let tile = game.board.get_mut(farm).unwrap();
+    tile.improvement.as_mut().unwrap().pillaged = true;
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, farm).food,
+        0
+    );
+    let tile = game.board.get_mut(farm).unwrap();
+    tile.improvement.as_mut().unwrap().pillaged = false;
+    tile.resource = Some("iron".into());
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, farm).food,
+        0
+    );
+    for (feature, science) in [
+        (Feature::Rainforest, 100),
+        (Feature::Marsh, 100),
+        (Feature::Woods, 0),
+    ] {
+        game.board.get_mut(farm).unwrap().feature = Some(feature);
+        assert_eq!(
+            ordinary::ordinary_building_plot_yields(&rules, &game, city, farm).science,
+            science
+        );
+    }
+
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, coast),
+        Yields::ZERO
+    );
+}
+
+#[test]
+fn custom_building_plot_rules_follow_assignment_when_composing_worked_yields_and_flight() {
+    let (mut rules, mut game, city, district) = fixture();
+    let actor = PlayerId(0);
+    let player = game.players.get_mut(actor).unwrap();
+    player.cities.push(city);
+    player.technologies.insert("flight".into());
+    rules
+        .improvements
+        .get_mut("farm")
+        .unwrap()
+        .flight_tourism_source = Some(FlightTourismSource::Culture);
+    let mut custom = rules.buildings["monument"].clone();
+    custom.modifier_rules = [
+        (RecipientKind::PlotInCityContext, 137),
+        (RecipientKind::Plot, 200),
+    ]
+    .map(|(recipient, culture)| Rule {
+        recipient,
+        conditions: vec![RecipientCondition::OperatingImprovement("farm".into())],
+        operations: vec![Operation::Add(Value::Culture(culture))],
+    })
+    .into();
+    rules
+        .buildings
+        .insert("custom_plot_building".into(), custom);
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .install("custom_plot_building".into());
+    let plot = PlotId(9);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(actor);
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: false,
+    });
+    assert_eq!(
+        ordinary::ordinary_building_plot_yields(&rules, &game, city, plot).culture,
+        137
+    );
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, city, plot),
+        Yields::ZERO
+    );
+    let baseline = culture::tourism_sources_in_city(&rules, &game, actor, city).secular;
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    assert_eq!(
+        query::worked_plot_yields(&rules, &game, city, plot).culture,
+        337
+    );
+    assert_eq!(
+        culture::tourism_sources_in_city(&rules, &game, actor, city).secular - baseline,
+        337
+    );
+
+    game.districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("custom_plot_building", true);
+    assert_eq!(
+        culture::tourism_sources_in_city(&rules, &game, actor, city).secular,
+        baseline
+    );
 }
 
 #[test]
@@ -330,7 +512,16 @@ fn invalid_building_modifier_rules_are_rejected_at_admission() {
     let base_rule = &rules.buildings["monument"].modifier_rules[0];
     for rule in [
         Rule {
-            recipient: RecipientKind::Plot,
+            recipient: RecipientKind::Unit,
+            ..base_rule.clone()
+        },
+        Rule {
+            recipient: RecipientKind::PlotInCityContext,
+            operations: vec![Operation::AddPercent(Value::Food(10))],
+            ..base_rule.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::Freshwater],
             ..base_rule.clone()
         },
         Rule {
@@ -448,7 +639,22 @@ fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
         ("aquatic_center", 9),
     ] {
         let definition = &rules.buildings[key];
-        assert_eq!(definition.modifier_rules, [regional_rule(radius, 1)]);
+        assert!(
+            definition
+                .modifier_rules
+                .contains(&regional_rule(radius, 1))
+        );
+        assert_eq!(
+            definition
+                .modifier_rules
+                .iter()
+                .filter(|rule| rule
+                    .operations
+                    .iter()
+                    .any(|operation| { matches!(operation, Operation::Add(Value::Amenities(_))) }))
+                .count(),
+            1,
+        );
         assert!(
             !definition
                 .effects

@@ -11,8 +11,8 @@ pub use conditional::{
     city_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
-    CityPolicyEffect, RecipientLocation, city_modifiers, city_policy_effects, plot_modifiers,
-    regional_building_amenities,
+    CityPolicyEffect, PlotBuildingEffect, RecipientLocation, city_modifiers, city_policy_effects,
+    plot_building_effects, plot_modifiers, regional_building_amenities,
 };
 
 /// Selects a non-unit production order independently of its rate operation.

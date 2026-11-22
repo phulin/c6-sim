@@ -1332,7 +1332,11 @@ fn oasis_self_and_adjacency_supply_palgum_food_and_housing() {
 }
 #[test]
 fn palgum_replaces_farm_bonus_while_custom_installed_effects_stay_authoritative() {
-    use c6_sim::ordinary_content::BuildingEffect;
+    use c6_sim::{
+        modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+        ordinary_content::BuildingEffect,
+        rules::ResourceClass,
+    };
     let (mut s, city) = fixture();
     normalize_water_fixture(&mut s);
     let center = s.game.cities.get(city).unwrap().plot;
@@ -1345,17 +1349,23 @@ fn palgum_replaces_farm_bonus_while_custom_installed_effects_stay_authoritative(
     });
     let d = s.game.cities.get(city).unwrap().districts[0];
     let raw = query::worked_plot_yields(&s.rules, &s.game, city, tile).food;
+    let farm_bonus = Rule {
+        recipient: RecipientKind::PlotInCityContext,
+        conditions: vec![
+            RecipientCondition::OperatingImprovement("farm".into()),
+            RecipientCondition::ResourceClass(ResourceClass::Bonus),
+        ],
+        operations: vec![Operation::Add(Value::Food(100))],
+    };
     assert!(
         s.rules.buildings["water_mill"]
-            .effects
-            .iter()
-            .any(|e| matches!(e, BuildingEffect::FarmBonusResourceFood(100)))
+            .modifier_rules
+            .contains(&farm_bonus)
     );
     assert!(
         !s.rules.buildings["palgum"]
-            .effects
-            .iter()
-            .any(|e| matches!(e, BuildingEffect::FarmBonusResourceFood(_)))
+            .modifier_rules
+            .contains(&farm_bonus)
     );
     s.game
         .districts
@@ -1452,7 +1462,7 @@ fn freshwater_capability_follows_custom_definitions_capture_and_pillage() {
         .buildings
         .get_mut("palgum")
         .unwrap()
-        .effects
+        .modifier_rules
         .clear();
     assert_eq!(
         query::worked_plot_yields(&s.rules, &s.game, city, tile).food,

@@ -9,7 +9,7 @@ use crate::{
         BuildingEffect, CityCondition, PolicyEffect, active_policy_definitions, city_condition,
         operating_building_definitions,
     },
-    rules::{BuildingDef, Domain, Ruleset},
+    rules::{BuildingDef, Domain, ResourceClass, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,10 @@ pub enum RecipientCondition {
     HasFeature(Feature),
     Lake,
     OperatingImprovement(Key),
+    /// A pillaged improvement still occupies the plot.
+    NoImprovement,
+    Freshwater,
+    ResourceClass(ResourceClass),
     /// The recipient city's current Loyalty, including the city assigned to a plot.
     LoyaltyAtLeast(i32),
     /// The recipient city differs from its current owner's original capital continent.
@@ -381,6 +385,17 @@ impl<'a> RecipientFacts<'a> {
                     .as_ref()
                     .is_some_and(|improvement| !improvement.pillaged && improvement.kind == *kind)
             }),
+            RecipientCondition::NoImprovement => {
+                self.plot.is_some_and(|plot| plot.improvement.is_none())
+            }
+            RecipientCondition::Freshwater => {
+                crate::geography::has_freshwater(game, self.location.plot)
+            }
+            RecipientCondition::ResourceClass(class) => self
+                .plot
+                .and_then(|plot| plot.resource.as_ref())
+                .and_then(|resource| self.rules.resources.get(resource))
+                .is_some_and(|resource| resource.class == *class),
             RecipientCondition::LoyaltyAtLeast(minimum) => self.city.loyalty >= *minimum,
             RecipientCondition::ForeignContinentFromOriginalCapital => {
                 crate::geography::continent(game, self.city.plot)
@@ -807,6 +822,41 @@ pub(crate) fn regional_building_amenities(rules: &Ruleset, game: &Game, city: Ci
         .flat_map(BTreeMap::into_values)
         .filter_map(|coverage| coverage.declared.then_some(coverage.extended).flatten())
         .fold(0, i32::saturating_add)
+}
+
+pub(crate) enum PlotBuildingEffect {
+    Legacy(BuildingEffect),
+    Yields(Yields),
+}
+
+/// Visit each operating city building once, in district and building order.
+pub(crate) fn plot_building_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    plot: PlotId,
+) -> impl Iterator<Item = PlotBuildingEffect> + 'a {
+    let facts = RecipientFacts::resolve(rules, game, Recipient::Plot { city, plot });
+    operating_building_definitions(rules, game, city).flat_map(move |(_, source, _, definition)| {
+        let facts = facts.clone();
+        let legacy = definition
+            .effects
+            .iter()
+            .copied()
+            .map(PlotBuildingEffect::Legacy);
+        let modifiers = definition.modifier_rules.iter().filter_map(move |rule| {
+            let facts = facts.as_ref()?;
+            let adjustments = facts.assess(
+                game,
+                Some(city),
+                facts.location.owner,
+                || Some(source),
+                rule,
+            )?;
+            Some(PlotBuildingEffect::Yields(adjustments.add.yields))
+        });
+        legacy.chain(modifiers)
+    })
 }
 
 pub(crate) fn city_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> Adjustments {

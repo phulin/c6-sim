@@ -1,8 +1,8 @@
 //! Ordinary building abilities, separate from their base and powered yields.
 use super::*;
 use crate::modifier::{
-    Operation, RecipientCondition, RecipientKind, Rule, Value, city_building_modifiers,
-    regional_building_amenities,
+    Condition, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind, Rule, Value,
+    city_building_modifiers, plot_building_effects, regional_building_amenities,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,11 +61,7 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
     },
     BuildingAbility {
         key: "water_mill",
-        effects: &[FarmBonusResourceFood(100), RiverRequired],
-    },
-    BuildingAbility {
-        key: "palgum",
-        effects: &[FreshwaterPlotFood(100)],
+        effects: &[RiverRequired],
     },
     BuildingAbility {
         key: "market",
@@ -73,19 +69,11 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
     },
     BuildingAbility {
         key: "lighthouse",
-        effects: &[CoastFood(100), CoastalCityHousing(2), CityTradeCapacity(1)],
+        effects: &[CoastalCityHousing(2), CityTradeCapacity(1)],
     },
     BuildingAbility {
         key: "shipyard",
-        effects: &[HarborAdjacencyProduction, UnimprovedCoastProduction(100)],
-    },
-    BuildingAbility {
-        key: "seaport",
-        effects: &[CoastGold(200)],
-    },
-    BuildingAbility {
-        key: "zoo",
-        effects: &[RainforestMarshScience(100)],
+        effects: &[HarborAdjacencyProduction],
     },
     BuildingAbility {
         key: "stave_church",
@@ -172,6 +160,58 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             }
         }
     }
+    let plot_yield = |conditions, value| Rule {
+        recipient: RecipientKind::PlotInCityContext,
+        conditions,
+        operations: vec![Operation::Add(value)],
+    };
+    let coast = RecipientCondition::Fact(Condition::Terrain(Terrain::Coast));
+    let water_mill_farm_bonus = plot_yield(
+        vec![
+            RecipientCondition::OperatingImprovement("farm".into()),
+            RecipientCondition::ResourceClass(ResourceClass::Bonus),
+        ],
+        Value::Food(100),
+    );
+    for (key, rule) in [
+        ("water_mill", water_mill_farm_bonus.clone()),
+        (
+            "palgum",
+            plot_yield(vec![RecipientCondition::Freshwater], Value::Food(100)),
+        ),
+        (
+            "lighthouse",
+            plot_yield(vec![coast.clone()], Value::Food(100)),
+        ),
+        (
+            "shipyard",
+            plot_yield(
+                vec![coast.clone(), RecipientCondition::NoImprovement],
+                Value::Production(100),
+            ),
+        ),
+        ("seaport", plot_yield(vec![coast], Value::Gold(200))),
+        (
+            "zoo",
+            plot_yield(
+                vec![RecipientCondition::HasFeature(Feature::Rainforest)],
+                Value::Science(100),
+            ),
+        ),
+        (
+            "zoo",
+            plot_yield(
+                vec![RecipientCondition::HasFeature(Feature::Marsh)],
+                Value::Science(100),
+            ),
+        ),
+    ] {
+        if let Some(def) = rules.buildings.get_mut(key)
+            && !def.modifier_rules.contains(&rule)
+        {
+            def.modifier_rules.push(rule);
+        }
+    }
     let inherited: Vec<_> = rules
         .unique_content
         .iter()
@@ -207,6 +247,8 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
     if let Some(def) = rules.buildings.get_mut("palgum") {
         def.effects
             .retain(|effect| !matches!(effect, FarmBonusResourceFood(_)));
+        def.modifier_rules
+            .retain(|rule| *rule != water_mill_farm_bonus);
     }
     for (key, effects) in [
         (
@@ -405,7 +447,14 @@ pub fn ordinary_building_plot_yields(
                     && crate::culture::site_revealed(game, c.owner, plot)
             })
     });
-    for e in building_effects(rules, game, city) {
+    for effect in plot_building_effects(rules, game, city, plot) {
+        let e = match effect {
+            PlotBuildingEffect::Legacy(effect) => effect,
+            PlotBuildingEffect::Yields(yields) => {
+                out += yields;
+                continue;
+            }
+        };
         match e {
             CoastalResourceProduction(n)
                 if (p.terrain == Terrain::Coast && p.resource.is_some()) || revealed_shipwreck =>
