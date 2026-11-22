@@ -104,6 +104,7 @@ pub(super) enum PreparedAction<'r, C> {
     Espionage(crate::espionage::Plan),
     Trade(crate::trade::Plan),
     PlunderTradeRoute(crate::trade::PlunderPlan),
+    CoastalRaid(crate::tactics::CoastalRaidPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
     Configuration {
         target: ConfigurationTarget,
@@ -527,6 +528,12 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::tactics::prepare_trade_plunder(rules, game, actor, *unit, *route)
                 .map(PreparedAction::PlunderTradeRoute);
         }
+        Command::System(crate::systems::SystemCommand::Tactics(
+            crate::tactics::Command::CoastalRaid { unit, plot, target },
+        )) => {
+            return crate::tactics::prepare_coastal_raid(rules, game, actor, *unit, *plot, target)
+                .map(PreparedAction::CoastalRaid);
+        }
         Command::System(crate::systems::SystemCommand::Espionage(cmd)) => {
             return crate::espionage::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::Espionage);
@@ -797,6 +804,9 @@ pub(super) fn apply(
         }
         PreparedAction::PlunderTradeRoute(plan) => {
             events.extend(crate::tactics::apply_trade_plunder(rules, game, plan));
+        }
+        PreparedAction::CoastalRaid(plan) => {
+            events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {
             events.extend(plan.apply(rules, game));

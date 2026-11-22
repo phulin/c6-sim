@@ -243,7 +243,7 @@ pub fn validate(
                     })
         }
         Command::CoastalRaid { unit, plot, target } => {
-            coastal::validate(rules, game, actor, *unit, *plot, target).is_ok()
+            coastal::prepare_for_player(rules, game, actor, p, *unit, *plot, target).is_some()
         }
         Command::Pillage { unit, target } => {
             ready(*unit).is_some_and(|u| pillage::validate_direct(rules, game, actor, u, target))
@@ -390,6 +390,17 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if let Command::CoastalRaid {
+        unit,
+        plot,
+        ref target,
+    } = cmd
+    {
+        return match prepare_coastal_raid(rules, game, actor, unit, plot, target) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
@@ -410,6 +421,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     match cmd {
         Command::Paradrop { .. } => unreachable!("Paradrop uses a prepared action"),
         Command::PlunderTradeRoute { .. } => unreachable!("trade plunder uses a prepared action"),
+        Command::CoastalRaid { .. } => unreachable!("Coastal Raid uses a prepared action"),
         Command::Jump { unit, to } => {
             detach_unit(rules, game, unit);
             let u = game.units.get_mut(unit).unwrap();
@@ -421,9 +433,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             events.extend(on_unit_enter(rules, game, unit));
         }
         Command::Engineer { unit, work } => engineers::apply(rules, game, actor, unit, work),
-        Command::CoastalRaid { unit, plot, target } => {
-            events.extend(coastal::apply(rules, game, actor, unit, plot, target));
-        }
         Command::ResolveCivilian { unit, liberate } => {
             let original = game.systems.tactics.liberation.remove(&unit).unwrap();
             if liberate {
@@ -434,7 +443,16 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         }
         Command::Pillage { unit, target } | Command::Repair { unit, target } => {
             let plot = game.units.get(unit).unwrap().plot;
-            apply_pillage(rules, game, actor, unit, plot, target, repair);
+            let tile = game.board.get(plot).unwrap();
+            let shared = if repair {
+                None
+            } else {
+                tile.owner.and_then(|enemy| {
+                    crate::civilization::enkidu::recipient(rules, game, unit, enemy)
+                })
+            };
+            let damage = InfrastructureDamage::on_tile(rules, game, plot, tile, target);
+            apply_pillage(rules, game, actor, unit, damage, repair, shared);
         }
         Command::CaptureCivilian { unit, target } => {
             let plot = game.units.get(target).unwrap().plot;
@@ -675,44 +693,81 @@ pub(crate) fn damage_infrastructure(
     plot: PlotId,
     target: &PillageTarget,
 ) {
-    set_infrastructure_damage(rules, game, plot, target.clone(), false);
+    let tile = game.board.get(plot).unwrap();
+    let damage = InfrastructureDamage::on_tile(rules, game, plot, tile, target.clone());
+    set_infrastructure_damage(rules, game, &damage, false);
 }
+struct InfrastructureDamage {
+    plot: PlotId,
+    district: Option<DistrictId>,
+    target: PillageTarget,
+    kind: Key,
+}
+impl InfrastructureDamage {
+    fn new(
+        rules: &Ruleset,
+        plot: PlotId,
+        district: Option<DistrictId>,
+        target: PillageTarget,
+        kind: &str,
+    ) -> Self {
+        let kind = rules
+            .unique_content
+            .get(kind)
+            .and_then(|u| u.replaces.as_deref())
+            .unwrap_or(kind)
+            .to_owned();
+        Self {
+            plot,
+            district,
+            target,
+            kind,
+        }
+    }
+
+    fn on_tile(
+        rules: &Ruleset,
+        game: &Game,
+        plot: PlotId,
+        tile: &Plot,
+        target: PillageTarget,
+    ) -> Self {
+        let kind: &str = match &target {
+            PillageTarget::Improvement => &tile.improvement.as_ref().unwrap().kind,
+            PillageTarget::District | PillageTarget::Building(_) => {
+                &game.districts.get(tile.district.unwrap()).unwrap().kind
+            }
+            PillageTarget::Route => "route",
+            PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => {
+                unreachable!("non-infrastructure coastal target")
+            }
+        };
+        Self::new(rules, plot, tile.district, target, kind)
+    }
+
+    fn district_target(&self) -> bool {
+        matches!(
+            self.target,
+            PillageTarget::District | PillageTarget::Building(_)
+        )
+    }
+}
+
 fn set_infrastructure_damage(
     rules: &Ruleset,
     game: &mut Game,
-    plot: PlotId,
-    target: PillageTarget,
+    damage: &InfrastructureDamage,
     repair: bool,
-) -> (String, bool) {
-    let district = game.board.get(plot).unwrap().district;
-    let district_target = matches!(target, PillageTarget::District | PillageTarget::Building(_));
-    if !repair && district_target {
+) {
+    let InfrastructureDamage {
+        plot,
+        district,
+        ref target,
+        ..
+    } = *damage;
+    if !repair && damage.district_target() {
         crate::religion::on_military_district_pillaged(game, district.unwrap());
     }
-    let kind = match &target {
-        PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => {
-            unreachable!("non-infrastructure coastal target")
-        }
-        PillageTarget::Improvement => game
-            .board
-            .get(plot)
-            .unwrap()
-            .improvement
-            .as_ref()
-            .unwrap()
-            .kind
-            .clone(),
-        PillageTarget::District | PillageTarget::Building(_) => {
-            game.districts.get(district.unwrap()).unwrap().kind.clone()
-        }
-        PillageTarget::Route => "route".into(),
-    };
-    let kind = rules
-        .unique_content
-        .get(&kind)
-        .and_then(|u| u.replaces.as_deref())
-        .unwrap_or(&kind)
-        .to_owned();
     match target {
         PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_) => {
             unreachable!("non-infrastructure coastal target")
@@ -735,7 +790,7 @@ fn set_infrastructure_damage(
             .get_mut(district.unwrap())
             .unwrap()
             .buildings
-            .set_pillaged(&k, !repair),
+            .set_pillaged(k, !repair),
     }
     if !repair {
         if let Some(id) = district {
@@ -743,7 +798,6 @@ fn set_infrastructure_damage(
         }
         crate::air::scatter_pillaged_base(rules, game, crate::air::Base::Airstrip(plot));
     }
-    (kind, district_target)
 }
 
 fn apply_pillage(
@@ -751,19 +805,11 @@ fn apply_pillage(
     game: &mut Game,
     actor: PlayerId,
     unit: UnitId,
-    plot: PlotId,
-    target: PillageTarget,
+    damage: InfrastructureDamage,
     repair: bool,
+    shared: Option<crate::civilization::enkidu::Recipient>,
 ) {
-    let shared = (!repair)
-        .then(|| {
-            game.board
-                .get(plot)
-                .and_then(|p| p.owner)
-                .and_then(|enemy| crate::civilization::enkidu::recipient(rules, game, unit, enemy))
-        })
-        .flatten();
-    let (kind, district_target) = set_infrastructure_damage(rules, game, plot, target, repair);
+    set_infrastructure_damage(rules, game, &damage, repair);
     let pillage_cost = crate::civilization::complete::pillage_movement_cost(game, unit)
         .unwrap_or(if has(game, unit, "depredation") { 1 } else { 3 });
     let u = game.units.get_mut(unit).unwrap();
@@ -777,9 +823,10 @@ fn apply_pillage(
             .spend(crate::MovementPoints::from_whole(pillage_cost));
     }
     if !repair {
-        let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &kind);
-        let (mut reward, healing) = pillage_reward(rules, game, actor, &kind, district_target)
-            .expect("validated plunder type");
+        let bonus = crate::civilization::complete::pillage_bonus(rules, game, unit, &damage.kind);
+        let (mut reward, healing) =
+            pillage_reward(rules, game, actor, &damage.kind, damage.district_target())
+                .expect("validated plunder type");
         reward += bonus;
         crate::civilization::enkidu::share_plunder(rules, game, shared, reward, healing);
         let p = game.players.get_mut(actor).unwrap();
@@ -1020,6 +1067,7 @@ pub use pillage::{Plunder, pillage_reward, plunder, scaled_pillage_amount};
 mod repair;
 pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, validate_repair};
 mod coastal;
+pub(crate) use coastal::{Plan as CoastalRaidPlan, prepare as prepare_coastal_raid};
 mod engineers;
 mod promotions;
 pub use promotions::{PROMOTIONS, PromotionDef, promotion_choices};

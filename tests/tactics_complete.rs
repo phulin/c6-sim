@@ -3,7 +3,7 @@ mod configuration_fixture;
 use c6_sim::{
     action_space::Availability,
     content::stock_ruleset,
-    engine::{Command as EngineCommand, Simulator},
+    engine::{Command as EngineCommand, Error, Simulator},
     ids::*,
     model::*,
     rules::{Ruleset, UnitClass},
@@ -268,15 +268,23 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
         game: g,
     };
     let before = s.game.rng.clone();
-    execute(
-        &mut s,
-        Command::CoastalRaid {
-            unit: id,
-            plot: to,
-            target: PillageTarget::Improvement,
-        },
+    let raid = Command::CoastalRaid {
+        unit: id,
+        plot: to,
+        target: PillageTarget::Improvement,
+    };
+    let command = EngineCommand::System(SystemCommand::Tactics(raid.clone()));
+    let report = s.execute(PlayerId(0), command.clone()).unwrap();
+    assert!(report.movement.is_none());
+    assert_eq!(
+        report.events.first().map(String::as_str),
+        Some("tactical action completed")
     );
     assert_eq!(s.game.units.get(id).unwrap().plot, plot);
+    assert_eq!(
+        s.game.units.get(id).unwrap().movement,
+        c6_sim::MovementPoints::from_whole(1)
+    );
     assert!(
         s.game
             .board
@@ -298,20 +306,97 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
         .unwrap()
         .pillaged = false;
     unit(&mut s.game, 1, "warrior", to);
-    assert!(
-        tactics::validate(
-            &s.rules,
-            &s.game,
-            PlayerId(0),
-            &Command::CoastalRaid {
-                unit: id,
-                plot: to,
-                target: PillageTarget::Improvement
-            }
-        )
-        .is_err()
+    let state = s.snapshot_json().unwrap();
+    let error = "tactical prerequisites unmet";
+    assert_eq!(
+        tactics::validate(&s.rules, &s.game, PlayerId(0), &raid).unwrap_err(),
+        error
     );
+    assert_eq!(
+        s.validate(PlayerId(0), &command).unwrap_err(),
+        Error::Invalid(error.into())
+    );
+    assert_eq!(
+        s.execute(PlayerId(0), command).unwrap_err(),
+        Error::Invalid(error.into())
+    );
+    assert_eq!(s.snapshot_json().unwrap(), state);
 }
+
+#[test]
+fn direct_coastal_raid_captures_the_selected_civilian_and_grants_loot() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let sea = PlotId(0);
+    game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
+    let shore = game.board.neighbors(sea);
+    let ship = unit(&mut game, actor.0, "privateer", sea);
+    let other = unit(&mut game, rival.0, "builder", shore[1]);
+    let target = unit(&mut game, rival.0, "builder", shore[0]);
+    game.units
+        .get_mut(ship)
+        .unwrap()
+        .promotions
+        .insert("loot".into());
+    game.systems.environment.speed_percent = 67;
+    let gold = game.players.get(actor).unwrap().gold;
+    let before = game.rng.clone();
+
+    let events = tactics::apply(
+        &rules,
+        &mut game,
+        actor,
+        Command::CoastalRaid {
+            unit: ship,
+            plot: shore[0],
+            target: PillageTarget::Civilian(target),
+        },
+    );
+    assert_eq!(events, ["tactical action completed"]);
+    assert_eq!(game.units.get(target).unwrap().owner, actor);
+    assert_eq!(game.units.get(other).unwrap().owner, rival);
+    assert_eq!(game.units.get(ship).unwrap().plot, sea);
+    assert!(game.units.get(ship).unwrap().movement.is_empty());
+    assert_eq!(game.players.get(actor).unwrap().gold, gold + 3350);
+    assert_eq!(game.rng, before);
+}
+
+#[test]
+fn coastal_village_reward_is_drawn_during_application() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let sea = PlotId(0);
+    game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
+    let village = game.board.neighbors(sea)[0];
+    game.systems.npc.villages.insert(village);
+    let ship = unit(&mut game, actor.0, "privateer", sea);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let command = EngineCommand::System(SystemCommand::Tactics(Command::CoastalRaid {
+        unit: ship,
+        plot: village,
+        target: PillageTarget::TribalVillage,
+    }));
+    let before = sim.snapshot_json().unwrap();
+    let rng = sim.game.rng.clone();
+    sim.validate(actor, &command).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let report = sim.execute(actor, command).unwrap();
+    assert!(report.movement.is_none());
+    assert!(report.events[0].starts_with("Tribal village reward: "));
+    assert_eq!(report.events[1], "tactical action completed");
+    assert!(!sim.game.systems.npc.villages.contains(&village));
+    assert_eq!(sim.game.units.get(ship).unwrap().plot, sea);
+    assert!(sim.game.units.get(ship).unwrap().movement.is_empty());
+    assert_ne!(sim.game.rng.gameplay, rng.gameplay);
+    assert_eq!(sim.game.rng.map, rng.map);
+    assert_eq!(sim.game.rng.policy, rng.policy);
+}
+
 #[test]
 fn district_pillage_and_coastal_raid_require_disclosed_hostile_ownership() {
     let (rules, mut game) = fixture();
