@@ -357,9 +357,10 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
         npc::grant_reward(&sim.rules, &mut by_unit, scout, village),
         Some(npc::Reward::Experience {
             unit: scout,
-            amount: 20
+            amount: 15
         })
     );
+    assert_eq!(by_unit.units.get(scout).unwrap().experience, 15);
 
     let original_units = sim.game.units.iter().count();
     let score = sim.game.players.get(actor).unwrap().era_score;

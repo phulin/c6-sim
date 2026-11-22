@@ -767,11 +767,9 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     opponent: game.players.get(actor).unwrap().kind,
                 },
             );
-            let u = game.units.get_mut(id).unwrap();
-            u.experience = u.experience.saturating_add(defensive_gain);
+            crate::tactics::award_experience(game, id, defensive_gain);
         }
-        let u = game.units.get_mut(unit).unwrap();
-        u.experience = u.experience.saturating_add(gain);
+        crate::tactics::award_experience(game, unit, gain);
     }
     complete_operation(rules, game, combat_events)
 }

@@ -10,7 +10,7 @@ Policies can issue immediate movement or standing orders such as Move To, Automa
 
 Training, purchasing, upgrading and explicit grants each have an acquisition context. Check the installed unit's requirements and replacement family, then local infrastructure, resource, capacity and deployment constraints. A field upgrade needs a valid progression path and pays the resulting currency and resource quote together. Switching city production preserves paid work for its existing commitment. Policies can combine compatible units into Corps, Armies, Fleets and Armadas or recruit eligible formations directly.
 
-Tactical combat distinguishes melee, ranged and bombard attacks. Units with multiple attack modes expose a choice for each supported mode. Strength uses wounds, terrain, promotions, support, Great Person abilities and other applicable modifiers. An explicit combat context supplies opponent-specific effects. Experience and ordinary promotion trees are executable, with conditional effects governed by their installed definitions. Damage, path selection, readiness and some promotion effects are approximations.
+Tactical combat distinguishes melee, ranged and bombard attacks. Units with multiple attack modes expose a choice for each supported mode. Strength uses wounds, terrain, promotions, support, Great Person abilities and other applicable modifiers. An explicit combat context supplies opponent-specific effects. Units gain ordinary experience up to the next promotion threshold and resume gaining it after promotion. A pending free promotion also pauses experience gains. Installed definitions govern conditional promotion effects. Damage, path selection, readiness and some promotion effects are approximations.
 
 ## Siege and capture
 

@@ -42,6 +42,7 @@ enum Grant {
     Technology,
     Relic { preferred_city: CityId },
     Unit { kind: Key, plot: PlotId },
+    Experience { unit: UnitId, amount: u32 },
 }
 
 pub fn place_village(game: &mut Game, plot: PlotId) -> Result<(), String> {
@@ -241,12 +242,7 @@ fn eligible_rewards(
                     UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
                 )
         }) {
-            add(
-                Military,
-                20,
-                0,
-                Fixed(Reward::Experience { unit, amount: 20 }),
-            );
+            add(Military, 20, 0, Grant::Experience { unit, amount: 20 });
         }
     }
     let resource = rules
@@ -338,6 +334,10 @@ fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, grant: Grant) -> Rew
             apply_fixed(rules, game, actor, &reward);
             reward
         }
+        Grant::Experience { unit, amount } => Reward::Experience {
+            unit,
+            amount: crate::tactics::award_experience(game, unit, amount),
+        },
         Grant::Boost { kind, count } => {
             let mut keys = boost_keys(rules, game, actor, kind);
             let mut granted = Vec::with_capacity(count);
@@ -398,10 +398,6 @@ fn apply_fixed(rules: &Ruleset, game: &mut Game, actor: PlayerId, reward: &Rewar
             crate::religion::on_population_changed(game, *city, old);
         }
         Reward::Heal { unit } => game.units.get_mut(*unit).expect("preflighted unit").hp = 100,
-        Reward::Experience { unit, amount } => {
-            let u = game.units.get_mut(*unit).expect("preflighted unit");
-            u.experience = u.experience.saturating_add(*amount);
-        }
         _ => unreachable!("reward has its own grant path"),
     }
 }
@@ -443,13 +439,13 @@ fn settle_village(
     game.systems.npc.villages.remove(&plot);
     let reward = draw_reward(rules, game, actor, visitor, plot);
     if let Some(id) = visitor
-        && let Some(unit) = game.units.get_mut(id)
+        && let Some(unit) = game.units.get(id)
         && rules
             .units
             .get(&unit.kind)
             .is_some_and(|d| d.class == UnitClass::Recon)
     {
-        unit.experience = unit.experience.saturating_add(5);
+        crate::tactics::award_experience(game, id, 5);
     }
     crate::environment::historic_moment(
         game,

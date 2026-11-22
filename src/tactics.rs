@@ -493,8 +493,7 @@ impl DefensiveStrikePlan {
             let shared_gain = shared.map_or(0, |r| {
                 shared_experience_gain(rules, game, r.unit, Experience::CityDefense)
             });
-            let defender = game.units.get_mut(target).unwrap();
-            defender.experience = defender.experience.saturating_add(xp);
+            award_experience(game, target, xp);
             crate::civilization::enkidu::share_xp(game, shared, shared_gain);
         }
         match site {
@@ -885,6 +884,7 @@ mod cities;
 pub(crate) use cities::empire_melee_baseline;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 mod experience;
+pub(crate) use experience::award_experience;
 pub use experience::{
     Experience, experience_gain, inherited_experience_percent, shared_experience_gain,
     training_experience_percent, training_movement_bonus,

@@ -1,4 +1,4 @@
-//! Pure, public-rule combat experience and construction-time training bonuses.
+//! Unit experience progression, combat awards and construction-time training bonuses.
 use super::*;
 #[derive(Clone, Copy, Debug)]
 pub enum Experience {
@@ -18,11 +18,33 @@ pub enum Experience {
     },
     CityDefense,
 }
+fn experience_room(game: &Game, id: UnitId, current: u32) -> u32 {
+    if free_promotion_count(game, id) > 0 {
+        return 0;
+    }
+    experience_required(promotion_level(game, id) as usize).saturating_sub(current)
+}
+
+/// Award ordinary XP up to the next promotion and return the amount earned.
+/// Legacy totals above that threshold remain intact.
+pub(crate) fn award_experience(game: &mut Game, id: UnitId, amount: u32) -> u32 {
+    if amount == 0 {
+        return 0;
+    }
+    let Some(unit) = game.units.get(id) else {
+        return 0;
+    };
+    let gain = amount.min(experience_room(game, id, unit.experience));
+    game.units.get_mut(id).unwrap().experience += gain;
+    gain
+}
+
+/// Estimate the XP actually earned by this unit in a combat encounter.
 pub fn experience_gain(rules: &Ruleset, game: &Game, id: UnitId, context: Experience) -> u32 {
     experience_gain_inner(rules, game, id, context, false)
 }
-/// Shared nominal encounter XP uses recipient modifiers, without treating the
-/// recipient as having initiated an attack (notably Kabul's attack-only bonus).
+/// Shared encounter XP uses the recipient's modifiers and promotion progress,
+/// without treating the recipient as the attacker for attack-only bonuses.
 pub fn shared_experience_gain(
     rules: &Ruleset,
     game: &Game,
@@ -41,6 +63,10 @@ fn experience_gain_inner(
     let Some(u) = game.units.get(id) else {
         return 0;
     };
+    let room = experience_room(game, id, u.experience);
+    if room == 0 {
+        return 0;
+    }
     let Some(_) = game.players.get(u.owner) else {
         return 0;
     };
@@ -124,7 +150,8 @@ fn experience_gain_inner(
     let gain = (base * percent.max(0) as f64 / 100.0)
         .round()
         .clamp(0.0, f64::from(u32::MAX)) as u32;
-    if capped { gain.min(8) } else { gain }
+    let gain = if capped { gain.min(8) } else { gain };
+    gain.min(room)
 }
 /// Experience instruction from operating buildings is recorded on the trained unit.
 pub fn training_experience_percent(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> i32 {

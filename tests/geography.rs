@@ -6,6 +6,7 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
     store::Store,
+    tactics,
 };
 use std::collections::BTreeSet;
 fn fixture() -> (Ruleset, Game, PlayerId) {
@@ -174,6 +175,28 @@ fn wonder_adjacency_stacks_per_tile_and_unique_conditional_yields_apply() {
         (200, 100)
     );
 }
+#[test]
+fn natural_wonder_discovery_xp_stops_at_a_pending_promotion() {
+    let (r, mut g, p) = fixture();
+    let id = put(&mut g, NaturalWonder::ChocolateHills);
+    let scout = unit(&mut g, p, "scout", (2, 3));
+    let u = g.units.get_mut(scout).unwrap();
+    u.experience = 42;
+    u.promotions.extend(["ranger".into(), "alpine".into()]);
+    // A formation can have two abilities at one selected promotion level.
+    g.systems.tactics.promotion_levels.insert(scout, 1);
+    g.players.get_mut(p).unwrap().visible = g.systems.geography.wonders[&id].tiles.clone();
+
+    refresh_discoveries(&r, &mut g);
+
+    assert_eq!(g.units.get(scout).unwrap().experience, 45);
+    assert!(g.systems.geography.knowledge[&p].wonders.contains(&id));
+    let commands = tactics::legal_commands(&r, &g, p);
+    assert!(commands.iter().any(
+        |command| matches!(command, tactics::Command::Promote { unit, .. } if *unit == scout)
+    ));
+}
+
 #[test]
 fn discover_instances_once_not_tiles_and_record_foreign_continents() {
     let (r, mut g, p) = fixture();

@@ -1458,7 +1458,7 @@ pub(crate) fn refresh_discoveries_with_passage(
                         })
                         .sum();
                 let xp = ((100 + policy_percent) / 10).max(0) as u32;
-                game.units.get_mut(unit).unwrap().experience += xp;
+                crate::tactics::award_experience(game, unit, xp);
             }
         }
     }

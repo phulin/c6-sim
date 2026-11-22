@@ -2,11 +2,12 @@
 use c6_sim::{
     air::{self, Command as AirCommand, Target},
     content::stock_ruleset,
-    engine::{AttackTarget, Command, Simulator},
+    engine::{AttackMode, AttackTarget, Command, Simulator},
     ids::*,
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     tactics::{self, Experience},
 };
 use std::sync::Arc;
@@ -67,6 +68,7 @@ fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId, hp: i32) -> UnitId {
         ..Default::default()
     });
     g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
+    g.systems.tactics.promotion_levels.insert(id, 1);
     g.systems
         .culture
         .people_effects
@@ -102,9 +104,7 @@ fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_playe
     for caesar in [false, true] {
         let (r, mut g) = fixture(caesar, PlayerKind::Major);
         let id = unit(&mut g, 0, "warrior", PlotId(0), 100);
-        // Unspent grants are not consumed levels and do not trigger the cap.
-        g.systems.tactics.free_promotions.insert(id, 3);
-        for (xp, level) in [(0, 0), (14, 0), (15, 0), (0, 1)] {
+        for (xp, level, room) in [(0, 0, 15), (14, 0, 1), (15, 0, 0), (0, 1, 45)] {
             g.units.get_mut(id).unwrap().experience = xp;
             g.systems.tactics.promotion_levels.insert(id, level);
             let before = serde_json::to_vec(&g).unwrap();
@@ -136,7 +136,8 @@ fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_playe
                                         + if ranged { 1.0 } else { 2.0 }
                                         + if initiated { 1.0 } else { 0.0 };
                                     (base * 2.2).round().min(8.0) as u32
-                                },
+                                }
+                                .min(room),
                                 "{caesar} {opponent:?} {xp} {level} {ranged} {initiated} {kill}"
                             );
                         }
@@ -162,6 +163,60 @@ fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_playe
         }
     }
 }
+#[test]
+fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
+    for (starting_xp, free_credit, pending_xp) in [(14, false, 15), (24, false, 24), (0, true, 0)] {
+        let (r, mut g) = fixture(false, PlayerKind::Major);
+        let actor = PlayerId(0);
+        let to = g.board.neighbors(PlotId(0))[0];
+        let attacker = unit(&mut g, 0, "archer", PlotId(0), 100);
+        let defender = unit(&mut g, 1, "musketman", to, 100);
+        g.units.get_mut(attacker).unwrap().experience = starting_xp;
+        g.systems.tactics.promotion_levels.remove(&attacker);
+        if free_credit {
+            tactics::grant_free_promotion(&r, &mut g, attacker, 1).unwrap();
+        }
+
+        let mut sim = Simulator {
+            rules: Arc::new(r),
+            game: serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap(),
+        };
+        let attack = Command::Attack {
+            mode: AttackMode::Ranged,
+            attacker,
+            target: AttackTarget::Unit(defender),
+        };
+        let promote = Command::System(SystemCommand::Tactics(tactics::Command::Promote {
+            unit: attacker,
+            promotion: "volley".into(),
+        }));
+
+        for _ in 0..2 {
+            sim.execute(actor, attack.clone()).unwrap();
+            assert_eq!(sim.game.units.get(attacker).unwrap().experience, pending_xp);
+            let u = sim.game.units.get_mut(attacker).unwrap();
+            u.attacks_remaining = 1;
+            u.movement = c6_sim::MovementPoints::from_whole(2);
+        }
+        assert!(sim.decision().action_space.contains(&promote));
+        assert_eq!(tactics::promotion_level(&sim.game, attacker), 0);
+        assert_eq!(
+            tactics::free_promotion_count(&sim.game, attacker),
+            u32::from(free_credit)
+        );
+
+        sim.execute(actor, promote).unwrap();
+        assert_eq!(tactics::promotion_level(&sim.game, attacker), 1);
+        assert_eq!(tactics::free_promotion_count(&sim.game, attacker), 0);
+        let u = sim.game.units.get_mut(attacker).unwrap();
+        assert_eq!(u.experience, pending_xp);
+        u.attacks_remaining = 1;
+        u.movement = c6_sim::MovementPoints::from_whole(2);
+        sim.execute(actor, attack).unwrap();
+        assert!(sim.game.units.get(attacker).unwrap().experience > pending_xp);
+    }
+}
+
 #[test]
 fn ordinary_kills_and_retaliation_keep_the_actual_opposing_kind() {
     for kind in [

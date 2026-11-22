@@ -1981,15 +1981,16 @@ fn combat(
     u.attacks_remaining -= 1;
     u.fortified = false;
     u.fortified_turns = 0;
-    u.experience = u.experience.saturating_add(attacker_xp);
+    crate::tactics::award_experience(game, id, attacker_xp);
     let mut advance = false;
     match target {
         AttackTarget::Unit(t) => {
             crate::air::mark_patrol_combat(game, t);
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
-            u.experience = u.experience.saturating_add(defender_xp);
-            if u.hp <= 0 {
+            let lost = u.hp <= 0;
+            crate::tactics::award_experience(game, t, defender_xp);
+            if lost {
                 super::defeat::resolve(rules, game, t, &attacking_killer, events);
                 advance = true;
             } else if let crate::tactics::Knockback::Retreat(to) = knockback {
@@ -2049,8 +2050,7 @@ fn combat(
                     },
                 )
             });
-            let unit = game.units.get_mut(id).unwrap();
-            unit.experience = unit.experience.saturating_add(xp);
+            crate::tactics::award_experience(game, id, xp);
             crate::civilization::enkidu::share_xp(game, shared_attacker, shared_gain);
             if reduced_to_zero && game.units.get(id).unwrap().hp > 0 {
                 if let AttackTarget::District(district) = target {

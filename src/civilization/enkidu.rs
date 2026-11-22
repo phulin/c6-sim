@@ -97,15 +97,16 @@ pub fn recipient(
         .min_by_key(|(distance, id, _)| (*distance, *id))
         .map(|(_, unit, owner)| Recipient { unit, owner })
 }
-/// Credit an already assessed nominal encounter award with recipient modifiers;
-/// never recursively share it.
+/// Credit the assessed encounter award to the eligible recipient without
+/// sharing it again.
 pub fn share_xp(game: &mut Game, recipient: Option<Recipient>, gain: u32) {
     if let Some(r) = recipient
-        && let Some(u) = game.units.get_mut(r.unit)
-        && u.owner == r.owner
-        && u.hp > 0
+        && game
+            .units
+            .get(r.unit)
+            .is_some_and(|u| u.owner == r.owner && u.hp > 0)
     {
-        u.experience = u.experience.saturating_add(gain);
+        crate::tactics::award_experience(game, r.unit, gain);
     }
 }
 pub fn share_plunder(

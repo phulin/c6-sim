@@ -257,8 +257,7 @@ fn xp(
     let shared_gain = shared.map_or(0, |r| {
         crate::tactics::shared_experience_gain(rules, game, r.unit, context)
     });
-    let u = game.units.get_mut(id).unwrap();
-    u.experience = u.experience.saturating_add(gain);
+    crate::tactics::award_experience(game, id, gain);
     crate::civilization::enkidu::share_xp(game, shared, shared_gain);
 }
 struct Encounter {

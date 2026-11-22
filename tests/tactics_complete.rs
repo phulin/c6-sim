@@ -806,8 +806,8 @@ fn engine_attack_replay_and_queries_preserve_independent_rng() {
     a.execute(PlayerId(0), command.clone()).unwrap();
     b.execute(PlayerId(0), command).unwrap();
     assert_eq!(a.snapshot_json().unwrap(), b.snapshot_json().unwrap());
-    assert!(a.game.units.get(attacker).unwrap().experience > 999);
-    assert!(a.game.units.get(defender).unwrap().experience > 999);
+    assert_eq!(a.game.units.get(attacker).unwrap().experience, 999);
+    assert_eq!(a.game.units.get(defender).unwrap().experience, 999);
     assert_eq!(a.game.rng.policy, before.policy);
     assert_eq!(a.game.rng.map, before.map);
     assert_ne!(a.game.rng.gameplay, before.gameplay);
@@ -1236,6 +1236,11 @@ fn experience_uses_strength_ratio_training_and_city_and_barbarian_boundaries() {
         0
     );
     g.units.get_mut(id).unwrap().experience = 15;
+    assert_eq!(
+        tactics::experience_gain(&r, &g, id, encounter(100, true, PlayerKind::Barbarian)),
+        0
+    );
+    g.systems.tactics.promotion_levels.insert(id, 1);
     assert_eq!(
         tactics::experience_gain(&r, &g, id, encounter(100, true, PlayerKind::Barbarian)),
         1

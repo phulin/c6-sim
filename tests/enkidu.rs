@@ -79,7 +79,7 @@ fn nearest_radius_ties_bilateral_multiple_and_current_ownership() {
     assert_eq!(e::recipient(&r, &g, b, PlayerId(2)).unwrap().unit, a);
     let chosen = e::recipient(&r, &g, a, PlayerId(2));
     e::share_xp(&mut g, chosen, 100);
-    assert_eq!(g.units.get(b).unwrap().experience, 100);
+    assert_eq!(g.units.get(b).unwrap().experience, 15);
     assert_eq!(g.units.get(c).unwrap().experience, 0);
     assert_eq!(g.units.get(a).unwrap().experience, 0);
     g.units.get_mut(b).unwrap().owner = PlayerId(0); // levied/current ownership
@@ -221,7 +221,7 @@ fn lethal_ground_encounter_shares_real_xp_and_promotion_choice() {
     let earned = sim.game.units.get(a).unwrap().experience;
     assert!(earned > 0);
     assert!(earned < 8);
-    assert_eq!(sim.game.units.get(b).unwrap().experience, 22);
+    assert_eq!(sim.game.units.get(b).unwrap().experience, 15);
     assert!(
         tactics::legal_commands(&sim.rules, &sim.game, PlayerId(1))
             .iter()
