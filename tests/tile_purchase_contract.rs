@@ -354,3 +354,32 @@ fn last_best_west_halves_each_cold_terrain_quote_after_the_policy() {
         assert_quick_purchase(&mut sim, actor, city, plot, 100 - retained);
     }
 }
+
+#[test]
+fn exact_tech_share_survives_speed_and_five_gold_rounding() {
+    let (mut sim, actor, city, _) = fixture(GameSpeed::Marathon);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&plot| {
+            sim.game.board.distance(center, plot) == Some(2)
+                && economy::eligible_border_tile(&sim.game, city, plot, 3)
+        })
+        .unwrap();
+    let mut rules = (*sim.rules).clone();
+    let technology_keys: Vec<_> = rules.technologies.keys().take(13).cloned().collect();
+    rules
+        .technologies
+        .retain(|key, _| technology_keys.contains(key));
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies = technology_keys.into_iter().take(1).collect();
+    player.civics.clear();
+    // 150 × (1 + 4 × 1/13) rounds down to 195 Gold. Quantizing the
+    // completed share to 7% before calculating the price would give 190.
+    assert_eq!(
+        economy::tile_purchase_cost(&rules, &sim.game, city, plot),
+        Some(19_500)
+    );
+}
