@@ -883,16 +883,15 @@ mod tests {
     }
 
     #[test]
-    fn stock_optional_projection_keeps_authored_air_deployment_for_culture() {
+    fn stock_optional_projection_keeps_authored_pantheon_air_deployment() {
         use crate::policy::DecisionInputMode;
 
         let sim = optional_sim(0, true);
         let mut rules = (*sim.rules).clone();
-        rules.units.get_mut("naturalist").unwrap().domain = crate::rules::Domain::Air;
+        rules.units.get_mut("builder").unwrap().domain = crate::rules::Domain::Air;
         let mut sim = Simulator::new(Arc::new(rules), sim.game).unwrap();
         let actor = sim.game.active_player;
         let player = sim.game.players.get_mut(actor).unwrap();
-        player.civics.insert("conservation".into());
         player.faith = 100_000;
         let city = player.cities[0];
         let city_data = sim.game.cities.get_mut(city).unwrap();
@@ -916,8 +915,10 @@ mod tests {
             ..Default::default()
         };
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
-        let order = Command::System(SystemCommand::Culture(
-            crate::culture::Command::PurchaseNaturalist { city },
+        let order = Command::System(SystemCommand::Religion(
+            crate::religion::Command::SelectPantheon {
+                belief: "fertility_rites".into(),
+            },
         ));
         assert!(sim.validate(actor, &order).is_ok());
         let session = sim.decision_session();
