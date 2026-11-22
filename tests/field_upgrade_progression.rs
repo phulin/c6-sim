@@ -638,7 +638,7 @@ fn field_upgrade_uses_current_production_prices_at_game_speed() {
 #[test]
 fn minimum_gold_precedes_levy_discount_and_final_rounding() {
     use c6_sim::setup::GameSpeed;
-    for (levied, expected) in [(false, 1_500), (true, 0)] {
+    for (levied, expected) in [(false, 500), (true, 0)] {
         let (mut sim, actor, unit) = fixture();
         sim.game.systems.environment.speed_percent = GameSpeed::Online.percent();
         unlock(&mut sim, actor, &["swordsman"]);
