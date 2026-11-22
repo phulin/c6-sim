@@ -317,27 +317,7 @@ pub fn validate(
                 })
         }),
         Command::FormFormation { unit, other } => {
-            unit != other
-                && ready(*unit).is_some_and(|u| {
-                    military(rules, u)
-                        && rules.units[&u.kind].domain != Domain::Air
-                        && rules.units[&u.kind].class != UnitClass::GiantDeathRobot
-                        && p.kind != PlayerKind::CityState
-                        && !crate::diplomacy::is_levied_unit(game, *unit)
-                        && !crate::diplomacy::is_levied_unit(game, *other)
-                        && own(*other).is_some_and(|v| {
-                            v.kind == u.kind
-                                && game.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
-                                && formation(game, *unit) + formation(game, *other) <= 3
-                        })
-                        && p.civics
-                            .contains(crate::civilization::complete::formation_civic(
-                                rules,
-                                p,
-                                rules.units[&u.kind].domain == Domain::Sea,
-                                formation(game, *unit) + formation(game, *other),
-                            ))
-                })
+            return FormationPlan::prepare(rules, game, actor, p, *unit, *other).map(|_| ());
         }
         Command::LinkEscort {
             military: m,
@@ -397,6 +377,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     } = cmd
     {
         return match prepare_coastal_raid(rules, game, actor, unit, plot, target) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
+    if let Command::FormFormation { unit, other } = cmd {
+        return match prepare_formation(rules, game, actor, unit, other) {
             Ok(plan) => plan.apply(rules, game),
             Err(error) => vec![error],
         };
@@ -469,47 +455,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. } => {
             unreachable!("defensive strikes use a prepared action")
         }
-        Command::FormFormation { unit, other } => {
-            let n = formation(game, unit) + formation(game, other);
-            let level = promotion_level(game, unit).max(promotion_level(game, other));
-            let keep_source_experience = inherited_experience_percent(rules, game, other)
-                > inherited_experience_percent(rules, game, unit);
-            let source = game.units.get(other).unwrap().clone();
-            let dest = game.units.get_mut(unit).unwrap();
-            let domain = rules.units[&dest.kind].domain;
-            dest.promotions.extend(source.promotions);
-            dest.experience = dest.experience.max(source.experience);
-            dest.training_movement_bonus = dest
-                .training_movement_bonus
-                .max(source.training_movement_bonus);
-            dest.hp = (dest.hp + source.hp + 1) / 2;
-            dest.mark_activity();
-            dest.movement = crate::MovementPoints::ZERO;
-            let credits = free_promotion_count(game, unit).max(free_promotion_count(game, other));
-            if credits > 0 {
-                game.systems.tactics.free_promotions.insert(unit, credits);
-            }
-            game.systems.tactics.promotion_levels.insert(unit, level);
-            detach_unit(rules, game, unit);
-            crate::civilization::complete::merge_unit_effects(
-                game,
-                unit,
-                other,
-                keep_source_experience,
-            );
-            crate::culture::merge_unit_effects(game, unit, other, keep_source_experience);
-            crate::geography::merge_unit_effects(game, unit, other);
-            remove_unit(rules, game, other);
-            let rank = if n == 2 {
-                Formation::CorpsOrFleet
-            } else {
-                Formation::ArmyOrArmada
-            };
-            grant_formation(rules, game, unit, rank).expect("validated unit formation");
-            if let Some(formation) = FormationKind::from_rank(domain, rank.unit_formation()) {
-                historic_moment(game, actor, HistoricMoment::FirstFormation { formation });
-            }
-        }
+        Command::FormFormation { .. } => unreachable!("formation merges use a prepared action"),
         Command::LinkEscort { military, civilian } => {
             escorts::link(rules, game, military, civilian);
         }
@@ -1613,6 +1559,133 @@ pub fn can_pillage_building(rules: &Ruleset, district: &District, building: &str
         district.buildings.unpillaged().map(String::as_str),
         building,
     )
+}
+
+pub(crate) struct FormationPlan {
+    actor: PlayerId,
+    survivor: UnitId,
+    consumed: UnitId,
+    rank: Formation,
+    domain: Domain,
+}
+
+pub(crate) fn prepare_formation(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    survivor: UnitId,
+    consumed: UnitId,
+) -> Result<FormationPlan, String> {
+    let player = command_player(game, actor, false)?;
+    FormationPlan::prepare(rules, game, actor, player, survivor, consumed)
+}
+
+impl FormationPlan {
+    fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        player: &Player,
+        survivor: UnitId,
+        consumed: UnitId,
+    ) -> Result<Self, String> {
+        let error = "tactical prerequisites unmet";
+        let own = |id| game.units.get(id).filter(|u| u.owner == actor && u.hp > 0);
+        let first = own(survivor).ok_or(error)?;
+        let second = own(consumed).ok_or(error)?;
+        let definition = rules.units.get(&first.kind).ok_or(error)?;
+        let domain = definition.domain;
+        if survivor == consumed
+            || first.movement.is_empty()
+            || first.kind != second.kind
+            || !military(rules, first)
+            || domain == Domain::Air
+            || definition.class == UnitClass::GiantDeathRobot
+            || player.kind == PlayerKind::CityState
+            || crate::diplomacy::is_levied_unit(game, survivor)
+            || crate::diplomacy::is_levied_unit(game, consumed)
+            || game
+                .board
+                .distance(first.plot, second.plot)
+                .is_none_or(|d| d > 1)
+        {
+            return Err(error.into());
+        }
+        let rank = match (formation(game, survivor), formation(game, consumed)) {
+            (1, 1) => Formation::CorpsOrFleet,
+            (1, 2) | (2, 1) => Formation::ArmyOrArmada,
+            _ => return Err(error.into()),
+        };
+        let civic = crate::civilization::complete::formation_civic(
+            rules,
+            player,
+            domain == Domain::Sea,
+            rank.size(),
+        );
+        if !player.civics.contains(civic) {
+            return Err(error.into());
+        }
+        Ok(Self {
+            actor,
+            survivor,
+            consumed,
+            rank,
+            domain,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            survivor,
+            consumed,
+            rank,
+            domain,
+        } = self;
+        let level = promotion_level(game, survivor).max(promotion_level(game, consumed));
+        let keep_source_experience = inherited_experience_percent(rules, game, consumed)
+            > inherited_experience_percent(rules, game, survivor);
+        let source = game.units.get(consumed).unwrap();
+        // Leave the source unit intact for inheritance and escort removal.
+        let promotions = source.promotions.clone();
+        let (hp, experience, training_movement) =
+            (source.hp, source.experience, source.training_movement_bonus);
+        let dest = game.units.get_mut(survivor).unwrap();
+        dest.promotions.extend(promotions);
+        dest.experience = dest.experience.max(experience);
+        dest.training_movement_bonus = dest.training_movement_bonus.max(training_movement);
+        dest.hp = (dest.hp + hp + 1) / 2;
+        dest.mark_activity();
+        dest.movement = crate::MovementPoints::ZERO;
+        let credits =
+            free_promotion_count(game, survivor).max(free_promotion_count(game, consumed));
+        if credits > 0 {
+            game.systems
+                .tactics
+                .free_promotions
+                .insert(survivor, credits);
+        }
+        game.systems
+            .tactics
+            .promotion_levels
+            .insert(survivor, level);
+        detach_unit(rules, game, survivor);
+        crate::civilization::complete::merge_unit_effects(
+            game,
+            survivor,
+            consumed,
+            keep_source_experience,
+        );
+        crate::culture::merge_unit_effects(game, survivor, consumed, keep_source_experience);
+        crate::geography::merge_unit_effects(game, survivor, consumed);
+        remove_unit(rules, game, consumed);
+        grant_formation(rules, game, survivor, rank).expect("validated unit formation");
+        if let Some(formation) = FormationKind::from_rank(domain, rank.unit_formation()) {
+            historic_moment(game, actor, HistoricMoment::FirstFormation { formation });
+        }
+        cleanup(game);
+        vec!["tactical action completed".into()]
+    }
 }
 
 /// A persistent military formation, independent of its land/sea display name.

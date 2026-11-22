@@ -311,13 +311,32 @@ fn formation_unlock_bonus_and_escort_cleanup() {
         .unwrap()
         .civics
         .insert("nationalism".into());
-    act(&r, &mut g, cmd);
+    let c = unit(&mut g, 0, "builder", 0);
+    let d = unit(&mut g, 0, "builder", to.0);
+    for (military, civilian) in [(a, c), (b, d)] {
+        act(&r, &mut g, Command::LinkEscort { military, civilian });
+    }
+    g.units.get_mut(b).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    let reversed = Command::FormFormation { unit: b, other: a };
+    assert!(tactics::validate(&r, &g, PlayerId(0), &reversed).is_err());
+    assert!(tactics::validate(&r, &g, PlayerId(0), &cmd).is_ok());
+    assert_eq!(
+        tactics::apply(&r, &mut g, PlayerId(0), cmd),
+        ["tactical action completed"]
+    );
     assert!(!g.units.contains(b));
+    assert_eq!(g.units.get(a).unwrap().plot, PlotId(0));
+    assert_eq!(
+        g.units.get(a).unwrap().movement,
+        c6_sim::MovementPoints::ZERO
+    );
+    for id in [a, c, d] {
+        assert_eq!(tactics::escort(&g, id), None);
+    }
     assert_eq!(
         tactics::combat_bonus(&r, &g, a, None, true, tactics::AttackMethod::Melee),
         10
     );
-    let c = unit(&mut g, 0, "builder", 0);
     act(
         &r,
         &mut g,

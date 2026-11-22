@@ -918,19 +918,29 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
         .entry(consumed)
         .or_default()
         .permanent_strength = 7;
+    tactics::grant_free_promotion(&r, &mut g, survivor, 1).unwrap();
+    tactics::grant_free_promotion(&r, &mut g, consumed, 2).unwrap();
     let rng = g.rng.clone();
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
     };
-    execute(
-        &mut s,
-        Command::FormFormation {
-            unit: survivor,
-            other: consumed,
-        },
-    );
+    let actor = PlayerId(0);
+    let command = EngineCommand::System(SystemCommand::Tactics(Command::FormFormation {
+        unit: survivor,
+        other: consumed,
+    }));
+    let round = s.game.turn;
+    s.validate(actor, &command).unwrap();
+    let report = s.execute(actor, command).unwrap();
+    assert_eq!(report.events, ["tactical action completed"]);
+    assert!(report.movement.is_none());
+    assert_eq!(report.next_player, Some(actor));
+    assert_eq!(report.round, round);
     assert!(!s.game.units.contains(consumed));
+    assert_eq!(s.game.players.get(actor).unwrap().units, [survivor]);
+    assert_eq!(tactics::free_promotion_count(&s.game, survivor), 2);
+    assert_eq!(tactics::free_promotion_count(&s.game, consumed), 0);
     let merged = s.game.units.get(survivor).unwrap();
     assert_eq!(
         (
@@ -976,6 +986,7 @@ fn formation_preserves_consumed_levels_and_one_complete_experience_source() {
         },
     );
     assert_eq!(tactics::promotion_level(&s.game, survivor), 2);
+    assert_eq!(tactics::free_promotion_count(&s.game, survivor), 1);
     assert_eq!(s.game.units.get(survivor).unwrap().promotions.len(), 3);
     assert_eq!(
         serde_json::to_string(&rng).unwrap(),
