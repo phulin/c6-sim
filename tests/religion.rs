@@ -1354,6 +1354,53 @@ fn gathering_storm_beliefs_use_adjacency_housing_and_city_income() {
     assert_eq!(religion::city_yields(&r, &g, a).food, 900);
 }
 #[test]
+fn work_ethic_uses_local_followers_after_capture_and_dharma_applies_once() {
+    let (rules, mut game, city, _) = fixture();
+    let owner = PlayerId(0);
+    let captor = PlayerId(1);
+    for actor in [owner, captor] {
+        let player = game.players.get_mut(actor).unwrap();
+        player.civilization = "rome".into();
+        player.leader = "trajan".into();
+    }
+    let district = game.cities.get(city).unwrap().districts[0];
+    let plot = game.districts.get(district).unwrap().plot;
+    game.board.get_mut(plot).unwrap().owner = Some(owner);
+    game.board.get_mut(plot).unwrap().district = Some(district);
+    game.cities.get_mut(city).unwrap().territory.insert(plot);
+    let adjacent = game.board.neighbors(plot);
+    for neighbor in adjacent.iter().copied() {
+        let tile = game.board.get_mut(neighbor).unwrap();
+        tile.terrain = Terrain::Grassland;
+        tile.feature = None;
+    }
+    game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
+    let add_faith = |game: &mut Game, name: &str| {
+        game.world.religions.insert(Religion {
+            founder: captor,
+            name: name.into(),
+            beliefs: ["work_ethic".into()].into(),
+            holy_city: None,
+        })
+    };
+    let faith = add_faith(&mut game, "Work Ethic");
+    let duplicate = add_faith(&mut game, "Also Work Ethic");
+    let production = |game: &Game| religion::city_yields(&rules, game, city).production;
+    game.cities.get_mut(city).unwrap().religion_followers = [(faith, 3)].into();
+    assert_eq!(production(&game), 100);
+
+    c6_sim::engine::transfer_city(&rules, &mut game, city, captor).unwrap();
+    assert_eq!(production(&game), 100);
+    game.cities.get_mut(city).unwrap().religion_followers = [(faith, 1), (duplicate, 1)].into();
+    assert_eq!(production(&game), 0);
+
+    let player = game.players.get_mut(captor).unwrap();
+    player.civilization = "india".into();
+    player.leader = "gandhi".into();
+    assert_eq!(production(&game), 100);
+}
+
+#[test]
 fn current_worship_upkeep_applies_without_a_founded_religion_and_age_survives_capture() {
     let (r, mut g, a, b) = fixture();
     let d = g.cities.get(b).unwrap().districts[0];

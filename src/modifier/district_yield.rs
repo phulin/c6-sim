@@ -1,4 +1,4 @@
-use super::{Rule, Value, Values, YieldChannel};
+use super::{Operation, RecipientCondition, RecipientKind, Rule, Value, Values, YieldChannel};
 use crate::{
     civilization::{ContentKind, infrastructure},
     model::{City, Game},
@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::cell::LazyCell;
 
 #[derive(Clone, Copy)]
-pub(crate) enum DistrictYieldRecipient {
+pub(crate) enum DistrictYieldRecipient<'a> {
     OperationalFamilies(&'static [&'static str]),
+    OperationalFamily(&'a str),
     /// Placed specialty districts count as soon as they are present in the city.
     UnpillagedSpecialty,
 }
@@ -76,16 +77,35 @@ pub(crate) fn operating_building_adjacency_yields(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct DistrictYieldModifier {
-    pub recipient: DistrictYieldRecipient,
+pub(crate) struct DistrictYieldModifier<'a> {
+    pub recipient: DistrictYieldRecipient<'a>,
     pub operation: DistrictYieldOperation,
+}
+
+impl Rule {
+    pub(crate) fn follower_district_adjacency_copy(
+        &self,
+    ) -> Option<(&str, DistrictAdjacencyYieldCopy)> {
+        match (
+            self.recipient,
+            self.conditions.as_slice(),
+            self.operations.as_slice(),
+        ) {
+            (
+                RecipientKind::District,
+                [RecipientCondition::DistrictFamily(family)],
+                [Operation::Add(Value::DistrictAdjacencyYieldCopy(copy))],
+            ) => Some((family, *copy)),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn city_district_yields<'a>(
     rules: &Ruleset,
     game: &Game,
     city: &City,
-    modifiers: impl Iterator<Item = &'a DistrictYieldModifier> + Clone,
+    modifiers: impl Iterator<Item = DistrictYieldModifier<'a>> + Clone,
 ) -> Yields {
     if modifiers.clone().next().is_none() {
         return Yields::ZERO;
@@ -107,6 +127,9 @@ pub(crate) fn city_district_yields<'a>(
                 DistrictYieldRecipient::OperationalFamilies(families) => {
                     district_completed(district)
                         && family.is_some_and(|family| families.contains(&family))
+                }
+                DistrictYieldRecipient::OperationalFamily(required) => {
+                    district_completed(district) && *family == Some(required)
                 }
                 DistrictYieldRecipient::UnpillagedSpecialty => rules
                     .districts

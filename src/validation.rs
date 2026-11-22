@@ -793,6 +793,9 @@ fn validate_city_or_plot_condition(
         | RecipientCondition::CityPlacedSpecialtyDistricts(_) => {
             Err("modifier condition requires a supported city belief rule".into())
         }
+        RecipientCondition::DistrictFamily(_) => {
+            Err("district family condition requires a supported Follower Belief rule".into())
+        }
         RecipientCondition::SourceCityPowered => {
             Err("source city Power condition requires a supported building modifier".into())
         }
@@ -1015,6 +1018,16 @@ fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
                     |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
                 ),
             "follower belief completed Wonder modifier requires additive yields and no conditions",
+        );
+    }
+    if rule.recipient == RecipientKind::District {
+        use crate::civilization::{ContentKind, infrastructure};
+        return require(
+            rule.follower_district_adjacency_copy()
+                .is_some_and(|(family, _)| {
+                    infrastructure::root(rules, ContentKind::District, family) == Ok(family)
+                }),
+            "follower belief district modifier requires one known district family and one additive adjacency yield copy",
         );
     }
     if rule.counts_trade_route_infrastructure() {

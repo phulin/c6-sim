@@ -7,7 +7,7 @@ use crate::modifier::{
 use crate::rules::Domain;
 use std::sync::LazyLock;
 
-const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier); 3] = [
+const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier<'static>); 3] = [
     (
         Dedication::FreeInquiry,
         DistrictYieldModifier {
@@ -49,7 +49,7 @@ pub(super) fn dedication_district_yields(rules: &Ruleset, game: &Game, city: &Ci
     };
     let active = GOLDEN_DISTRICT_YIELDS
         .map(|(dedication, modifier)| era.dedications.contains(&dedication).then_some(modifier));
-    city_district_yields(rules, game, city, active.iter().flatten())
+    city_district_yields(rules, game, city, active.into_iter().flatten())
 }
 
 pub fn available_dedications(era: Era) -> Vec<Dedication> {

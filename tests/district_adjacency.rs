@@ -9,7 +9,8 @@ use c6_sim::{
     model::{City, District, Feature, Game, Improvement, Plot, Production, Religion, Terrain},
     modifier::{
         AdjacentPlotCondition, DistrictAdjacencyModifier, DistrictAdjacencyRecipient,
-        DistrictAdjacencyYieldModifier, Operation, RecipientCondition, RecipientKind, Rule, Value,
+        DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, YieldChannel,
+        Operation, RecipientCondition, RecipientKind, Rule, Value,
     },
     ordinary_content::{self, PolicyEffect},
     production::{self, ConstructionStatus},
@@ -285,6 +286,13 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
     );
 
     let lavra = add_district(&mut game, city, plot, "lavra");
+    rules.districts.get_mut("lavra").unwrap().base_yields.faith = 137;
+    game.districts
+        .get_mut(lavra)
+        .unwrap()
+        .buildings
+        .install("shrine".into());
+    let baseline = query::city_yields(&rules, &game, city);
     let religion = game.world.religions.insert(Religion {
         founder: OWNER,
         name: "Test Faith".into(),
@@ -296,16 +304,132 @@ fn typed_pantheon_adjacency_is_shared_by_placement_and_work_ethic() {
         .unwrap()
         .religion_followers
         .insert(religion, 1);
-    assert_eq!(
-        c6_sim::religion::city_yields(&rules, &game, city).production,
-        450
-    );
+    let expected = Yields {
+        production: 450,
+        ..Yields::ZERO
+    };
+    let mut legacy_rules = rules.clone();
+    // An authored effect in a different channel still leaves the stock adjacency copy active.
+    legacy_rules
+        .beliefs
+        .get_mut("work_ethic")
+        .unwrap()
+        .modifier_rules = rules.beliefs["religious_community"].modifier_rules.clone();
+    let encoded = serde_json::to_string(&rules).unwrap();
+    let decoded: Ruleset = serde_json::from_str(&encoded).unwrap();
+    for rulebook in [&rules, &legacy_rules, &decoded] {
+        assert_eq!(
+            c6_sim::religion::city_yields(rulebook, &game, city),
+            expected
+        );
+        assert_eq!(
+            query::city_yields(rulebook, &game, city) - baseline,
+            expected
+        );
+        assert_eq!(
+            query::starting_district_adjacency(rulebook, &game, plot, "lavra"),
+            Yields {
+                faith: 225,
+                ..Yields::ZERO
+            }
+        );
+        assert_eq!(
+            query::district_adjacency(rulebook, &game, plot, "lavra"),
+            Yields {
+                faith: 450,
+                ..Yields::ZERO
+            }
+        );
+    }
 
+    let mut sim = Simulator {
+        rules: Arc::new(decoded),
+        game: game.clone(),
+    };
+    for command in [
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    ] {
+        sim.execute(OWNER, command).unwrap();
+    }
+    let current = query::city_yields(&sim.rules, &sim.game, city).production;
+    let expected_progress = query::production_yield(&sim.rules, &sim.game, city, current);
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(production::progress(&sim.game, city), expected_progress);
+
+    game.districts.get_mut(lavra).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!(
+        c6_sim::religion::city_yields(&rules, &game, city),
+        Yields::ZERO
+    );
+    game.districts.get_mut(lavra).unwrap().construction = ConstructionStatus::Complete;
     game.districts.get_mut(lavra).unwrap().pillaged = true;
     assert_eq!(
-        c6_sim::religion::city_yields(&rules, &game, city).production,
-        0
+        c6_sim::religion::city_yields(&rules, &game, city),
+        Yields::ZERO
     );
+}
+
+#[test]
+fn follower_adjacency_copy_rules_override_stock_and_validate_their_scope() {
+    let (mut rules, mut game, city, plot, adjacent) = fixture();
+    add_district(&mut game, city, plot, "holy_site");
+    game.board.get_mut(adjacent[0]).unwrap().terrain = Terrain::Mountain;
+    let religion = game.world.religions.insert(Religion {
+        founder: OWNER,
+        name: "Test Faith".into(),
+        beliefs: ["work_ethic".into()].into(),
+        holy_city: Some(city),
+    });
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+
+    let copy = Operation::Add(Value::DistrictAdjacencyYieldCopy(
+        DistrictAdjacencyYieldCopy {
+            source: YieldChannel::Faith,
+            target: YieldChannel::Culture,
+        },
+    ));
+    let authored = Rule {
+        recipient: RecipientKind::District,
+        conditions: vec![RecipientCondition::DistrictFamily("holy_site".into())],
+        operations: vec![copy],
+    };
+    assert_eq!(rules.beliefs["work_ethic"].modifier_rules.len(), 1);
+    rules.beliefs.get_mut("work_ethic").unwrap().modifier_rules = vec![authored.clone()];
+    c6_sim::validation::validate_game(&rules, &game).unwrap();
+    assert_eq!(
+        c6_sim::religion::city_yields(&rules, &game, city),
+        Yields {
+            culture: 100,
+            ..Yields::ZERO
+        }
+    );
+
+    for (family, operation) in [
+        ("missing", copy),
+        ("lavra", copy),
+        ("holy_site", Operation::Add(Value::Production(100))),
+    ] {
+        rules.beliefs.get_mut("work_ethic").unwrap().modifier_rules = vec![Rule {
+            conditions: vec![RecipientCondition::DistrictFamily(family.into())],
+            operations: vec![operation],
+            ..authored.clone()
+        }];
+        let error = c6_sim::validation::validate_game(&rules, &game).unwrap_err();
+        assert!(error.starts_with("belief \"work_ethic\" modifier rule [0]"));
+    }
 }
 
 #[test]

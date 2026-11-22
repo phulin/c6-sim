@@ -6,9 +6,11 @@ use crate::civilization::{
 use crate::culture::Class;
 use crate::modifier::{
     AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
-    DistrictAdjacencyYieldModifier, ItemProductionModifier, ItemProductionSelector, Operation,
-    Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, TradeRouteCondition,
-    TradeRouteContext, Value, Values, YieldChannel,
+    DistrictAdjacencyYieldCopy, DistrictAdjacencyYieldModifier, DistrictYieldModifier,
+    DistrictYieldOperation, DistrictYieldRecipient, ItemProductionModifier,
+    ItemProductionSelector, Operation, Recipient, RecipientCondition, RecipientFacts,
+    RecipientKind, Rule, TradeRouteCondition, TradeRouteContext, Value, Values,
+    YieldChannel, city_district_yields,
 };
 use crate::ordinary_content::{CityCondition, operating_building_definitions};
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
@@ -350,6 +352,23 @@ fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
     }
 }
 
+fn stock_follower_district_rule(key: &str) -> Option<&'static Rule> {
+    static WORK_ETHIC: LazyLock<Rule> = LazyLock::new(|| Rule {
+        recipient: RecipientKind::District,
+        conditions: vec![RecipientCondition::DistrictFamily("holy_site".into())],
+        operations: vec![Operation::Add(Value::DistrictAdjacencyYieldCopy(
+            DistrictAdjacencyYieldCopy {
+                source: YieldChannel::Faith,
+                target: YieldChannel::Production,
+            },
+        ))],
+    });
+    match key {
+        "work_ethic" => Some(&WORK_ETHIC),
+        _ => None,
+    }
+}
+
 fn stock_trade_route_belief_rules(key: &str) -> &'static [Rule] {
     static RELIGIOUS_COMMUNITY: LazyLock<[Rule; 2]> = LazyLock::new(|| {
         let rule = |recipient| Rule {
@@ -436,13 +455,15 @@ pub fn install_rules(rules: &mut Ruleset) {
                 .into_iter()
                 .chain(stock_city_belief_rules(b.key))
                 .chain(stock_trade_route_belief_rules(b.key))
+                .chain(stock_follower_district_rule(b.key))
                 .filter(|rule| {
                     rule.conditions.iter().all(|condition| match condition {
                         RecipientCondition::OperatingImprovement(kind) => {
                             rules.improvements.contains_key(kind)
                         }
                         RecipientCondition::CityOperatingDistrictOnRiver(kind)
-                        | RecipientCondition::TradeRouteDistrictFamily(kind) => {
+                        | RecipientCondition::TradeRouteDistrictFamily(kind)
+                        | RecipientCondition::DistrictFamily(kind) => {
                             rules.districts.contains_key(kind)
                         }
                         RecipientCondition::City(condition) => {
@@ -686,17 +707,7 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
         y += adjustments.add.yields;
     }
     benefits.add_intrinsic_building_yields(city, &mut y);
-    if benefits.includes("work_ethic") {
-        for &id in &c.districts {
-            if let Some(d) = game.districts.get(id).filter(|d| {
-                district_is(rules, &d.kind, "holy_site")
-                    && crate::production::district_operational(d)
-            }) {
-                let normal = crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
-                y.production += normal;
-            }
-        }
-    }
+    y += city_district_yields(rules, game, c, benefits.district_yield_modifiers());
     y
 }
 
@@ -887,7 +898,7 @@ pub fn unsupported_beliefs() -> Vec<Belief> {
 pub(crate) fn represented_religions<'a>(
     game: &'a Game,
     city: &'a City,
-) -> impl Iterator<Item = &'a Religion> {
+) -> impl Iterator<Item = &'a Religion> + Clone {
     city.religion_followers
         .iter()
         .filter_map(|(&id, &count)| (count > 0).then(|| game.world.religions.get(id)).flatten())
@@ -921,7 +932,7 @@ impl<'a> FollowerBenefits<'a> {
         }
     }
 
-    fn active_religions(&self) -> impl Iterator<Item = &'a Religion> {
+    fn active_religions(&self) -> impl Iterator<Item = &'a Religion> + Clone {
         self.majority.into_iter().chain(
             self.dharma
                 .then(|| represented_religions(self.game, self.city))
@@ -937,13 +948,40 @@ impl<'a> FollowerBenefits<'a> {
             && definition(key).is_some_and(|belief| belief.category == Category::Follower)
     }
 
-    fn active_definitions(&self) -> impl Iterator<Item = (&'static str, &'a BeliefDef)> {
+    fn active_definitions(&self) -> impl Iterator<Item = (&'static str, &'a BeliefDef)> + Clone {
         let mut seen = BTreeSet::new();
         self.active_religions()
             .flat_map(|religion| &religion.beliefs)
             .filter_map(|key| follower_catalog_key(key))
             .filter(move |&key| !self.dharma || seen.insert(key))
             .filter_map(|key| Some((key, self.rules.beliefs.get(key)?)))
+    }
+
+    fn district_yield_modifiers(&self) -> impl Iterator<Item = DistrictYieldModifier<'a>> + Clone {
+        self.active_definitions().flat_map(|(key, belief)| {
+            let mut authored = belief
+                .modifier_rules
+                .iter()
+                .filter_map(Rule::follower_district_adjacency_copy);
+            let first = authored.next();
+            // Older definitions can supply rules in other channels and omit this stock rule.
+            let fallback = if first.is_none() {
+                stock_follower_district_rule(key).and_then(Rule::follower_district_adjacency_copy)
+            } else {
+                None
+            };
+            first
+                .into_iter()
+                .chain(authored)
+                .chain(fallback)
+                .map(|(family, copy)| DistrictYieldModifier {
+                    recipient: DistrictYieldRecipient::OperationalFamily(family),
+                    operation: DistrictYieldOperation::CopyAdjacency {
+                        source: copy.source,
+                        target: copy.target,
+                    },
+                })
+        })
     }
 
     fn modifier_rules(

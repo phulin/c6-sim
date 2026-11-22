@@ -171,6 +171,8 @@ pub enum RecipientCondition {
     VolcanicSoil,
     /// Each alternative is a conjunction. The rule applies once if any alternative matches.
     AnyOf(Vec<Vec<RecipientCondition>>),
+    /// Matches an operating district recipient from this district family.
+    DistrictFamily(Key),
     /// An operating district of this family in the recipient city abuts a river.
     CityOperatingDistrictOnRiver(Key),
     /// Counts placed specialty districts, including unfinished or pillaged districts.
