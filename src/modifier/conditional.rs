@@ -55,6 +55,8 @@ pub enum RecipientCondition {
     UnitClass(UnitClass),
     /// Matches the unit's current definition key.
     UnitKind(Key),
+    /// Matches units whose installed definition can build improvements.
+    UnitCanImprove,
     ExcludesFeature(Feature),
     HasFeature(Feature),
     Lake,
@@ -116,6 +118,8 @@ pub enum Value {
     },
     /// Whole Trade Route slots.
     TradeCapacity(u32),
+    /// Additional whole build charges.
+    BuildCharges(u32),
 }
 
 impl Value {
@@ -175,7 +179,7 @@ impl WonderChannel {
         match self {
             Self::All => !matches!(
                 value,
-                Value::GreatPersonPoints { .. } | Value::TradeCapacity(_)
+                Value::GreatPersonPoints { .. } | Value::TradeCapacity(_) | Value::BuildCharges(_)
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -200,6 +204,22 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// The caller selects units that can improve and share the wonder owner's identity.
+    pub(crate) fn owner_builder_charges(&self) -> impl Iterator<Item = u32> + '_ {
+        use RecipientCondition::{SameOwner, UnitCanImprove};
+        let targets_builders = self.recipient == RecipientKind::Unit
+            && matches!(
+                self.conditions.as_slice(),
+                [SameOwner, UnitCanImprove] | [UnitCanImprove, SameOwner]
+            );
+        self.operations
+            .iter()
+            .filter_map(move |operation| match operation {
+                Operation::Add(Value::BuildCharges(amount)) if targets_builders => Some(*amount),
+                _ => None,
+            })
+    }
+
     /// The caller resolves the source's live owner before applying these slots.
     pub(crate) fn owner_trade_capacity(&self) -> impl Iterator<Item = u32> + '_ {
         let targets_owner = self.recipient == RecipientKind::Player
@@ -322,7 +342,8 @@ impl Values {
             | Value::Movement(_)
             | Value::StartMovement(_)
             | Value::GreatPersonPoints { .. }
-            | Value::TradeCapacity(_) => return,
+            | Value::TradeCapacity(_)
+            | Value::BuildCharges(_) => return,
         };
         *total = total.saturating_add(amount);
     }

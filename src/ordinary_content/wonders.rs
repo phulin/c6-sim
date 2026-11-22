@@ -845,8 +845,18 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Land, Flat, Terrain(crate::model::Terrain::Desert)],
             amenities: 0,
-            effects: vec![WonderEffect::BuilderCharges(1)],
-            modifier_rules: vec![local_city_modifier(vec![Add(Value::Culture(200))])],
+            effects: vec![],
+            modifier_rules: vec![
+                local_city_modifier(vec![Add(Value::Culture(200))]),
+                Rule {
+                    recipient: RecipientKind::Unit,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::UnitCanImprove,
+                    ],
+                    operations: vec![Add(Value::BuildCharges(1))],
+                },
+            ],
             grants: vec![WonderGrant::Unit("builder".into(), 1)],
         },
         WonderRule {

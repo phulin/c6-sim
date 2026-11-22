@@ -1622,20 +1622,23 @@ pub(super) fn spawn_unit_with_origin(
     crate::tactics::on_unit_created(rules, game, id);
     crate::civilization::complete::unit_created(rules, game, id, home, source);
     if rules.units[key].can_improve {
-        let mut bonus = crate::ordinary_content::builder_charges(rules, game, actor);
+        let mut bonus = crate::ordinary_content::record_builder_wonder_charge(rules, game, id);
         if matches!(
             source,
             ProductionSource::Production | ProductionSource::Purchase
         ) {
-            bonus += crate::ordinary_content::trained_builder_charges(rules, game, actor);
+            bonus = bonus.saturating_add(crate::ordinary_content::trained_builder_charges(
+                rules, game, actor,
+            ));
         }
-        game.units.get_mut(id).unwrap().charges += bonus;
-        crate::ordinary_content::record_builder_wonder_charge(rules, game, id);
+        let unit = game.units.get_mut(id).unwrap();
+        unit.charges = unit.charges.saturating_add(bonus);
     }
     if let Some(city) = home {
         if rules.units[key].can_improve {
-            game.units.get_mut(id).unwrap().charges +=
-                crate::diplomacy::builder_charges(game, city);
+            let bonus = crate::diplomacy::builder_charges(game, city);
+            let unit = game.units.get_mut(id).unwrap();
+            unit.charges = unit.charges.saturating_add(bonus);
         }
         if matches!(
             source,

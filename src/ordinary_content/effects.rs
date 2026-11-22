@@ -532,16 +532,25 @@ pub fn unit_maintenance_reduction(rules: &Ruleset, game: &Game, actor: PlayerId)
         .sum()
 }
 pub fn builder_charges(rules: &Ruleset, game: &Game, actor: PlayerId) -> u32 {
-    wonder_effects(rules, game, actor)
-        .filter_map(|(_, _, e)| {
-            if let WonderEffect::BuilderCharges(n) = *e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum()
+    owned_wonder_definitions(rules, game, actor)
+        .filter_map(|(_, _, definition)| wonder_builder_charges(definition))
+        .fold(0, u32::saturating_add)
 }
+
+/// A zero-valued source is still present for creation-time ledger records.
+pub(crate) fn wonder_builder_charges(wonder: &WonderDef) -> Option<u32> {
+    let mut amounts = wonder
+        .modifier_rules
+        .iter()
+        .flat_map(crate::modifier::Rule::owner_builder_charges)
+        .chain(wonder.effects.iter().filter_map(|effect| match effect {
+            WonderEffect::BuilderCharges(amount) => Some(*amount),
+            _ => None,
+        }));
+    let first = amounts.next()?;
+    Some(amounts.fold(first, u32::saturating_add))
+}
+
 pub fn trained_builder_charges(rules: &Ruleset, game: &Game, actor: PlayerId) -> u32 {
     active_policy_effects(rules, game, actor)
         .filter_map(|e| {

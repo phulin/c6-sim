@@ -171,11 +171,7 @@ fn complete_wonder(
         })
         .sum();
     game.players.get_mut(actor).unwrap().unassigned_envoys += envoys;
-    if wonder
-        .effects
-        .iter()
-        .any(|e| matches!(e, WonderEffect::BuilderCharges(_)))
-    {
+    if wonder_builder_charges(wonder).is_some() {
         grant_existing_builder_charges(rules, game, actor, city);
     }
     for grant in &wonder.grants {
@@ -445,43 +441,45 @@ pub fn pending_unit_grants(game: &Game, actor: PlayerId) -> Vec<PendingUnitGrant
         .collect()
 }
 
-/// Record each installed source already included by the unit factory.
-pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: UnitId) {
-    if let Some(u) = game.units.get(unit) {
-        for (key, city) in &game.world.wonders {
-            if game.cities.get(*city).is_some_and(|c| c.owner == u.owner)
-                && rules.wonders.get(key).is_some_and(|w| {
-                    w.effects
-                        .iter()
-                        .any(|e| matches!(e, WonderEffect::BuilderCharges(_)))
-                })
-            {
-                game.systems
-                    .ordinary_content
-                    .builder_charged_units
-                    .entry(key.clone())
-                    .or_default()
-                    .insert(unit);
-            }
+/// Record newly credited sources and return the charges to add in the unit factory.
+pub fn record_builder_wonder_charge(rules: &Ruleset, game: &mut Game, unit: UnitId) -> u32 {
+    let Some(recipient) = game.units.get(unit) else {
+        return 0;
+    };
+    if !rules
+        .units
+        .get(&recipient.kind)
+        .is_some_and(|definition| definition.can_improve)
+    {
+        return 0;
+    }
+    let mut total = 0u32;
+    let ledger = &mut game.systems.ordinary_content.builder_charged_units;
+    for (key, city) in &game.world.wonders {
+        if game
+            .cities
+            .get(*city)
+            .is_some_and(|c| c.owner == recipient.owner)
+            && let Some(amount) = rules.wonders.get(key).and_then(wonder_builder_charges)
+            && ledger.entry(key.clone()).or_default().insert(unit)
+        {
+            total = total.saturating_add(amount);
         }
     }
+    total
 }
+
 fn grant_existing_builder_charges(rules: &Ruleset, game: &mut Game, actor: PlayerId, city: CityId) {
+    if game.cities.get(city).is_none_or(|host| host.owner != actor) {
+        return;
+    }
     for (key, &source) in &game.world.wonders {
         if source != city {
             continue;
         }
-        let Some(def) = rules.wonders.get(key) else {
+        let Some(amount) = rules.wonders.get(key).and_then(wonder_builder_charges) else {
             continue;
         };
-        let amount = def
-            .effects
-            .iter()
-            .filter_map(|effect| match effect {
-                WonderEffect::BuilderCharges(amount) => Some(*amount),
-                _ => None,
-            })
-            .sum::<u32>();
         if amount == 0 {
             continue;
         }

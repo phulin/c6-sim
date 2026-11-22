@@ -676,14 +676,11 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
         )?;
     }
     for (key, units) in &game.systems.ordinary_content.builder_charged_units {
-        let source_exists = rules.wonders.get(key).is_some_and(|definition| {
-            definition.effects.iter().any(|effect| {
-                matches!(
-                    effect,
-                    crate::ordinary_content::WonderEffect::BuilderCharges(_)
-                )
-            })
-        });
+        let source_exists = rules
+            .wonders
+            .get(key)
+            .and_then(crate::ordinary_content::wonder_builder_charges)
+            .is_some();
         require(
             source_exists && units.iter().all(|&unit| game.units.contains(unit)),
             "invalid wonder builder-charge record",
@@ -791,6 +788,7 @@ fn validate_city_or_plot_condition(
         | RecipientCondition::UnitDomain(_)
         | RecipientCondition::UnitClass(_)
         | RecipientCondition::UnitKind(_)
+        | RecipientCondition::UnitCanImprove
         | RecipientCondition::Fact(Condition::UnitClass(_)) => {
             Err("modifier condition requires a unit recipient".into())
         }
@@ -942,12 +940,17 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
         );
     }
     if rule.recipient == RecipientKind::Unit {
+        if !rule.operations.is_empty()
+            && rule.owner_builder_charges().count() == rule.operations.len()
+        {
+            return Ok(());
+        }
         return require(
             rule.is_unit_movement_rule(rules)
                 && rule
                     .conditions
                     .contains(&RecipientCondition::UnitDomain(Domain::Sea)),
-            "wonder unit modifier requires additive Movement, an explicit Sea domain, and supported recipient conditions",
+            "wonder unit modifier requires additive BuildCharges with SameOwner and UnitCanImprove, or additive Movement with an explicit Sea domain and supported recipient conditions",
         );
     }
     require(
