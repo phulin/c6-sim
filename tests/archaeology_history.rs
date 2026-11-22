@@ -3,7 +3,7 @@ use c6_sim::{
     culture::{self, ArtifactType, Site, SiteHistory, SiteHistorySource, SiteKind},
     engine::{self, AttackMode, AttackTarget, Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
-    model::{Era, Game, Improvement, OriginalVegetation, Terrain, Unit},
+    model::{Era, Game, Improvement, OriginalVegetation, Player, PlayerKind, Terrain, Unit},
     npc,
     rules::Ruleset,
     setup::{GameConfig, StartEra, new_game},
@@ -366,4 +366,42 @@ fn later_start_materializes_fallback_from_inherited_civics() {
             .values()
             .all(|site| site.era == Era::Information && site.civilizations.len() == 1)
     );
+}
+
+#[test]
+fn actual_outpost_clear_archives_the_actor_before_deferred_dispatch() {
+    let mut sim = flat_match();
+    let barbarian = sim.game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        civilization: "barbarian".into(),
+        ..Default::default()
+    });
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, barbarian);
+    let plot = PlotId(101);
+    npc::place_camp(&mut sim.game, plot).unwrap();
+    let scout = unit(&mut sim.game, ACTOR, plot, "scout", 100);
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Classical;
+    assert!(c6_sim::tactics::clear_outpost(
+        &sim.rules,
+        &mut sim.game,
+        scout,
+        plot
+    ));
+    assert!(sim.game.systems.culture.site_history.is_empty());
+    sim.game.players.get_mut(ACTOR).unwrap().era = Era::Medieval;
+    assert!(!c6_sim::tactics::clear_outpost(
+        &sim.rules,
+        &mut sim.game,
+        scout,
+        plot
+    ));
+    grant_civic(&mut sim, "natural_history", plot);
+    let site = observed_site(&sim, ACTOR, plot).unwrap();
+    let provenance = site.provenance.unwrap();
+    assert_eq!(provenance.artifact_type, ArtifactType::BarbarianOutpost);
+    assert_eq!(provenance.actor.civilization, ACTOR);
+    assert_eq!(provenance.actor.era, Era::Classical);
+    assert!(provenance.target.is_none());
+    assert_eq!(site.civilizations, [ACTOR]);
 }

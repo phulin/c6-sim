@@ -483,7 +483,6 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
     };
     let p = s.game.players.get_mut(A).unwrap();
     p.pantheon = Some("initiation_rites".into());
-    p.era = Era::Classical;
     p.technologies.insert("pottery".into());
     p.civics.insert("code_of_laws".into());
     p.civics.insert("craftsmanship".into());
@@ -557,8 +556,6 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
         )
         .unwrap();
     assert!(predecessor < clearing && clearing < completed);
-    // The archaeology hook consumes the era captured before deferred effects.
-    s.game.players.get_mut(A).unwrap().era = Era::Medieval;
     // Any normal Simulator command settles trusted queued hooks before publishing.
     let spare = s
         .game
@@ -572,16 +569,6 @@ fn clearing_producer_preserves_callback_state_and_research_event_fifo() {
         .unwrap();
     s.execute(A, Command::SkipUnit { unit: spare }).unwrap();
     assert_eq!(d::effective_envoys(&s.game, A, CS), 1);
-    let history = s.game.systems.culture.site_history[&plot];
-    assert_eq!(history.actor_era, Some(Era::Classical));
-    let site = c6_sim::culture::Site::from(history);
-    let provenance = site.provenance.unwrap();
-    assert_eq!(
-        provenance.artifact_type,
-        c6_sim::culture::ArtifactType::BarbarianOutpost
-    );
-    assert_eq!(provenance.actor.civilization, A);
-    assert!(provenance.target.is_none());
     assert!(!c6_sim::tactics::clear_outpost(
         &s.rules,
         &mut s.game,
