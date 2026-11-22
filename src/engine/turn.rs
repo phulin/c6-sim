@@ -93,6 +93,10 @@ pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
 fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
     crate::government::begin_activation(game, actor);
     game.active_player = actor;
+    let cities = game.players.get(actor).unwrap().cities.clone();
+    for city in cities {
+        crate::production::release_wonder_salvage(game, city);
+    }
     emit_game_event(game, GameEvent::TurnStarted { actor });
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
@@ -155,7 +159,7 @@ fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: 
 struct CitySettlement {
     id: CityId,
     yields: Yields,
-    selected_production_yield: i32,
+    selected_production_percent: i64,
 }
 
 fn settle_cities_and_income(
@@ -186,7 +190,7 @@ fn settle_cities_and_income(
         .map(|(id, yields)| CitySettlement {
             id,
             yields,
-            selected_production_yield: query::production_yield(rules, game, id, yields.production),
+            selected_production_percent: query::production_percent(rules, game, id),
         })
         .collect();
     let policy = crate::ordinary_content::policy_recurring_yields(rules, game, actor);
@@ -208,7 +212,7 @@ fn settle_cities_and_income(
     for CitySettlement {
         id,
         yields,
-        selected_production_yield,
+        selected_production_percent,
     } in settlements
     {
         if !game.cities.contains(id) {
@@ -257,8 +261,14 @@ fn settle_cities_and_income(
                 .is_some_and(|p| crate::fortifications::recovery(rules, p))
                 && crate::fortifications::recovery_gate(rules, game, id).is_err();
             if !paused {
-                crate::production::add(rules, game, id, selected_production_yield.max(0))
-                    .expect("valid production bank");
+                crate::production::add_modified(
+                    rules,
+                    game,
+                    id,
+                    yields.production.max(0),
+                    selected_production_percent,
+                )
+                .expect("valid production bank");
             }
         }
         match super::resolve_city_production(rules, game, id, events) {

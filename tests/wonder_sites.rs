@@ -12,13 +12,17 @@ use c6_sim::{
 use std::sync::Arc;
 
 fn fixture() -> (Ruleset, Game, PlayerId, CityId, PlotId) {
+    fixture_with_players(2)
+}
+
+fn fixture_with_players(major_players: u32) -> (Ruleset, Game, PlayerId, CityId, PlotId) {
     let rules = Ruleset::stock();
     let game = new_game(
         &rules,
         GameConfig {
             width: 20,
             height: 14,
-            major_players: 2,
+            major_players,
             city_states: 0,
             barbarians: false,
             tribal_villages: false,
@@ -28,6 +32,11 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, PlotId) {
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     let actor = sim.game.active_player;
+    let (city, plot) = found_pyramids_city(&mut sim, actor);
+    (rules, sim.game, actor, city, plot)
+}
+
+fn found_pyramids_city(sim: &mut Simulator, actor: PlayerId) -> (CityId, PlotId) {
     let cmd = sim
         .decision()
         .legal_commands
@@ -68,8 +77,8 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, PlotId) {
     player.technologies.insert("masonry".into());
     player.research.selected = Some("pottery".into());
     player.civic_research.selected = Some("code_of_laws".into());
-    visibility::refresh_visibility(&rules, &mut sim.game);
-    (rules, sim.game, actor, city, plot)
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    (city, plot)
 }
 fn wonder(kind: &str, plot: PlotId) -> Production {
     Production::Wonder {
@@ -295,7 +304,7 @@ fn race_loss_releases_switched_away_reservation_and_refunds_once() {
     let (rules, mut game, _, city, plot) = fixture();
     let order = wonder("pyramids", plot);
     select(&rules, &mut game, city, order.clone());
-    production::add(&rules, &mut game, city, 101).unwrap();
+    production::add(&rules, &mut game, city, 599).unwrap();
     select(&rules, &mut game, city, Production::Unit("scout".into()));
     production::acquisition_completed(
         &mut game,
@@ -303,7 +312,7 @@ fn race_loss_releases_switched_away_reservation_and_refunds_once() {
         &wonder("pyramids", PlotId(u32::MAX)),
     );
     assert!(!game.world.wonder_sites.contains_key(&plot));
-    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
+    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 250);
     assert!(
         game.cities
             .get(city)
@@ -317,7 +326,146 @@ fn race_loss_releases_switched_away_reservation_and_refunds_once() {
         CityId(u32::MAX),
         &wonder("pyramids", PlotId(u32::MAX)),
     );
-    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 50);
+    assert_eq!(game.cities.get(city).unwrap().production_bank.overflow, 250);
+}
+
+#[test]
+fn inactive_wonder_salvage_waits_for_activation_across_snapshot_and_transfer() {
+    use c6_sim::production::QueueEdit;
+
+    let (rules, game, loser, city, plot) = fixture_with_players(3);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let lost_wonder = wonder("pyramids", plot);
+    let order = |city, production| Command::SetProduction { city, production };
+    sim.execute(loser, order(city, lost_wonder.clone()))
+        .unwrap();
+    production::add(&sim.rules, &mut sim.game, city, 2599).unwrap();
+
+    // An unfinished alternate order keeps its own work when the Wonder is lost.
+    let scout = Production::Unit("scout".into());
+    sim.execute(loser, order(city, scout.clone())).unwrap();
+    sim.execute(loser, Command::EndTurn).unwrap();
+    let winner = sim.game.active_player;
+    let (winning_city, winning_plot) = found_pyramids_city(&mut sim, winner);
+    let rival_wonder = wonder("pyramids", winning_plot);
+    sim.execute(winner, order(winning_city, rival_wonder.clone()))
+        .unwrap();
+    let cost =
+        query::production_cost_in_city(&sim.rules, &sim.game, winning_city, &rival_wonder).unwrap();
+    production::add(&sim.rules, &mut sim.game, winning_city, cost - 1).unwrap();
+    let winning_state = sim.game.cities.get(winning_city).unwrap();
+    let stone_plot = winning_state
+        .territory
+        .iter()
+        .copied()
+        .find(|&id| {
+            id != winning_state.plot
+                && id != winning_plot
+                && sim.game.board.get(id).is_some_and(|tile| {
+                    !matches!(
+                        tile.terrain,
+                        Terrain::Coast | Terrain::Ocean | Terrain::Mountain
+                    ) && tile.district.is_none()
+                        && tile.improvement.is_none()
+                })
+                && !sim
+                    .game
+                    .systems
+                    .geography
+                    .wonders
+                    .values()
+                    .any(|w| w.tiles.contains(&id))
+        })
+        .unwrap();
+    sim.game.board.get_mut(stone_plot).unwrap().resource = Some("stone".into());
+    let builder = sim.game.units.insert(Unit {
+        owner: winner,
+        kind: "builder".into(),
+        plot: stone_plot,
+        hp: 100,
+        charges: 1,
+        movement: c6_sim::MovementPoints::from_whole(2),
+        ..Default::default()
+    });
+    sim.game
+        .players
+        .get_mut(winner)
+        .unwrap()
+        .units
+        .push(builder);
+    visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let finish = Command::HarvestResource {
+        builder,
+        city: winning_city,
+    };
+    let mut active_owner =
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    c6_sim::engine::transfer_city(&active_owner.rules, &mut active_owner.game, city, winner)
+        .unwrap();
+    active_owner
+        .execute(winner, order(city, scout.clone()))
+        .unwrap();
+    active_owner.execute(winner, finish.clone()).unwrap();
+    let bank = &active_owner.game.cities.get(city).unwrap().production_bank;
+    assert_eq!(bank.pending_wonder_salvage, 0);
+    assert_eq!(bank.overflow, 1250);
+
+    sim.execute(winner, finish).unwrap();
+    sim.execute(winner, order(winning_city, scout.clone()))
+        .unwrap();
+    sim.execute(winner, Command::EndTurn).unwrap();
+    let spacer = sim.game.active_player;
+    assert_ne!(spacer, loser);
+    assert_ne!(spacer, winner);
+
+    let bank = &sim.game.cities.get(city).unwrap().production_bank;
+    assert_eq!(bank.overflow, 0);
+    assert_eq!(bank.pending_wonder_salvage, 1250);
+    assert!(bank.investment(&lost_wonder).is_none());
+    assert!(!sim.game.world.wonder_sites.contains_key(&plot));
+    let saved = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    let mut transferred = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    let (spacer_city, _) = found_pyramids_city(&mut replay, spacer);
+    sim = replay;
+    sim.execute(spacer, order(spacer_city, scout.clone()))
+        .unwrap();
+    sim.execute(spacer, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, loser);
+    let bank = &sim.game.cities.get(city).unwrap().production_bank;
+    assert_eq!(bank.overflow, 1250);
+    assert_eq!(bank.pending_wonder_salvage, 0);
+    let retry = Command::EditProductionQueue {
+        city,
+        edit: QueueEdit::Retry,
+    };
+    let saved = sim.snapshot_json().unwrap();
+    assert!(sim.execute(loser, retry).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), saved);
+    let monument = Production::Building("monument".into());
+    sim.execute(loser, order(city, monument)).unwrap();
+    assert_eq!(production::progress(&sim.game, city), 1250);
+
+    let (spacer_city, _) = found_pyramids_city(&mut transferred, spacer);
+    c6_sim::engine::transfer_city(&transferred.rules, &mut transferred.game, city, spacer).unwrap();
+    let bank = &transferred.game.cities.get(city).unwrap().production_bank;
+    assert_eq!(bank.pending_wonder_salvage, 1250);
+    assert_eq!(bank.overflow, 0);
+    for id in [spacer_city, city] {
+        transferred
+            .execute(spacer, order(id, scout.clone()))
+            .unwrap();
+    }
+    transferred.execute(spacer, Command::EndTurn).unwrap();
+    if transferred.game.active_player == loser {
+        transferred.execute(loser, Command::EndTurn).unwrap();
+    }
+    assert_eq!(transferred.game.active_player, winner);
+    transferred.execute(winner, Command::EndTurn).unwrap();
+    assert_eq!(transferred.game.active_player, spacer);
+    let bank = &transferred.game.cities.get(city).unwrap().production_bank;
+    assert_eq!(bank.pending_wonder_salvage, 0);
+    assert_eq!(bank.overflow, 1250);
 }
 
 #[test]

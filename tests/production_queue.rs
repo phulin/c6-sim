@@ -206,6 +206,54 @@ fn paid_project_fixture() -> (Simulator, PlayerId, CityId, Production) {
 }
 
 #[test]
+fn end_turn_carries_only_raw_work_to_the_next_order() {
+    for (policy, bonus) in [("discipline", 0), ("agoge", 50)] {
+        let (mut sim, actor, city) = fixture(Ruleset::stock());
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player
+            .civics
+            .extend(["code_of_laws".into(), "craftsmanship".into()]);
+        player.civic_research.selected = Some("foreign_trade".into());
+        player.policies = [policy.into(), "god_king".into()].into();
+        let warrior = unit("warrior");
+        let next = building("monument");
+        sim.execute(actor, append(city, &warrior)).unwrap();
+        sim.execute(actor, append(city, &next)).unwrap();
+        let base = query::city_yields(&sim.rules, &sim.game, city).production;
+        let multiplier = 100 + bonus;
+        assert!(base > 100);
+        assert_eq!(
+            query::production_yield(&sim.rules, &sim.game, city, base),
+            base * multiplier / 100
+        );
+        let remaining = 101;
+        add_to_completion(&mut sim, city, -remaining);
+        sim.execute(actor, Command::EndTurn).unwrap();
+        let other = sim.game.active_player;
+        sim.execute(
+            other,
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+        sim.execute(
+            other,
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        )
+        .unwrap();
+        sim.execute(other, Command::EndTurn).unwrap();
+        assert_eq!(sim.game.active_player, actor);
+        assert_eq!(current(&sim, city).production, Some(next));
+        let raw_spent = (remaining * 100 + multiplier - 1) / multiplier;
+        assert_eq!(production::progress(&sim.game, city), base - raw_spent);
+        assert_eq!(current(&sim, city).production_bank.overflow, 0);
+    }
+}
+
+#[test]
 fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reordered() {
     let (mut sim, actor, city, project) = paid_project_fixture();
     sim.game.systems.environment.speed_percent = 67;
@@ -251,6 +299,16 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
             .is_err()
     );
     assert!(sim.decision().action_space.contains(&Command::EndTurn));
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut waiting = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    waiting.execute(actor, Command::EndTurn).unwrap();
+    assert_eq!(current(&waiting, city).production, None);
+    assert_eq!(current(&waiting, city).production_bank.overflow, 41);
+    assert_eq!(
+        current(&waiting, city).production_bank.queue,
+        [project.clone(), monument.clone()]
+    );
+
     let retry = edit(city, QueueEdit::Retry);
     sim.game
         .players

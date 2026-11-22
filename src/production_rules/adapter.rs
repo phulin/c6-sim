@@ -41,8 +41,17 @@ pub fn unit_order_production_rate(
     order: &UnitOrder,
     base: i32,
 ) -> i32 {
-    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
+    unit_order_production_percent(rules, game, city, order)
         .map_or(0, |total| production_amount(base, total))
+}
+
+pub(crate) fn unit_order_production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    order: &UnitOrder,
+) -> Option<i64> {
+    unit_production_total(rules, game, city, order.as_str(), order.formation, None)
 }
 
 pub fn unit_order_production_breakdown(

@@ -713,8 +713,15 @@ impl Plan {
                             id,
                             removal.production,
                         );
-                        let production =
-                            super::harvest::production_credit(rules, game, id, raw_production);
+                        let production = (raw_production > 0).then(|| {
+                            super::harvest::Credit::quote(
+                                rules,
+                                game,
+                                id,
+                                crate::rules::HarvestYield::Production,
+                                raw_production,
+                            )
+                        });
                         let gold = crate::congress::feature_clear_gold(
                             game,
                             feature,
@@ -734,21 +741,18 @@ impl Plan {
                             game,
                             actor,
                             id,
-                            crate::rules::HarvestYield::Food,
-                            food,
+                            super::harvest::Credit::quote(
+                                rules,
+                                game,
+                                id,
+                                crate::rules::HarvestYield::Food,
+                                food,
+                            ),
                             events,
                         );
                     }
-                    if production > 0 {
-                        super::harvest::credit_yield(
-                            rules,
-                            game,
-                            actor,
-                            id,
-                            crate::rules::HarvestYield::Production,
-                            production,
-                            events,
-                        );
+                    if let Some(production) = production {
+                        super::harvest::credit_yield(rules, game, actor, id, production, events);
                     }
                     crate::city_economy::assign_citizens(rules, game, id);
                 }

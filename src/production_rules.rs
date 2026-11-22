@@ -338,7 +338,7 @@ pub fn evaluate(context: &ProductionContext<'_>, base: i32) -> ProductionRate {
     ProductionRate::from_total(base, total, contributions)
 }
 
-fn production_amount(base: i32, total: i64) -> i32 {
+pub(crate) fn production_amount(base: i32, total: i64) -> i32 {
     (i128::from(base) * (100 + i128::from(total)) / 100)
         .clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
 }

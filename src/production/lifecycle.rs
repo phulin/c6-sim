@@ -273,27 +273,81 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
     })
 }
 
-/// Shared entry point for turn production, chops, engineers and project grants.
+/// Credit fixed work from an engineer, project or other direct grant.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
-    if amount < 0 {
+    add_credit(rules, game, city, amount, None).map(|_| ())
+}
+
+/// Credit raw recurring or harvested work using the selected item's quoted modifier.
+pub(crate) fn add_modified(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    base: i32,
+    percent: i64,
+) -> Result<i32, String> {
+    add_credit(rules, game, city, base, Some(percent))
+}
+
+fn add_credit(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    base: i32,
+    percent: Option<i64>,
+) -> Result<i32, String> {
+    if base < 0 {
         return Err("negative production credit".into());
     }
-    if game
-        .cities
-        .get(city)
-        .and_then(|c| c.production.as_ref())
+    let c = game.cities.get(city).ok_or("unknown production city")?;
+    if c.production
+        .as_ref()
         .is_some_and(|p| crate::fortifications::recovery(rules, p))
     {
-        return crate::fortifications::credit(rules, game, city, amount);
+        let amount = percent.map_or(base, |percent| {
+            let remaining = if crate::fortifications::recovery_gate(rules, game, city).is_ok() {
+                crate::fortifications::remaining_work(rules, game, city)
+            } else {
+                0
+            };
+            work_with_modifier(base, remaining, percent)
+        });
+        crate::fortifications::credit(rules, game, city, amount)?;
+        return Ok(amount);
     }
-    reconcile_city_unit_availability(rules, game, city)?;
-    let blocked = blocked_project_order(rules, game, city);
-    let c = game.cities.get_mut(city).ok_or("unknown production city")?;
+    let selection_changed = reconcile_city_unit_availability(rules, game, city)?;
+    let percent = percent.map(|quoted| {
+        if selection_changed {
+            crate::query::production_percent(rules, game, city)
+        } else {
+            quoted
+        }
+    });
+    let c = game.cities.get(city).unwrap();
     let selected = c
         .production
         .as_ref()
-        .filter(|item| !blocked && !continuous(rules, item));
-    c.production_bank.credit(selected, amount)
+        .filter(|item| !continuous(rules, item) && !blocked_project_order(rules, game, city));
+    let cost = selected
+        .filter(|_| percent.is_some())
+        .and_then(|item| crate::query::production_cost_in_city(rules, game, city, item));
+    let has_selected = selected.is_some();
+    let c = game.cities.get_mut(city).unwrap();
+    if let (Some(item), Some(cost), Some(percent)) = (&c.production, cost, percent) {
+        return c.production_bank.credit_modified(item, cost, base, percent);
+    }
+    let selected = c.production.as_ref().filter(|_| has_selected);
+    c.production_bank.credit(selected, base)?;
+    Ok(base)
+}
+
+/// Make deferred Wonder salvage available to the city's next finite order.
+pub(crate) fn release_wonder_salvage(game: &mut Game, city: CityId) {
+    if let Some(c) = game.cities.get_mut(city)
+        && c.owner == game.active_player
+    {
+        c.production_bank.release_wonder_salvage();
+    }
 }
 
 /// Consume accounting before the engine's single construction callback.
@@ -341,7 +395,7 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
         for (city, plan) in releases {
             crate::canals::release_plan(game, city, &plan);
         }
-        // Public Wiki: losing a wonder race returns half the invested production.
+        let active_player = game.active_player;
         for (_, c) in game.cities.iter_mut() {
             c.production_bank.queue.retain(
                 |queued| !matches!(queued, Production::Wonder { kind: k, .. } if k == kind),
@@ -357,10 +411,8 @@ pub fn acquisition_completed(game: &mut Game, city: CityId, item: &Production) {
                 .collect();
             for target in lost {
                 if let Some(entry) = c.production_bank.remove(&target) {
-                    c.production_bank.overflow = c
-                        .production_bank
-                        .overflow
-                        .saturating_add(entry.invested / 2);
+                    c.production_bank
+                        .record_wonder_salvage(entry.invested, c.owner == active_player);
                 }
                 if c.production.as_ref() == Some(&target) {
                     c.production = None;
@@ -602,7 +654,7 @@ fn reconcile_city_unit_availability(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     if let Some(Production::Unit(order)) = &c.production {
         let player = game
@@ -612,10 +664,10 @@ fn reconcile_city_unit_availability(
         let available = crate::unit_economy::availability(rules, player, order.as_str())
             .ok_or("unknown production unit")?;
         if !available.can_train() {
-            refresh_obsolete(rules, game, city)?;
+            return refresh_obsolete(rules, game, city);
         }
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Research events and imported/manual-state round reconciliation share this path.

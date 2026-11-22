@@ -12,8 +12,34 @@ pub(super) struct Plan<'r> {
     city: CityId,
     plot: PlotId,
     resource: &'r str,
-    yield_kind: HarvestYield,
+    credit: Credit,
+}
+
+pub(super) struct Credit {
+    kind: HarvestYield,
     amount: i32,
+    production_percent: i64,
+}
+
+impl Credit {
+    pub(super) fn quote(
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        kind: HarvestYield,
+        amount: i32,
+    ) -> Self {
+        let production_percent = if kind == HarvestYield::Production {
+            crate::query::production_percent(rules, game, city)
+        } else {
+            0
+        };
+        Self {
+            kind,
+            amount,
+            production_percent,
+        }
+    }
 }
 
 struct Site<'a> {
@@ -224,38 +250,13 @@ pub(super) fn prepare<'r>(
         },
     )?;
     let amount = scaled_credit(rules, game, actor, city, harvest.base_yield);
-    let amount = if harvest.yield_kind == HarvestYield::Production {
-        production_credit(rules, game, city, amount)
-    } else {
-        amount
-    };
     Ok(Plan {
         builder,
         city,
         plot: unit.plot,
         resource,
-        yield_kind: harvest.yield_kind,
-        amount,
+        credit: Credit::quote(rules, game, city, harvest.yield_kind, amount),
     })
-}
-
-/// Item bonuses help finish the current investment and never multiply its raw overflow.
-pub(super) fn production_credit(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i32 {
-    let Some(item) = game.cities.get(city).and_then(|c| c.production.as_ref()) else {
-        return base;
-    };
-    if crate::production::continuous(rules, item)
-        || crate::production::blocked_project_order(rules, game, city)
-    {
-        return base;
-    }
-    let Some(cost) = crate::query::production_cost_in_city(rules, game, city, item) else {
-        return base;
-    };
-    let remaining = cost
-        .saturating_sub(crate::production::progress(game, city))
-        .max(0);
-    crate::query::production_yield(rules, game, city, base).min(base.max(remaining))
 }
 
 /// Project neutral own-unit and visible local work restrictions once.
@@ -337,19 +338,12 @@ impl Plan<'_> {
     ) {
         game.board.get_mut(self.plot).unwrap().resource = None;
         super::actions::consume_charge(rules, game, self.builder);
-        credit_yield(
-            rules,
-            game,
-            actor,
-            self.city,
-            self.yield_kind,
-            self.amount,
-            events,
-        );
+        let kind = self.credit.kind;
+        let amount = credit_yield(rules, game, actor, self.city, self.credit, events);
         crate::city_economy::assign_citizens(rules, game, self.city);
         events.push(format!(
-            "Harvested {} for {} hundredths of {:?}",
-            self.resource, self.amount, self.yield_kind
+            "Harvested {} for {amount} hundredths of {kind:?}",
+            self.resource
         ));
     }
 }
@@ -376,10 +370,14 @@ pub(super) fn credit_yield(
     game: &mut Game,
     actor: PlayerId,
     city: CityId,
-    kind: HarvestYield,
-    amount: i32,
+    credit: Credit,
     events: &mut Vec<String>,
-) {
+) -> i32 {
+    let Credit {
+        kind,
+        amount,
+        production_percent,
+    } = credit;
     match kind {
         HarvestYield::Food => {
             let population = game.cities.get(city).unwrap().population;
@@ -391,12 +389,16 @@ pub(super) fn credit_yield(
             }
         }
         HarvestYield::Production => {
-            crate::production::add(rules, game, city, amount).expect("validated production bank");
+            let credited =
+                crate::production::add_modified(rules, game, city, amount, production_percent)
+                    .expect("validated production bank");
             super::complete_city_production(rules, game, city, events);
+            return credited;
         }
         HarvestYield::Gold => {
             let player = game.players.get_mut(actor).unwrap();
             player.add_generated_gold_saturating(amount);
         }
     }
+    amount
 }

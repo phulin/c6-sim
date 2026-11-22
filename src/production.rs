@@ -26,6 +26,9 @@ pub enum ConstructionStatus {
 pub struct ProductionBank {
     pub investments: Vec<ProductionInvestment>,
     pub overflow: i32,
+    /// Lost Wonder work stays with the city until its owner's next activation.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pending_wonder_salvage: i32,
     /// Future directives in execution order; the city's active order is separate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Production>,
@@ -38,6 +41,26 @@ pub struct ProductionInvestment {
     /// Historical acquisition payment. Resuming never charges it again.
     pub upfront_resources: BTreeMap<Key, i32>,
     pub started_turn: u32,
+}
+
+fn is_zero(amount: &i32) -> bool {
+    *amount == 0
+}
+
+/// Convert only the raw work spent on the selected item to its effective rate.
+fn work_with_modifier(base: i32, remaining: i32, percent: i64) -> i32 {
+    if remaining == 0 {
+        return base;
+    }
+    let scaled = crate::production_rules::production_amount(base, percent).max(0);
+    if scaled < remaining {
+        return scaled;
+    }
+    // Work is measured in hundredths. Round the raw cost up to the
+    // smallest credit that would cover the remaining effective cost.
+    let multiplier = 100 + i128::from(percent);
+    let needed = (i128::from(remaining) * 100 + multiplier - 1) / multiplier;
+    remaining.saturating_add(base - needed as i32)
 }
 
 impl ProductionBank {
@@ -66,6 +89,37 @@ impl ProductionBank {
             self.overflow = self.overflow.saturating_add(amount);
         }
         Ok(())
+    }
+
+    /// Apply the selected item's modifier to the work it consumes.
+    pub(super) fn credit_modified(
+        &mut self,
+        item: &Production,
+        cost: i32,
+        base: i32,
+        percent: i64,
+    ) -> Result<i32, String> {
+        let remaining = cost.saturating_sub(self.invested(item)).max(0);
+        let amount = work_with_modifier(base, remaining, percent);
+        self.credit(Some(item), amount)?;
+        Ok(amount)
+    }
+
+    pub(super) fn record_wonder_salvage(&mut self, invested: i32, owner_active: bool) {
+        // First keep whole invested Production, then return half in hundredths.
+        let amount = invested / 100 * 50;
+        let bank = if owner_active {
+            &mut self.overflow
+        } else {
+            &mut self.pending_wonder_salvage
+        };
+        *bank = bank.saturating_add(amount);
+    }
+
+    pub(super) fn release_wonder_salvage(&mut self) {
+        self.overflow = self
+            .overflow
+            .saturating_add(std::mem::take(&mut self.pending_wonder_salvage));
     }
 
     /// Overflow is consumed by the next selected finite commitment, once.
@@ -114,6 +168,9 @@ impl ProductionBank {
     pub fn validate(&self) -> Result<(), String> {
         if self.overflow < 0 {
             return Err("negative production overflow".into());
+        }
+        if self.pending_wonder_salvage < 0 {
+            return Err("invalid pending Wonder salvage".into());
         }
         for (index, entry) in self.investments.iter().enumerate() {
             if entry.invested < 0 || entry.upfront_resources.values().any(|amount| *amount <= 0) {

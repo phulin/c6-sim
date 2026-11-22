@@ -292,7 +292,7 @@ fn sea_resources_use_celestial_navigation_and_yield_types() {
 
 #[test]
 fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
-    for remaining in [1000, 3000, 9000] {
+    for remaining in [1001, 3000, 9000] {
         let (mut sim, actor, city, builder, plot) = fixture("stone");
         sim.game.units.get_mut(builder).unwrap().charges = 1;
         // A large neutral item and an installed custom +100% production policy.
@@ -327,8 +327,11 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
         let base = amount(&sim, actor, "stone");
         let modified = query::production_yield(&sim.rules, &sim.game, city, base);
         assert_eq!(modified, base * 2);
-        let credited = modified.min(base.max(remaining));
-        let progress = 10000 - remaining + credited;
+        let progress = if modified < remaining {
+            10000 - remaining + modified
+        } else {
+            10000 + base - (remaining + 1) / 2
+        };
         sim.execute(actor, command(builder, city)).unwrap();
         assert!(sim.game.units.get(builder).is_none());
         assert!(

@@ -1922,19 +1922,24 @@ pub fn trade_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
 /// Production-only bonuses are evaluated against the selected item, so unit policies
 /// cannot multiply unrelated city yields or district construction.
 pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -> i32 {
+    crate::production_rules::production_amount(base, production_percent(rules, game, city))
+}
+
+pub(crate) fn production_percent(rules: &Ruleset, game: &Game, city: CityId) -> i64 {
     let Some(c) = game.cities.get(city) else {
-        return 0;
+        return -100;
     };
     let Some(p) = c.production.as_ref() else {
-        return base;
-    };
-    let Some(player) = game.players.get(c.owner) else {
         return 0;
     };
-    if let Production::Unit(key) = p {
-        return crate::production_rules::adapter::unit_order_production_rate(
-            rules, game, city, key, base,
-        );
+    let Some(player) = game.players.get(c.owner) else {
+        return -100;
+    };
+    if let Production::Unit(order) = p {
+        return crate::production_rules::adapter::unit_order_production_percent(
+            rules, game, city, order,
+        )
+        .unwrap_or(-100);
     }
     let mut context = city_context(game, c);
     if let Production::District { kind, .. } = p {
@@ -2000,7 +2005,7 @@ pub fn production_yield(rules: &Ruleset, game: &Game, city: CityId, base: i32) -
                 .map_or(0, |a| a.project_production_percent),
         );
     }
-    apply_percent(base, percent)
+    i64::from(percent)
 }
 
 /// Remaining price after era pricing and the item's current investment.
