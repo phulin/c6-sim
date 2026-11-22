@@ -4,6 +4,7 @@ use crate::action_space::{ActionFamily, Availability, Family, distance, neighbor
 
 #[path = "attack_discovery.rs"]
 mod attack_discovery;
+pub(crate) use attack_discovery::{attack_availability, attack_options, attack_sight};
 #[path = "local_units.rs"]
 mod local_units;
 
@@ -173,40 +174,11 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 let Ok(mode_assessment) = assessment.mode(*mode) else {
                     continue;
                 };
-                let mut targets = Vec::new();
-                let mut unconfirmed = Vec::new();
-                attack_targets.visit(u.plot, &mode_assessment, |target, sight| match sight {
-                    Ok(crate::geography::Sight::Clear) => targets.push(target),
-                    Ok(crate::geography::Sight::Unconfirmed) => unconfirmed.push(target),
-                    _ => {}
+                let mut targets = attack_discovery::AttackTargets::default();
+                attack_targets.visit(u.plot, &mode_assessment, |target, sight| {
+                    targets.record(target, sight);
                 });
-                if !unconfirmed.is_empty() {
-                    out.push(Family {
-                        availability: Availability::Unconfirmed {
-                            reason: "Ranged line of sight needs current tile knowledge".into(),
-                        },
-                        resolves: Vec::new(),
-                        choices: ActionFamily::Attack(crate::action_space::AttackOptions {
-                            mode: *mode,
-                            attacker: *id,
-                            targets: unconfirmed,
-                        }),
-                    });
-                }
-                if !targets.is_empty() {
-                    out.push(Family {
-                        availability: Availability::Conditional {
-                            reason: "Target access or private abilities may prevent this order"
-                                .into(),
-                        },
-                        resolves: Vec::new(),
-                        choices: ActionFamily::Attack(crate::action_space::AttackOptions {
-                            mode: *mode,
-                            attacker: *id,
-                            targets,
-                        }),
-                    });
-                }
+                out.extend(targets.families(*id, *mode));
             }
         }
         // Wolfpack can retain an attack after exhausting movement.

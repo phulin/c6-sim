@@ -1,8 +1,14 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 use crate::{
     MovementPoints,
-    action_space::{ActionSpace, Availability, FoundCityOptions, NameConstraint, from_observation},
-    engine::{Command, Error, Obligation, blocking_obligations, observed_obligations},
+    action_space::{
+        ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, from_observation,
+    },
+    engine::{
+        AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
+        observed_obligations,
+    },
+    geography::Sight,
     ids::{CityId, PlayerId, PlotId, UnitId},
     model::{City, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
     query::construction::player::ConstructionView,
@@ -159,6 +165,11 @@ impl<'g> PlayerView<'g> {
             Command::MoveTo { unit, destination } => Ok(self
                 .navigation(*unit)
                 .is_some_and(|navigation| navigation.accepts_move_to(*destination))),
+            Command::Attack {
+                attacker,
+                mode,
+                target,
+            } => Ok(self.attack_sight(*attacker, *mode, *target) == Some(Sight::Clear)),
             Command::EndTurn => Ok(self.can_end_turn()),
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
@@ -284,6 +295,43 @@ impl<'g> PlayerView<'g> {
         blocking_obligations(self.rules, self.game, self.actor)
             .next()
             .is_none()
+    }
+
+    /// Tactical choices for one owned attacker, grouped by mode and availability.
+    pub fn attack_options(&self, attacker: UnitId) -> Vec<Family> {
+        if !self.can_offer_attacks() {
+            return Vec::new();
+        }
+        crate::tactics::attack_options(self.rules, self.game, self.actor, attacker)
+    }
+
+    /// Availability of one attack against a currently observed target.
+    pub fn attack_availability(
+        &self,
+        attacker: UnitId,
+        mode: AttackMode,
+        target: AttackTarget,
+    ) -> Option<Availability> {
+        crate::tactics::attack_availability(self.attack_sight(attacker, mode, target)?)
+    }
+
+    fn attack_sight(
+        &self,
+        attacker: UnitId,
+        mode: AttackMode,
+        target: AttackTarget,
+    ) -> Option<Sight> {
+        if !self.can_offer_attacks() {
+            return None;
+        }
+        crate::tactics::attack_sight(self.rules, self.game, self.actor, attacker, mode, target)
+    }
+
+    fn can_offer_attacks(&self) -> bool {
+        self.is_alive()
+            && blocking_obligations(self.rules, self.game, self.actor)
+                .next()
+                .is_none()
     }
 
     /// End Turn can be offered when the actor has resolved all obligations.

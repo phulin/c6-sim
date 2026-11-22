@@ -902,6 +902,7 @@ pub(crate) use paradrop::{
 };
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};
+pub(crate) use observation::{attack_availability, attack_options, attack_sight};
 mod cities;
 pub use cities::{city_defense_strength, city_ranged_strength, formation_base_strength};
 pub(crate) use cities::{garrisoned_district_base_strength, historical_district_base_strength};
@@ -1794,23 +1795,16 @@ pub fn support_attack_allowed(
     let Some(v) = game.units.get(target) else {
         return false;
     };
-    !rules
-        .units
-        .get(v.kind.as_str())
-        .is_some_and(|d| d.class == UnitClass::Support)
-        || targets_guarded_support(rules, u)
-        || !game.units.iter().any(|(_, guard)| {
-            guard.owner == v.owner
-                && guard.plot == v.plot
-                && (!crate::bridges::deck(rules, game, v.plot)
-                    || crate::bridges::deck_unit(rules, &guard.kind, guard.embarked)
-                        == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
-                && military(rules, guard)
-                && rules
-                    .units
-                    .get(guard.kind.as_str())
-                    .is_some_and(|d| d.domain != Domain::Air)
-        })
+    support_attack_allowed_disclosed(
+        rules,
+        u,
+        (&v.kind, v.embarked),
+        || crate::bridges::deck(rules, game, v.plot),
+        game.units
+            .iter()
+            .filter(|(_, guard)| guard.owner == v.owner && guard.plot == v.plot)
+            .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
+    )
 }
 pub fn support_attack_allowed_observed(
     rules: &Ruleset,
@@ -1838,24 +1832,41 @@ fn support_attack_allowed_view(
     u: &Unit,
     v: &crate::visibility::UnitView,
 ) -> bool {
+    support_attack_allowed_disclosed(
+        rules,
+        u,
+        (&v.kind, v.embarked),
+        || crate::bridges::observed_deck(rules, o, v.plot),
+        o.units
+            .iter()
+            .filter(|(_, guard)| guard.owner == v.owner && guard.plot == v.plot)
+            .map(|(_, guard)| (guard.kind.as_str(), guard.embarked)),
+    )
+}
+
+fn support_attack_allowed_disclosed<'a>(
+    rules: &Ruleset,
+    attacker: &Unit,
+    target: (&str, bool),
+    deck: impl FnOnce() -> bool,
+    mut guards: impl Iterator<Item = (&'a str, bool)>,
+) -> bool {
+    let (kind, embarked) = target;
     !rules
         .units
-        .get(&v.kind)
+        .get(kind)
         .is_some_and(|d| d.class == UnitClass::Support)
-        || targets_guarded_support(rules, u)
-        || !o.units.iter().any(|(_, guard)| {
-            guard.owner == v.owner
-                && guard.plot == v.plot
-                && (!crate::bridges::observed_deck(rules, o, v.plot)
-                    || crate::bridges::deck_unit(rules, &guard.kind, guard.embarked)
-                        == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
-                && rules.units.get(&guard.kind).is_some_and(|d| {
-                    d.domain != Domain::Air
-                        && d.melee > 0
-                        && !matches!(
-                            d.class,
-                            UnitClass::Civilian | UnitClass::Support | UnitClass::Religious
-                        )
-                })
-        })
+        || targets_guarded_support(rules, attacker)
+        || !{
+            let deck = deck();
+            let target_surface = crate::bridges::deck_unit(rules, kind, embarked);
+            guards.any(|(kind, embarked)| {
+                (!deck || crate::bridges::deck_unit(rules, kind, embarked) == target_surface)
+                    && military_kind(rules, kind)
+                    && rules
+                        .units
+                        .get(kind)
+                        .is_some_and(|d| d.domain != Domain::Air)
+            })
+        }
 }

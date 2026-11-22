@@ -128,28 +128,46 @@ pub fn naval_passage(rules: &Ruleset, game: &Game, plot: PlotId) -> bool {
 }
 
 pub fn observed_naval_passage(rules: &Ruleset, o: &Observation, plot: PlotId) -> bool {
-    let Some(p) = o.known_tiles.get(&plot) else {
+    disclosed_naval_passage(
+        rules,
+        o.known_tiles.get(&plot),
+        o.visible.contains(&plot),
+        |id| {
+            o.owned_districts.iter().any(|(i, d)| {
+                *i == id && is_canal(rules, &d.kind) && crate::production::district_operational(d)
+            }) || o
+                .domains
+                .tactics
+                .as_ref()
+                .and_then(|t| t.visible_districts.get(&id))
+                .is_some_and(|d| {
+                    is_canal(rules, &d.kind)
+                        && d.construction == crate::production::ConstructionStatus::Complete
+                        && !d.pillaged
+                })
+        },
+    )
+}
+
+pub(crate) fn disclosed_naval_passage(
+    rules: &Ruleset,
+    tile: Option<&Plot>,
+    visible: bool,
+    operational_canal: impl FnOnce(DistrictId) -> bool,
+) -> bool {
+    let Some(tile) = tile else {
         return false;
     };
     // Stale district identity cannot establish a current blockage. Execution
     // rechecks authoritative state and stops at a hidden obstruction.
-    if !o.visible.contains(&plot) && p.district.is_some() {
+    if !visible && tile.district.is_some() {
         return true;
     }
-    p.district.is_some_and(|id| {
-        o.owned_districts.iter().any(|(i, d)| {
-            *i == id && is_canal(rules, &d.kind) && crate::production::district_operational(d)
-        }) || o
-            .domains
-            .tactics
+    tile.district.is_some_and(operational_canal)
+        || tile
+            .wonder
             .as_ref()
-            .and_then(|t| t.visible_districts.get(&id))
-            .is_some_and(|d| {
-                is_canal(rules, &d.kind)
-                    && d.construction == crate::production::ConstructionStatus::Complete
-                    && !d.pillaged
-            })
-    }) || p.wonder.as_ref().is_some_and(|kind| is_panama(rules, kind))
+            .is_some_and(|kind| is_panama(rules, kind))
 }
 
 /// Install the already validated side footprint atomically with the wonder order.
@@ -277,18 +295,26 @@ fn observed_ports(o: &Observation, plot: PlotId) -> crate::traversal::Ports<'_> 
                     .map(|d| &d.layout)
             })
     });
-    if let Some(DistrictLayout::NavalPassage { ports }) = layout {
+    disclosed_ports(
+        layout,
+        o.construction
+            .as_ref()
+            .and_then(|facts| facts.wonder_sites.get(&plot))
+            .map(|site| &site.layout),
+    )
+}
+
+pub(crate) fn disclosed_ports<'a>(
+    district: Option<&'a DistrictLayout>,
+    wonder: Option<&'a WonderLayout>,
+) -> crate::traversal::Ports<'a> {
+    use crate::traversal::Ports;
+    if let Some(DistrictLayout::NavalPassage { ports }) = district {
         return Ports::Restricted(ports);
     }
-    match o
-        .construction
-        .as_ref()
-        .and_then(|facts| facts.wonder_sites.get(&plot))
-    {
-        Some(site) => match &site.layout {
-            WonderLayout::Canal(plan) => Ports::Restricted(&plan.sides),
-            _ => Ports::Unrestricted,
-        },
+    match wonder {
+        Some(WonderLayout::Canal(plan)) => Ports::Restricted(&plan.sides),
+        Some(_) => Ports::Unrestricted,
         None => Ports::Unknown,
     }
 }

@@ -134,23 +134,40 @@ pub fn observed_blocked(
     u: &Unit,
     to: PlotId,
 ) -> bool {
-    if o.known_cliff_edges.get(&edge(u.plot, to)) != Some(&true)
-        || !rules
-            .units
-            .get(u.kind.as_str())
-            .is_some_and(|d| d.domain == Domain::Land)
-        || can_scale(rules, u)
-    {
+    if o.known_cliff_edges.get(&edge(u.plot, to)) != Some(&true) {
         return false;
     }
-    let from_water = o
-        .known_tiles
-        .get(&u.plot)
-        .is_some_and(crate::query::is_water)
-        && (u.embarked || !crate::bridges::observed_deck(rules, o, u.plot));
-    let to_water = o.known_tiles.get(&to).is_some_and(crate::query::is_water)
-        && (u.embarked || !crate::bridges::observed_land_edge(rules, o, u.plot, to));
-    observed_surface_blocked(o, u.plot, to, from_water, to_water)
+    disclosed_assault_surfaces(
+        rules,
+        u,
+        o.known_tiles.get(&u.plot),
+        o.known_tiles.get(&to),
+        || crate::bridges::observed_deck(rules, o, u.plot),
+        || crate::bridges::observed_land_edge(rules, o, u.plot, to),
+    )
+    .is_some_and(|(from_sea, to_sea)| observed_surface_blocked(o, u.plot, to, from_sea, to_sea))
+}
+
+pub(crate) fn disclosed_assault_surfaces(
+    rules: &Ruleset,
+    unit: &Unit,
+    from: Option<&Plot>,
+    to: Option<&Plot>,
+    source_deck: impl FnOnce() -> bool,
+    land_edge: impl FnOnce() -> bool,
+) -> Option<(bool, bool)> {
+    if !rules
+        .units
+        .get(unit.kind.as_str())
+        .is_some_and(|d| d.domain == Domain::Land)
+        || can_scale(rules, unit)
+    {
+        return None;
+    }
+    Some((
+        from.is_some_and(crate::query::is_water) && (unit.embarked || !source_deck()),
+        to.is_some_and(crate::query::is_water) && (unit.embarked || !land_edge()),
+    ))
 }
 
 /// Fog submission uses local remembered facts without building a full observation.

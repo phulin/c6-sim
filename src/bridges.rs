@@ -96,18 +96,29 @@ pub fn observed_land_edge(rules: &Ruleset, o: &Observation, from: PlotId, to: Pl
     let Some(geometry) = HexGeometry::new(o.width, o.height, o.wrap_x) else {
         return false;
     };
+    disclosed_land_edge(
+        rules,
+        geometry,
+        from,
+        to,
+        |plot| o.known_tiles.get(&plot),
+        |plot| o.construction.as_ref()?.wonder_sites.get(&plot),
+    )
+}
+
+pub(crate) fn disclosed_land_edge<'a>(
+    rules: &Ruleset,
+    geometry: HexGeometry,
+    from: PlotId,
+    to: PlotId,
+    tile: impl Fn(PlotId) -> Option<&'a Plot>,
+    site: impl Fn(PlotId) -> Option<&'a WonderSite>,
+) -> bool {
     [(from, to), (to, from)].into_iter().any(|(center, end)| {
         crate::traversal::LandConnection {
-            center: o
-                .known_tiles
-                .get(&center)
-                .filter(|p| p.wonder.as_ref().is_some_and(|k| is_bridge(rules, k))),
-            end: o.known_tiles.get(&end),
-            endpoints: o
-                .construction
-                .as_ref()
-                .and_then(|f| f.wonder_sites.get(&center))
-                .and_then(|s| site_endpoints(rules, geometry, center, s)),
+            center: tile(center).filter(|p| p.wonder.as_ref().is_some_and(|k| is_bridge(rules, k))),
+            end: tile(end),
+            endpoints: site(center).and_then(|s| site_endpoints(rules, geometry, center, s)),
         }
         .connects(end)
     })
@@ -181,17 +192,27 @@ pub(crate) fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String>
 }
 
 pub fn observed_deck(rules: &Ruleset, o: &Observation, plot: PlotId) -> bool {
-    o.construction
-        .as_ref()
-        .and_then(|f| f.wonder_sites.get(&plot))
-        .is_some_and(|s| {
-            s.status == crate::production::ConstructionStatus::Complete
-                && is_bridge(rules, &s.kind)
-                && matches!(s.layout, WonderLayout::Bridge { .. })
-                && o.known_tiles.get(&plot).is_some_and(|p| {
-                    p.wonder.as_ref() == Some(&s.kind) && p.terrain == Terrain::Coast
-                })
-        })
+    disclosed_deck(
+        rules,
+        o.known_tiles.get(&plot),
+        o.construction
+            .as_ref()
+            .and_then(|f| f.wonder_sites.get(&plot)),
+    )
+}
+
+pub(crate) fn disclosed_deck(
+    rules: &Ruleset,
+    tile: Option<&Plot>,
+    site: Option<&WonderSite>,
+) -> bool {
+    site.zip(tile).is_some_and(|(site, tile)| {
+        site.status == crate::production::ConstructionStatus::Complete
+            && is_bridge(rules, &site.kind)
+            && matches!(site.layout, WonderLayout::Bridge { .. })
+            && tile.wonder.as_ref() == Some(&site.kind)
+            && tile.terrain == Terrain::Coast
+    })
 }
 pub fn deck_unit(rules: &Ruleset, kind: &str, embarked: bool) -> bool {
     !embarked

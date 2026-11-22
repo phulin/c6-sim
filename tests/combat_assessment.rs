@@ -134,6 +134,38 @@ fn command(a: UnitId, b: UnitId, mode: AttackMode) -> Command {
         mode,
     }
 }
+
+fn assert_borrowed_attacks_match_export(s: &Simulator, attacker: UnitId) {
+    let view = s.player_view().unwrap();
+    let borrowed = view.attack_options(attacker);
+    let actions = view.action_space().unwrap();
+    let exported = actions.families.iter().filter(|family| {
+        matches!(&family.choices, ActionFamily::Attack(options) if options.attacker == attacker)
+    }).collect::<Vec<_>>();
+    assert_eq!(
+        serde_json::to_value(&borrowed).unwrap(),
+        serde_json::to_value(exported).unwrap(),
+    );
+    for family in borrowed {
+        let ActionFamily::Attack(options) = family.choices else {
+            panic!("attack query returned another action family");
+        };
+        for target in options.targets {
+            let command = Command::Attack {
+                attacker,
+                mode: options.mode,
+                target,
+            };
+            assert_eq!(
+                view.attack_availability(attacker, options.mode, target)
+                    .as_ref(),
+                actions.availability(&command),
+            );
+            assert_eq!(view.allows(&command).unwrap(), actions.contains(&command));
+        }
+    }
+}
+
 #[test]
 fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
     for (kind, distance, mode) in [
@@ -143,7 +175,9 @@ fn confirmed_sight_candidates_validate_and_execute_on_equivalent_states() {
         ("immortal", 1, AttackMode::Melee),
         ("immortal", 1, AttackMode::Ranged),
     ] {
-        let (s, a, b) = arena(kind, distance);
+        let (mut s, a, b) = arena(kind, distance);
+        visibility::refresh_visibility(&s.rules, &mut s.game);
+        assert_borrowed_attacks_match_export(&s, a);
         let expected = command(a, b, mode);
         let offered = attacks(&s);
         assert!(
@@ -236,6 +270,7 @@ fn hidden_changes_do_not_change_actor_attack_facts_or_consume_rng() {
 #[test]
 fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it() {
     let (mut s, a, b) = arena("archer", 2);
+    visibility::refresh_visibility(&s.rules, &mut s.game);
     let from = s.game.units.get(a).unwrap().plot;
     let to = s.game.units.get(b).unwrap().plot;
     s.game.players.get_mut(PlayerId(0)).unwrap().visible = [from, to].into();
@@ -245,17 +280,167 @@ fn stale_ranged_sight_stays_unconfirmed_and_hidden_obstructions_do_not_filter_it
         offered == &c && matches!(availability, Availability::Unconfirmed { .. })
     }));
     assert!(s.validate(PlayerId(0), &c).is_err());
+    assert_borrowed_attacks_match_export(&s, a);
     for mid in s.game.board.neighbors(from) {
         if s.game.board.distance(mid, to) == Some(1) {
             s.game.board.get_mut(mid).unwrap().terrain = Terrain::Mountain;
         }
     }
     assert_eq!(before, attacks(&s));
+    assert_borrowed_attacks_match_export(&s, a);
+}
+
+#[test]
+fn a_concealed_guard_or_its_last_sighting_cannot_filter_the_borrowed_choices() {
+    let (mut concealed, attacker, support) = arena("archer", 2);
+    let plot = concealed.game.units.get(support).unwrap().plot;
+    concealed.game.units.get_mut(support).unwrap().kind = "battering_ram".into();
+    let guard = unit(&concealed.rules, &mut concealed.game, 1, "scout", plot);
+    let support_shot = command(attacker, support, AttackMode::Ranged);
+    let guard_shot = command(attacker, guard, AttackMode::Ranged);
+    visibility::refresh_visibility(&concealed.rules, &mut concealed.game);
+    {
+        let view = concealed.player_view().unwrap();
+        assert!(view.allows(&guard_shot).unwrap());
+        assert!(!view.allows(&support_shot).unwrap());
+    }
+    concealed
+        .game
+        .units
+        .get_mut(guard)
+        .unwrap()
+        .promotions
+        .insert("camouflage".into());
+    let mut departed = Simulator {
+        rules: concealed.rules.clone(),
+        game: concealed.game.clone(),
+    };
+    let distant = departed
+        .game
+        .board
+        .ids()
+        .find(|&candidate| {
+            departed
+                .game
+                .board
+                .distance(PlotId(0), candidate)
+                .is_some_and(|distance| distance > 4)
+        })
+        .unwrap();
+    departed.game.units.get_mut(guard).unwrap().plot = distant;
+
+    for world in [&mut concealed, &mut departed] {
+        visibility::refresh_visibility(&world.rules, &mut world.game);
+        assert_borrowed_attacks_match_export(world, attacker);
+        let known = world
+            .game
+            .systems
+            .entity_knowledge
+            .for_player(PlayerId(0))
+            .unwrap();
+        assert!(known.units.current(guard).is_none());
+        assert_eq!(known.units.last_seen(guard).unwrap().plot, plot);
+        let view = world.player_view().unwrap();
+        assert!(!view.allows(&guard_shot).unwrap());
+        assert!(
+            !view
+                .allows(&command(attacker, UnitId(u32::MAX), AttackMode::Ranged))
+                .unwrap()
+        );
+        assert!(view.allows(&support_shot).unwrap());
+    }
+    let families = |s: &Simulator| {
+        serde_json::to_value(s.player_view().unwrap().attack_options(attacker)).unwrap()
+    };
+    assert_eq!(families(&concealed), families(&departed));
+    assert!(concealed.validate(PlayerId(0), &support_shot).is_err());
+    assert!(departed.validate(PlayerId(0), &support_shot).is_ok());
+}
+
+#[test]
+fn borrowed_attacks_distinguish_a_city_and_its_fortified_district() {
+    let (mut s, attacker, guard) = arena("immortal", 1);
+    let from = s.game.units.get(attacker).unwrap().plot;
+    let site_plot = s.game.units.get(guard).unwrap().plot;
+    let city_plot = s
+        .game
+        .board
+        .neighbors(from)
+        .into_iter()
+        .find(|&plot| plot != site_plot)
+        .unwrap();
+    let enemy = PlayerId(1);
+    let city = s.game.cities.insert(City {
+        owner: enemy,
+        founder: enemy,
+        plot: city_plot,
+        population: 1,
+        hp: 1,
+        ..Default::default()
+    });
+    s.game.players.get_mut(enemy).unwrap().cities.push(city);
+    let site = s.game.districts.insert(District {
+        city,
+        plot: site_plot,
+        kind: "encampment".into(),
+        construction: c6_sim::production::ConstructionStatus::Complete,
+        fortification: Some(Default::default()),
+        ..Default::default()
+    });
+    s.game.cities.get_mut(city).unwrap().districts.push(site);
+    let tile = s.game.board.get_mut(city_plot).unwrap();
+    tile.city = Some(city);
+    tile.owner = Some(enemy);
+    let tile = s.game.board.get_mut(site_plot).unwrap();
+    tile.district = Some(site);
+    tile.owner = Some(enemy);
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+    assert_borrowed_attacks_match_export(&s, attacker);
+    {
+        let view = s.player_view().unwrap();
+        assert!(
+            view.attack_availability(attacker, AttackMode::Melee, AttackTarget::City(city))
+                .is_some()
+        );
+        assert!(
+            view.attack_availability(attacker, AttackMode::Ranged, AttackTarget::City(city))
+                .is_none()
+        );
+        assert!(
+            view.attack_availability(attacker, AttackMode::Ranged, AttackTarget::District(site))
+                .is_some()
+        );
+        assert!(
+            !view
+                .allows(&command(attacker, guard, AttackMode::Ranged))
+                .unwrap()
+        );
+    }
+    s.game
+        .districts
+        .get_mut(site)
+        .unwrap()
+        .fortification
+        .as_mut()
+        .unwrap()
+        .inner_hp = 0;
+    visibility::refresh_visibility(&s.rules, &mut s.game);
+    assert_borrowed_attacks_match_export(&s, attacker);
+    let view = s.player_view().unwrap();
+    assert!(
+        view.attack_availability(attacker, AttackMode::Melee, AttackTarget::District(site))
+            .is_none()
+    );
+    assert!(
+        view.allows(&command(attacker, guard, AttackMode::Ranged))
+            .unwrap()
+    );
 }
 
 #[test]
 fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
     let (mut base, a, b) = arena("archer", 2);
+    visibility::refresh_visibility(&base.rules, &mut base.game);
     let owner = PlayerId(0);
     let from = base.game.units.get(a).unwrap().plot;
     let to = base.game.units.get(b).unwrap().plot;
@@ -299,6 +484,7 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
 
     let shot = command(a, b, AttackMode::Ranged);
     assert!(!attacks(&base).iter().any(|(_, offered)| offered == &shot));
+    assert_borrowed_attacks_match_export(&base, a);
     assert!(
         base.validate(owner, &shot)
             .unwrap_err()
@@ -349,6 +535,7 @@ fn walls_and_urban_defenses_elevate_ranged_units_at_the_city_center() {
         assert!(attacks(&sim).iter().any(|(availability, offered)| {
             offered == &shot && !matches!(availability, Availability::Unconfirmed { .. })
         }));
+        assert_borrowed_attacks_match_export(&sim, a);
         sim.execute(owner, shot.clone()).unwrap();
     }
 }
@@ -404,6 +591,7 @@ fn wolfpack_retains_its_second_attack_without_granting_silent_running_movement()
         let view = visibility::observe_with_rules(&sim.rules, &sim.game, owner).unwrap();
         let options = c6_sim::action_space::from_observation(&sim.rules, &view);
         assert!(options.contains(&shot));
+        assert_borrowed_attacks_match_export(&sim, a);
         assert_eq!(options.contains(&movement), silent_running);
         if silent_running {
             let mut skipped = Simulator {

@@ -1,16 +1,154 @@
-//! Local candidate selection before full observation-based combat admission.
+//! Local candidate selection before combat admission.
 use super::super::{
     Observation as TacticsView,
-    combat_assessment::{ModeAssessment, observed_enemy},
+    combat_assessment::{Assessment, CurrentTarget, Disclosed, ModeAssessment, observed_enemy},
 };
 use crate::{
-    engine::AttackTarget,
+    action_space::{ActionFamily, AttackOptions, Availability, Family},
+    engine::{AttackMode, AttackTarget},
     fortifications::FortifiedSiteView,
     geography::Sight,
     hex::HexGeometry,
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
+    model::Game,
+    rules::Ruleset,
     visibility::{CityView, Observation, UnitView},
 };
+
+pub(crate) fn attack_sight(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    attacker: UnitId,
+    mode: AttackMode,
+    target: AttackTarget,
+) -> Option<Sight> {
+    let disclosed = Disclosed::new(game, actor)?;
+    let target = disclosed.current(target)?;
+    let assessment = Assessment::borrowed(rules, disclosed, attacker).ok()?;
+    assessment.mode(mode).ok()?.borrowed_target(target).ok()
+}
+
+pub(crate) fn attack_options(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    attacker: UnitId,
+) -> Vec<Family> {
+    let Some(disclosed) = Disclosed::new(game, actor) else {
+        return Vec::new();
+    };
+    let Ok(assessment) = Assessment::borrowed(rules, disclosed, attacker) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for &mode in assessment.supported_modes() {
+        let Ok(mode_assessment) = assessment.mode(mode) else {
+            continue;
+        };
+        let board = &game.board;
+        let mut targets = AttackTargets::default();
+        visit_plot_ranges(
+            board.width,
+            board.height,
+            board.wrap_x,
+            assessment.plot(),
+            mode_assessment.max_target_distance(),
+            |start, end| {
+                let units = disclosed
+                    .entities
+                    .units
+                    .current_in_plots(start, end)
+                    .map(|(id, unit)| (AttackTarget::Unit(id), CurrentTarget::Unit(unit)));
+                let cities = disclosed
+                    .entities
+                    .cities
+                    .current_in_plots(start, end)
+                    .map(|(id, city)| (AttackTarget::City(id), CurrentTarget::City(city)));
+                let districts = disclosed
+                    .entities
+                    .districts
+                    .current_in_plots(start, end)
+                    .map(|(id, site)| {
+                        (
+                            AttackTarget::District(id),
+                            CurrentTarget::District(id, site),
+                        )
+                    });
+                for (id, target) in units.chain(cities).chain(districts) {
+                    targets.record(id, mode_assessment.borrowed_target(target));
+                }
+            },
+        );
+        targets.sort();
+        out.extend(targets.families(attacker, mode));
+    }
+    out
+}
+
+pub(crate) fn attack_availability(sight: Sight) -> Option<Availability> {
+    match sight {
+        Sight::Clear => Some(Availability::Conditional {
+            reason: "Target access or private abilities may prevent this order".into(),
+        }),
+        Sight::Unconfirmed => Some(Availability::Unconfirmed {
+            reason: "Ranged line of sight needs current tile knowledge".into(),
+        }),
+        Sight::Blocked => None,
+    }
+}
+
+#[derive(Default)]
+pub(super) struct AttackTargets {
+    confirmed: Vec<AttackTarget>,
+    unconfirmed: Vec<AttackTarget>,
+}
+
+impl AttackTargets {
+    pub(super) fn record(&mut self, target: AttackTarget, sight: Result<Sight, &'static str>) {
+        match sight {
+            Ok(Sight::Clear) => self.confirmed.push(target),
+            Ok(Sight::Unconfirmed) => self.unconfirmed.push(target),
+            _ => {}
+        }
+    }
+
+    fn sort(&mut self) {
+        fn order(target: &AttackTarget) -> (u8, u32) {
+            match target {
+                AttackTarget::Unit(id) => (0, id.0),
+                AttackTarget::City(id) => (1, id.0),
+                AttackTarget::District(id) => (2, id.0),
+            }
+        }
+        self.confirmed.sort_unstable_by_key(order);
+        self.unconfirmed.sort_unstable_by_key(order);
+    }
+
+    pub(super) fn families(
+        self,
+        attacker: UnitId,
+        mode: AttackMode,
+    ) -> impl Iterator<Item = Family> {
+        [
+            (Sight::Unconfirmed, self.unconfirmed),
+            (Sight::Clear, self.confirmed),
+        ]
+        .into_iter()
+        .filter(|(_, targets)| !targets.is_empty())
+        .filter_map(move |(sight, targets)| {
+            Some(Family {
+                availability: attack_availability(sight)?,
+                resolves: Vec::new(),
+                choices: ActionFamily::Attack(AttackOptions {
+                    attacker,
+                    mode,
+                    targets,
+                }),
+            })
+        })
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Candidate<'a> {
@@ -123,15 +261,33 @@ fn collect_local<'a>(
     range: u32,
     local: &mut Vec<Ranked<'a>>,
 ) {
-    let Some(center) = HexGeometry::new(o.width, o.height, o.wrap_x).and_then(|g| g.hex(from))
-    else {
+    visit_plot_ranges(o.width, o.height, o.wrap_x, from, range, |start, end| {
+        let at = by_plot.partition_point(|&(plot, _)| plot < start);
+        local.extend(
+            by_plot[at..]
+                .iter()
+                .take_while(|&&(plot, _)| plot <= end)
+                .map(|&(_, entry)| entry),
+        );
+    });
+}
+
+fn visit_plot_ranges(
+    width: u32,
+    height: u32,
+    wrap_x: bool,
+    from: PlotId,
+    range: u32,
+    mut visit: impl FnMut(PlotId, PlotId),
+) {
+    let Some(center) = HexGeometry::new(width, height, wrap_x).and_then(|g| g.hex(from)) else {
         return;
     };
-    let width = i64::from(o.width);
+    let width = i64::from(width);
     let radius = i64::from(range);
     let center_row = i64::from(center.r);
     let first_row = (center_row - radius).max(0);
-    let last_row = (center_row + radius).min(i64::from(o.height) - 1);
+    let last_row = (center_row + radius).min(i64::from(height) - 1);
     for row in first_row..=last_row {
         let dr = row - center_row;
         // A hex within the radius satisfies both |dq| <= radius and |dq + dr| <= radius.
@@ -143,15 +299,9 @@ fn collect_local<'a>(
         let mut collect = |start: i64, end: i64| {
             let start = PlotId((row * width + start) as u32);
             let end = PlotId((row * width + end) as u32);
-            let at = by_plot.partition_point(|&(plot, _)| plot < start);
-            local.extend(
-                by_plot[at..]
-                    .iter()
-                    .take_while(|&&(plot, _)| plot <= end)
-                    .map(|&(_, entry)| entry),
-            );
+            visit(start, end);
         };
-        if o.wrap_x {
+        if wrap_x {
             let length = (last - first + 1).min(width);
             let start = first.rem_euclid(width);
             let end = start + length - 1;

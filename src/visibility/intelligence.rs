@@ -130,6 +130,17 @@ impl<I: Copy + Ord, T> Sightings<I, T> {
             .filter_map(|&id| self.records.get(&id).map(|record| (id, record)))
     }
 
+    pub(crate) fn current_in_plots(
+        &self,
+        start: PlotId,
+        end: PlotId,
+    ) -> impl Iterator<Item = (I, &T)> {
+        self.current_by_plot
+            .range(start..=end)
+            .flat_map(|(_, ids)| ids)
+            .filter_map(|&id| self.records.get(&id).map(|record| (id, record)))
+    }
+
     fn rebuild_indexes(&mut self, position: impl Fn(&T) -> PlotId) {
         for (&id, record) in &self.records {
             let plot = position(record);
@@ -239,6 +250,17 @@ pub struct PlayerEntityKnowledge {
 impl PlayerEntityKnowledge {
     pub fn current_units_at(&self, plot: PlotId) -> impl Iterator<Item = (UnitId, &PublicUnit)> {
         self.units.current_at(plot)
+    }
+
+    pub fn current_cities_at(&self, plot: PlotId) -> impl Iterator<Item = (CityId, &PublicCity)> {
+        self.cities.current_at(plot)
+    }
+
+    pub fn current_districts_at(
+        &self,
+        plot: PlotId,
+    ) -> impl Iterator<Item = (DistrictId, &PublicDistrict)> {
+        self.districts.current_at(plot)
     }
 }
 
