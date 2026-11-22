@@ -668,9 +668,10 @@ fn deforestation_pays_real_gold_and_blocks_builder_and_observed_placement_until_
         &simulator.rules,
         simulator.game.players.get(ACTOR).unwrap(),
     );
+    let whole_gold = 20 * (100 + 9 * progress) / 100;
     assert_eq!(
         simulator.game.players.get(ACTOR).unwrap().gold,
-        before + 2000 * (100 + 9 * progress) / 100
+        before + 100 * whole_gold
     );
     simulator.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     simulator.game.units.get_mut(builder).unwrap().movement = c6_sim::MovementPoints::from_whole(3);
