@@ -410,6 +410,36 @@ fn envoy_threshold_and_amani_ties_are_deterministic() {
     assert_eq!(d::suzerain(&game, cs), None);
 }
 #[test]
+fn suzerain_can_overtake_an_earlier_tie_after_amani_establishes() {
+    let (_, mut game) = fixture();
+    let (a, b, cs) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    for rival in [a, b] {
+        game.players.get_mut(rival).unwrap().envoys.insert(cs, 4);
+    }
+    let host = game.players.get(cs).unwrap().cities[0];
+    let contender = game.players.insert(Player {
+        kind: PlayerKind::Major,
+        alive: true,
+        envoys: [(cs, 1)].into(),
+        governors: vec![Governor {
+            kind: "amani".into(),
+            city: Some(host),
+            promotions: ["puppeteer".into()].into(),
+            established_turn: 5,
+            ..Governor::default()
+        }],
+        ..Player::default()
+    });
+    game.turn = 4;
+    assert_eq!(d::suzerain(&game, cs), None);
+
+    game.turn = 5;
+    assert_eq!(d::effective_envoys(&game, contender, cs), 6);
+    assert_eq!(d::suzerain(&game, cs), Some(contender));
+    game.players.get_mut(b).unwrap().envoys.insert(cs, 6);
+    assert_eq!(d::suzerain(&game, cs), None);
+}
+#[test]
 fn formal_war_waits_five_turns_and_peace_requires_ten_turns() {
     let (rules, mut game) = fixture_with_barbarians(true);
     let a = PlayerId(0);

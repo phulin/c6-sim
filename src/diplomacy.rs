@@ -1425,28 +1425,18 @@ pub fn ensure_city_states(game: &mut Game) {
 }
 /// Counts real envoys plus an established Amani; no policy is selected.
 pub fn effective_envoys(game: &Game, actor: PlayerId, city_state: PlayerId) -> u32 {
-    effective_envoys_after_placement(game, actor, city_state, 0)
-}
-
-fn effective_envoys_after_placement(
-    game: &Game,
-    actor: PlayerId,
-    city_state: PlayerId,
-    placed: u32,
-) -> u32 {
-    effective_envoys_at(game, actor, city_state, placed, game.turn)
+    game.players.get(actor).map_or(0, |p| {
+        effective_envoys_at(game, p, city_state, 0, game.turn)
+    })
 }
 
 fn effective_envoys_at(
     game: &Game,
-    actor: PlayerId,
+    p: &Player,
     city_state: PlayerId,
     placed: u32,
     turn: u32,
 ) -> u32 {
-    let Some(p) = game.players.get(actor) else {
-        return 0;
-    };
     let bonus = p.governors.iter().any(|g| {
         g.kind == "amani"
             && g.established_turn <= turn
@@ -1481,15 +1471,23 @@ pub fn suzerain(game: &Game, city_state: PlayerId) -> Option<PlayerId> {
 }
 
 fn suzerain_at(game: &Game, city_state: PlayerId, turn: u32) -> Option<PlayerId> {
-    let mut ranks: Vec<_> = game
+    // A major needs at least three effective envoys to become Suzerain.
+    let mut highest = 2;
+    let mut leader = None;
+    for (id, p) in game
         .players
         .iter()
         .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .map(|(id, _)| (effective_envoys_at(game, id, city_state, 0, turn), id))
-        .collect();
-    ranks.sort_by(|a, b| b.cmp(a));
-    let &(n, id) = ranks.first()?;
-    (n >= 3 && ranks.get(1).is_none_or(|x| x.0 < n)).then_some(id)
+    {
+        let envoys = effective_envoys_at(game, p, city_state, 0, turn);
+        if envoys > highest {
+            highest = envoys;
+            leader = Some(id);
+        } else if envoys == highest {
+            leader = None;
+        }
+    }
+    leader
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (&cs, state) in &game.systems.diplomacy.city_states {
@@ -1967,7 +1965,7 @@ fn prepare_envoy_placement(
     let border_tiles = match award {
         EnvoyAward::Dispatch | EnvoyAward::Quest => {
             // Evaluate the base Envoy before adding this award's bonus copies.
-            let effective = effective_envoys_after_placement(game, actor, city_state, 1);
+            let effective = effective_envoys_at(game, p, city_state, 1, game.turn);
             u32::from(
                 p.alive
                     && p.kind == PlayerKind::Major
@@ -1976,7 +1974,8 @@ fn prepare_envoy_placement(
                         id == actor
                             || !rival.alive
                             || rival.kind != PlayerKind::Major
-                            || effective > effective_envoys(game, id, city_state)
+                            || effective
+                                > effective_envoys_at(game, rival, city_state, 0, game.turn)
                     }),
             )
         }
