@@ -2719,6 +2719,7 @@ fn airlift_lands_on_foreign_land_with_directional_open_borders() {
     let archer = unit(&mut game, actor.0, "archer", 0);
     let band = unit(&mut game, actor.0, "rock_band", 0);
     let builder = unit(&mut game, actor.0, "builder", 2);
+    let missionary = unit(&mut game, actor.0, "missionary", 2);
     game.systems.tactics.strongest_melee.insert(rival, 20);
     for (_, player) in game.players.iter_mut() {
         player.civics.insert("early_empire".into());
@@ -2838,6 +2839,14 @@ fn airlift_lands_on_foreign_land_with_directional_open_borders() {
     sim.execute(actor, Core::System(SystemCommand::Air(builder_order)))
         .unwrap();
     let unit = sim.game.units.get(builder).unwrap();
+    assert_eq!(unit.plot, PlotId(7));
+    assert!(unit.movement.is_empty());
+
+    let missionary_order = airlift_order(missionary, destination, 7);
+    assert_admission(&sim, &missionary_order, true);
+    sim.execute(actor, Core::System(SystemCommand::Air(missionary_order)))
+        .unwrap();
+    let unit = sim.game.units.get(missionary).unwrap();
     assert_eq!(unit.plot, PlotId(7));
     assert!(unit.movement.is_empty());
     assert_eq!(sim.game.cities.get(foreign_center).unwrap().owner, rival);

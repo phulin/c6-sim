@@ -24,10 +24,14 @@ impl LandingRestriction {
     fn allows(self, rules: &Ruleset, unit: &Unit, check: LandingCheck) -> bool {
         match self {
             Self::DefendedAtPeace => false,
-            Self::DefendedAtWar => rules.units.get(&unit.kind).is_some_and(|def| match check {
-                LandingCheck::Preview => def.ranged <= def.melee && def.bombard <= def.melee,
-                LandingCheck::Execution => def.melee <= 0 && def.ranged <= 0 && def.bombard <= 0,
-            }),
+            Self::DefendedAtWar => {
+                !tactics::military_kind(rules, &unit.kind)
+                    || matches!(check, LandingCheck::Preview)
+                        && rules
+                            .units
+                            .get(&unit.kind)
+                            .is_some_and(|def| def.ranged <= def.melee && def.bombard <= def.melee)
+            }
         }
     }
 }
