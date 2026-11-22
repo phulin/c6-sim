@@ -909,6 +909,97 @@ fn city_economy_collects_current_route_income_once() {
     assert_eq!(after.food - before.food, route.food);
     assert_eq!(after.production - before.production, route.production);
 }
+
+#[test]
+fn great_zimbabwe_counts_live_bonus_resources_within_three_hexes_of_its_origin() {
+    let (rules, mut game, origin, destination, trader) = fixture(10);
+    let (owner, recipient) = (PlayerId(0), PlayerId(1));
+    game.board.wrap_x = true;
+    let (hub, wonder, cattle) = (PlotId(1), PlotId(2), PlotId(3));
+    let (outer, wrapped, neighbor) = (PlotId(6), PlotId(7), PlotId(8));
+    for (plot, city, resource) in [
+        (hub, origin, None),
+        (wonder, origin, None),
+        (cattle, origin, Some("cattle")),
+        (outer, origin, Some("rice")),
+        (wrapped, origin, Some("stone")),
+        (neighbor, destination, Some("sheep")),
+    ] {
+        game.cities.get_mut(city).unwrap().territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.resource = resource.map(str::to_owned);
+    }
+    game.board.get_mut(PlotId(0)).unwrap().resource = Some("silk".into());
+    let mut commercial_hub = District {
+        city: origin,
+        kind: "commercial_hub".into(),
+        plot: hub,
+        ..Default::default()
+    };
+    commercial_hub.buildings.install("market".into());
+    let district = game.districts.insert(commercial_hub);
+    let city = game.cities.get_mut(origin).unwrap();
+    city.districts.push(district);
+    game.board.get_mut(hub).unwrap().district = Some(district);
+    let player = game.players.get_mut(owner).unwrap();
+    player.technologies.insert("banking".into());
+
+    let order = Production::Wonder {
+        kind: "great_zimbabwe".into(),
+        plot: wonder,
+        layout: Default::default(),
+    };
+    let quote = |game: &Game| {
+        trade::preview(&rules, game, owner, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    c6_sim::production::select(&rules, &mut game, origin, order.clone()).unwrap();
+    assert_eq!(quote(&game), 0);
+    let cost = c6_sim::query::production_cost_in_city(&rules, &game, origin, &order).unwrap();
+    c6_sim::production::add(&rules, &mut game, origin, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &rules,
+        &mut game,
+        origin,
+        &mut Vec::new()
+    ));
+    assert_eq!(quote(&game), 400);
+
+    let city_gold = |game: &Game| c6_sim::query::city_yields(&rules, game, origin).gold;
+    let before = city_gold(&game);
+    let id = start(&rules, &mut game, trader, destination);
+    let route_gold =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(id).unwrap()).gold;
+    assert_eq!(route_gold(&game), 400);
+    assert_eq!(city_gold(&game), before + 400);
+    game.board.get_mut(wrapped).unwrap().resource = None;
+    assert_eq!(route_gold(&game), 200);
+    assert_eq!(city_gold(&game), before + 200);
+
+    c6_sim::engine::transfer_city(&rules, &mut game, origin, recipient).unwrap();
+    assert!(!game.trade_routes.contains(id));
+    let new_trader = add_unit(&mut game, recipient, "trader", PlotId(0));
+    game.units.get_mut(trader).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    assert_eq!(
+        trade::preview(&rules, &game, recipient, new_trader, destination)
+            .unwrap()
+            .yields
+            .gold,
+        500
+    );
+    assert_eq!(
+        trade::preview(&rules, &game, owner, trader, origin)
+            .unwrap()
+            .yields
+            .gold,
+        600
+    );
+}
+
 #[test]
 fn nonstandard_speed_scales_duration_before_round_trip_completion() {
     let (r, mut g, _, b, u) = fixture(5);

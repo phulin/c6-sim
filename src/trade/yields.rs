@@ -301,12 +301,14 @@ pub(super) fn route_yields_for_viewer(
                 out.gold += amount
                     * a.territory
                         .iter()
-                        .filter_map(|id| game.board.get(*id))
-                        .filter(|t| {
-                            t.resource
-                                .as_ref()
-                                .and_then(|key| rules.resources.get(key))
-                                .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
+                        .filter_map(|&id| game.board.get(id).map(|t| (id, t)))
+                        .filter(|&(id, t)| {
+                            t.owner == Some(a.owner)
+                                && t.resource
+                                    .as_ref()
+                                    .and_then(|key| rules.resources.get(key))
+                                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Bonus)
+                                && game.board.distance(a.plot, id).is_some_and(|d| d <= 3)
                         })
                         .count() as i32
             }
