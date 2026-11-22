@@ -190,9 +190,8 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     assert_eq!(sim.game.systems.congress.scored[0].scores[&OWNER], 0);
     let before = favor(&sim, OWNER);
     next_activation(&mut sim, OWNER);
-    assert_eq!(favor(&sim, OWNER) - before, 2);
+    assert_eq!(favor(&sim, OWNER) - before, 5);
     assert_eq!(sim.game.systems.congress.scored[0].scores[&OWNER], 0);
-    sim.game.systems.environment.emissions.clear();
 
     pillage(
         &mut sim,

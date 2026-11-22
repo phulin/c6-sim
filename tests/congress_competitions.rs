@@ -628,7 +628,7 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 0);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
 
-    // The level-three alliance raises the same sources to a net gain of one.
+    // Without new emissions, the Pagoda and level-three Alliance give four Favor.
     game.systems
         .diplomacy
         .alliances
@@ -637,23 +637,23 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
         .experience = 24_000;
     game.turn += 1;
     c::on_round(&rules, &mut game);
-    assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 1);
+    assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 4);
     c6_sim::systems::on_player_turn(&rules, &mut game, actor);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
     game.turn += 1;
     c::on_round(&rules, &mut game);
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 4_000);
 
     game.players.get_mut(actor).unwrap().diplomatic_favor = i32::MAX;
     game.turn += 1;
     c::on_round(&rules, &mut game);
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, i32::MAX);
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 4_000);
 
     game.players.get_mut(actor).unwrap().diplomatic_favor = 1;
     c6_sim::environment::project_completed(&mut game, actor, city, "carbon_recapture");
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 31);
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 4_000);
     finish(&rules, &mut game);
     for class in [
         Class::Musician,
