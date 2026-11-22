@@ -693,14 +693,6 @@ fn citystate(game: &Game, t: &Target) -> Option<PlayerId> {
                 .is_some_and(|p| p.kind == PlayerKind::CityState)
         })
 }
-fn effects(d: &PersonDef) -> Vec<PersonEffect> {
-    if let Ability::Effects(e) = &d.ability {
-        e.clone()
-    } else {
-        vec![]
-    }
-}
-
 /// Bounded owner-safe facts for the district physically underneath a person.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ActivationSiteContext {
@@ -832,119 +824,254 @@ pub fn required_district(d: &PersonDef) -> Option<&'static str> {
         _ => None,
     }
 }
-pub(super) fn can_activate(
-    rules: &Ruleset,
-    game: &Game,
+/// Single-use activation prepared against the current game.
+pub(crate) struct PersonActivation {
     actor: PlayerId,
-    index: u32,
-    target: &Target,
-) -> bool {
-    let Some(p) = game
-        .systems
-        .culture
-        .people
-        .get(index as usize)
-        .filter(|p| p.owner == actor && p.charges > 0)
-    else {
-        return false;
-    };
-    let Some((current, _movement)) = p.on_map().filter(|(_, movement)| !movement.is_empty()) else {
-        return false;
-    };
-    let Some(d) = roster().iter().find(|d| d.id == p.definition) else {
-        return false;
-    };
-    if d.activation_site != ActivationSite::Ordinary {
-        return contextual_site_allows(
-            d.activation_site,
+    person: u32,
+    origin: PlotId,
+    claim: Option<(CityId, u32)>,
+    ability: PreparedAbility,
+}
+
+enum PreparedAbility {
+    Work {
+        definition: &'static PersonDef,
+        work: &'static (String, WorkKind),
+        slot: Slot,
+    },
+    Effects(EffectActivation),
+}
+
+struct EffectActivation {
+    target: Target,
+    plot: PlotId,
+    city: Option<CityId>,
+    completion_city: Option<CityId>,
+    site_artifacts: Option<usize>,
+    effects: &'static [PersonEffect],
+}
+
+impl PersonActivation {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        person: u32,
+        target: &Target,
+    ) -> Result<Self, String> {
+        living_major(game, actor)?;
+        let ready = game
+            .systems
+            .culture
+            .people
+            .get(person as usize)
+            .filter(|p| p.owner == actor && p.charges > 0)
+            .ok_or(COMMAND_PREREQUISITES)?;
+        let (origin, _) = ready
+            .on_map()
+            .filter(|(_, movement)| !movement.is_empty())
+            .ok_or(COMMAND_PREREQUISITES)?;
+        let definition = roster()
+            .iter()
+            .find(|d| d.id == ready.definition)
+            .ok_or(COMMAND_PREREQUISITES)?;
+
+        let site = if definition.activation_site == ActivationSite::Ordinary {
+            None
+        } else {
+            Some(
+                activation_site_context(rules, game, actor, origin)
+                    .filter(|site| {
+                        contextual_site_allows(
+                            definition.activation_site,
+                            actor,
+                            origin,
+                            target,
+                            Some(site),
+                        )
+                    })
+                    .ok_or(COMMAND_PREREQUISITES)?,
+            )
+        };
+        let plot = if let Some(site) = &site {
+            site.plot
+        } else {
+            let plot =
+                activation_plot(rules, game, definition, target).ok_or(COMMAND_PREREQUISITES)?;
+            let allowed_distance = u32::from(matches!(target, Target::Unit(_)));
+            if !game
+                .board
+                .distance(origin, plot)
+                .is_some_and(|n| n <= allowed_distance)
+            {
+                return Err(COMMAND_PREREQUISITES.into());
+            }
+            plot
+        };
+        let ability = match &definition.ability {
+            Ability::Works(works) => {
+                let Target::Slot(slot) = target else {
+                    return Err(COMMAND_PREREQUISITES.into());
+                };
+                let work = works
+                    .get(ready.activations as usize)
+                    .filter(|(_, kind)| slot_valid(game, actor, slot, *kind) && free(game, slot))
+                    .ok_or(COMMAND_PREREQUISITES)?;
+                PreparedAbility::Work {
+                    definition,
+                    work,
+                    slot: slot.clone(),
+                }
+            }
+            Ability::Effects(effects) if !effects.is_empty() => {
+                let completion_city = target_city(game, target);
+                let activation = EffectActivation {
+                    target: target.clone(),
+                    plot,
+                    city: site
+                        .as_ref()
+                        .map_or(completion_city, |site| Some(site.city)),
+                    completion_city,
+                    site_artifacts: site.as_ref().map(|site| site.artifacts),
+                    effects,
+                };
+                if site.is_none() && !activation.ordinary_allowed(rules, game, actor, definition) {
+                    return Err(COMMAND_PREREQUISITES.into());
+                }
+                PreparedAbility::Effects(activation)
+            }
+            _ => return Err(COMMAND_PREREQUISITES.into()),
+        };
+        Ok(Self {
             actor,
-            current,
-            target,
-            activation_site_context(rules, game, actor, current).as_ref(),
-        );
+            person,
+            origin,
+            claim: person_expenditure_city(rules, game, actor, origin),
+            ability,
+        })
     }
-    let Some(plot) = activation_plot(rules, game, d, target) else {
-        return false;
-    };
-    let allowed_distance = if matches!(target, Target::Unit(_)) {
-        1
-    } else {
-        0
-    };
-    if !game
-        .board
-        .distance(current, plot)
-        .is_some_and(|n| n <= allowed_distance)
-    {
-        return false;
-    }
-    if let Ability::Works(works) = &d.ability {
-        return matches!(target,Target::Slot(s) if works.get(p.activations as usize).is_some_and(|w|slot_valid(game,actor,s,w.1)&&free(game,s)));
-    }
-    let effects = effects(d);
-    if effects.is_empty() {
-        return false;
-    }
-    if let Some(kind) = required_district(d)
-        && !target_district(rules, game, target, kind)
-            .and_then(|i| game.districts.get(i))
-            .is_some_and(|x| {
-                crate::production::district_operational(x) && owned(game, actor, x.city)
-            })
-    {
-        return false;
-    }
-    if effects
-        .iter()
-        .any(|e| matches!(e, PersonEffect::Promotion { .. }))
-        && !matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|!crate::tactics::promotion_choices(rules,u).is_empty()))
-    {
-        return false;
-    }
-    let mut pending_grants = Vec::new();
-    effects.iter().all(|e|match e{
-        PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
-        PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
-        PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>target_city(game,target).and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(c.production,Some(Production::Wonder{..}))),
-        PersonEffect::ProjectProduction(_)=>target_city(game,target).and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(k))),
-        PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain=>citystate(game,target).is_some(),
-        PersonEffect::AbsorbCityState => citystate(game, target).is_some_and(|owner|
-            game.players.get(owner).is_some_and(|p| p.cities.iter().all(|city|
-                crate::captured_infrastructure::prepare(rules, game, *city, actor).is_ok()))),
-        PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
-        PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_ref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
-        PersonEffect::Building(base) => {
-            let key = civilization::replacement_for(
-                rules,
-                game.players.get(actor).unwrap(),
-                ContentKind::Building,
-                base,
-            );
-            let Some(city) = target_city(game, target).filter(|city| owned(game, actor, *city)) else {
-                return false;
-            };
-            if !rules.buildings.get(key).is_some_and(|definition| {
-                target_district(rules, game, target, &definition.district).is_some()
-            }) {
-                return false;
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            person,
+            origin,
+            claim,
+            ability,
+        } = self;
+        match ability {
+            PreparedAbility::Work {
+                definition,
+                work: (name, kind),
+                slot,
+            } => {
+                let work = game.systems.culture.works.len() as u32;
+                game.systems
+                    .culture
+                    .work_created_turn
+                    .insert(work, game.turn);
+                game.systems.culture.works.push(Work {
+                    name: name.clone(),
+                    kind: *kind,
+                    creator: definition.id.clone(),
+                    era: definition.era,
+                    origin: actor,
+                    location: slot.into(),
+                });
             }
-            match crate::engine::prepare_building_grant(rules, game, city, key, &pending_grants) {
-                Ok(Some(plot)) => pending_grants.push((plot, key)),
-                Ok(None) => (),
-                Err(_) => return false,
-            }
-            true
+            PreparedAbility::Effects(activation) => activation.apply(rules, game, actor),
         }
-        PersonEffect::Spawn { unit, .. } => game.board.get(plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
-            tile.feature != Some(Feature::Ice)
-                && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
-        }),
-        PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(query::is_navigable_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
-        PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
-        PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city(game,target).is_some_and(|c|owned(game,actor,c)),
-        PersonEffect::DistrictBonus{..}=>target_district(rules,game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
-        _=>true,
-    })
+        crate::diplomacy::on_great_person_activated(rules, game, actor, origin);
+        if let PersonLocation::OnMap { movement, .. } =
+            &mut game.systems.culture.people[person as usize].location
+        {
+            *movement = crate::MovementPoints::ZERO;
+        }
+        spend_person_charge(rules, game, person, claim);
+        complete_action(rules, game)
+    }
+}
+
+impl EffectActivation {
+    fn ordinary_allowed(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        d: &PersonDef,
+    ) -> bool {
+        let target = &self.target;
+        let Self {
+            plot,
+            city,
+            effects,
+            ..
+        } = *self;
+        if let Some(kind) = required_district(d)
+            && !target_district(rules, game, target, kind)
+                .and_then(|i| game.districts.get(i))
+                .is_some_and(|x| {
+                    crate::production::district_operational(x) && owned(game, actor, x.city)
+                })
+        {
+            return false;
+        }
+        if effects
+            .iter()
+            .any(|e| matches!(e, PersonEffect::Promotion { .. }))
+            && !matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|!crate::tactics::promotion_choices(rules,u).is_empty()))
+        {
+            return false;
+        }
+        let mut pending_grants = Vec::new();
+        effects.iter().all(|e|match e{
+            PersonEffect::Promotion{..}=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.domain==if d.class==Class::Admiral {Domain::Sea}else{Domain::Land}))),
+            PersonEffect::Formation(n)=>matches!(target,Target::Unit(id) if game.units.get(*id).is_some_and(|u|u.owner==actor&&crate::tactics::formation(game,*id)<n.size()&&rules.units.get(&u.kind).is_some_and(|u|u.melee>0&&u.class!=UnitClass::GiantDeathRobot&&u.domain==if d.class==Class::Admiral{Domain::Sea}else{Domain::Land}))),
+            PersonEffect::WonderProduction{..}|PersonEffect::TreasuryWonder=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(c.production,Some(Production::Wonder{..}))),
+            PersonEffect::ProjectProduction(_)=>city.and_then(|c|game.cities.get(c)).is_some_and(|c|c.owner==actor&&matches!(&c.production,Some(Production::Project(k)) if space_project(k))),
+            PersonEffect::CityStateEnvoys(_)|PersonEffect::CityStateSuzerain=>citystate(game,target).is_some(),
+            PersonEffect::AbsorbCityState => citystate(game, target).is_some_and(|owner|
+                game.players.get(owner).is_some_and(|p| p.cities.iter().all(|city|
+                    crate::captured_infrastructure::prepare(rules, game, *city, actor).is_ok()))),
+            PersonEffect::AnnexTile=>matches!(target,Target::Plot(id) if game.board.get(*id).is_some_and(|t|t.owner.is_none()&&t.city.is_none()&&t.district.is_none())&&game.players.get(actor).is_some_and(|p|p.cities.iter().any(|c|game.cities.get(*c).is_some_and(|c|game.board.distance(c.plot,*id).is_some_and(|n|n<=3))))),
+            PersonEffect::TileLuxury=>game.board.get(plot).and_then(|t|t.resource.as_ref()).and_then(|r|rules.resources.get(r)).is_some_and(|r|r.class==ResourceClass::Luxury),
+            PersonEffect::Building(base) => {
+                let key = civilization::replacement_for(
+                    rules,
+                    game.players.get(actor).unwrap(),
+                    ContentKind::Building,
+                    base,
+                );
+                let Some(city) = city.filter(|city| owned(game, actor, *city)) else {
+                    return false;
+                };
+                if !rules.buildings.get(key).is_some_and(|definition| {
+                    target_district(rules, game, target, &definition.district).is_some()
+                }) {
+                    return false;
+                }
+                match crate::engine::prepare_building_grant(rules, game, city, key, &pending_grants) {
+                    Ok(Some(plot)) => pending_grants.push((plot, key)),
+                    Ok(None) => (),
+                    Err(_) => return false,
+                }
+                true
+            }
+            PersonEffect::Spawn { unit, .. } => game.board.get(plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
+                tile.feature != Some(Feature::Ice)
+                    && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
+            }),
+            PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(query::is_navigable_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
+            PersonEffect::Musketmen => {
+                city.and_then(|id| game.cities.get(id)).is_some()
+                    && rules.units.contains_key("musketman")
+            }
+            PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
+            PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>city.is_some_and(|c|owned(game,actor,c)),
+            PersonEffect::DistrictBonus{..}=>target_district(rules,game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),
+            _=>true,
+        })
+    }
 }
 fn grant_yields(rules: &Ruleset, game: &mut Game, actor: PlayerId, y: Yields) {
     let p = game.players.get_mut(actor).unwrap();
@@ -1022,52 +1149,18 @@ fn boost(
     .expect("public GP boost key");
 }
 
-pub(super) fn activate(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    index: u32,
-    p: &Person,
-    d: &PersonDef,
-    target: Target,
-) {
-    let mut production_credited = false;
-    let completion_city = target_city(game, &target);
-    if let Ability::Works(works) = &d.ability {
-        let (name, kind) = works[p.activations as usize].clone();
-        let Target::Slot(location) = target else {
-            unreachable!()
-        };
-        let work = game.systems.culture.works.len() as u32;
-        game.systems
-            .culture
-            .work_created_turn
-            .insert(work, game.turn);
-        game.systems.culture.works.push(Work {
-            name,
-            kind,
-            creator: d.id.clone(),
-            era: d.era,
-            origin: actor,
-            location: location.into(),
-        });
-    } else {
-        let site = if d.activation_site == ActivationSite::Ordinary {
-            None
-        } else {
-            activation_site_context(rules, game, actor, p.on_map().unwrap().0)
-        };
-        let plot = if d.activation_site == ActivationSite::Ordinary {
-            activation_plot(rules, game, d, &target).unwrap()
-        } else {
-            p.on_map().unwrap().0
-        };
-        let city = if d.activation_site == ActivationSite::Ordinary {
-            target_city(game, &target)
-        } else {
-            site.as_ref().map(|s| s.city)
-        };
-        for effect in effects(d) {
+impl EffectActivation {
+    fn apply(self, rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+        let Self {
+            target,
+            plot,
+            city,
+            completion_city,
+            site_artifacts,
+            effects,
+        } = self;
+        let mut production_credited = false;
+        for effect in effects.iter().cloned() {
             match effect {
                 PersonEffect::Boost {
                     technology,
@@ -1139,10 +1232,8 @@ pub(super) fn activate(
                 PersonEffect::Yield(y) => grant_yields(rules, game, actor, y),
                 PersonEffect::AdjacentScience { feature, amount } => {
                     let count = match feature {
-                        ScienceFeature::Artifact => site.as_ref().map_or_else(
-                            || city.map_or(0, |c| city_artifacts(game, actor, c)),
-                            |site| site.artifacts,
-                        ),
+                        ScienceFeature::Artifact => site_artifacts
+                            .unwrap_or_else(|| city.map_or(0, |c| city_artifacts(game, actor, c))),
                         _ => game
                             .board
                             .neighbors(plot)
@@ -1442,16 +1533,10 @@ pub(super) fn activate(
                 }
             }
         }
-    }
-    if let Some(city) = completion_city.filter(|_| production_credited) {
-        let mut trace = vec![];
-        crate::engine::complete_city_production(rules, game, city, &mut trace);
-    }
-    crate::diplomacy::on_great_person_activated(rules, game, actor, p.on_map().unwrap().0);
-    if let PersonLocation::OnMap { movement, .. } =
-        &mut game.systems.culture.people[index as usize].location
-    {
-        *movement = crate::MovementPoints::ZERO;
+        if let Some(city) = completion_city.filter(|_| production_credited) {
+            let mut trace = vec![];
+            crate::engine::complete_city_production(rules, game, city, &mut trace);
+        }
     }
 }
 /// Auras never stack; era/domain eligibility is checked for each nearby commander.

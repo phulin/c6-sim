@@ -641,7 +641,7 @@ pub fn validate(
                     .is_some_and(|s| s.contains(&d.id))
         }),
         Command::Activate { person, target } => {
-            people::can_activate(rules, game, actor, *person, target)
+            return PersonActivation::prepare(rules, game, actor, *person, target).map(|_| ());
         }
         Command::MoveWork { work, to } => game
             .systems
@@ -758,17 +758,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
         }
         Command::Activate { person, target } => {
-            let owned_person = game.systems.culture.people[person as usize].clone();
-            let d = roster()
-                .iter()
-                .find(|d| d.id == owned_person.definition)
-                .unwrap();
-            let plot = owned_person.position(game).unwrap().0;
-            let claim = people::person_expenditure_city(rules, game, actor, plot);
-            people::activate(rules, game, actor, person, &owned_person, d, target);
-            people::spend_person_charge(rules, game, person, claim);
+            return match PersonActivation::prepare(rules, game, actor, person, &target) {
+                Ok(activation) => activation.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
-
         Command::MoveWork { work, to } => {
             game.systems.culture.works[work as usize].location = to.into();
             game.systems

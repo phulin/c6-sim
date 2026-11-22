@@ -8,7 +8,7 @@ use c6_sim::{
         self, Command as CultureCommand, Person, PersonLocation, Slot, Target, Work, WorkKind,
     },
     diplomacy::{Alliance, AllianceKind, Terms, Treaty},
-    engine::{Command, Simulator},
+    engine::{Command, Error, Simulator},
     ids::*,
     model::*,
     production::ConstructionStatus,
@@ -160,7 +160,10 @@ fn options(sim: &Simulator) -> Vec<CultureCommand> {
 }
 fn rejected(sim: &mut Simulator, target: Target) {
     let before = sim.snapshot_json().unwrap();
-    assert!(sim.execute(ACTOR, command(target)).is_err());
+    let activation = command(target);
+    let error = Error::Invalid("culture command prerequisites unmet or ability unsupported".into());
+    assert_eq!(sim.validate(ACTOR, &activation), Err(error.clone()));
+    assert_eq!(sim.execute(ACTOR, activation).unwrap_err(), error);
     assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 fn artifact(sim: &mut Simulator, city: CityId, index: u8) {
@@ -215,10 +218,18 @@ fn mead_foreign_site_credits_actor_and_never_completes_host_production() {
             person: 0,
             target: Target::City(city)
         }));
+        let activation = command(Target::City(city));
+        sim.validate(ACTOR, &activation).unwrap();
         assert_eq!(before, sim.snapshot_json().unwrap());
         let science = sim.game.players.get(ACTOR).unwrap().research.overflow;
         let culture = sim.game.players.get(ACTOR).unwrap().civic_research.overflow;
-        sim.execute(ACTOR, command(Target::City(city))).unwrap();
+        let report = sim.execute(ACTOR, activation).unwrap();
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "culture action completed")
+        );
         assert_eq!(
             sim.game.players.get(ACTOR).unwrap().research.overflow,
             science + 100_000

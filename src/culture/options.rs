@@ -432,6 +432,9 @@ fn activation(
                 && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
         }),
         PersonEffect::NavalMelee=>o.known_tiles.get(&plot).is_some_and(query::is_navigable_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
+        PersonEffect::Musketmen => target_city
+            .is_some_and(|id| city(o, id).is_some() || o.visible.contains(&plot))
+            && rules.units.contains_key("musketman"),
         PersonEffect::Relic=>matches!(t,Target::Slot(s) if view.slots.contains(s)&&accepts(s,WorkKind::Relic)&&free_slot(view,s)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city.and_then(|c|city(o,c)).is_some(),
         PersonEffect::DistrictBonus{..}=>district(rules,o,t,"").is_some(),

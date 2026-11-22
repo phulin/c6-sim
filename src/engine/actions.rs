@@ -94,6 +94,7 @@ pub(super) enum PreparedAction<'r, C> {
     TheologicalCombat(religion::TheologicalCombatPlan),
     Condemn(religion::CondemnPlan),
     RecruitGreatPerson(crate::culture::RecruitmentPlan),
+    ActivateGreatPerson(crate::culture::PersonActivation),
     Excavate(crate::culture::Excavation),
     PurchaseNaturalist(crate::culture::NaturalistPurchase),
     DesignateNationalPark(crate::culture::ParkDesignation),
@@ -752,6 +753,14 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::culture::prepare_recruitment(rules, game, actor, *class, payment)
                 .map(PreparedAction::RecruitGreatPerson);
         }
+        Command::System(SystemCommand::Culture(crate::culture::Command::Activate {
+            person,
+            target,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::culture::PersonActivation::prepare(rules, game, actor, *person, target)
+                .map(PreparedAction::ActivateGreatPerson);
+        }
         Command::System(SystemCommand::Culture(crate::culture::Command::Excavate {
             unit,
             site,
@@ -989,6 +998,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::RecruitGreatPerson(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::ActivateGreatPerson(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Excavate(plan) => {

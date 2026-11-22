@@ -902,6 +902,72 @@ fn physical_travel_and_activation_reject_remote_city_and_replenish_on_turn() {
     assert_eq!(g.systems.culture.people[id as usize].charges, 0);
 }
 #[test]
+fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
+    use c6_sim::engine::{Error, Simulator};
+    use std::sync::Arc;
+
+    let (rules, mut game, _) = fixture();
+    let actor = game.active_player;
+    let host = PlayerId(1);
+    let center = PlotId(104);
+    let neighbors = game.board.neighbors(center);
+    let district_plot = neighbors[0];
+    let city = add_stacking_city(&mut game, host, center);
+    let campus = game.districts.insert(District {
+        city,
+        kind: "campus".into(),
+        plot: district_plot,
+        ..District::default()
+    });
+    let host_city = game.cities.get_mut(city).unwrap();
+    host_city.territory.insert(district_plot);
+    host_city.districts.push(campus);
+    let tile = game.board.get_mut(district_plot).unwrap();
+    tile.district = Some(campus);
+    tile.owner = Some(host);
+    let warrior = stacking_unit(&mut game, actor, "warrior", neighbors[1]);
+    let person = person(&mut game, "tupac_amaru", center);
+    remember_stacking_map(&mut game, actor);
+
+    let rules = Arc::new(rules);
+    let mut sim = Simulator {
+        rules: rules.clone(),
+        game,
+    };
+    let activation = |target| stacking_command(Command::Activate { person, target });
+    let reject = |sim: &mut Simulator, target| {
+        let command = activation(target);
+        let before = sim.snapshot_json().unwrap();
+        let error =
+            Error::Invalid("culture command prerequisites unmet or ability unsupported".into());
+        assert_eq!(sim.validate(actor, &command), Err(error.clone()));
+        assert_eq!(sim.execute(actor, command).unwrap_err(), error);
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+    };
+    assert!(
+        !sim.decision()
+            .action_space
+            .contains(&activation(Target::Unit(warrior)))
+    );
+    reject(&mut sim, Target::Unit(warrior));
+    Arc::make_mut(&mut sim.rules).units.remove("musketman");
+    reject(&mut sim, Target::City(city));
+    sim.rules = rules;
+
+    let activate_city = activation(Target::City(city));
+    assert!(sim.decision().action_space.contains(&activate_city));
+    sim.execute(actor, activate_city).unwrap();
+    assert!(sim.game.units.iter().any(|(_, unit)| unit.owner == actor
+        && unit.plot == district_plot
+        && unit.kind == "musketman"));
+    assert_eq!(sim.game.systems.culture.people[person as usize].charges, 0);
+    assert_eq!(
+        sim.game.systems.culture.people[person as usize].activations,
+        1
+    );
+}
+
+#[test]
 fn engineers_housing_buildings_wonders_and_two_charges_have_consumers() {
     let (r, mut g, c) = fixture();
     let id = person(&mut g, "imhotep", PlotId(65));
