@@ -230,13 +230,25 @@ fn theology_at_peace_uses_only_gameplay_rng_and_replays() {
     g.units.get_mut(defender).unwrap().hp = 1;
     let cmd = Command::TheologicalCombat { attacker, defender };
     assert!(religion::validate(&r, &g, PlayerId(0), &cmd).is_ok());
-    let old = g.rng.clone();
+    let mut expected_rng = g.rng.clone();
+    for _ in 0..2 {
+        expected_rng.gameplay.below(13).unwrap();
+    }
     let mut replay = g.clone();
     religion::apply(&r, &mut g, PlayerId(0), cmd.clone());
     religion::apply(&r, &mut replay, PlayerId(0), cmd);
-    assert_ne!(old.gameplay, g.rng.gameplay);
-    assert_eq!(old.map, g.rng.map);
-    assert_eq!(old.policy, g.rng.policy);
+    assert_eq!(g.rng, expected_rng);
+    assert!(matches!(
+        g.flow.pending_events.back(),
+        Some(c6_sim::engine::GameEvent::TheologicalCombat {
+            actor: PlayerId(0),
+            attacker: event_attacker,
+            defender: event_defender,
+            defender_owner: PlayerId(1),
+            defender_killed: true,
+            plot: PlotId(11),
+        }) if *event_attacker == attacker && *event_defender == defender
+    ));
     assert_eq!(
         serde_json::to_string(&g).unwrap(),
         serde_json::to_string(&replay).unwrap()
@@ -455,8 +467,14 @@ fn check_theological_engagement(
 
 #[test]
 fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
-    use c6_sim::{MovementPoints, RouteTier};
+    use c6_sim::{
+        Command as EngineCommand, MovementPoints, RouteTier, Simulator, engine::Error,
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
     let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let actor = PlayerId(0);
     let from = PlotId(10);
     let to = PlotId(11);
     let command = Command::TheologicalCombat { attacker, defender };
@@ -466,12 +484,22 @@ fn theology_requires_the_direct_terrain_price_and_a_distinct_adjacent_tile() {
     unit.movement = MovementPoints::ONE;
     unit.movement_start = Some(MovementPoints::ONE);
     check_theological_engagement(&rules, &mut game, &command, false);
-    let before = game.rng.clone();
-    assert!(
-        religion::apply(&rules, &mut game, PlayerId(0), command.clone())[0]
-            .starts_with("rejected religion command")
+    let before = serde_json::to_value(&game).unwrap();
+    let error = religion::validate(&rules, &game, actor, &command).unwrap_err();
+    assert_eq!(
+        religion::apply(&rules, &mut game, actor, command.clone()),
+        [format!("rejected religion command: {error}")]
     );
-    assert_eq!(game.rng, before);
+    assert_eq!(serde_json::to_value(&game).unwrap(), before);
+    let mut sim = Simulator {
+        rules: Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    let checked = EngineCommand::System(SystemCommand::Religion(command.clone()));
+    let error = Error::Invalid(error);
+    assert_eq!(sim.validate(actor, &checked), Err(error.clone()));
+    assert_eq!(sim.execute(actor, checked).unwrap_err(), error);
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
     game.units.get_mut(attacker).unwrap().movement = MovementPoints::from_whole(2);
     check_theological_engagement(&rules, &mut game, &command, true);
 
@@ -545,16 +573,26 @@ fn theology_shore_attacks_require_embarkation_and_advance_on_defeat() {
             rules: std::sync::Arc::new(rules.clone()),
             game: candidate,
         };
-        sim.execute(
-            actor,
-            engine::Command::System(SystemCommand::Religion(command.clone())),
-        )
-        .unwrap();
+        let report = sim
+            .execute(
+                actor,
+                engine::Command::System(SystemCommand::Religion(command.clone())),
+            )
+            .unwrap();
+        assert!(report.movement.is_none());
+        assert!(
+            report
+                .events
+                .iter()
+                .any(|event| event == "religion command completed")
+        );
         assert!(!sim.game.units.contains(defender));
         let survivor = sim.game.units.get(attacker).unwrap();
         assert_eq!(survivor.plot, to);
         assert_eq!(survivor.embarked, embarked_after);
         assert_eq!(survivor.movement, MovementPoints::ZERO);
+        assert_eq!(survivor.attacks_remaining, 0);
+        assert_eq!(survivor.activity, UnitActivity::Attacked);
     }
 }
 #[test]
