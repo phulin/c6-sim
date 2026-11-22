@@ -5,7 +5,7 @@ use c6_sim::{
     engine::{AttackMode, AttackTarget, Command, Simulator},
     fortifications::{self as f, FortifiedSiteId as S},
     ids::*,
-    model::Game,
+    model::{Game, Production},
     production,
     systems::SystemCommand,
     tactics,
@@ -392,6 +392,113 @@ fn district_melee_defeat_occupant_callbacks_entry_and_economic_damage() {
     assert_eq!(view(&s, S::District(d)).inner_hp, 20);
     assert!(s.game.districts.get(d).unwrap().pillaged);
     assert!(!c6_sim::query::can_enter(&s.rules, &s.game, a, plot));
+}
+#[test]
+fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
+    let (mut s, city, _, _, _) = fixture();
+    let owner = PlayerId(0);
+    let enemy = PlayerId(1);
+    let plot = PlotId(2);
+    let from = PlotId(3);
+    s.game.board.get_mut(plot).unwrap().owner = Some(owner);
+    s.game.cities.get_mut(city).unwrap().territory.insert(plot);
+    s.game
+        .players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("bronze_working".into());
+    s.game.players.get_mut(enemy).unwrap().gold = 10_000;
+    let item = Production::District {
+        kind: "encampment".into(),
+        plot,
+        layout: Default::default(),
+    };
+    let next = Production::Unit("scout".into());
+    activate(&mut s, owner);
+    s.execute(
+        owner,
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        owner,
+        Command::EditProductionQueue {
+            city,
+            edit: production::QueueEdit::Append { item: next.clone() },
+        },
+    )
+    .unwrap();
+    let district = s.game.board.get(plot).unwrap().district.unwrap();
+    let site = S::District(district);
+    assert_eq!(view(&s, site).inner_hp, 100);
+    let cost = c6_sim::query::production_cost_in_city(&s.rules, &s.game, city, &item).unwrap();
+    let invested = cost / 2;
+    production::add(&s.rules, &mut s.game, city, invested).unwrap();
+
+    let defender = unit(&mut s, owner.0, "warrior", plot);
+    let attacker = unit(&mut s, enemy.0, "tank", from);
+    activate(&mut s, enemy);
+    let round = s.game.turn;
+    s.execute(
+        enemy,
+        attack(
+            attacker,
+            AttackTarget::District(district),
+            AttackMode::Melee,
+        ),
+    )
+    .unwrap();
+
+    let saved = s.snapshot_json().unwrap();
+    let mut loaded = Simulator::from_snapshot_json(s.rules.clone(), &saved).unwrap();
+    assert_eq!(loaded.snapshot_json().unwrap(), saved);
+    assert_eq!(view(&loaded, site).inner_hp, 0);
+    assert_eq!(view(&loaded, site).last_attack_round, Some(round));
+    let placed = loaded.game.districts.get(district).unwrap();
+    assert_eq!(placed.construction, production::ConstructionStatus::Placed);
+    assert!(!placed.pillaged);
+    assert_eq!(loaded.game.units.get(attacker).unwrap().plot, plot);
+    assert!(!loaded.game.units.contains(defender));
+    let city_state = loaded.game.cities.get(city).unwrap();
+    assert_eq!(city_state.owner, owner);
+    assert_eq!(city_state.production.as_ref(), Some(&item));
+    assert_eq!(
+        city_state.production_bank.queue,
+        std::slice::from_ref(&next)
+    );
+    assert_eq!(city_state.production_bank.invested(&item), invested);
+
+    finish_activation(&mut loaded);
+    finish_activation(&mut loaded);
+    assert_eq!(view(&loaded, site).inner_hp, 0);
+    loaded
+        .execute(
+            enemy,
+            Command::MoveUnit {
+                unit: attacker,
+                to: from,
+            },
+        )
+        .unwrap();
+    assert_eq!(loaded.game.units.get(attacker).unwrap().plot, from);
+    finish_activation(&mut loaded);
+
+    let progress = production::progress(&loaded.game, city);
+    production::add(&loaded.rules, &mut loaded.game, city, cost - progress).unwrap();
+    finish_activation(&mut loaded);
+    assert_eq!(view(&loaded, site).inner_hp, 20);
+    assert_eq!(view(&loaded, site).last_attack_round, Some(round));
+    assert!(production::district_operational(
+        loaded.game.districts.get(district).unwrap()
+    ));
+    let city_state = loaded.game.cities.get(city).unwrap();
+    assert_eq!(city_state.production.as_ref(), Some(&next));
+    assert!(city_state.production_bank.queue.is_empty());
+    assert!(city_state.production_bank.investment(&item).is_none());
 }
 #[test]
 fn joint_recovery_fraction_credit_order_pause_and_replay() {

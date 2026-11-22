@@ -615,10 +615,13 @@ pub(crate) fn defeat_district(
     events: &mut Vec<String>,
 ) {
     let d = game.districts.get_mut(district).unwrap();
-    d.pillaged = true;
-    let keys: Vec<_> = d.buildings.installed().cloned().collect();
-    for key in keys {
-        d.buildings.set_pillaged(&key, true);
+    // A placed district carries combat damage in its fortification state.
+    if crate::production::district_completed(d) {
+        d.pillaged = true;
+        let keys: Vec<_> = d.buildings.installed().cloned().collect();
+        for key in keys {
+            d.buildings.set_pillaged(&key, true);
+        }
     }
     let plot = d.plot;
     let owner = game.cities.get(d.city).unwrap().owner;
