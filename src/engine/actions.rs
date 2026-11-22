@@ -560,7 +560,8 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::SetCitizenFocus { city, focus } => {
             let c = own_city(game, actor, *city)?;
-            require(c.focus != *focus, "focus unchanged")
+            city_economy::validate_focus_change(c, *focus)?;
+            Ok(())
         }
         Command::SetGovernment { government } => {
             require(

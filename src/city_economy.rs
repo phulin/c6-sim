@@ -1,6 +1,7 @@
 //! Approximate city economy with explicit citizen policy and deterministic borders.
 //! See `docs/city-economy.md` for city rules and approximations.
 mod assignments;
+pub(crate) mod policy;
 mod reconciliation;
 pub(crate) mod specialists;
 
@@ -53,6 +54,18 @@ pub enum Command {
         district: DistrictId,
     },
 }
+impl Command {
+    pub(crate) fn city(&self) -> CityId {
+        match *self {
+            Self::BuyTile { city, .. }
+            | Self::SwapTile { city, .. }
+            | Self::LockTile { city, .. }
+            | Self::AssignSpecialists { city, .. }
+            | Self::ClearSpecialistAssignment { city, .. } => city,
+        }
+    }
+}
+
 fn city_state(game: &Game, city: CityId) -> Option<&CityState> {
     game.systems.city_economy.cities.get(&city)
 }
@@ -101,6 +114,7 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
     Some(tile_purchase_quote(rules, game, c, plot)?.cost)
 }
 
+#[derive(Clone, Copy)]
 struct TilePurchaseOwnerFacts {
     progress_percent: i32,
     discount: i32,
@@ -158,9 +172,19 @@ fn tile_purchase_quote(
     c: &City,
     plot: PlotId,
 ) -> Option<TilePurchaseQuote> {
+    quote_border_lot(game, c, plot, || {
+        TilePurchaseOwnerFacts::read(rules, game, c.owner)
+    })
+}
+
+fn quote_border_lot(
+    game: &Game,
+    c: &City,
+    plot: PlotId,
+    owner: impl FnOnce() -> Option<TilePurchaseOwnerFacts>,
+) -> Option<TilePurchaseQuote> {
     let distance = eligible_border_distance(game, c, plot, TILE_PURCHASE_RADIUS)?;
-    let owner = TilePurchaseOwnerFacts::read(rules, game, c.owner)?;
-    Some(owner.quote(distance, game.board.get(plot)?.terrain))
+    Some(owner()?.quote(distance, game.board.get(plot)?.terrain))
 }
 
 fn tile_cost_at_speed(progress_percent: i32, distance: u32, discount: i32, speed: u32) -> i32 {
@@ -199,46 +223,64 @@ pub(crate) fn purchase_permissions(
     observation: &crate::visibility::Observation,
 ) -> BTreeMap<CityId, BTreeMap<PlotId, PurchaseAssessment>> {
     let actor = observation.player_id;
-    let mut owner = None;
+    let owner = std::cell::LazyCell::new(|| TilePurchaseOwnerFacts::read(rules, game, actor));
     observation
         .cities
         .iter()
         .filter_map(|(city, view)| {
             let c = view.owned.as_ref().filter(|c| c.owner == actor)?;
-            let lots: BTreeSet<_> = c
-                .territory
-                .iter()
-                .flat_map(|p| game.board.neighbors(*p))
-                .filter(|p| {
-                    observation.known_tiles.contains_key(p)
-                        && !c.territory.contains(p)
-                        && game
-                            .board
-                            .distance(c.plot, *p)
-                            .is_some_and(|d| (1..=TILE_PURCHASE_RADIUS).contains(&d))
-                })
-                .collect();
+            let geometry = game.board.geometry();
             let authoritative_city = game.cities.get(*city).filter(|c| c.owner == actor);
             Some((
                 *city,
-                lots.into_iter()
+                local_plots(geometry, c.plot, TILE_PURCHASE_RADIUS)
+                    .into_iter()
+                    .filter(|&plot| {
+                        is_known_purchase_lot(geometry, c, plot, &observation.known_tiles)
+                    })
                     .map(|plot| {
-                        let cost = authoritative_city.and_then(|c| {
-                            let distance =
-                                eligible_border_distance(game, c, plot, TILE_PURCHASE_RADIUS)?;
-                            let owner = owner
-                                .get_or_insert_with(|| {
-                                    TilePurchaseOwnerFacts::read(rules, game, actor)
-                                })
-                                .as_ref()?;
-                            owner
-                                .quote(distance, game.board.get(plot)?.terrain)
-                                .affordable_cost()
-                        });
+                        let cost = authoritative_city
+                            .and_then(|c| quote_border_lot(game, c, plot, || *owner))
+                            .and_then(TilePurchaseQuote::affordable_cost);
                         (plot, PurchaseAssessment { cost })
                     })
                     .collect(),
             ))
+        })
+        .collect()
+}
+
+fn is_known_purchase_lot(
+    geometry: crate::hex::HexGeometry,
+    city: &City,
+    plot: PlotId,
+    known: &BTreeMap<PlotId, Plot>,
+) -> bool {
+    let mut neighbors = [PlotId(0); 6];
+    known.contains_key(&plot)
+        && !city.territory.contains(&plot)
+        && geometry
+            .distance(city.plot, plot)
+            .is_some_and(|d| (1..=TILE_PURCHASE_RADIUS).contains(&d))
+        && geometry
+            .neighbors_into(plot, &mut neighbors)
+            .iter()
+            .any(|p| city.territory.contains(p))
+}
+
+fn local_plots(geometry: crate::hex::HexGeometry, center: PlotId, radius: u32) -> BTreeSet<PlotId> {
+    let Some(center) = geometry.hex(center) else {
+        return BTreeSet::new();
+    };
+    let radius = radius as i32;
+    (-radius..=radius)
+        .flat_map(|dq| {
+            ((-radius).max(-dq - radius)..=radius.min(-dq + radius)).filter_map(move |dr| {
+                geometry.id_at(crate::hex::Hex {
+                    q: center.q + dq,
+                    r: center.r + dr,
+                })
+            })
         })
         .collect()
 }
@@ -316,49 +358,116 @@ pub(crate) fn swap_permissions(
     if player.cities.len() < 2 {
         return BTreeMap::new();
     }
-    let geometry = game.board.geometry();
-    let radius = TILE_SWAP_RADIUS as i32;
     let mut donors = BTreeMap::new();
     let mut permissions = BTreeMap::new();
     for &city in &player.cities {
         let Ok(receiver) = owned_city(game, actor, city) else {
             continue;
         };
-        let Some(center) = geometry.hex(receiver.plot) else {
-            continue;
-        };
-        for dq in -radius..=radius {
-            for dr in (-radius).max(-dq - radius)..=radius.min(-dq + radius) {
-                let Some(plot) = geometry.id_at(crate::hex::Hex {
-                    q: center.q + dq,
-                    r: center.r + dr,
-                }) else {
-                    continue;
-                };
-                if receiver.territory.contains(&plot)
-                    || game
-                        .board
-                        .get(plot)
-                        .is_none_or(|tile| tile.owner != Some(actor))
-                {
-                    continue;
-                }
+        for plot in local_plots(game.board.geometry(), receiver.plot, TILE_SWAP_RADIUS) {
+            if let Some(donor) = swap_donor_if_permitted(game, city, receiver, plot, || {
                 // Each contested local tile needs at most one membership search.
-                let donor = donors
+                *donors
                     .entry(plot)
-                    .or_insert_with(|| tile_swap_donor(game, actor, plot));
-                if let Some(from_city) = *donor
-                    && validate_tile_swap(game, actor, from_city, city, plot).is_ok()
-                {
-                    permissions
-                        .entry(city)
-                        .or_insert_with(BTreeMap::new)
-                        .insert(plot, from_city);
-                }
+                    .or_insert_with(|| tile_swap_donor(game, actor, plot))
+            }) {
+                permissions
+                    .entry(city)
+                    .or_insert_with(BTreeMap::new)
+                    .insert(plot, donor);
             }
         }
     }
     permissions
+}
+
+fn swap_donor_if_permitted(
+    game: &Game,
+    city: CityId,
+    receiver: &City,
+    plot: PlotId,
+    donor: impl FnOnce() -> Option<CityId>,
+) -> Option<CityId> {
+    let actor = receiver.owner;
+    if receiver.territory.contains(&plot)
+        || game
+            .board
+            .get(plot)
+            .is_none_or(|tile| tile.owner != Some(actor))
+    {
+        return None;
+    }
+    let from_city = donor()?;
+    validate_tile_swap(game, actor, from_city, city, plot)
+        .is_ok()
+        .then_some(from_city)
+}
+
+fn is_locked(state: Option<&CityState>, plot: PlotId) -> bool {
+    state.is_some_and(|s| s.locked_tiles.contains(&plot))
+}
+
+fn committed_citizens(state: Option<&CityState>, except: Option<DistrictId>) -> u64 {
+    state.map_or(0, |s| {
+        s.locked_tiles.len() as u64
+            + s.specialists
+                .iter()
+                .filter(|(district, _)| Some(**district) != except)
+                .map(|(_, &count)| u64::from(count))
+                .sum::<u64>()
+    })
+}
+
+fn validate_lock_change(
+    city: &City,
+    state: Option<&CityState>,
+    plot: PlotId,
+    locked: bool,
+) -> Result<(), &'static str> {
+    if is_locked(state, plot) == locked {
+        return Err("tile lock unchanged");
+    }
+    if locked && committed_citizens(state, None) >= u64::from(city.population) {
+        return Err("all citizens already assigned");
+    }
+    Ok(())
+}
+
+fn validate_tile_lock(
+    rules: &Ruleset,
+    game: &Game,
+    city: &City,
+    state: Option<&CityState>,
+    plot: PlotId,
+    locked: bool,
+) -> Result<(), &'static str> {
+    if plot == city.plot || !crate::query::is_workable_plot_with_rules(rules, game, city, plot) {
+        return Err("tile is not a workable citizen tile");
+    }
+    validate_lock_change(city, state, plot, locked)
+}
+
+fn specialist_assignment(state: Option<&CityState>, district: DistrictId) -> Option<u32> {
+    state.and_then(|s| s.specialists.get(&district)).copied()
+}
+
+fn specialist_limit(
+    city: &City,
+    state: Option<&CityState>,
+    district: DistrictId,
+    slots: u32,
+) -> Option<u32> {
+    let other_citizens = committed_citizens(state, Some(district));
+    u64::from(city.population)
+        .checked_sub(other_citizens)
+        .map(|available| (available as u32).min(slots))
+}
+
+pub(crate) fn validate_focus_change(city: &City, focus: CitizenFocus) -> Result<(), &'static str> {
+    if city.focus == focus {
+        return Err("focus unchanged");
+    }
+    Ok(())
 }
 
 pub fn validate(
@@ -419,21 +528,7 @@ pub(crate) fn prepare(
         }
         Command::LockTile { city, plot, locked } => {
             let c = owned_city(game, actor, city)?;
-            if plot == c.plot || !crate::query::is_workable_plot_with_rules(rules, game, c, plot) {
-                return Err("tile is not a workable citizen tile".into());
-            }
-            let s = city_state(game, city);
-            if s.is_some_and(|s| s.locked_tiles.contains(&plot)) == locked {
-                return Err("tile lock unchanged".into());
-            }
-            if locked
-                && s.map_or(0, |s| {
-                    s.locked_tiles.len() as u64
-                        + s.specialists.values().map(|n| u64::from(*n)).sum::<u64>()
-                }) >= u64::from(c.population)
-            {
-                return Err("all citizens already assigned".into());
-            }
+            validate_tile_lock(rules, game, c, city_state(game, city), plot, locked)?;
             (city, Operation::LockTile { plot, locked })
         }
         Command::AssignSpecialists {
@@ -447,18 +542,10 @@ pub(crate) fn prepare(
                 return Err("invalid district specialist assignment".into());
             }
             let s = city_state(game, city);
-            if s.and_then(|s| s.specialists.get(&district)) == Some(&count) {
+            if specialist_assignment(s, district) == Some(count) {
                 return Err("specialist assignment unchanged".into());
             }
-            let others = s.map_or(0, |s| {
-                s.locked_tiles.len() as u64
-                    + s.specialists
-                        .iter()
-                        .filter(|(d, _)| **d != district)
-                        .map(|(_, n)| u64::from(*n))
-                        .sum::<u64>()
-            });
-            if others + u64::from(count) > u64::from(c.population) {
+            if specialist_limit(c, s, district, slots).is_none_or(|limit| count > limit) {
                 return Err("not enough citizens".into());
             }
             (
@@ -476,7 +563,7 @@ pub(crate) fn prepare(
             {
                 return Err("invalid district specialist assignment".into());
             }
-            if city_state(game, city).is_none_or(|s| !s.specialists.contains_key(&district)) {
+            if specialist_assignment(city_state(game, city), district).is_none() {
                 return Err("specialists already assigned by city focus".into());
             }
             (

@@ -1143,6 +1143,12 @@ fn legacy_citizen_assignment_matches_typed_tile_lock() {
             plot,
             worked: locked,
         };
+        let view = typed.player_view().unwrap();
+        let options = view.city_economy_options(city);
+        for command in [&lock, &alias] {
+            assert!(view.allows(command).unwrap());
+            assert!(options.contains(command));
+        }
         assert!(typed.decision().legal_commands.contains(&lock));
         assert!(legacy.decision().legal_commands.contains(&alias));
         let typed_report = typed.execute(actor, lock.clone()).unwrap();
@@ -1156,11 +1162,134 @@ fn legacy_citizen_assignment_matches_typed_tile_lock() {
         );
         let after = typed.snapshot_json().unwrap();
         assert_eq!(legacy.snapshot_json().unwrap(), after);
+        let view = typed.player_view().unwrap();
+        assert!(!view.allows(&lock).unwrap());
+        assert!(!view.allows(&alias).unwrap());
         assert!(typed.execute(actor, lock).is_err());
         assert!(legacy.execute(actor, alias).is_err());
         assert_eq!(typed.snapshot_json().unwrap(), after);
         assert_eq!(legacy.snapshot_json().unwrap(), after);
     }
+}
+
+#[test]
+fn borrowed_city_economy_uses_exact_specialists_and_charted_purchase_permissions() {
+    let (rules, mut game, actor, city) = fixture_at_speed(GameSpeed::Marathon);
+    let district_plot = working_plot(&game, city);
+    let district = game.districts.insert(District {
+        city,
+        kind: "campus".into(),
+        plot: district_plot,
+        buildings: ["library".into()].into(),
+        ..District::default()
+    });
+    game.board.get_mut(district_plot).unwrap().district = Some(district);
+    game.cities.get_mut(city).unwrap().districts.push(district);
+    economy::assign_citizens(&rules, &mut game, city);
+    let competitor = game.players.ids().find(|&id| id != actor).unwrap();
+    let known = &game.players.get(actor).unwrap().known_plots;
+    let lot = known
+        .keys()
+        .copied()
+        .find(|&plot| economy::eligible_border_tile(&game, city, plot, 3))
+        .unwrap();
+    let cost = economy::tile_purchase_cost(&rules, &game, city, lot).unwrap();
+    game.players.get_mut(actor).unwrap().gold = cost;
+    c6_sim::visibility::refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+
+    let order = |command| EngineCommand::System(SystemCommand::CityEconomy(command));
+    let buy = order(Command::BuyTile { city, plot: lot });
+    let assign = |count| {
+        order(Command::AssignSpecialists {
+            city,
+            district,
+            count,
+        })
+    };
+    let clear = order(Command::ClearSpecialistAssignment { city, district });
+    let focus = |focus| EngineCommand::SetCitizenFocus { city, focus };
+    let plot = working_plot(&sim.game, city);
+    let lock = |locked| order(Command::LockTile { city, plot, locked });
+    let check = |sim: &Simulator, expected: &[(&EngineCommand, bool)]| {
+        let view = sim.player_view().unwrap();
+        let options = view.city_economy_options(city);
+        let space = view.action_space().unwrap();
+        let choices: Vec<_> = space
+            .representative_commands()
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    EngineCommand::SetCitizenFocus { .. }
+                        | EngineCommand::AssignCitizen { .. }
+                        | EngineCommand::System(SystemCommand::CityEconomy(_))
+                )
+            })
+            .collect();
+        assert_eq!(options, choices);
+        for &(command, selected) in expected {
+            assert_eq!(view.allows(command).unwrap(), selected, "{command:?}");
+            assert_eq!(options.contains(command), selected, "{command:?}");
+        }
+        assert!(view.city_economy_options(CityId(u32::MAX)).is_empty());
+    };
+    check(
+        &sim,
+        &[
+            (&buy, true),
+            (&assign(0), true),
+            (&assign(1), true),
+            (&assign(2), false),
+            (&clear, false),
+            (&focus(CitizenFocus::Balanced), false),
+            (&focus(CitizenFocus::Food), true),
+        ],
+    );
+    sim.execute(actor, assign(0)).unwrap();
+    check(
+        &sim,
+        &[(&assign(0), false), (&assign(1), true), (&clear, true)],
+    );
+    sim.execute(actor, clear.clone()).unwrap();
+    check(&sim, &[(&assign(0), true), (&clear, false)]);
+    sim.execute(actor, lock(true)).unwrap();
+    check(
+        &sim,
+        &[
+            (&assign(0), true),
+            (&assign(1), false),
+            (&lock(false), true),
+        ],
+    );
+    sim.execute(actor, lock(false)).unwrap();
+
+    sim.game.players.get_mut(actor).unwrap().gold = cost - 1;
+    check(&sim, &[(&buy, false)]);
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.gold = cost;
+    player.visible.remove(&lot);
+    sim.game.board.get_mut(lot).unwrap().owner = Some(competitor);
+    check(&sim, &[(&buy, false)]);
+    sim.game.board.get_mut(lot).unwrap().owner = None;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .remove(&lot);
+    check(&sim, &[(&buy, false)]);
+
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("code_of_laws".into());
+    check(
+        &sim,
+        &[(&assign(0), false), (&focus(CitizenFocus::Food), false)],
+    );
 }
 
 #[test]

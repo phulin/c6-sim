@@ -194,6 +194,11 @@ fn decision_frame_swap_changes_territory_citizens_and_construction() {
     assert!(sim.validate(actor, &campus(receiver, plot)).is_err());
 
     let transfer = swap(donor, receiver, plot);
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&transfer).unwrap());
+    assert!(view.city_economy_options(receiver).contains(&transfer));
+    assert!(!view.city_economy_options(donor).contains(&transfer));
+    assert!(!view.allows(&swap(receiver, donor, plot)).unwrap());
     let frame = sim.decision_frame().unwrap();
     assert!(frame.action_space().contains(&transfer));
     assert_eq!(

@@ -32,26 +32,10 @@ pub(crate) fn observed_primitive_choices(
         }
     }
     for (id, city) in &view.cities {
-        let Some(own) = &city.owned else { continue };
-        for focus in [
-            CitizenFocus::Balanced,
-            CitizenFocus::Food,
-            CitizenFocus::Production,
-            CitizenFocus::Gold,
-            CitizenFocus::Science,
-            CitizenFocus::Culture,
-            CitizenFocus::Faith,
-        ] {
-            choices.push(Command::SetCitizenFocus { city: *id, focus });
-        }
-        for plot in &own.territory {
-            for worked in [false, true] {
-                choices.push(Command::AssignCitizen {
-                    city: *id,
-                    plot: *plot,
-                    worked,
-                });
-            }
+        if city.owned.is_some()
+            && let Some(city) = crate::city_economy::policy::Choices::new(rules, game, actor, *id)
+        {
+            choices.extend(city.primitive_options());
         }
     }
     for obligation in &view.pending_obligations {

@@ -18,7 +18,7 @@ pub(super) fn within(o: &Observation, center: PlotId, radius: u32) -> BTreeSet<P
     all
 }
 pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Observation) {
-    use crate::city_economy::Command as C;
+    use crate::city_economy::{Command as C, policy};
     let mountains = crate::civilization::traits::can_work_mountains(rules, &o.player);
     let mut known = Vec::new();
     if o.domains.tile_purchases.is_none() {
@@ -60,10 +60,6 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
             }));
         }
         let state = o.city_economy.cities.get(city);
-        let locked = state.map_or(0, |s| s.locked_tiles.len());
-        let specialists = state.map_or(0, |s| {
-            s.specialists.values().map(|n| u64::from(*n)).sum::<u64>()
-        });
         for plot in within(o, c.plot, 3) {
             if plot == c.plot {
                 continue;
@@ -81,17 +77,9 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
                         mountains,
                     )
                 })
+                && let Some(command) = policy::lock_choice(*city, c, state, plot)
             {
-                let was_locked = state.is_some_and(|s| s.locked_tiles.contains(&plot));
-                if was_locked
-                    || (locked as u64).saturating_add(specialists) < u64::from(c.population)
-                {
-                    known.push(C::LockTile {
-                        city: *city,
-                        plot,
-                        locked: !was_locked,
-                    });
-                }
+                known.push(command);
             }
         }
         for district in &c.districts {
@@ -103,36 +91,9 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
                 );
                 continue;
             };
-            let old = state.and_then(|s| s.specialists.get(district)).copied();
-            if old.is_some() {
-                known.push(C::ClearSpecialistAssignment {
-                    city: *city,
-                    district: *district,
-                });
-            }
-            let slots = crate::city_economy::specialist_slots_for_district(rules, d);
-            if slots == 0 {
-                continue;
-            }
-            let others = state.map_or(0, |s| {
-                s.locked_tiles.len() as u64
-                    + s.specialists
-                        .iter()
-                        .filter(|(id, _)| *id != district)
-                        .map(|(_, n)| u64::from(*n))
-                        .sum::<u64>()
-            });
-            for count in 0..=slots.min(c.population) {
-                if Some(count) != old
-                    && others.saturating_add(u64::from(count)) <= u64::from(c.population)
-                {
-                    known.push(C::AssignSpecialists {
-                        city: *city,
-                        district: *district,
-                        count,
-                    });
-                }
-            }
+            known.extend(policy::specialist_choices(
+                rules, *city, c, state, *district, d,
+            ));
         }
     }
     if !known.is_empty() {

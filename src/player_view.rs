@@ -4,6 +4,7 @@ use crate::{
     action_space::{
         ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, from_observation,
     },
+    city_economy::policy::Choices as CityEconomyChoices,
     engine::{
         AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
         observed_obligations,
@@ -192,8 +193,32 @@ impl<'g> PlayerView<'g> {
             Command::EditProductionQueue { city, edit } => Ok(construction_selectable(
                 self.assess_production_queue(*city, edit),
             )),
+            Command::SetCitizenFocus { city, focus } => Ok(self
+                .city_economy_choices(*city)
+                .is_some_and(|choices| choices.allows_focus(*focus))),
+            Command::AssignCitizen { city, plot, worked } => Ok(self
+                .city_economy_choices(*city)
+                .is_some_and(|choices| choices.allows_assignment(*plot, *worked))),
+            Command::System(crate::systems::SystemCommand::CityEconomy(command)) => Ok(self
+                .city_economy_choices(command.city())
+                .is_some_and(|choices| choices.allows(command))),
             _ => Ok(self.action_space()?.contains(command)),
         }
+    }
+
+    /// Selectable citizen focus, tile and specialist orders for one owned city.
+    pub fn city_economy_options(&self, city: CityId) -> Vec<Command> {
+        self.city_economy_choices(city)
+            .map_or_else(Vec::new, |choices| choices.options())
+    }
+
+    fn city_economy_choices(&self, city: CityId) -> Option<CityEconomyChoices<'g>> {
+        let choices = CityEconomyChoices::new(self.rules, self.game, self.actor, city)?;
+        (self.is_alive()
+            && blocking_obligations(self.rules, self.game, self.actor)
+                .next()
+                .is_none())
+        .then_some(choices)
     }
 
     /// Selectable research commands for one tree, in direct, destination and
