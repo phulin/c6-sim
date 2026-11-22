@@ -667,28 +667,38 @@ pub fn tourism(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
     let s = tourism_sources(rules, game, actor);
     (s.secular + s.religious).clamp(0, i64::from(i32::MAX)) as i32
 }
-/// Recurring Tourism's rival-specific trade modifier. Bakuhan cancels the
-/// ordinary route bonus, preserving merchant and policy bonuses. Direct concert
-/// and project grants intentionally bypass this recurring-source calculation.
+/// Recurring Tourism's rival-specific trade modifier.
 fn trade_tourism_percent(rules: &Ruleset, game: &Game, actor: PlayerId, target: PlayerId) -> i32 {
     let Some(player) = game.players.get(actor) else {
         return 0;
     };
-    if !game.trade_routes.iter().any(|(_, route)| {
-        route.owner == actor
-            && game
-                .cities
-                .get(route.destination)
-                .is_some_and(|city| city.owner == target)
-    }) {
+    let has_route_to = |owner, partner| {
+        game.trade_routes.iter().any(|(_, route)| {
+            route.owner == owner
+                && game
+                    .cities
+                    .get(route.destination)
+                    .is_some_and(|city| city.owner == partner)
+                && route.is_operating(game)
+        })
+    };
+    let outgoing = has_route_to(actor, target);
+    let trade_partner = outgoing || has_route_to(target, actor);
+    if !trade_partner {
         return 0;
     }
+
     use crate::civilization::traits::{Trait, has};
     let base = if has(rules, player, Trait::Bakuhan) {
         0
     } else {
         25
     };
+    // The ordinary bonus uses either direction. Approximate Online Communities
+    // and the Great Merchant increases using their published outbound wording.
+    if !outgoing {
+        return base;
+    }
     base + empire_bonus(game, actor, EmpireBonusKind::TradeTourism)
         + policy_tourism_percent(
             rules,

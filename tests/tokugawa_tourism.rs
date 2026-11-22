@@ -1,6 +1,6 @@
 //! Synthetic public-reference rules; no original-game parity claim.
 use c6_sim::{
-    Command, Simulator,
+    Command, MovementPoints, Simulator,
     civilization::{Ability, traits::Trait},
     culture::{self, CityBonusKind, EmpireBonusKind, Slot, Work, WorkKind},
     environment,
@@ -9,7 +9,7 @@ use c6_sim::{
     model::*,
     rules::Ruleset,
     setup::{GameConfig, new_game},
-    trade::TradeRoute,
+    trade,
 };
 use std::sync::Arc;
 
@@ -80,18 +80,34 @@ fn district(g: &mut Game, city: CityId, plot: PlotId, kind: &str, buildings: &[&
     t.owner = Some(PlayerId(0));
     t.district = Some(d);
 }
-fn route(g: &mut Game, owner: PlayerId, origin: CityId, destination: CityId) {
-    g.trade_routes.insert(TradeRoute {
+fn route(
+    r: &Ruleset,
+    g: &mut Game,
+    owner: PlayerId,
+    origin: CityId,
+    destination: CityId,
+) -> TradeRouteId {
+    let trader = g.units.insert(Unit {
         owner,
-        origin,
-        destination,
-        trader: UnitId(999),
-        path: vec![],
-        path_domains: vec![],
-        path_index: 0,
-        returning: false,
-        elapsed_turns: 0,
+        kind: "trader".into(),
+        plot: g.cities.get(origin).unwrap().plot,
+        hp: 100,
+        movement: MovementPoints::from_whole(2),
+        ..Default::default()
     });
+    let player = g.players.get_mut(owner).unwrap();
+    player.units.push(trader);
+    player.discovered.extend(g.board.ids());
+    trade::apply(
+        r,
+        g,
+        owner,
+        trade::Command::Establish {
+            trader,
+            destination,
+        },
+    );
+    trade::unit_route(g, trader).unwrap()
 }
 fn writing(g: &mut Game, city: CityId) {
     district(g, city, PlotId(64), "theater_square", &["amphitheater"]);
@@ -112,28 +128,94 @@ fn pressure(r: &Ruleset, g: &Game, target: u32) -> i64 {
     culture::tourism_to_with_rules(r, g, PlayerId(0), PlayerId(target))
 }
 #[test]
-fn cancels_only_the_outgoing_rivals_normal_route_bonus() {
+fn bakuhan_cancels_the_ordinary_bonus_from_a_trade_partner() {
     let (r, mut g, [a, b, c]) = fixture();
     writing(&mut g, a);
     assert_eq!(culture::tourism(&r, &g, PlayerId(0)), 200);
     assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (200, 200));
-    route(&mut g, PlayerId(0), a, b);
-    route(&mut g, PlayerId(0), a, b); // Per rival, not per route.
+    let outgoing = route(&r, &mut g, PlayerId(0), a, b);
     assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (200, 200));
     g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
     assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (250, 200));
     g.players.get_mut(PlayerId(0)).unwrap().leader = "tokugawa".into();
-    g.trade_routes = Default::default();
-    route(&mut g, PlayerId(1), b, a); // Retain existing actor-owned route rule.
-    route(&mut g, PlayerId(0), a, a); // Domestic route does not target another rival.
-    route(&mut g, PlayerId(2), c, b);
+    trade::cancel(&mut g, outgoing);
+    route(&r, &mut g, PlayerId(1), b, a);
+    route(&r, &mut g, PlayerId(2), c, b);
     assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (200, 200));
 }
+
+#[test]
+fn ordinary_trade_tourism_is_reciprocal_and_outbound_bonuses_apply_once() {
+    let (r, mut g, [a, b, c]) = fixture();
+    writing(&mut g, a);
+    g.world.wonders.insert("pyramids".into(), b);
+    let actor = g.players.get_mut(PlayerId(0)).unwrap();
+    actor.leader = "trajan".into();
+    actor.civics.insert("social_media".into());
+    actor.policies.insert("online_communities".into());
+    g.systems
+        .culture
+        .people_effects
+        .empire
+        .entry(PlayerId(0))
+        .or_default()
+        .insert(EmpireBonusKind::TradeTourism, 25);
+
+    let incoming = route(&r, &mut g, PlayerId(1), b, a);
+    route(&r, &mut g, PlayerId(2), c, b);
+    assert_eq!((pressure(&r, &g, 1), pressure(&r, &g, 2)), (250, 200));
+    assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 250);
+
+    let outgoing = route(&r, &mut g, PlayerId(0), a, b);
+    assert_eq!(pressure(&r, &g, 1), 400);
+    let trader = g.trade_routes.get(outgoing).unwrap().trader;
+    g.units.get_mut(trader).unwrap().hp = 0;
+    assert_eq!(pressure(&r, &g, 1), 250);
+    g.units.get_mut(trader).unwrap().hp = 100;
+    trade::cancel(&mut g, incoming);
+    assert_eq!(pressure(&r, &g, 1), 400);
+    assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 250);
+    trade::cancel(&mut g, outgoing);
+    assert_eq!(pressure(&r, &g, 1), 200);
+    assert_eq!(culture::tourism_to(&r, &g, PlayerId(1), PlayerId(0)), 200);
+}
+
+#[test]
+fn ordinary_trade_tourism_requires_an_operating_route() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+
+    let (r, mut g, [a, b, _]) = fixture();
+    writing(&mut g, a);
+    g.players.get_mut(PlayerId(0)).unwrap().leader = "trajan".into();
+    let incoming = route(&r, &mut g, PlayerId(1), b, a);
+    let trader = g.trade_routes.get(incoming).unwrap().trader;
+    assert_eq!(pressure(&r, &g, 1), 250);
+
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = true;
+    assert_eq!(pressure(&r, &g, 1), 200);
+    g.diplomacy.relation_mut(PlayerId(0), PlayerId(1)).at_war = false;
+    g.systems.congress.active.push(Enactment {
+        resolution: Resolution::TradePolicy,
+        side: Side::B,
+        target: Target::Player(PlayerId(0)),
+        expires: g.turn + 1,
+    });
+    assert_eq!(pressure(&r, &g, 1), 200);
+    g.turn += 1;
+    assert_eq!(pressure(&r, &g, 1), 250);
+
+    g.units.get_mut(trader).unwrap().hp = 0;
+    assert_eq!(pressure(&r, &g, 1), 200);
+    g.units.remove(trader).unwrap();
+    assert_eq!(pressure(&r, &g, 1), 200);
+    assert!(g.trade_routes.contains(incoming));
+}
+
 #[test]
 fn installed_trait_controls_identity_without_name_fallback() {
     let (mut r, mut g, [a, b, _]) = fixture();
     writing(&mut g, a);
-    route(&mut g, PlayerId(0), a, b);
+    route(&r, &mut g, PlayerId(0), a, b);
     // Tokugawa is already leading Rome; leader effect is independent of Japan.
     assert_eq!(pressure(&r, &g, 1), 200);
     r.leaders
@@ -156,7 +238,7 @@ fn installed_trait_controls_identity_without_name_fallback() {
 fn stacks_with_government_merchant_policy_and_open_borders_once() {
     let (r, mut g, [a, b, _]) = fixture();
     writing(&mut g, a);
-    route(&mut g, PlayerId(0), a, b);
+    route(&r, &mut g, PlayerId(0), a, b);
     g.players
         .get_mut(PlayerId(1))
         .unwrap()
@@ -212,7 +294,7 @@ fn normal_sources_and_kenzo_share_the_same_route_modifier() {
         .entry(a)
         .or_default()
         .insert(CityBonusKind::AdjacencyTourism, 1);
-    route(&mut g, PlayerId(0), a, b);
+    route(&r, &mut g, PlayerId(0), a, b);
     let sources = culture::tourism_sources(&r, &g, PlayerId(0));
     assert!(sources.secular > 200);
     assert_eq!(sources.religious, 800);
@@ -250,7 +332,7 @@ fn converted_improvement_and_power_tourism_reach_route_settlement() {
         .unwrap()
         .technologies
         .insert("flight".into());
-    route(&mut g, PlayerId(0), a, b);
+    route(&r, &mut g, PlayerId(0), a, b);
     let converted = pressure(&r, &g, 1);
     assert!(converted > 0);
     r.improvements
@@ -290,7 +372,7 @@ fn converted_improvement_and_power_tourism_reach_route_settlement() {
 fn pure_queries_snapshots_and_actual_culture_turn_accrual_preserve_ledgers() {
     let (r, mut g, [a, b, _]) = fixture();
     writing(&mut g, a);
-    route(&mut g, PlayerId(0), a, b);
+    route(&r, &mut g, PlayerId(0), a, b);
     culture::record_culture(&mut g, PlayerId(1), 100_000);
     let threshold = culture::tourist_threshold(&g);
     culture::accrue_tourism(&mut g, PlayerId(0), PlayerId(1), threshold - 220);
@@ -397,7 +479,7 @@ fn end_turn_uses_rules_aware_tourism_and_direct_bursts_remain_unscaled() {
 fn concert_and_magnificence_callback_bursts_keep_explicit_pressure() {
     use c6_sim::rock_bands::{self, Band};
     let (r, mut g, [a, b, _]) = fixture();
-    route(&mut g, PlayerId(0), a, b);
+    route(&r, &mut g, PlayerId(0), a, b);
     let venue = g.cities.get(b).unwrap().plot;
     g.board.get_mut(venue).unwrap().wonder = Some("oracle".into());
     g.world.wonders.insert("oracle".into(), b);
@@ -625,7 +707,7 @@ fn district_tourism_shares_global_rival_film_studio_and_turn_snapshot_paths() {
     p.civics.insert("environmentalism".into());
     p.government = "synthetic_technocracy".into();
     g.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
-    route(&mut g, PlayerId(0), near, rival);
+    route(&r, &mut g, PlayerId(0), near, rival);
     assert_eq!(secular(&r, &g), 560); // 400 *140% global.
     assert_eq!(pressure(&r, &g, 1), 560); // Bakuhan cancels the route bonus.
     g.players

@@ -1103,27 +1103,45 @@ fn tourism_trade_and_open_border_modifiers_settle_on_both_government_sources() {
         .or_default()
         .insert(culture::CityBonusKind::AdjacencyTourism, 1);
     adopt(&mut s, "synthetic_technocracy");
-    s.game.players.get_mut(PlayerId(1)).unwrap().government = "synthetic_technocracy".into();
-    s.game.players.get_mut(PlayerId(1)).unwrap().government_history = c6_sim::government::initial_history(&s.game.players.get_mut(PlayerId(1)).unwrap().government,
-    );
-    s.game.players.get_mut(PlayerId(1)).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&s.rules, &s.game.players.get_mut(PlayerId(1)).unwrap().government,
-    );
+    let rival = s.game.players.get_mut(PlayerId(1)).unwrap();
+    rival.government = "synthetic_technocracy".into();
+    rival.government_history = c6_sim::government::initial_history(&rival.government);
+    rival.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&s.rules, &rival.government);
     // No Early Empire: implicit Open Borders remains directional and supplies +25%.
+    let foreign_plot = p[2];
     let foreign = s.game.cities.insert(City {
         owner: PlayerId(1),
+        founder: PlayerId(1),
+        plot: foreign_plot,
+        territory: [foreign_plot].into(),
         ..Default::default()
     });
-    s.game.trade_routes.insert(c6_sim::trade::TradeRoute {
-        owner: PlayerId(0),
-        origin: c,
-        destination: foreign,
-        trader: UnitId(999),
-        path: vec![],
-        path_domains: vec![],
-        path_index: 0,
-        returning: false,
-        elapsed_turns: 0,
-    });
+    s.game
+        .players
+        .get_mut(PlayerId(1))
+        .unwrap()
+        .cities
+        .push(foreign);
+    s.game
+        .cities
+        .get_mut(c)
+        .unwrap()
+        .territory
+        .remove(&foreign_plot);
+    let tile = s.game.board.get_mut(foreign_plot).unwrap();
+    tile.city = Some(foreign);
+    tile.owner = Some(PlayerId(1));
+    let trader = add_unit(&mut s, PlayerId(1), foreign_plot, "trader");
+    c6_sim::trade::apply(
+        &s.rules,
+        &mut s.game,
+        PlayerId(1),
+        c6_sim::trade::Command::Establish {
+            trader,
+            destination: c,
+        },
+    );
     let total = culture::tourism_with_rules(&s.rules, &s.game, PlayerId(0));
     assert!(total > culture::tourism(&s.rules, &s.game, PlayerId(0)));
     let expected = culture::tourism_to_with_rules(&s.rules, &s.game, PlayerId(0), PlayerId(1));
