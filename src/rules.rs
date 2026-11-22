@@ -350,7 +350,7 @@ pub struct BuildingDef {
     pub specialist_yield_bonus: Yields,
     #[serde(default)]
     pub effects: Vec<crate::ordinary_content::BuildingEffect>,
-    /// Additive yields for the operating building's own city.
+    /// Additive local yields and regional Amenities from the operating building.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifier_rules: Vec<crate::modifier::Rule>,
     /// Permanent movement instruction for eligible cavalry created by this city.

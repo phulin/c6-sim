@@ -1,8 +1,10 @@
 use c6_sim::{
     Simulator,
+    civilization::{ContentKind, UniqueContent},
+    diplomacy::{CityState, CityStateCategory, CityStateIdentity},
     hex::Board,
     ids::*,
-    model::{City, District, Game, Plot, Terrain},
+    model::{City, District, Game, Player, PlayerKind, Plot, Terrain},
     modifier::{
         Condition, Operation, RecipientCondition, RecipientKind, Rule, Value,
         city_building_modifiers,
@@ -250,8 +252,6 @@ fn monument_base_and_conditional_culture_follow_loyalty_and_operation() {
 
 #[test]
 fn capture_uses_the_final_building_definition_and_current_owner_facts() {
-    use c6_sim::civilization::{ContentKind, UniqueContent};
-
     let (mut rules, mut game, city, district) = fixture();
     let previous_owner = game.players.get_mut(PlayerId(0)).unwrap();
     previous_owner.civilization = "babylon".into();
@@ -377,6 +377,234 @@ fn invalid_building_modifier_rules_are_rejected_at_admission() {
     }
 }
 
+fn regional_rule(radius: u32, amount: i32) -> Rule {
+    Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::WithinRadius(radius),
+        ],
+        operations: vec![Operation::Add(Value::Amenities(amount))],
+    }
+}
+
+#[test]
+fn regional_building_modifiers_require_supported_city_amenity_operations() {
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let mut valid_rule = regional_rule(6, 1);
+    valid_rule.conditions.reverse();
+    rules.buildings.get_mut("zoo").unwrap().modifier_rules = vec![valid_rule.clone()];
+    assert!(Simulator::new(Arc::new(rules.clone()), game.clone()).is_ok());
+    for rule in [
+        Rule {
+            recipient: RecipientKind::Plot,
+            ..valid_rule.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::WithinRadius(6)],
+            ..valid_rule.clone()
+        },
+        Rule {
+            conditions: vec![RecipientCondition::SameOwner],
+            ..valid_rule.clone()
+        },
+        Rule {
+            conditions: [
+                valid_rule.conditions.as_slice(),
+                &[RecipientCondition::SameCity],
+            ]
+            .concat(),
+            ..valid_rule.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Amenities(1))],
+            ..valid_rule.clone()
+        },
+        Rule {
+            operations: vec![
+                Operation::Add(Value::Amenities(1)),
+                Operation::Add(Value::Food(100)),
+            ],
+            ..valid_rule.clone()
+        },
+    ] {
+        rules.buildings.get_mut("zoo").unwrap().modifier_rules = vec![rule];
+        let error = Simulator::new(Arc::new(rules.clone()), game.clone())
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("invalid building modifier: zoo"));
+    }
+}
+
+#[test]
+fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
+    let (rules, mut game, source, source_center) = fixture();
+    for (key, radius) in [
+        ("zoo", 6),
+        ("thermal_bath", 6),
+        ("stadium", 6),
+        ("aquarium", 9),
+        ("aquatic_center", 9),
+    ] {
+        let definition = &rules.buildings[key];
+        assert_eq!(definition.modifier_rules, [regional_rule(radius, 1)]);
+        assert!(
+            !definition
+                .effects
+                .iter()
+                .any(|effect| matches!(effect, RegionalAmenities { .. }))
+        );
+    }
+
+    game.board = Board::new(16, 8, false, Plot::default());
+    let (old_owner, new_owner) = (PlayerId(0), PlayerId(1));
+    for (owner, civilization, leader) in [
+        (old_owner, "babylon", "hammurabi"),
+        (new_owner, "rome", "trajan"),
+    ] {
+        let player = game.players.get_mut(owner).unwrap();
+        player.civilization = civilization.into();
+        player.leader = leader.into();
+    }
+    game.players.get_mut(old_owner).unwrap().cities.push(source);
+    let center = game.board.get_mut(PlotId(0)).unwrap();
+    center.city = Some(source);
+    center.district = Some(source_center);
+    center.owner = Some(old_owner);
+    game.cities
+        .get_mut(source)
+        .unwrap()
+        .territory
+        .insert(PlotId(0));
+
+    let target = game.cities.insert(City {
+        owner: old_owner,
+        plot: PlotId(10),
+        ..Default::default()
+    });
+    let rival = game.cities.insert(City {
+        owner: new_owner,
+        plot: PlotId(11),
+        ..Default::default()
+    });
+    let add_district = |game: &mut Game, city, owner, plot, kind: &str| {
+        let id = game.districts.insert(District {
+            city,
+            kind: kind.into(),
+            plot,
+            ..Default::default()
+        });
+        let city = game.cities.get_mut(city).unwrap();
+        city.districts.push(id);
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.district = Some(id);
+        tile.owner = Some(owner);
+        id
+    };
+    let entertainment = add_district(
+        &mut game,
+        source,
+        old_owner,
+        PlotId(4),
+        "entertainment_complex",
+    );
+    let water_park = add_district(&mut game, source, old_owner, PlotId(1), "water_park");
+    game.districts
+        .get_mut(entertainment)
+        .unwrap()
+        .buildings
+        .extend(["zoo", "stadium"].map(str::to_owned));
+    game.districts
+        .get_mut(water_park)
+        .unwrap()
+        .buildings
+        .extend(["aquarium", "aquatic_center"].map(str::to_owned));
+
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, source),
+        0
+    );
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, target),
+        4
+    );
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, rival),
+        0
+    );
+    assert_eq!(city_building_modifiers(&rules, &game, source).count(), 0);
+
+    let local = add_district(
+        &mut game,
+        target,
+        old_owner,
+        PlotId(9),
+        "entertainment_complex",
+    );
+    let baseline = query::amenities(&rules, &game, target);
+    game.districts
+        .get_mut(local)
+        .unwrap()
+        .buildings
+        .install("zoo".into());
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, target),
+        3
+    );
+    assert_eq!(query::amenities(&rules, &game, target), baseline);
+    game.districts
+        .get_mut(local)
+        .unwrap()
+        .buildings
+        .set_pillaged("zoo", true);
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, target),
+        4
+    );
+    game.districts.get_mut(entertainment).unwrap().pillaged = true;
+    game.districts.get_mut(water_park).unwrap().construction = ConstructionStatus::Placed;
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, target),
+        0
+    );
+    game.districts.get_mut(entertainment).unwrap().pillaged = false;
+    game.districts.get_mut(water_park).unwrap().construction = ConstructionStatus::Complete;
+
+    c6_sim::engine::transfer_city(&rules, &mut game, source, new_owner).unwrap();
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, target),
+        0
+    );
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, rival),
+        0
+    );
+    let mexico_city = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Player::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        mexico_city,
+        CityState {
+            identity: CityStateIdentity::Other("mexico_city".into()),
+            category: CityStateCategory::Industrial,
+            quests: Default::default(),
+        },
+    );
+    game.players
+        .get_mut(new_owner)
+        .unwrap()
+        .envoys
+        .insert(mexico_city, 3);
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, rival),
+        4
+    );
+}
+
 #[test]
 fn snapshots_bind_effect_values_and_reject_unknown_or_malformed_effects() {
     let rules = Ruleset::stock();
@@ -420,11 +648,14 @@ fn snapshots_bind_effect_values_and_reject_unknown_or_malformed_effects() {
 fn custom_regional_amenities_use_installed_values_and_damage() {
     let (mut rules, mut game, source, district) = fixture();
     let mut custom = rules.buildings["zoo"].clone();
+    custom.modifier_rules.clear();
     custom.effects = vec![RegionalAmenities {
         radius: 2,
         amount: 7,
     }];
     rules.buildings.insert("custom_exhibit".into(), custom);
+    let admission_game = new_game(&rules, GameConfig::default()).unwrap();
+    assert!(Simulator::new(Arc::new(rules.clone()), admission_game).is_ok());
     game.districts
         .get_mut(district)
         .unwrap()
@@ -470,5 +701,106 @@ fn custom_regional_amenities_use_installed_values_and_damage() {
     assert_eq!(
         ordinary::ordinary_building_amenities(&rules, &game, target),
         0
+    );
+}
+
+#[test]
+fn regional_replacement_ancestry_preserves_distinct_direct_parent_declarations() {
+    let (mut rules, mut game, _, source_district) = fixture();
+    let mut exhibit = rules.buildings["zoo"].clone();
+    exhibit.modifier_rules = vec![regional_rule(2, 7)];
+    rules
+        .buildings
+        .insert("custom_exhibit".into(), exhibit.clone());
+
+    let mut annex = exhibit.clone();
+    annex.modifier_rules.clear();
+    annex.effects.push(RegionalAmenities {
+        radius: 2,
+        amount: 7,
+    });
+    rules.buildings.insert("custom_annex".into(), annex);
+
+    exhibit.modifier_rules.push(regional_rule(3, 7));
+    exhibit.effects.push(RegionalAmenities {
+        radius: 2,
+        amount: 11,
+    });
+    rules.buildings.insert("custom_museum".into(), exhibit);
+    for (key, parent) in [
+        ("custom_annex", "custom_exhibit"),
+        ("custom_museum", "custom_annex"),
+    ] {
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                constructible: true,
+                kind: ContentKind::Building,
+                civilization: Some("rome".into()),
+                leader: None,
+                replaces: Some(parent.into()),
+            },
+        );
+    }
+    game.districts
+        .get_mut(source_district)
+        .unwrap()
+        .buildings
+        .install("custom_museum".into());
+    let city = game.cities.insert(City {
+        owner: PlayerId(0),
+        plot: PlotId(2),
+        ..Default::default()
+    });
+    let local_district = game.districts.insert(District {
+        city,
+        plot: PlotId(2),
+        ..Default::default()
+    });
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(local_district);
+
+    // The installed museum has three distinct values. Its (2, 7) value also
+    // covers the root bucket declared by the uninstalled exhibit and annex.
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, city),
+        32
+    );
+    game.districts
+        .get_mut(local_district)
+        .unwrap()
+        .buildings
+        .install("custom_annex".into());
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, city),
+        18
+    );
+    game.districts
+        .get_mut(local_district)
+        .unwrap()
+        .buildings
+        .remove("custom_annex");
+    rules
+        .buildings
+        .get_mut("custom_exhibit")
+        .unwrap()
+        .modifier_rules
+        .clear();
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, city),
+        32
+    );
+    rules
+        .buildings
+        .get_mut("custom_annex")
+        .unwrap()
+        .effects
+        .clear();
+    assert_eq!(
+        ordinary::ordinary_building_amenities(&rules, &game, city),
+        25
     );
 }

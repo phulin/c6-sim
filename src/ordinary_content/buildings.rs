@@ -2,6 +2,7 @@
 use super::*;
 use crate::modifier::{
     Operation, RecipientCondition, RecipientKind, Rule, Value, city_building_modifiers,
+    regional_building_amenities,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +23,7 @@ pub enum BuildingEffect {
     RainforestMarshScience(i32),
     CoastalResourceReefScience(i32),
     CoastalResourceProduction(i32),
+    /// Compatibility with existing custom building definitions.
     RegionalAmenities {
         radius: u32,
         amount: i32,
@@ -83,13 +85,7 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
     },
     BuildingAbility {
         key: "zoo",
-        effects: &[
-            RainforestMarshScience(100),
-            RegionalAmenities {
-                radius: 6,
-                amount: 1,
-            },
-        ],
+        effects: &[RainforestMarshScience(100)],
     },
     BuildingAbility {
         key: "stave_church",
@@ -97,21 +93,11 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
     },
     BuildingAbility {
         key: "aquarium",
-        effects: &[
-            CoastalResourceReefScience(100),
-            RegionalAmenities {
-                radius: 9,
-                amount: 1,
-            },
-        ],
+        effects: &[CoastalResourceReefScience(100)],
     },
     BuildingAbility {
         key: "stadium",
         effects: &[
-            RegionalAmenities {
-                radius: 6,
-                amount: 1,
-            },
             TourismPopulation {
                 population: 10,
                 amount: 200,
@@ -124,13 +110,7 @@ const BUILDING_ABILITIES: &[BuildingAbility] = &[
     },
     BuildingAbility {
         key: "aquatic_center",
-        effects: &[
-            RegionalAmenities {
-                radius: 9,
-                amount: 1,
-            },
-            CoastalWonderTourism(200),
-        ],
+        effects: &[CoastalWonderTourism(200)],
     },
     BuildingAbility {
         key: "barracks",
@@ -177,6 +157,19 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
         };
         if !def.modifier_rules.contains(&rule) {
             def.modifier_rules.push(rule);
+        }
+    }
+    for (key, radius) in [
+        ("zoo", 6),
+        ("stadium", 6),
+        ("aquarium", 9),
+        ("aquatic_center", 9),
+    ] {
+        if let Some(def) = rules.buildings.get_mut(key) {
+            let rule = Rule::regional_building_amenities(radius, 1);
+            if !def.modifier_rules.contains(&rule) {
+                def.modifier_rules.push(rule);
+            }
         }
     }
     let inherited: Vec<_> = rules
@@ -481,63 +474,7 @@ pub fn ordinary_building_housing(rules: &Ruleset, game: &Game, city: CityId) -> 
     crate::query::housing::subset_whole(rules, game, city, ordinary_building_housing_sources)
 }
 pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(c) = game.cities.get(city) else {
-        return 0;
-    };
-    let mut n = 0;
-    // Identical inherited regional abilities do not stack within a replacement family.
-    let mut regions = BTreeSet::new();
-    for (key, def) in &rules.buildings {
-        let family = rules
-            .unique_content
-            .get(key)
-            .filter(|u| u.kind == crate::civilization::ContentKind::Building)
-            .and_then(|u| u.replaces.as_deref())
-            .unwrap_or(key);
-        for effect in &def.effects {
-            if let RegionalAmenities { radius, amount } = *effect {
-                regions.insert((family, radius, amount));
-            }
-        }
-    }
-    for (family, radius, amount) in regions {
-        let effect = RegionalAmenities { radius, amount };
-        let matches = |key: &str| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                key,
-                family,
-            ) && rules
-                .buildings
-                .get(key)
-                .is_some_and(|d| d.effects.contains(&effect))
-        };
-        let local =
-            operating_building_definitions(rules, game, city).any(|(_, _, key, _)| matches(key));
-        let extended = game
-            .cities
-            .iter()
-            .filter(|(_, source)| source.owner == c.owner)
-            .any(|(_, source)| {
-                source
-                    .districts
-                    .iter()
-                    .filter_map(|id| game.districts.get(*id))
-                    .any(|d| {
-                        d.operating_buildings().any(|key| matches(key))
-                            && game.board.distance(d.plot, c.plot).is_some_and(|distance| {
-                                distance
-                                    <= radius.saturating_add(
-                                        crate::diplomacy::citystate_regional_range(game, c.owner),
-                                    )
-                            })
-                    })
-            });
-        if extended && !local {
-            n += amount;
-        }
-    }
+    let mut n = regional_building_amenities(rules, game, city);
     for effect in building_effects(rules, game, city) {
         if let AmenitiesPerLocalLuxuryType(amount) = effect {
             n += amount

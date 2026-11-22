@@ -829,6 +829,21 @@ pub(crate) fn validate_additive_city_yield_rule(
         .try_for_each(|condition| validate_city_or_plot_condition(rules, rule.recipient, condition))
 }
 
+fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if rule.operations.iter().any(|operation| {
+        matches!(
+            operation,
+            Operation::Add(Value::Amenities(_)) | Operation::AddPercent(Value::Amenities(_))
+        )
+    }) {
+        return require(
+            rule.regional_building_value().is_some(),
+            "regional building modifier requires a city, SameOwner and WithinRadius conditions, and one additive Amenities operation",
+        );
+    }
+    validate_additive_city_yield_rule(rules, rule)
+}
+
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
     require(
         rule.recipient != RecipientKind::Unit && !rule.operations.is_empty(),
@@ -1020,7 +1035,7 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         validate_requirements(rules, &d.requirements)?;
         validate_modifiers(rules, &d.modifiers, format_args!("building {key:?}"))?;
         for rule in &d.modifier_rules {
-            validate_additive_city_yield_rule(rules, rule)
+            validate_building_modifier(rules, rule)
                 .map_err(|error| format!("invalid building modifier: {key}: {error}"))?;
         }
     }

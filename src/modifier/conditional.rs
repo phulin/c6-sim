@@ -1,18 +1,22 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
 use super::{Condition, Context};
 use crate::{
+    civilization::{ContentKind, infrastructure},
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, Feature, Game, Key, Plot},
     ordinary_content::{
-        CityCondition, PolicyEffect, active_policy_definitions, city_condition,
+        BuildingEffect, CityCondition, PolicyEffect, active_policy_definitions, city_condition,
         operating_building_definitions,
     },
-    rules::{Domain, Ruleset},
+    rules::{BuildingDef, Domain, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
-use std::cell::OnceCell;
+use std::{
+    cell::{LazyCell, OnceCell},
+    collections::BTreeMap,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecipientKind {
@@ -96,6 +100,40 @@ pub struct Rule {
     #[serde(default)]
     pub conditions: Vec<RecipientCondition>,
     pub operations: Vec<Operation>,
+}
+
+impl Rule {
+    pub(crate) fn regional_building_amenities(radius: u32, amount: i32) -> Self {
+        Self {
+            recipient: RecipientKind::City,
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::WithinRadius(radius),
+            ],
+            operations: vec![Operation::Add(Value::Amenities(amount))],
+        }
+    }
+
+    pub(crate) fn regional_building_value(&self) -> Option<(u32, i32)> {
+        let [Operation::Add(Value::Amenities(amount))] = self.operations.as_slice() else {
+            return None;
+        };
+        if self.recipient != RecipientKind::City {
+            return None;
+        }
+        let radius = match self.conditions.as_slice() {
+            [
+                RecipientCondition::SameOwner,
+                RecipientCondition::WithinRadius(radius),
+            ]
+            | [
+                RecipientCondition::WithinRadius(radius),
+                RecipientCondition::SameOwner,
+            ] => *radius,
+            _ => return None,
+        };
+        Some((radius, *amount))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -307,8 +345,16 @@ impl<'a> RecipientFacts<'a> {
         source_city: Option<CityId>,
         source_owner: PlayerId,
         source_plot: impl Fn() -> Option<PlotId>,
+        range_bonus: u32,
         condition: &RecipientCondition,
     ) -> bool {
+        let expanded_range;
+        let condition = if let RecipientCondition::WithinRadius(radius) = condition {
+            expanded_range = RecipientCondition::WithinRadius(radius.saturating_add(range_bonus));
+            &expanded_range
+        } else {
+            condition
+        };
         if let Some(matches) =
             self.location
                 .matches_condition(&game.board, source_owner, source_plot, condition)
@@ -357,6 +403,7 @@ impl<'a> RecipientFacts<'a> {
         source_city: Option<CityId>,
         source_owner: PlayerId,
         source_plot: impl Fn() -> Option<PlotId>,
+        range_bonus: u32,
         rule: &Rule,
     ) -> bool {
         let selects_recipient = rule.recipient == self.kind
@@ -364,7 +411,14 @@ impl<'a> RecipientFacts<'a> {
                 && self.kind == RecipientKind::Plot);
         selects_recipient
             && rule.conditions.iter().all(|condition| {
-                self.matches(game, source_city, source_owner, &source_plot, condition)
+                self.matches(
+                    game,
+                    source_city,
+                    source_owner,
+                    &source_plot,
+                    range_bonus,
+                    condition,
+                )
             })
     }
 
@@ -376,8 +430,27 @@ impl<'a> RecipientFacts<'a> {
         source_plot: impl Fn() -> Option<PlotId>,
         rule: &Rule,
     ) -> Option<Adjustments> {
-        self.rule_applies(game, source_city, source_owner, source_plot, rule)
-            .then(|| Adjustments::from_operations(&rule.operations))
+        self.assess_with_range_bonus(game, source_city, source_owner, source_plot, 0, rule)
+    }
+
+    fn assess_with_range_bonus(
+        &self,
+        game: &'a Game,
+        source_city: Option<CityId>,
+        source_owner: PlayerId,
+        source_plot: impl Fn() -> Option<PlotId>,
+        range_bonus: u32,
+        rule: &Rule,
+    ) -> Option<Adjustments> {
+        self.rule_applies(
+            game,
+            source_city,
+            source_owner,
+            source_plot,
+            range_bonus,
+            rule,
+        )
+        .then(|| Adjustments::from_operations(&rule.operations))
     }
 }
 
@@ -484,7 +557,7 @@ pub(crate) fn city_policy_effects<'a>(
                         | PolicyEffect::CityYieldModifier(rule) => {
                             let adjustments = Adjustments::from_operations(&rule.operations);
                             if !include(&adjustments)
-                                || !facts.rule_applies(game, None, owner, || None, rule)
+                                || !facts.rule_applies(game, None, owner, || None, 0, rule)
                             {
                                 return None;
                             }
@@ -536,7 +609,7 @@ fn legacy_policy_adjustments(effect: &PolicyEffect) -> Option<(&CityCondition, A
     Some((condition, adjustments))
 }
 
-/// Resolve matching rules in city district order, then building key and rule order.
+/// Resolve matching local yield rules in city district, building key and rule order.
 pub fn city_building_modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
@@ -552,6 +625,9 @@ pub fn city_building_modifiers<'a>(
                 .map(move |(index, rule)| (district, plot, building, index, rule))
         })
         .filter_map(move |(district, plot, building, rule_index, rule)| {
+            if rule.regional_building_value().is_some() {
+                return None;
+            }
             let facts = facts.as_ref()?;
             let owner = facts.location.owner;
             let adjustments = facts.assess(game, Some(city), owner, || Some(plot), rule)?;
@@ -564,6 +640,146 @@ pub fn city_building_modifiers<'a>(
                 adjustments,
             })
         })
+}
+
+fn regional_building_rules(
+    definition: &BuildingDef,
+) -> impl Iterator<Item = ((u32, i32), Option<&Rule>)> {
+    let declared = definition
+        .modifier_rules
+        .iter()
+        .filter_map(|rule| Some((rule.regional_building_value()?, Some(rule))));
+    let legacy = definition.effects.iter().filter_map(|effect| {
+        let BuildingEffect::RegionalAmenities { radius, amount } = *effect else {
+            return None;
+        };
+        Some(((radius, amount), None))
+    });
+    declared.chain(legacy)
+}
+
+fn building_parent<'a>(rules: &'a Ruleset, building: &str) -> Option<&'a str> {
+    rules
+        .unique_content
+        .get(building)
+        .filter(|unique| unique.kind == ContentKind::Building)?
+        .replaces
+        .as_deref()
+}
+
+#[derive(Default)]
+struct RegionalCoverage {
+    declared: bool,
+    local: bool,
+    extended: Option<i32>,
+}
+
+impl RegionalCoverage {
+    fn needs_declaration(&self) -> bool {
+        self.extended.is_some() && !self.local && !self.declared
+    }
+}
+
+pub(crate) fn regional_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(facts) = RecipientFacts::resolve(rules, game, Recipient::City(city)) else {
+        return 0;
+    };
+    let owner = facts.location.owner;
+    let range_bonus = LazyCell::new(|| crate::diplomacy::citystate_regional_range(game, owner));
+    let mut families = BTreeMap::<&str, BTreeMap<(u32, i32), RegionalCoverage>>::new();
+    for (source, source_city) in game
+        .cities
+        .iter()
+        .filter(|(_, source)| source.owner == owner)
+    {
+        for (_, plot, building, definition) in operating_building_definitions(rules, game, source) {
+            for (value, declared_rule) in regional_building_rules(definition) {
+                let extended = if source == city {
+                    None
+                } else {
+                    let legacy_rule;
+                    let rule = if let Some(rule) = declared_rule {
+                        rule
+                    } else {
+                        legacy_rule = Rule::regional_building_amenities(value.0, value.1);
+                        &legacy_rule
+                    };
+                    let Some(adjustments) = facts.assess_with_range_bonus(
+                        game,
+                        Some(source),
+                        source_city.owner,
+                        || Some(plot),
+                        *range_bonus,
+                        rule,
+                    ) else {
+                        continue;
+                    };
+                    Some(adjustments.add.amenities)
+                };
+                if infrastructure::root(rules, ContentKind::Building, building).is_err() {
+                    continue;
+                }
+                let family = building_parent(rules, building).unwrap_or(building);
+                for ancestor in
+                    std::iter::successors(Some(building), |key| building_parent(rules, key))
+                {
+                    let coverage = families
+                        .entry(ancestor)
+                        .or_default()
+                        .entry(value)
+                        .or_default();
+                    coverage.declared |= ancestor == family;
+                    coverage.local |= source == city;
+                    coverage.extended = coverage.extended.or(extended);
+                }
+            }
+        }
+    }
+
+    // Each declaration uses its direct replacement parent (or its own key).
+    // In custom ancestry, an uninstalled definition can declare a bucket used
+    // by an operating building with the same rule. Check those declarations
+    // only when the operating buildings left a candidate bucket unresolved.
+    families.retain(|_, values| {
+        values.retain(|_, coverage| coverage.extended.is_some() && !coverage.local);
+        !values.is_empty()
+    });
+    if families
+        .values()
+        .flatten()
+        .any(|(_, coverage)| coverage.needs_declaration())
+    {
+        for (family, values) in &mut families {
+            if building_parent(rules, family).is_none()
+                && let Some(definition) = rules.buildings.get(*family)
+            {
+                for (value, _) in regional_building_rules(definition) {
+                    if let Some(coverage) = values.get_mut(&value) {
+                        coverage.declared = true;
+                    }
+                }
+            }
+        }
+        for (key, unique) in &rules.unique_content {
+            if unique.kind == ContentKind::Building
+                && let Some(parent) = unique.replaces.as_deref()
+                && let Some(values) = families.get_mut(parent)
+                && values.values().any(RegionalCoverage::needs_declaration)
+                && let Some(definition) = rules.buildings.get(key)
+            {
+                for (value, _) in regional_building_rules(definition) {
+                    if let Some(coverage) = values.get_mut(&value) {
+                        coverage.declared = true;
+                    }
+                }
+            }
+        }
+    }
+    families
+        .into_values()
+        .flat_map(BTreeMap::into_values)
+        .filter_map(|coverage| coverage.declared.then_some(coverage.extended).flatten())
+        .fold(0, i32::saturating_add)
 }
 
 pub(crate) fn city_modifiers(rules: &Ruleset, game: &Game, city: CityId) -> Adjustments {
