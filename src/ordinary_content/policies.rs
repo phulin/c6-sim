@@ -3,10 +3,10 @@ use super::*;
 use crate::{
     culture::Class,
     modifier::{
-        CityStateCount, CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
-        ItemProductionSelector, Modifier, NationalYieldModifier, Operation, PillageRewardChannel,
-        RecipientCondition, RecipientKind, Rule, SpyOperationRecipient, StrategicResourceSource,
-        Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
+        CityStateCount, CombatRecipientCondition, Condition, Effect, GreatPersonPointRecipient,
+        ItemProductionModifier, ItemProductionSelector, Modifier, NationalYieldModifier, Operation,
+        PillageRewardChannel, RecipientCondition, RecipientKind, Rule, SpyOperationRecipient,
+        StrategicResourceSource, Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -52,6 +52,16 @@ fn national_yield_modifier(count: CityStateCount, operations: Vec<Operation>) ->
         recipient: RecipientKind::Player,
         count,
         operations,
+    })
+}
+
+fn great_person_points(class: Class, amount: i32, building_family: Option<&str>) -> PolicyEffect {
+    GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier {
+        recipient: match building_family {
+            Some(key) => GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(key.into()),
+            None => GreatPersonPointRecipient::Player,
+        },
+        operation: Add(Value::GreatPersonPoints { class, amount }),
     })
 }
 
@@ -854,11 +864,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     Value::Movement(2),
                 ),
                 ReligiousCharges(2),
-                GreatPeople {
-                    class: crate::culture::Class::Prophet,
-                    flat: 400,
-                    building: None,
-                },
+                great_person_points(Class::Prophet, 400, None),
             ],
         },
         PolicyRule {
@@ -1024,16 +1030,8 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Artist,
-                    flat: 200,
-                    building: None,
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Artist,
-                    flat: 200,
-                    building: Some("art_museum".into()),
-                },
+                great_person_points(Class::Artist, 200, None),
+                great_person_points(Class::Artist, 200, Some("art_museum")),
             ],
         },
         PolicyRule {
@@ -1560,11 +1558,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["nobel_prize"],
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Scientist,
-                flat: 200,
-                building: None,
-            }],
+            effects: vec![great_person_points(Class::Scientist, 200, None)],
         },
         PolicyRule {
             key: "insulae",
@@ -1659,16 +1653,8 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Engineer,
-                    flat: 400,
-                    building: None,
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Engineer,
-                    flat: 200,
-                    building: Some("workshop".into()),
-                },
+                great_person_points(Class::Engineer, 400, None),
+                great_person_points(Class::Engineer, 200, Some("workshop")),
             ],
         },
         PolicyRule {
@@ -1709,26 +1695,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Merchant,
-                    flat: 200,
-                    building: Some("bank".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Merchant,
-                    flat: 400,
-                    building: Some("stock_exchange".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Admiral,
-                    flat: 200,
-                    building: Some("shipyard".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Admiral,
-                    flat: 400,
-                    building: Some("seaport".into()),
-                },
+                great_person_points(Class::Merchant, 200, Some("bank")),
+                great_person_points(Class::Merchant, 400, Some("stock_exchange")),
+                great_person_points(Class::Admiral, 200, Some("shipyard")),
+                great_person_points(Class::Admiral, 400, Some("seaport")),
             ],
         },
         PolicyRule {
@@ -1857,11 +1827,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Writer,
-                flat: 200,
-                building: None,
-            }],
+            effects: vec![great_person_points(Class::Writer, 200, None)],
         },
         PolicyRule {
             key: "logistics",
@@ -2133,16 +2099,8 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::General,
-                    flat: 200,
-                    building: Some("armory".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::General,
-                    flat: 400,
-                    building: Some("military_academy".into()),
-                },
+                great_person_points(Class::General, 200, Some("armory")),
+                great_person_points(Class::General, 400, Some("military_academy")),
                 MovementGreatPerson(crate::culture::Class::General, 2),
             ],
         },
@@ -2321,11 +2279,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Admiral,
-                flat: 200,
-                building: None,
-            }],
+            effects: vec![great_person_points(Class::Admiral, 200, None)],
         },
         PolicyRule {
             key: "new_deal",
@@ -2361,36 +2315,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Scientist,
-                    flat: 200,
-                    building: Some("university".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Scientist,
-                    flat: 400,
-                    building: Some("research_lab".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Engineer,
-                    flat: 200,
-                    building: Some("factory".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Engineer,
-                    flat: 400,
-                    building: Some("coal_power_plant".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Engineer,
-                    flat: 400,
-                    building: Some("oil_power_plant".into()),
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Engineer,
-                    flat: 400,
-                    building: Some("nuclear_power_plant".into()),
-                },
+                great_person_points(Class::Scientist, 200, Some("university")),
+                great_person_points(Class::Scientist, 400, Some("research_lab")),
+                great_person_points(Class::Engineer, 200, Some("factory")),
+                great_person_points(Class::Engineer, 400, Some("coal_power_plant")),
+                great_person_points(Class::Engineer, 400, Some("oil_power_plant")),
+                great_person_points(Class::Engineer, 400, Some("nuclear_power_plant")),
             ],
         },
         PolicyRule {
@@ -2744,11 +2674,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["invention"],
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Prophet,
-                flat: 200,
-                building: None,
-            }],
+            effects: vec![great_person_points(Class::Prophet, 200, None)],
         },
         PolicyRule {
             key: "robber_barons",
@@ -3061,11 +2987,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["military_organization"],
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::General,
-                flat: 200,
-                building: None,
-            }],
+            effects: vec![great_person_points(Class::General, 200, None)],
         },
         PolicyRule {
             key: "survey",
@@ -3104,16 +3026,8 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                GreatPeople {
-                    class: crate::culture::Class::Musician,
-                    flat: 400,
-                    building: None,
-                },
-                GreatPeople {
-                    class: crate::culture::Class::Musician,
-                    flat: 400,
-                    building: Some("broadcast_center".into()),
-                },
+                great_person_points(Class::Musician, 400, None),
+                great_person_points(Class::Musician, 400, Some("broadcast_center")),
             ],
         },
         PolicyRule {
@@ -3250,11 +3164,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["laissez_faire"],
-            effects: vec![GreatPeople {
-                class: crate::culture::Class::Merchant,
-                flat: 200,
-                building: None,
-            }],
+            effects: vec![great_person_points(Class::Merchant, 200, None)],
         },
         PolicyRule {
             key: "triangular_trade",

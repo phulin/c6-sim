@@ -3545,21 +3545,6 @@ pub fn city_great_people_points(
     points
 }
 
-fn operating_building_counts<'a>(game: &'a Game, player: &Player) -> BTreeMap<&'a str, usize> {
-    let mut counts = BTreeMap::new();
-    for building in player
-        .cities
-        .iter()
-        .filter_map(|city| game.cities.get(*city))
-        .flat_map(|city| &city.districts)
-        .filter_map(|district| game.districts.get(*district))
-        .flat_map(District::operating_buildings)
-    {
-        *counts.entry(building.as_str()).or_default() += 1;
-    }
-    counts
-}
-
 pub fn great_people_points_per_turn(
     rules: &Ruleset,
     game: &Game,
@@ -3576,33 +3561,13 @@ pub fn great_people_points_per_turn(
     }
     let mut percent = 100
         + crate::government::abilities(rules, game, actor).map_or(0, |a| a.great_people_percent);
-    let mut building_counts = None;
-    for effect in active_policy_effects(rules, game, actor) {
-        match effect {
-            PolicyEffect::GreatPeople {
-                class,
-                flat,
-                building: None,
-            } => *points.entry(*class).or_default() += flat,
-            PolicyEffect::GreatPeople {
-                class,
-                flat,
-                building: Some(key),
-            } => {
-                let count: usize = building_counts
-                    .get_or_insert_with(|| operating_building_counts(game, p))
-                    .iter()
-                    .filter_map(|(&actual, &count)| {
-                        civilization::is_kind(rules, ContentKind::Building, actual, key)
-                            .then_some(count)
-                    })
-                    .sum();
-                *points.entry(*class).or_default() += flat * count as i32;
-            }
-            PolicyEffect::GreatPeoplePercent(n) => percent += n,
-            _ => {}
-        }
-    }
+    crate::modifier::apply_great_person_point_policies(
+        rules,
+        game,
+        actor,
+        &mut points,
+        &mut percent,
+    );
     for (class, n) in &mut points {
         let class_percent =
             percent + crate::civilization::complete::gp_points_percent(game, actor, *class) - 100

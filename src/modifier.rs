@@ -8,6 +8,7 @@ mod building_yield;
 mod combat;
 mod conditional;
 mod espionage;
+mod great_person_points;
 mod movement;
 mod national_yield;
 mod pillage_reward;
@@ -37,6 +38,8 @@ pub(crate) use conditional::{
 };
 pub(crate) use espionage::spy_policy_adjustment;
 pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
+pub(crate) use great_person_points::apply_great_person_point_policies;
+pub use great_person_points::{GreatPersonPointModifier, GreatPersonPointRecipient};
 pub(crate) use movement::{unit_activation_movement_modifier, unit_movement_modifier};
 pub use national_yield::{CityStateCount, NationalYieldModifier};
 pub(crate) use national_yield::{

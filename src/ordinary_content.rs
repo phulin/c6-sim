@@ -181,11 +181,14 @@ pub enum PolicyEffect {
     Healing(i32),
     WarWeariness(i32),
     HomeWarWearinessImmune,
+    /// Legacy serialized flat points per turn, optionally per operating building family.
     GreatPeople {
         class: crate::culture::Class,
         flat: i32,
         building: Option<Key>,
     },
+    /// Recurring class-specific points paid to the policy owner.
+    GreatPersonPointModifier(crate::modifier::GreatPersonPointModifier),
     GreatPeoplePercent(i32),
     /// Legacy serialized flat bonus per connected deposit, including covered sites.
     ResourceAccumulation(Vec<Key>, i32),

@@ -106,6 +106,7 @@ pub(crate) fn validate_policy_definition(
         }
         PolicyEffect::BuildingYieldModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::BuildingYields(keys, _) => !keys.is_empty() && keys.iter().all(building),
+        PolicyEffect::GreatPersonPointModifier(modifier) => modifier.is_valid(rules),
         PolicyEffect::GreatPeople {
             building: Some(key),
             ..

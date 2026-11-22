@@ -369,7 +369,7 @@ impl Operation {
         }
     }
 
-    fn great_person_points(self) -> Option<(Class, i32)> {
+    pub(super) fn great_person_points(self) -> Option<(Class, i32)> {
         match self {
             Self::Add(Value::GreatPersonPoints { class, amount }) => Some((class, amount)),
             _ => None,

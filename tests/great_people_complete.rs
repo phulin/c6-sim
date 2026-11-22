@@ -1749,7 +1749,8 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
 fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer() {
     use c6_sim::{
         civilization::{ContentKind, UniqueContent},
-        ordinary_content::PolicyEffect::{GreatPeople, GreatPeoplePercent},
+        modifier::{GreatPersonPointModifier, GreatPersonPointRecipient, Operation, Value},
+        ordinary_content::PolicyEffect,
         rules::PolicyDef,
     };
 
@@ -1813,22 +1814,29 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
             .install("university_child".into());
     }
 
-    let points = |flat, building: Option<&str>| GreatPeople {
-        class: Class::Scientist,
-        flat,
-        building: building.map(str::to_owned),
+    let legacy = serde_json::json!([
+        {"GreatPeople": {"class": "Scientist", "flat": 100, "building": "university"}},
+        {"GreatPeople": {"class": "Scientist", "flat": 60, "building": null}}
+    ]);
+    let legacy_effects: Vec<PolicyEffect> = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&legacy_effects).unwrap(), legacy);
+    let points = |amount, building: &str| {
+        PolicyEffect::GreatPersonPointModifier(GreatPersonPointModifier {
+            recipient: GreatPersonPointRecipient::PlayerPerOperatingBuildingFamily(building.into()),
+            operation: Operation::Add(Value::GreatPersonPoints {
+                class: Class::Scientist,
+                amount,
+            }),
+        })
     };
     let cards = [
-        (
-            "base_points",
-            vec![points(100, Some("university")), points(60, None)],
-        ),
+        ("base_points", legacy_effects),
         (
             "replacement_points",
             vec![
-                points(200, Some("university_parent")),
-                points(400, Some("university_sibling")),
-                GreatPeoplePercent(50),
+                points(200, "university_parent"),
+                points(400, "university_sibling"),
+                PolicyEffect::GreatPeoplePercent(50),
             ],
         ),
     ];
@@ -1869,6 +1877,131 @@ fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer
     c6_sim::engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
     assert_eq!(scientist_points(&game, actor), 690);
     assert_eq!(scientist_points(&game, recipient), 990);
+}
+
+#[test]
+fn stock_building_policies_award_only_their_class_for_operating_families() {
+    let (mut rules, mut game, city) = fixture();
+    let actor = PlayerId(0);
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 0, 0, 1]);
+    let cases = [
+        (
+            "invention",
+            "industrial_zone",
+            Class::Engineer,
+            400,
+            &[("workshop", 200)][..],
+        ),
+        (
+            "frescoes",
+            "theater_square",
+            Class::Artist,
+            200,
+            &[("art_museum", 200), ("archaeological_museum", 0)],
+        ),
+        (
+            "nobel_prize",
+            "campus",
+            Class::Scientist,
+            0,
+            &[
+                ("madrasa", 200),
+                ("navigation_school", 200),
+                ("research_lab", 400),
+            ],
+        ),
+        (
+            "nobel_prize",
+            "industrial_zone",
+            Class::Engineer,
+            0,
+            &[
+                ("electronics_factory", 200),
+                ("coal_power_plant", 400),
+                ("oil_power_plant", 400),
+                ("nuclear_power_plant", 400),
+            ],
+        ),
+        (
+            "symphonies",
+            "theater_square",
+            Class::Musician,
+            400,
+            &[("film_studio", 400)],
+        ),
+    ];
+    for (policy, district_kind, class, flat, buildings) in cases {
+        for &(building, per_building) in buildings {
+            let mut game = game.clone();
+            let district = district(&game, city, district_kind);
+            game.districts
+                .get_mut(district)
+                .unwrap()
+                .buildings
+                .install(building.into());
+            let baseline = culture::great_people_points_per_turn(&rules, &game, actor);
+            let owner = game.players.get_mut(actor).unwrap();
+            owner
+                .civics
+                .extend(rules.policies[policy].requirements.civic.clone());
+            owner.policies.insert(policy.into());
+            let with_policy = culture::great_people_points_per_turn(&rules, &game, actor);
+            for kind in Class::ALL {
+                let expected = if kind == class {
+                    flat + per_building
+                } else {
+                    0
+                };
+                assert_eq!(
+                    with_policy[&kind] - baseline[&kind],
+                    expected,
+                    "{policy}, {building}, {kind:?}"
+                );
+            }
+
+            game.districts
+                .get_mut(district)
+                .unwrap()
+                .buildings
+                .set_pillaged(building, true);
+            let with_policy = culture::great_people_points_per_turn(&rules, &game, actor);
+            game.players.get_mut(actor).unwrap().policies.clear();
+            let baseline = culture::great_people_points_per_turn(&rules, &game, actor);
+            assert_eq!(
+                with_policy[&class] - baseline[&class],
+                flat,
+                "{policy}, {building}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flat_policy_points_are_settled_to_their_class() {
+    let (mut rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 0, 0, 1]);
+    culture::initialize_people_races(&mut game);
+    let baseline = culture::great_people_points_per_turn(&rules, &game, actor);
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert("mysticism".into());
+    player.policies.insert("revelation".into());
+
+    let forecast = culture::great_people_points_per_turn(&rules, &game, actor);
+    culture::on_player_turn(&rules, &mut game, actor);
+    let player = game.players.get(actor).unwrap();
+    for class in Class::ALL {
+        let delta = if class == Class::Prophet { 200 } else { 0 };
+        assert_eq!(forecast[&class], baseline[&class] + delta);
+        assert_eq!(
+            player
+                .great_people_points
+                .get(class.key())
+                .copied()
+                .unwrap_or_default(),
+            forecast[&class]
+        );
+    }
 }
 
 #[test]
