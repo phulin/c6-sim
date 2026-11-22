@@ -150,7 +150,7 @@ fn disclosed_prerequisites<'a>(
     Some(layout::resolve(rules, game, kind, key)?.prerequisites)
 }
 
-pub(super) fn ordered_items<'a>(
+fn ordered_items<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     player: &Player,
@@ -162,6 +162,18 @@ pub(super) fn ordered_items<'a>(
         |key| disclosed_prerequisites(rules, game, player, kind, key),
         |key| kind.completed(player, key),
     )
+}
+
+pub(super) fn next_item<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    player: &Player,
+    kind: ResearchKind,
+    destination: &'a str,
+) -> Option<&'a str> {
+    ordered_items(rules, game, player, kind, destination)?
+        .into_iter()
+        .next()
 }
 
 /// Quote a destination using current prices, investments, and banked income.

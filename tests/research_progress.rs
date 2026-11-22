@@ -3,7 +3,7 @@ use std::sync::Arc;
 use c6_sim::{
     Simulator,
     civilization::CivilizationSelection,
-    engine::{Command, GameEvent, Obligation, grant_research},
+    engine::{Command, Error, GameEvent, Obligation, grant_research},
     ids::PlayerId,
     model::Era,
     policy::DecisionFrame,
@@ -61,6 +61,76 @@ fn tree(frame: &DecisionFrame, kind: ResearchKind) -> &research::planning::Graph
         .as_ref()
         .unwrap()
         .track(kind)
+}
+
+#[test]
+fn engine_and_standalone_choices_admit_and_complete_the_same_research() {
+    for (kind, key, command, event, unavailable) in [
+        (
+            Technology,
+            "pottery",
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+            "Researched pottery",
+            "technology unavailable",
+        ),
+        (
+            Civic,
+            "code_of_laws",
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+            "Completed civic code_of_laws",
+            "civic unavailable",
+        ),
+    ] {
+        let mut sim = simulator();
+        let actor = sim.game.active_player;
+        let price = research::full_cost(&sim.rules, &sim.game, kind, key).unwrap();
+        research::credit_income(&sim.rules, &mut sim.game, actor, kind, price + 17).unwrap();
+        let mut standalone = sim.game.clone();
+
+        assert!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&command)
+        );
+        let report = sim.execute(actor, command.clone()).unwrap();
+        research::select(&sim.rules, &mut standalone, actor, kind, key.into()).unwrap();
+        let player = sim.game.players.get(actor).unwrap();
+        let standalone_player = standalone.players.get(actor).unwrap();
+        assert!(kind.completed(player, key) && kind.completed(standalone_player, key));
+        assert_eq!(kind.track(player), kind.track(standalone_player));
+        assert_eq!(kind.track(player).overflow, 17);
+        assert!(report.events.iter().any(|line| line == event));
+
+        if kind == Civic {
+            assert!(player.free_configuration);
+            sim.execute(
+                actor,
+                Command::SetPolicies {
+                    policies: vec!["discipline".into(), "god_king".into()],
+                },
+            )
+            .unwrap();
+        }
+        assert!(
+            !sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&command)
+        );
+        assert_eq!(
+            sim.validate(actor, &command),
+            Err(Error::Invalid(unavailable.into()))
+        );
+        assert_eq!(
+            research::select(&sim.rules, &mut standalone, actor, kind, key.into()),
+            Err("research unavailable".into()),
+        );
+    }
 }
 
 #[test]
@@ -191,13 +261,23 @@ fn replacing_cancelling_and_switching_destinations_preserves_item_work() {
     let cancel = Command::CancelResearchDestination { kind: Technology };
     let frame = sim.decision_frame().unwrap();
     assert!(frame.action_space().contains(&cancel));
-    assert!(
-        !frame
-            .action_space()
-            .contains(&destination(Technology, "archery"))
+    let current = destination(Technology, "archery");
+    assert!(!frame.action_space().contains(&current));
+    assert_eq!(
+        sim.validate(actor, &current),
+        Err(Error::Invalid("research destination unavailable".into())),
     );
     sim.execute(actor, cancel.clone()).unwrap();
-    assert!(sim.validate(actor, &cancel).is_err());
+    assert!(
+        !sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&cancel)
+    );
+    assert_eq!(
+        sim.validate(actor, &cancel),
+        Err(Error::Invalid("no research destination to cancel".into())),
+    );
     let track = &sim.game.players.get(actor).unwrap().research;
     assert!(track.destination.is_none());
     assert_eq!(track.selected.as_deref(), Some("animal_husbandry"));

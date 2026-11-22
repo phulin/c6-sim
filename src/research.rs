@@ -93,28 +93,6 @@ impl ResearchKind {
             && layout::resolve(rules, game, self, key)
                 .is_some_and(|node| node.prerequisites.iter().all(|p| self.completed(player, p)))
     }
-
-    pub(crate) fn can_select(
-        self,
-        rules: &Ruleset,
-        game: &Game,
-        player: &Player,
-        key: &str,
-    ) -> bool {
-        self.track(player).selected.as_deref() != Some(key)
-            && self.available(rules, game, player, key)
-    }
-
-    pub(crate) fn can_select_destination(
-        self,
-        rules: &Ruleset,
-        game: &Game,
-        player: &Player,
-        destination: &str,
-    ) -> bool {
-        self.track(player).destination.as_deref() != Some(destination)
-            && planning::ordered_items(rules, game, player, self, destination).is_some()
-    }
 }
 
 /// Selection directs future income. Previously invested work stays with its item.
@@ -133,6 +111,14 @@ pub struct ResearchTrack {
 impl ResearchTrack {
     pub fn invested(&self, key: &str) -> i32 {
         self.investments.get(key).copied().unwrap_or(0)
+    }
+
+    fn unpaid_at_price(&self, key: &str, price: i32) -> i32 {
+        price.saturating_sub(self.invested(key)).max(0)
+    }
+
+    pub(crate) fn is_new_destination(&self, destination: &str) -> bool {
+        self.destination.as_deref() != Some(destination)
     }
 
     pub(crate) fn clear_completed(&mut self, key: &str) {
@@ -177,9 +163,7 @@ pub(crate) fn remaining_at_price(
     price: i32,
 ) -> i32 {
     if kind.can_invest(player, key) {
-        price
-            .saturating_sub(kind.track(player).invested(key))
-            .max(0)
+        kind.track(player).unpaid_at_price(key, price)
     } else {
         0
     }
@@ -194,38 +178,91 @@ pub fn select(
     key: Key,
 ) -> Result<(), String> {
     let player = game.players.get(actor).ok_or("unknown player")?;
-    if !kind.can_select(rules, game, player, &key) {
-        return Err("research unavailable".into());
-    }
-    let track = kind.track_mut(game.players.get_mut(actor).unwrap());
-    track.destination = None;
-    track.selected = Some(key);
-    apply_selection(rules, game, actor, kind)
+    SelectionPlan::direct(rules, game, player, kind, &key)
+        .ok_or("research unavailable")?
+        .apply(rules, game, actor)
 }
 
-pub(crate) fn select_destination(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
+/// A checked change to a research track, applied immediately to the same game.
+pub(crate) struct SelectionPlan {
     kind: ResearchKind,
-    destination: Key,
-) -> Result<(), String> {
-    let player = game.players.get(actor).ok_or("unknown player")?;
-    if kind.track(player).destination.as_deref() == Some(&destination) {
-        return Err("research destination unavailable".into());
-    }
-    let next = planning::ordered_items(rules, game, player, kind, &destination)
-        .and_then(|items| items.first().map(|key| Key::from(*key)))
-        .ok_or("research destination unavailable")?;
-    let track = kind.track_mut(game.players.get_mut(actor).unwrap());
-    track.destination = Some(destination);
-    track.selected = Some(next);
-    apply_selection(rules, game, actor, kind)
+    change: SelectionChange,
 }
 
-pub(crate) fn cancel_destination(game: &mut Game, actor: PlayerId, kind: ResearchKind) {
-    kind.track_mut(game.players.get_mut(actor).unwrap())
-        .destination = None;
+enum SelectionChange {
+    Select { key: Key, destination: Option<Key> },
+    CancelDestination,
+}
+
+impl SelectionPlan {
+    pub(crate) fn direct(
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        kind: ResearchKind,
+        key: &str,
+    ) -> Option<Self> {
+        (kind.track(player).selected.as_deref() != Some(key)
+            && kind.available(rules, game, player, key))
+        .then(|| Self {
+            kind,
+            change: SelectionChange::Select {
+                key: key.into(),
+                destination: None,
+            },
+        })
+    }
+
+    pub(crate) fn destination(
+        rules: &Ruleset,
+        game: &Game,
+        player: &Player,
+        kind: ResearchKind,
+        destination: &str,
+    ) -> Option<Self> {
+        if !kind.track(player).is_new_destination(destination) {
+            return None;
+        }
+        let key = planning::next_item(rules, game, player, kind, destination)?;
+        Some(Self {
+            kind,
+            change: SelectionChange::Select {
+                key: key.into(),
+                destination: Some(destination.into()),
+            },
+        })
+    }
+
+    pub(crate) fn cancel_destination(player: &Player, kind: ResearchKind) -> Option<Self> {
+        kind.track(player).destination.as_ref().map(|_| Self {
+            kind,
+            change: SelectionChange::CancelDestination,
+        })
+    }
+
+    pub(crate) fn apply(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        actor: PlayerId,
+    ) -> Result<(), String> {
+        let track = self.kind.track_mut(game.players.get_mut(actor).unwrap());
+        match self.change {
+            SelectionChange::Select { key, destination } => {
+                let available = i64::from(track.overflow);
+                track.destination = destination;
+                track.selected = Some(key.clone());
+                if self.kind.is_civic() && crate::congress::on_civic_selected(rules, game, actor) {
+                    return Ok(());
+                }
+                spend_income(rules, game, actor, self.kind, &key, available)
+            }
+            SelectionChange::CancelDestination => {
+                track.destination = None;
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Update the selection after any completion. Successors spend overflow during
@@ -240,25 +277,12 @@ pub(crate) fn advance_destination(
     let Some(destination) = kind.track(player).destination.as_deref() else {
         return;
     };
-    let next = planning::ordered_items(rules, game, player, kind, destination)
-        .and_then(|items| items.first().map(|key| Key::from(*key)));
+    let next = planning::next_item(rules, game, player, kind, destination).map(Key::from);
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
     track.selected = next;
     if track.selected.is_none() {
         track.destination = None;
     }
-}
-
-fn apply_selection(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    kind: ResearchKind,
-) -> Result<(), String> {
-    if kind.is_civic() && crate::congress::on_civic_selected(rules, game, actor) {
-        return Ok(());
-    }
-    credit_income(rules, game, actor, kind, 0)
 }
 
 /// Credit ordinary income and complete the selection when its price is paid.
@@ -292,18 +316,30 @@ pub fn credit_income(
             .overflow = available.min(i64::from(i32::MAX)) as i32;
         return Ok(());
     }
-    let remaining = remaining_cost(rules, game, actor, kind, &key).expect("known research");
-    let spent = available.min(i64::from(remaining)) as i32;
+    spend_income(rules, game, actor, kind, &key, available)
+}
+
+fn spend_income(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    kind: ResearchKind,
+    key: &str,
+    available: i64,
+) -> Result<(), String> {
+    let price = full_cost(rules, game, kind, key).expect("known research");
     let track = kind.track_mut(game.players.get_mut(actor).unwrap());
+    let remaining = track.unpaid_at_price(key, price);
+    let spent = available.min(i64::from(remaining)) as i32;
     track.overflow = (available - i64::from(spent)).min(i64::from(i32::MAX)) as i32;
     if spent > 0 {
-        *track.investments.entry(key.clone()).or_default() += spent;
+        *track.investments.entry(key.into()).or_default() += spent;
         if kind.is_civic() {
             crate::culture::record_culture(game, actor, spent);
         }
     }
     if spent == remaining {
-        crate::engine::grant_research(rules, game, actor, &key, kind.is_civic())?;
+        crate::engine::grant_research(rules, game, actor, key, kind.is_civic())?;
     }
     Ok(())
 }
@@ -395,8 +431,7 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
             return Err(format!("invalid selected research: {key}"));
         }
         if let Some(destination) = &track.destination {
-            let next = planning::ordered_items(rules, game, player, kind, destination)
-                .and_then(|items| items.first().copied());
+            let next = planning::next_item(rules, game, player, kind, destination);
             if next.is_none() || next != track.selected.as_deref() {
                 return Err(format!("invalid research destination: {destination}"));
             }

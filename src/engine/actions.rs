@@ -97,6 +97,7 @@ pub(super) enum PreparedAction<'r, C> {
     Excavate(crate::culture::Excavation),
     PurchaseNaturalist(crate::culture::NaturalistPurchase),
     DesignateNationalPark(crate::culture::ParkDesignation),
+    SelectResearch(research::SelectionPlan),
     SelectProduction(crate::production::SelectionPlan),
     EditProductionQueue(crate::production::QueuePlan),
     Purchase {
@@ -438,22 +439,32 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
                 placement,
             });
         }
-        Command::ChooseResearch { technology } => require(
-            ResearchKind::Technology.can_select(rules, game, p, technology),
-            "technology unavailable",
-        ),
-        Command::ChooseCivic { civic } => require(
-            ResearchKind::Civic.can_select(rules, game, p, civic),
-            "civic unavailable",
-        ),
-        Command::ChooseResearchDestination { kind, destination } => require(
-            kind.can_select_destination(rules, game, p, destination),
-            "research destination unavailable",
-        ),
-        Command::CancelResearchDestination { kind } => require(
-            kind.track(p).destination.is_some(),
-            "no research destination to cancel",
-        ),
+        Command::ChooseResearch { technology } => {
+            let plan = research::SelectionPlan::direct(
+                rules,
+                game,
+                p,
+                ResearchKind::Technology,
+                technology,
+            )
+            .ok_or("technology unavailable")?;
+            return Ok(PreparedAction::SelectResearch(plan));
+        }
+        Command::ChooseCivic { civic } => {
+            let plan = research::SelectionPlan::direct(rules, game, p, ResearchKind::Civic, civic)
+                .ok_or("civic unavailable")?;
+            return Ok(PreparedAction::SelectResearch(plan));
+        }
+        Command::ChooseResearchDestination { kind, destination } => {
+            let plan = research::SelectionPlan::destination(rules, game, p, *kind, destination)
+                .ok_or("research destination unavailable")?;
+            return Ok(PreparedAction::SelectResearch(plan));
+        }
+        Command::CancelResearchDestination { kind } => {
+            let plan = research::SelectionPlan::cancel_destination(p, *kind)
+                .ok_or("no research destination to cancel")?;
+            return Ok(PreparedAction::SelectResearch(plan));
+        }
         Command::AssignCitizen { city, plot, worked } => {
             let command = city_economy::Command::LockTile {
                 city: *city,
@@ -944,6 +955,10 @@ pub(super) fn apply(
         PreparedAction::DesignateNationalPark(plan) => {
             events.extend(plan.apply(rules, game));
         }
+        PreparedAction::SelectResearch(plan) => {
+            plan.apply(rules, game, actor)
+                .expect("validated research selection");
+        }
         PreparedAction::SelectProduction(plan) => {
             crate::production::apply_direct_selection(rules, game, plan);
         }
@@ -1223,20 +1238,11 @@ fn apply_legacy(
         | Command::RemoveFeature { .. } => {
             unreachable!("worker operation has its own prepared action")
         }
-        Command::ChooseResearch { technology } => {
-            research::select(rules, game, actor, ResearchKind::Technology, technology)
-                .expect("validated technology selection");
-        }
-        Command::ChooseCivic { civic } => {
-            research::select(rules, game, actor, ResearchKind::Civic, civic)
-                .expect("validated civic selection");
-        }
-        Command::ChooseResearchDestination { kind, destination } => {
-            research::select_destination(rules, game, actor, kind, destination)
-                .expect("validated research destination");
-        }
-        Command::CancelResearchDestination { kind } => {
-            research::cancel_destination(game, actor, kind);
+        Command::ChooseResearch { .. }
+        | Command::ChooseCivic { .. }
+        | Command::ChooseResearchDestination { .. }
+        | Command::CancelResearchDestination { .. } => {
+            unreachable!("research selections carry a prepared action")
         }
         Command::AssignCitizen { .. } | Command::System(SystemCommand::CityEconomy(_)) => {
             unreachable!("city economy decisions carry a prepared action")

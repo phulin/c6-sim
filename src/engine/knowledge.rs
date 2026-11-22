@@ -1,7 +1,7 @@
 //! Actor-owned primitive choices. Navigation and compound domains have their own
 //! observation-only families; this adapter never queries target movement legality.
 use super::*;
-use crate::visibility::Observation;
+use crate::{research::SelectionPlan, visibility::Observation};
 
 pub(crate) fn observed_primitive_choices(
     rules: &Ruleset,
@@ -102,16 +102,16 @@ pub(crate) fn observed_primitive_choices(
             .any(|need| need.priority().blocking_message().is_some())
     {
         for kind in crate::research::ResearchKind::ALL {
-            let active = kind.track(&view.player).destination.as_deref();
+            let track = kind.track(&view.player);
             for destination in trees.track(kind).nodes.keys() {
-                if active != Some(destination) {
+                if track.is_new_destination(destination) {
                     choices.push(Command::ChooseResearchDestination {
                         kind,
                         destination: destination.clone(),
                     });
                 }
             }
-            if active.is_some() {
+            if SelectionPlan::cancel_destination(&view.player, kind).is_some() {
                 choices.push(Command::CancelResearchDestination { kind });
             }
         }
