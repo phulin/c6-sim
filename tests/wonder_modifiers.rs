@@ -26,6 +26,7 @@ use c6_sim::{
     rules::{Domain, ResourceAcquisition, ResourceClass, ResourceDef, Ruleset},
     setup::{GameConfig, new_game, new_game_with_roster},
     systems::{self, CaptureDisposition, PendingCapture, SystemCommand},
+    unit_economy,
     validation::validate_game,
     yields::Yields,
 };
@@ -1042,7 +1043,7 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
 }
 
 #[test]
-fn jebel_barkal_stacks_local_and_regional_faith_from_the_built_plot() {
+fn jebel_barkal_grants_regional_faith_and_recurring_iron_to_its_current_owner() {
     let (rules, mut game) = fixture();
     let out_of_range = city(&mut game, OWNER, 4, 4);
     let host = city(&mut game, OWNER, 9, 4);
@@ -1057,13 +1058,29 @@ fn jebel_barkal_stacks_local_and_regional_faith_from_the_built_plot() {
         .unwrap()
         .technologies
         .insert("iron_working".into());
+    // The owner's other cities are six and seven hexes from the wonder plot.
     let cities = [host, in_range, out_of_range, rival];
-    let before = cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith);
+    for city in cities {
+        let amenities = query::amenities(&rules, &game, city);
+        game.cities.get_mut(city).unwrap().amenities_bonus -= amenities;
+    }
+    let faith = |game: &Game| cities.map(|city| query::city_yields(&rules, game, city).faith);
+    let iron_stockpiles = |game: &Game| {
+        [OWNER, RIVAL].map(|owner| {
+            game.players
+                .get(owner)
+                .unwrap()
+                .resources
+                .get("iron")
+                .copied()
+                .unwrap_or_default()
+        })
+    };
+    let before = faith(&game);
     select_wonder(&rules, &mut game, host, "jebel_barkal", site);
-    assert_eq!(
-        cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith),
-        before
-    );
+    assert_eq!(faith(&game), before);
+    unit_economy::settle_resources(&rules, &mut game, OWNER);
+    assert_eq!(iron_stockpiles(&game), [0, 0]);
     assert!(engine::complete_city_production(
         &rules,
         &mut game,
@@ -1072,9 +1089,13 @@ fn jebel_barkal_stacks_local_and_regional_faith_from_the_built_plot() {
     ));
 
     assert_eq!(
-        cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith),
-        [before[0] + 800, before[1] + 400, before[2], before[3]]
+        faith(&game),
+        [before[0] + 400, before[1] + 400, before[2], before[3]]
     );
+    assert_eq!(iron_stockpiles(&game), [0, 0]);
+    unit_economy::settle_resources(&rules, &mut game, OWNER);
+    unit_economy::settle_resources(&rules, &mut game, RIVAL);
+    assert_eq!(iron_stockpiles(&game), [6, 0]);
     let contributions: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(host))
         .map(|source| {
             (
@@ -1085,22 +1106,25 @@ fn jebel_barkal_stacks_local_and_regional_faith_from_the_built_plot() {
             )
         })
         .collect();
+    assert_eq!(contributions, [("jebel_barkal", host, Some(0), 400)]);
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
     assert_eq!(
-        contributions,
-        [
-            ("jebel_barkal", host, Some(0), 400),
-            ("jebel_barkal", host, Some(1), 400),
-        ]
+        faith(&game),
+        [before[0] + 400, before[1], before[2], before[3] + 400]
     );
+    unit_economy::settle_resources(&rules, &mut game, OWNER);
+    unit_economy::settle_resources(&rules, &mut game, RIVAL);
+    assert_eq!(iron_stockpiles(&game), [6, 6]);
 
     let mut legacy = rules.clone();
     let definition = legacy.wonders.get_mut("jebel_barkal").unwrap();
-    definition.modifier_rules.truncate(1);
+    definition.modifier_rules.clear();
     definition.effects.push(WonderEffect::RegionalFaith {
         radius: 6,
         faith: 400,
     });
-    for recipient in [host, in_range] {
+    for recipient in [host, rival] {
         let state = game.cities.get_mut(recipient).unwrap();
         state.amenities_bonus = 5;
         state.loyalty = 57;
@@ -1109,11 +1133,6 @@ fn jebel_barkal_stacks_local_and_regional_faith_from_the_built_plot() {
             query::city_yields(&legacy, &game, recipient)
         );
     }
-    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
-    assert_eq!(
-        cities.map(|city| ordinary_content::city_yields(&rules, &game, city).faith),
-        [before[0] + 800, before[1], before[2], before[3] + 400]
-    );
 }
 
 #[test]

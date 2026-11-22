@@ -667,18 +667,15 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Land, Hills, Terrain(crate::model::Terrain::Desert)],
             amenities: 0,
-            effects: vec![Resource("iron".into(), 4)],
-            modifier_rules: vec![
-                local_city_modifier(vec![Add(Value::Faith(400))]),
-                Rule {
-                    recipient: RecipientKind::City,
-                    conditions: vec![
-                        RecipientCondition::SameOwner,
-                        RecipientCondition::WithinRadius(6),
-                    ],
-                    operations: vec![Add(Value::Faith(400))],
-                },
-            ],
+            effects: vec![Resource("iron".into(), 6)],
+            modifier_rules: vec![Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::WithinRadius(6),
+                ],
+                operations: vec![Add(Value::Faith(400))],
+            }],
             grants: vec![],
         },
         WonderRule {
