@@ -338,6 +338,147 @@ mod publication_tests {
             restored.snapshot_json().unwrap()
         );
     }
+
+    #[test]
+    fn managed_construction_rechecks_research_completions_and_obsolescence() {
+        let mut rules = stock_ruleset();
+        let requirements = crate::rules::Requirements {
+            technology: Some("pottery".into()),
+            civic: Some("code_of_laws".into()),
+            ..Default::default()
+        };
+        let scout = rules.units.get_mut("scout").unwrap();
+        scout.requirements = requirements.clone();
+        scout.obsolete_technology = Some("writing".into());
+        rules.buildings.get_mut("monument").unwrap().requirements = requirements.clone();
+        rules.projects.insert(
+            "catalog_project".into(),
+            crate::rules::ProjectDef {
+                cost: 6_000,
+                requirements,
+                ..Default::default()
+            },
+        );
+        let rules = Arc::new(rules);
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let technology_budget = ["pottery", "writing"]
+            .iter()
+            .map(|key| research::full_cost(&rules, &game, ResearchKind::Technology, key).unwrap())
+            .sum();
+        research::credit_income(
+            &rules,
+            &mut game,
+            actor,
+            ResearchKind::Technology,
+            technology_budget,
+        )
+        .unwrap();
+        let civic_budget =
+            research::full_cost(&rules, &game, ResearchKind::Civic, "code_of_laws").unwrap();
+        research::credit_income(&rules, &mut game, actor, ResearchKind::Civic, civic_budget)
+            .unwrap();
+        let mut managed = Simulator::new(Arc::clone(&rules), game.clone()).unwrap();
+        let mut named = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let mut session = managed.decision_session();
+        let actions = |session: &DecisionSession<'_>, named: &Simulator| {
+            let (observation, actual) = session.self_play_inputs().unwrap();
+            let expected = named.decision_frame().unwrap();
+            assert_eq!(
+                serde_json::to_vec(&actual).unwrap(),
+                serde_json::to_vec(expected.action_space()).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_vec(&actual).unwrap(),
+                serde_json::to_vec(&crate::action_space::from_observation(&rules, &observation))
+                    .unwrap()
+            );
+            actual
+        };
+        let execute =
+            |session: &mut DecisionSession<'_>, named: &mut Simulator, command: Command| {
+                let description = format!("{command:?}");
+                let expected = named.execute(actor, command.clone());
+                let actual = session.execute(actor, command);
+                assert_eq!(
+                    serde_json::to_vec(&actual).unwrap(),
+                    serde_json::to_vec(&expected).unwrap(),
+                    "{description}"
+                );
+                assert_eq!(session.game().rng, named.game.rng);
+                assert_publication_equivalent(session.game(), &named.game, &description);
+                actual
+            };
+        let founding = actions(&session, &named)
+            .representative_commands()
+            .into_iter()
+            .find(|command| matches!(command, Command::FoundCity { .. }))
+            .unwrap();
+        execute(&mut session, &mut named, founding).unwrap();
+        let city = session.game().players.get(actor).unwrap().capital.unwrap();
+        let production = |production| Command::SetProduction { city, production };
+        let scout = production(crate::model::Production::Unit("scout".into()));
+        let monument = production(crate::model::Production::Building("monument".into()));
+        let project = production(crate::model::Production::Project("catalog_project".into()));
+        let check = |actions: &ActionSpace, expected| {
+            assert_eq!(
+                [&scout, &monument, &project].map(|command| actions.contains(command)),
+                expected
+            );
+        };
+        check(&actions(&session, &named), [false; 3]);
+        execute(
+            &mut session,
+            &mut named,
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+        check(&actions(&session, &named), [false; 3]);
+        execute(
+            &mut session,
+            &mut named,
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        )
+        .unwrap();
+        let policies = actions(&session, &named)
+            .representative_commands()
+            .into_iter()
+            .find(|command| matches!(command, Command::SetPolicies { .. }))
+            .unwrap();
+        execute(&mut session, &mut named, policies).unwrap();
+        check(&actions(&session, &named), [true; 3]);
+        execute(
+            &mut session,
+            &mut named,
+            Command::ChooseResearch {
+                technology: "writing".into(),
+            },
+        )
+        .unwrap();
+        check(&actions(&session, &named), [false, true, true]);
+        assert!(matches!(
+            execute(&mut session, &mut named, scout.clone()),
+            Err(Error::Invalid(reason)) if reason == "unit permanently obsolete"
+        ));
+        drop(session);
+
+        let saved = managed.snapshot_json().unwrap();
+        assert_eq!(saved, named.snapshot_json().unwrap());
+        let mut restored = Simulator::from_snapshot_json(rules.clone(), &saved).unwrap();
+        assert_eq!(saved, restored.snapshot_json().unwrap());
+        let mut session = restored.decision_session();
+        check(&actions(&session, &named), [false, true, true]);
+        execute(&mut session, &mut named, project.clone()).unwrap();
+        drop(session);
+        assert_eq!(
+            restored.snapshot_json().unwrap(),
+            named.snapshot_json().unwrap()
+        );
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -429,7 +570,7 @@ impl Simulator {
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,
-            compiled_rules: DecisionRules::new(&self.rules, unit_names),
+            compiled_rules: DecisionRules::new(&self.rules, unit_names, research.domains()),
             publication: events::PublicationState::managed(!force_full),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
             research,

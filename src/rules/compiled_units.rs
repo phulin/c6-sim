@@ -1,7 +1,7 @@
 //! Dense unit identities scoped to one installed ruleset.
 use super::{
     Ruleset, UnitDef,
-    compiled_construction::{ConstructionResources, ResourceRequirement},
+    compiled_construction::{CompiledConstruction, Prerequisites, ResearchPrerequisites},
 };
 use crate::{
     civilization::{self, ContentKind, UniqueContent},
@@ -195,7 +195,8 @@ pub(crate) struct CompiledUnits<'r> {
 pub(crate) struct UnitType<'r> {
     pub(crate) key: &'r str,
     pub(crate) definition: &'r UnitDef,
-    pub(super) resource: Option<ResourceRequirement<'r>>,
+    pub(super) prerequisites: Prerequisites<'r>,
+    pub(super) obsolete: ResearchPrerequisites<'r>,
     unique: Option<&'r UniqueContent>,
     replacements: Vec<(Option<UnitTypeId>, &'r UniqueContent)>,
 }
@@ -204,7 +205,7 @@ impl<'r> CompiledUnits<'r> {
     pub(super) fn with_names(
         rules: &'r Ruleset,
         names: Arc<UnitTypeNames>,
-        resources: &ConstructionResources<'r>,
+        construction: &CompiledConstruction<'r>,
     ) -> Self {
         let names = if names.matches(rules) {
             names
@@ -219,7 +220,11 @@ impl<'r> CompiledUnits<'r> {
                 .map(|(key, definition)| UnitType {
                     key,
                     definition,
-                    resource: resources.compile(&definition.requirements),
+                    prerequisites: construction.compile(&definition.requirements),
+                    obsolete: construction.compile_research(
+                        definition.obsolete_technology.as_deref(),
+                        definition.obsolete_civic.as_deref(),
+                    ),
                     unique: None,
                     replacements: Vec::new(),
                 })
@@ -287,6 +292,7 @@ mod tests {
     use crate::{
         civilization::ContentAccess,
         model::{Unit, UnitStore},
+        research::membership::Domains,
         rules::{DecisionRules, compiled_construction::ConstructionCatalog},
     };
     use std::collections::HashSet;
@@ -331,8 +337,11 @@ mod tests {
         let removed = &units.get(removed).unwrap().kind;
         assert_eq!(removed.as_str(), "before");
         assert!(matches!(removed.0, UnitKindRepr::Named(_)));
-        let compiled =
-            CompiledUnits::with_names(&second, second_names, &ConstructionResources::new(&second));
+        let compiled = CompiledUnits::with_names(
+            &second,
+            second_names,
+            &CompiledConstruction::new(&second, Domains::new(&second)),
+        );
         assert!(std::ptr::eq(
             compiled.definition_for(&bound).unwrap(),
             &second.units["shared"]
@@ -382,7 +391,7 @@ mod tests {
                 },
             ),
         ]);
-        let compiled = DecisionRules::new(&rules, UnitTypeNames::new(&rules));
+        let compiled = DecisionRules::new(&rules, UnitTypeNames::new(&rules), Domains::new(&rules));
         let units = &compiled.units;
         assert_eq!(units.resolve("unknown"), None);
         for (index, key) in rules.units.keys().enumerate() {

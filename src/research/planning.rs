@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::membership::{CivicId, Completions, Domain, TechnologyId};
+use super::membership::{CivicId, Completions, Domain, Domains, TechnologyId};
 use super::{ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
 use crate::{
     ids::Id,
@@ -261,9 +261,22 @@ enum Visit {
 
 impl Compiled {
     pub(crate) fn new(rules: &Ruleset, game: &Game) -> Self {
+        let domains = Domains::new(rules);
         Self {
-            technologies: IndexedTrack::new(rules, game, ResearchKind::Technology),
-            civics: IndexedTrack::new(rules, game, ResearchKind::Civic),
+            technologies: IndexedTrack::new(
+                rules,
+                game,
+                ResearchKind::Technology,
+                domains.technologies,
+            ),
+            civics: IndexedTrack::new(rules, game, ResearchKind::Civic, domains.civics),
+        }
+    }
+
+    pub(crate) fn domains(&self) -> Domains {
+        Domains {
+            technologies: Arc::clone(&self.technologies.domain),
+            civics: Arc::clone(&self.civics.domain),
         }
     }
 
@@ -316,11 +329,10 @@ impl Compiled {
 }
 
 impl<I: Id> IndexedTrack<I> {
-    fn new(rules: &Ruleset, game: &Game, kind: ResearchKind) -> Self {
+    fn new(rules: &Ruleset, game: &Game, kind: ResearchKind, domain: Arc<Domain<I>>) -> Self {
         let definitions = kind.definitions(rules);
         // Only definitions can enter the ready queue. Their lexical order
         // sets priority, while undefined prerequisites get their own IDs.
-        let domain = Arc::new(Domain::<I>::new(definitions));
         let mut undefined = BTreeMap::new();
         let mut undefined_keys = Vec::new();
         let mut dependents = vec![Vec::new(); definitions.len()];

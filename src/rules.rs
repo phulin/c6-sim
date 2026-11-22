@@ -4,6 +4,7 @@ use crate::{
         CityItemProductionModifier, DistrictAdjacencyYieldModifier, FounderYieldModifier,
         Modifier, Rule,
     },
+    research::membership::Domains,
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -16,23 +17,21 @@ pub(crate) mod compiled_units;
 pub(crate) struct DecisionRules<'r> {
     installed: &'r Ruleset,
     pub(crate) units: compiled_units::CompiledUnits<'r>,
-    construction_resources: compiled_construction::ConstructionResources<'r>,
+    construction: compiled_construction::CompiledConstruction<'r>,
 }
 
 impl<'r> DecisionRules<'r> {
     pub(crate) fn new(
         rules: &'r Ruleset,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
+        research_domains: Domains,
     ) -> Self {
-        let construction_resources = compiled_construction::ConstructionResources::new(rules);
+        let construction =
+            compiled_construction::CompiledConstruction::new(rules, research_domains);
         Self {
             installed: rules,
-            units: compiled_units::CompiledUnits::with_names(
-                rules,
-                unit_names,
-                &construction_resources,
-            ),
-            construction_resources,
+            units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),
+            construction,
         }
     }
 

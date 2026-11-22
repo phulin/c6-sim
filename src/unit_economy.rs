@@ -67,11 +67,11 @@ pub(crate) fn availability_with_content(
     })
 }
 
-fn unlocked(player: &Player, def: &UnitDef) -> bool {
+pub(crate) fn unlocked(player: &Player, def: &UnitDef) -> bool {
     crate::query::research_requirements_met(player, &def.requirements)
 }
 
-fn hard_obsolete(player: &Player, def: &UnitDef) -> bool {
+pub(crate) fn hard_obsolete(player: &Player, def: &UnitDef) -> bool {
     def.obsolete_technology
         .as_ref()
         .is_some_and(|key| player.technologies.contains(key))
@@ -82,15 +82,12 @@ fn hard_obsolete(player: &Player, def: &UnitDef) -> bool {
 }
 
 pub(crate) fn can_recruit_definition(
-    player: &Player,
-    def: &UnitDef,
+    unlocked: impl FnOnce() -> bool,
+    hard_obsolete: impl FnOnce() -> bool,
     resource_requirement_met: impl FnOnce() -> bool,
     owned_identity: impl FnOnce() -> bool,
 ) -> bool {
-    unlocked(player, def)
-        && !hard_obsolete(player, def)
-        && resource_requirement_met()
-        && owned_identity()
+    unlocked() && !hard_obsolete() && resource_requirement_met() && owned_identity()
 }
 
 /// Strategically fundable successors for fresh training at the same rank.

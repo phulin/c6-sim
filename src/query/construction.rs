@@ -666,8 +666,8 @@ where
             content
                 .is_none_or(|content| {
                     unit_economy::can_recruit_definition(
-                        content.player,
-                        def,
+                        || unit_economy::unlocked(content.player, def),
+                        || unit_economy::hard_obsolete(content.player, def),
                         || {
                             def.requirements
                                 .resource
@@ -3886,6 +3886,7 @@ mod tests {
     use super::*;
     use crate::{
         engine::Simulator,
+        research::membership::Domains,
         rules::{DecisionRules, compiled_units::UnitTypeNames},
         setup::{GameConfig, StartEra, new_game},
     };
@@ -3932,7 +3933,8 @@ mod tests {
             let options = observed_production_options(rules, &full);
             let mut selective = full;
             let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
-            let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules));
+            let compiled =
+                DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
             let catalog = ConstructionCatalog::new(&compiled);
             selective.construction = Some(observe_decision_facts(
                 rules,
@@ -4052,7 +4054,7 @@ mod tests {
                 ..crate::rules::ProjectDef::default()
             },
         );
-        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules));
+        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
         for (connected_silk, iron, custom_stock) in [
             (true, Some(1), Some(2)),
             (false, Some(0), Some(-1)),

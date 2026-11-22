@@ -11,6 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq}
 use crate::{
     ids::{Id, merge_names},
     model::Key,
+    rules::Ruleset,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,7 +41,7 @@ impl Id for CivicId {
 }
 
 /// Lexical rule keys shared by a compiled track and the players bound to it.
-pub(super) struct Domain<I> {
+pub(crate) struct Domain<I> {
     keys: Vec<Key>,
     marker: PhantomData<I>,
 }
@@ -57,7 +58,7 @@ impl<I: Id> Domain<I> {
         &self.keys
     }
 
-    pub(super) fn id<Q: Ord + ?Sized>(&self, key: &Q) -> Option<I>
+    pub(crate) fn id<Q: Ord + ?Sized>(&self, key: &Q) -> Option<I>
     where
         Key: Borrow<Q>,
     {
@@ -65,6 +66,21 @@ impl<I: Id> Domain<I> {
             .binary_search_by(|candidate| candidate.borrow().cmp(key))
             .ok()
             .map(I::from_index)
+    }
+}
+
+/// Shared immutable definition domains. Future Era layouts use these same IDs.
+pub(crate) struct Domains {
+    pub(crate) technologies: Arc<Domain<TechnologyId>>,
+    pub(crate) civics: Arc<Domain<CivicId>>,
+}
+
+impl Domains {
+    pub(crate) fn new(rules: &Ruleset) -> Self {
+        Self {
+            technologies: Arc::new(Domain::new(&rules.technologies)),
+            civics: Arc::new(Domain::new(&rules.civics)),
+        }
     }
 }
 
@@ -79,7 +95,7 @@ enum Storage<I> {
 }
 
 #[derive(Clone)]
-pub(super) struct Bound<I> {
+pub(crate) struct Bound<I> {
     domain: Arc<Domain<I>>,
     words: Vec<u64>,
     // Authored fixtures can use names outside the ruleset's definitions.
@@ -127,17 +143,25 @@ impl<I: Id> Bound<I> {
 }
 
 /// An indexed view can only read bits from the domain that produced its IDs.
-pub(super) enum CompletionLookup<'a, I> {
+pub(crate) enum CompletionLookup<'a, I> {
     Bound(&'a Bound<I>),
     ByName(&'a Completions<I>),
 }
 
 impl<I: Id> CompletionLookup<'_, I> {
-    pub(super) fn contains<'a>(&self, id: I, key: impl FnOnce() -> &'a str) -> bool {
+    pub(crate) fn contains<'a>(&self, id: I, key: impl FnOnce() -> &'a str) -> bool {
         match self {
             Self::Bound(set) if id.index() < set.domain.keys.len() => set.contains_id(id),
             Self::Bound(set) => !set.extra.is_empty() && set.extra.contains(key()),
             Self::ByName(set) => set.contains(key()),
+        }
+    }
+
+    /// The caller has already determined that the key has no definition in this domain.
+    pub(crate) fn contains_undefined(&self, key: &str) -> bool {
+        match self {
+            Self::Bound(set) => set.extra.contains(key),
+            Self::ByName(set) => set.contains(key),
         }
     }
 }
@@ -224,7 +248,7 @@ impl<I: Id> Completions<I> {
         merge_names(self.iter(), other.iter())
     }
 
-    pub(super) fn lookup(&self, domain: &Arc<Domain<I>>) -> CompletionLookup<'_, I> {
+    pub(crate) fn lookup(&self, domain: &Arc<Domain<I>>) -> CompletionLookup<'_, I> {
         match &self.0 {
             Storage::Bound(set) if Arc::ptr_eq(&set.domain, domain) => CompletionLookup::Bound(set),
             _ => CompletionLookup::ByName(self),
