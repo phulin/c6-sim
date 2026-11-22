@@ -6,6 +6,7 @@ mod espionage;
 mod npc;
 mod religion;
 mod required_systems;
+mod tactics;
 use crate::{
     MovementPoints,
     action_space::{
@@ -367,6 +368,13 @@ impl<'g> PlayerView<'g> {
                 Ok(self.rock_band_availability(order).is_some())
             }
             Command::System(SystemCommand::Espionage(order)) => Ok(self.allows_espionage(order)),
+            Command::System(SystemCommand::Tactics(order)) => {
+                if let Some(available) = self.residual_tactics().allows(order) {
+                    Ok(available && self.is_alive() && self.can_offer_unit_orders())
+                } else {
+                    Ok(self.action_space()?.contains(command))
+                }
+            }
             Command::System(SystemCommand::Air(order)) => {
                 Ok(self.air_orders().is_some_and(|orders| orders.allows(order)))
             }
@@ -1741,6 +1749,192 @@ mod tests {
             .relation_mut(PlayerId(0), PlayerId(1))
             .at_war = true;
         sim
+    }
+
+    fn assert_residual_tactics(sim: &Simulator, unit: UnitId) -> Vec<TacticalCommand> {
+        let select = |order: &TacticalCommand| match order {
+            TacticalCommand::Pillage { unit: id, .. }
+            | TacticalCommand::Repair { unit: id, .. }
+            | TacticalCommand::CoastalRaid { unit: id, .. }
+            | TacticalCommand::PlunderTradeRoute { unit: id, .. } => *id == unit,
+            _ => false,
+        };
+        for published in [false, true] {
+            let view = sim
+                .player_view()
+                .unwrap()
+                .with_published_sightings(published);
+            let exported = view.action_space().unwrap();
+            let expected: Vec<_> = exported
+                .representative_commands()
+                .into_iter()
+                .filter_map(|command| match command {
+                    Command::System(SystemCommand::Tactics(order)) if select(&order) => Some(order),
+                    _ => None,
+                })
+                .collect();
+            let options = view.tactical_options(unit);
+            let offered: Vec<_> = options
+                .into_iter()
+                .flat_map(|family| {
+                    let crate::action_space::ActionFamily::Tactics(orders) = family.choices else {
+                        unreachable!()
+                    };
+                    for order in &orders {
+                        let command = tactical(order.clone());
+                        assert!(view.allows(&command).unwrap());
+                        assert_eq!(exported.availability(&command), Some(&family.availability));
+                    }
+                    orders
+                })
+                .collect();
+            assert_eq!(offered, expected);
+        }
+        let view = sim.player_view().unwrap();
+        let options = view.residual_tactical_options(unit);
+        options
+            .known
+            .into_iter()
+            .chain(options.before_capture)
+            .chain(options.after_capture)
+            .collect()
+    }
+
+    #[test]
+    fn borrowed_pillage_and_repair_use_visible_infrastructure() {
+        use crate::{RouteTier, tactics::PillageTarget::*};
+        let mut sim = local_tactics_fixture();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let work = PlotId(27);
+        let enemy = PlotId(28);
+        let builder = add_worker(&mut sim, actor, work, "builder");
+        let warrior = add_unit(&mut sim.game, actor, enemy, "warrior", 100);
+        let tile = work_tile(&mut sim, work);
+        tile.improvement = Some(crate::model::Improvement {
+            kind: "farm".into(),
+            pillaged: true,
+        });
+        tile.road = RouteTier::Ancient;
+        tile.route_pillaged = true;
+        let tile = work_tile(&mut sim, enemy);
+        tile.owner = Some(rival);
+        tile.road = RouteTier::Ancient;
+        tile.improvement = Some(crate::model::Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert_eq!(
+            assert_residual_tactics(&sim, builder),
+            [
+                TacticalCommand::Repair {
+                    unit: builder,
+                    target: Improvement
+                },
+                TacticalCommand::Repair {
+                    unit: builder,
+                    target: Route
+                }
+            ]
+        );
+        assert_eq!(
+            assert_residual_tactics(&sim, warrior),
+            [
+                TacticalCommand::Pillage {
+                    unit: warrior,
+                    target: Route
+                },
+                TacticalCommand::Pillage {
+                    unit: warrior,
+                    target: Improvement
+                }
+            ]
+        );
+        let foreign = tactical(TacticalCommand::Repair {
+            unit: warrior,
+            target: Improvement,
+        });
+        assert!(!sim.player_view().unwrap().allows(&foreign).unwrap());
+    }
+
+    #[test]
+    fn borrowed_coastal_raids_and_trade_plunder_follow_local_sight() {
+        use crate::{
+            environment::{Age, Dedication},
+            model::{Improvement, Terrain},
+            tactics::PillageTarget,
+            trade::{RouteDomain, TradeRoute},
+        };
+        let mut sim = local_tactics_fixture();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let water = PlotId(27);
+        let land = PlotId(28);
+        work_tile(&mut sim, water).terrain = Terrain::Coast;
+        let tile = work_tile(&mut sim, land);
+        tile.owner = Some(rival);
+        tile.improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+        let raider = add_unit(&mut sim.game, actor, water, "privateer", 100);
+        let trader = add_unit(&mut sim.game, rival, land, "trader", 100);
+        let civilian = add_unit(&mut sim.game, rival, land, "builder", 100);
+        sim.game.systems.npc.villages.insert(land);
+        let route = sim.game.trade_routes.insert(TradeRoute {
+            owner: rival,
+            trader,
+            origin: CityId(0),
+            destination: CityId(1),
+            path: vec![land, PlotId(29)],
+            path_domains: vec![RouteDomain::Land; 2],
+            path_index: 0,
+            returning: false,
+            elapsed_turns: 0,
+        });
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let raid = |target| TacticalCommand::CoastalRaid {
+            unit: raider,
+            plot: land,
+            target,
+        };
+        let plunder = TacticalCommand::PlunderTradeRoute {
+            unit: raider,
+            route,
+        };
+        let expected = [
+            raid(PillageTarget::TribalVillage),
+            raid(PillageTarget::Improvement),
+            raid(PillageTarget::Civilian(civilian)),
+            plunder.clone(),
+        ];
+        let orders = assert_residual_tactics(&sim, raider);
+        assert_eq!(orders, expected);
+        let command = tactical(plunder.clone());
+        assert!(sim.validate(actor, &command).is_ok());
+        let era = sim.game.systems.environment.eras.entry(rival).or_default();
+        era.age = Age::Golden;
+        era.dedications.insert(Dedication::ReformTheCoinage);
+        sim.game.trade_routes.get_mut(route).unwrap().path[1] = PlotId(40);
+        assert_eq!(assert_residual_tactics(&sim, raider), expected);
+        assert!(sim.validate(actor, &command).is_err());
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&land);
+        let view = sim.player_view().unwrap();
+        assert!(view.tactical_options(raider).is_empty());
+        assert!(!view.allows(&command).unwrap());
+        assert!(
+            !view
+                .allows(&tactical(raid(PillageTarget::Civilian(civilian))))
+                .unwrap()
+        );
     }
 
     fn tactical(command: TacticalCommand) -> Command {

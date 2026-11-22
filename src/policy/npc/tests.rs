@@ -822,3 +822,46 @@ fn npc_falls_back_when_citizen_and_other_zero_score_orders_can_win() {
     }
     assert!(selected_citizens);
 }
+
+#[test]
+fn borrowed_tactical_pillage_preserves_base_worker_ties() {
+    use crate::{
+        RouteTier,
+        model::Improvement,
+        systems::SystemCommand,
+        tactics::{Command as Tactical, PillageTarget},
+    };
+
+    let (mut sim, actor) = flat_npc_fixture(PlayerKind::FreeCities);
+    let rival = actor_of(&sim, PlayerKind::Major);
+    let work = PlotId(27);
+    let spoil = PlotId(28);
+    let builder = place_npc_unit(&mut sim, actor, work, "builder", 100);
+    sim.game.units.get_mut(builder).unwrap().charges = 2;
+    let warrior = place_npc_unit(&mut sim, actor, spoil, "warrior", 100);
+    let tile = sim.game.board.get_mut(work).unwrap();
+    tile.owner = Some(actor);
+    tile.improvement = Some(Improvement {
+        kind: "farm".into(),
+        pillaged: true,
+    });
+    let tile = sim.game.board.get_mut(spoil).unwrap();
+    tile.owner = Some(rival);
+    tile.road = RouteTier::Ancient;
+    crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let tactical = |order| Command::System(SystemCommand::Tactics(order));
+    compare_borrowed(
+        &sim,
+        &[
+            Command::RepairTile { builder },
+            tactical(Tactical::Repair {
+                unit: builder,
+                target: PillageTarget::Improvement,
+            }),
+            tactical(Tactical::Pillage {
+                unit: warrior,
+                target: PillageTarget::Route,
+            }),
+        ],
+    );
+}

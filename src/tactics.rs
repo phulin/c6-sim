@@ -900,6 +900,7 @@ mod paradrop;
 pub(crate) use paradrop::{
     Plan as ParadropPlan, apply_prepared as apply_paradrop, prepare as prepare_paradrop,
 };
+pub(crate) mod borrowed;
 pub(crate) mod local_actions;
 mod observation;
 pub use observation::{action_options, concealed, reveals_concealed};

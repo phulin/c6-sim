@@ -74,57 +74,6 @@ impl PlayerView<'_> {
                 .any(|person| person.owner == owner)
     }
 
-    fn npc_disclosed_war(&self, owner: PlayerId) -> bool {
-        self.npc_disclosed_owner(owner) && crate::query::at_war(self.game, self.actor, owner)
-    }
-
-    /// Necessary conditions for scoring orders whose domain is still exported.
-    pub(crate) fn npc_may_pillage_or_repair(&self, id: UnitId, unit: &Unit) -> bool {
-        let Some(definition) = self.rules.units.get(unit.kind.as_str()) else {
-            return false;
-        };
-        if unit.movement.is_empty() {
-            return false;
-        }
-        if crate::civilization::complete::can_coastal_raid(self.rules, self.game, id) {
-            return true;
-        }
-
-        let tile = self.known_plot(unit.plot);
-        if unit.charges > 0
-            && workers::capabilities(self.rules, unit).repair
-            && tile.is_some_and(|tile| {
-                (tile.owner == Some(self.actor) || tile.owner.is_none())
-                    && (tile.improvement.is_some() || tile.route_is_pillaged())
-            })
-        {
-            return true;
-        }
-        if unit.embarked
-            || definition.domain == Domain::Air
-            || !crate::tactics::military_kind(self.rules, unit.kind.as_str())
-        {
-            return false;
-        }
-        if tile.is_some_and(|tile| {
-            tile.operational_route().exists()
-                || tile.improvement.is_some() && tile.owner.is_none()
-                || tile.owner.is_some_and(|owner| {
-                    (tile.district.is_some() || tile.improvement.is_some())
-                        && self.npc_disclosed_war(owner)
-                })
-        }) {
-            return true;
-        }
-        crate::trade::can_plunder_with(self.rules, self.actor, unit)
-            && self.entity_knowledge().is_some_and(|sight| {
-                sight.current_units_at(unit.plot).any(|(_, target)| {
-                    crate::trade::is_trader(target.kind.as_str())
-                        && self.npc_disclosed_war(target.owner)
-                })
-            })
-    }
-
     pub(crate) fn npc_may_form(&self, id: UnitId, unit: &Unit) -> bool {
         let Some(definition) = self.rules.units.get(unit.kind.as_str()) else {
             return false;

@@ -440,7 +440,7 @@ fn bomber_reconnaissance_range(
         .then(|| definition.range + crate::tactics::range_bonus(rules, game, id))
 }
 
-fn pillage_buildings_on<'a>(
+pub(super) fn pillage_buildings_on<'a>(
     rules: &Ruleset,
     game: &'a Game,
     actor: PlayerId,

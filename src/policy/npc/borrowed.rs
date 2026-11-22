@@ -112,18 +112,19 @@ impl NpcPolicy {
                 .iter()
                 .flat_map(|&(unit, state)| attack_orders(view, unit, state)),
         );
-        commands.extend(
-            units
-                .iter()
-                .flat_map(|&(unit, state)| promotions(view, unit, state)),
-        );
-        if view.has_civilian_capture_contacts() {
-            commands.extend(
-                units
-                    .iter()
-                    .flat_map(|&(unit, state)| captures(view, unit, state)),
-            );
+        let mut conditional = Vec::new();
+        let has_captures = view.has_civilian_capture_contacts();
+        for &(unit, state) in &units {
+            commands.extend(promotions(view, unit, state));
+            let options = view.residual_tactical_options(unit);
+            commands.extend(options.known.into_iter().map(tactical));
+            conditional.extend(options.before_capture.into_iter().map(tactical));
+            if has_captures {
+                conditional.extend(captures(view, unit, state));
+            }
+            conditional.extend(options.after_capture.into_iter().map(tactical));
         }
+        commands.extend(conditional);
         if view.has_defensive_strike_contacts() {
             commands.extend(
                 selectable_defensive_strikes(view).filter(|command| match command {
@@ -151,7 +152,7 @@ impl NpcPolicy {
         }
         // Score-zero primitives and compound representatives can still win
         // after actions are exhausted. Keep their exact legacy candidate set.
-        if highest <= 8000 && highest <= unported_ceiling(view, &units) {
+        if highest <= unported_ceiling(view, &units) {
             return None;
         }
         commands.retain(|command| Self::score(&facts, command, &routes) == highest);
@@ -306,12 +307,6 @@ fn max_score(facts: &PolicyFacts<'_>, routes: &ScoutRoutes, commands: &[Command]
 }
 
 fn unported_ceiling(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> i64 {
-    if units
-        .iter()
-        .any(|&(id, unit)| view.npc_may_pillage_or_repair(id, unit))
-    {
-        return 8000;
-    }
     if units.iter().any(|&(_, unit)| {
         unit.kind == "military_engineer" && !unit.embarked && !unit.movement.is_empty()
     }) {

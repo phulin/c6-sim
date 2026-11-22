@@ -34,7 +34,11 @@ pub fn reveals_concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
             )
         })
 }
-fn family(commands: Vec<Command>, known: bool, resolves: Vec<crate::engine::Obligation>) -> Family {
+pub(super) fn family(
+    commands: Vec<Command>,
+    known: bool,
+    resolves: Vec<crate::engine::Obligation>,
+) -> Family {
     Family {
         availability: if known {
             Availability::Known
