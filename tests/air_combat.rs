@@ -37,7 +37,9 @@ fn fixture() -> (Ruleset, Game) {
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
     g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
+    for (_, player) in g.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
     for p in &mut g.board.plots {
         *p = Plot::default();
     }
@@ -313,13 +315,15 @@ fn city_strike_applies_attacking_alliance_bonus_and_visibility_margin() {
     let (mut r, mut g) = fixture();
     city(&mut g, 0, 0);
     let target = city(&mut g, 1, 3);
+    g.cities.get_mut(target).unwrap().outer_defense.damage = 50;
     let bomber = unit(&mut g, 0, "bomber", 0);
     air::reconcile(&r, &mut g);
     printing(&mut g, PlayerId(1));
     r.units.get_mut("bomber").unwrap().bombard =
         c6_sim::tactics::city_defense_strength(&r, &g, target);
     let mut expected_rng = g.rng.clone();
-    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let inner_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let wall_roll = 24 + expected_rng.gameplay.below(13).unwrap();
     for (ally, enemy, advantage) in [
         (PlayerId(0), PlayerId(1), 2),
         (PlayerId(1), PlayerId(0), -3),
@@ -338,10 +342,10 @@ fn city_strike_applies_attacking_alliance_bonus_and_visibility_margin() {
         )
         .unwrap();
         let city = sim.game.cities.get(target).unwrap();
-        assert_eq!(city.hp, 200);
+        assert_eq!(city.hp, 200 - combat_damage(advantage, inner_roll) / 2);
         assert_eq!(
             city.outer_defense.damage,
-            combat_damage(advantage, roll) as u32
+            50 + combat_damage(advantage, wall_roll) as u32
         );
         assert_eq!(sim.game.rng, expected_rng);
     }
@@ -389,7 +393,7 @@ fn air_strike_strength_distinguishes_land_units_from_ships() {
 }
 
 #[test]
-fn fighters_lose_ranged_strength_against_city_centers_and_encampments() {
+fn air_strikes_resolve_city_and_encampment_defense_layers_separately() {
     let (r, mut g) = fixture();
     city(&mut g, 0, 0);
     let city = city(&mut g, 1, 3);
@@ -405,58 +409,83 @@ fn fighters_lose_ranged_strength_against_city_centers_and_encampments() {
     let tile = g.board.get_mut(plot).unwrap();
     tile.district = Some(district);
     tile.owner = Some(PlayerId(1));
-    let mut expected_rng = g.rng.clone();
-    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let center = g.board.get(PlotId(3)).unwrap().district.unwrap();
+    g.rng.gameplay = c6_sim::rng::Rng::new(0);
 
-    for (kind, modifier) in [
-        ("biplane", -17),
-        ("fighter", -17),
-        ("p51_mustang", -17),
-        ("jet_fighter", -17),
-        ("bomber", 0),
-        ("jet_bomber", 0),
+    for (kind, modifier, wall_percent) in [
+        ("biplane", -17, 50),
+        ("fighter", -17, 50),
+        ("p51_mustang", -17, 50),
+        ("jet_fighter", -17, 50),
+        ("bomber", 0, 100),
+        ("jet_bomber", 0, 100),
     ] {
-        for (target, site, defense) in [
-            (
-                Target::City(city),
-                FortifiedSiteId::City(city),
-                c6_sim::tactics::city_defense_strength(&r, &g, city),
-            ),
+        for (target, site) in [
+            (Target::City(city), FortifiedSiteId::City(city)),
             (
                 Target::District(district),
                 FortifiedSiteId::District(district),
-                fortifications::district_defense(&r, &g, district),
             ),
         ] {
-            let mut rules = r.clone();
-            let def = rules.units.get_mut(kind).unwrap();
-            def.ranged = defense;
-            def.bombard = defense;
-            let mut game = g.clone();
-            let attacker = unit(&mut game, 0, kind, 0);
-            air::reconcile(&rules, &mut game);
-            let mut sim = Simulator {
-                rules: rules.into(),
-                game,
-            };
-            sim.execute(
-                PlayerId(0),
-                c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(
-                    Command::Strike {
-                        unit: attacker,
-                        target,
-                    },
-                )),
-            )
-            .unwrap();
-            assert_eq!(
-                fortifications::site(&sim.rules, &sim.game, site)
-                    .unwrap()
-                    .damage,
-                combat_damage(modifier, roll) as u32,
-                "{kind} striking {target:?}",
-            );
-            assert_eq!(sim.game.rng, expected_rng);
+            for (capacity, prior_damage) in [(0, 0), (100, 0), (100, 75), (100, 97), (100, 100)] {
+                let mut game = g.clone();
+                if capacity == 0 {
+                    game.districts
+                        .get_mut(center)
+                        .unwrap()
+                        .buildings
+                        .remove("ancient_walls");
+                }
+                fortifications::outer_mut(&mut game, site).unwrap().damage = prior_damage;
+                let mut rules = r.clone();
+                let defense = match target {
+                    Target::City(id) => c6_sim::tactics::city_defense_strength(&rules, &game, id),
+                    Target::District(id) => fortifications::district_defense(&rules, &game, id),
+                    Target::Unit(_) => unreachable!(),
+                };
+                let def = rules.units.get_mut(kind).unwrap();
+                def.ranged = defense;
+                def.bombard = defense;
+                let attacker = unit(&mut game, 0, kind, 0);
+                air::reconcile(&rules, &mut game);
+                let before = fortifications::site(&rules, &game, site).unwrap();
+                assert_eq!(before.capacity, capacity);
+                let mut expected_rng = game.rng.clone();
+                let inner_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+                let raw_inner = combat_damage(modifier, inner_roll);
+                let (outer, inner) = if prior_damage == capacity {
+                    (0, raw_inner)
+                } else {
+                    let wall_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+                    let raw_outer = combat_damage(modifier, wall_roll);
+                    (
+                        ((raw_outer * wall_percent / 100).max(1) as u32).min(before.remaining),
+                        (raw_inner * prior_damage as i32 / capacity as i32).max(1),
+                    )
+                };
+                let mut sim = Simulator {
+                    rules: rules.into(),
+                    game,
+                };
+                sim.execute(
+                    PlayerId(0),
+                    c6_sim::engine::Command::System(c6_sim::systems::SystemCommand::Air(
+                        Command::Strike {
+                            unit: attacker,
+                            target,
+                        },
+                    )),
+                )
+                .unwrap();
+                let after = fortifications::site(&sim.rules, &sim.game, site).unwrap();
+                let case = format!(
+                    "{kind} striking {target:?} with {prior_damage}/{capacity} wall damage"
+                );
+                assert_eq!(after.damage, prior_damage + outer, "{case}");
+                assert_eq!(after.inner_hp, before.inner_hp - inner, "{case}");
+                assert_eq!(after.last_attack_round, Some(sim.game.turn), "{case}");
+                assert_eq!(sim.game.rng, expected_rng, "{case}");
+            }
         }
     }
 }

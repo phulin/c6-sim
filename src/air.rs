@@ -13,6 +13,7 @@ mod wmd;
 use crate::lifecycle::remove_unit;
 use crate::research_boosts::{self, Event as ResearchEvent, Historical};
 use crate::{
+    fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
     rules::{Domain, Ruleset, UnitClass},
@@ -689,7 +690,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     )
             }
             Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
-            Target::District(id) => crate::fortifications::district_defense(rules, game, id),
+            Target::District(id) => fortifications::district_defense(rules, game, id),
         };
         let damage = if matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].class == UnitClass::Support)
         {
@@ -724,22 +725,30 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
             }
             Target::City(_) | Target::District(_) => {
                 let site = match target {
-                    Target::City(id) => crate::fortifications::FortifiedSiteId::City(id),
-                    Target::District(id) => crate::fortifications::FortifiedSiteId::District(id),
+                    Target::City(id) => FortifiedSiteId::City(id),
+                    Target::District(id) => FortifiedSiteId::District(id),
                     _ => unreachable!(),
                 };
-                let wall = damage.min(
-                    crate::fortifications::site(rules, game, site)
-                        .unwrap()
-                        .remaining as i32,
-                );
-                crate::fortifications::apply_layers(
+                let outer_defenses_remaining =
+                    fortifications::site(rules, game, site).unwrap().remaining;
+                let wall_amount = if outer_defenses_remaining > 0 {
+                    let roll = 24 + game.rng.gameplay.below(13).unwrap();
+                    crate::tactics::combat_damage(attack - defense, roll)
+                } else {
+                    0
+                };
+                fortifications::damage(
                     rules,
                     game,
                     site,
-                    wall as u32,
-                    damage - wall,
-                    false,
+                    fortifications::Damage {
+                        inner_amount: damage,
+                        wall_amount,
+                        wall_percent: if fighter { 50 } else { 100 },
+                        bypass: false,
+                        full_inner: false,
+                        melee: false,
+                    },
                 );
             }
         }
