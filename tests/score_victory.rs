@@ -346,13 +346,10 @@ fn victory_conditions_filter_each_satisfied_condition_and_score_fallback() {
         lagrange_stations: 0,
     });
     c6_sim::culture::record_culture(&mut game, B, 10000);
+    game.players.get_mut(A).unwrap().met.insert(B);
+    game.players.get_mut(B).unwrap().met.insert(A);
     let threshold = c6_sim::culture::tourist_threshold(&game);
-    game.systems
-        .culture
-        .tourism_by_target
-        .entry(A)
-        .or_default()
-        .insert(B, threshold);
+    c6_sim::culture::accrue_tourism(&mut game, A, B, threshold);
     game.turn = game.world.turn_limit;
 
     game.players.get_mut(A).unwrap().met.clear();

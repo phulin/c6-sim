@@ -524,20 +524,14 @@ fn culture_victory_must_exceed_largest_opponent_domestic_total() {
         .unwrap()
         .met
         .extend([PlayerId(1), third]);
+    for rival in [PlayerId(1), third] {
+        game.players.get_mut(rival).unwrap().met.insert(a);
+    }
     let threshold = c6_sim::culture::tourist_threshold(&game);
-    game.systems
-        .culture
-        .tourism_by_target
-        .entry(a)
-        .or_default()
-        .extend([(PlayerId(1), 19 * threshold), (third, threshold)]);
+    c6_sim::culture::accrue_tourism(&mut game, a, PlayerId(1), 19 * threshold);
+    c6_sim::culture::accrue_tourism(&mut game, a, third, threshold);
     assert!(!won(&rules, &game, a, VictoryKind::Culture));
-    game.systems
-        .culture
-        .tourism_by_target
-        .entry(a)
-        .or_default()
-        .insert(PlayerId(1), 20 * threshold);
+    c6_sim::culture::accrue_tourism(&mut game, a, PlayerId(1), threshold);
     assert!(won(&rules, &game, a, VictoryKind::Culture));
 }
 #[test]

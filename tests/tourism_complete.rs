@@ -330,7 +330,7 @@ fn per_opponent_floors_initial_count_and_death_are_canonical() {
 fn online_tourist_totals_agree_across_race_dominance_and_victory() {
     let (r, mut g, _, _) = fixture();
     let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
-    g.players.get_mut(c).unwrap().met.insert(b);
+    g.players.get_mut(c).unwrap().met.extend([a, b]);
     g.systems.environment.speed_percent = c6_sim::setup::GameSpeed::Online.percent();
     let threshold = culture::tourist_threshold(&g);
     assert_eq!(threshold, 30000);
@@ -373,43 +373,52 @@ fn online_tourist_totals_agree_across_race_dominance_and_victory() {
 }
 
 #[test]
-fn oversubscribed_tourists_use_proportional_demand_and_stay_private_to_their_recipient() {
+fn each_source_settles_only_its_own_truncated_tourist_share() {
     let (r, mut g, _, _) = fixture();
     let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
     g.players.get_mut(c).unwrap().met.insert(b);
-    let threshold = culture::tourist_threshold(&g);
-    culture::accrue_tourism(&mut g, a, b, 3 * threshold);
-    culture::accrue_tourism(&mut g, c, b, 5 * threshold);
-    assert_eq!(culture::visiting_tourists(&g, a), 0);
-    assert_eq!(culture::visiting_tourists(&g, c), 0);
-
     let d = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
         ..Player::default()
     });
     g.players.get_mut(a).unwrap().met.insert(d);
+    let threshold = culture::tourist_threshold(&g);
+    // Both demands carry a partial tourist, which must not count in the cap.
+    let pressure = 2 * threshold + threshold / 2;
+    culture::accrue_tourism(&mut g, a, b, pressure);
+    assert_eq!(culture::visiting_tourists(&g, a), 0);
+    culture::record_culture(&mut g, b, 30000);
     culture::record_culture(&mut g, d, 10000);
-    culture::record_culture(&mut g, b, 40000);
+    assert_eq!(culture::visiting_tourists(&g, a), 0); // Culture alone doesn't settle A's pair.
+    culture::accrue_tourism(&mut g, a, b, 0);
     let ours = |g: &Game| culture::observation(&r, g, a).rivals[&b].visiting_tourists_from;
     let theirs = |g: &Game| culture::observation(&r, g, c).rivals[&b].visiting_tourists_from;
-    assert_eq!((ours(&g), theirs(&g)), (2, 2)); // equal remainders favor the lower ID
-    assert_eq!(culture::domestic_tourists(&g, b), 0);
+    assert_eq!((ours(&g), theirs(&g)), (2, 0));
+    assert_eq!(culture::domestic_tourists(&g, b), 1);
     assert!(culture::culturally_dominates(&g, a, d));
 
-    culture::accrue_tourism(&mut g, c, b, 2 * threshold);
-    assert_eq!((ours(&g), theirs(&g)), (1, 3));
-    assert!(culture::culturally_dominates(&g, a, d)); // persists while tied
-    culture::accrue_tourism(&mut g, c, b, 20 * threshold);
-    assert_eq!((ours(&g), theirs(&g)), (0, 4));
-    assert!(!culture::culturally_dominates(&g, a, d));
-    assert!(culture::culturally_dominates(&g, a, b)); // zero domestic still ties
+    culture::accrue_tourism(&mut g, c, b, pressure);
+    assert_eq!((ours(&g), theirs(&g)), (2, 1)); // A still has its previous allocation.
+    assert_eq!(culture::domestic_tourists(&g, b), 0);
+    let snapshot = serde_json::to_string(&g).unwrap();
+    let mut g: Game = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!((ours(&g), theirs(&g)), (2, 1));
+    let mut legacy = g.clone();
+    legacy.systems.culture.visiting_tourists_by_origin = None;
+    assert_eq!((ours(&legacy), theirs(&legacy)), (1, 1));
+
+    culture::on_player_turn(&r, &mut g, a);
+    assert_eq!((ours(&g), theirs(&g)), (1, 1)); // The remainder stays domestic.
+    assert_eq!(culture::domestic_tourists(&g, b), 1);
+    assert!(culture::culturally_dominates(&g, a, d)); // Retained at equality.
     g.players.get_mut(a).unwrap().team = Some(1);
     g.players.get_mut(b).unwrap().team = Some(1);
     culture::settle_dominance(&mut g);
     assert_eq!(culture::visiting_tourists(&g, a), 0);
-    assert_eq!(theirs(&g), 4);
+    assert_eq!(theirs(&g), 1); // Team changes do not settle unrelated pairs.
     assert!(!culture::culturally_dominates(&g, a, b));
+    assert!(!culture::culturally_dominates(&g, a, d));
 
     let neutral = c6_sim::visibility::observe_with_rules(&r, &g, b).unwrap();
     let rank = neutral.domains.world_rankings.unwrap();
@@ -420,7 +429,50 @@ fn oversubscribed_tourists_use_proportional_demand_and_stay_private_to_their_rec
             .values()
             .all(|rival| rival.visiting_tourists_from == 0)
     );
-    assert_eq!(rank.civilizations[&c].culture.unwrap().visiting_tourists, 4);
+    assert_eq!(rank.civilizations[&c].culture.unwrap().visiting_tourists, 1);
+}
+
+#[test]
+fn unsettled_rivals_can_temporarily_draw_the_same_underlying_capacity() {
+    let (_, mut g, _, _) = fixture();
+    let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    g.players.get_mut(c).unwrap().met.insert(b);
+    culture::record_culture(&mut g, b, 50000);
+    let threshold = culture::tourist_threshold(&g);
+    // Whole demands are 4 and 3, even though combined fractional pressure crosses 8.
+    culture::accrue_tourism(&mut g, a, b, 4 * threshold + threshold * 3 / 4);
+    culture::accrue_tourism(&mut g, c, b, 3 * threshold + threshold * 3 / 4);
+    assert_eq!(culture::visiting_tourists(&g, a), 4);
+    assert_eq!(culture::visiting_tourists(&g, c), 2);
+    assert_eq!(culture::domestic_tourists(&g, b), 0);
+    culture::accrue_tourism(&mut g, a, b, 0);
+    assert_eq!(culture::visiting_tourists(&g, a), 2);
+    assert_eq!(culture::visiting_tourists(&g, c), 2);
+    assert_eq!(culture::domestic_tourists(&g, b), 1);
+}
+
+#[test]
+fn aggregate_demand_uses_the_origins_contacts() {
+    let (_, mut g, _, _) = fixture();
+    let [a, b, c] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    g.players.get_mut(c).unwrap().met.remove(&b);
+    assert!(g.players.get(b).unwrap().met.contains(&c));
+    culture::record_culture(&mut g, b, 30000);
+    let threshold = culture::tourist_threshold(&g);
+    culture::accrue_tourism(&mut g, c, b, 2 * threshold);
+    assert_eq!(culture::visiting_tourists(&g, c), 0);
+    culture::accrue_tourism(&mut g, a, b, 2 * threshold);
+    assert_eq!(culture::visiting_tourists(&g, a), 1);
+    g.players.get_mut(c).unwrap().met.insert(b);
+    g.players.get_mut(b).unwrap().team = Some(1);
+    g.players.get_mut(c).unwrap().team = Some(1);
+    culture::accrue_tourism(&mut g, c, b, 0);
+    assert_eq!(culture::visiting_tourists(&g, c), 0);
+    culture::accrue_tourism(&mut g, a, b, 0);
+    assert_eq!(culture::visiting_tourists(&g, a), 1);
+    g.players.get_mut(b).unwrap().met.remove(&c);
+    culture::accrue_tourism(&mut g, a, b, 0);
+    assert_eq!(culture::visiting_tourists(&g, a), 2);
 }
 
 #[test]

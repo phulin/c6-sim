@@ -106,6 +106,7 @@ fn dominance_is_directed_and_keeps_the_last_result_at_equality() {
     let third = g.players.insert(Player {
         alive: true,
         kind: PlayerKind::Major,
+        met: [A].into(),
         ..Default::default()
     });
     g.players.get_mut(A).unwrap().met.insert(third);
@@ -199,7 +200,7 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                     matches!(g.systems.espionage.spies[&spy].status,MissionState::Active{due: d,..} if d==due)
                 );
                 g.systems.culture.tourism_by_target.clear();
-                culture::settle_dominance(&mut g);
+                culture::accrue_tourism(&mut g, A, B, 0);
                 assert!(!culture::culturally_dominates(&g, A, B));
                 let encoded = serde_json::to_string(&g).unwrap();
                 let loaded: Game = serde_json::from_str(&encoded).unwrap();
@@ -242,7 +243,7 @@ fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
         g.cities.get_mut(home).unwrap().production =
             Some(Production::Project("bread_and_circuses".into()));
         g.systems.culture.tourism_by_target.clear();
-        culture::settle_dominance(&mut g);
+        culture::accrue_tourism(&mut g, A, B, 0);
         let base = diplomacy::citizen_pressure(&r, &g, away);
         let home_base = diplomacy::citizen_pressure(&r, &g, home);
         let distance = g.board.distance(PlotId(0), PlotId(5)).unwrap();
@@ -316,7 +317,7 @@ fn route_outgoing_bonus_reaches_city_income_without_destination_reward() {
     );
     assert_eq!(trade::incoming_yields(&r, &g, away), incoming);
     g.systems.culture.tourism_by_target.clear();
-    culture::settle_dominance(&mut g);
+    culture::accrue_tourism(&mut g, A, B, 0);
     dominate(&mut g, B, A);
     assert_eq!(trade::route_yields(&r, &g, &route), raw);
 }
@@ -389,7 +390,7 @@ fn end_turn_pays_route_preview_and_applies_dominance_loyalty() {
     configuration_fixture::repair_state(&mut r, &mut g, A);
     let mut control = g.clone();
     control.systems.culture.tourism_by_target.clear();
-    culture::settle_dominance(&mut control);
+    culture::accrue_tourism(&mut control, A, third, 0);
     let expected_income = c6_sim::query::city_yields(&r, &g, home).gold
         - c6_sim::query::city_yields(&r, &control, home).gold;
     assert!(expected_income > 0);

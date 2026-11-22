@@ -143,6 +143,9 @@ pub struct State {
     pub parks: Vec<Park>,
     pub lifetime_culture: BTreeMap<PlayerId, i64>,
     pub tourism_by_target: BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>,
+    /// Recipient, then origin of the settled visitor count. None marks an older save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visiting_tourists_by_origin: Option<BTreeMap<PlayerId, BTreeMap<PlayerId, i64>>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cultural_dominance: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
 }

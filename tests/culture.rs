@@ -446,6 +446,9 @@ fn tourism_rounds_each_rival_and_queries_preserve_state() {
         .unwrap()
         .met
         .extend([PlayerId(1), PlayerId(2)]);
+    for rival in [PlayerId(1), PlayerId(2)] {
+        g.players.get_mut(rival).unwrap().met.insert(actor);
+    }
     culture::record_culture(&mut g, PlayerId(1), 10000);
     culture::record_culture(&mut g, PlayerId(2), 10000);
     g.systems

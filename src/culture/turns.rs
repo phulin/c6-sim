@@ -209,6 +209,22 @@ pub fn validate_state(game: &Game) -> Vec<String> {
     {
         errors.push("invalid Cultural Dominance pair".into());
     }
+    if game
+        .systems
+        .culture
+        .visiting_tourists_by_origin
+        .iter()
+        .flatten()
+        .any(|(&actor, origins)| {
+            !major(actor)
+                || origins.is_empty()
+                || origins
+                    .iter()
+                    .any(|(&origin, &visits)| actor == origin || !major(origin) || visits <= 0)
+        })
+    {
+        errors.push("invalid settled Visiting Tourist pair".into());
+    }
     if !site_history::valid_history(game) {
         errors.push("invalid archaeology history plot, participants or generation state".into());
     }

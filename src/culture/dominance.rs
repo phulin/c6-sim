@@ -28,16 +28,16 @@ pub fn culturally_dominates(game: &Game, actor: PlayerId, rival: PlayerId) -> bo
 
 /// Reconcile the directed flags after all inputs to this settlement have changed.
 pub fn settle_dominance(game: &mut Game) {
-    let tourists = TouristSettlement::new(game);
+    let counts = TouristSettlement::new(game).counts;
     let mut previous = std::mem::take(&mut game.systems.culture.cultural_dominance);
-    for (&actor, counts) in &tourists.counts {
-        if counts.visiting == 0 && !previous.contains_key(&actor) {
+    for (&actor, actor_counts) in &counts {
+        if actor_counts.visiting == 0 && !previous.contains_key(&actor) {
             continue;
         }
         let mut rivals = previous.remove(&actor).unwrap_or_default();
         rivals.retain(|&rival| eligible_rival(game, actor, rival));
-        for (&rival, other) in &tourists.counts {
-            match counts.visiting.cmp(&other.domestic) {
+        for (&rival, other) in &counts {
+            match actor_counts.visiting.cmp(&other.domestic) {
                 Ordering::Greater if eligible_rival(game, actor, rival) => {
                     rivals.insert(rival);
                 }

@@ -58,6 +58,7 @@ impl Simulator {
             crate::district_pricing::initialize(&rules, &mut game);
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
+        crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
         Ok(Self { rules, game })
     }
