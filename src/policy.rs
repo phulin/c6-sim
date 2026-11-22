@@ -527,6 +527,14 @@ fn run_self_play_inner(
 // NPCs alone suppress attention to waiting units. External policies retain all choices.
 fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
     use crate::tactics::Command as T;
+    let captive = |id| {
+        o.domains.npc.as_ref().is_some_and(|npc| {
+            matches!(
+                npc.missions.get(&id),
+                Some(crate::npc::UnitMission::Captive { .. })
+            )
+        })
+    };
     let owned_unit = |id| {
         o.units
             .iter()
@@ -534,6 +542,9 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             .and_then(|(_, unit)| unit.owned.as_ref())
     };
     let ready = |id| {
+        if captive(id) {
+            return false;
+        }
         let group = o.domains.tactics.as_ref().and_then(|tactics| {
             crate::tactics::escort_group_from(&tactics.units, id)
                 .ok()
@@ -543,67 +554,39 @@ fn npc_unit_ready(o: &Observation, command: &Command) -> bool {
             || owned_unit(id).is_none_or(|unit| unit.needs_orders()),
             |group| {
                 group.members().all(|member| {
-                    owned_unit(member)
-                        .is_some_and(|unit| unit.needs_orders() && !unit.movement.is_empty())
+                    !captive(member)
+                        && owned_unit(member)
+                            .is_some_and(|unit| unit.needs_orders() && !unit.movement.is_empty())
                 })
             },
         )
     };
-    let escorting = |id| {
-        o.domains
-            .npc
-            .as_ref()
-            .is_some_and(|npc| npc.captive_escort_members.contains(&id))
-    };
-    let captive = |id| {
-        o.domains.npc.as_ref().is_some_and(|npc| {
-            matches!(
-                npc.missions.get(&id),
-                Some(crate::npc::UnitMission::Captive { .. })
-            )
-        })
-    };
     match command {
-        Command::DisbandUnit { .. } | Command::AutomateExploration { .. } => false,
-        Command::MoveTo { unit, destination } => {
-            ready(*unit)
-                && o.domains.npc.as_ref().is_some_and(|npc| {
-                    npc.captive_escort_destinations.get(unit) == Some(destination)
-                })
-        }
+        Command::DisbandUnit { .. }
+        | Command::AutomateExploration { .. }
+        | Command::MoveTo { .. } => false,
         Command::MoveUnit { unit, .. }
         | Command::SkipUnit { unit }
         | Command::FortifyUnit { unit }
         | Command::FortifyUntilHealed { unit }
         | Command::RestAndRepair { unit }
         | Command::AlertUnit { unit }
+        | Command::SleepUnit { unit }
         | Command::WakeUnit { unit }
         | Command::PromoteUnit { unit }
         | Command::UpgradeUnit { unit } => ready(*unit),
         Command::Attack { attacker, .. } => ready(*attacker),
-        Command::SleepUnit { unit } => ready(*unit) && !captive(*unit),
-        Command::FoundCity { settler, .. } => ready(*settler) && !captive(*settler),
+        Command::FoundCity { settler, .. } => ready(*settler),
         Command::ImproveTile { builder, .. }
         | Command::RepairTile { builder }
         | Command::RemoveFeature { builder }
         | Command::HarvestResource { builder, .. }
-        | Command::RemoveImprovement { builder } => ready(*builder) && !captive(*builder),
+        | Command::RemoveImprovement { builder } => ready(*builder),
         Command::System(crate::systems::SystemCommand::Tactics(t)) => match t {
-            T::LinkEscort { military, civilian } => {
-                ready(*military) && ready(*civilian) && !captive(*civilian) && !escorting(*military)
-            }
-            T::LinkEscortFrom { unit, target } => {
-                ready(*unit)
-                    && ready(*target)
-                    && !captive(*unit)
-                    && !captive(*target)
-                    && !escorting(*unit)
-                    && !escorting(*target)
-            }
-            T::UnlinkEscort { unit } => ready(*unit) && !escorting(*unit),
-            T::FormFormation { unit, other } => {
-                ready(*unit) && ready(*other) && !escorting(*unit) && !escorting(*other)
-            }
+            T::LinkEscort { military, civilian } => ready(*military) && ready(*civilian),
+            T::LinkEscortFrom { unit, target } => ready(*unit) && ready(*target),
+            T::UnlinkEscort { unit } => ready(*unit),
+            T::FormFormation { unit, other } => ready(*unit) && ready(*other),
             T::PlunderTradeRoute { unit, .. }
             | T::Jump { unit, .. }
             | T::Paradrop { unit, .. }

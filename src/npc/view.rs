@@ -1,10 +1,5 @@
 use super::*;
-use crate::{
-    engine::Command,
-    ids::PlayerId,
-    model::Game,
-    rules::{Domain, Ruleset},
-};
+use crate::{engine::Command, ids::PlayerId, model::Game};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
@@ -13,15 +8,6 @@ pub struct Observation {
     pub visible_outposts: BTreeSet<PlotId>,
     /// Only this observer's own camp assignments.
     pub missions: BTreeMap<UnitId, UnitMission>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub captive_land_threats: BTreeSet<PlotId>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub captive_naval_threats: BTreeSet<PlotId>,
-    /// The destination of each escort through the observer's known map.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub captive_escort_destinations: BTreeMap<UnitId, PlotId>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub captive_escort_members: BTreeSet<UnitId>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -73,47 +59,6 @@ pub fn observe(game: &Game, actor: PlayerId) -> Observation {
     view
 }
 
-pub(crate) fn observe_with_threats(
-    rules: &Ruleset,
-    game: &Game,
-    observation: &crate::visibility::Observation,
-) -> Observation {
-    let mut view = observe(game, observation.player_id);
-    for (&captive, operation) in &game.systems.npc.captive_escorts {
-        let EscortTarget::Outpost { camp, destination } = operation.target else {
-            continue;
-        };
-        if !view.missions.contains_key(&captive) || !game.world.camps.contains_key(&camp) {
-            continue;
-        }
-        view.captive_escort_members
-            .extend([captive, operation.captor]);
-        view.captive_escort_destinations
-            .insert(operation.captor, destination);
-    }
-    if view
-        .missions
-        .values()
-        .any(|mission| matches!(mission, UnitMission::Captive { .. }))
-    {
-        for (_, unit) in &observation.units {
-            if unit.owner == observation.player_id
-                || unit.hp <= 0
-                || unit.embarked
-                || !crate::tactics::military_kind(rules, &unit.kind)
-            {
-                continue;
-            }
-            match rules.units[&unit.kind].domain {
-                Domain::Land => view.captive_land_threats.insert(unit.plot),
-                Domain::Sea => view.captive_naval_threats.insert(unit.plot),
-                Domain::Air => false,
-            };
-        }
-    }
-    view
-}
-
 pub(crate) fn observe_movement(game: &Game, actor: PlayerId) -> Observation {
     let Some(player) = game.players.get(actor) else {
         return Observation::default();
@@ -154,47 +99,15 @@ pub(crate) fn policy_score_with_routes(
 ) -> Option<i64> {
     let (unit, to) = match command {
         Command::MoveUnit { unit, to } => (unit, to),
-        Command::MoveTo { unit, destination } => {
-            return (npc.captive_escort_destinations.get(unit) == Some(destination))
-                .then_some(9100);
-        }
         Command::Attack { attacker, .. } => {
-            if npc.captive_escort_members.contains(attacker) {
-                return Some(-9000);
-            }
             return matches!(npc.missions.get(attacker), Some(UnitMission::Scout { .. }))
                 .then_some(0);
         }
         _ => return None,
     };
-    if npc.captive_escort_members.contains(unit) {
-        return Some(-9000);
-    }
     let mission = npc.missions.get(unit)?;
-    if matches!(mission, UnitMission::Captive { .. }) {
-        let (_, own) = o.units.iter().find(|(id, _)| id == unit)?;
-        let threats = if own.embarked {
-            &npc.captive_naval_threats
-        } else {
-            &npc.captive_land_threats
-        };
-        let distance = |plot| {
-            threats
-                .iter()
-                .filter_map(|&threat| crate::action_space::distance(o, plot, threat))
-                .min()
-                .unwrap_or(u32::MAX)
-        };
-        let before = distance(own.plot);
-        let after = distance(*to);
-        return Some(if before <= 2 && after > before && o.visible.contains(to) {
-            8500 + i64::from(after.min(3))
-        } else {
-            -9000
-        });
-    }
     let (target, priority) = match mission {
-        UnitMission::Guard => return Some(-9000),
+        UnitMission::Guard | UnitMission::Captive { .. } => return Some(-9000),
         UnitMission::Scout {
             return_to: Some(home),
         } => {

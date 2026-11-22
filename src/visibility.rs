@@ -1504,7 +1504,7 @@ pub(crate) fn observe_decision(
         trade: Some(crate::trade::observe(rules, game, actor)),
         religion: crate::religion::observe(rules, game, actor),
         tactics: Some(crate::tactics::observe(rules, game, actor)),
-        npc: Some(crate::npc::observe_with_threats(rules, game, &view)),
+        npc: Some(crate::npc::observe(game, actor)),
         culture: Some(culture),
         world_rankings,
         people: Some(crate::culture::observe_people(game, actor)),

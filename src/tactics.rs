@@ -972,28 +972,6 @@ pub use promotions::{PROMOTIONS, PromotionDef, PromotionId, PromotionSet, promot
 pub(crate) use promotions::{Plan as PromotionPlan, prepare as prepare_promotion};
 mod combat;
 pub use combat::*;
-/// Use the normal reciprocal formation for a Barbarian escort operation.
-pub(crate) fn form_captive_escort(
-    rules: &Ruleset,
-    game: &mut Game,
-    captor: UnitId,
-    captive: UnitId,
-) -> bool {
-    if is_escorted(game, captor) {
-        return false;
-    }
-    let Some(link) =
-        escorts::Link::prepare(rules, &game.systems.tactics.units, captor, captive, |id| {
-            game.units.get(id).filter(|unit| unit.hp > 0)
-        })
-        .filter(|link| link.matches_legacy(captor, captive))
-    else {
-        return false;
-    };
-    link.apply(rules, game);
-    true
-}
-
 /// Place a single participant after the caller has validated the full movement.
 pub fn move_escort(
     rules: &Ruleset,

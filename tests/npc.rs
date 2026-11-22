@@ -1448,7 +1448,7 @@ fn anarchy_sumerian_camp_clear_runs_reward_rng_and_callbacks_with_zero_gold() {
 }
 
 #[test]
-fn barbarian_captive_keeps_its_outpost_identity_and_moves_only_to_safety() {
+fn barbarian_captive_keeps_its_tribe_after_outpost_removal_and_can_be_rescued() {
     let mut sim = blank();
     let major = PlayerId(0);
     let barbarian = barbarian(&mut sim.game);
@@ -1456,7 +1456,7 @@ fn barbarian_captive_keeps_its_outpost_identity_and_moves_only_to_safety() {
     let capture_plot = PlotId(100);
     let from = sim.game.board.neighbors(capture_plot)[0];
     let raider = unit(&mut sim.game, barbarian, "warrior", from);
-    let captive = unit(&mut sim.game, major, "builder", capture_plot);
+    unit(&mut sim.game, major, "builder", capture_plot);
     npc::place_camp(&mut sim.game, home).unwrap();
     sim.game.systems.npc.units.insert(
         raider,
@@ -1477,6 +1477,7 @@ fn barbarian_captive_keeps_its_outpost_identity_and_moves_only_to_safety() {
     .unwrap();
 
     assert!(sim.game.units.get(raider).unwrap().movement.is_empty());
+    let captive = captured_unit_at(&sim, barbarian, "builder", capture_plot);
     let builder = sim.game.units.get(captive).unwrap();
     assert_eq!(builder.owner, barbarian);
     assert_eq!(builder.plot, capture_plot);
@@ -1492,61 +1493,44 @@ fn barbarian_captive_keeps_its_outpost_identity_and_moves_only_to_safety() {
     assert!(sim.game.units.contains(raider));
     assert!(!sim.game.systems.npc.units.contains_key(&raider));
     next_barbarian_activation(&mut sim, barbarian);
-    assert!(!sim.game.systems.npc.captive_escorts.contains_key(&captive));
-    sim.game.units.get_mut(raider).unwrap().movement = c6_sim::MovementPoints::ZERO;
     npc::place_camp(&mut sim.game, home).unwrap();
     assert_eq!(sim.game.systems.npc.camp_history, [home, home]);
     assert_eq!(sim.game.systems.npc.captives[&captive], Some(0));
 
-    sim.game.units.get_mut(captive).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
-    let safe_frame = sim.decision_frame().unwrap();
-    let observer = safe_frame.observation();
-    for &to in &sim.game.board.neighbors(capture_plot) {
-        assert_eq!(
-            npc::policy_score(
-                observer,
-                observer.domains.npc.as_ref().unwrap(),
-                &Command::MoveUnit { unit: captive, to }
-            ),
-            Some(-9000),
-        );
-    }
-
-    let threat = unit(&mut sim.game, major, "warrior", from);
-    refresh_visibility(&sim.rules, &mut sim.game);
-    let frame = sim.decision_frame().unwrap();
-    let order = NpcPolicy::new(1).choose_frame(&frame).unwrap();
-    let Command::MoveUnit { unit: moved, to } = order else {
-        panic!("expected threatened captive to move, got {order:?}");
-    };
-    assert_eq!(moved, captive);
-    assert!(sim.game.board.distance(to, from).unwrap() > 1);
-    sim.execute(barbarian, order).unwrap();
-    assert_eq!(sim.game.units.get(captive).unwrap().plot, to);
-    assert_eq!(sim.game.units.get(raider).unwrap().plot, capture_plot);
-    assert_eq!(c6_sim::tactics::escort(&sim.game, captive), None);
-
-    let recapture_from = sim
-        .game
-        .board
-        .neighbors(to)
-        .into_iter()
-        .find(|&plot| plot != capture_plot)
-        .unwrap();
-    sim.game.units.get_mut(threat).unwrap().plot = recapture_from;
+    let raider_destination = sim.game.board.neighbors(capture_plot)[1];
+    sim.execute(
+        barbarian,
+        Command::MoveUnit {
+            unit: raider,
+            to: raider_destination,
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(captive).unwrap().plot, capture_plot);
+    let rescuer = unit(&mut sim.game, major, "warrior", from);
     sim.game.active_player = major;
     refresh_visibility(&sim.rules, &mut sim.game);
     sim.execute(
         major,
         Command::System(SystemCommand::Tactics(Tactical::CaptureCivilian {
-            unit: threat,
+            unit: rescuer,
             target: captive,
         })),
     )
     .unwrap();
-    assert_eq!(sim.game.units.get(captive).unwrap().owner, major);
-    assert_eq!(sim.game.units.get(captive).unwrap().plot, to);
+    let rescued = captured_unit_at(&sim, major, "builder", capture_plot);
     assert!(!sim.game.systems.npc.captives.contains_key(&captive));
+    assert!(!sim.game.systems.npc.captives.contains_key(&rescued));
+}
+
+fn captured_unit_at(sim: &Simulator, owner: PlayerId, kind: &str, plot: PlotId) -> UnitId {
+    sim.game
+        .units
+        .iter()
+        .find_map(|(id, unit)| {
+            (unit.owner == owner && unit.kind == kind && unit.plot == plot).then_some(id)
+        })
+        .expect("capture left a civilian of the same kind on the plot")
 }
 
 fn next_barbarian_activation(sim: &mut Simulator, barbarian: PlayerId) {
@@ -1564,25 +1548,26 @@ fn next_barbarian_activation(sim: &mut Simulator, barbarian: PlayerId) {
 }
 
 #[test]
-fn barbarian_civilian_capture_forms_an_escort_to_the_nearer_known_outpost() {
+fn barbarian_settler_capture_creates_no_escort_or_outpost_route() {
     let mut sim = blank();
+    let city = found(&mut sim, PlotId(130));
     let major = PlayerId(0);
+    sim.execute(
+        major,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
     let barbarians = barbarian(&mut sim.game);
     c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, barbarians);
     let capture = PlotId(100);
     let home = PlotId(108);
     let nearer = PlotId(96);
-    let island = PlotId(52);
-    assert!(
-        sim.game.board.distance(capture, island).unwrap()
-            < sim.game.board.distance(capture, nearer).unwrap()
-    );
-    for plot in sim.game.board.neighbors(island) {
-        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
-    }
     let raider = unit(&mut sim.game, barbarians, "warrior", PlotId(101));
-    let captive = unit(&mut sim.game, major, "builder", capture);
-    for camp in [home, nearer, island] {
+    let captive = unit(&mut sim.game, major, "settler", capture);
+    for camp in [home, nearer] {
         npc::place_camp(&mut sim.game, camp).unwrap();
         let guardian = unit(&mut sim.game, barbarians, "spearman", camp);
         sim.game.systems.npc.units.insert(
@@ -1610,67 +1595,139 @@ fn barbarian_civilian_capture_forms_an_escort_to_the_nearer_known_outpost() {
         })),
     )
     .unwrap();
-    assert_eq!(sim.game.units.get(captive).unwrap().plot, capture);
-    assert!(sim.game.units.get(captive).unwrap().movement.is_empty());
+    let captive = captured_unit_at(&sim, barbarians, "settler", capture);
+    let settler = sim.game.units.get(captive).unwrap();
+    assert_eq!(settler.kind, "settler");
+    assert_eq!(settler.owner, barbarians);
+    assert_eq!(settler.plot, capture);
+    assert!(settler.movement.is_empty());
     assert!(sim.game.units.get(raider).unwrap().movement.is_empty());
-    assert_eq!(
-        sim.game.systems.npc.captive_escorts[&captive].target,
-        npc::EscortTarget::CaptureSite(capture)
-    );
     assert_eq!(c6_sim::tactics::escort(&sim.game, captive), None);
 
-    next_barbarian_activation(&mut sim, barbarians);
-    let npc::EscortTarget::Outpost { camp, destination } =
-        sim.game.systems.npc.captive_escorts[&captive].target
-    else {
-        panic!("expected a formed escort");
-    };
-    assert_eq!(camp, nearer);
-    assert_eq!(sim.game.board.distance(camp, destination), Some(1));
-    assert_eq!(
-        c6_sim::tactics::reciprocal_escort(&sim.rules, &sim.game, captive),
-        Some(raider)
-    );
+    for _ in 0..2 {
+        next_barbarian_activation(&mut sim, barbarians);
+        assert_eq!(c6_sim::tactics::escort(&sim.game, captive), None);
+        assert_eq!(sim.game.units.get(captive).unwrap().plot, capture);
+        assert_eq!(sim.game.units.get(raider).unwrap().plot, capture);
+        assert_eq!(
+            sim.game.units.get(raider).unwrap().standing_order,
+            c6_sim::model::StandingOrder::None
+        );
+    }
     assert_eq!(sim.game.systems.npc.captives[&captive], Some(0));
+    assert_eq!(sim.game.systems.npc.units[&raider].home, home);
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+}
+
+#[test]
+fn barbarian_captive_safety_uses_the_saved_activation_influence_and_checked_steps() {
+    let mut sim = blank();
+    let major = PlayerId(0);
+    let barbarians = barbarian(&mut sim.game);
+    c6_sim::district_pricing::refresh(&sim.rules, &mut sim.game, barbarians);
+    let capture = PlotId(100);
+    let archer = unit(&mut sim.game, major, "archer", PlotId(99));
+    let raider = unit(&mut sim.game, barbarians, "warrior", PlotId(101));
+    let captive = unit(&mut sim.game, major, "builder", capture);
+    sim.game.units.get_mut(archer).unwrap().movement = c6_sim::MovementPoints::ZERO;
+    sim.game.active_player = barbarians;
+    refresh_visibility(&sim.rules, &mut sim.game);
+    sim.execute(
+        barbarians,
+        Command::System(SystemCommand::Tactics(Tactical::CaptureCivilian {
+            unit: raider,
+            target: captive,
+        })),
+    )
+    .unwrap();
+    let captive = captured_unit_at(&sim, barbarians, "builder", capture);
+    next_barbarian_activation(&mut sim, barbarians);
+    assert_eq!(sim.game.units.get(captive).unwrap().plot, capture);
+    assert!(sim.game.systems.npc.captive_influence[&capture] > 0);
+
+    let frame = sim.decision_frame().unwrap();
+    assert!(!matches!(
+        NpcPolicy::new(3).choose_frame(&frame),
+        Some(Command::MoveUnit { unit, .. } | Command::MoveTo { unit, .. }) if unit == captive
+    ));
+
+    // Moving a threat out of sight after activation does not rebuild the map.
+    sim.game.units.get_mut(archer).unwrap().plot = PlotId(361);
+    refresh_visibility(&sim.rules, &mut sim.game);
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
-    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
-
-    let frame = restored.decision_frame().unwrap();
-    let order = Command::MoveTo {
-        unit: raider,
-        destination,
-    };
-    assert!(frame.action_space().contains(&order));
-    assert_eq!(NpcPolicy::new(7).choose_frame(&frame), Some(order.clone()));
-    restored.execute(barbarians, order).unwrap();
-    for _ in 0..8 {
-        assert_eq!(
-            restored.game.units.get(raider).unwrap().plot,
-            restored.game.units.get(captive).unwrap().plot
-        );
-        if !restored
-            .game
-            .systems
-            .npc
-            .captive_escorts
-            .contains_key(&captive)
-        {
-            break;
-        }
-        next_barbarian_activation(&mut restored, barbarians);
-    }
-    assert_eq!(restored.game.units.get(captive).unwrap().plot, destination);
-    assert_eq!(restored.game.units.get(captive).unwrap().owner, barbarians);
-    assert_eq!(c6_sim::tactics::escort(&restored.game, captive), None);
-    assert!(
-        !restored
-            .game
-            .systems
-            .npc
-            .captive_escorts
-            .contains_key(&captive)
+    assert_eq!(
+        restored.game.systems.npc.captive_influence,
+        sim.game.systems.npc.captive_influence
     );
-    assert_eq!(restored.game.systems.npc.captives[&captive], Some(0));
-    assert_eq!(restored.game.systems.npc.units[&raider].home, home);
+    let before = restored.game.units.get(captive).unwrap().movement;
+    sim.execute(barbarians, Command::EndTurn).unwrap();
+    restored.execute(barbarians, Command::EndTurn).unwrap();
+    assert_eq!(
+        restored.snapshot_json().unwrap(),
+        sim.snapshot_json().unwrap()
+    );
+    let escaped = restored.game.units.get(captive).unwrap();
+    assert_ne!(escaped.plot, capture);
+    assert!(escaped.movement < before);
+    assert_eq!(restored.game.units.get(raider).unwrap().plot, capture);
+    assert_eq!(escaped.owner, barbarians);
+    assert!(restored.game.systems.npc.captive_influence.is_empty());
+}
+
+#[test]
+fn barbarian_captive_safety_prefers_spending_movement_and_avoids_fallout() {
+    let mut sim = blank();
+    let barbarians = barbarian(&mut sim.game);
+    let player = sim.game.players.get_mut(barbarians).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    let origin = PlotId(100);
+    let flat = PlotId(124);
+    let hill = PlotId(101);
+    let captive = unit(&mut sim.game, barbarians, "settler", origin);
+    let movement = c6_sim::MovementPoints::from_whole(2);
+    let state = sim.game.units.get_mut(captive).unwrap();
+    state.movement = movement;
+    state.movement_start = Some(movement);
+    sim.game.systems.npc.captives.insert(captive, None);
+    sim.game
+        .systems
+        .tactics
+        .civilian_origins
+        .insert(captive, PlayerId(0));
+    sim.game.systems.npc.captive_influence.insert(origin, 1);
+    for plot in [origin, flat, hill] {
+        for next in sim.game.board.neighbors(plot) {
+            if ![origin, flat, hill].contains(&next) {
+                sim.game.board.get_mut(next).unwrap().terrain = Terrain::Mountain;
+            }
+        }
+    }
+    sim.game.board.get_mut(hill).unwrap().hills = true;
+    sim.game.board.set_river(origin, flat, false);
+    sim.game.board.set_river(origin, hill, false);
+    sim.game.active_player = barbarians;
+    refresh_visibility(&sim.rules, &mut sim.game);
+
+    let mut fallout = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    fallout
+        .game
+        .systems
+        .air
+        .fallout
+        .insert(hill, fallout.game.turn + 2);
+    sim.execute(barbarians, Command::EndTurn).unwrap();
+    fallout.execute(barbarians, Command::EndTurn).unwrap();
+    let clear = sim.game.units.get(captive).unwrap();
+    assert_eq!(clear.plot, hill);
+    assert!(clear.movement.is_empty());
+    let detour = fallout.game.units.get(captive).unwrap();
+    assert_eq!(detour.plot, flat);
+    assert_eq!(detour.movement, c6_sim::MovementPoints::ONE);
 }

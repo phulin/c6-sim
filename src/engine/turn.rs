@@ -20,11 +20,82 @@ pub(super) fn end_turn(
         }
     }
     settle_semantic_effects(rules, game, events);
+    settle_captive_safety(rules, game, actor, events);
     crate::environment::settle_end_turn(rules, game, actor);
     settle_fortification(rules, game, actor);
     events.extend(crate::systems::settle_end_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
     advance_after_activation(rules, game, actor, events, compiled);
+}
+
+fn settle_captive_safety(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) {
+    use crate::npc::captive_safety;
+
+    if game.systems.npc.captive_influence.is_empty() {
+        return;
+    }
+    let influence = std::mem::take(&mut game.systems.npc.captive_influence);
+    let mut reserved = std::collections::BTreeSet::new();
+    let sight_owners = std::collections::BTreeSet::from([actor]);
+    for unit in captive_safety::candidates(rules, game, actor) {
+        let Some(path) = captive_safety::choose(rules, game, unit, &influence, &reserved) else {
+            continue;
+        };
+        reserved.insert(path.last().expect("safety destination has a route").plot);
+        let mut segment = Vec::new();
+        for waypoint in path {
+            segment.push(waypoint.plot);
+            if !waypoint.can_stop {
+                continue;
+            }
+            let Some(from) = game
+                .units
+                .get(unit)
+                .filter(|state| state.owner == actor && state.hp > 0)
+                .map(|state| state.plot)
+            else {
+                break;
+            };
+            let to = waypoint.plot;
+            let attempt = actions::MovementAttempt::new(unit, from, to);
+            let passage = if segment.len() == 1 {
+                let Ok(plan) = query::movement::prepare_step(rules, game, unit, to) else {
+                    break;
+                };
+                actions::apply_move(rules, game, actor, &attempt, plan, events);
+                None
+            } else {
+                match query::movement::prepare_transit(rules, game, unit, &segment) {
+                    Ok(plan) => Some(actions::apply_transit(
+                        rules, game, actor, &attempt, plan, events,
+                    )),
+                    Err(blocker) => {
+                        let attempt = actions::MovementAttempt::new(unit, from, blocker);
+                        let plan = query::movement::stopped_step(game, unit);
+                        actions::apply_move(rules, game, actor, &attempt, plan, events);
+                        None
+                    }
+                }
+            };
+            settle_semantic_effects(rules, game, events);
+            crate::visibility::refresh_visibility_for_owners(
+                rules,
+                game,
+                passage.as_ref(),
+                &sight_owners,
+            );
+            if game.units.get(unit).is_none_or(|state| state.plot != to) {
+                break;
+            }
+            segment.clear();
+        }
+    }
+    settle_semantic_effects(rules, game, events);
 }
 
 /// Sequence the next activation after upkeep or voluntary removal of the actor.
@@ -224,7 +295,16 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         unit.reset_movement(movement);
         unit.attacks_remaining = attacks;
     }
-    crate::npc::advance_captive_escorts(rules, game, actor);
+    if !crate::npc::captive_safety::candidates(rules, game, actor).is_empty() {
+        crate::visibility::refresh_visibility_for_owners(
+            rules,
+            game,
+            None,
+            &std::collections::BTreeSet::from([actor]),
+        );
+        game.systems.npc.captive_influence =
+            crate::npc::captive_safety::influence(rules, game, actor);
+    }
 }
 
 fn settle_owner_economy(

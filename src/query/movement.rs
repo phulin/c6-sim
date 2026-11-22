@@ -534,25 +534,7 @@ fn resolve_step(
     }
     let step = |id| {
         let unit = game.units.get(id).ok_or("missing movement participant")?;
-        if unit.movement.is_empty() {
-            return Err("movement participant has no movement");
-        }
-        let delta = crate::congress::emergency_movement_bonus(game, unit.owner, to)
-            - crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot);
-        let budget = unit.movement.with_whole_bonus(delta);
-        let allowance = unit
-            .movement_start
-            .or_else(|| super::unit_stats(rules, game, id).map(|s| s.movement))
-            .map(|allowance| allowance.with_whole_bonus(delta));
-        if member_affordability(Some(cost), budget, allowance) != Affordability::Affordable {
-            return Err("insufficient movement for terrain");
-        }
-        Ok(MemberStep {
-            id,
-            remaining: cost.remaining(budget),
-            allowance,
-            embarked: crate::bridges::embarked_after(rules, game, unit, to),
-        })
+        member_step(rules, game, id, unit, to, cost)
     };
     let member = step(id)?;
     let companions = tactics::movement_participants(game, id)
@@ -563,6 +545,56 @@ fn resolve_step(
         return Ok(stopped_step(game, id));
     }
     Ok(StepPlan::Move { member, companions })
+}
+
+fn member_step(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    to: PlotId,
+    cost: StepCost,
+) -> Result<MemberStep, &'static str> {
+    if unit.movement.is_empty() {
+        return Err("movement participant has no movement");
+    }
+    let delta = crate::congress::emergency_movement_bonus(game, unit.owner, to)
+        - crate::congress::emergency_movement_bonus(game, unit.owner, unit.plot);
+    let budget = unit.movement.with_whole_bonus(delta);
+    let allowance = unit
+        .movement_start
+        .or_else(|| super::unit_stats(rules, game, id).map(|s| s.movement))
+        .map(|allowance| allowance.with_whole_bonus(delta));
+    if member_affordability(Some(cost), budget, allowance) != Affordability::Affordable {
+        return Err("insufficient movement for terrain");
+    }
+    Ok(MemberStep {
+        id,
+        remaining: cost.remaining(budget),
+        allowance,
+        embarked: crate::bridges::embarked_after(rules, game, unit, to),
+    })
+}
+
+/// Quote a single independent unit at a position in a one-turn route search.
+pub(crate) fn quote_homeland_step(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    to: PlotId,
+    ignored_combat: &[UnitId],
+) -> Option<(MemberStep, Landing)> {
+    let profile = cost_profile(rules, game, id)?;
+    let (cost, entry) =
+        member_cost_for(rules, game, (id, unit, profile), to, true, ignored_combat).ok()?;
+    // Concealed blockers are checked again when the chosen step is executed.
+    let landing = match entry {
+        Entry::Known(landing) => landing,
+        Entry::HiddenBlock => Landing::Open,
+    };
+    let step = member_step(rules, game, id, unit, to, cost).ok()?;
+    Some((step, landing))
 }
 
 /// Pure directional border rule shared by actual and observed entry/dig checks.

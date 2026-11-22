@@ -61,7 +61,6 @@ pub(crate) fn remove_unit(rules: &Ruleset, game: &mut Game, unit: UnitId) {
     game.systems.geography.fjord_visits.remove(&unit);
     game.systems.npc.units.remove(&unit);
     game.systems.npc.captives.remove(&unit);
-    game.systems.npc.remove_escort_participant(unit);
     game.systems
         .ordinary_content
         .builder_charged_units
@@ -139,9 +138,6 @@ pub(crate) fn transfer_unit(
     player.units.push(unit);
     if matches!(transfer, UnitTransfer::Levy) {
         player.units.sort();
-    }
-    if old_owner != recipient {
-        game.systems.npc.remove_escort_participant(unit);
     }
     if player.kind != PlayerKind::Barbarian {
         game.systems.npc.units.remove(&unit);

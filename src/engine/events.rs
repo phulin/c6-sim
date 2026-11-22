@@ -246,7 +246,6 @@ fn reconcile_entities(
     crate::espionage::reconcile(rules, game);
     crate::tactics::cleanup(game);
     crate::npc::reconcile(game);
-    crate::npc::reconcile_captive_escorts(rules, game);
     let follower_counts_change = !game.world.religions.is_empty()
         && game.cities.iter().any(|(id, city)| {
             game.systems
