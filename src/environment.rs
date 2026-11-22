@@ -29,6 +29,7 @@ mod volcanoes;
 pub use ages::*;
 pub use carbon::{
     CarbonLedger, CarbonRoundSample, carbon_round_sample, cumulative_carbon_footprint,
+    world_carbon_footprint,
 };
 pub(crate) use carbon::{
     CarbonUsage, is_carbon_fuel, record_carbon_payment, record_carbon_use, sample_carbon_round,
@@ -231,6 +232,9 @@ pub struct State {
     pub eras: BTreeMap<PlayerId, PlayerEra>,
     pub events: Vec<Event>,
     pub climate_phase: u8,
+    /// Last global turn that evaluated a stock climate phase.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_climate_update: Option<u32>,
     /// Future thaw dates for temporary Ice. Permanent Ice has no entry.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub ice_melt_phases: BTreeMap<PlotId, u8>,
@@ -1474,19 +1478,49 @@ fn update_world_era_countdown(game: &mut Game) -> Option<Era> {
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     sample_carbon_round(game);
-    let phase = climate_phase_for_emissions(game);
-    if phase > game.systems.environment.climate_phase {
-        if game.systems.environment.climate_phase == 0 {
-            plan_ice_melt(game);
-        }
-        melt_ice(game, phase);
-        for level in game.systems.environment.climate_phase + 1..=phase {
-            sea_rise(rules, game, level);
-        }
-        game.systems.environment.climate_phase = phase;
-        game.world.climate = i32::from(phase);
-    }
+    let sea_level_event = update_climate(rules, game);
     advance_weather(rules, game);
+    update_era_and_disasters(rules, game, sea_level_event);
+    vec![]
+}
+
+fn update_climate(rules: &Ruleset, game: &mut Game) -> bool {
+    let phase = climate_phase_for_emissions(game);
+    let current = game.systems.environment.climate_phase;
+    if carbon::authored_world_carbon(game).is_some() {
+        if phase > current {
+            apply_climate_phase(rules, game, phase);
+        }
+        return false;
+    }
+    if game.turn <= scheduler::disaster_opening_turn(game)
+        || game.systems.environment.last_climate_update == Some(game.turn)
+    {
+        return false;
+    }
+    game.systems.environment.last_climate_update = Some(game.turn);
+    let next = current + 1;
+    if phase < next || !scheduler::draw_sea_level_change(game, next) {
+        return false;
+    }
+    apply_climate_phase(rules, game, next);
+    true
+}
+
+fn apply_climate_phase(rules: &Ruleset, game: &mut Game, phase: u8) {
+    let current = game.systems.environment.climate_phase;
+    if current == 0 {
+        plan_ice_melt(game);
+    }
+    melt_ice(game, phase);
+    for level in current + 1..=phase {
+        sea_rise(rules, game, level);
+    }
+    game.systems.environment.climate_phase = phase;
+    game.world.climate = i32::from(phase);
+}
+
+fn update_era_and_disasters(rules: &Ruleset, game: &mut Game, sea_level_event: bool) {
     if let Some(era) = update_world_era_countdown(game) {
         let majors: Vec<_> = living_majors(game).map(|(id, _)| id).collect();
         let speed = speed_percent(game);
@@ -1535,7 +1569,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             era,
         });
     }
-    if let Some((kind, plot, severity)) = draw_world_disaster(game) {
+    if !sea_level_event && let Some((kind, plot, severity)) = draw_world_disaster(game) {
         if kind == DisasterKind::Drought {
             resolve_drought(game, plot, severity, true);
         } else {
@@ -1553,7 +1587,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     }
     advance_volcanoes(rules, game);
     reactors::advance_reactors(game);
-    vec![]
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (id, h) in &game.systems.environment.hazards {
@@ -1622,7 +1655,11 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     }) {
         return Err("invalid pending environment reward".into());
     }
-    if state.climate_phase > 7 {
+    if state.climate_phase > 7
+        || state
+            .last_climate_update
+            .is_some_and(|turn| turn > game.turn)
+    {
         return Err("invalid climate phase".into());
     }
     if state.ice_melt_phases.iter().any(|(&plot, &phase)| {

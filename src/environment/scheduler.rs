@@ -1,4 +1,5 @@
 //! Weighted round-boundary disaster selection and placement.
+use super::carbon::temperature_change;
 use super::*;
 use crate::{rng::Rng, setup::GameSpeed};
 
@@ -170,17 +171,11 @@ fn weighted_choice<'a, T>(
 }
 
 pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, PlotId, u32)> {
-    let speed = match speed_percent(game) {
-        50 => GameSpeed::Online,
-        67 => GameSpeed::Quick,
-        150 => GameSpeed::Epic,
-        300 => GameSpeed::Marathon,
-        _ => GameSpeed::Standard,
-    };
-    let opening = game.world.start_era.opening_turn(speed);
+    let opening = disaster_opening_turn(game);
     if game.turn <= opening {
         return None;
     }
+    let speed = disaster_speed(game);
     let expected_turns = expected_game_turns(game, speed, opening);
     let temperature = temperature_change(game);
     let mut entries: Vec<_> = weather_definitions()
@@ -235,21 +230,30 @@ pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, Plot
     }
 }
 
+fn disaster_speed(game: &Game) -> GameSpeed {
+    match speed_percent(game) {
+        50 => GameSpeed::Online,
+        67 => GameSpeed::Quick,
+        150 => GameSpeed::Epic,
+        300 => GameSpeed::Marathon,
+        _ => GameSpeed::Standard,
+    }
+}
+
+pub(super) fn disaster_opening_turn(game: &Game) -> u32 {
+    game.world.start_era.opening_turn(disaster_speed(game))
+}
+
+pub(super) fn draw_sea_level_change(game: &mut Game, phase: u8) -> bool {
+    weighted_choice(&mut game.rng.gameplay, &[(phase, 1)], 0).is_some()
+}
+
 fn expected_game_turns(game: &Game, speed: GameSpeed, opening: u32) -> u32 {
     game.world
         .finite_turn_limit()
         .and_then(|end| end.get().checked_sub(opening))
         .filter(|&duration| duration > 0)
         .unwrap_or_else(|| speed.default_turn_limit())
-}
-
-fn temperature_change(game: &Game) -> f32 {
-    let co2_for_one_degree = if game.systems.environment.co2_per_point > 0 {
-        game.systems.environment.co2_per_point as f32 * 2.0
-    } else {
-        2_000_000.0
-    };
-    game.world.co2 as f32 / co2_for_one_degree
 }
 
 #[cfg(test)]
@@ -332,6 +336,46 @@ mod tests {
         assert_eq!(weighted_choice(&mut rng, &[('a', -1)], 0), None);
         assert_eq!(weighted_choice(&mut rng, &[('a', i64::MAX); 3], 0), None);
         assert_eq!(rng, Rng::new(0));
+    }
+
+    #[test]
+    fn sea_level_admits_only_the_next_phase_and_replaces_the_weather_lottery() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        game.map_size = MapSize::Duel;
+        let actor = living_majors(&game).next().unwrap().0;
+        record_carbon_use(&mut game, actor, "coal", 1000, CarbonUsage::Building);
+        assert_eq!(climate_phase_for_emissions(&game), 7);
+        game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
+        let mut expected = game.rng.gameplay.clone();
+        on_round(&rules, &mut game);
+        assert_eq!(game.systems.environment.climate_phase, 0);
+        assert_eq!(game.rng.gameplay, expected);
+
+        for next in 1..=2 {
+            game.turn += 1;
+            let before = game.systems.environment.events.len();
+            assert_eq!(expected.below(1), Some(0));
+            on_round(&rules, &mut game);
+            assert_eq!(game.systems.environment.climate_phase, next);
+            assert_eq!(game.rng.gameplay, expected);
+            // Volcanoes are resolved independently of the weighted lottery.
+            assert!(matches!(
+                game.systems.environment.events[before],
+                Event::SeaRise { phase, .. } if phase == next
+            ));
+            assert!(game.systems.environment.events[before..].iter().all(|event| {
+                !matches!(event, Event::Disaster { kind, .. } if *kind != DisasterKind::Volcano)
+            }));
+        }
+
+        on_round(&rules, &mut game);
+        assert_eq!(game.systems.environment.climate_phase, 2);
+        game.turn += 1;
+        carbon::sequester_carbon(&mut game, actor, 4_000_000);
+        assert_eq!(climate_phase_for_emissions(&game), 0);
+        on_round(&rules, &mut game);
+        assert_eq!(game.systems.environment.climate_phase, 2);
     }
 
     #[test]

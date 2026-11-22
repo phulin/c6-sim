@@ -114,6 +114,42 @@ pub fn cumulative_carbon_footprint(game: &Game, actor: PlayerId) -> i64 {
     )
 }
 
+pub(super) fn authored_world_carbon(game: &Game) -> Option<i32> {
+    let state = &game.systems.environment;
+    // Older scripted fixtures can author a global amount without a player ledger.
+    (game.world.co2 != 0
+        && state.carbon.players.is_empty()
+        && state.emissions.is_empty()
+        && game.systems.air.detonations == 0)
+        .then_some(game.world.co2)
+}
+
+/// Signed world footprint in whole CO₂ after the saved deforestation modifier.
+pub fn world_carbon_footprint(game: &Game) -> i64 {
+    let total: i128 = game
+        .players
+        .iter()
+        .filter(|(_, player)| player.kind == PlayerKind::Major)
+        .map(|(actor, _)| i128::from(cumulative_carbon_footprint(game, actor)))
+        .sum();
+    // Eliminated majors retain their roster slots and cumulative contributions.
+    (total * i128::from(world_deforestation_percent(game)) / 100)
+        .clamp(i128::from(i64::MIN), i128::from(i32::MAX)) as i64
+}
+
+pub(super) fn temperature_change(game: &Game) -> f32 {
+    if let Some(raw) = authored_world_carbon(game) {
+        return raw as f32 / (authored_carbon_units_per_point(game) as f32 * 2.0);
+    }
+    let whole_co2_per_degree = game.map_size.co2_per_climate_point() / 500;
+    world_carbon_footprint(game) as f32 / whole_co2_per_degree as f32
+}
+
+pub(super) fn authored_carbon_units_per_point(game: &Game) -> i32 {
+    let scale = game.systems.environment.co2_per_point;
+    if scale > 0 { scale } else { 1_000_000 }
+}
+
 /// The last published global round's carbon changes and living-major mean.
 pub fn carbon_round_sample(game: &Game) -> Option<&CarbonRoundSample> {
     game.systems.environment.carbon.sample.as_ref()
@@ -258,4 +294,61 @@ pub(super) fn validate_carbon(game: &Game) -> Result<(), String> {
         return Err("invalid cumulative carbon accounting".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::{GameConfig, new_game};
+
+    #[test]
+    fn world_uses_each_major_whole_footprint_including_eliminated_majors() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let (first, second) = {
+            let mut players = living_majors(&game).map(|(id, _)| id);
+            (players.next().unwrap(), players.next().unwrap())
+        };
+        record_carbon_use(&mut game, first, "uranium", 1, CarbonUsage::Building);
+        record_carbon_use(&mut game, second, "uranium", 1, CarbonUsage::Building);
+        assert_eq!(world_carbon_footprint(&game), 0);
+        assert_eq!(game.world.co2, 1536);
+
+        record_carbon_use(&mut game, second, "uranium", 2, CarbonUsage::Building);
+        sequester_carbon(&mut game, first, 5_000);
+        game.players.get_mut(second).unwrap().alive = false;
+        let minor = game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            alive: true,
+            ..Player::default()
+        });
+        game.systems.environment.emissions.insert(minor, 200_000);
+        assert_eq!(cumulative_carbon_footprint(&game, first), -4);
+        assert_eq!(cumulative_carbon_footprint(&game, second), 2);
+        assert_eq!(world_carbon_footprint(&game), -2);
+        assert!(temperature_change(&game) < 0.0);
+
+        record_carbon_use(&mut game, first, "coal", i32::MAX, CarbonUsage::Building);
+        assert_eq!(world_carbon_footprint(&game), i64::from(i32::MAX));
+    }
+
+    #[test]
+    fn stock_temperature_uses_map_rules_even_on_small_authored_boards() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = living_majors(&game).next().unwrap().0;
+        game.systems.environment.co2_per_point = 1;
+        record_carbon_use(&mut game, actor, "coal", 1000, CarbonUsage::Building);
+        for (size, units_per_degree) in [
+            (MapSize::Duel, 500),
+            (MapSize::Tiny, 1000),
+            (MapSize::Small, 1500),
+            (MapSize::Standard, 2000),
+            (MapSize::Large, 2500),
+            (MapSize::Huge, 3000),
+        ] {
+            game.map_size = size;
+            assert_eq!(temperature_change(&game), 3280.0 / units_per_degree as f32);
+        }
+    }
 }

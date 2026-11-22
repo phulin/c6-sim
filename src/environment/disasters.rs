@@ -673,15 +673,18 @@ pub fn deforestation_percent(game: &Game) -> i32 {
     }
 }
 pub fn climate_phase_for_emissions(game: &Game) -> u8 {
-    let per = if game.systems.environment.co2_per_point <= 0 {
-        1_000_000
+    let points = if let Some(raw) = carbon::authored_world_carbon(game) {
+        i64::from(raw) * i64::from(deforestation_percent(game))
+            / 100
+            / i64::from(carbon::authored_carbon_units_per_point(game))
     } else {
-        game.systems.environment.co2_per_point
+        (2.0 * carbon::temperature_change(game)).floor() as i64
     };
-    let points = i64::from(game.world.co2.max(0)) * i64::from(deforestation_percent(game))
-        / 100
-        / i64::from(per);
     points.saturating_sub(1).clamp(0, 7) as u8
+}
+
+pub(super) fn world_deforestation_percent(_game: &Game) -> i32 {
+    100
 }
 /// Barriers reclaim flooded land immediately; permanently submerged tiles remain sea.
 pub fn reconcile_barriers(game: &mut Game) {
