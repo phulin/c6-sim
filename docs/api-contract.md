@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 38, matching installed definitions
-and mechanics revision 147. Older contracts reject explicitly. These JSON
+and mechanics revision 148. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -355,6 +355,10 @@ key for the subtotal. Visible hazards report only the resulting yields.
 Revision 147 applies [Foment Unrest](espionage.md#foment-unrest) at mission
 completion. Ownership changes from Loyalty loss settle at the next round
 boundary, using the city's ongoing Loyalty change.
+
+Revision 148 models the three [Nuclear Accident](environment.md) severities.
+Recommission Nuclear Reactor repairs the installed plant after cleanup and
+resets its age. The owner can read Reactor Age in the city's power breakdown.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
