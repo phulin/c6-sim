@@ -1537,48 +1537,17 @@ pub fn building_repaired(game: &mut Game, city: CityId, key: &str) {
     building_completed(game, city, key);
 }
 fn strength_bonus(rules: &Ruleset, game: &Game, u: &Unit) -> i32 {
-    use crate::modifier::{Context, Effect, Target};
-    let Some(p) = game.players.get(u.owner) else {
-        return 0;
-    };
-    let context = Context {
-        terrain: game.board.get(u.plot).map(|p| p.terrain),
-        technologies: Some(&p.technologies),
-        civics: Some(&p.civics),
-        unit_class: Some("religious"),
-        at_war: game
-            .players
-            .ids()
-            .any(|id| crate::systems::is_at_war(game, u.owner, id)),
-        ..Context::default()
-    };
-    let mut modifiers: Vec<_> = p
-        .modifiers
-        .iter()
-        .chain(crate::civilization::modifiers(rules, p))
-        .collect();
-    if let Some(gov) = p
-        .active_government()
-        .and_then(|key| rules.governments.get(key))
-    {
-        modifiers.extend(gov.modifiers.iter());
-    }
-    for policy in crate::ordinary_content::active_policy_keys(rules, game, u.owner) {
-        if let Some(def) = rules.policies.get(policy) {
-            modifiers.extend(def.modifiers.iter());
-        }
-    }
-    let modifier_bonus: i32 = modifiers
-        .into_iter()
-        .filter(|m| m.target == Target::Unit && m.condition.matches(&context))
-        .filter_map(|m| {
-            if let Effect::ReligiousStrength(n) = m.effect {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum();
+    use crate::modifier::Effect;
+    let modifier_bonus: i32 =
+        crate::query::unit_modifier_effects(rules, game, u, crate::rules::UnitClass::Religious)
+            .filter_map(|effect| {
+                if let Effect::ReligiousStrength(n) = *effect {
+                    Some(n)
+                } else {
+                    None
+                }
+            })
+            .sum();
     let governor = game
         .cities
         .iter()

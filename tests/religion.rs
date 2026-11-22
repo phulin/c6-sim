@@ -233,6 +233,158 @@ fn theological_combat_fixture() -> (c6_sim::rules::Ruleset, Game, UnitId, UnitId
     (rules, game, attacker, defender)
 }
 
+#[test]
+fn checked_theological_combat_uses_live_unit_modifier_sources_once() {
+    use c6_sim::{
+        Simulator,
+        modifier::{Condition, Effect, Modifier, Target},
+        systems::SystemCommand,
+    };
+    use std::sync::Arc;
+
+    let (mut rules, mut game, attacker, defender) = theological_combat_fixture();
+    let (actor, rival) = (PlayerId(0), PlayerId(1));
+    let city = game.players.get(actor).unwrap().cities[0];
+    let district = game.cities.get(city).unwrap().districts[0];
+    let faith = game.players.get(actor).unwrap().religion.unwrap();
+    let warrior = add_unit(&mut game, actor, PlotId(10), "warrior", None, 0);
+    let ordinary_base = c6_sim::query::unit_stats(&rules, &game, warrior)
+        .unwrap()
+        .melee;
+    let unit_modifier = |condition, effect| Modifier {
+        target: Target::Unit,
+        condition,
+        effect,
+    };
+
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .modifiers
+        .push(unit_modifier(
+            Condition::Always,
+            Effect::ReligiousStrength(1),
+        ));
+    game.cities.get_mut(city).unwrap().modifiers.extend([
+        unit_modifier(
+            Condition::UnitClass("religious".into()),
+            Effect::ReligiousStrength(2),
+        ),
+        unit_modifier(
+            Condition::UnitClass("melee".into()),
+            Effect::ReligiousStrength(20),
+        ),
+        unit_modifier(Condition::Always, Effect::CombatStrength(25)),
+        Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::ReligiousStrength(20),
+        },
+    ]);
+    rules
+        .buildings
+        .get_mut("shrine")
+        .unwrap()
+        .modifiers
+        .push(unit_modifier(
+            Condition::HasTechnology("astrology".into()),
+            Effect::ReligiousStrength(4),
+        ));
+    rules
+        .wonders
+        .get_mut("great_lighthouse")
+        .unwrap()
+        .modifiers
+        .push(unit_modifier(
+            Condition::Terrain(Terrain::Grassland),
+            Effect::ReligiousStrength(7),
+        ));
+    rules
+        .beliefs
+        .get_mut("tithe")
+        .unwrap()
+        .modifiers
+        .push(unit_modifier(
+            Condition::Always,
+            Effect::ReligiousStrength(5),
+        ));
+    let rules = Arc::new(rules);
+    assert_eq!(
+        c6_sim::query::unit_stats(&rules, &game, warrior)
+            .unwrap()
+            .melee,
+        ordinary_base + 25
+    );
+
+    let command = c6_sim::Command::System(SystemCommand::Religion(Command::TheologicalCombat {
+        attacker,
+        defender,
+    }));
+    let check_damage = |game: &Game, delta: i32| {
+        let mut expected_rng = game.rng.clone();
+        let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+        let counterroll = 24 + expected_rng.gameplay.below(13).unwrap();
+        let mut sim = Simulator {
+            rules: Arc::clone(&rules),
+            game: game.clone(),
+        };
+        sim.execute(actor, command.clone()).unwrap();
+        assert_eq!(
+            sim.game.units.get(defender).unwrap().hp,
+            100 - c6_sim::tactics::combat_damage(delta, roll),
+            "defender HP at strength difference {delta}"
+        );
+        assert_eq!(
+            sim.game.units.get(attacker).unwrap().hp,
+            100 - c6_sim::tactics::combat_damage(-delta, counterroll),
+            "attacker HP at strength difference {delta}"
+        );
+        assert_eq!(sim.game.rng, expected_rng);
+    };
+
+    check_damage(&game, 8); // Player, city and belief.
+    game.world.wonders.insert("great_lighthouse".into(), city);
+    check_damage(&game, 15); // Wonder matches the attacker's terrain. Astrology is absent.
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("astrology".into());
+    check_damage(&game, 19);
+    let shrine_pillaged = |game: &mut Game, pillaged| {
+        game.districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .set_pillaged("shrine", pillaged);
+    };
+    shrine_pillaged(&mut game, true);
+    check_damage(&game, 15);
+    shrine_pillaged(&mut game, false);
+    game.districts.get_mut(district).unwrap().pillaged = true;
+    check_damage(&game, 15);
+    game.districts.get_mut(district).unwrap().pillaged = false;
+    check_damage(&game, 19);
+
+    c6_sim::engine::transfer_city(&rules, &mut game, city, rival).unwrap();
+    check_damage(&game, -3); // City and wonder switch sides, while founder belief stays.
+    game.players
+        .get_mut(rival)
+        .unwrap()
+        .technologies
+        .insert("astrology".into());
+    check_damage(&game, -11); // The defender now has two operating shrines.
+    game.board.get_mut(PlotId(11)).unwrap().terrain = Terrain::Plains;
+    check_damage(&game, -4); // The wonder follows the defender's terrain after capture.
+    game.world
+        .religions
+        .get_mut(faith)
+        .unwrap()
+        .beliefs
+        .remove("tithe");
+    check_damage(&game, -9);
+}
+
 #[track_caller]
 fn check_theological_engagement(
     rules: &c6_sim::rules::Ruleset,

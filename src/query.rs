@@ -857,14 +857,6 @@ fn unescorted_stats(
     let (retired_strength, retired_movement, _) =
         crate::culture::unit_retirement_bonuses(rules, game, id);
     let class = class_key(d.class);
-    let context = Context {
-        terrain: game.board.get(unit.plot).map(|p| p.terrain),
-        technologies: Some(&player.technologies),
-        civics: Some(&player.civics),
-        at_war: game.players.ids().any(|id| at_war(game, unit.owner, id)),
-        unit_class: Some(class),
-        ..Context::default()
-    };
     let mut strength = crate::government::unit_combat_strength(rules, game, id)
         + aura_strength
         + crate::unit_economy::shortage_strength(rules, game, id)
@@ -878,13 +870,11 @@ fn unescorted_stats(
             0
         };
     let mut movement = d.movement;
-    for m in modifiers(rules, game, unit.owner, None) {
-        if m.target == Target::Unit && m.condition.matches(&context) {
-            match m.effect {
-                Effect::CombatStrength(v) => strength += v,
-                Effect::Movement(v) => movement += v,
-                _ => {}
-            }
+    for effect in unit_modifier_effects(rules, game, unit, d.class) {
+        match *effect {
+            Effect::CombatStrength(v) => strength += v,
+            Effect::Movement(v) => movement += v,
+            _ => {}
         }
     }
     movement += unit.training_movement_bonus
@@ -1667,6 +1657,28 @@ pub(crate) fn city_context<'a>(game: &'a Game, city: &City) -> Context<'a> {
         ..Context::default()
     }
 }
+
+pub(crate) fn unit_modifier_effects<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    unit: &Unit,
+    class: UnitClass,
+) -> impl Iterator<Item = &'a Effect> {
+    let player = game.players.get(unit.owner);
+    let context = Context {
+        terrain: game.board.get(unit.plot).map(|p| p.terrain),
+        technologies: player.map(|p| &p.technologies),
+        civics: player.map(|p| &p.civics),
+        at_war: game.players.ids().any(|id| at_war(game, unit.owner, id)),
+        unit_class: Some(class_key(class)),
+        ..Context::default()
+    };
+    modifiers(rules, game, unit.owner, None)
+        .into_iter()
+        .filter(move |m| m.target == Target::Unit && m.condition.matches(&context))
+        .map(|m| &m.effect)
+}
+
 pub(crate) fn modifiers<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
