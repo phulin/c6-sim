@@ -197,7 +197,7 @@ fn attack_orders(view: &PlayerView<'_>, attacker: UnitId) -> impl Iterator<Item 
                 .into_iter()
                 .map(move |target| Command::Attack {
                     mode: attack.mode,
-                    attacker,
+                    attacker: attack.attacker,
                     target,
                 })
         })
