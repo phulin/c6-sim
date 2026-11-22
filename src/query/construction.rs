@@ -1943,12 +1943,18 @@ fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod
     }
 }
 
+/// A catalog unit has passed owner availability and prerequisites.
+#[derive(Clone, Copy)]
+struct ObservedUnit<'a> {
+    def: &'a UnitDef,
+    successors: &'a OnceCell<Vec<UnitOrder>>,
+}
+
 fn eligibility(
     context: &ConstructionContext<'_>,
     item: &Production,
     method: AcquisitionMethod,
-    // Catalog unit definitions have passed owner availability and prerequisites.
-    owner_available_unit: Option<&UnitDef>,
+    observed_unit: Option<ObservedUnit<'_>>,
 ) -> Result<AcquisitionAssessment, String> {
     let ConstructionContext {
         content,
@@ -1983,7 +1989,8 @@ fn eligibility(
     }
     let requirements = match item {
         Production::Unit(k) => {
-            let d = owner_available_unit
+            let d = observed_unit
+                .map(|unit| unit.def)
                 .or_else(|| rules.units.get(k.as_str()))
                 .ok_or("unknown unit")?;
             match (d.acquisition, method) {
@@ -2020,7 +2027,7 @@ fn eligibility(
                         .into(),
                 );
             }
-            if owner_available_unit.is_none() {
+            if observed_unit.is_none() {
                 let available = unit_economy::availability_with_content(content, k.as_str())
                     .ok_or("unknown unit")?;
                 if !available.owned_identity {
@@ -2053,16 +2060,21 @@ fn eligibility(
             let new_commitment = new_unit_commitment(c, item, method);
             let retained = cf.resource_retained_percent.unwrap_or(100);
             if new_commitment {
-                let derived;
-                let successors = if let Some(projected) = context.fundable_successors {
-                    projected
-                } else {
-                    derived = unit_economy::fundable_training_successors(
+                let derive = || {
+                    unit_economy::fundable_training_successors(
                         content,
                         k,
                         retained,
                         context.speed_percent,
-                    );
+                    )
+                };
+                let derived;
+                let successors = if let Some(projected) = context.fundable_successors {
+                    projected
+                } else if let Some(unit) = observed_unit {
+                    unit.successors.get_or_init(derive)
+                } else {
+                    derived = derive();
                     &derived
                 };
                 if successors.iter().any(|successor| {
@@ -2354,7 +2366,7 @@ fn eligibility(
             return Ok(assessment);
         }
     };
-    if owner_available_unit.is_none() && !super::requirements_met(player, requirements) {
+    if observed_unit.is_none() && !super::requirements_met(player, requirements) {
         return Err("acquisition prerequisites unmet".into());
     }
     if let AcquisitionMethod::Purchase { faith } = method
@@ -3104,7 +3116,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         })
         .flat_map(|(key, def)| {
             crate::formation_production::orders(key)
-                .map(move |order| (Production::Unit(order), Some(def)))
+                .map(move |order| (Production::Unit(order), Some((def, OnceCell::new()))))
         })
         .chain(
             rules
@@ -3272,23 +3284,32 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             queue_edits.push(edit_queue(QueueEdit::Retry));
         }
         let starting = c.production.is_none() && queue.is_empty();
-        for (item, owner_available_unit) in non_spatial_items
+        let retained = cf.resource_retained_percent.unwrap_or(100);
+        for (item, unit) in non_spatial_items
             .iter()
-            .map(|(item, unit)| (item, *unit))
+            .map(|(item, unit)| (item, unit.as_ref()))
             .chain(items.iter().map(|item| (item, None)))
         {
+            // Funding depends on the rank and resource discount. Share the
+            // undiscounted result across cities, and share other results only
+            // across methods for this city and order.
+            let local_successors = OnceCell::new();
+            let observed_unit = unit.map(|(def, shared_successors)| ObservedUnit {
+                def,
+                successors: if retained == 100 {
+                    shared_successors
+                } else {
+                    &local_successors
+                },
+            });
             let spatial = spatial_site(item).is_some();
             let can_append = check_append(rules, c, item).is_ok();
             let append_order = || edit_queue(QueueEdit::Append { item: item.clone() });
             if can_append
                 && !starting
                 && !spatial
-                && let Ok(assessment) = eligibility(
-                    &context,
-                    item,
-                    AcquisitionMethod::Queue,
-                    owner_available_unit,
-                )
+                && let Ok(assessment) =
+                    eligibility(&context, item, AcquisitionMethod::Queue, observed_unit)
             {
                 if let Some(reason) = assessment.uncertain {
                     out.push(Family {
@@ -3334,8 +3355,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                 {
                     continue;
                 }
-                let Ok(assessment) = eligibility(&context, item, method, owner_available_unit)
-                else {
+                let Ok(assessment) = eligibility(&context, item, method, observed_unit) else {
                     continue;
                 };
                 let mut uncertain = assessment.uncertain;

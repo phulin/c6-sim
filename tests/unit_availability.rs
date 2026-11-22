@@ -911,6 +911,91 @@ fn fresh_suppression_uses_same_rank_and_city_resource_discount() {
 }
 
 #[test]
+fn observed_successors_keep_city_discounts_and_purchase_quotes_local() {
+    use query::construction::PurchaseItem;
+
+    let (mut s, actor, city, _) = fixture();
+    unlock(&mut s, actor, "swordsman");
+    s.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("builder".into()));
+    let mut view = observe_with_rules(&s.rules, &s.game, actor).unwrap();
+    view.player.resources.insert("iron".into(), 10);
+    view.player.faith = view.player.gold;
+    let warrior = UnitOrder::from("warrior");
+    let swordsman = UnitOrder::from("swordsman");
+
+    let facts = view.construction.as_mut().unwrap();
+    let base = facts.cities.get_mut(&city).unwrap();
+    let warrior_prices = base
+        .prices
+        .get_mut(&PurchaseItem::Unit(warrior.clone()))
+        .unwrap();
+    warrior_prices.faith = warrior_prices.gold;
+    let swordsman_prices = base
+        .prices
+        .get_mut(&PurchaseItem::Unit(swordsman.clone()))
+        .unwrap();
+    swordsman_prices.faith = swordsman_prices.gold.take();
+    base.resource_retained_percent = Some(20);
+    let mut undiscounted = base.clone();
+    undiscounted.resource_retained_percent = None;
+    let mut stale = base.clone();
+    stale.unit_recruitment.remove(&swordsman);
+
+    // Imported observations can have different local facts for cities that
+    // otherwise look alike, and can omit resource or recruitment facts.
+    let city_view = view
+        .cities
+        .iter()
+        .find(|(id, _)| *id == city)
+        .unwrap()
+        .1
+        .clone();
+    let other = CityId(view.cities.iter().map(|(id, _)| id.0).max().unwrap() + 1);
+    let third = CityId(other.0 + 1);
+    facts.cities.insert(other, undiscounted);
+    facts.cities.insert(third, stale);
+    view.cities.push((other, city_view.clone()));
+    view.cities.push((third, city_view));
+    let families = query::construction::observed_production_options(&s.rules, &view);
+    let item = Production::Unit(warrior);
+    for (city, expected) in [
+        (city, [false, false, true, false]),
+        (other, [true; 4]),
+        (third, [true; 4]),
+    ] {
+        let methods = [
+            Command::SetProduction {
+                city,
+                production: item.clone(),
+            },
+            Command::EditProductionQueue {
+                city,
+                edit: QueueEdit::Append { item: item.clone() },
+            },
+            Command::Purchase {
+                city,
+                item: item.clone(),
+                currency: Currency::Gold,
+            },
+            Command::Purchase {
+                city,
+                item: item.clone(),
+                currency: Currency::Faith,
+            },
+        ];
+        for (command, expected) in methods.into_iter().zip(expected) {
+            assert_eq!(
+                families
+                    .iter()
+                    .any(|family| family.choices.contains(&command)),
+                expected,
+                "{command:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn existing_migration_keeps_formation_work_and_historical_payment() {
     let (mut s, actor, city, _) = fixture();
     enable_land_formations(&mut s, actor, city);
