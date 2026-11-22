@@ -143,6 +143,8 @@ pub(super) fn truth_district_purchase_cost(
 pub struct CityConstructionFacts {
     pub extra_specialty_districts: u32,
     pub resource_retained_percent: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_military_academy: bool,
     #[serde(with = "recruitment_entries")]
     pub unit_recruitment: BTreeMap<UnitOrder, Result<(), String>>,
     pub building_restrictions: BTreeMap<Key, Result<(), String>>,
@@ -373,6 +375,9 @@ fn city_facts<'a>(
         resource_retained_percent: Some(unit_economy::adapter::acquisition_retained_percent(
             game, city,
         )),
+        has_military_academy: city_quotes
+            .as_ref()
+            .is_some_and(super::CityPurchaseQuotes::has_military_academy),
         extra_specialty_districts: extra_specialty_districts(game, city),
         unit_recruitment: unit_recruitment.into_iter().collect(),
         building_restrictions: building_restrictions.into_iter().collect(),
@@ -2032,12 +2037,18 @@ pub(crate) fn has_unit_order_for_quest(
                 return true;
             }
             let retained = unit_economy::adapter::acquisition_retained_percent(game, id);
+            let has_academy = crate::formation_production::has_military_academy(rules, game, id);
             crate::formation_production::orders(kind).any(|order| {
                 if crate::formation_production::gate(rules, game, id, &order).is_err() {
                     return false;
                 }
-                let successors =
-                    unit_economy::fundable_training_successors(content, &order, retained, speed);
+                let successors = unit_economy::fundable_training_successors(
+                    content,
+                    &order,
+                    retained,
+                    speed,
+                    has_academy,
+                );
                 if successors.is_empty() {
                     return true;
                 }
@@ -2213,6 +2224,7 @@ fn eligibility(
                         k,
                         retained,
                         context.speed_percent,
+                        cf.has_military_academy,
                     )
                 };
                 let derived;
@@ -2231,11 +2243,12 @@ fn eligibility(
                 }
                 if !matches!(method, AcquisitionMethod::Queue) {
                     assessment.resource_payment =
-                        crate::formation_production::resource_cost_at_speed(
+                        crate::formation_production::city_resource_cost_at_speed(
                             d,
                             k,
                             retained,
                             context.speed_percent,
+                            cf.has_military_academy,
                         );
                     if !unit_economy::can_pay(
                         &player.resources,
@@ -2894,7 +2907,14 @@ fn truth_acquisition_assessment(
         && new_unit_commitment(c, item, method)
     {
         let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
-        unit_economy::fundable_training_successors(&content, order, retained, speed_percent)
+        let has_academy = crate::formation_production::has_military_academy(rules, game, city);
+        unit_economy::fundable_training_successors(
+            &content,
+            order,
+            retained,
+            speed_percent,
+            has_academy,
+        )
     } else {
         Vec::new()
     };
@@ -3443,7 +3463,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             let local_successors = OnceCell::new();
             let observed_unit = unit.map(|(def, shared_successors)| ObservedUnit {
                 def,
-                successors: if retained == 100 {
+                successors: if retained == 100 && !cf.has_military_academy {
                     shared_successors
                 } else {
                     &local_successors

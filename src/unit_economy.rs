@@ -89,6 +89,7 @@ pub(crate) fn fundable_training_successors(
     order: &UnitOrder,
     retained: i32,
     speed_percent: u32,
+    has_academy: bool,
 ) -> Vec<UnitOrder> {
     let (rules, player) = (content.rules, content.player);
     let has_training_progression =
@@ -121,11 +122,12 @@ pub(crate) fn fundable_training_successors(
             && (current.class == UnitClass::Support) == (source.class == UnitClass::Support)
         {
             let successor = UnitOrder::new(next, order.formation);
-            let payment = crate::formation_production::resource_cost_at_speed(
+            let payment = crate::formation_production::city_resource_cost_at_speed(
                 current,
                 &successor,
                 retained,
                 speed_percent,
+                has_academy,
             );
             if can_pay(&player.resources, payment.as_ref()) {
                 candidates.push(successor);
@@ -239,7 +241,7 @@ pub fn validate_registry(rules: &Ruleset) -> Result<(), String> {
     Ok(())
 }
 
-fn percent(value: i32, retained: i32) -> i32 {
+pub(crate) fn retained_resource_amount(value: i32, retained: i32) -> i32 {
     ((i64::from(value.max(0)) * i64::from(retained.clamp(0, 100)) + 99) / 100) as i32
 }
 
@@ -265,7 +267,7 @@ pub fn acquisition_cost_at_speed(
     let cost = def.resource_cost.as_ref()?;
     resource_payment(
         cost,
-        percent(
+        retained_resource_amount(
             scale_resource_cost(cost.acquisition, speed_percent),
             resource_retained_percent,
         ),
@@ -336,7 +338,8 @@ fn upgrade_quote_with_costs(
     let base = (10 * i128::from(speed_percent) + 2 * difference) * i128::from(size);
     let levy_retained = 100 - facts.levied_discount.clamp(0, 100);
     let after_policy = base * i128::from(100 - discount.gold.clamp(0, 100));
-    let after_levy = after_policy.max(1500 * 100) * i128::from(levy_retained);
+    let minimum = 15 * i128::from(speed_percent) * 100;
+    let after_levy = after_policy.max(minimum) * i128::from(levy_retained);
     let gold = (after_levy / (100 * 100 * 500) * 500).min(i128::from(i32::MAX / 500 * 500)) as i32;
     let resource = next.resource_cost.as_ref().and_then(|cost| {
         if facts.resource_exempt
@@ -348,8 +351,8 @@ fn upgrade_quote_with_costs(
             return None;
         }
         let base = scale_resource_cost(cost.acquisition, speed_percent).saturating_mul(size);
-        let amount = percent(
-            percent(base, 100 - discount.resource.clamp(0, 100)),
+        let amount = retained_resource_amount(
+            retained_resource_amount(base, 100 - discount.resource.clamp(0, 100)),
             levy_retained,
         );
         resource_payment(cost, amount)

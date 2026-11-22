@@ -2174,6 +2174,17 @@ pub fn production_cost_in_city(
     item: &Production,
 ) -> Option<i32> {
     let cost = production_cost_basis(rules, game, city, item)?;
+    let speed = crate::environment::speed_percent(game);
+    if let Production::Project(key) = item
+        && rules
+            .projects
+            .get(key)
+            .is_some_and(|p| p.district_economy.is_some())
+        && !crate::fortifications::recovery(rules, item)
+    {
+        let whole_cost = scale_production_cost(cost / 100, speed);
+        return Some(whole_cost.min(i32::MAX / 100) * 100);
+    }
     let scaled = match item {
         Production::Unit(_) | Production::Wonder { .. } => true,
         Production::District { kind, plot, .. } => {
@@ -2189,7 +2200,7 @@ pub fn production_cost_in_city(
         Production::Repair(_) => false,
     };
     Some(if scaled {
-        scale_production_cost(cost, crate::environment::speed_percent(game))
+        scale_production_cost(cost, speed)
     } else {
         cost
     })
@@ -2331,7 +2342,11 @@ pub fn purchase_percent(
     match item {
         Production::Unit(order) => {
             let kind = order.as_str();
-            city_quotes.unit_percent(kind, rules.units.get(kind), faith)
+            let unit = rules.units.get(kind);
+            let percent = city_quotes.unit_percent(kind, unit, faith);
+            let retained =
+                formation_purchase_retained(order, city_quotes.academy_gold_discount(unit, faith));
+            apply_percent(percent, retained - 100)
         }
         Production::Building(kind) => city_quotes.non_unit_percent(Some(kind), faith),
         _ => city_quotes.non_unit_percent(None, faith),
@@ -2475,25 +2490,43 @@ impl<'a> PurchaseQuotes<'a> {
 
 enum UnitPurchaseTerms {
     Fixed(i32),
-    Formation { base: i32, percent: i32 },
+    Formation {
+        base: i32,
+        percent: i32,
+        academy_discount: bool,
+    },
 }
 
 impl UnitPurchaseTerms {
     fn cost(&self, order: &UnitOrder, speed: u32) -> i32 {
         match *self {
             Self::Fixed(cost) => cost,
-            Self::Formation { base, percent } => {
+            Self::Formation {
+                base,
+                percent,
+                academy_discount,
+            } => {
                 let base = crate::formation_production::purchase_cost(base, order);
-                ordinary_purchase_cost(base, percent, speed)
+                let retained = formation_purchase_retained(order, academy_discount);
+                ordinary_purchase_cost(base, percent, retained, speed)
             }
         }
     }
 }
 
-fn ordinary_purchase_cost(base: i32, percent: i32, speed: u32) -> i32 {
+fn formation_purchase_retained(order: &UnitOrder, academy_discount: bool) -> i32 {
+    if academy_discount && order.formation != UnitFormation::Single {
+        crate::formation_production::MILITARY_ACADEMY_RETAINED_PERCENT
+    } else {
+        100
+    }
+}
+
+fn ordinary_purchase_cost(base: i32, percent: i32, retained: i32, speed: u32) -> i32 {
     // Ordinary definitions use Standard-speed prices. Scale after the purchase
     // modifier and formation calculations have rounded.
-    let cost = (i64::from(base) * i64::from(percent) / 100).clamp(0, i64::from(i32::MAX));
+    let cost = (i128::from(base) * i128::from(percent) * i128::from(retained) / 10_000)
+        .clamp(0, i128::from(i32::MAX)) as i64;
     (cost * i64::from(speed) / 100).clamp(0, i64::from(i32::MAX)) as i32
 }
 
@@ -2503,6 +2536,7 @@ struct CityPurchaseQuotes<'q, 'a> {
     has_follower_entries: bool,
     city_percent: OnceCell<i32>,
     land_military_discount: OnceCell<i32>,
+    military_academy: OnceCell<bool>,
 }
 
 impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
@@ -2513,7 +2547,24 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             has_follower_entries: !city.religion_followers.is_empty(),
             city_percent: OnceCell::new(),
             land_military_discount: OnceCell::new(),
+            military_academy: OnceCell::new(),
         }
+    }
+
+    fn has_military_academy(&self) -> bool {
+        *self.military_academy.get_or_init(|| {
+            crate::formation_production::has_military_academy(
+                self.owner.rules,
+                self.owner.game,
+                self.id,
+            )
+        })
+    }
+
+    fn academy_gold_discount(&self, unit: Option<&UnitDef>, faith: bool) -> bool {
+        !faith
+            && unit.is_some_and(|unit| unit.domain == Domain::Land)
+            && self.has_military_academy()
     }
 
     fn city_percent(&self) -> i32 {
@@ -2605,6 +2656,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
         Some(UnitPurchaseTerms::Formation {
             base,
             percent: self.unit_percent(kind, Some(unit), faith),
+            academy_discount: self.academy_gold_discount(Some(unit), faith),
         })
     }
 
@@ -2642,6 +2694,7 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
                 Some(ordinary_purchase_cost(
                     cost,
                     self.non_unit_percent(Some(kind), faith),
+                    100,
                     owner.speed,
                 ))
             }

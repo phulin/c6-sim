@@ -875,8 +875,8 @@ fn fresh_suppression_uses_same_rank_and_city_resource_discount() {
     assert_eq!(d::strategic_resource_requirement_percent(&s.game, city), 20);
     for (rank, cost) in [
         (UnitFormation::Single, 4),
-        (UnitFormation::CorpsOrFleet, 8),
-        (UnitFormation::ArmyOrArmada, 12),
+        (UnitFormation::CorpsOrFleet, 6),
+        (UnitFormation::ArmyOrArmada, 9),
     ] {
         let warrior = Production::Unit(UnitOrder::new("warrior", rank));
         let successor = Production::Unit(UnitOrder::new("swordsman", rank));
@@ -1010,6 +1010,22 @@ fn existing_migration_keeps_formation_work_and_historical_payment() {
         .unwrap()
         .technologies
         .insert("apprenticeship".into());
+    // An older commitment already paid the full stock amount.
+    let city_bank = &mut s.game.cities.get_mut(city).unwrap().production_bank;
+    city_bank
+        .investments
+        .iter_mut()
+        .find(|entry| entry.item == old)
+        .unwrap()
+        .upfront_resources
+        .insert("iron".into(), 40);
+    *s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .get_mut("iron")
+        .unwrap() -= 10;
     let stock = s.game.players.get(actor).unwrap().resources.clone();
     assert!(production::refresh_obsolete(&s.rules, &mut s.game, city).unwrap());
     let c = s.game.cities.get(city).unwrap();
@@ -1067,9 +1083,9 @@ fn end_turn_migrates_selected_corps_past_hard_obsolete_successor() {
             player.technologies.insert("apprenticeship".into());
         }
         let niter = if case == Case::InsufficientStock {
-            39
+            29
         } else {
-            40
+            30
         };
         player.resources.insert("niter".into(), niter);
         let iron = player.resources["iron"];
@@ -1107,7 +1123,7 @@ fn end_turn_migrates_selected_corps_past_hard_obsolete_successor() {
             assert_eq!(investment.started_turn, started_turn);
             assert_eq!(
                 investment.upfront_resources,
-                [("iron".into(), 40), ("niter".into(), 40)].into()
+                [("iron".into(), 30), ("niter".into(), 30)].into()
             );
             assert_eq!(stock["niter"], 0);
         } else {

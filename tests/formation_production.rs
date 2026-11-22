@@ -153,7 +153,7 @@ fn formation_gates_costs_and_atomic_purchase() {
             &Production::Unit("warrior".into()),
             false
         )
-        .map(|v| v * 2)
+        .map(|v| v * 3 / 2)
     );
     s.game.districts.get_mut(district).unwrap().pillaged = true;
     let before = serde_json::to_value(&s.game).unwrap();
@@ -503,8 +503,8 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
         let facts = &frame.observation().construction.as_ref().unwrap().cities[&city];
         for (formation, gold, faith) in [
             (UnitFormation::Single, 64, 52),
-            (UnitFormation::CorpsOrFleet, 129, 106),
-            (UnitFormation::ArmyOrArmada, 194, 160),
+            (UnitFormation::CorpsOrFleet, 97, 106),
+            (UnitFormation::ArmyOrArmada, 146, 160),
         ] {
             let unit = UnitOrder::new("warrior", formation);
             let prices = &facts.prices[&PurchaseItem::Unit(unit.clone())];
@@ -590,7 +590,8 @@ fn investments_resource_receipts_resume_and_completion_preserve_formation() {
             .as_ref()
             .unwrap()
             .acquisition
-            * 2
+            * 150
+            / 100
     );
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
     s.execute(

@@ -642,7 +642,7 @@ fn arena_amenities_raise_the_happiness_contribution_to_loyalty() {
 fn food_threshold_and_half_housing_growth_boundaries() {
     assert_eq!(economy::growth_threshold(1), 1500);
     assert_eq!(economy::growth_threshold(2), 2400);
-    assert_eq!(economy::growth_threshold(3), 3382);
+    assert_eq!(economy::growth_threshold(3), 3300);
     let (rules, mut game, actor, city) = fixture();
     game.players.get_mut(actor).unwrap().capital = None;
     let center = game.cities.get(city).unwrap().plot;
@@ -1108,21 +1108,21 @@ fn semantic_pantheon_and_wonder_bonuses_change_their_actual_growth_counters() {
 fn population_food_threshold_scales_saved_speed_and_preserves_standard() {
     let (_, mut game, _, _) = fixture();
     for (speed, first, third) in [
-        (0, 1500, 3382),
-        (50, 750, 1691),
-        (67, 1005, 2265),
-        (100, 1500, 3382),
-        (150, 2250, 5073),
-        (300, 4500, 10146),
-        (1, 15, 33),
-        (1000, 15000, 33820),
+        (0, 1500, 3300),
+        (50, 700, 1600),
+        (67, 1000, 2200),
+        (100, 1500, 3300),
+        (150, 2200, 5000),
+        (300, 4500, 10100),
+        (1, 0, 0),
+        (1000, 15000, 33800),
     ] {
         game.systems.environment.speed_percent = speed;
         assert_eq!(economy::growth_threshold_for_game(&game, 1), first);
         assert_eq!(economy::growth_threshold_for_game(&game, 3), third);
         assert_eq!(
             economy::growth_threshold_for_game(&game, u32::MAX),
-            i32::MAX
+            i32::MAX / 100 * 100
         );
         if speed == 0 || speed == 100 {
             for population in 0..100 {
@@ -1140,10 +1140,10 @@ fn population_growth_clears_speed_threshold_and_retains_overflow() {
     let (rules, original, _, city) = fixture();
     for (speed, threshold) in [
         (0, 1500),
-        (50, 750),
-        (67, 1005),
+        (50, 700),
+        (67, 1000),
         (100, 1500),
-        (150, 2250),
+        (150, 2200),
         (300, 4500),
     ] {
         let mut game = original.clone();

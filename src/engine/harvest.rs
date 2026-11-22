@@ -348,7 +348,7 @@ impl Plan<'_> {
     }
 }
 
-/// Existing approximate research/speed/governor profile, shared with feature removal.
+/// Whole-yield research, Game Speed, and governor stages, shared with feature removal.
 pub(super) fn scaled_credit(
     rules: &Ruleset,
     game: &Game,
@@ -358,10 +358,10 @@ pub(super) fn scaled_credit(
 ) -> i32 {
     let progress =
         crate::city_economy::research_progress_percent(rules, game.players.get(actor).unwrap());
-    let scaled = i64::from(base) * (100 + 9 * i64::from(progress)) / 100;
-    let scaled = scaled * i64::from(crate::environment::speed_percent(game)) / 100;
-    (scaled * i64::from(100 + crate::diplomacy::harvest_percent(game, city)) / 100)
-        .min(i64::from(i32::MAX)) as i32
+    let developed = i128::from(base) * (100 + 9 * i128::from(progress)) / 10_000;
+    let scaled = developed * i128::from(crate::environment::speed_percent(game)) / 100;
+    let credited = scaled * (100 + i128::from(crate::diplomacy::harvest_percent(game, city))) / 100;
+    (credited.min(i128::from(i32::MAX / 100)) * 100) as i32
 }
 
 /// Apply an already quoted credit through existing gameplay callbacks.

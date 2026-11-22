@@ -259,7 +259,7 @@ fn typed_and_legacy_upgrade_discounts_share_rounding_and_independent_caps() {
         },
     );
     let free = quote(&rules);
-    assert_eq!(free.gold, 1_000);
+    assert_eq!(free.gold, 500);
     assert!(free.resource.is_none());
 }
 

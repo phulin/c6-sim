@@ -210,7 +210,7 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
             currency,
             item: swordsman.clone(),
         });
-        let cost = material * 2;
+        let cost = (material * 150 + 99) / 100;
         set_iron(&mut sim, actor, cost - 1);
         assert!(offered(&sim, actor, &warrior), "{speed:?}");
         sim.validate(actor, &warrior).unwrap();
@@ -254,6 +254,47 @@ fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
             );
         }
     }
+}
+
+#[test]
+fn gold_army_purchase_uses_the_operating_academy_quote_and_whole_stock() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Quick);
+    unlock_swordsman(&mut sim, actor);
+    let district = install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("mobilization".into());
+    configuration_fixture::repair(&mut sim, actor);
+    let army = Production::Unit(UnitOrder::new("swordsman", UnitFormation::ArmyOrArmada));
+    let cost = query::purchase_cost(&sim.rules, &sim.game, actor, city, &army, false).unwrap();
+    let encampment = sim.game.districts.get_mut(district).unwrap();
+    encampment.buildings.set_pillaged("military_academy", true);
+    let ordinary = query::purchase_cost(&sim.rules, &sim.game, actor, city, &army, false).unwrap();
+    assert_eq!(cost, ordinary * 75 / 100);
+    sim.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged("military_academy", false);
+
+    let purchase = Command::Purchase {
+        city,
+        item: army,
+        currency: Currency::Gold,
+    };
+    sim.game.players.get_mut(actor).unwrap().gold = cost;
+    set_iron(&mut sim, actor, 29);
+    assert!(!offered(&sim, actor, &purchase));
+    rejected_without_payment(&mut sim, actor, &purchase);
+    set_iron(&mut sim, actor, 30);
+    assert!(offered(&sim, actor, &purchase));
+    sim.execute(actor, purchase).unwrap();
+    assert_eq!(iron(&sim, actor), 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
 }
 
 #[test]
@@ -457,4 +498,35 @@ fn upfront_cost_scales_without_changing_recurring_fuel_or_discount_order() {
         .insert("oil".into(), 5);
     unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 4);
+}
+
+#[test]
+fn field_upgrade_gold_minimum_scales_before_the_levy_discount_and_display_rounding() {
+    let rules = Ruleset::stock();
+    let warrior = &rules.units["warrior"];
+    let discount = UpgradeDiscount {
+        gold: 50,
+        resource: 0,
+    };
+    for (speed, regular, levied) in [
+        (GameSpeed::Online, 500, 0),
+        (GameSpeed::Quick, 1_000, 500),
+        (GameSpeed::Standard, 1_500, 500),
+        (GameSpeed::Epic, 2_000, 1_000),
+        (GameSpeed::Marathon, 4_500, 2_000),
+    ] {
+        for (levied_discount, expected) in [(0, regular), (50, levied)] {
+            let quote = unit_economy::upgrade_quote_at_speed(
+                warrior,
+                warrior,
+                discount,
+                UpgradeFacts {
+                    levied_discount,
+                    ..Default::default()
+                },
+                speed.percent(),
+            );
+            assert_eq!(quote.gold, expected, "{speed:?}, {levied_discount}");
+        }
+    }
 }

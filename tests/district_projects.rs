@@ -226,7 +226,7 @@ fn progressive_cost_updates_live_and_points_use_the_larger_research_tree_at_each
         };
         let speed = speed.percent() as i32;
         assert_eq!(query::production_cost(&sim.rules, &item), Some(2_500));
-        assert_eq!(cost(&sim), 2_500 * speed / 100);
+        assert_eq!(cost(&sim), 25 * speed / 100 * 100);
         install_project_district(&mut sim, actor, city, key);
         select(&mut sim, actor, city, item.clone());
         let opening_cost = cost(&sim);
@@ -235,7 +235,7 @@ fn progressive_cost_updates_live_and_points_use_the_larger_research_tree_at_each
         let player = sim.game.players.get_mut(actor).unwrap();
         player.civics.extend(sim.rules.civics.keys().cloned());
         player.civic_research.selected = None;
-        assert_eq!(cost(&sim), 37_500 * speed / 100);
+        assert_eq!(cost(&sim), 375 * speed / 100 * 100);
         assert!(!complete_city_production(
             &sim.rules,
             &mut sim.game,
@@ -255,6 +255,45 @@ fn progressive_cost_updates_live_and_points_use_the_larger_research_tree_at_each
         assert_eq!(player.great_people_points["scientist"], 8_000);
         assert_eq!(player.research.invested("pottery"), 0);
     }
+}
+
+#[test]
+fn district_project_floors_research_before_quick_speed_and_awards_whole_points() {
+    let (mut sim, actor, city) = fixture(GameSpeed::Quick);
+    let key = "campus_research_grants";
+    let item = Production::Project(key.into());
+    install_project_district(&mut sim, actor, city, key);
+    assert_eq!(
+        query::production_cost_in_city(&sim.rules, &sim.game, city, &item),
+        Some(1_800)
+    );
+    select(&mut sim, actor, city, item.clone());
+
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civics = sim.rules.civics.keys().take(15).cloned().collect();
+    player.civic_research.selected = None;
+    assert_eq!(
+        query::production_cost_in_city(&sim.rules, &sim.game, city, &item),
+        Some(7_300)
+    );
+    production::add(&sim.rules, &mut sim.game, city, 7_299).unwrap();
+    assert!(!complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
+    assert!(complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        city,
+        &mut vec![]
+    ));
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
+        2_600
+    );
 }
 
 #[test]

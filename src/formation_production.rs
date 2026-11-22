@@ -80,6 +80,13 @@ pub fn production_cost(base: i32, order: &UnitOrder) -> i32 {
 pub fn purchase_cost(base: i32, order: &UnitOrder) -> i32 {
     base.saturating_mul(i32::from(order.formation.size()))
 }
+
+pub(crate) const MILITARY_ACADEMY_RETAINED_PERCENT: i32 = 75;
+
+pub(crate) fn has_military_academy(rules: &Ruleset, game: &Game, city: CityId) -> bool {
+    crate::ordinary_content::has_building(rules, game, city, "military_academy")
+}
+
 pub fn resource_cost(d: &UnitDef, order: &UnitOrder, retained: i32) -> Option<ResourcePayment> {
     resource_cost_at_speed(d, order, retained, 100)
 }
@@ -90,11 +97,27 @@ pub fn resource_cost_at_speed(
     retained: i32,
     speed_percent: u32,
 ) -> Option<ResourcePayment> {
+    city_resource_cost_at_speed(d, order, retained, speed_percent, false)
+}
+
+pub(crate) fn city_resource_cost_at_speed(
+    d: &UnitDef,
+    order: &UnitOrder,
+    retained: i32,
+    speed_percent: u32,
+    has_academy: bool,
+) -> Option<ResourcePayment> {
     let mut payment = crate::unit_economy::acquisition_cost_at_speed(d, retained, speed_percent)?;
     // Stockpile acquisition follows unit count; recurring resource upkeep stays one unit.
     payment.amount = payment
         .amount
         .saturating_mul(i32::from(order.formation.size()));
+    if has_academy && d.domain == Domain::Land && order.formation != UnitFormation::Single {
+        payment.amount = crate::unit_economy::retained_resource_amount(
+            payment.amount,
+            MILITARY_ACADEMY_RETAINED_PERCENT,
+        );
+    }
     Some(payment)
 }
 pub fn grant(rules: &Ruleset, game: &mut Game, id: crate::ids::UnitId, order: &UnitOrder) {

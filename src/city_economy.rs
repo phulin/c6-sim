@@ -99,7 +99,7 @@ pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: Plot
 }
 
 struct TilePurchaseOwnerFacts {
-    progress: (i128, i128),
+    progress_percent: i32,
     discount: i32,
     last_best_west: bool,
     speed: u32,
@@ -112,17 +112,8 @@ impl TilePurchaseOwnerFacts {
         if player.kind == PlayerKind::CityState {
             return None;
         }
-        let progress =
-            |completed: usize, total: usize| (completed.min(total) as i128, total.max(1) as i128);
-        let tech = progress(player.technologies.len(), rules.technologies.len());
-        let civic = progress(player.civics.len(), rules.civics.len());
-        let progress = if tech.0 * civic.1 >= civic.0 * tech.1 {
-            tech
-        } else {
-            civic
-        };
         Some(Self {
-            progress,
+            progress_percent: research_progress_percent(rules, player),
             discount: crate::ordinary_content::plot_purchase_discount(rules, game, owner),
             last_best_west: crate::civilization::traits::has(
                 rules,
@@ -135,7 +126,7 @@ impl TilePurchaseOwnerFacts {
     }
 
     fn quote(&self, distance: u32, terrain: Terrain) -> TilePurchaseQuote {
-        let cost = tile_cost_at_speed(self.progress, distance, self.discount, self.speed);
+        let cost = tile_cost_at_speed(self.progress_percent, distance, self.discount, self.speed);
         TilePurchaseQuote {
             cost: if self.last_best_west && matches!(terrain, Terrain::Snow | Terrain::Tundra) {
                 cost / 2
@@ -169,14 +160,10 @@ fn tile_purchase_quote(
     Some(owner.quote(distance, game.board.get(plot)?.terrain))
 }
 
-fn tile_cost_at_speed(
-    (completed, total): (i128, i128),
-    distance: u32,
-    discount: i32,
-    speed: u32,
-) -> i32 {
-    let gold =
-        25 * i128::from(distance) * (total + 4 * completed) * i128::from(speed) / (total * 500) * 5;
+fn tile_cost_at_speed(progress_percent: i32, distance: u32, discount: i32, speed: u32) -> i32 {
+    let progress_factor = 100 + 4 * i128::from(progress_percent);
+    let scaled_gold = 25 * i128::from(distance) * progress_factor * i128::from(speed) / 10_000;
+    let gold = scaled_gold / 5 * 5;
     let discounted_hundredths = gold * (100 - i128::from(discount)).max(0);
     discounted_hundredths.min(i128::from(i32::MAX)) as i32
 }
@@ -727,19 +714,25 @@ pub(crate) fn amenity_demand(population: u32) -> i32 {
 
 /// Publicly documented standard-speed threshold 15+8*(pop-1)+(pop-1)^1.5 food.
 pub fn growth_threshold(population: u32) -> i32 {
-    standard_growth_threshold(population).min(i32::MAX as u128) as i32
+    growth_threshold_at_speed(population, 100)
 }
-fn standard_growth_threshold(population: u32) -> u128 {
+
+fn growth_threshold_at_speed(population: u32, speed: u32) -> i32 {
     let n = u128::from(population.saturating_sub(1));
-    let nonlinear = (n * n * n * 10_000).isqrt();
-    1500 + 800 * n + nonlinear
+    let speed = u128::from(speed);
+    let linear = (15 + 8 * n) * speed;
+    let max_food = (i32::MAX / 100) as u128;
+    if linear / 100 >= max_food {
+        return (max_food * 100) as i32;
+    }
+    let nonlinear = (n * (n * speed).pow(2)).isqrt();
+    let whole_food = ((linear + nonlinear) / 100).min(max_food);
+    (whole_food * 100) as i32
 }
 /// Food required for the next citizen, in hundredths, at the saved Game Speed.
-/// Scale the Standard fixed-point threshold, floor to hundredths, then clamp.
+/// Apply Game Speed before rounding the threshold down to whole Food.
 pub fn growth_threshold_for_game(game: &Game, population: u32) -> i32 {
-    (standard_growth_threshold(population) * u128::from(crate::environment::speed_percent(game))
-        / 100)
-        .min(i32::MAX as u128) as i32
+    growth_threshold_at_speed(population, crate::environment::speed_percent(game))
 }
 /// Half-housing improvements are counted together before rounding.
 pub fn improvement_housing_hundredths(rules: &Ruleset, game: &Game, city: CityId) -> i32 {

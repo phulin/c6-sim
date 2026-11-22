@@ -114,7 +114,8 @@ fn scaled(sim: &Simulator, actor: PlayerId, base: i32) -> i32 {
             &sim.rules,
             sim.game.players.get(actor).unwrap(),
         ))
-        / 100
+        / 10_000
+        * 100
 }
 
 #[test]

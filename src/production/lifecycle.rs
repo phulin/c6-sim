@@ -574,11 +574,12 @@ fn migrate_successor(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<b
         .ok_or("selected production has no investment")?;
     let owner = c.owner;
     let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
-    let mut payment = crate::formation_production::resource_cost_at_speed(
+    let mut payment = crate::formation_production::city_resource_cost_at_speed(
         &rules.units[next],
         &next_order,
         retained,
         crate::environment::speed_percent(game),
+        crate::formation_production::has_military_academy(rules, game, city),
     );
     if let Some(p) = payment.as_mut() {
         p.amount = (p.amount

@@ -94,7 +94,8 @@ fn amount(sim: &Simulator, actor: PlayerId, resource: &str) -> i32 {
         .unwrap()
         .base_yield
         * (100 + 9 * progress)
-        / 100
+        / 10_000
+        * 100
 }
 
 fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) {
@@ -193,7 +194,7 @@ fn rice_harvest_at_two_growth_thresholds_stops_one_food_short() {
             established_turn: sim.game.turn,
             ..Default::default()
         });
-    let harvest = amount(&sim, actor, "rice") * 150 / 100;
+    let harvest = amount(&sim, actor, "rice") * 150 / 10_000 * 100;
     let stored = 1500 + 2400 - harvest;
     assert!((0..1500).contains(&stored));
     sim.game.cities.get_mut(city).unwrap().food = stored;
@@ -249,7 +250,7 @@ fn gold_goes_to_owner_and_magnus_requires_establishment_at_beneficiary() {
         sim.execute(actor, command(builder, city)).unwrap();
         assert_eq!(
             sim.game.players.get(actor).unwrap().gold,
-            gold + grant * multiplier / 100
+            gold + grant * multiplier / 10_000 * 100
         );
         assert_eq!(
             sim.game.cities.get(city).unwrap().food,
@@ -541,7 +542,7 @@ fn progression_uses_the_more_advanced_installed_research_tree() {
         p.civics = sim.rules.civics.keys().take(completed).cloned().collect();
         let progress = (p.technologies.len() * 100 / sim.rules.technologies.len())
             .max(completed * 100 / sim.rules.civics.len());
-        let expected = 4000 * (100 + 9 * progress as i32) / 100;
+        let expected = 40 * (100 + 9 * progress as i32) / 100 * 100;
         let gold = p.gold;
         let choices = sim.decision().action_space;
         if let Some(policies) = choices.families.iter().find_map(|family| {
@@ -579,9 +580,10 @@ fn legacy_resource_metadata_defaults_to_unsupported_harvesting() {
 }
 
 #[test]
-fn quick_and_epic_speed_scale_before_magnus() {
+fn quick_and_epic_speed_floor_before_magnus() {
     let (base, actor, city, builder, _) = fixture("copper");
-    for speed in [67, 150] {
+    // The 43 Gold Standard yield becomes 28 on Quick and 64 on Epic.
+    for (speed, expected) in [(67, 4_200), (150, 9_600)] {
         let mut sim = Simulator {
             rules: base.rules.clone(),
             game: base.game.clone(),
@@ -598,8 +600,6 @@ fn quick_and_epic_speed_scale_before_magnus() {
                 established_turn: 0,
                 ..Default::default()
             });
-        let standard = amount(&sim, actor, "copper");
-        let expected = (standard * speed as i32 / 100) * 150 / 100;
         let gold = sim.game.players.get(actor).unwrap().gold;
         sim.execute(actor, command(builder, city)).unwrap();
         assert_eq!(sim.game.players.get(actor).unwrap().gold, gold + expected);

@@ -78,9 +78,8 @@ fn assert_quick_purchase(
     let player = sim.game.players.get(actor).unwrap();
     let center = sim.game.cities.get(city).unwrap().plot;
     let distance = sim.game.board.distance(center, plot).unwrap() as i32;
-    let completed = player.civics.len() as i32;
-    let total = sim.rules.civics.len() as i32;
-    let rounded_gold = 25 * distance * (total + 4 * completed) * 67 / (total * 500) * 5;
+    let civic_percent = (100 * player.civics.len() / sim.rules.civics.len()) as i32;
+    let rounded_gold = 25 * distance * (100 + 4 * civic_percent) * 67 / 50_000 * 5;
     let cost = rounded_gold * (100 - discount);
     assert_eq!(
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
@@ -295,6 +294,31 @@ fn purchase_permissions_use_current_kernel_price_and_preserve_counters_and_rng()
 }
 
 #[test]
+fn quick_plot_purchase_floors_research_before_rounding_the_gold() {
+    let (mut sim, actor, city, _) = fixture(GameSpeed::Quick);
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim
+        .game
+        .board
+        .ids()
+        .find(|&p| {
+            sim.game.board.distance(center, p) == Some(2)
+                && economy::eligible_border_tile(&sim.game, city, p, 3)
+        })
+        .unwrap();
+    let tile = sim.game.board.get(plot).unwrap().clone();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.known_plots.insert(plot, tile);
+    player.civics.insert("early_empire".into());
+    configuration_fixture::repair(&mut sim, actor);
+    assert_eq!(
+        economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
+        Some(3_000)
+    );
+    assert_quick_purchase(&mut sim, actor, city, plot, 0);
+}
+
+#[test]
 fn permissions_are_bounded_to_known_local_lots_and_missing_facts_never_guess() {
     let (mut sim, actor, city, plot) = fixture(GameSpeed::Standard);
     sim.game
@@ -356,7 +380,7 @@ fn last_best_west_halves_each_cold_terrain_quote_after_the_policy() {
 }
 
 #[test]
-fn exact_tech_share_survives_speed_and_five_gold_rounding() {
+fn whole_tech_share_precedes_speed_and_five_gold_rounding() {
     let (mut sim, actor, city, _) = fixture(GameSpeed::Marathon);
     let center = sim.game.cities.get(city).unwrap().plot;
     let plot = sim
@@ -376,10 +400,9 @@ fn exact_tech_share_survives_speed_and_five_gold_rounding() {
     let player = sim.game.players.get_mut(actor).unwrap();
     player.technologies = technology_keys.into_iter().take(1).collect();
     player.civics.clear();
-    // 150 × (1 + 4 × 1/13) rounds down to 195 Gold. Quantizing the
-    // completed share to 7% before calculating the price would give 190.
+    // 1/13 techs is 7% research. 150 × (1 + 4 × 0.07) rounds down to 190 Gold.
     assert_eq!(
         economy::tile_purchase_cost(&rules, &sim.game, city, plot),
-        Some(19_500)
+        Some(19_000)
     );
 }

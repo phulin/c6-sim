@@ -97,7 +97,8 @@ fn amount(sim: &Simulator, actor: PlayerId, resource: &str) -> i32 {
         .unwrap()
         .base_yield
         * (100 + 9 * progress)
-        / 100
+        / 10_000
+        * 100
 }
 
 fn assert_rejected(sim: &mut Simulator, actor: PlayerId, command: Command) {

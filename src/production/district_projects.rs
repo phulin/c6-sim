@@ -3,7 +3,6 @@ use crate::{
     civilization::{self, ContentKind},
     ids::{CityId, PlayerId},
     model::{Game, Player, Production},
-    research::ResearchKind,
     rules::{DistrictProjectEconomy, DistrictProjectYield, ProjectDef, Ruleset},
     yields::Yields,
 };
@@ -83,30 +82,12 @@ pub(crate) fn recurring_yield(
     yields
 }
 
-/// Count each known research node once, including repeatable nodes.
-fn development(rules: &Ruleset, player: &Player) -> (i64, i64) {
-    fn fraction(rules: &Ruleset, player: &Player, kind: ResearchKind) -> (i64, i64) {
-        let defs = kind.definitions(rules);
-        let completed = defs
-            .keys()
-            .filter(|key| kind.completed(player, key))
-            .count();
-        (completed as i64, defs.len().max(1) as i64)
-    }
-    let tech = fraction(rules, player, ResearchKind::Technology);
-    let civic = fraction(rules, player, ResearchKind::Civic);
-    if tech.0 * civic.1 >= civic.0 * tech.1 {
-        tech
-    } else {
-        civic
-    }
-}
-
 pub(crate) fn cost_basis(rules: &Ruleset, player: &Player, base: i32) -> i32 {
-    let (completed, total) = development(rules, player);
-    // Approximate the reported 25 to 375 Production range with linear progression.
-    (i64::from(base) * (total + 14 * completed) / total)
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    let progress = i64::from(crate::city_economy::research_progress_percent(
+        rules, player,
+    ));
+    let whole_production = i64::from(base) * (100 + 14 * progress) / 10_000;
+    (whole_production.min(i64::from(i32::MAX / 100)) * 100) as i32
 }
 
 pub(crate) fn award_points(
@@ -131,9 +112,11 @@ fn award_district_points(
     let Some(player) = game.players.get(actor) else {
         return;
     };
-    let (completed, total) = development(rules, player);
+    let progress = i64::from(crate::city_economy::research_progress_percent(
+        rules, player,
+    ));
     for (&class, &base) in &economy.base_points {
-        let base_award = i64::from(base) * (total + 7 * completed) / total;
+        let base_award = i64::from(base) * (100 + 7 * progress) / 100;
         let percent = (100 + crate::congress::great_person_percent(game, class.key())).max(0);
         // A whole point becomes 100 fixed-point units. The percentage denominator cancels.
         let points = base_award
