@@ -1190,7 +1190,7 @@ fn reveal_radius(
 enum ObservationMode {
     Basic,
     Movement,
-    Full,
+    Decision(crate::policy::DecisionInputMode),
 }
 
 pub fn observe(
@@ -1212,6 +1212,8 @@ fn observe_base(
 ) -> Result<Observation, String> {
     let mut player = game.players.get(player_id).ok_or("unknown player")?.clone();
     let include_policy_facts = mode != ObservationMode::Movement;
+    let include_borrowed =
+        mode != ObservationMode::Decision(crate::policy::DecisionInputMode::StockOptional);
     if include_policy_facts {
         let mut governors = std::mem::take(&mut player.governors);
         crate::diplomacy::filter_observed_governor_history(&mut governors, &player);
@@ -1243,23 +1245,32 @@ fn observe_base(
     }
     owned_districts.sort_unstable_by_key(|(id, _)| *id);
     let (city_economy, air, espionage, founding) = if include_policy_facts {
-        let mut city_economy = game.systems.city_economy.clone();
-        city_economy
-            .cities
-            .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner == player_id));
+        let city_economy = if include_borrowed {
+            let mut city_economy = game.systems.city_economy.clone();
+            city_economy
+                .cities
+                .retain(|id, _| game.cities.get(*id).is_some_and(|c| c.owner == player_id));
+            city_economy
+        } else {
+            Default::default()
+        };
         let mut air = game.systems.air.clone();
         air.aircraft
             .retain(|id, _| game.units.get(*id).is_some_and(|u| u.owner == player_id));
         air.arsenals.retain(|id, _| *id == player_id);
         air.fallout.retain(|id, _| player.visible.contains(id));
         let espionage = crate::espionage::observe(rules, game, player_id);
-        let founding = player
-            .units
-            .iter()
-            .filter_map(|&id| {
-                crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
-            })
-            .collect();
+        let founding = if include_borrowed {
+            player
+                .units
+                .iter()
+                .filter_map(|&id| {
+                    crate::founding::assess(rules, game, player_id, id).map(|fact| (id, fact))
+                })
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
         (city_economy, air, espionage, founding)
     } else {
         Default::default()
@@ -1414,7 +1425,7 @@ fn populate_movement_facts(
             if let Some(stats) = crate::query::unit_stats(rules, game, id) {
                 view.owned_unit_stats.insert(id, stats);
             }
-            if mode == ObservationMode::Full {
+            if matches!(mode, ObservationMode::Decision(_)) {
                 view.upgrade_facts
                     .insert(id, crate::unit_economy::adapter::upgrade_facts(game, id));
             }
@@ -1495,21 +1506,31 @@ pub fn observe_with_rules(
     game: &Game,
     actor: PlayerId,
 ) -> Result<Observation, String> {
-    observe_decision(rules, game, actor, true, None)
+    observe_decision(
+        rules,
+        game,
+        actor,
+        crate::policy::DecisionInputMode::Full,
+        None,
+    )
 }
 
 pub(crate) fn observe_decision(
     rules: &crate::rules::Ruleset,
     game: &Game,
     actor: PlayerId,
-    full_observation: bool,
+    mode: crate::policy::DecisionInputMode,
     indexes: Option<&crate::policy::DecisionIndexes<'_, '_>>,
 ) -> Result<Observation, String> {
+    use crate::policy::DecisionInputMode;
+
+    let full_observation = mode == DecisionInputMode::Full;
+    let include_borrowed = mode != DecisionInputMode::StockOptional;
     let mut view = observe_base(
         rules,
         game,
         actor,
-        ObservationMode::Full,
+        ObservationMode::Decision(mode),
         indexes.map(|indexes| indexes.unit_types),
     )?;
     let compiled = indexes.map(|indexes| indexes.research);
@@ -1524,28 +1545,45 @@ pub(crate) fn observe_decision(
                 .or_insert(hazard.fallout_until);
         }
     }
-    view.construction = Some(if full_observation {
-        crate::query::construction::observe_facts_with_air_access(rules, game, actor, &air_access)
-    } else {
-        crate::query::construction::observe_decision_facts(
+    view.construction = Some(match mode {
+        DecisionInputMode::Full => crate::query::construction::observe_facts_with_air_access(
+            rules,
+            game,
+            actor,
+            &air_access,
+        ),
+        DecisionInputMode::Managed => crate::query::construction::observe_decision_facts(
             rules,
             game,
             &air_access,
             &view,
             indexes.map(|indexes| &indexes.construction),
-        )
+        ),
+        DecisionInputMode::StockOptional => crate::query::construction::ConstructionFacts {
+            // Non-construction placement and movement still depend on wonder sites.
+            wonder_sites: crate::query::construction::observe_wonder_sites(game, actor),
+            ..Default::default()
+        },
     });
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);
-    view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
     let environment = crate::environment::observation(rules, game, actor);
-    view.expedition_speed = crate::space_race::expedition_speed_with_power(game, actor, |city| {
-        environment
-            .power
-            .get(&city)
-            .is_some_and(|power| power.supplied >= power.demand)
-    });
-    view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
-    view.worker = Some(crate::engine::workers::observe(rules, game, &view));
+    if include_borrowed {
+        view.congress_ballots = crate::congress::ballot_options(rules, game, actor);
+        view.expedition_speed =
+            crate::space_race::expedition_speed_with_power(game, actor, |city| {
+                environment
+                    .power
+                    .get(&city)
+                    .is_some_and(|power| power.supplied >= power.demand)
+            });
+        view.harvest_work = Some(crate::engine::observed_harvest_work(game, actor));
+    }
+    view.worker = Some(crate::engine::workers::observe(
+        rules,
+        game,
+        &view,
+        include_borrowed,
+    ));
     let culture = crate::culture::observation_with_rules(rules, game, actor);
     let world_rankings = if full_observation {
         world_rankings::observe(rules, game, actor, &culture)
@@ -1555,7 +1593,7 @@ pub(crate) fn observe_decision(
     view.domains = DomainViews {
         research_layout: full_observation
             .then(|| crate::research::layout::observe(rules, game, &view.player)),
-        research_trees: Some(match compiled {
+        research_trees: include_borrowed.then(|| match compiled {
             Some(graph) => graph.observe(game, &view.player),
             None => crate::research::planning::observe(rules, game, &view.player),
         }),
@@ -1575,10 +1613,9 @@ pub(crate) fn observe_decision(
                 .map(|(id, _)| *id)
                 .collect(),
         ),
-        tile_purchases: Some(crate::city_economy::purchase_permissions(
-            rules, game, &view,
-        )),
-        tile_swaps: Some(crate::city_economy::swap_permissions(game, actor)),
+        tile_purchases: include_borrowed
+            .then(|| crate::city_economy::purchase_permissions(rules, game, &view)),
+        tile_swaps: include_borrowed.then(|| crate::city_economy::swap_permissions(game, actor)),
         air_rebase: Some(crate::air::rebase_permissions(
             rules,
             game,
@@ -1596,7 +1633,7 @@ pub(crate) fn observe_decision(
         trade: Some(crate::trade::observe(rules, game, actor)),
         religion: crate::religion::observe(rules, game, actor),
         tactics: Some(crate::tactics::observe(rules, game, actor)),
-        npc: Some(crate::npc::observe(game, actor)),
+        npc: include_borrowed.then(|| crate::npc::observe(game, actor)),
         culture: Some(culture),
         world_rankings,
         people: Some(crate::culture::observe_people(game, actor)),
@@ -1605,7 +1642,10 @@ pub(crate) fn observe_decision(
         rock_bands: Some(crate::rock_bands::observation(rules, game, actor)),
     };
     view.action_choices = Some(crate::engine::observed_primitive_choices(
-        rules, game, &view,
+        rules,
+        game,
+        &view,
+        include_borrowed,
     ));
     Ok(view)
 }

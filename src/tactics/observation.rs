@@ -104,6 +104,14 @@ fn district_targets(
 /// filtering commands through truth-based validation. Conditional choices retain
 /// uncertainty rather than exposing hidden target state.
 pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Vec<Family> {
+    action_options_with_ordinary_attacks(rules, o, true)
+}
+
+pub(crate) fn action_options_with_ordinary_attacks(
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    include_ordinary_attacks: bool,
+) -> Vec<Family> {
     let Some(s) = &o.domains.tactics else {
         return Vec::new();
     };
@@ -113,7 +121,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     let mut out = Vec::new();
     let mut known = Vec::new();
     let mut uncertain = paradrop::action_options(rules, o);
-    let mut attack_targets = attack_discovery::Targets::new(o, s);
+    let mut attack_targets = include_ordinary_attacks.then(|| attack_discovery::Targets::new(o, s));
     let units = local_units::LocalUnits::new(&o.units);
     let mut nearby_ranks = Vec::new();
     let speed_percent = o.game_speed_percent.unwrap_or(100);
@@ -170,7 +178,9 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             });
         }
-        if let Some(assessment) = combat_assessment::Assessment::observed(rules, o, *id, u) {
+        if let Some(attack_targets) = &mut attack_targets
+            && let Some(assessment) = combat_assessment::Assessment::observed(rules, o, *id, u)
+        {
             for mode in &d.attack_modes {
                 let Ok(mode_assessment) = assessment.mode(*mode) else {
                     continue;

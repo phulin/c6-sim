@@ -70,8 +70,11 @@ impl DecisionSession<'_> {
             .with_published_sightings(self.publication.counts() != (0, 0)))
     }
 
-    pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {
-        crate::policy::self_play_inputs(self.game, &self.compiled_rules, &self.research)
+    pub(crate) fn self_play_inputs(
+        &self,
+        mode: crate::policy::DecisionInputMode,
+    ) -> Result<(Observation, ActionSpace), Error> {
+        crate::policy::self_play_inputs(self.game, &self.compiled_rules, &self.research, mode)
     }
 
     pub(crate) fn next_policy_seed(&mut self) -> u64 {
@@ -407,7 +410,9 @@ mod publication_tests {
         let mut named = Simulator::new(Arc::clone(&rules), game).unwrap();
         let mut session = managed.decision_session();
         let actions = |session: &DecisionSession<'_>, named: &Simulator| {
-            let (observation, actual) = session.self_play_inputs().unwrap();
+            let (observation, actual) = session
+                .self_play_inputs(crate::policy::DecisionInputMode::Managed)
+                .unwrap();
             let expected = named.decision_frame().unwrap();
             assert_eq!(
                 serde_json::to_vec(&actual).unwrap(),

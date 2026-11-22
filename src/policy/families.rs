@@ -375,7 +375,7 @@ mod tests {
         for kind in [0, 1] {
             let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 4)));
             let command = stock
-                .choose_view(&view, || panic!("borrowed kind requested compatibility"))
+                .choose_view(&view, |_| panic!("borrowed kind requested compatibility"))
                 .unwrap()
                 .unwrap();
             if kind == 0 {
@@ -535,7 +535,7 @@ mod tests {
         );
         let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 6)));
         let command = stock
-            .choose_view(&view, || panic!("purchase requested compatibility"))
+            .choose_view(&view, |_| panic!("purchase requested compatibility"))
             .unwrap()
             .unwrap();
         assert!(matches!(command, Command::Purchase { .. }), "{command:?}");
@@ -699,7 +699,7 @@ mod tests {
             let make_policy = || StockPolicy::Random(RandomPolicy::new(seed_for_kind(kind, 7)));
             let draw = |policy: &mut StockPolicy, view: &PlayerView<'_>| {
                 policy
-                    .choose_view(view, || panic!("migrated kind requested compatibility"))
+                    .choose_view(view, |_| panic!("migrated kind requested compatibility"))
                     .unwrap()
                     .unwrap()
             };
@@ -710,9 +710,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn stock_optional_attack_skips_compatibility_export() {
-        let mut sim = optional_sim(0, false);
+    fn adjacent_enemy(sim: &mut Simulator) -> (UnitId, UnitId) {
         let actor = sim.game.active_player;
         let (attacker, origin) = sim
             .game
@@ -744,11 +742,104 @@ mod tests {
         sim.game.units.get_mut(target).unwrap().plot = plot;
         sim.game.diplomacy.relation_mut(actor, enemy).at_war = true;
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        (attacker, target)
+    }
+
+    #[test]
+    fn stock_optional_projection_preserves_residual_families_and_rng() {
+        use crate::policy::DecisionInputMode;
+
+        let (mut sim, worker, _) = optional_worker_city_sim();
+        let (attacker, _) = adjacent_enemy(&mut sim);
+        let work_plot = sim.game.units.get(worker).unwrap().plot;
+        sim.game.board.get_mut(work_plot).unwrap().improvement = Some(crate::model::Improvement {
+            kind: "farm".into(),
+            pillaged: true,
+        });
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        let (_, full) = session
+            .self_play_inputs(DecisionInputMode::Managed)
+            .unwrap();
+        assert!(full.families.iter().any(|family| matches!(&family.choices, ActionFamily::Attack(attack) if attack.attacker == attacker)));
+        assert!(full.contains(&Command::RepairTile { builder: worker }));
+        let retained_repair =
+            Command::System(SystemCommand::Tactics(crate::tactics::Command::Repair {
+                unit: worker,
+                target: crate::tactics::PillageTarget::Improvement,
+            }));
+        assert!(full.contains(&retained_repair));
+        let (facts, projected) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        assert!(projected.contains(&retained_repair));
+        assert!(projected.contains(&Command::EndTurn));
+        assert!(facts.construction.as_ref().unwrap().cities.is_empty());
+        assert!(facts.worker.as_ref().unwrap().ready_units.contains(&worker));
+        assert!(facts.worker.as_ref().unwrap().placement.is_empty());
+        assert!(facts.domains.research_trees.is_none());
+        assert!(facts.domains.tile_purchases.is_none());
+
+        let activation = Activation::new(48);
+        let mut normalized = full.clone();
+        normalized
+            .families
+            .retain_mut(|family| match &mut family.choices {
+                ActionFamily::Navigation(_)
+                | ActionFamily::MoveTo(_)
+                | ActionFamily::FoundCity(_)
+                | ActionFamily::Attack(_)
+                | ActionFamily::CityEconomy(_) => false,
+                ActionFamily::Base(commands) => {
+                    commands.retain(|command| compatibility_allows(&activation, command));
+                    !commands.is_empty()
+                }
+                _ => true,
+            });
+        assert_eq!(normalized.obligations, projected.obligations);
+        assert_eq!(
+            serde_json::to_value(&normalized.families).unwrap(),
+            serde_json::to_value(&projected.families).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&projected.families).unwrap(),
+            serde_json::to_value(&view.stock_optional_actions().unwrap().families).unwrap()
+        );
+        for seed in 0..32 {
+            let mut legacy = RandomPolicy::new(seed);
+            let mut residual = RandomPolicy::new(seed);
+            legacy.activation.record(&retained_repair);
+            residual.activation.record(&retained_repair);
+            assert_eq!(
+                legacy.choose_compatibility(&full),
+                residual.choose_compatibility(&projected)
+            );
+            assert_eq!(legacy.rng, residual.rng);
+        }
+
+        let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(6, 7)));
+        let command = stock
+            .choose_view(&view, |mode| {
+                assert_eq!(mode, DecisionInputMode::StockOptional);
+                Ok((facts, projected))
+            })
+            .unwrap()
+            .unwrap();
+        assert!(compatibility_allows(&activation, &command));
+        assert!(full.contains(&command));
+    }
+
+    #[test]
+    fn stock_optional_attack_skips_compatibility_export() {
+        let mut sim = optional_sim(0, false);
+        let (attacker, target) = adjacent_enemy(&mut sim);
 
         let view = sim.player_view().unwrap();
         let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 4)));
         let command = stock
-            .choose_view(&view, || panic!("attack requested compatibility"))
+            .choose_view(&view, |_| panic!("attack requested compatibility"))
             .unwrap()
             .unwrap();
         assert_eq!(

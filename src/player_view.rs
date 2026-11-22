@@ -3,6 +3,7 @@ use crate::{
     MovementPoints,
     action_space::{
         ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, from_observation,
+        from_observation_with_indexes,
     },
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
@@ -13,6 +14,7 @@ use crate::{
     geography::Sight,
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
+    policy::DecisionInputMode,
     query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
@@ -20,7 +22,8 @@ use crate::{
     tactics::{Command as TacticalCommand, local_actions::Borrowed as LocalTactics},
     unit_orders::policy as unit_orders,
     visibility::{
-        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_with_rules,
+        Observation, intelligence::PlayerEntityKnowledge, known_player, observe_decision,
+        observe_with_rules,
     },
 };
 use std::sync::OnceLock;
@@ -234,6 +237,18 @@ impl<'g> PlayerView<'g> {
     /// Materialize all advertised action families and their availability.
     pub fn action_space(&self) -> Result<ActionSpace, Error> {
         Ok(self.action_space_for(&self.export()?))
+    }
+
+    pub(crate) fn stock_optional_actions(&self) -> Result<ActionSpace, Error> {
+        let mode = DecisionInputMode::StockOptional;
+        let observation = observe_decision(self.rules, self.game, self.actor, mode, None)
+            .map_err(Error::Invalid)?;
+        Ok(from_observation_with_indexes(
+            self.rules,
+            &observation,
+            None,
+            mode,
+        ))
     }
 
     pub(crate) fn action_space_for(&self, observation: &Observation) -> ActionSpace {

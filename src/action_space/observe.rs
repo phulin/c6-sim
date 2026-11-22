@@ -1,17 +1,22 @@
 use super::*;
-use crate::{policy::DecisionIndexes, rules::Ruleset};
+use crate::{
+    policy::{DecisionIndexes, DecisionInputMode},
+    rules::Ruleset,
+};
 
 /// Construct external choices from the supplied view. No Game, reconstructed
 /// board, hidden target lookup, validation oracle, or random draws are used.
 pub fn from_observation(rules: &Ruleset, o: &crate::visibility::Observation) -> ActionSpace {
-    from_observation_with_indexes(rules, o, None)
+    from_observation_with_indexes(rules, o, None, DecisionInputMode::Full)
 }
 
 pub(crate) fn from_observation_with_indexes(
     rules: &Ruleset,
     o: &crate::visibility::Observation,
     indexes: Option<&DecisionIndexes<'_, '_>>,
+    mode: DecisionInputMode,
 ) -> ActionSpace {
+    let include_borrowed = mode != DecisionInputMode::StockOptional;
     let mut out = ActionSpace {
         obligations: o.pending_obligations.clone(),
         ..ActionSpace::default()
@@ -79,18 +84,30 @@ pub(crate) fn from_observation_with_indexes(
             "Owned policy eligibility and slot context were not requested",
         );
     }
+    let harvest = include_borrowed
+        .then(|| crate::engine::observed_harvest_choices(rules, o))
+        .into_iter()
+        .flatten();
     out.extend_finite(
         crate::unit_economy::observed_upgrades(rules, o)
             .into_iter()
-            .chain(crate::engine::observed_harvest_choices(rules, o)),
+            .chain(harvest),
         &o.pending_obligations,
     );
-    super::domains::add_navigation(&mut out, rules, o);
+    if include_borrowed {
+        super::domains::add_navigation(&mut out, rules, o);
+    }
     super::domains::add_environment(&mut out, rules, o);
-    super::economy::add_city_economy(&mut out, rules, o);
+    if include_borrowed {
+        super::economy::add_city_economy(&mut out, rules, o);
+    }
     if o.domains.tactics.is_some() {
         out.families
-            .extend(crate::tactics::action_options(rules, o));
+            .extend(crate::tactics::action_options_with_ordinary_attacks(
+                rules,
+                o,
+                include_borrowed,
+            ));
     } else {
         missing(
             &mut out,
@@ -166,6 +183,18 @@ pub(crate) fn from_observation_with_indexes(
     out.families
         .extend(crate::espionage::action_options(rules, o));
     super::trade::add_trade(&mut out, rules, o);
+    if include_borrowed {
+        add_construction(&mut out, rules, o, indexes);
+    }
+    out
+}
+
+fn add_construction(
+    out: &mut ActionSpace,
+    rules: &Ruleset,
+    o: &crate::visibility::Observation,
+    indexes: Option<&DecisionIndexes<'_, '_>>,
+) {
     if let Some(facts) = &o.construction {
         if !facts
             .district_pricing
@@ -178,7 +207,7 @@ pub(crate) fn from_observation_with_indexes(
             })
         {
             missing(
-                &mut out,
+                out,
                 ActionDomain::Primitive,
                 "Owned district pricing context is missing or invalid",
             );
@@ -192,7 +221,7 @@ pub(crate) fn from_observation_with_indexes(
             })
         {
             missing(
-                &mut out,
+                out,
                 ActionDomain::Primitive,
                 "Owned Trader acquisition capacity context is missing",
             );
@@ -209,19 +238,18 @@ pub(crate) fn from_observation_with_indexes(
             .any(|(id, c)| c.owned.is_some() && !facts.cities.contains_key(id))
         {
             missing(
-                &mut out,
+                out,
                 ActionDomain::Primitive,
                 "An owned city construction context is missing",
             );
         }
     } else {
         missing(
-            &mut out,
+            out,
             ActionDomain::Primitive,
             "Owned construction context was not requested",
         );
     }
-    out
 }
 pub(super) fn missing(out: &mut ActionSpace, domain: ActionDomain, reason: &str) {
     if !out.unavailable_domains.iter().any(|m| m.domain == domain) {

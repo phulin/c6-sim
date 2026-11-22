@@ -52,7 +52,12 @@ pub(crate) fn revealed_resource<'a>(
     (!hidden || crate::culture::resource_revealed(game, actor, key)).then_some(key)
 }
 
-pub(crate) fn observe(rules: &Ruleset, game: &Game, view: &Observation) -> Facts {
+pub(crate) fn observe(
+    rules: &Ruleset,
+    game: &Game,
+    view: &Observation,
+    include_placement: bool,
+) -> Facts {
     let actor = view.player_id;
     let mut facts = Facts {
         clear_allowed: [Feature::Woods, Feature::Rainforest, Feature::Marsh]
@@ -105,7 +110,7 @@ pub(crate) fn observe(rules: &Ruleset, game: &Game, view: &Observation) -> Facts
         if unrestricted(game, plot) {
             facts.unrestricted_sites.insert(plot);
         }
-        if !construction_targets.contains(&plot) {
+        if !include_placement || !construction_targets.contains(&plot) {
             continue;
         }
         let Some(tile) = view.known_tiles.get(&plot) else {

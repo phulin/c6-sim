@@ -81,7 +81,8 @@ impl Simulator {
     /// Returns `Error::GameOver` when play has ended and `Error::Invalid`
     /// if the active player's observation cannot be constructed.
     pub fn decision_frame(&self) -> Result<DecisionFrame, Error> {
-        let (observation, action_space) = decision_inputs(&self.rules, &self.game, true, None)?;
+        let (observation, action_space) =
+            decision_inputs(&self.rules, &self.game, DecisionInputMode::Full, None)?;
         Ok(DecisionFrame {
             observation,
             action_space,
@@ -95,13 +96,21 @@ pub(crate) struct DecisionIndexes<'a, 'r> {
     pub(crate) construction: ConstructionCatalog<'a, 'r>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DecisionInputMode {
+    Full,
+    Managed,
+    /// Stock major-player compatibility after borrowed mandatory checks.
+    StockOptional,
+}
+
 pub(crate) fn managed_decision_frame(
     game: &Game,
     compiled_rules: &DecisionRules<'_>,
     research: &Compiled,
 ) -> Result<DecisionFrame, Error> {
     let (observation, action_space) =
-        managed_decision_inputs(game, true, compiled_rules, research)?;
+        managed_decision_inputs(game, DecisionInputMode::Full, compiled_rules, research)?;
     Ok(DecisionFrame {
         observation,
         action_space,
@@ -112,13 +121,14 @@ pub(crate) fn self_play_inputs(
     game: &Game,
     compiled_rules: &DecisionRules<'_>,
     research: &Compiled,
+    mode: DecisionInputMode,
 ) -> Result<(Observation, ActionSpace), Error> {
-    managed_decision_inputs(game, false, compiled_rules, research)
+    managed_decision_inputs(game, mode, compiled_rules, research)
 }
 
 fn managed_decision_inputs(
     game: &Game,
-    include_display_fields: bool,
+    mode: DecisionInputMode,
     compiled_rules: &DecisionRules<'_>,
     research: &Compiled,
 ) -> Result<(Observation, ActionSpace), Error> {
@@ -127,32 +137,21 @@ fn managed_decision_inputs(
         unit_types: &compiled_rules.units,
         construction: ConstructionCatalog::new(compiled_rules),
     };
-    decision_inputs(
-        compiled_rules.installed(),
-        game,
-        include_display_fields,
-        Some(&indexes),
-    )
+    decision_inputs(compiled_rules.installed(), game, mode, Some(&indexes))
 }
 
 fn decision_inputs(
     rules: &Ruleset,
     game: &Game,
-    include_display_fields: bool,
+    mode: DecisionInputMode,
     indexes: Option<&DecisionIndexes<'_, '_>>,
 ) -> Result<(Observation, ActionSpace), Error> {
     if game.phase == Phase::Finished || game.world.winner.is_some() {
         return Err(Error::GameOver);
     }
-    let observation = observe_decision(
-        rules,
-        game,
-        game.active_player,
-        include_display_fields,
-        indexes,
-    )
-    .map_err(Error::Invalid)?;
-    let action_space = from_observation_with_indexes(rules, &observation, indexes);
+    let observation =
+        observe_decision(rules, game, game.active_player, mode, indexes).map_err(Error::Invalid)?;
+    let action_space = from_observation_with_indexes(rules, &observation, indexes, mode);
     Ok((observation, action_space))
 }
 
@@ -193,7 +192,9 @@ mod tests {
             (0, 0, 0, 0);
         for step in 0..BUDGET {
             let full = session.decision_frame().unwrap();
-            let (observation, actions) = session.self_play_inputs().unwrap();
+            let (observation, actions) = session
+                .self_play_inputs(DecisionInputMode::Managed)
+                .unwrap();
             assert_eq!(actions.obligations, full.obligations());
             let encoded_actions = serde_json::to_vec(&actions).unwrap();
             assert!(
@@ -313,7 +314,7 @@ mod tests {
             };
             let mut used_compatibility = false;
             let actual = selective_policy
-                .choose_view(&view, || {
+                .choose_view(&view, |_| {
                     used_compatibility = true;
                     Ok((observation, actions))
                 })
@@ -396,7 +397,7 @@ mod tests {
         let mut stock = StockPolicy::Random(super::super::RandomPolicy::with_budget(seed, 1));
         let expected = oracle.choose_frame(&frame);
         assert!(matches!(expected, Some(Command::FoundCity { .. })));
-        let no_export = || panic!("stock policy requested eager decision inputs");
+        let no_export = |_| panic!("stock policy requested eager decision inputs");
         assert_eq!(stock.choose_view(&view, no_export).unwrap(), expected);
         let StockPolicy::Random(policy) = &stock else {
             unreachable!();

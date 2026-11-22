@@ -5,7 +5,9 @@ mod frame;
 mod npc;
 mod required;
 pub use frame::DecisionFrame;
-pub(crate) use frame::{DecisionIndexes, managed_decision_frame, self_play_inputs};
+pub(crate) use frame::{
+    DecisionIndexes, DecisionInputMode, managed_decision_frame, self_play_inputs,
+};
 pub use npc::NpcPolicy;
 
 use crate::action_space::{ActionFamily, ActionSpace};
@@ -88,7 +90,7 @@ impl Activation {
 /// cities, tracks, and categories their own weights independent of item count.
 ///
 /// For optional actions from a borrowed view, the policy draws an action kind,
-/// then an owned unit or a city and purchase group, then a selectable order.
+/// then an owned unit, city, or purchase group, then a selectable order.
 /// Empty choices are removed from subsequent draws for that decision. The
 /// compatibility kind covers remaining advertised families, including End Turn,
 /// which is forced at the action budget. This schedule is seeded and deterministic.
@@ -189,7 +191,13 @@ impl RandomPolicy {
 }
 impl Policy for RandomPolicy {
     fn choose_view(&mut self, view: &PlayerView<'_>) -> Result<Option<Command>, Error> {
-        self.choose_stock_view(view, || view.action_space())
+        self.choose_stock_view(view, || {
+            if view.obligations().is_empty() {
+                view.stock_optional_actions()
+            } else {
+                view.action_space()
+            }
+        })
     }
 
     fn choose_frame(&mut self, frame: &DecisionFrame) -> Option<Command> {
@@ -224,13 +232,20 @@ impl StockPolicy {
     fn choose_view(
         &mut self,
         view: &PlayerView<'_>,
-        legacy_inputs: impl FnOnce() -> Result<(Observation, ActionSpace), Error>,
+        legacy_inputs: impl FnOnce(DecisionInputMode) -> Result<(Observation, ActionSpace), Error>,
     ) -> Result<Option<Command>, Error> {
         match self {
-            Self::Random(policy) => {
-                policy.choose_stock_view(view, || legacy_inputs().map(|(_, actions)| actions))
+            Self::Random(policy) => policy.choose_stock_view(view, || {
+                let mode = if view.obligations().is_empty() {
+                    DecisionInputMode::StockOptional
+                } else {
+                    DecisionInputMode::Managed
+                };
+                legacy_inputs(mode).map(|(_, actions)| actions)
+            }),
+            Self::Npc(policy) => {
+                policy.choose_stock_view(view, || legacy_inputs(DecisionInputMode::Managed))
             }
-            Self::Npc(policy) => policy.choose_stock_view(view, legacy_inputs),
         }
     }
 }
@@ -268,7 +283,7 @@ mod borrowed_research_tests {
             let view = session.player_view().unwrap();
             assert_eq!(view.obligations().len(), remaining);
             let command = borrowed
-                .choose_view(&view, || {
+                .choose_view(&view, |_| {
                     panic!("research requested a compatibility export")
                 })
                 .unwrap()
@@ -341,7 +356,7 @@ fn run_self_play_inner(
         let command = policies
             .get_mut(&player)
             .unwrap()
-            .choose_view(&view, || session.self_play_inputs())
+            .choose_view(&view, |mode| session.self_play_inputs(mode))
             .map_err(|error| error.to_string())?;
         if starts_activation {
             session.next_policy_seed();
