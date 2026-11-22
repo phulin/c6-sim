@@ -257,13 +257,16 @@ pub(super) fn credit_desertifiable_fertility(
     food: i32,
     production: i32,
 ) {
-    let credited_food = food.min(500i32.saturating_sub(hazard.fertility.food).max(0));
-    let credited_production =
+    let before = hazard.fertility;
+    credit_fertility(hazard, food, production);
+    hazard.desertifiable_fertility.food += hazard.fertility.food - before.food;
+    hazard.desertifiable_fertility.production += hazard.fertility.production - before.production;
+}
+
+pub(super) fn credit_fertility(hazard: &mut HazardMetadata, food: i32, production: i32) {
+    hazard.fertility.food += food.min(500i32.saturating_sub(hazard.fertility.food).max(0));
+    hazard.fertility.production +=
         production.min(500i32.saturating_sub(hazard.fertility.production).max(0));
-    hazard.fertility.food += credited_food;
-    hazard.fertility.production += credited_production;
-    hazard.desertifiable_fertility.food += credited_food;
-    hazard.desertifiable_fertility.production += credited_production;
 }
 
 #[derive(Clone, Copy)]
@@ -333,15 +336,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         DisasterKind::Storm => query::is_water(p),
         DisasterKind::Hurricane => p.terrain == Terrain::Ocean,
         DisasterKind::Volcano => super::volcanoes::natural_eruption_eligible(game, id),
-        DisasterKind::ForestFire => {
-            matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
-                && game
-                    .systems
-                    .environment
-                    .hazards
-                    .get(&id)
-                    .is_none_or(|h| h.fire_until <= game.turn)
-        }
+        DisasterKind::ForestFire => forest_fires::can_ignite(game, id),
         DisasterKind::Blizzard => matches!(p.terrain, Terrain::Tundra | Terrain::Snow),
         DisasterKind::Sandstorm => p.terrain == Terrain::Desert,
         DisasterKind::Tornado => matches!(p.terrain, Terrain::Grassland | Terrain::Plains),
@@ -379,8 +374,8 @@ fn candidates(game: &Game, include_volcanoes: bool) -> Vec<(DisasterKind, PlotId
     }
     result
 }
-/// Footprint at ordinary severity. Forest fires follow connected woodland,
-/// while drought and moving weather use bounded footprints around the center.
+/// Initial footprint at ordinary severity. Active fires and moving weather
+/// resolve their later spread separately.
 pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
     if kind == DisasterKind::Flood {
         return river_flood(game, epicenter, 2).0;
@@ -394,73 +389,25 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
     if let Some(storm) = kind.storm_profile(2) {
         return storm.footprint(game, epicenter);
     }
-    let mut ids = BTreeSet::from([epicenter]);
     if kind == DisasterKind::ForestFire {
-        let mut frontier = vec![epicenter];
-        while let Some(id) = frontier.pop() {
-            for n in game.board.neighbors(id) {
-                if ids.len() >= 12 {
-                    break;
-                }
-                let eligible = game.board.get(n).is_some_and(|p| {
-                    matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
-                });
-                if eligible && ids.insert(n) {
-                    frontier.push(n);
-                }
-            }
-        }
-    } else {
-        ids.extend(game.board.neighbors(epicenter));
+        return forest_fires::can_ignite(game, epicenter)
+            .then_some(epicenter)
+            .into_iter()
+            .collect();
     }
+    let mut ids = BTreeSet::from([epicenter]);
+    ids.extend(game.board.neighbors(epicenter));
     ids.into_iter()
         .filter(|id| {
             game.board.get(*id).is_some_and(|p| match kind {
                 DisasterKind::Drought => drought_terrain(p),
-                DisasterKind::ForestFire => {
-                    matches!(p.feature, Some(Feature::Woods | Feature::Rainforest))
-                }
                 _ => true,
             })
         })
         .collect()
 }
 pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
-    let fires: Vec<_> = game
-        .systems
-        .environment
-        .hazards
-        .iter()
-        .filter(|(_, h)| h.fire_until > 0 && h.fire_until <= game.turn)
-        .map(|(id, _)| *id)
-        .collect();
-    for id in fires {
-        let h = game.systems.environment.hazards.get_mut(&id).unwrap();
-        h.fire_until = 0;
-        h.fertility.food += 100;
-        h.fertility.production += 100;
-    }
-    let burning: BTreeSet<_> = game
-        .systems
-        .environment
-        .hazards
-        .iter()
-        .filter(|(_, h)| h.fire_until > game.turn)
-        .map(|(id, _)| *id)
-        .collect();
-    for (_, u) in game.units.iter_mut() {
-        if burning.contains(&u.plot) {
-            u.hp -= 20;
-        }
-    }
-    let dead: Vec<_> = game
-        .units
-        .iter()
-        .filter_map(|(id, u)| (u.hp <= 0).then_some(id))
-        .collect();
-    for id in dead {
-        crate::lifecycle::remove_unit(rules, game, id);
-    }
+    forest_fires::advance(rules, game);
     let weather = std::mem::take(&mut game.systems.environment.weather);
     for mut w in weather {
         if w.remaining == 0 {

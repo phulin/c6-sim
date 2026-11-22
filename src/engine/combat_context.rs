@@ -12,6 +12,7 @@ pub fn terrain_defense(game: &Game, plot: PlotId) -> i32 {
         3 * i32::from(p.hills)
             + match p.feature {
                 Some(Feature::Woods | Feature::Rainforest) => 3,
+                Some(feature) if feature.is_fire_affected() => 3,
                 Some(Feature::Marsh | Feature::Floodplains) => -2,
                 _ => 0,
             }

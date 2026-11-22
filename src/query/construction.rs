@@ -391,6 +391,13 @@ fn check_feature_clearing(
 ) -> Result<(), String> {
     require(
         map.check(plot, |tile| {
+            !tile.feature.is_some_and(Feature::is_fire_affected)
+        }),
+        "wait for vegetation to regrow before construction",
+        uncertain,
+    )?;
+    require(
+        map.check(plot, |tile| {
             preserve_feature
                 || tile.feature.is_none_or(|feature| {
                     (crate::feature_removal::definition(feature).is_none()

@@ -696,8 +696,16 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
         DisasterKind::Hurricane,
         DisasterKind::NuclearAccident,
     ] {
-        let (r, mut g, _, c, d) = fixture();
-        let plot = g.cities.get(c).unwrap().plot;
+        let (r, mut g, owner, c, d) = fixture();
+        let center = g.cities.get(c).unwrap().plot;
+        let plot = if kind == DisasterKind::ForestFire {
+            let forest = g.board.neighbors(center)[0];
+            g.cities.get_mut(c).unwrap().territory.insert(forest);
+            g.board.get_mut(forest).unwrap().owner = Some(owner);
+            forest
+        } else {
+            center
+        };
         let terrain = match kind {
             DisasterKind::Blizzard => Terrain::Snow,
             DisasterKind::Sandstorm => Terrain::Desert,
@@ -723,8 +731,8 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
         g.systems
             .environment
             .hazards
-            .get_mut(&plot)
-            .unwrap()
+            .entry(plot)
+            .or_default()
             .volcano = true;
         g.districts
             .get_mut(d)
@@ -754,6 +762,9 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
                     .pillaged
             );
             assert!(!g.districts.get(d).unwrap().pillaged);
+        } else if kind == DisasterKind::ForestFire {
+            let city = g.cities.get(c).unwrap();
+            assert_eq!((city.hp, city.population, city.food), (200, 5, 1000));
         } else {
             assert!(g.cities.get(c).unwrap().hp < 200);
         }
@@ -785,11 +796,20 @@ fn dam_egypt_and_unit_civilization_immunity_block_damage() {
 #[test]
 fn forest_fire_duration_and_snapshot_rng_are_stable() {
     let (r, mut g, _, c, _) = fixture();
-    let plot = g.cities.get(c).unwrap().plot;
-    g.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
+    let plot = g.board.neighbors(g.cities.get(c).unwrap().plot)[0];
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.terrain = Terrain::Plains;
+    tile.feature = Some(Feature::Woods);
+    g.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .lowland = None;
     resolve_disaster(&r, &mut g, DisasterKind::ForestFire, plot, 1);
     assert_eq!(g.systems.environment.hazards[&plot].fire_until, g.turn + 3);
     g.turn += 3;
+    g.rng.gameplay = c6_sim::rng::Rng::new(0);
     let mut copy: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
     on_round(&r, &mut g);
     on_round(&r, &mut copy);
@@ -797,7 +817,12 @@ fn forest_fire_duration_and_snapshot_rng_are_stable() {
         serde_json::to_string(&g).unwrap(),
         serde_json::to_string(&copy).unwrap()
     );
-    assert!(g.systems.environment.hazards[&plot].fertility.production >= 100);
+    assert_eq!(
+        g.board.get(plot).unwrap().feature,
+        Some(Feature::BurntWoods)
+    );
+    assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 100);
+    assert_eq!(g.systems.environment.hazards[&plot].fertility.production, 0);
 }
 #[test]
 fn public_climate_threshold_table_and_irreversible_sea_levels() {
@@ -1408,6 +1433,9 @@ fn desertification_removes_capped_credits_and_preserves_regrowth_and_great_bath_
     game.turn = 4;
     game.rng.gameplay = c6_sim::rng::Rng::new(0);
     on_round(&rules, &mut game);
+    game.turn = 7;
+    game.rng.gameplay = c6_sim::rng::Rng::new(0);
+    on_round(&rules, &mut game);
     let retained = Yields {
         food: 225,
         production: 375,
@@ -1464,7 +1492,8 @@ fn desertification_removes_capped_credits_and_preserves_regrowth_and_great_bath_
     game.world.wonders.insert("great_bath".into(), city);
     game.players.get_mut(actor).unwrap().visible.insert(target);
     game.systems.environment.climate_phase = 4;
-    game.seed = 2;
+    // Select a successful Phase V roll at the round the fire has fully regrown.
+    game.seed = 17;
     resolve_disaster(&rules, &mut game, DisasterKind::Flood, target, 2);
     resolve_disaster(&rules, &mut game, DisasterKind::Tornado, target, 1);
     let before = Yields {

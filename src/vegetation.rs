@@ -3,8 +3,12 @@ use crate::model::{Feature, Game, OriginalVegetation, Plot, VegetationKind};
 
 pub(crate) fn initial(feature: Option<Feature>) -> OriginalVegetation {
     match feature {
-        Some(Feature::Woods) => OriginalVegetation::Intact(VegetationKind::Woods),
-        Some(Feature::Rainforest) => OriginalVegetation::Intact(VegetationKind::Rainforest),
+        Some(Feature::Woods | Feature::BurningWoods | Feature::BurntWoods) => {
+            OriginalVegetation::Intact(VegetationKind::Woods)
+        }
+        Some(Feature::Rainforest | Feature::BurningRainforest | Feature::BurntRainforest) => {
+            OriginalVegetation::Intact(VegetationKind::Rainforest)
+        }
         Some(Feature::Marsh) => OriginalVegetation::Intact(VegetationKind::Marsh),
         _ => OriginalVegetation::Absent,
     }

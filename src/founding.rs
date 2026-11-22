@@ -17,6 +17,7 @@ pub enum Blocker {
     NoMovement,
     NaturalWonder,
     Fallout,
+    ForestFire,
     FeatureClearingBanned,
     InvalidLocation,
     CitySpacing,
@@ -30,6 +31,7 @@ impl Blocker {
             Self::NoMovement => "unit cannot found a city without movement",
             Self::NaturalWonder => "natural wonder cannot host a city",
             Self::Fallout => "clean fallout before founding",
+            Self::ForestFire => "wait for vegetation to regrow before founding",
             Self::FeatureClearingBanned => "feature clearing banned by World Congress",
             Self::InvalidLocation => "invalid city location",
             Self::CitySpacing => {
@@ -77,6 +79,11 @@ pub(crate) fn assess(
         Some(Blocker::Fallout)
     } else if let Some(tile) = game.board.get(u.plot) {
         if tile
+            .feature
+            .is_some_and(crate::model::Feature::is_fire_affected)
+        {
+            Some(Blocker::ForestFire)
+        } else if tile
             .feature
             .is_some_and(|f| !crate::congress::feature_clear_allowed(game, f))
         {

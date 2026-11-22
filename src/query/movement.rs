@@ -201,7 +201,12 @@ fn step_cost(
         MovementPoints::from_whole(
             base + i32::from(step.to.hills && !profile.ignores_hills)
                 + wonder_surcharge(step.natural_wonder)
-                + i32::from(wooded(step.to) || step.to.feature == Some(Feature::Marsh)),
+                + i32::from(
+                    wooded(step.to)
+                        || step.to.feature.is_some_and(|feature| {
+                            feature == Feature::Marsh || feature.is_fire_affected()
+                        }),
+                ),
         )
     };
     StepCost {

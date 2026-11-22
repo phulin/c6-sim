@@ -85,6 +85,18 @@ pub enum Feature {
     Reef,
     Oasis,
     Geothermal,
+    BurningWoods,
+    BurningRainforest,
+    BurntWoods,
+    BurntRainforest,
+}
+impl Feature {
+    pub(crate) fn is_fire_affected(self) -> bool {
+        matches!(
+            self,
+            Self::BurningWoods | Self::BurningRainforest | Self::BurntWoods | Self::BurntRainforest
+        )
+    }
 }
 /// Original clearable vegetation, independent of the current feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

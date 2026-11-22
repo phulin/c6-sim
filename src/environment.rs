@@ -9,6 +9,7 @@ use std::ops::RangeInclusive;
 mod disasters;
 pub use disasters::*;
 mod ages;
+mod forest_fires;
 mod power;
 mod reactors;
 mod volcanoes;
@@ -99,6 +100,8 @@ pub struct HazardMetadata {
     pub drought_until: u32,
     #[serde(default)]
     pub fire_until: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub fire_regrowth_until: u32,
     #[serde(default)]
     pub fallout_until: u32,
     pub flooded: bool,
@@ -695,6 +698,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     {
         return Vec::new();
     }
+    forest_fires::settle_units(rules, game, actor);
     reactors::advance_reactors(rules, game, actor);
     if let Some(city) = settle_power(rules, game, actor) {
         historic_moment(game, actor, HistoricMoment::PowerConnected { city });
@@ -814,6 +818,10 @@ pub fn resolve_disaster(
     let severity = severity.clamp(1, 3);
     if kind == DisasterKind::NuclearAccident {
         reactors::resolve_accident(rules, game, epicenter, severity);
+        return;
+    }
+    if kind == DisasterKind::ForestFire {
+        forest_fires::resolve(rules, game, epicenter, severity);
         return;
     }
     let (affected, flood_protection) = if kind == DisasterKind::Flood {
@@ -979,9 +987,9 @@ fn resolve_disaster_footprint(
             }
             d.pillaged = true;
         }
-        if !infrastructure_immune
-            && (kind == DisasterKind::Volcano && severity == 3 || kind == DisasterKind::ForestFire)
-        {
+        let volcanic_destruction =
+            !infrastructure_immune && kind == DisasterKind::Volcano && severity == 3;
+        if volcanic_destruction {
             if !p
                 .improvement
                 .as_ref()
@@ -989,13 +997,17 @@ fn resolve_disaster_footprint(
             {
                 p.improvement = None;
             }
-            if kind != DisasterKind::ForestFire && p.feature != Some(Feature::Floodplains) {
+            if p.feature != Some(Feature::Floodplains) {
                 crate::vegetation::remove(p);
             }
         }
         let h = game.systems.environment.hazards.entry(id).or_default();
         if kind == DisasterKind::Volcano {
             h.volcanic_soil = true;
+        }
+        if volcanic_destruction {
+            h.fire_until = 0;
+            h.fire_regrowth_until = 0;
         }
         if kind == DisasterKind::Flood {
             h.river_floods = h.river_floods.saturating_add(1);
@@ -1011,11 +1023,6 @@ fn resolve_disaster_footprint(
                 let duration = standard_turns.saturating_mul(speed) / 100;
                 let end = game.turn.saturating_add(duration.max(1));
                 h.drought_until = h.drought_until.max(end);
-            }
-            DisasterKind::ForestFire => {
-                if !protected {
-                    h.fire_until = game.turn.saturating_add(3);
-                }
             }
             DisasterKind::Flood if climate_phase < 4 => {
                 let fertility = if dam_protected || bath_protected {
@@ -1041,11 +1048,7 @@ fn resolve_disaster_footprint(
         if kind != DisasterKind::Drought
             && !protected
             && storm.is_none_or(|profile| profile.severe)
-            && let Some(cid) = p.city.or(if kind == DisasterKind::ForestFire {
-                owning_city
-            } else {
-                None
-            })
+            && let Some(cid) = p.city
             && cities_hit.insert(cid)
             && let Some(city) = game.cities.get_mut(cid)
         {
@@ -1152,6 +1155,7 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             h.volcanic_soil = false;
             h.drought_until = 0;
             h.fire_until = 0;
+            h.fire_regrowth_until = 0;
             p.terrain = Terrain::Coast;
             crate::vegetation::remove(p);
             p.resource = None;
@@ -1326,8 +1330,14 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (id, h) in &game.systems.environment.hazards {
-        if game.board.get(*id).is_none() || h.lowland.is_some_and(|n| !(1..=3).contains(&n)) {
+        let Some(tile) = game.board.get(*id) else {
             return Err("invalid environment hazard metadata".into());
+        };
+        if h.lowland.is_some_and(|n| !(1..=3).contains(&n)) {
+            return Err("invalid environment hazard metadata".into());
+        }
+        if !forest_fires::valid_deadlines(game.turn, tile, h) {
+            return Err("forest fire deadline does not match tile state".into());
         }
     }
     let state = &game.systems.environment;
@@ -1337,6 +1347,16 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         .any(|(&id, &until)| until == 0 || !volcanoes::ordinary_volcano(game, id))
     {
         return Err("invalid volcano activity metadata".into());
+    }
+    if game.board.ids().any(|id| {
+        game.board
+            .get(id)
+            .unwrap()
+            .feature
+            .is_some_and(Feature::is_fire_affected)
+            && !state.hazards.contains_key(&id)
+    }) {
+        return Err("forest fire tile is missing hazard metadata".into());
     }
     validate_dispatches(game)?;
     if state.speed_percent > 1000

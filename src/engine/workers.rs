@@ -322,6 +322,9 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
     if !ready || u.owner != actor || u.movement.is_empty() || u.charges == 0 {
         return Err("worker needs a charge and movement without pending orders".into());
     }
+    if tile.feature.is_some_and(Feature::is_fire_affected) {
+        return Err("wait for vegetation to regrow before working this tile".into());
+    }
     if !unrestricted
         || (tile.owner != Some(actor)
             && !(matches!(command, Command::RepairTile { .. })

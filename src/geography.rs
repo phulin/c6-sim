@@ -812,6 +812,7 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
             score += match t.feature {
                 Some(Feature::Woods | Feature::Oasis) => 1,
                 Some(Feature::Rainforest | Feature::Marsh | Feature::Floodplains) => -1,
+                Some(feature) if feature.is_fire_affected() => -1,
                 _ => 0,
             };
             if let Some(i) = &t.improvement
