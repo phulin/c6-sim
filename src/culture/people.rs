@@ -3221,6 +3221,22 @@ pub fn city_great_people_points(
     }
     points
 }
+
+fn operating_building_counts<'a>(game: &'a Game, player: &Player) -> BTreeMap<&'a str, usize> {
+    let mut counts = BTreeMap::new();
+    for building in player
+        .cities
+        .iter()
+        .filter_map(|city| game.cities.get(*city))
+        .flat_map(|city| &city.districts)
+        .filter_map(|district| game.districts.get(*district))
+        .flat_map(District::operating_buildings)
+    {
+        *counts.entry(building.as_str()).or_default() += 1;
+    }
+    counts
+}
+
 pub fn great_people_points_per_turn(
     rules: &Ruleset,
     game: &Game,
@@ -3237,35 +3253,30 @@ pub fn great_people_points_per_turn(
     }
     let mut percent = 100
         + crate::government::abilities(rules, game, actor).map_or(0, |a| a.great_people_percent);
-    for effect in crate::ordinary_content::active_policy_effects(rules, game, actor) {
+    let mut building_counts = None;
+    for effect in active_policy_effects(rules, game, actor) {
         match effect {
-            crate::ordinary_content::PolicyEffect::GreatPeople {
+            PolicyEffect::GreatPeople {
                 class,
                 flat,
                 building: None,
             } => *points.entry(*class).or_default() += flat,
-            crate::ordinary_content::PolicyEffect::GreatPeople {
+            PolicyEffect::GreatPeople {
                 class,
                 flat,
                 building: Some(key),
             } => {
-                let count = game
-                    .districts
+                let count: usize = building_counts
+                    .get_or_insert_with(|| operating_building_counts(game, p))
                     .iter()
-                    .filter(|(_, d)| owned(game, actor, d.city))
-                    .flat_map(|(_, d)| d.operating_buildings())
-                    .filter(|building| {
-                        crate::civilization::is_kind(
-                            rules,
-                            crate::civilization::ContentKind::Building,
-                            building,
-                            key,
-                        )
+                    .filter_map(|(&actual, &count)| {
+                        civilization::is_kind(rules, ContentKind::Building, actual, key)
+                            .then_some(count)
                     })
-                    .count();
+                    .sum();
                 *points.entry(*class).or_default() += flat * count as i32;
             }
-            crate::ordinary_content::PolicyEffect::GreatPeoplePercent(n) => percent += n,
+            PolicyEffect::GreatPeoplePercent(n) => percent += n,
             _ => {}
         }
     }

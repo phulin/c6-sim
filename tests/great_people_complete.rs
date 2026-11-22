@@ -1531,6 +1531,133 @@ fn immutable_gpp_metadata_and_city_modifiers_use_individual_building_rates() {
     let _ = culture::great_people_points_per_turn(&r, &g, actor);
     assert_eq!(g.rng, before);
 }
+
+#[test]
+fn building_policy_points_stack_for_operating_ancestors_and_follow_city_transfer() {
+    use c6_sim::{
+        civilization::{ContentKind, UniqueContent},
+        ordinary_content::PolicyEffect::{GreatPeople, GreatPeoplePercent},
+        rules::PolicyDef,
+    };
+
+    let (mut rules, mut game, capital) = fixture();
+    let actor = PlayerId(0);
+    let recipient = PlayerId(1);
+    let player = game.players.get_mut(recipient).unwrap();
+    player.civilization = "greece".into();
+    player.leader = rules.civilizations["greece"].default_leader.clone();
+
+    let mut university = rules.buildings["university"].clone();
+    university.great_people_points.clear();
+    for (key, parent, civilization) in [
+        ("university_parent", "university", "rome"),
+        ("university_child", "university_parent", "rome"),
+        ("university_sibling", "university", "greece"),
+    ] {
+        rules.buildings.insert(key.into(), university.clone());
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                kind: ContentKind::Building,
+                civilization: Some(civilization.into()),
+                leader: None,
+                replaces: Some(parent.into()),
+                constructible: true,
+            },
+        );
+    }
+
+    let [center, campus_plot] = [PlotId(90), PlotId(91)];
+    let city = game.cities.insert(City {
+        owner: actor,
+        founder: actor,
+        plot: center,
+        population: 4,
+        territory: [center, campus_plot].into(),
+        ..City::default()
+    });
+    game.players.get_mut(actor).unwrap().cities.push(city);
+    for (kind, plot) in [("city_center", center), ("campus", campus_plot)] {
+        let district = game.districts.insert(District {
+            city,
+            kind: kind.into(),
+            plot,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(actor);
+        tile.district = Some(district);
+    }
+    game.board.get_mut(center).unwrap().city = Some(city);
+    let capital_campus = district(&game, capital, "campus");
+    let second_campus = district(&game, city, "campus");
+    for campus in [capital_campus, second_campus] {
+        game.districts
+            .get_mut(campus)
+            .unwrap()
+            .buildings
+            .install("university_child".into());
+    }
+
+    let points = |flat, building: Option<&str>| GreatPeople {
+        class: Class::Scientist,
+        flat,
+        building: building.map(str::to_owned),
+    };
+    let cards = [
+        (
+            "base_points",
+            vec![points(100, Some("university")), points(60, None)],
+        ),
+        (
+            "replacement_points",
+            vec![
+                points(200, Some("university_parent")),
+                points(400, Some("university_sibling")),
+                GreatPeoplePercent(50),
+            ],
+        ),
+    ];
+    for (key, effects) in cards {
+        rules.policies.insert(
+            key.into(),
+            PolicyDef {
+                effects,
+                ..PolicyDef::default()
+            },
+        );
+        for owner in [actor, recipient] {
+            game.players
+                .get_mut(owner)
+                .unwrap()
+                .policies
+                .insert(key.into());
+        }
+    }
+    for owner in [actor, recipient] {
+        configuration_fixture::neutral_government(&mut rules, &mut game, owner, [0, 2, 0, 0]);
+    }
+    let scientist_points = |game: &Game, owner| {
+        culture::great_people_points_per_turn(&rules, game, owner)[&Class::Scientist]
+    };
+    assert_eq!(scientist_points(&game, actor), 1290);
+    assert_eq!(scientist_points(&game, recipient), 90);
+
+    let campus = game.districts.get_mut(capital_campus).unwrap();
+    campus.buildings.set_pillaged("university_child", true);
+    assert_eq!(scientist_points(&game, actor), 840);
+    let campus = game.districts.get_mut(capital_campus).unwrap();
+    campus.buildings.set_pillaged("university_child", false);
+    campus.pillaged = true;
+    assert_eq!(scientist_points(&game, actor), 690);
+    game.districts.get_mut(capital_campus).unwrap().pillaged = false;
+
+    c6_sim::engine::transfer_city(&rules, &mut game, city, recipient).unwrap();
+    assert_eq!(scientist_points(&game, actor), 690);
+    assert_eq!(scientist_points(&game, recipient), 990);
+}
+
 #[test]
 fn mausoleum_charge_grant_and_revocation_are_explicit_and_idempotent() {
     let (r, mut g, c) = fixture();
