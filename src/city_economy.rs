@@ -798,13 +798,25 @@ pub fn advance_growth(
     credit_food(rules, game, city, amount)
 }
 
-/// Apply net food directly, using the same food bank and growth as turn yields.
-pub(crate) fn credit_food(
+pub(crate) fn credit_harvest_food(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
     amount: i32,
 ) -> Vec<String> {
+    let population = game.cities.get(city).unwrap().population;
+    let events = credit_food(rules, game, city, amount);
+    let new_population = game.cities.get(city).unwrap().population;
+    if new_population > population {
+        // Harvest overflow stops one whole Food short of another citizen.
+        let cap = (growth_threshold_for_game(game, new_population) - 100).max(0);
+        let c = game.cities.get_mut(city).unwrap();
+        c.food = c.food.min(cap);
+    }
+    events
+}
+
+fn credit_food(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Vec<String> {
     let threshold = growth_threshold_for_game(game, game.cities.get(city).unwrap().population);
     let c = game.cities.get_mut(city).unwrap();
     c.food = c.food.saturating_add(amount);

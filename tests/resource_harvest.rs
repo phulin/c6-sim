@@ -180,7 +180,32 @@ fn food_credits_bank_grows_once_keeps_overflow_and_preserves_feature_and_rng() {
 }
 
 #[test]
-fn custom_definition_drives_yield_and_large_food_overflow_uses_shared_growth() {
+fn rice_harvest_at_two_growth_thresholds_stops_one_food_short() {
+    let (mut sim, actor, city, builder, _) = fixture("rice");
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "magnus".into(),
+            city: Some(city),
+            established_turn: sim.game.turn,
+            ..Default::default()
+        });
+    let harvest = amount(&sim, actor, "rice") * 150 / 100;
+    let stored = 1500 + 2400 - harvest;
+    assert!((0..1500).contains(&stored));
+    sim.game.cities.get_mut(city).unwrap().food = stored;
+
+    sim.execute(actor, command(builder, city)).unwrap();
+
+    let c = sim.game.cities.get(city).unwrap();
+    assert_eq!((c.population, c.food), (2, 2300));
+}
+
+#[test]
+fn custom_definition_drives_yield_and_harvest_caps_large_food_overflow() {
     let (mut sim, actor, city, builder, plot) = fixture("rice");
     let mut rules = (*sim.rules).clone();
     let mut custom = rules.resources["rice"].clone();
@@ -192,13 +217,11 @@ fn custom_definition_drives_yield_and_large_food_overflow_uses_shared_growth() {
     rules.resources.insert("custom_crop".into(), custom);
     sim.rules = Arc::new(rules);
     sim.game.board.get_mut(plot).unwrap().resource = Some("custom_crop".into());
-    let grant = amount(&sim, actor, "custom_crop");
-    let threshold = city_economy::growth_threshold(1);
     sim.execute(actor, command(builder, city)).unwrap();
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.population, 2);
-    assert_eq!(c.food, grant - threshold);
-    assert!(c.food > city_economy::growth_threshold(2));
+    assert_eq!(city_economy::growth_threshold_for_game(&sim.game, 2), 2400);
+    assert_eq!(c.food, 2300);
 }
 
 #[test]

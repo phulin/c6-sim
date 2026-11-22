@@ -383,7 +383,9 @@ pub(super) fn credit_yield(
     match kind {
         HarvestYield::Food => {
             let population = game.cities.get(city).unwrap().population;
-            events.extend(crate::city_economy::credit_food(rules, game, city, amount));
+            events.extend(crate::city_economy::credit_harvest_food(
+                rules, game, city, amount,
+            ));
             if game.cities.get(city).unwrap().population != population {
                 crate::religion::on_population_changed(game, city, population);
             }
