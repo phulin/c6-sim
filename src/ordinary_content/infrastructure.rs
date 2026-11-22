@@ -718,6 +718,7 @@ pub fn spy_building_offense(game: &Game, actor: PlayerId) -> i32 {
 }
 /// Consulate security in its own city and the owner's cities with Encampments.
 /// The Diplomatic Quarter's separate district-adjacency protection belongs to espionage.
+/// This rules-free helper retains the exact-kind lookup used by existing callers.
 pub fn spy_city_security(game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
@@ -727,7 +728,19 @@ pub fn spy_city_security(game: &Game, city: CityId) -> i32 {
         .iter()
         .filter_map(|id| game.districts.get(*id))
         .any(|d| !d.pillaged && d.kind == "encampment");
-    active_spy_infrastructure(game, c.owner)
+    consulate_security(game, city, c.owner, encampment)
+}
+
+pub(crate) fn spy_city_security_with_rules(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(c) = game.cities.get(city) else {
+        return 0;
+    };
+    let encampment = city_condition(rules, game, city, &CityCondition::District("encampment"));
+    consulate_security(game, city, c.owner, encampment)
+}
+
+fn consulate_security(game: &Game, city: CityId, owner: PlayerId, encampment: bool) -> i32 {
+    active_spy_infrastructure(game, owner)
         .filter_map(|(source, effect)| match effect {
             InfrastructureEffect::EnemySpyLevel(levels) if source == city || encampment => {
                 Some(levels)

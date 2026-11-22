@@ -4,9 +4,10 @@ use crate::{
     diplomacy::CityStateCategory,
     modifier::{
         CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, NationalYieldPercent,
-        RecipientKind, RecipientLocation, WonderChannel, city_modifiers, city_policy_effects,
-        live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
-        plot_policy_modifiers, wonder_plot_amenities,
+        RecipientKind, RecipientLocation, SpyOperationRecipient, WonderChannel, city_modifiers,
+        city_policy_effects, live_suzerain_count, national_policy_yield_percent,
+        national_policy_yields, plot_modifiers, plot_policy_modifiers, spy_policy_adjustment,
+        wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -1053,37 +1054,18 @@ pub fn spaceport_resource_and_power(rules: &Ruleset, game: &Game, city: CityId) 
     }
 }
 pub fn spy_offensive_levels(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::SpyOffense(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum()
+    spy_policy_adjustment(rules, game, actor, SpyOperationRecipient::OffensiveCheck)
 }
 pub fn spy_defensive_levels(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::SpyDefense(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum()
+    spy_policy_adjustment(
+        rules,
+        game,
+        actor,
+        SpyOperationRecipient::ForeignOperationInCity,
+    )
 }
 pub fn spy_duration_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::SpyTimePercent(n) = e {
-                Some(n)
-            } else {
-                None
-            }
-        })
-        .sum()
+    spy_policy_adjustment(rules, game, actor, SpyOperationRecipient::MissionDuration)
 }
 pub fn spy_extra_boost(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::ExtraUndetectedTechBoost)

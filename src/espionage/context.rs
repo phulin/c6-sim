@@ -17,7 +17,7 @@ pub(super) fn offensive_context(
     game: &Game,
     id: UnitId,
     spy: &Spy,
-    city: CityId,
+    op: &Operation,
 ) -> SecurityContext {
     let quartermaster = has_home_promotion(game, spy.owner, Promotion::Quartermaster, id);
     SecurityContext {
@@ -26,14 +26,15 @@ pub(super) fn offensive_context(
                 game, spy.owner,
             ))
             + crate::ordinary_content::spy_offensive_levels(rules, game, spy.owner)
-            + crate::ordinary_content::spy_building_offense(game, spy.owner),
+            + crate::ordinary_content::spy_building_offense(game, spy.owner)
+            + crate::congress::mission_levels(game, op.mission),
         sources: spy.sources_until > game.turn
             || game
                 .systems
                 .espionage
                 .sources
                 .get(&spy.owner)
-                .and_then(|cities| cities.get(&city))
+                .and_then(|cities| cities.get(&op.city))
                 .is_some_and(|sources| sources.until > game.turn),
         ..SecurityContext::default()
     }
@@ -125,17 +126,23 @@ pub(super) fn covering_counterspies(
         .collect()
 }
 
-pub(super) fn actual_defense(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    owner: PlayerId,
-    target: Option<DistrictId>,
-) -> i32 {
+pub(super) fn actual_defense(rules: &Ruleset, game: &Game, actor: PlayerId, op: &Operation) -> i32 {
+    let Operation {
+        city,
+        owner,
+        district,
+        mission,
+    } = *op;
+    if mission == Mission::Counterspy
+        || owner == actor
+        || game.cities.get(city).is_none_or(|c| c.owner != owner)
+    {
+        return 0;
+    }
     let polygraph = game.systems.espionage.spies.values().any(|spy| {
         spy.owner == owner && spy.promotions.contains(&Promotion::Polygraph) && home_agent(spy)
     });
-    let plot = target_plot(game, city, target);
+    let plot = target_plot(game, city, district);
     let quarter = game.districts.iter().any(|(_, d)| {
         d.kind == "diplomatic_quarter"
             && crate::production::district_operational(d)
@@ -144,7 +151,7 @@ pub(super) fn actual_defense(
     });
     i32::from(polygraph)
         + 2 * i32::from(quarter)
-        + crate::ordinary_content::spy_city_security(game, city)
+        + crate::ordinary_content::spy_city_security_with_rules(rules, game, city)
         + crate::ordinary_content::spy_defensive_levels(rules, game, owner)
         + crate::diplomacy::spy_defense_levels(game, city)
 }

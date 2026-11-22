@@ -282,6 +282,10 @@ pub enum Value {
     },
     /// Whole units of a Strategic Resource produced per eligible deposit each turn.
     StrategicResourceIncome(i32),
+    /// Whole effective ranks during a spy check, relative to the recipient's side.
+    SpyRank(i32),
+    /// Percentage points applied to a spy mission's start-time clock.
+    SpyMissionDuration(i32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,6 +410,8 @@ impl WonderChannel {
                     | Value::UnitGoldMaintenanceSurcharge(_)
                     | Value::PillageReward { .. }
                     | Value::StrategicResourceIncome(_)
+                    | Value::SpyRank(_)
+                    | Value::SpyMissionDuration(_)
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
@@ -768,6 +774,8 @@ impl Values {
             | Value::ItemProduction { .. }
             | Value::PillageReward { .. }
             | Value::StrategicResourceIncome(_)
+            | Value::SpyRank(_)
+            | Value::SpyMissionDuration(_)
             | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);

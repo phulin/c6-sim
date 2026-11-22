@@ -252,16 +252,21 @@ pub fn success_probability(
     game: &Game,
     id: UnitId,
     mission: Mission,
-    _district: Option<DistrictId>,
+    district: Option<DistrictId>,
 ) -> u8 {
     let Some(spy) = game.systems.espionage.spies.get(&id) else {
         return 0;
     };
-    let Some((city, _)) = location(&spy.status) else {
+    let Some((city, owner)) = location(&spy.status) else {
         return 0;
     };
-    let mut context = offensive_context(rules, game, id, spy, city);
-    context.offensive_levels += crate::congress::mission_levels(game, mission);
+    let op = Operation {
+        city,
+        owner,
+        mission,
+        district,
+    };
+    let context = offensive_context(rules, game, id, spy, &op);
     probability(spy, mission, context)
 }
 
@@ -273,9 +278,8 @@ fn resolve_offense(rules: &Ruleset, game: &mut Game, id: UnitId, op: Operation) 
         .iter()
         .copied()
         .max_by_key(|&(id, level)| (level, std::cmp::Reverse(id)));
-    let mut context = offensive_context(rules, game, id, spy, op.city);
-    context.offensive_levels += crate::congress::mission_levels(game, op.mission);
-    context.defensive_levels = actual_defense(rules, game, op.city, op.owner, op.district);
+    let mut context = offensive_context(rules, game, id, spy, &op);
+    context.defensive_levels = actual_defense(rules, game, actor, &op);
     context.counterspy_levels = strongest.map_or(0, |(_, level)| level);
     let chance = probability(spy, op.mission, context);
     let passed = game.rng.gameplay.below(100).unwrap() < u32::from(chance);

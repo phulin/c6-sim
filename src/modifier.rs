@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 mod building_yield;
 mod combat;
 mod conditional;
+mod espionage;
 mod movement;
 mod national_yield;
 mod pillage_reward;
@@ -34,6 +35,8 @@ pub(crate) use conditional::{
     stock_wonder_plot_appeal, wonder_great_person_points, wonder_modifiers_in_channel,
     wonder_plot_amenities,
 };
+pub(crate) use espionage::spy_policy_adjustment;
+pub use espionage::{SpyOperationModifier, SpyOperationRecipient};
 pub(crate) use movement::{unit_activation_movement_modifier, unit_movement_modifier};
 pub use national_yield::{CityStateCount, NationalYieldModifier};
 pub(crate) use national_yield::{

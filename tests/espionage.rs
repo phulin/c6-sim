@@ -124,6 +124,8 @@ fn siphon_fixture(players: u32, defender: PlayerId) -> (Simulator, CityId, Distr
         GameConfig {
             width: 24,
             height: 16,
+            // Both capital starts are within land Trade Route range.
+            map_seed: Some(54),
             map_profile: c6_sim::setup::MapProfile::Pangaea,
             game_speed: GameSpeed::Online,
             major_players: players,
@@ -1602,4 +1604,195 @@ fn standard_spy_cards_apply_through_policy_loadouts_and_hide_defender_cryptograp
         )
         .is_ok()
     );
+}
+
+#[test]
+fn authored_legacy_spy_effects_stack_and_keep_the_started_counterspy_clock() {
+    use c6_sim::ordinary_content::{
+        spy_defensive_levels, spy_duration_percent, spy_offensive_levels,
+    };
+
+    let (mut rules, mut game, spy, home, _, _) = fixture();
+    let actor = PlayerId(0);
+    let legacy = "legacy_spy_card";
+    rules.policies.insert(
+        legacy.into(),
+        c6_sim::rules::PolicyDef {
+            slot: c6_sim::rules::PolicySlot::Diplomatic,
+            effects: serde_json::from_str(
+                r#"[{"SpyOffense":2},{"SpyDefense":3},{"SpyTimePercent":-10}]"#,
+            )
+            .unwrap(),
+            ..Default::default()
+        },
+    );
+    configuration_fixture::neutral_government(&mut rules, &mut game, actor, [0, 0, 3, 0]);
+    let player = game.players.get_mut(actor).unwrap();
+    player.civics.insert("cold_war".into());
+    player
+        .policies
+        .extend([legacy, "cryptography", "machiavellianism"].map(String::from));
+    assert_eq!(spy_offensive_levels(&rules, &game, actor), 3);
+    assert_eq!(spy_defensive_levels(&rules, &game, actor), 5);
+    assert_eq!(spy_duration_percent(&rules, &game, actor), -35);
+    assert_eq!(spy_duration_percent(&rules, &game, PlayerId(1)), 0);
+
+    establish(&rules, &mut game, spy, home);
+    game.systems.environment.speed_percent = 133;
+    let mission = Mission::Counterspy;
+    // Round 16 * 133% * 65% up once.
+    let turns = 14;
+    assert_eq!(
+        espionage::observe(&rules, &game, actor).mission_turns[&spy][&mission],
+        turns
+    );
+    act(
+        &rules,
+        &mut game,
+        actor,
+        Command::Start {
+            spy,
+            mission,
+            district: None,
+        },
+    );
+    let player = game.players.get_mut(actor).unwrap();
+    player.government_phase = c6_sim::government::GovernmentPhase::Anarchy {
+        remaining_owner_settlements: 1,
+    };
+    assert_eq!(spy_offensive_levels(&rules, &game, actor), 0);
+    assert_eq!(spy_defensive_levels(&rules, &game, actor), 0);
+    assert_eq!(spy_duration_percent(&rules, &game, actor), 0);
+    assert!(
+        matches!(game.systems.espionage.spies[&spy].status, MissionState::Active { due, .. } if due == game.turn + turns)
+    );
+}
+
+#[test]
+fn consulate_protects_a_remote_city_with_an_operational_encampment_family() {
+    use c6_sim::production::ConstructionStatus::{Complete, Placed};
+
+    let (rules, mut game, spy, _, target, campus) = fixture();
+    let (actor, defender) = (PlayerId(0), PlayerId(1));
+    let (source_plot, quarter_plot, encampment_plot) = (PlotId(56), PlotId(57), PlotId(8));
+    let source = game.cities.insert(City {
+        plot: source_plot,
+        owner: defender,
+        founder: defender,
+        ..City::default()
+    });
+    game.players.get_mut(defender).unwrap().cities.push(source);
+    game.board.get_mut(source_plot).unwrap().city = Some(source);
+    for (city, plot, kind, buildings) in [
+        (
+            source,
+            quarter_plot,
+            "diplomatic_quarter",
+            ["consulate".into()].into(),
+        ),
+        (
+            target,
+            encampment_plot,
+            "encampment",
+            BuildingInventory::default(),
+        ),
+    ] {
+        let district = game.districts.insert(District {
+            city,
+            plot,
+            kind: kind.into(),
+            buildings,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        game.board.get_mut(plot).unwrap().district = Some(district);
+    }
+    let encampment = game.board.get(encampment_plot).unwrap().district.unwrap();
+    assert!(game.board.distance(quarter_plot, PlotId(6)).unwrap() > 1);
+    game.districts.get_mut(campus).unwrap().kind = "campus".into();
+    game.players
+        .get_mut(defender)
+        .unwrap()
+        .technologies
+        .insert("pottery".into());
+    establish(&rules, &mut game, spy, target);
+    let mission = Mission::StealTechBoost;
+    let seed = (0..1000)
+        .find(|&seed| c6_sim::rng::Rng::new(seed).below(100) == Some(25))
+        .unwrap();
+    for (kind, construction, pillaged, legacy_security, protected) in [
+        ("encampment", Placed, false, 1, false),
+        ("encampment", Complete, true, 0, false),
+        ("encampment", Complete, false, 1, true),
+        ("ikanda", Complete, false, 0, true),
+    ] {
+        let mut game = game.clone();
+        let district = game.districts.get_mut(encampment).unwrap();
+        district.kind = kind.into();
+        district.construction = construction;
+        district.pillaged = pillaged;
+        assert_eq!(
+            c6_sim::ordinary_content::spy_city_security(&game, target),
+            legacy_security
+        );
+        assert_eq!(
+            espionage::success_probability(&rules, &game, spy, mission, Some(campus)),
+            37
+        );
+        act(
+            &rules,
+            &mut game,
+            actor,
+            Command::Start {
+                spy,
+                mission,
+                district: Some(campus),
+            },
+        );
+        game.rng.gameplay = c6_sim::rng::Rng::new(seed);
+        game.turn += 8;
+        espionage::on_player_turn(&rules, &mut game, actor);
+        assert_eq!(
+            game.players
+                .get(actor)
+                .unwrap()
+                .boosted_techs
+                .contains("pottery"),
+            !protected
+        );
+    }
+}
+
+#[test]
+fn spy_operation_rules_validate_the_operation_for_each_recipient() {
+    use c6_sim::modifier::{Operation, SpyOperationModifier, SpyOperationRecipient, Value};
+    use c6_sim::ordinary_content::PolicyEffect;
+
+    let mut rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    c6_sim::validation::validate_game(&rules, &game).unwrap();
+    for (recipient, operation) in [
+        (
+            SpyOperationRecipient::MissionDuration,
+            Operation::Add(Value::SpyRank(1)),
+        ),
+        (
+            SpyOperationRecipient::OffensiveCheck,
+            Operation::AddPercent(Value::SpyRank(1)),
+        ),
+        (
+            SpyOperationRecipient::ForeignOperationInCity,
+            Operation::Add(Value::CombatStrength(1)),
+        ),
+    ] {
+        rules.policies.get_mut("cryptography").unwrap().effects =
+            vec![PolicyEffect::SpyOperationModifier(SpyOperationModifier {
+                recipient,
+                operation,
+            })];
+        assert_eq!(
+            c6_sim::validation::validate_game(&rules, &game).unwrap_err(),
+            "invalid policy effect: cryptography"
+        );
+    }
 }

@@ -202,9 +202,11 @@ pub enum PolicyEffect {
     SuzerainYieldPercent(Yields),
     /// Legacy serialized Gold per assigned Envoy.
     EnvoyGold(i32),
+    /// Legacy serialized rank and duration adjustments scoped by their effect.
     SpyOffense(i32),
     SpyDefense(i32),
     SpyTimePercent(i32),
+    SpyOperationModifier(crate::modifier::SpyOperationModifier),
     ExtraUndetectedTechBoost,
     AllSpyPromotions,
     AllRockBandPromotions,

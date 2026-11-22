@@ -5,8 +5,8 @@ use crate::{
     modifier::{
         CityStateCount, CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
         ItemProductionSelector, Modifier, NationalYieldModifier, Operation, PillageRewardChannel,
-        RecipientCondition, RecipientKind, Rule, StrategicResourceSource, Target, TradeRouteCondition,
-        TradeRouteResourceSelector, Value,
+        RecipientCondition, RecipientKind, Rule, SpyOperationRecipient, StrategicResourceSource,
+        Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -557,7 +557,16 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![SpyDefense(2), SpyOffense(1)],
+            effects: vec![
+                SpyOperationModifier(crate::modifier::SpyOperationModifier {
+                    recipient: SpyOperationRecipient::ForeignOperationInCity,
+                    operation: Add(Value::SpyRank(2)),
+                }),
+                SpyOperationModifier(crate::modifier::SpyOperationModifier {
+                    recipient: SpyOperationRecipient::OffensiveCheck,
+                    operation: Add(Value::SpyRank(1)),
+                }),
+            ],
         },
         PolicyRule {
             key: "culture_industry",
@@ -1889,7 +1898,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 unit_production(UnitSelector::Key("spy".into()), 50),
-                SpyTimePercent(-25),
+                SpyOperationModifier(crate::modifier::SpyOperationModifier {
+                    recipient: SpyOperationRecipient::MissionDuration,
+                    operation: AddPercent(Value::SpyMissionDuration(-25)),
+                }),
             ],
         },
         PolicyRule {
