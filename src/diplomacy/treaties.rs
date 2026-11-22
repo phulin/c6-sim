@@ -658,6 +658,19 @@ pub(super) fn accept_offer(
     );
     if concludes_peace {
         let [a, b] = partners;
+        // The treaty also grants relief for each City-State that follows its
+        // suzerain into peace. An alignment change outside the deal does not.
+        for &(major, city_state) in &ended_wars {
+            if partners.contains(&major)
+                && is_living_city_state(game, city_state)
+                && suzerain(game, city_state)
+                    .is_some_and(|suzerain| suzerain != major && partners.contains(&suzerain))
+                && !is_at_war(game, major, city_state)
+            {
+                reduce_war_weariness(game, major, 2000);
+                reduce_war_weariness(game, city_state, 2000);
+            }
+        }
         ended_wars.extend([(a, b), (b, a)]);
         // Alignment can restart a war, and access can survive in either direction.
         super::border_expulsion::relocate(

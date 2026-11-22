@@ -929,6 +929,22 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
     assert_eq!(game.players.get(a).unwrap().envoys[&cs], 2);
     assert_eq!(d::suzerain(&game, cs), Some(b));
     assert_eq!(d::city_yields(&rules, &game, home).science, 0);
+    game.systems
+        .diplomacy
+        .weariness
+        .extend([(a, 5_800), (b, 4_800)]);
+
+    let mut displaced = game.clone();
+    displaced.players.get_mut(a).unwrap().unassigned_envoys = 1;
+    act(
+        &rules,
+        &mut displaced,
+        a,
+        Command::SendEnvoy { city_state: cs },
+    );
+    assert!(c6_sim::systems::is_at_war(&displaced, a, b));
+    assert!(!c6_sim::systems::is_at_war(&displaced, a, cs));
+    assert_eq!(displaced.systems.diplomacy.weariness[&a], 5_800);
 
     game.turn = 10;
     let peace = Terms {
@@ -956,6 +972,8 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
         },
     );
     assert!(!c6_sim::systems::is_at_war(&game, a, cs));
+    assert_eq!(game.systems.diplomacy.weariness[&a], 1_800);
+    assert_eq!(game.systems.diplomacy.weariness[&b], 2_800);
     assert_eq!(game.players.get(a).unwrap().envoys[&cs], 2);
     assert_eq!(d::city_yields(&rules, &game, home).science, 100);
     assert!(
@@ -963,6 +981,9 @@ fn aligned_citystate_war_retains_envoys_and_peace_restores_their_yields() {
             .iter()
             .any(|(moment, _)| { matches!(moment, HistoricMoment::EnemyCityStatePacified { .. }) })
     );
+    game.turn += 1;
+    d::on_round(&rules, &mut game);
+    assert_eq!(game.systems.diplomacy.weariness[&a], 1_600);
 }
 
 #[test]
