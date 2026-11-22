@@ -415,17 +415,27 @@ fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
             speed.percent(),
         );
         sim.game.players.get_mut(actor).unwrap().gold = quote.gold;
-        set_iron(&mut sim, actor, cost - 1);
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .reserved_resources
+            .insert("iron".into(), 3);
+        set_iron(&mut sim, actor, cost + 2);
         assert!(!offered(&sim, actor, &command));
         rejected_without_payment(&mut sim, actor, &command);
-        set_iron(&mut sim, actor, cost);
+        set_iron(&mut sim, actor, cost + 3);
         let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
         let view = serde_json::from_str(&serde_json::to_string(&view).unwrap()).unwrap();
         assert!(unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
         let unit = upgrade_replacement::upgrade(&mut sim, actor, unit);
         assert_eq!(sim.game.units.get(unit).unwrap().kind, "swordsman");
         assert_eq!(c6_sim::tactics::formation(&sim.game, unit), formation_size);
-        assert_eq!(iron(&sim, actor), 0);
+        assert_eq!(iron(&sim, actor), 3);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().reserved_resources["iron"],
+            3
+        );
         assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
     }
 }

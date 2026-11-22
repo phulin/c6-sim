@@ -258,18 +258,16 @@ fn live_payment(
     }
 }
 
-fn deduct_stock(stock: &mut crate::resources::ResourceBalances, payment: &ResourcePayment) {
-    if let Some(amount) = stock.get_mut(&payment.resource) {
-        *amount = amount.saturating_sub(payment.amount).max(0);
-    }
-}
-
 fn debit_front_work(rules: &Ruleset, game: &mut Game, city: CityId, item: &Production) {
     if let Some((payment, usage)) = live_payment(rules, game, city, item) {
         let owner = game.cities.get(city).unwrap().owner;
         let player = game.players.get_mut(owner).unwrap();
-        deduct_stock(&mut player.reserved_resources, &payment);
-        deduct_stock(&mut player.resources, &payment);
+        player
+            .reserved_resources
+            .deduct_clamped(&payment.resource, payment.amount);
+        player
+            .resources
+            .deduct_clamped(&payment.resource, payment.amount);
         record_carbon_payment(game, owner, Some(&payment), usage);
     }
 }
@@ -282,7 +280,9 @@ pub(super) fn release_unstarted(rules: &Ruleset, game: &mut Game, city: CityId, 
     {
         let owner = c.owner;
         let player = game.players.get_mut(owner).unwrap();
-        deduct_stock(&mut player.reserved_resources, &payment);
+        player
+            .reserved_resources
+            .deduct_clamped(&payment.resource, payment.amount);
     }
 }
 

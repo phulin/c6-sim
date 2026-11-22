@@ -63,7 +63,7 @@ fn validate_project_payment(
         && !game
             .players
             .get(actor)
-            .is_some_and(|player| unit_economy::can_pay(&player.resources, Some(payment)))
+            .is_some_and(|player| unit_economy::can_pay_available(player, Some(payment)))
     {
         return Err("insufficient strategic stock".into());
     }
@@ -80,7 +80,7 @@ pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
         let Some(player) = game.players.get_mut(actor) else {
             return;
         };
-        if unit_economy::pay_resource(&mut player.resources, Some(&payment)).is_err() {
+        if unit_economy::pay_resource(player, Some(&payment)).is_err() {
             return;
         }
         crate::environment::record_carbon_payment(

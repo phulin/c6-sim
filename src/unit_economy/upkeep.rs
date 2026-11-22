@@ -224,15 +224,9 @@ fn pay_upkeep(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         if fact.demand == 0 {
             continue;
         }
-        let stock = game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .resources
-            .entry(resource.into())
-            .or_default();
-        fact.paid = i64::from((*stock).max(0)).min(fact.demand) as i32;
-        *stock = stock.saturating_sub(fact.paid).max(0);
+        let player = game.players.get_mut(actor).unwrap();
+        fact.paid = i64::from(player.available_resource(resource).max(0)).min(fact.demand) as i32;
+        super::spend_available(player, resource, fact.paid).expect("available upkeep was checked");
         crate::environment::record_unit_resource_burn(game, actor, resource, fact.paid);
         facts.insert(resource.into(), fact);
     }

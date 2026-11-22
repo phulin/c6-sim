@@ -127,6 +127,13 @@ impl ResourceBalances {
         self.get(key).is_some()
     }
 
+    pub(crate) fn deduct_clamped(&mut self, resource: &str, amount: i32) {
+        debug_assert!(amount >= 0);
+        if let Some(balance) = self.get_mut(resource) {
+            *balance = balance.saturating_sub(amount).max(0);
+        }
+    }
+
     pub fn insert(&mut self, key: Key, amount: i32) -> Option<i32> {
         if let Some(bound) = &mut self.bound
             && let Some(id) = bound.names.resolve(&key)

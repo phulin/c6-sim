@@ -167,7 +167,7 @@ fn plan_dispatch(
     let mut fuels: Vec<_> = PowerPlant::ALL
         .into_iter()
         .filter_map(|plant| {
-            let stock = player.resources.get(plant.resource()).copied().unwrap_or(0);
+            let stock = player.available_resource(plant.resource());
             (stock > 0).then_some((plant, stock as u32))
         })
         .collect();
@@ -296,10 +296,8 @@ pub(super) fn settle_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) ->
     }
     for (resource, amount) in fuel_spent(&dispatch) {
         let player = game.players.get_mut(actor).expect("dispatch owner exists");
-        *player
-            .resources
-            .get_mut(&resource)
-            .expect("fuel was available") -= amount;
+        crate::unit_economy::spend_available(player, &resource, amount)
+            .expect("fuel was available");
         record_carbon_use(game, actor, &resource, amount, CarbonUsage::Building);
     }
     let first_recipient = dispatch

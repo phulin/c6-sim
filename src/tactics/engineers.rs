@@ -169,8 +169,8 @@ pub(super) fn prepare_for_player(
                 && tech("steam_power") =>
         {
             let cost = RailroadCost { iron: 1, coal: 1 };
-            if player.resources.get("iron").copied().unwrap_or(0) < cost.iron
-                || player.resources.get("coal").copied().unwrap_or(0) < cost.coal
+            if player.available_resource("iron") < cost.iron
+                || player.available_resource("coal") < cost.coal
             {
                 return None;
             }
@@ -335,10 +335,12 @@ impl Plan {
                 railroad_cost,
             } => {
                 if let Some(cost) = railroad_cost {
-                    crate::environment::record_resource_burn(game, actor, "coal", cost.coal);
                     let p = game.players.get_mut(actor).unwrap();
-                    *p.resources.get_mut("iron").unwrap() -= cost.iron;
-                    *p.resources.get_mut("coal").unwrap() -= cost.coal;
+                    crate::unit_economy::spend_available(p, "iron", cost.iron)
+                        .expect("railroad iron was available");
+                    crate::unit_economy::spend_available(p, "coal", cost.coal)
+                        .expect("railroad coal was available");
+                    crate::environment::record_resource_burn(game, actor, "coal", cost.coal);
                 }
                 game.board.get_mut(plot).unwrap().upgrade_route(*tier);
                 if railroad_cost.is_some()

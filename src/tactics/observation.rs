@@ -492,8 +492,8 @@ fn engineer_options(
         }
         if t.road != crate::RouteTier::Railroad
             && o.player.technologies.contains("steam_power")
-            && o.player.resources.get("iron").copied().unwrap_or(0) > 0
-            && o.player.resources.get("coal").copied().unwrap_or(0) > 0
+            && o.player.available_resource("iron") > 0
+            && o.player.available_resource("coal") > 0
         {
             work.push(EngineerWork::Railroad);
         }

@@ -879,7 +879,8 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     let third = add_unit(&mut sim, actor, "tank", sites[4]);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold = 100_000;
-    p.resources.insert("oil".into(), 1);
+    p.resources.insert("oil".into(), 3);
+    p.reserved_resources.insert("oil".into(), 2);
     p.policies.insert("conscription".into());
     let civic = sim.rules.policies["conscription"]
         .requirements
@@ -900,6 +901,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     let power = c6_sim::environment::effective_power(&sim.rules, &sim.game, city);
     assert!(power.demand > 0);
     assert_eq!(power.supplied, 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 2);
     assert_eq!(sim.game.world.co2, 980);
     assert_eq!(
         c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor),
@@ -919,6 +921,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         0
     );
     let p = sim.game.players.get_mut(actor).unwrap();
+    p.reserved_resources.clear();
     p.resources.insert("oil".into(), 4);
     p.technologies.insert("advanced_power_cells".into());
     assert_eq!(

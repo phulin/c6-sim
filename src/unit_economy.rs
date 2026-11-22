@@ -8,7 +8,6 @@ use crate::{
     model::{Key, Player, Plot, Unit, UnitOrder},
     modifier::UpgradeCostChannel,
     ordinary_content::PolicyEffect,
-    resources::ResourceBalances,
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
     territory::Territory,
 };
@@ -483,56 +482,52 @@ pub fn plan_upgrade_at_speed<'r>(
         facts,
         speed_percent,
     );
-    if !can_afford_upgrade(player.gold, &player.resources, &quote) {
+    if !can_afford_upgrade(player, &quote) {
         return Err("insufficient gold or strategic stock for upgrade".into());
     }
     Ok(UpgradePlan { target, quote })
 }
 
 pub(crate) fn can_pay_available(player: &Player, payment: Option<&ResourcePayment>) -> bool {
-    payment.is_none_or(|payment| {
-        payment.amount >= 0 && player.available_resource(&payment.resource) >= payment.amount
-    })
+    payment.is_none_or(|payment| can_spend_available(player, &payment.resource, payment.amount))
 }
 
-pub fn can_pay(stock: &ResourceBalances, payment: Option<&ResourcePayment>) -> bool {
-    payment.is_none_or(|payment| {
-        payment.amount >= 0 && stock.get(&payment.resource).copied().unwrap_or(0) >= payment.amount
-    })
+fn can_spend_available(player: &Player, resource: &str, amount: i32) -> bool {
+    amount == 0 || amount > 0 && player.available_resource(resource) >= amount
 }
 
-/// Failed validation leaves the stockpile intact, including absent stock keys.
-pub fn pay_resource(
-    stock: &mut ResourceBalances,
-    payment: Option<&ResourcePayment>,
+/// Failed validation leaves both raw stock and reservations intact.
+pub(crate) fn spend_available(
+    player: &mut Player,
+    resource: &str,
+    amount: i32,
 ) -> Result<(), String> {
-    if !can_pay(stock, payment) {
+    if !can_spend_available(player, resource, amount) {
         return Err("insufficient strategic resource stock".into());
     }
-    if let Some(payment) = payment.filter(|payment| payment.amount > 0) {
-        *stock
-            .get_mut(&payment.resource)
-            .expect("checked resource stock") -= payment.amount;
+    player.resources.deduct_clamped(resource, amount);
+    Ok(())
+}
+
+pub fn pay_resource(player: &mut Player, payment: Option<&ResourcePayment>) -> Result<(), String> {
+    if let Some(payment) = payment {
+        spend_available(player, &payment.resource, payment.amount)?;
     }
     Ok(())
 }
 
-pub fn can_afford_upgrade(gold: i32, stock: &ResourceBalances, quote: &UpgradeQuote) -> bool {
+pub fn can_afford_upgrade(player: &Player, quote: &UpgradeQuote) -> bool {
     quote.gold >= 0
-        && (quote.gold == 0 || gold >= quote.gold)
-        && can_pay(stock, quote.resource.as_ref())
+        && (quote.gold == 0 || player.gold >= quote.gold)
+        && can_pay_available(player, quote.resource.as_ref())
 }
 
 /// Both balances are checked before either balance changes.
-pub fn pay_upgrade(
-    gold: &mut i32,
-    stock: &mut ResourceBalances,
-    quote: &UpgradeQuote,
-) -> Result<(), String> {
-    if !can_afford_upgrade(*gold, stock, quote) {
+pub fn pay_upgrade(player: &mut Player, quote: &UpgradeQuote) -> Result<(), String> {
+    if !can_afford_upgrade(player, quote) {
         return Err("insufficient gold or strategic stock for upgrade".into());
     }
-    pay_resource(stock, quote.resource.as_ref())?;
-    *gold -= quote.gold;
+    pay_resource(player, quote.resource.as_ref())?;
+    player.gold -= quote.gold;
     Ok(())
 }

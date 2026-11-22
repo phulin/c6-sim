@@ -1309,7 +1309,7 @@ pub(super) fn apply(
             placement,
         } => {
             let p = game.players.get_mut(actor).unwrap();
-            crate::unit_economy::pay_resource(&mut p.resources, resource_payment.as_ref())
+            crate::unit_economy::pay_resource(p, resource_payment.as_ref())
                 .expect("purchase quote is still funded");
             match currency {
                 Currency::Gold => p.gold -= currency_cost,
@@ -1336,7 +1336,7 @@ pub(super) fn apply(
         }
         PreparedAction::Upgrade { unit, plan } => {
             let player = game.players.get_mut(actor).unwrap();
-            crate::unit_economy::pay_upgrade(&mut player.gold, &mut player.resources, &plan.quote)
+            crate::unit_economy::pay_upgrade(player, &plan.quote)
                 .expect("upgrade quote is still funded");
             crate::environment::record_carbon_payment(
                 game,
