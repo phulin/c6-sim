@@ -604,7 +604,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     if game.systems.npc.spawn_new_camps {
         place_outposts(rules, game, owner, false);
     }
-    super::partisans::advance_amenity_rebels(rules, game, owner, &mut events);
     events
 }
 

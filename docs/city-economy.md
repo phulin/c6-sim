@@ -26,7 +26,7 @@ Cities require one Amenity per two citizens, rounded up. The Palace, luxuries, i
 | Unrest | −6 to −5 | −30% | Stops | −6 |
 | Revolt | −7 or fewer | −40% | Stops | −6 |
 
-The growth modifier applies to Food surplus after consumption. Sustained Unrest or Revolt can spawn partisans when the Barbarian faction is enabled. The simulator uses speed-scaled timers and legal nearby plots for these waves. [Gathering Storm Happiness](https://www.civilopedia.net/en-US/gathering-storm/concepts/cities_16/) · [December 2020 update](https://support.civilization.com/hc/en-us/articles/37661096258323-Patch-Notes-December-17-2020)
+The growth modifier applies to Food surplus after consumption. In Gathering Storm, spawning partisans requires a successful Recruit Partisans spy mission. [December 2020 update](https://support.civilization.com/hc/en-us/articles/37661096258323-Patch-Notes-December-17-2020)
 
 Major civilizations and city-states settle an ordinary budget from treasury, current income, installments and maintenance. When the balance cannot fund the budget, the simulator applies an Amenity penalty and can disband military units. The common unit lifecycle handles cargo, escorts, levies and other dependent references. Loss order and settlement timing follow the simulator's [bankruptcy rules](../src/bankruptcy.rs).
 

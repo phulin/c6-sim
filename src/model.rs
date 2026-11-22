@@ -325,9 +325,6 @@ pub struct City {
     pub loyalty_fraction: u8,
     pub housing_bonus: i32,
     pub amenities_bonus: i32,
-    /// Completed round checks at Unrest or Revolt since recovery or the last wave.
-    #[serde(default)]
-    pub amenity_rebel_rounds: u32,
     pub religion_followers: BTreeMap<ReligionId, u32>,
     pub religious_pressure: BTreeMap<ReligionId, i32>,
     /// Organized pressure buckets in discovery order. Unaffiliated pressure is first.

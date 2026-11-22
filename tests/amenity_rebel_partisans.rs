@@ -1,16 +1,16 @@
 use super::owner_activation;
 use c6_sim::{
     Command, Simulator,
-    city_economy::HappinessLevel,
+    city_economy::{self, HappinessLevel},
     diplomacy,
-    engine::{Report, transfer_city},
+    engine::transfer_city,
     environment::DisasterIntensity,
-    ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{PlayerKind, Production, Terrain, Unit},
+    ids::{CityId, PlayerId, UnitId},
+    model::{City, PlayerKind, Production, Unit},
     npc, query,
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
-    systems::{self, CaptureDisposition, PendingCapture, SystemCommand},
+    systems::{CaptureDisposition, PendingCapture, SystemCommand},
 };
 use std::sync::Arc;
 
@@ -68,222 +68,99 @@ fn set_balance(sim: &mut Simulator, city: CityId, balance: i32) {
     assert_eq!(query::amenities(&sim.rules, &sim.game, city), balance);
 }
 
-fn elapsed(sim: &Simulator, city: CityId) -> u32 {
-    sim.game.cities.get(city).unwrap().amenity_rebel_rounds
-}
-
-fn npc_round(sim: &mut Simulator) -> Vec<String> {
-    sim.game.turn += 1;
-    npc::on_round(&sim.rules, &mut sim.game)
-}
-
-fn rebels(sim: &Simulator, city: CityId) -> Vec<(UnitId, PlotId)> {
-    let territory = &sim.game.cities.get(city).unwrap().territory;
-    sim.game
-        .units
-        .iter()
-        .filter(|(_, unit)| unit.owner == BARBARIAN && territory.contains(&unit.plot))
-        .map(|(id, unit)| (id, unit.plot))
-        .collect()
-}
-
-fn command_end_turn(sim: &mut Simulator) -> Report {
-    sim.execute(sim.game.active_player, Command::EndTurn)
-        .unwrap()
-}
-
 #[test]
-fn unrest_and_revolt_spawn_repeated_waves_in_nearest_stable_order() {
-    let (mut sim, city) = fixture(true, GameSpeed::Standard);
-    let state = sim.game.cities.get(city).unwrap();
-    let mut suitable: Vec<_> = state
-        .territory
-        .iter()
-        .copied()
-        .filter(|&plot| {
-            plot != state.plot
-                && query::is_passable_land(sim.game.board.get(plot).unwrap())
-                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
-                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
-        })
-        .collect();
-    suitable.sort_by_key(|&plot| (sim.game.board.distance(state.plot, plot), plot));
-    assert!(suitable.len() >= 3);
-    let rng = sim.game.rng.clone();
-    set_balance(&mut sim, city, -5);
-    for round in 1..8 {
-        assert!(npc_round(&mut sim).is_empty());
-        assert_eq!(elapsed(&sim, city), round);
-    }
-    assert_eq!(npc_round(&mut sim).len(), 1);
-    assert_eq!(elapsed(&sim, city), 0);
-    assert_eq!(rebels(&sim, city)[0].1, suitable[0]);
-    assert_eq!(rebels(&sim, city).len(), 1);
+fn sustained_unrest_and_revolt_leave_barbarian_units_and_gameplay_rng_unchanged() {
+    for speed in [
+        GameSpeed::Online,
+        GameSpeed::Quick,
+        GameSpeed::Standard,
+        GameSpeed::Epic,
+        GameSpeed::Marathon,
+    ] {
+        for (balance, happiness) in [
+            (-5, HappinessLevel::Unrest),
+            (-6, HappinessLevel::Unrest),
+            (-7, HappinessLevel::Revolt),
+        ] {
+            let (mut sim, city) = fixture(true, speed);
+            set_balance(&mut sim, city, balance);
+            assert_eq!(query::happiness(&sim.rules, &sim.game, city), happiness);
+            let state = sim.game.cities.get(city).unwrap();
+            assert!(state.territory.iter().any(|&plot| {
+                plot != state.plot
+                    && sim
+                        .game
+                        .board
+                        .get(plot)
+                        .is_some_and(query::is_passable_land)
+                    && c6_sim::geography::passable(&sim.game, plot)
+                    && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+            }));
+            let barbarian = sim.game.players.get(BARBARIAN).unwrap();
+            assert_eq!(barbarian.kind, PlayerKind::Barbarian);
+            assert!(barbarian.alive);
+            let units = barbarian.units.clone();
+            let rng = sim.game.rng.gameplay.clone();
 
-    set_balance(&mut sim, city, -7);
-    for round in 1..4 {
-        assert!(npc_round(&mut sim).is_empty());
-        assert_eq!(elapsed(&sim, city), round);
-    }
-    assert_eq!(npc_round(&mut sim).len(), 1);
-    let rebels = rebels(&sim, city);
-    assert_eq!(
-        rebels.iter().map(|&(_, plot)| plot).collect::<Vec<_>>(),
-        suitable[..3]
-    );
-    assert!(rebels.iter().all(|&(id, _)| {
-        sim.game.units.get(id).unwrap().kind == "spearman"
-            && sim.game.players.get(BARBARIAN).unwrap().units.contains(&id)
-            && !sim.game.systems.npc.units.contains_key(&id)
-    }));
-    assert!(systems::is_at_war(&sim.game, BARBARIAN, OWNER));
-    assert_eq!(sim.game.rng, rng);
-}
-
-#[test]
-fn recovery_clears_elapsed_rounds_and_current_severe_band_sets_the_interval() {
-    let (mut sim, city) = fixture(true, GameSpeed::Standard);
-    set_balance(&mut sim, city, -7);
-    for _ in 0..3 {
-        assert!(npc_round(&mut sim).is_empty());
-    }
-    assert_eq!(elapsed(&sim, city), 3);
-    set_balance(&mut sim, city, -4);
-    assert!(npc_round(&mut sim).is_empty());
-    assert_eq!(elapsed(&sim, city), 0);
-    set_balance(&mut sim, city, -6);
-    for _ in 0..3 {
-        assert!(npc_round(&mut sim).is_empty());
-    }
-    set_balance(&mut sim, city, -7);
-    assert_eq!(npc_round(&mut sim).len(), 1);
-    assert_eq!(rebels(&sim, city).len(), 2);
-}
-
-#[test]
-fn blocked_wave_retries_and_no_barbarians_never_creates_a_faction() {
-    let (mut sim, city) = fixture(true, GameSpeed::Standard);
-    let state = sim.game.cities.get(city).unwrap();
-    let territory = state.territory.clone();
-    let center = state.plot;
-    let reopened = territory
-        .iter()
-        .copied()
-        .find(|&plot| {
-            plot != center
-                && c6_sim::geography::natural_wonder_at(&sim.game, plot).is_none()
-                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
-        })
-        .unwrap();
-    for plot in territory.into_iter().filter(|&p| p != center) {
-        sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Mountain;
-    }
-    set_balance(&mut sim, city, -7);
-    let rng = sim.game.rng.clone();
-    for _ in 0..5 {
-        assert!(npc_round(&mut sim).is_empty());
-    }
-    assert!(rebels(&sim, city).is_empty());
-    assert!(elapsed(&sim, city) >= 4);
-    assert_eq!(sim.game.rng, rng);
-    sim.game.board.get_mut(reopened).unwrap().terrain = Terrain::Grassland;
-    assert_eq!(npc_round(&mut sim).len(), 1);
-    let rebels = rebels(&sim, city);
-    assert_eq!(rebels.len(), 1);
-    assert_eq!(rebels[0].1, reopened);
-    assert_eq!(elapsed(&sim, city), 0);
-
-    let (mut disabled, city) = fixture(false, GameSpeed::Standard);
-    set_balance(&mut disabled, city, -7);
-    let rng = disabled.game.rng.clone();
-    for _ in 0..8 {
-        assert!(npc_round(&mut disabled).is_empty());
-    }
-    assert!(
-        disabled
-            .game
-            .players
-            .iter()
-            .all(|(_, player)| player.kind != PlayerKind::Barbarian)
-    );
-    assert_eq!(elapsed(&disabled, city), 0);
-    assert_eq!(disabled.game.rng, rng);
-}
-
-#[test]
-fn war_weariness_waves_use_the_round_boundary_and_survive_a_save() {
-    let (mut sim, city) = fixture(true, GameSpeed::Quick);
-    set_balance(&mut sim, city, -6);
-    sim.game.players.get_mut(OWNER).unwrap().met.insert(RIVAL);
-    sim.game.players.get_mut(RIVAL).unwrap().met.insert(OWNER);
-    sim.game
-        .systems
-        .diplomacy
-        .weariness_by_war
-        .insert(diplomacy::directed_key(OWNER, RIVAL), 2_000);
-    diplomacy::settle_war_weariness(&mut sim.game, OWNER);
-    assert_eq!(
-        query::happiness(&sim.rules, &sim.game, city),
-        HappinessLevel::Revolt
-    );
-    // Quick scales four Standard rounds to three. Prepare the third check.
-    for _ in 0..2 {
-        assert!(npc_round(&mut sim).is_empty());
-    }
-    for actor in [OWNER, RIVAL] {
-        assert_eq!(sim.game.active_player, actor);
-        sim.execute(
-            actor,
-            Command::ChooseResearch {
-                technology: "pottery".into(),
-            },
-        )
-        .unwrap();
-        sim.execute(
-            actor,
-            Command::ChooseCivic {
-                civic: "code_of_laws".into(),
-            },
-        )
-        .unwrap();
-        if actor == OWNER {
-            sim.execute(
-                actor,
-                Command::SetProduction {
-                    city,
-                    production: Production::Building("monument".into()),
-                },
-            )
-            .unwrap();
+            // Thirty rounds exceed even the old 24-round Marathon Unrest interval.
+            for _ in 0..30 {
+                sim.game.turn += 1;
+                assert!(npc::on_round(&sim.rules, &mut sim.game).is_empty());
+                assert_eq!(sim.game.players.get(BARBARIAN).unwrap().units, units);
+                assert_eq!(sim.game.rng.gameplay, rng);
+            }
         }
-        let report = command_end_turn(&mut sim);
-        assert_eq!(report.round, 3);
-        assert_eq!(elapsed(&sim, city), 2);
-        assert!(rebels(&sim, city).is_empty());
     }
-    assert_eq!(sim.game.active_player, BARBARIAN);
-    let saved = sim.snapshot_json().unwrap();
-    let mut resumed = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
-    let report = command_end_turn(&mut sim);
-    assert_eq!(report.round, 4);
-    assert_eq!(sim.game.active_player, OWNER);
-    assert_eq!(
-        sim.game.systems.diplomacy.weariness_by_war[&diplomacy::directed_key(OWNER, RIVAL)],
-        1_600
-    );
-    assert!(
-        report
-            .events
-            .iter()
-            .any(|event| event.contains("Rebel partisans"))
-    );
-    assert_eq!(rebels(&sim, city).len(), 2);
-    assert_eq!(elapsed(&sim, city), 0);
-    assert_eq!(command_end_turn(&mut resumed).events, report.events);
-    assert_eq!(
-        resumed.snapshot_json().unwrap(),
-        sim.snapshot_json().unwrap()
-    );
+}
+
+#[test]
+fn unrest_and_revolt_apply_loyalty_growth_and_yield_penalties() {
+    let (mut control, city) = fixture(true, GameSpeed::Standard);
+    set_balance(&mut control, city, 0);
+    control.game.cities.get_mut(city).unwrap().set_loyalty(60);
+    let baseline = control.snapshot_json().unwrap();
+    let content_yields = query::city_yields(&control.rules, &control.game, city);
+    owner_activation::next_activation(&mut control, OWNER);
+    let content_loyalty = control.game.cities.get(city).unwrap().loyalty_units();
+    let mut previous_production = content_yields.production;
+    for balance in [-5, -7] {
+        let mut severe = Simulator::from_snapshot_json(control.rules.clone(), &baseline).unwrap();
+        set_balance(&mut severe, city, balance);
+        let yields = query::city_yields(&severe.rules, &severe.game, city);
+        assert_eq!(yields.food, content_yields.food);
+        assert!(yields.production < previous_production);
+        previous_production = yields.production;
+        assert_eq!(
+            city_economy::growth_percent(&severe.rules, &severe.game, city),
+            0
+        );
+        assert_eq!(
+            diplomacy::loyalty_breakdown(&severe.rules, &severe.game, city).happiness,
+            -6
+        );
+
+        owner_activation::next_activation(&mut severe, OWNER);
+        let state = severe.game.cities.get(city).unwrap();
+        assert_eq!(state.owner, OWNER);
+        assert_eq!(
+            content_loyalty - state.loyalty_units(),
+            6 * City::LOYALTY_SCALE
+        );
+    }
+}
+
+#[test]
+fn obsolete_amenity_rebel_timer_is_ignored_when_deserializing_city_state() {
+    let (mut sim, city) = fixture(true, GameSpeed::Standard);
+    set_balance(&mut sim, city, -7);
+    let clean = sim.snapshot_json().unwrap();
+    let mut with_timer: serde_json::Value = serde_json::from_str(&clean).unwrap();
+    with_timer["game"]["cities"]["slots"][city.0 as usize]["amenity_rebel_rounds"] =
+        u32::MAX.into();
+
+    let resumed =
+        Simulator::from_snapshot_json(sim.rules.clone(), &with_timer.to_string()).unwrap();
+    assert_eq!(resumed.snapshot_json().unwrap(), clean);
 }
 
 #[test]
@@ -342,7 +219,7 @@ fn city_production_uses_war_weariness_from_the_current_activation() {
 }
 
 #[test]
-fn ownership_transfer_resets_elapsed_rounds_and_raze_removes_them() {
+fn ownership_transfer_and_raze_clear_war_weariness_amenity_losses() {
     let (mut sim, capital) = fixture(true, GameSpeed::Standard);
     let center = sim.game.cities.get(capital).unwrap().plot;
     let plot = sim
@@ -370,11 +247,6 @@ fn ownership_transfer_resets_elapsed_rounds_and_raze_removes_them() {
     });
     sim.game.players.get_mut(OWNER).unwrap().units.push(settler);
     let city = found_city(&mut sim, settler);
-    set_balance(&mut sim, city, -7);
-    for _ in 0..3 {
-        assert!(npc_round(&mut sim).is_empty());
-    }
-    assert_eq!(elapsed(&sim, city), 3);
     sim.game
         .systems
         .diplomacy
@@ -382,10 +254,6 @@ fn ownership_transfer_resets_elapsed_rounds_and_raze_removes_them() {
         .insert(city, 1);
     transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
     assert_eq!(diplomacy::war_weariness_city_amenities(&sim.game, city), 0);
-    assert_eq!(elapsed(&sim, city), 0);
-    set_balance(&mut sim, city, -7);
-    assert!(npc_round(&mut sim).is_empty());
-    assert_eq!(elapsed(&sim, city), 1);
 
     sim.game.systems.pending_captures.insert(
         city,
@@ -416,9 +284,6 @@ fn ownership_transfer_resets_elapsed_rounds_and_raze_removes_them() {
             .weariness_city_losses
             .contains_key(&city)
     );
-    for _ in 0..4 {
-        assert!(npc_round(&mut sim).is_empty());
-    }
     let saved = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
     assert!(!restored.game.cities.contains(city));

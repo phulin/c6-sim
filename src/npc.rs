@@ -1,8 +1,7 @@
-//! Approximate standard-mode outposts, tribal villages and Amenity rebels.
+//! Approximate standard-mode Barbarian Outposts and Tribal Villages.
 mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
-mod partisans;
 mod rewards;
 mod scout_routes;
 mod view;
@@ -16,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) use camps::{clear_camp, on_unit_enter_at, seed_outposts, seed_villages};
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
-pub(crate) use partisans::partisan_kind;
 pub(crate) use rewards::collect_claimed_village;
 pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,

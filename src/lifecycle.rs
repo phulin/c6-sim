@@ -372,7 +372,6 @@ impl CityTransfer {
             .completed_projects
             .remove(crate::space_race::SpaceProject::TerrestrialLaser.key());
         state.liberator = None;
-        state.amenity_rebel_rounds = 0;
         state.governor = None;
         state.worked_plots.clear();
         crate::capital::city_gained(game, recipient, city);

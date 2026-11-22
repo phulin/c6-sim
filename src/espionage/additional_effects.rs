@@ -274,11 +274,25 @@ fn recruit_partisans(
     true
 }
 
+fn partisan_kind(rules: &Ruleset, era: Era) -> Option<&str> {
+    rules
+        .units
+        .iter()
+        .filter(|(key, def)| {
+            def.domain == Domain::Land
+                && def.class == UnitClass::AntiCavalry
+                && def.era <= era
+                && !rules.unique_content.contains_key(*key)
+        })
+        .max_by_key(|(_, def)| (def.era, def.melee))
+        .map(|(key, _)| key.as_str())
+}
+
 fn spawn_partisans(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     let Some(barbarian) = crate::npc::barbarian(game) else {
         return;
     };
-    let Some(kind) = crate::npc::partisan_kind(rules, game.world.era) else {
+    let Some(kind) = partisan_kind(rules, game.world.era) else {
         return;
     };
     let slots: Vec<_> = game
