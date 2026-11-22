@@ -43,8 +43,8 @@ attacks use their separate commands. Read-only movement profiles distinguish
 embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
-Current simulator snapshots require schema 39, matching installed definitions
-and mechanics revision 152. Older contracts reject explicitly. These JSON
+Current simulator snapshots require schema 40, matching installed definitions
+and mechanics revision 153. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -373,6 +373,10 @@ Revision 151 sets [Era Score targets](environment.md) using the World Era and
 Revision 152 scales [border growth and tile purchase costs](city-economy.md)
 by Game Speed. The Culture bank and the two acquisition counters keep their
 existing units.
+
+Schema 40 and revision 153 save the [Forest Fire](environment.md) phases.
+Burning and burnt vegetation have separate deadlines. Units take fire damage
+at their owner's turn settlement.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
