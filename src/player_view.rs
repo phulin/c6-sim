@@ -7,7 +7,7 @@ use crate::{
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
         AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
-        observed_obligations,
+        observed_obligations, workers,
     },
     geography::Sight,
     ids::{CityId, PlayerId, PlotId, UnitId},
@@ -154,6 +154,11 @@ impl<'g> PlayerView<'g> {
             return Ok(self.can_offer_unit_orders()
                 && unit_orders::Orders::new(self.rules, self.game, self.actor, self.player)
                     .allows(unit, command));
+        }
+        if let Some(builder) = workers::builder(command) {
+            return Ok(self.is_alive()
+                && self.can_offer_unit_orders()
+                && self.worker_orders().allows(builder, command));
         }
         match command {
             Command::FoundCity { settler, name } => Ok(self.can_offer_founding()
@@ -316,6 +321,20 @@ impl<'g> PlayerView<'g> {
             .options(unit, self.can_offer_unit_orders())
     }
 
+    /// Selectable tile work and resource harvest orders for one owned unit, in
+    /// the order used by the exported action space.
+    pub fn worker_options(&self, unit: UnitId) -> Vec<Command> {
+        if self.is_alive() && self.can_offer_unit_orders() {
+            self.worker_orders().options(unit)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn worker_orders(&self) -> workers::Orders<'g> {
+        workers::Orders::new(self.rules, self.game, self.actor, self.player)
+    }
+
     fn can_offer_unit_orders(&self) -> bool {
         blocking_obligations(self.rules, self.game, self.actor)
             .next()
@@ -471,6 +490,323 @@ mod tests {
         });
         game.players.get_mut(owner).unwrap().units.push(id);
         id
+    }
+
+    fn add_worker(sim: &mut Simulator, owner: PlayerId, plot: PlotId, kind: &str) -> UnitId {
+        let id = add_unit(&mut sim.game, owner, plot, kind, 100);
+        sim.game.units.get_mut(id).unwrap().charges = 2;
+        id
+    }
+
+    fn remember_work_plot(sim: &mut Simulator, plot: PlotId) {
+        let tile = sim.game.board.get(plot).unwrap().clone();
+        let actor = sim.game.players.get_mut(sim.game.active_player).unwrap();
+        actor.visible.insert(plot);
+        actor.known_plots.insert(plot, tile);
+    }
+
+    fn add_beneficiary(sim: &mut Simulator, owner: PlayerId, plot: PlotId) -> CityId {
+        let id = sim.game.cities.insert(City {
+            owner,
+            founder: owner,
+            territory: [plot].into_iter().collect(),
+            ..Default::default()
+        });
+        sim.game.players.get_mut(owner).unwrap().cities.push(id);
+        id
+    }
+
+    fn work_tile(sim: &mut Simulator, plot: PlotId) -> &mut Plot {
+        let tile = sim.game.board.get_mut(plot).unwrap();
+        *tile = Plot {
+            owner: Some(sim.game.active_player),
+            terrain: crate::model::Terrain::Grassland,
+            ..Default::default()
+        };
+        tile
+    }
+
+    fn assert_worker_options(sim: &Simulator, unit: UnitId) -> Vec<Command> {
+        let view = sim.player_view().unwrap();
+        let exported = crate::action_space::from_observation(&sim.rules, &view.export().unwrap());
+        let legacy: Vec<_> = exported
+            .representative_commands()
+            .into_iter()
+            .filter(|command| workers::builder(command) == Some(unit))
+            .collect();
+        let borrowed = view.worker_options(unit);
+        assert_eq!(borrowed, legacy);
+        for order in &borrowed {
+            assert!(view.allows(order).unwrap(), "{order:?}");
+        }
+        borrowed
+    }
+
+    #[test]
+    fn borrowed_worker_options_match_export_in_improvement_and_beneficiary_order() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let center = PlotId(0);
+        let neighbors = sim.game.board.neighbors(center);
+        work_tile(&mut sim, center).resource = Some("rice".into());
+        remember_work_plot(&mut sim, center);
+        for &neighbor in &neighbors {
+            work_tile(&mut sim, neighbor);
+            remember_work_plot(&mut sim, neighbor);
+        }
+        let worker = add_worker(&mut sim, actor, center, "builder");
+        let first_city = add_beneficiary(&mut sim, actor, center);
+        let second_city = add_beneficiary(&mut sim, actor, center);
+        let foreign = add_beneficiary(&mut sim, PlayerId(1), center);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.cities.reverse();
+        player.technologies.insert("pottery".into());
+        Arc::make_mut(&mut sim.rules)
+            .improvements
+            .get_mut("farm")
+            .unwrap()
+            .work_target = crate::rules::WorkTarget::AdjacentOrUnderUnit;
+
+        let options = assert_worker_options(&sim, worker);
+        let farms: Vec<_> = options
+            .iter()
+            .filter_map(|command| match command {
+                Command::ImproveTile {
+                    plot, improvement, ..
+                } if improvement == "farm" => Some(*plot),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(farms, [vec![center], neighbors].concat());
+        assert!(options.ends_with(&[
+            Command::HarvestResource {
+                builder: worker,
+                city: first_city
+            },
+            Command::HarvestResource {
+                builder: worker,
+                city: second_city
+            },
+        ]));
+        for city in [foreign, CityId(u32::MAX)] {
+            assert!(
+                !sim.player_view()
+                    .unwrap()
+                    .allows(&Command::HarvestResource {
+                        builder: worker,
+                        city
+                    },)
+                    .unwrap()
+            );
+        }
+
+        let harvest = Command::HarvestResource {
+            builder: worker,
+            city: first_city,
+        };
+        assert!(sim.validate(actor, &harvest).is_ok());
+        sim.game.units.get_mut(worker).unwrap().charges = 0;
+        assert!(assert_worker_options(&sim, worker).is_empty());
+        assert!(!sim.player_view().unwrap().allows(&harvest).unwrap());
+    }
+
+    #[test]
+    fn borrowed_worker_options_observe_maintenance_and_clearing_variants() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let owned = PlotId(0);
+        let neutral = PlotId(1);
+        let woods = PlotId(2);
+        work_tile(&mut sim, owned).improvement = Some(crate::model::Improvement {
+            kind: "farm".into(),
+            pillaged: true,
+        });
+        let tile = work_tile(&mut sim, neutral);
+        tile.owner = None;
+        tile.improvement = Some(crate::model::Improvement {
+            kind: "fort".into(),
+            pillaged: true,
+        });
+        work_tile(&mut sim, woods).feature = Some(crate::model::Feature::Woods);
+        for plot in [owned, neutral, woods] {
+            remember_work_plot(&mut sim, plot);
+        }
+        let worker = add_worker(&mut sim, actor, owned, "builder");
+        let engineer = add_worker(&mut sim, actor, neutral, "military_engineer");
+        let forester = add_worker(&mut sim, actor, woods, "builder");
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("mining".into());
+
+        let repair = Command::RepairTile { builder: worker };
+        let remove = Command::RemoveImprovement { builder: worker };
+        assert_eq!(
+            assert_worker_options(&sim, worker),
+            [repair.clone(), remove.clone()]
+        );
+        assert_eq!(
+            assert_worker_options(&sim, engineer),
+            [
+                Command::RepairTile { builder: engineer },
+                Command::RemoveImprovement { builder: engineer },
+            ],
+        );
+        let clear = Command::RemoveFeature { builder: forester };
+        assert_eq!(assert_worker_options(&sim, forester).first(), Some(&clear));
+
+        sim.game
+            .systems
+            .environment
+            .hazards
+            .entry(owned)
+            .or_default()
+            .drought_until = sim.game.turn + 1;
+        assert_eq!(assert_worker_options(&sim, worker), [remove]);
+        assert!(!sim.player_view().unwrap().allows(&repair).unwrap());
+        sim.game
+            .systems
+            .congress
+            .active
+            .push(crate::congress::Enactment {
+                resolution: crate::congress::Resolution::DeforestationTreaty,
+                side: crate::congress::Side::B,
+                target: crate::congress::Target::Feature(crate::congress::ClearableFeature::Woods),
+                expires: sim.game.turn + 1,
+            });
+        assert!(!assert_worker_options(&sim, forester).contains(&clear));
+        assert!(!sim.player_view().unwrap().allows(&clear).unwrap());
+        sim.game.systems.congress.active.clear();
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .remove("mining");
+        assert!(!assert_worker_options(&sim, forester).contains(&clear));
+        assert!(!sim.player_view().unwrap().allows(&clear).unwrap());
+    }
+
+    #[test]
+    fn borrowed_worker_options_apply_actor_and_obligation_gates() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let plot = PlotId(0);
+        work_tile(&mut sim, plot);
+        remember_work_plot(&mut sim, plot);
+        let worker = add_worker(&mut sim, actor, plot, "builder");
+        let foreign = add_worker(&mut sim, rival, plot, "builder");
+        let command = |builder| Command::ImproveTile {
+            builder,
+            plot,
+            improvement: "farm".into(),
+        };
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&command(worker)).unwrap());
+        for id in [foreign, UnitId(u32::MAX)] {
+            assert!(view.worker_options(id).is_empty());
+            assert!(!view.allows(&command(id)).unwrap());
+        }
+
+        sim.game.trade_routes.insert(crate::trade::TradeRoute {
+            owner: actor,
+            origin: CityId(0),
+            destination: CityId(1),
+            trader: worker,
+            path: vec![plot],
+            path_domains: Vec::new(),
+            path_index: 0,
+            returning: false,
+            elapsed_turns: 0,
+        });
+        assert!(assert_worker_options(&sim, worker).is_empty());
+        assert!(!sim.player_view().unwrap().allows(&command(worker)).unwrap());
+        sim.game.trade_routes = Default::default();
+
+        sim.game.systems.pending_captures.insert(
+            CityId(0),
+            crate::systems::PendingCapture {
+                captor: actor,
+                previous_owner: rival,
+            },
+        );
+        assert!(assert_worker_options(&sim, worker).is_empty());
+        assert!(!sim.player_view().unwrap().allows(&command(worker)).unwrap());
+        sim.game.systems.pending_captures.clear();
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .policies
+            .insert("unknown_card".into());
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .obligations()
+                .contains(&Obligation::PolicyLoadout)
+        );
+        assert!(assert_worker_options(&sim, worker).is_empty());
+        assert!(!sim.player_view().unwrap().allows(&command(worker)).unwrap());
+        sim.game.players.get_mut(actor).unwrap().policies.clear();
+
+        sim.game.players.get_mut(actor).unwrap().alive = false;
+        assert!(assert_worker_options(&sim, worker).is_empty());
+        assert!(!sim.player_view().unwrap().allows(&command(worker)).unwrap());
+    }
+
+    #[test]
+    fn borrowed_worker_options_respect_target_visibility_and_remembered_resources() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let origin = PlotId(0);
+        let adjacent = sim.game.board.neighbors(origin)[0];
+        work_tile(&mut sim, origin).resource = Some("rice".into());
+        work_tile(&mut sim, adjacent);
+        remember_work_plot(&mut sim, origin);
+        remember_work_plot(&mut sim, adjacent);
+        let worker = add_worker(&mut sim, actor, origin, "builder");
+        let city = add_beneficiary(&mut sim, actor, origin);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.technologies.insert("pottery".into());
+        player.visible.remove(&adjacent);
+
+        let prep = Arc::make_mut(&mut sim.rules)
+            .improvements
+            .get_mut("farm")
+            .unwrap();
+        prep.work_target = crate::rules::WorkTarget::AdjacentOrUnderUnit;
+        let remote = Command::ImproveTile {
+            builder: worker,
+            plot: adjacent,
+            improvement: "farm".into(),
+        };
+        let harvest = Command::HarvestResource {
+            builder: worker,
+            city,
+        };
+        assert!(!sim.player_view().unwrap().allows(&remote).unwrap());
+
+        // A board mutation at a fogged target cannot grant this order. The live
+        // resource at the visible site is also outside the remembered harvest facts.
+        work_tile(&mut sim, adjacent).owner = Some(PlayerId(1));
+        sim.game.board.get_mut(origin).unwrap().resource = Some("iron".into());
+        let options = assert_worker_options(&sim, worker);
+        assert!(!options.contains(&remote));
+        assert!(options.contains(&harvest));
+        assert!(sim.validate(actor, &harvest).is_err());
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&origin);
+        assert!(assert_worker_options(&sim, worker).is_empty());
+        assert!(!sim.player_view().unwrap().allows(&harvest).unwrap());
     }
 
     fn exported_orders(sim: &Simulator, id: UnitId) -> Vec<Command> {

@@ -42,12 +42,12 @@ impl Credit {
     }
 }
 
-struct Site<'a> {
+#[derive(Clone, Copy)]
+pub(super) struct Site<'a> {
     actor: PlayerId,
     player: &'a Player,
     unit: &'a Unit,
     tile: &'a Plot,
-    city: &'a City,
     restricted: bool,
 }
 
@@ -55,13 +55,13 @@ struct Site<'a> {
 fn assess<'r>(
     rules: &'r Ruleset,
     site: Site<'_>,
+    city_eligible: impl FnOnce() -> bool,
 ) -> Result<(&'r str, &'r ResourceHarvest), &'static str> {
     let Site {
         actor,
         player,
         unit,
         tile,
-        city,
         restricted,
     } = site;
     assess_work(actor, unit, tile, restricted, false)?;
@@ -76,7 +76,7 @@ fn assess<'r>(
     if !civilization::complete::can_harvest_resource(rules, player) {
         return Err("civilization cannot harvest resources");
     }
-    if tile.improvement.is_some() || city.owner != actor || !city.territory.contains(&unit.plot) {
+    if tile.improvement.is_some() || !city_eligible() {
         return Err("harvesting needs an unimproved plot in the beneficiary city's territory");
     }
     let (key, resource) = tile
@@ -96,6 +96,10 @@ fn assess<'r>(
         return Err("resource harvest technology missing");
     }
     Ok((key.as_str(), harvest))
+}
+
+fn beneficiary(actor: PlayerId, plot: PlotId, city: &City) -> bool {
+    city.owner == actor && city.territory.contains(&plot)
 }
 
 /// Shared local work eligibility, independent of charges and resource type.
@@ -202,11 +206,7 @@ impl RemovalPlan {
 
 /// Only own-unit restrictions and currently visible local protection are projected.
 fn restricted(game: &Game, unit: UnitId, plot: PlotId) -> bool {
-    crate::production::wonder_site_reserved(game, plot)
-        || crate::trade::is_active_trader(game, unit)
-        || crate::geography::natural_wonder_at(game, plot).is_some()
-        || crate::air::fallout_at(game, plot)
-        || crate::culture::protected_plot(game, plot)
+    !super::workers::unrestricted(game, plot) || crate::trade::is_active_trader(game, unit)
 }
 
 pub(super) fn prepare<'r>(
@@ -241,7 +241,7 @@ pub(super) fn prepare<'r>(
     {
         return Err("no known harvestable resource".into());
     }
-    let beneficiary = game.cities.get(city).ok_or("unknown beneficiary city")?;
+    let city_data = game.cities.get(city).ok_or("unknown beneficiary city")?;
     let (resource, harvest) = assess(
         rules,
         Site {
@@ -249,9 +249,9 @@ pub(super) fn prepare<'r>(
             player,
             unit,
             tile,
-            city: beneficiary,
             restricted: restricted(game, builder, unit.plot),
         },
+        || beneficiary(actor, unit.plot, city_data),
     )?;
     let amount = scaled_credit(rules, game, actor, city, harvest.base_yield);
     Ok(Plan {
@@ -306,7 +306,7 @@ pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Comma
             choices.push(Command::RemoveImprovement { builder: *builder });
         }
         for (city, observed_city) in &view.cities {
-            let Some(beneficiary) = &observed_city.owned else {
+            let Some(city_data) = &observed_city.owned else {
                 continue;
             };
             if assess(
@@ -316,9 +316,9 @@ pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Comma
                     player: &view.player,
                     unit,
                     tile,
-                    city: beneficiary,
                     restricted,
                 },
+                || beneficiary(view.player_id, unit.plot, city_data),
             )
             .is_ok()
             {
@@ -330,6 +330,64 @@ pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Comma
         }
     }
     choices
+}
+
+impl<'a> Site<'a> {
+    /// Borrow the local work evidence after the unit and its current plot have
+    /// passed the actor ownership and visibility gates.
+    pub(super) fn observed(
+        actor: PlayerId,
+        player: &'a Player,
+        unit: &'a Unit,
+        tile: &'a Plot,
+        restricted: bool,
+    ) -> Self {
+        Self {
+            actor,
+            player,
+            unit,
+            tile,
+            restricted,
+        }
+    }
+
+    pub(super) fn allows(self, rules: &Ruleset, game: &Game, command: &Command) -> bool {
+        match command {
+            Command::RemoveImprovement { .. } => self.can_remove(rules),
+            Command::HarvestResource { city, .. } => assess(rules, self, || {
+                game.cities
+                    .get(*city)
+                    .is_some_and(|city| beneficiary(self.actor, self.unit.plot, city))
+            })
+            .is_ok(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn extend_options(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        builder: UnitId,
+        out: &mut Vec<Command>,
+    ) {
+        if self.can_remove(rules) {
+            out.push(Command::RemoveImprovement { builder });
+        }
+        if assess(rules, self, || true).is_err() {
+            return;
+        }
+        // Check city territories only for a harvestable site. Arena order is the
+        // order used by the export, and only the actor's cities can benefit.
+        out.extend(game.cities.iter().filter_map(|(city, data)| {
+            beneficiary(self.actor, self.unit.plot, data)
+                .then_some(Command::HarvestResource { builder, city })
+        }));
+    }
+
+    fn can_remove(self, rules: &Ruleset) -> bool {
+        assess_removal(rules, self.actor, self.unit, self.tile, self.restricted).is_ok()
+    }
 }
 
 impl Plan<'_> {

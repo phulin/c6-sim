@@ -8,7 +8,10 @@ use crate::{
     visibility::Observation,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// Derived bounded permission facts for external decisions, not authoritative state.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -119,7 +122,9 @@ pub(crate) fn observe(rules: &Ruleset, game: &Game, view: &Observation) -> Facts
         }
         for (kind, definition) in &rules.improvements {
             if !civilization::content_available(rules, &view.player, ContentKind::Improvement, kind)
-                || !requirements(&view.player, &definition.requirements)
+                || !requirements(&view.player, &definition.requirements, |key| {
+                    stored_resource(&view.player, key)
+                })
             {
                 continue;
             }
@@ -159,11 +164,11 @@ pub(crate) fn capabilities(rules: &Ruleset, unit: &Unit) -> WorkerCapabilities {
     out
 }
 
-pub(super) enum Plan {
+pub(super) enum Plan<K = String> {
     Construct {
         unit: UnitId,
         plot: PlotId,
-        improvement: String,
+        improvement: K,
     },
     Repair {
         unit: UnitId,
@@ -178,6 +183,7 @@ pub(super) enum Plan {
     },
 }
 
+#[derive(Clone, Copy)]
 struct Input<'a> {
     actor: PlayerId,
     player: &'a Player,
@@ -188,19 +194,59 @@ struct Input<'a> {
     geometry: crate::hex::HexGeometry,
     ready: bool,
     unrestricted: bool,
-    placement_allowed: bool,
     drought: bool,
     clear_allowed: bool,
 }
 
-fn requirements(player: &Player, r: &crate::rules::Requirements) -> bool {
+fn requirements(
+    player: &Player,
+    r: &crate::rules::Requirements,
+    has_resource: impl FnOnce(&str) -> bool,
+) -> bool {
     r.technology
         .as_ref()
         .is_none_or(|k| player.technologies.contains(k))
         && r.civic.as_ref().is_none_or(|k| player.civics.contains(k))
-        && r.resource
-            .as_ref()
-            .is_none_or(|k| player.resources.get(k).copied().unwrap_or(0) > 0)
+        && r.resource.as_deref().is_none_or(has_resource)
+}
+
+fn stored_resource(player: &Player, key: &str) -> bool {
+    player.resources.get(key).copied().unwrap_or(0) > 0
+}
+
+#[derive(Clone, Copy)]
+enum Work<'a> {
+    Improve { plot: PlotId, improvement: &'a str },
+    Repair,
+    Clear,
+}
+
+impl<'a> Work<'a> {
+    fn from_command(command: &'a Command) -> Option<(UnitId, Self)> {
+        match command {
+            Command::ImproveTile {
+                builder,
+                plot,
+                improvement,
+            } => Some((
+                *builder,
+                Self::Improve {
+                    plot: *plot,
+                    improvement,
+                },
+            )),
+            Command::RepairTile { builder } => Some((*builder, Self::Repair)),
+            Command::RemoveFeature { builder } => Some((*builder, Self::Clear)),
+            _ => None,
+        }
+    }
+
+    fn target(self, unit: &Unit) -> PlotId {
+        match self {
+            Self::Improve { plot, .. } => plot,
+            Self::Repair | Self::Clear => unit.plot,
+        }
+    }
 }
 
 /// Existing unique-placement conditions, now evaluated solely from visible facts.
@@ -307,7 +353,14 @@ fn placement(
     }
 }
 
-fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<Plan, String> {
+fn assess_core<'a>(
+    rules: &Ruleset,
+    input: Input<'_>,
+    builder: UnitId,
+    work: Work<'a>,
+    has_resource: impl FnOnce(&str) -> bool,
+    placement_allowed: impl FnOnce(&str) -> bool,
+) -> Result<Plan<&'a str>, &'static str> {
     let Input {
         actor,
         player,
@@ -318,34 +371,29 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
         geometry,
         ready,
         unrestricted,
-        placement_allowed,
         drought,
         clear_allowed,
     } = input;
     if !ready || u.owner != actor || u.movement.is_empty() || u.charges == 0 {
-        return Err("worker needs a charge and movement without pending orders".into());
+        return Err("worker needs a charge and movement without pending orders");
     }
     if tile.feature.is_some_and(Feature::is_fire_affected) {
-        return Err("wait for vegetation to regrow before working this tile".into());
+        return Err("wait for vegetation to regrow before working this tile");
     }
     if !unrestricted
         || (tile.owner != Some(actor)
-            && !(matches!(command, Command::RepairTile { .. })
+            && !(matches!(work, Work::Repair)
                 && crate::tactics::pillage::neutral_engineer_infrastructure(tile)))
         || tile.city.is_some()
         || tile.district.is_some()
         || tile.wonder.is_some()
     {
-        return Err("work target must be owned, undeveloped and unprotected".into());
+        return Err("work target must be owned, undeveloped and unprotected");
     }
-    match command {
-        Command::ImproveTile {
-            builder,
-            plot,
-            improvement,
-        } => {
-            if *plot != target {
-                return Err("inconsistent worker target".into());
+    match work {
+        Work::Improve { plot, improvement } => {
+            if plot != target {
+                return Err("inconsistent worker target");
             }
             let d = rules
                 .improvements
@@ -356,94 +404,97 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
                 .get(u.kind.as_str())
                 .ok_or("unknown worker definition")?;
             if !actor_def.can_improve {
-                return Err("unit cannot construct ordinary improvements".into());
+                return Err("unit cannot construct ordinary improvements");
             }
-            let adjacent = geometry.neighbors(u.plot).contains(plot);
-            if *plot != u.plot && !(d.work_target == WorkTarget::AdjacentOrUnderUnit && adjacent) {
-                return Err("improvement work target is out of range".into());
+            if plot != u.plot
+                && !(d.work_target == WorkTarget::AdjacentOrUnderUnit
+                    && geometry
+                        .neighbors_into(u.plot, &mut [PlotId(0); 6])
+                        .contains(&plot))
+            {
+                return Err("improvement work target is out of range");
             }
             if !civilization::content_available(
                 rules,
                 player,
                 ContentKind::Improvement,
                 improvement,
-            ) || !requirements(player, &d.requirements)
+            ) || !requirements(player, &d.requirements, has_resource)
             {
-                return Err("improvement unavailable or prerequisites missing".into());
+                return Err("improvement unavailable or prerequisites missing");
             }
             if tile.improvement.is_some() {
-                return Err("plot already improved".into());
+                return Err("plot already improved");
             }
             if d.requires_resource_free && resource.is_some() {
-                return Err("improvement requires a resource-free plot".into());
+                return Err("improvement requires a resource-free plot");
             }
             if tile
                 .feature
                 .is_some_and(|f| f == Feature::Ice || d.forbidden_features.contains(&f))
             {
-                return Err("improvement forbids this feature".into());
+                return Err("improvement forbids this feature");
             }
             if improvement == "lumber_mill"
                 && !(tile.feature == Some(Feature::Woods)
                     || (tile.feature == Some(Feature::Rainforest)
                         && player.civics.contains("mercantilism")))
             {
-                return Err("lumber mill requires woods or rainforest with Mercantilism".into());
+                return Err("lumber mill requires woods or rainforest with Mercantilism");
             }
             if d.requires_hills
                 && !tile.hills
                 && !resource.is_some_and(|r| d.valid_resources.iter().any(|key| key == r))
             {
-                return Err("improvement requires hills".into());
+                return Err("improvement requires hills");
             }
             if !d.valid_terrains.is_empty() && !d.valid_terrains.contains(&tile.terrain) {
-                return Err("invalid improvement terrain".into());
+                return Err("invalid improvement terrain");
             }
             if !d.valid_resources.is_empty()
-                && !matches!(improvement.as_str(), "farm" | "mine")
+                && !matches!(improvement, "farm" | "mine")
                 && !resource.is_some_and(|r| d.valid_resources.iter().any(|key| key == r))
             {
-                return Err("improvement requires matching resource".into());
+                return Err("improvement requires matching resource");
             }
-            if !placement_allowed {
-                return Err("improvement placement permission unavailable".into());
+            if !placement_allowed(improvement) {
+                return Err("improvement placement permission unavailable");
             }
             Ok(Plan::Construct {
-                unit: *builder,
-                plot: *plot,
-                improvement: improvement.clone(),
+                unit: builder,
+                plot,
+                improvement,
             })
         }
-        Command::RepairTile { builder } => {
+        Work::Repair => {
             if !capabilities(rules, u).repair {
-                return Err("unit cannot repair improvements".into());
+                return Err("unit cannot repair improvements");
             }
             let repair_improvement = improvement_repair_available(tile, drought);
             if !tile.route_is_pillaged() && !repair_improvement {
-                return Err("nothing to repair".into());
+                return Err("nothing to repair");
             }
             Ok(Plan::Repair {
-                unit: *builder,
+                unit: builder,
                 plot: u.plot,
                 repair_improvement,
             })
         }
-        Command::RemoveFeature { builder } => {
+        Work::Clear => {
             let feature = tile.feature.ok_or("feature cannot be removed")?;
             if !capabilities(rules, u).clear_features.contains(&feature) {
-                return Err("unit cannot clear this feature".into());
+                return Err("unit cannot clear this feature");
             }
             if !clear_allowed {
-                return Err("feature clearing banned by World Congress".into());
+                return Err("feature clearing banned by World Congress");
             }
             Ok(Plan::Clear {
-                unit: *builder,
+                unit: builder,
                 plot: u.plot,
                 feature,
                 removal: crate::feature_removal::assess_plot(player, tile)?,
             })
         }
-        _ => Err("not a worker command".into()),
     }
 }
 
@@ -496,40 +547,24 @@ pub(crate) fn placement_truth(
     placement(rules, actor, kind, tile, &neighbors, city_tiles, appeal)
 }
 
-fn command_site(command: &Command) -> Result<(UnitId, Option<PlotId>), &'static str> {
-    match command {
-        Command::ImproveTile { builder, plot, .. } => Ok((*builder, Some(*plot))),
-        Command::RepairTile { builder } | Command::RemoveFeature { builder } => {
-            Ok((*builder, None))
-        }
-        _ => Err("not a worker command"),
-    }
-}
-
 pub(super) fn prepare(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     command: &Command,
 ) -> Result<Plan, String> {
-    let (id, target) = command_site(command)?;
+    let (id, work) = Work::from_command(command).ok_or("not a worker command")?;
     let player = game.players.get(actor).ok_or("unknown player")?;
     let unit = game
         .units
         .get(id)
         .filter(|u| u.owner == actor)
         .ok_or("worker is not owned")?;
-    let target = target.unwrap_or(unit.plot);
+    let target = work.target(unit);
     if !player.visible.contains(&target) {
         return Err("work target must be visible".into());
     }
     let tile = game.board.get(target).ok_or("unknown work target")?;
-    let placement_allowed = if let Command::ImproveTile { improvement, .. } = command {
-        rules.improvements.contains_key(improvement)
-            && placement_truth(rules, game, actor, target, improvement).is_ok()
-    } else {
-        true
-    };
     assess_core(
         rules,
         Input {
@@ -542,38 +577,34 @@ pub(super) fn prepare(
             geometry: game.board.geometry(),
             ready: !crate::trade::is_active_trader(game, id),
             unrestricted: unrestricted(game, target),
-            placement_allowed,
             drought: crate::environment::drought_at(game, target),
             clear_allowed: tile
                 .feature
                 .is_some_and(|f| crate::congress::feature_clear_allowed(game, f)),
         },
-        command,
+        id,
+        work,
+        |key| stored_resource(player, key),
+        |improvement| placement_truth(rules, game, actor, target, improvement).is_ok(),
     )
+    .map(Plan::into_owned)
+    .map_err(str::to_owned)
 }
 
-fn assess(rules: &Ruleset, view: &Observation, command: &Command) -> Result<Plan, String> {
-    let (id, target) = command_site(command)?;
+fn assess(rules: &Ruleset, view: &Observation, command: &Command) -> Result<(), &'static str> {
+    let (id, work) = Work::from_command(command).ok_or("not a worker command")?;
     let unit = view
         .units
         .iter()
         .find(|(key, _)| *key == id)
         .and_then(|(_, u)| u.owned.as_ref())
         .ok_or("worker is not owned")?;
-    let target = target.unwrap_or(unit.plot);
+    let target = work.target(unit);
     if !view.visible.contains(&target) {
-        return Err("work target must be visible".into());
+        return Err("work target must be visible");
     }
     let tile = view.known_tiles.get(&target).ok_or("unknown work target")?;
     let facts = view.worker.as_ref().ok_or("worker facts unavailable")?;
-    let placement_allowed = if let Command::ImproveTile { improvement, .. } = command {
-        facts
-            .placement
-            .get(&target)
-            .is_some_and(|kinds| kinds.contains(improvement))
-    } else {
-        true
-    };
     assess_core(
         rules,
         Input {
@@ -587,14 +618,22 @@ fn assess(rules: &Ruleset, view: &Observation, command: &Command) -> Result<Plan
                 .ok_or("invalid board dimensions")?,
             ready: facts.ready_units.contains(&id),
             unrestricted: facts.unrestricted_sites.contains(&target),
-            placement_allowed,
             drought: crate::environment::known_drought_at(view, target),
             clear_allowed: tile
                 .feature
                 .is_some_and(|f| facts.clear_allowed.contains(&f)),
         },
-        command,
+        id,
+        work,
+        |key| stored_resource(&view.player, key),
+        |improvement| {
+            facts
+                .placement
+                .get(&target)
+                .is_some_and(|kinds| kinds.contains(improvement))
+        },
     )
+    .map(|_| ())
 }
 
 pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Command> {
@@ -652,6 +691,237 @@ pub(crate) fn observed_choices(rules: &Ruleset, view: &Observation) -> Vec<Comma
         }
     }
     out
+}
+
+pub(crate) fn builder(command: &Command) -> Option<UnitId> {
+    match command {
+        Command::RemoveImprovement { builder } | Command::HarvestResource { builder, .. } => {
+            Some(*builder)
+        }
+        _ => Work::from_command(command).map(|(builder, _)| builder),
+    }
+}
+
+/// Worker permission at an actor-owned unit, using the same visible remembered
+/// plots and bounded work permissions as the observation export.
+pub(crate) struct Orders<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    player: &'a Player,
+    luxuries: OnceCell<BTreeMap<String, i32>>,
+}
+
+impl<'a> Orders<'a> {
+    pub(crate) fn new(
+        rules: &'a Ruleset,
+        game: &'a Game,
+        actor: PlayerId,
+        player: &'a Player,
+    ) -> Self {
+        Self {
+            rules,
+            game,
+            actor,
+            player,
+            luxuries: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn allows(&self, builder: UnitId, command: &Command) -> bool {
+        let Some(unit) = self.ready_unit(builder) else {
+            return false;
+        };
+        if let Some((_, work)) = Work::from_command(command) {
+            return self
+                .site(unit, work.target(unit))
+                .is_some_and(|site| self.assess(builder, site, work));
+        }
+        self.site(unit, unit.plot)
+            .is_some_and(|site| self.harvest(site).allows(self.rules, self.game, command))
+    }
+
+    pub(crate) fn options(&self, builder: UnitId) -> Vec<Command> {
+        let Some(unit) = self.ready_unit(builder) else {
+            return Vec::new();
+        };
+        let under = self.site(unit, unit.plot);
+        let mut out = Vec::new();
+        if unit.charges > 0 {
+            if let Some(site) = under {
+                if self.assess(builder, site, Work::Repair) {
+                    out.push(Command::RepairTile { builder });
+                }
+                if self.assess(builder, site, Work::Clear) {
+                    out.push(Command::RemoveFeature { builder });
+                }
+            }
+            if self
+                .rules
+                .units
+                .get(unit.kind.as_str())
+                .is_some_and(|d| d.can_improve)
+            {
+                self.extend_improvements(builder, unit, under, &mut out);
+            }
+        }
+        if let Some(site) = under {
+            self.harvest(site)
+                .extend_options(self.rules, self.game, builder, &mut out);
+        }
+        out
+    }
+
+    fn ready_unit(&self, builder: UnitId) -> Option<&'a Unit> {
+        self.game.units.get(builder).filter(|unit| {
+            unit.owner == self.actor
+                && !unit.movement.is_empty()
+                && !crate::trade::is_active_trader(self.game, builder)
+        })
+    }
+
+    fn site(&self, unit: &'a Unit, target: PlotId) -> Option<Input<'a>> {
+        if !self.player.visible.contains(&target) {
+            return None;
+        }
+        let tile = self.player.known_plots.get(&target)?;
+        Some(Input {
+            actor: self.actor,
+            player: self.player,
+            unit,
+            tile,
+            resource: tile.resource.as_deref(),
+            target,
+            geometry: self.game.board.geometry(),
+            ready: true,
+            unrestricted: unrestricted(self.game, target),
+            drought: crate::environment::drought_at(self.game, target),
+            clear_allowed: tile.feature.is_some_and(|feature| {
+                matches!(
+                    feature,
+                    Feature::Woods | Feature::Rainforest | Feature::Marsh
+                ) && crate::congress::feature_clear_allowed(self.game, feature)
+            }),
+        })
+    }
+
+    fn assess(&self, builder: UnitId, site: Input<'a>, work: Work<'_>) -> bool {
+        assess_core(
+            self.rules,
+            site,
+            builder,
+            work,
+            |key| self.has_resource(key),
+            |improvement| {
+                // Use the export's local permission even when a placement rule
+                // depends on a hidden blocker. Its identity stays undisclosed.
+                placement_truth(self.rules, self.game, self.actor, site.target, improvement).is_ok()
+            },
+        )
+        .is_ok()
+    }
+
+    fn has_resource(&self, key: &str) -> bool {
+        if self
+            .rules
+            .resources
+            .get(key)
+            .is_some_and(|d| d.class == crate::rules::ResourceClass::Luxury)
+        {
+            // The observation replaces raw luxury counts with net availability.
+            // Only custom improvements with such a requirement need this quote.
+            self.luxuries
+                .get_or_init(|| {
+                    crate::resources::luxury_availability(self.rules, self.game, self.actor)
+                })
+                .contains_key(key)
+        } else {
+            stored_resource(self.player, key)
+        }
+    }
+
+    fn extend_improvements(
+        &self,
+        builder: UnitId,
+        unit: &'a Unit,
+        under: Option<Input<'a>>,
+        out: &mut Vec<Command>,
+    ) {
+        let adjacent = OnceCell::new();
+        for (improvement, def) in &self.rules.improvements {
+            let nearby = if def.work_target == WorkTarget::AdjacentOrUnderUnit {
+                adjacent
+                    .get_or_init(|| {
+                        self.game
+                            .board
+                            .neighbors_into(unit.plot, &mut [PlotId(0); 6])
+                            .iter()
+                            .copied()
+                            .filter_map(|plot| self.site(unit, plot))
+                            .collect::<Vec<_>>()
+                    })
+                    .as_slice()
+            } else {
+                &[]
+            };
+            for site in under.into_iter().chain(nearby.iter().copied()) {
+                let plot = site.target;
+                if self.assess(builder, site, Work::Improve { plot, improvement }) {
+                    out.push(Command::ImproveTile {
+                        builder,
+                        plot,
+                        improvement: improvement.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    fn harvest(&self, site: Input<'a>) -> super::harvest::Site<'a> {
+        super::harvest::Site::observed(
+            self.actor,
+            self.player,
+            site.unit,
+            site.tile,
+            !site.unrestricted,
+        )
+    }
+}
+
+impl Plan<&str> {
+    fn into_owned(self) -> Plan {
+        match self {
+            Self::Construct {
+                unit,
+                plot,
+                improvement,
+            } => Plan::Construct {
+                unit,
+                plot,
+                improvement: improvement.to_owned(),
+            },
+            Self::Repair {
+                unit,
+                plot,
+                repair_improvement,
+            } => Plan::Repair {
+                unit,
+                plot,
+                repair_improvement,
+            },
+            Self::Clear {
+                unit,
+                plot,
+                feature,
+                removal,
+            } => Plan::Clear {
+                unit,
+                plot,
+                feature,
+                removal,
+            },
+        }
+    }
 }
 
 impl Plan {
