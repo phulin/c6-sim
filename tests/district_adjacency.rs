@@ -150,7 +150,8 @@ fn natural_wonder_tiles_supply_explicit_bonuses_and_replace_ordinary_features() 
         [adjacent[5]].into(),
     )
     .unwrap();
-    let cases: [(&str, fn(Yields) -> i32, i32); 4] = [
+    type YieldComponent = fn(Yields) -> i32;
+    let cases: [(&str, YieldComponent, i32); 4] = [
         ("campus", |y: Yields| y.science, 1100),
         ("holy_site", |y: Yields| y.faith, 1300),
         ("commercial_hub", |y: Yields| y.gold, 400),

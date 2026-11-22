@@ -534,7 +534,10 @@ fn queued_engineer_waits_for_armory_repair_and_selected_work_survives_damage() {
     assert!(complete(&mut sim));
     let c = sim.game.cities.get(city).unwrap();
     assert!(c.production.is_none());
-    assert_eq!(c.production_bank.queue, [engineer.clone()]);
+    assert_eq!(
+        c.production_bank.queue.as_slice(),
+        std::slice::from_ref(&engineer)
+    );
     assert!(c.production_bank.investment(&engineer).is_none());
     let retry = Command::EditProductionQueue {
         city,
