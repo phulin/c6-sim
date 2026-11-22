@@ -680,13 +680,13 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
     );
     assert!(diplomacy::loyalty_change(&rules, &game, six) < 0);
 
-    game.players.get_mut(RIVAL).unwrap().leader = "eleanor".into();
+    // A recipient can already own the city while its Loyalty disposition is pending.
     game.cities.get_mut(six).unwrap().loyalty = 0;
     game.systems.diplomacy.defections.insert(
         six,
         diplomacy::DefectionIntent {
-            recipient: RIVAL,
-            previous_owner: OWNER,
+            recipient: OWNER,
+            previous_owner: RIVAL,
             kind: diplomacy::DefectionKind::CourtOfLove,
         },
     );
@@ -700,6 +700,17 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
         host,
         &mut Vec::new()
     ));
+    assert!(game.systems.diplomacy.defections.contains_key(&six));
+    diplomacy::apply_checked(
+        &rules,
+        &mut game,
+        OWNER,
+        diplomacy::Command::RespondDefection {
+            city: six,
+            accept: true,
+        },
+    )
+    .unwrap();
     assert!(!game.systems.diplomacy.defections.contains_key(&six));
     let completion = game.flow.pending_events.pop_back().unwrap();
     for _ in 0..2 {

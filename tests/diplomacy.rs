@@ -365,8 +365,19 @@ fn rebellion_preserves_city_and_district_identity_then_defection_is_external() {
     assert_eq!(game.districts.get(district).unwrap().city, weak);
     game.cities.get_mut(weak).unwrap().loyalty = 0;
     d::settle_city_loyalty(&rules, &mut game, weak);
-    assert_eq!(game.systems.diplomacy.defections.get(&weak).map(|i| i.recipient), Some(b));
-    assert_eq!(game.cities.get(weak).unwrap().owner, free);
+    assert_eq!(
+        game.systems
+            .diplomacy
+            .defections
+            .get(&weak)
+            .map(|i| i.recipient),
+        Some(b)
+    );
+    assert_eq!(game.cities.get(weak).unwrap().owner, b);
+    assert_eq!(
+        game.systems.diplomacy.defections[&weak].previous_owner,
+        free
+    );
     act(
         &rules,
         &mut game,

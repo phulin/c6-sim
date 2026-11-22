@@ -85,11 +85,7 @@ fn validate_automatic_transfers(
         alive: true,
         ..Player::default()
     };
-    let free = game
-        .players
-        .iter()
-        .find(|(_, p)| p.kind == PlayerKind::FreeCities)
-        .map_or(&fallback, |(_, p)| p);
+    let free = crate::lifecycle::free_cities_recipient(game).map_or(&fallback, |(_, p)| p);
     // Reject ambiguous prospective Free Cities configuration even before a city
     // installs that family; ancestor aliases remain a single comparable choice.
     let mut families = BTreeSet::new();

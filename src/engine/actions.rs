@@ -1069,8 +1069,7 @@ pub(crate) fn obligations(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<
             .defections
             .iter()
             .filter(|(city, intent)| {
-                intent.recipient == actor
-                    && crate::diplomacy::valid_defection(rules, game, **city, intent)
+                intent.recipient == actor && crate::diplomacy::valid_defection(game, **city, intent)
             })
             .map(|(&city, _)| Obligation::Defection(city)),
     );
@@ -1396,6 +1395,9 @@ pub(super) fn apply(
         }
         PreparedAction::DefectionResponse(plan) => {
             events.extend(plan.apply(rules, game));
+            if game.players.get(actor).is_some_and(|player| !player.alive) {
+                super::turn::advance_after_activation(rules, game, actor, &mut events);
+            }
         }
         PreparedAction::LevyArmy(plan) => {
             events.extend(plan.apply(rules, game));

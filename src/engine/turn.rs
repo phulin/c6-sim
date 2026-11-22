@@ -461,7 +461,7 @@ fn settle_cities(
         }
     }
     for transfer in loyalty_transfers {
-        events.extend(transfer.complete(rules, game));
+        transfer.complete(rules, game, events);
     }
 }
 

@@ -525,7 +525,6 @@ fn add_loyalty_units(game: &mut Game, city: CityId, protected: bool, delta: i32)
 
 fn fill_loyalty(game: &mut Game, city: CityId) {
     game.cities.get_mut(city).unwrap().set_loyalty(100);
-    game.systems.diplomacy.defections.remove(&city);
 }
 
 fn loyalty_protected_in_areas(game: &Game, city: CityId, areas: &[LoyaltyWonderArea]) -> bool {
@@ -556,60 +555,29 @@ pub(crate) fn settle_wonder_loyalty(rules: &Ruleset, game: &mut Game, source: Ci
     }
 }
 
-pub(super) fn ordinary_revolt(rules: &Ruleset, game: &mut Game, id: CityId) -> bool {
-    let protected = loyalty_immune(rules, game, id);
-    if add_loyalty_units(game, id, protected, 0) != Some(0) {
-        return false;
+fn ordinary_revolt(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<bool, String> {
+    let protected = loyalty_immune(rules, game, city);
+    if add_loyalty_units(game, city, protected, 0) != Some(0) {
+        return Ok(false);
     }
-    let owner = game.cities.get(id).unwrap().owner;
-    if game
-        .players
-        .get(owner)
-        .is_none_or(|p| !matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
-    {
-        return false;
-    }
-    let existing_free = game
-        .players
-        .iter()
-        .find(|(_, p)| p.kind == PlayerKind::FreeCities)
-        .map(|(id, _)| id);
-    let new_free = Player {
-        kind: PlayerKind::FreeCities,
-        alive: true,
-        ..Player::default()
-    };
-    let recipient = existing_free
-        .and_then(|id| game.players.get(id))
-        .unwrap_or(&new_free);
-    if crate::captured_infrastructure::prepare_for_player(rules, game, id, recipient).is_err() {
-        return false;
-    }
-    let free = existing_free.unwrap_or_else(|| {
-        game.players.insert(Player {
-            name: "Free Cities".into(),
-            government_history: Default::default(),
-            last_adopted_government_by_tier: Default::default(),
-            government_phase: crate::government::GovernmentPhase::Stable,
-            free_configuration: false,
-            kind: PlayerKind::FreeCities,
-            alive: true,
-            ..Player::default()
-        })
-    });
-    // Rebellion reuses the shared faction identity, including an inactive
-    // zero-city faction supplied by a fixture or restored state. Transfer and
-    // the normal turn roster both require its recipient to be alive.
-    game.players.get_mut(free).unwrap().alive = true;
-    if crate::engine::transfer_city(rules, game, id, free).is_ok() {
-        reset_loyalty(rules, game, id, 100);
-        game.cities.get_mut(id).unwrap().occupied = false;
-        settle_loyalty_city_loss(rules, game, owner);
-        spawn_free_city_defenders(rules, game, id, owner);
-        true
-    } else {
-        false
-    }
+    let previous = game.cities.get(city).unwrap().owner;
+    let transfer = crate::lifecycle::FreeCityTransfer::prepare(rules, game, city)?;
+    transfer.apply(rules, game);
+    settle_free_city_entry(rules, game, city, previous);
+    Ok(true)
+}
+
+pub(super) fn settle_free_city_entry(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    previous: PlayerId,
+) {
+    let state = game.cities.get_mut(city).unwrap();
+    state.set_loyalty(100);
+    state.occupied = false;
+    settle_loyalty_city_loss(rules, game, previous);
+    spawn_free_city_defenders(rules, game, city, previous);
 }
 
 pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
@@ -693,8 +661,7 @@ fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, pre
 
 enum LoyaltyTransfer {
     Revolt,
-    InvalidCourtOffer,
-    Offer(DefectionIntent),
+    Accession(DefectionIntent),
 }
 
 /// The city's Loyalty result fixes its destination before the owner finishes city turns.
@@ -705,7 +672,7 @@ pub(crate) struct PendingLoyaltyTransfer {
 }
 
 impl PendingLoyaltyTransfer {
-    pub(crate) fn complete(self, rules: &Ruleset, game: &mut Game) -> Option<String> {
+    pub(crate) fn complete(self, rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
         let Self {
             city,
             owner,
@@ -720,38 +687,38 @@ impl PendingLoyaltyTransfer {
                 .get(owner)
                 .is_none_or(|p| !p.cities.contains(&city))
         {
-            return None;
+            return;
         }
-        match transfer {
-            LoyaltyTransfer::Offer(intent) => {
-                if intent.kind == DefectionKind::CourtOfLove {
-                    game.systems
-                        .diplomacy
-                        .free_city_pressure_units
-                        .remove(&city);
-                }
-                game.systems.diplomacy.defections.insert(city, intent);
-                (intent.kind == DefectionKind::CourtOfLove)
-                    .then(|| format!("City {} rebelled at the loyalty decision boundary", city.0))
+
+        let result = match transfer {
+            LoyaltyTransfer::Accession(intent) => {
+                super::disposition::commit_loyalty_disposition(rules, game, city, intent, events)
+                    .map(|()| {
+                        Some(format!(
+                            "City {} joined player {} at zero Loyalty",
+                            city.0, intent.recipient.0
+                        ))
+                    })
             }
-            LoyaltyTransfer::Revolt => ordinary_revolt(rules, game, city)
-                .then(|| format!("City {} rebelled at the loyalty decision boundary", city.0)),
-            LoyaltyTransfer::InvalidCourtOffer => ordinary_revolt(rules, game, city).then(|| {
-                format!(
-                    "City {} became a Free City after its accession offer became invalid",
-                    city.0
-                )
+            LoyaltyTransfer::Revolt => ordinary_revolt(rules, game, city).map(|revolted| {
+                revolted
+                    .then(|| format!("City {} rebelled at the loyalty decision boundary", city.0))
             }),
+        };
+        match result {
+            Ok(event) => events.extend(event),
+            Err(error) => events.push(format!("City {} Loyalty transfer blocked: {error}", city.0)),
         }
     }
 }
 
 /// Apply and complete a standalone Loyalty tick using the city's projected Food balance.
 pub fn settle_city_loyalty(rules: &Ruleset, game: &mut Game, id: CityId) -> Vec<String> {
-    apply_city_loyalty(rules, game, id, None)
-        .and_then(|pending| pending.complete(rules, game))
-        .into_iter()
-        .collect()
+    let mut events = Vec::new();
+    if let Some(transfer) = apply_city_loyalty(rules, game, id, None) {
+        transfer.complete(rules, game, &mut events);
+    }
+    events
 }
 
 /// Apply Loyalty after growth and borders, using the Food that funded growth.
@@ -780,23 +747,8 @@ fn apply_city_loyalty(
     ) {
         return None;
     }
-    if let Some(intent) = game.systems.diplomacy.defections.get(&id).copied() {
-        if valid_defection(rules, game, id, &intent) {
-            return None;
-        }
-        // An invalid Court offer has already committed the rebellion.
-        let fallback = intent.kind == DefectionKind::CourtOfLove
-            && owner == intent.previous_owner
-            && city.loyalty_units() == 0
-            && !loyalty_immune(rules, game, id);
-        game.systems.diplomacy.defections.remove(&id);
-        if fallback {
-            return Some(PendingLoyaltyTransfer {
-                city: id,
-                owner,
-                transfer: LoyaltyTransfer::InvalidCourtOffer,
-            });
-        }
+    if game.systems.diplomacy.defections.contains_key(&id) {
+        return None;
     }
     let protected = loyalty_immune(rules, game, id);
     let mut contributions = Vec::new();
@@ -851,13 +803,13 @@ fn apply_city_loyalty(
     }
     let transfer = if kind == PlayerKind::FreeCities {
         let recipient = free_city_defection_candidate(game, id, owner)?;
-        LoyaltyTransfer::Offer(DefectionIntent {
+        LoyaltyTransfer::Accession(DefectionIntent {
             recipient,
             previous_owner: owner,
             kind: DefectionKind::FreeCity,
         })
     } else if let Some(recipient) = direct {
-        LoyaltyTransfer::Offer(DefectionIntent {
+        LoyaltyTransfer::Accession(DefectionIntent {
             recipient,
             previous_owner: owner,
             kind: DefectionKind::CourtOfLove,

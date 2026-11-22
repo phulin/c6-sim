@@ -2541,11 +2541,12 @@ pub fn validate_citystate_state(_rules: &Ruleset, game: &Game) -> Result<(), Str
         }
     }
     for (&city, players) in &state.free_city_pressure_units {
-        if game
+        let free_city = game
             .cities
             .get(city)
             .and_then(|city| game.players.get(city.owner))
-            .is_none_or(|owner| owner.kind != PlayerKind::FreeCities)
+            .is_some_and(|owner| owner.kind == PlayerKind::FreeCities);
+        if !free_city && !state.defections.contains_key(&city)
             || players.iter().any(|(&p, &v)| {
                 v < 0
                     || game

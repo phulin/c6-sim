@@ -163,18 +163,19 @@ fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions(
     assert_eq!(game.units.get(defenders[1]).unwrap().plot, PlotId(6));
     let missionary = placement_unit(&mut game, RIVAL, 7, "missionary");
     let visitor = placement_unit(&mut game, RIVAL, 8, "warrior");
+    let visitor_before = game.units.get(visitor).unwrap().clone();
+    let rng = game.rng.clone();
     let recipient = placement_unit(&mut game, E, 9, "warrior");
     let trader = placement_unit(&mut game, RIVAL, 10, "trader");
     let outside = placement_unit(&mut game, RIVAL, 14, "warrior");
     game.cities.get_mut(target).unwrap().loyalty = 0;
-    d::settle_city_loyalty(&rules, &mut game, target);
+    let events = d::settle_city_loyalty(&rules, &mut game, target);
     assert_eq!(
         game.systems.diplomacy.defections[&target].kind,
         DefectionKind::FreeCity
     );
-    let rng = game.rng.clone();
-    let visitor_before = game.units.get(visitor).unwrap().clone();
-    let events = d::apply_checked(
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    d::apply_checked(
         &rules,
         &mut game,
         E,
@@ -250,8 +251,8 @@ fn court_of_love_flip_clears_foreign_fortifications_and_keeps_legal_visitors() {
 
     let mut declined = game.clone();
     respond(&rules, &mut declined, false, target);
-    assert_eq!(declined.units.get(center).unwrap().plot, PlotId(5));
-    assert_eq!(declined.units.get(garrison).unwrap().plot, PlotId(6));
+    assert_eq!(declined.units.get(center).unwrap().plot, PlotId(4));
+    assert_ne!(declined.units.get(garrison).unwrap().plot, PlotId(6));
     let free = declined.cities.get(target).unwrap().owner;
     assert_eq!(
         declined.players.get(free).unwrap().kind,
@@ -337,11 +338,10 @@ fn direct_accession_requires_external_response_and_survives_snapshot() {
         serde_json::to_value(&game).unwrap(),
         serde_json::to_value(&replay).unwrap()
     );
-    assert_eq!(game.cities.get(target).unwrap().owner, FOREIGN);
-    assert_eq!(
-        game.systems.diplomacy.defections[&target].kind,
-        DefectionKind::CourtOfLove
-    );
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    let intent = game.systems.diplomacy.defections[&target];
+    assert_eq!(intent.previous_owner, FOREIGN);
+    assert_eq!(intent.kind, DefectionKind::CourtOfLove);
     assert!(
         !game
             .players
@@ -351,7 +351,7 @@ fn direct_accession_requires_external_response_and_survives_snapshot() {
     let mut game: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
     d::validate_state(&rules, &game).unwrap();
     d::settle_city_loyalty(&rules, &mut game, target); // held at the decision boundary
-    assert_eq!(game.cities.get(target).unwrap().loyalty, 0);
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
     let view = d::observe_with_rules(&rules, &game, E);
     assert_eq!(
         view.eligibility.defection_intents[&target].kind,
@@ -420,6 +420,84 @@ fn decline_creates_free_city_and_blocks_repeat_offer() {
     assert!(!game.systems.diplomacy.defections.contains_key(&target));
 }
 #[test]
+fn free_city_disposition_preserves_other_pressure_when_refused() {
+    let (rules, mut game, _, target) = accession_fixture();
+    let mut faction = |alive| {
+        game.players.insert(Player {
+            kind: PlayerKind::FreeCities,
+            alive,
+            ..Default::default()
+        })
+    };
+    let inactive = faction(false);
+    let first_living = faction(true);
+    let previous_owner = faction(true);
+    c6_sim::engine::transfer_city(&rules, &mut game, target, previous_owner).unwrap();
+    game.cities.get_mut(target).unwrap().set_loyalty(0);
+    game.systems
+        .diplomacy
+        .free_city_pressure_units
+        .insert(target, [(E, 100), (RIVAL, 60)].into());
+    game.systems
+        .diplomacy
+        .defection_rejections
+        .insert(target, [FOREIGN].into());
+
+    d::settle_city_loyalty(&rules, &mut game, target);
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
+    assert_eq!(
+        game.systems.diplomacy.defections[&target],
+        d::DefectionIntent {
+            recipient: E,
+            previous_owner,
+            kind: DefectionKind::FreeCity,
+        }
+    );
+    let pressure = &game.systems.diplomacy.free_city_pressure_units[&target];
+    assert!(pressure[&E] > 100);
+    assert_eq!(pressure[&RIVAL], 60);
+    assert_eq!(
+        game.systems.diplomacy.defection_rejections[&target],
+        [FOREIGN].into()
+    );
+    d::validate_state(&rules, &game).unwrap();
+
+    let mut kept = game.clone();
+    respond(&rules, &mut kept, true, target);
+    assert!(
+        !kept
+            .systems
+            .diplomacy
+            .free_city_pressure_units
+            .contains_key(&target)
+    );
+    assert!(
+        !kept
+            .systems
+            .diplomacy
+            .defection_rejections
+            .contains_key(&target)
+    );
+    assert!(!kept.systems.diplomacy.defections.contains_key(&target));
+    assert_eq!(kept.cities.get(target).unwrap().owner, E);
+
+    respond(&rules, &mut game, false, target);
+    assert_eq!(game.cities.get(target).unwrap().owner, first_living);
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
+    assert!(!game.players.get(inactive).unwrap().alive);
+    assert!(!game.systems.diplomacy.defections.contains_key(&target));
+    assert_eq!(
+        game.systems.diplomacy.free_city_pressure_units[&target],
+        [(E, 0), (RIVAL, 60)].into()
+    );
+    assert_eq!(
+        game.systems.diplomacy.defection_rejections[&target],
+        [FOREIGN, E].into()
+    );
+    d::validate_state(&rules, &game).unwrap();
+}
+#[test]
 fn rival_strongest_tie_and_city_state_profile() {
     for rival_population in [30, 40] {
         let (rules, mut game, _, target) = accession_fixture();
@@ -469,7 +547,7 @@ fn dead_recipient_and_captured_pending_city_invalidate_responses() {
         )
         .is_err()
     );
-    d::validate_state(&rules, &game).unwrap();
+    assert!(d::validate_state(&rules, &game).is_err());
     game.players.get_mut(E).unwrap().alive = true;
     c6_sim::engine::transfer_city(&rules, &mut game, target, RIVAL).unwrap();
     assert!(!game.systems.diplomacy.defections.contains_key(&target));
@@ -578,11 +656,10 @@ fn foment_unrest_uses_same_direct_acquisition_boundary() {
 
     game.turn += 1;
     d::settle_city_loyalty(&rules, &mut game, target);
-    assert_eq!(game.cities.get(target).unwrap().owner, FOREIGN);
-    assert_eq!(
-        game.systems.diplomacy.defections[&target].kind,
-        DefectionKind::CourtOfLove
-    );
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    let intent = game.systems.diplomacy.defections[&target];
+    assert_eq!(intent.previous_owner, FOREIGN);
+    assert_eq!(intent.kind, DefectionKind::CourtOfLove);
     assert!(
         !game
             .players
@@ -677,48 +754,16 @@ fn trade_and_heist_resolve_current_home_owner_without_work_counters() {
     assert_eq!(d::loyalty_breakdown(&rules, &game, target).great_works, -1);
 }
 #[test]
-fn invalid_direct_recipient_completes_revolt_even_if_new_loyalty_delta_is_positive() {
-    for death in [true, false] {
-        let (rules, mut game, source, target) = accession_fixture();
-        d::settle_city_loyalty(&rules, &mut game, target);
-        assert_eq!(
-            game.systems.diplomacy.defections[&target].kind,
-            DefectionKind::CourtOfLove
-        );
-        game.cities.get_mut(source).unwrap().population = 1;
-        game.cities.get_mut(target).unwrap().population = 30;
-        if death {
-            game.players.get_mut(E).unwrap().alive = false;
-        } else {
-            game.players.get_mut(E).unwrap().leader = "catherine_de_medici".into();
-        }
-        assert!(d::loyalty_change(&rules, &game, target) > 0);
-        assert!(
-            d::validate(
-                &rules,
-                &game,
-                E,
-                &Command::RespondDefection {
-                    city: target,
-                    accept: true
-                }
-            )
-            .is_err()
-        );
-        let events = d::settle_city_loyalty(&rules, &mut game, target);
-        let city = game.cities.get(target).unwrap();
-        assert_eq!(
-            game.players.get(city.owner).unwrap().kind,
-            PlayerKind::FreeCities
-        );
-        assert_eq!(city.loyalty, 100);
-        assert!(!game.systems.diplomacy.defections.contains_key(&target));
-        assert!(
-            events
-                .iter()
-                .any(|event| event.contains("accession offer became invalid"))
-        );
-    }
+fn loss_of_court_of_love_after_transfer_preserves_the_recipient_decision() {
+    let (rules, mut game, _, target) = accession_fixture();
+    d::settle_city_loyalty(&rules, &mut game, target);
+    let intent = game.systems.diplomacy.defections[&target];
+    game.players.get_mut(E).unwrap().leader = "catherine_de_medici".into();
+    assert!(d::settle_city_loyalty(&rules, &mut game, target).is_empty());
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
+    assert_eq!(game.systems.diplomacy.defections[&target], intent);
+    respond(&rules, &mut game, true, target);
+    assert_eq!(game.cities.get(target).unwrap().owner, E);
 }
 #[test]
 fn resolved_or_replaced_pending_ownership_is_never_retampered_by_reconciliation() {
@@ -751,60 +796,53 @@ fn resolved_or_replaced_pending_ownership_is_never_retampered_by_reconciliation(
     }
 }
 #[test]
-fn court_decline_and_invalid_offer_reuse_inactive_free_city_identity_across_cycles() {
-    for decline in [true, false] {
-        let (rules, mut game, source, target) = accession_fixture();
-        let free = game.players.insert(Player {
-            name: "Free Cities".into(),
-            kind: PlayerKind::FreeCities,
-            alive: false,
-            ..Default::default()
-        });
-        for _ in 0..2 {
-            d::settle_city_loyalty(&rules, &mut game, target);
-            assert_eq!(
-                game.systems.diplomacy.defections[&target].kind,
-                DefectionKind::CourtOfLove
-            );
-            if decline {
-                respond(&rules, &mut game, false, target);
-            } else {
-                game.players.get_mut(E).unwrap().alive = false;
-                d::settle_city_loyalty(&rules, &mut game, target);
-            }
-            assert_eq!(game.cities.get(target).unwrap().owner, free);
-            assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
-            assert!(game.players.get(free).unwrap().alive);
-            assert_eq!(game.players.get(free).unwrap().cities, vec![target]);
-            assert_eq!(
-                game.players
-                    .iter()
-                    .filter(|(_, p)| p.kind == PlayerKind::FreeCities)
-                    .count(),
-                1
-            );
-            // The revived ID joins the ordinary alive-player turn roster.
-            let mut roster_game = game.clone();
-            roster_game.active_player = RIVAL;
-            let rival = roster_game.players.get_mut(RIVAL).unwrap();
-            rival.research.selected = Some("pottery".into());
-            rival.civic_research.selected = Some("code_of_laws".into());
-            let mut sim = c6_sim::Simulator {
-                rules: std::sync::Arc::new(rules.clone()),
-                game: roster_game,
-            };
-            sim.execute(RIVAL, c6_sim::Command::EndTurn).unwrap();
-            assert_eq!(sim.game.active_player, free);
-            // Real ownership transfer empties the faction. Explicitly restore an
-            // inactive-faction fixture; capture does not mark Free Cities dead.
-            c6_sim::engine::transfer_city(&rules, &mut game, target, FOREIGN).unwrap();
-            assert!(game.players.get(free).unwrap().cities.is_empty());
-            game.players.get_mut(free).unwrap().alive = false;
-            game.players.get_mut(E).unwrap().alive = true;
-            game.cities.get_mut(source).unwrap().population = 30;
-            game.cities.get_mut(target).unwrap().population = 1;
-            game.cities.get_mut(target).unwrap().loyalty = 1;
-        }
+fn court_decline_reuses_inactive_free_city_identity_across_cycles() {
+    let (rules, mut game, source, target) = accession_fixture();
+    let free = game.players.insert(Player {
+        name: "Free Cities".into(),
+        kind: PlayerKind::FreeCities,
+        alive: false,
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        d::settle_city_loyalty(&rules, &mut game, target);
+        assert_eq!(
+            game.systems.diplomacy.defections[&target].kind,
+            DefectionKind::CourtOfLove
+        );
+        respond(&rules, &mut game, false, target);
+        assert_eq!(game.cities.get(target).unwrap().owner, free);
+        assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
+        assert!(game.players.get(free).unwrap().alive);
+        assert_eq!(game.players.get(free).unwrap().cities, vec![target]);
+        assert_eq!(
+            game.players
+                .iter()
+                .filter(|(_, p)| p.kind == PlayerKind::FreeCities)
+                .count(),
+            1
+        );
+        // The revived ID joins the ordinary alive-player turn roster.
+        let mut roster_game = game.clone();
+        roster_game.active_player = RIVAL;
+        let rival = roster_game.players.get_mut(RIVAL).unwrap();
+        rival.research.selected = Some("pottery".into());
+        rival.civic_research.selected = Some("code_of_laws".into());
+        let mut sim = c6_sim::Simulator {
+            rules: std::sync::Arc::new(rules.clone()),
+            game: roster_game,
+        };
+        sim.execute(RIVAL, c6_sim::Command::EndTurn).unwrap();
+        assert_eq!(sim.game.active_player, free);
+        // Real ownership transfer empties the faction. Explicitly restore an
+        // inactive-faction fixture; capture does not mark Free Cities dead.
+        c6_sim::engine::transfer_city(&rules, &mut game, target, FOREIGN).unwrap();
+        assert!(game.players.get(free).unwrap().cities.is_empty());
+        game.players.get_mut(free).unwrap().alive = false;
+        game.players.get_mut(E).unwrap().alive = true;
+        game.cities.get_mut(source).unwrap().population = 30;
+        game.cities.get_mut(target).unwrap().population = 1;
+        game.cities.get_mut(target).unwrap().loyalty = 1;
     }
 }
 
@@ -847,6 +885,10 @@ fn self_play_resolves_a_pending_defection_as_the_only_mandatory_decision() {
             city,
             production: Production::Unit("warrior".into()),
         },
+        EngineCommand::SetProduction {
+            city: target,
+            production: Production::Unit("warrior".into()),
+        },
     ] {
         sim.execute(E, command).unwrap();
     }
@@ -886,7 +928,7 @@ fn pending_court_snapshot_envelope_restores_obligation_and_command_continuation(
         }));
         assert!(decision.is_required_command(&response));
         restored.validate(E, &response).unwrap();
-        assert_eq!(restored.game.cities.get(target).unwrap().owner, FOREIGN);
+        assert_eq!(restored.game.cities.get(target).unwrap().owner, E);
         assert!(
             !restored
                 .game

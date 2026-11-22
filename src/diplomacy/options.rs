@@ -35,6 +35,8 @@ pub struct DiplomacyEligibility {
     pub defections: BTreeSet<CityId>,
     #[serde(default)]
     pub defection_intents: BTreeMap<CityId, DefectionIntent>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub refusable_defections: BTreeSet<CityId>,
     pub pending_dispositions: BTreeSet<CityId>,
     pub issued_quests: BTreeMap<PlayerId, Quest>,
     pub quest_completed: BTreeSet<PlayerId>,
@@ -57,6 +59,12 @@ pub(super) fn observe_eligibility(
     actor: PlayerId,
 ) -> DiplomacyEligibility {
     let state = &game.systems.diplomacy;
+    let defection_intents: BTreeMap<_, _> = state
+        .defections
+        .iter()
+        .filter(|(city, intent)| intent.recipient == actor && valid_defection(game, **city, intent))
+        .map(|(&city, &intent)| (city, intent))
+        .collect();
     let peers: BTreeMap<_, _> = game
         .players
         .get(actor)
@@ -142,22 +150,13 @@ pub(super) fn observe_eligibility(
             .filter(|i| i.victim == actor)
             .cloned()
             .collect(),
-        defections: state
-            .defections
-            .iter()
-            .filter(|(city, intent)| {
-                intent.recipient == actor && valid_defection(rules, game, **city, intent)
-            })
-            .map(|(&c, _)| c)
+        defections: defection_intents.keys().copied().collect(),
+        refusable_defections: defection_intents
+            .keys()
+            .copied()
+            .filter(|&city| crate::lifecycle::FreeCityTransfer::prepare(rules, game, city).is_ok())
             .collect(),
-        defection_intents: state
-            .defections
-            .iter()
-            .filter(|(city, intent)| {
-                intent.recipient == actor && valid_defection(rules, game, **city, intent)
-            })
-            .map(|(&city, &intent)| (city, intent))
-            .collect(),
+        defection_intents,
         pending_dispositions: game
             .systems
             .pending_captures
@@ -361,16 +360,15 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         }
     }
     for &city in &view.eligibility.defections {
+        let choices = [false, true]
+            .into_iter()
+            .filter(|accept| *accept || view.eligibility.refusable_defections.contains(&city))
+            .map(|accept| Command::RespondDefection { city, accept })
+            .collect();
         out.push(Family {
             availability: Availability::Known,
             resolves: vec![Obligation::Defection(city)],
-            choices: ActionFamily::Diplomacy(vec![
-                Command::RespondDefection {
-                    city,
-                    accept: false,
-                },
-                Command::RespondDefection { city, accept: true },
-            ]),
+            choices: ActionFamily::Diplomacy(choices),
         });
     }
     governor_options(o, &mut out);

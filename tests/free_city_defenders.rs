@@ -105,23 +105,38 @@ fn neighboring_loyalty_cities() -> (Simulator, CityId, CityId) {
 
 #[test]
 fn a_rebelling_city_still_pressures_later_cities_during_its_owners_activation() {
-    let (mut sim, rebelling, later) = neighboring_loyalty_cities();
-    assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, rebelling) < 0);
-    assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, later) > 0);
-    let mut standalone = sim.game.clone();
-    diplomacy::settle_city_loyalty(&sim.rules, &mut standalone, rebelling);
-    assert_ne!(standalone.cities.get(rebelling).unwrap().owner, OUTGOING);
-    assert!(diplomacy::loyalty_change(&sim.rules, &standalone, later) < 0);
+    for court_of_love in [false, true] {
+        let (mut sim, rebelling, later) = neighboring_loyalty_cities();
+        if court_of_love {
+            let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
+            challenger.civilization = "france".into();
+            challenger.leader = "eleanor".into();
+        }
+        assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, rebelling) < 0);
+        assert!(diplomacy::loyalty_change(&sim.rules, &sim.game, later) > 0);
+        let mut standalone = sim.game.clone();
+        diplomacy::settle_city_loyalty(&sim.rules, &mut standalone, rebelling);
+        assert_ne!(standalone.cities.get(rebelling).unwrap().owner, OUTGOING);
+        assert!(diplomacy::loyalty_change(&sim.rules, &standalone, later) < 0);
 
-    sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
-    let rebelling_owner = sim.game.cities.get(rebelling).unwrap().owner;
-    assert_eq!(
-        sim.game.players.get(rebelling_owner).unwrap().kind,
-        PlayerKind::FreeCities
-    );
-    let later = sim.game.cities.get(later).unwrap();
-    assert_eq!(later.owner, OUTGOING);
-    assert!(later.loyalty_units() > City::LOYALTY_SCALE);
+        sim.execute(CHALLENGER, engine::Command::EndTurn).unwrap();
+        let rebelling_owner = sim.game.cities.get(rebelling).unwrap().owner;
+        if court_of_love {
+            assert_eq!(rebelling_owner, CHALLENGER);
+            assert_eq!(
+                sim.game.systems.diplomacy.defections[&rebelling].kind,
+                DefectionKind::CourtOfLove
+            );
+        } else {
+            assert_eq!(
+                sim.game.players.get(rebelling_owner).unwrap().kind,
+                PlayerKind::FreeCities
+            );
+        }
+        let later = sim.game.cities.get(later).unwrap();
+        assert_eq!(later.owner, OUTGOING);
+        assert!(later.loyalty_units() > City::LOYALTY_SCALE);
+    }
 }
 
 #[test]
@@ -217,7 +232,7 @@ fn final_city_revolt_eliminates_a_founded_major_before_readiness() {
 }
 
 #[test]
-fn accepting_court_of_love_on_the_final_city_removes_remaining_units() {
+fn court_of_love_removes_remaining_units_before_the_recipient_decides() {
     let (mut sim, city, settler) = last_city(true);
     let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
     challenger.civilization = "france".into();
@@ -227,8 +242,9 @@ fn accepting_court_of_love_on_the_final_city_removes_remaining_units() {
         sim.game.systems.diplomacy.defections[&city].kind,
         DefectionKind::CourtOfLove
     );
-    assert!(sim.game.players.get(OUTGOING).unwrap().alive);
-    assert!(sim.game.units.contains(settler));
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
+    assert!(!sim.game.players.get(OUTGOING).unwrap().alive);
+    assert!(!sim.game.units.contains(settler));
 
     sim.execute(
         CHALLENGER,
@@ -245,6 +261,35 @@ fn accepting_court_of_love_on_the_final_city_removes_remaining_units() {
     assert!(former.cities.is_empty());
     assert!(former.units.is_empty());
     assert!(!sim.game.units.contains(settler));
+}
+
+#[test]
+fn refusing_the_last_city_advances_the_eliminated_recipients_activation() {
+    let (mut sim, city) = pressured_city();
+    let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
+    challenger.civilization = "france".into();
+    challenger.leader = "eleanor".into();
+    let prior_cities = challenger.cities.clone();
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+    assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
+    for prior in prior_cities {
+        engine::transfer_city(&sim.rules, &mut sim.game, prior, OUTGOING).unwrap();
+    }
+    support::activate(&mut sim, CHALLENGER);
+    let report = sim
+        .execute(
+            CHALLENGER,
+            engine::Command::System(SystemCommand::Diplomacy(Command::RespondDefection {
+                city,
+                accept: false,
+            })),
+        )
+        .unwrap();
+
+    assert!(!sim.game.players.get(CHALLENGER).unwrap().alive);
+    assert_eq!(sim.game.active_player, OUTGOING);
+    assert_eq!(report.next_player, Some(OUTGOING));
+    assert_eq!(defenders(&sim.game, city).len(), 2);
 }
 
 #[test]
@@ -327,8 +372,8 @@ fn crowded_revolt_uses_only_legal_owned_land_and_allows_fewer_defenders() {
 }
 
 #[test]
-fn court_of_love_spawns_only_when_the_offer_falls_back_to_rebellion() {
-    for response in [Some(true), Some(false), None] {
+fn court_of_love_spawns_defenders_only_after_refusal() {
+    for accept in [true, false] {
         let (mut sim, city) = pressured_city();
         let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
         challenger.civilization = "france".into();
@@ -339,16 +384,12 @@ fn court_of_love_spawns_only_when_the_offer_falls_back_to_rebellion() {
             DefectionKind::CourtOfLove
         );
         assert!(sim.game.units.is_empty());
-        if let Some(accept) = response {
-            let command = Command::RespondDefection { city, accept };
-            diplomacy::validate(&sim.rules, &sim.game, CHALLENGER, &command).unwrap();
-            diplomacy::apply(&sim.rules, &mut sim.game, CHALLENGER, command);
-        } else {
-            sim.game.players.get_mut(CHALLENGER).unwrap().leader = "catherine_de_medici".into();
-            diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
-        }
+        assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
+        let command = Command::RespondDefection { city, accept };
+        diplomacy::validate(&sim.rules, &sim.game, CHALLENGER, &command).unwrap();
+        diplomacy::apply(&sim.rules, &mut sim.game, CHALLENGER, command);
 
-        if response == Some(true) {
+        if accept {
             assert_eq!(sim.game.cities.get(city).unwrap().owner, CHALLENGER);
             assert!(sim.game.units.is_empty());
         } else {

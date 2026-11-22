@@ -288,7 +288,7 @@ fn liberation_adds_no_second_damage_and_raze_removes_real_site_state() {
 }
 #[test]
 fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
-    use c6_sim::diplomacy::{self as d, Command as D, DefectionIntent, DefectionKind, Terms};
+    use c6_sim::diplomacy::{self as d, Command as D, DefectionKind, Terms};
     let (mut s, _, c, district, _) = fixture();
     walls(&mut s.game, c, 1);
     let center = center(&s.game, c);
@@ -363,18 +363,19 @@ fn actual_peaceful_trade_and_external_loyalty_acceptance_preserve_damage() {
             .is_unpillaged("monument")
     );
     assert_eq!(s.game.rng, rng);
-    // A preconfigured valid Court of Love intent is a typed external decision;
-    // acceptance executes common transfer rather than military aftermath.
-    s.game.players.get_mut(PlayerId(1)).unwrap().leader = "eleanor".into();
+    let source = city(&mut s.game, 1, PlotId(40));
+    s.game.cities.get_mut(source).unwrap().population = 100;
+    let recipient = s.game.players.get_mut(PlayerId(1)).unwrap();
+    recipient.civilization = "france".into();
+    recipient.leader = "eleanor".into();
     s.game.cities.get_mut(c).unwrap().loyalty = 0;
-    s.game.systems.diplomacy.defections.insert(
-        c,
-        DefectionIntent {
-            recipient: PlayerId(1),
-            previous_owner: PlayerId(0),
-            kind: DefectionKind::CourtOfLove,
-        },
+    d::settle_city_loyalty(&s.rules, &mut s.game, c);
+    assert_eq!(s.game.cities.get(c).unwrap().owner, PlayerId(1));
+    assert_eq!(
+        s.game.systems.diplomacy.defections[&c].kind,
+        DefectionKind::CourtOfLove
     );
+    assert!(!s.game.systems.pending_captures.contains_key(&c));
     d::apply_checked(
         &s.rules,
         &mut s.game,

@@ -216,6 +216,65 @@ pub(crate) struct CityTransfer {
     normalization: crate::captured_infrastructure::Plan,
 }
 
+/// A checked transfer into the first living Free Cities faction. Matches with
+/// no active faction can revive an existing one or create it on the transfer.
+pub(crate) struct FreeCityTransfer {
+    city: CityId,
+    old_owner: PlayerId,
+    existing: Option<PlayerId>,
+    normalization: crate::captured_infrastructure::Plan,
+}
+
+impl FreeCityTransfer {
+    pub(crate) fn prepare(rules: &Ruleset, game: &Game, city: CityId) -> Result<Self, String> {
+        let old_owner = game.cities.get(city).ok_or("unknown city")?.owner;
+        let existing = free_cities_recipient(game);
+        let fallback = Self::new_faction();
+        let normalization = crate::captured_infrastructure::prepare_for_player(
+            rules,
+            game,
+            city,
+            existing.map_or(&fallback, |(_, player)| player),
+        )?;
+        Ok(Self {
+            city,
+            old_owner,
+            existing: existing.map(|(id, _)| id),
+            normalization,
+        })
+    }
+
+    fn new_faction() -> Player {
+        Player {
+            name: "Free Cities".into(),
+            kind: PlayerKind::FreeCities,
+            alive: true,
+            ..Player::default()
+        }
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) {
+        let recipient = self
+            .existing
+            .unwrap_or_else(|| game.players.insert(Self::new_faction()));
+        CityTransfer {
+            city: self.city,
+            old_owner: self.old_owner,
+            recipient,
+            revive_recipient: true,
+            normalization: self.normalization,
+        }
+        .apply(rules, game);
+    }
+}
+
+pub(crate) fn free_cities_recipient(game: &Game) -> Option<(PlayerId, &Player)> {
+    game.players
+        .iter()
+        .filter(|(_, player)| player.kind == PlayerKind::FreeCities)
+        .min_by_key(|(id, player)| (!player.alive, *id))
+}
+
 impl CityTransfer {
     pub(crate) fn prepare(
         rules: &Ruleset,

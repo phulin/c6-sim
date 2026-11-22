@@ -210,6 +210,9 @@ fn once_per_plot_founder_recapture_survives_serialization_and_resettlement() {
 fn only_an_accepted_free_city_return_to_founder_spends_the_recapture_claim() {
     for (founder, accept) in [(RIVAL, true), (ACTOR, false), (ACTOR, true)] {
         let (mut sim, _, target, _, _) = support::fixture();
+        for (actor, other) in [(ACTOR, RIVAL), (RIVAL, ACTOR)] {
+            sim.game.players.get_mut(actor).unwrap().met.insert(other);
+        }
         let nearby = city(&mut sim.game, ACTOR.0, PlotId(40));
         sim.game.cities.get_mut(nearby).unwrap().population = 30;
         let state = sim.game.cities.get_mut(target).unwrap();
@@ -228,6 +231,7 @@ fn only_an_accepted_free_city_return_to_founder_spends_the_recapture_claim() {
         let intent = sim.game.systems.diplomacy.defections[&target];
         assert_eq!(intent.kind, DefectionKind::FreeCity);
         assert_eq!(intent.recipient, ACTOR);
+        assert_eq!(sim.game.cities.get(target).unwrap().owner, ACTOR);
         assert!(moments(&sim, ACTOR).is_empty());
 
         activate(&mut sim, ACTOR);
