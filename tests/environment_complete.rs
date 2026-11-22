@@ -72,6 +72,194 @@ fn add_power_test_district(
 }
 
 #[test]
+fn stock_powered_building_yields_and_loads_match_the_installed_rules() {
+    use c6_sim::modifier::{Operation::Add, RecipientCondition::*, RecipientKind, Rule, Value::*};
+
+    let rules = Ruleset::stock();
+    for (key, load, bonus) in [
+        ("research_lab", 3, Some(Science(500))),
+        ("broadcast_center", 3, Some(Culture(400))),
+        ("film_studio", 3, Some(Culture(400))),
+        ("stock_exchange", 3, Some(Gold(700))),
+        ("food_market", 1, Some(Food(200))),
+        ("shopping_mall", 1, Some(Gold(200))),
+        ("airport", 1, Some(Production(200))),
+        ("factory", 2, Some(Production(300))),
+        ("electronics_factory", 2, Some(Production(500))),
+        ("stadium", 2, None),
+        ("aquatic_center", 2, None),
+    ] {
+        let definition = &rules.buildings[key];
+        assert_eq!(definition.power_load, Some(load), "{key}");
+        let expected = bonus.map(|value| Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![SameOwner, SameCity, SourceCityPowered],
+            operations: vec![Add(value)],
+        });
+        assert_eq!(
+            definition
+                .modifier_rules
+                .iter()
+                .filter(|rule| rule.conditions.contains(&SameCity)
+                    && rule.conditions.contains(&SourceCityPowered)
+                    && rule.conditions.contains(&SameOwner))
+                .collect::<Vec<_>>(),
+            expected.iter().collect::<Vec<_>>(),
+            "{key}",
+        );
+    }
+}
+
+#[test]
+fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
+    use c6_sim::{
+        modifier::{Operation, RecipientCondition, Value, city_building_modifiers},
+        rules::BuildingDef,
+    };
+
+    let (mut rules, mut game, actor, city, industrial_zone) = fixture();
+    let buildings = &mut game.districts.get_mut(industrial_zone).unwrap().buildings;
+    buildings.remove("factory");
+    buildings.remove("research_lab");
+    let airport = add_power_test_district(&mut game, city, PlotId(1), "aerodrome", Some("airport"));
+    let campus =
+        add_power_test_district(&mut game, city, PlotId(2), "campus", Some("research_lab"));
+    assert_eq!(effective_power(&rules, &game, city).demand, 4);
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    assert_eq!(city_building_modifiers(&rules, &game, city).count(), 0);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 1);
+    on_player_turn(&rules, &mut game, actor);
+    let power = power_breakdown(&rules, &game, city);
+    assert_eq!((power.demand, power.supplied), (4, 4));
+    assert_eq!(
+        power.powered_buildings,
+        ["airport".into(), "research_lab".into()].into()
+    );
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 200);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).science, 500);
+    assert_eq!(city_building_modifiers(&rules, &game, city).count(), 2);
+    assert_eq!(
+        c6_sim::ordinary_content::ordinary_building_yields(&rules, &game, city),
+        Yields::ZERO
+    );
+
+    let airport_def = rules.buildings.get_mut("airport").unwrap();
+    airport_def.power_load = Some(2);
+    airport_def
+        .modifier_rules
+        .iter_mut()
+        .find(|rule| {
+            rule.conditions
+                .contains(&RecipientCondition::SourceCityPowered)
+        })
+        .unwrap()
+        .operations = vec![Operation::Add(Value::Faith(125))];
+    assert_eq!(effective_power(&rules, &game, city).demand, 5);
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    game.districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .set_pillaged("research_lab", true);
+    assert_eq!(effective_power(&rules, &game, city).demand, 2);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).faith, 125);
+    game.districts.get_mut(airport).unwrap().pillaged = true;
+    assert_eq!(effective_power(&rules, &game, city).demand, 0);
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    game.districts.get_mut(airport).unwrap().pillaged = false;
+
+    let airport_def = rules.buildings.get_mut("airport").unwrap();
+    airport_def.power_load = Some(0);
+    airport_def.modifier_rules.clear();
+    let explicit = serde_json::to_value(&*airport_def).unwrap();
+    assert_eq!(explicit["power_load"], 0);
+    assert_eq!(effective_power(&rules, &game, city).demand, 0);
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+
+    let mut old = explicit;
+    old.as_object_mut().unwrap().remove("power_load");
+    let old: BuildingDef = serde_json::from_value(old).unwrap();
+    assert_eq!(old.power_load, None);
+    rules.buildings.insert("airport".into(), old);
+    assert_eq!(power_building("airport").0, 3);
+    assert_eq!(effective_power(&rules, &game, city).demand, 3);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 200);
+}
+
+#[test]
+fn powered_factory_definitions_drive_local_and_regional_production_once() {
+    use c6_sim::modifier::{Operation, RecipientCondition, Value};
+
+    let (mut rules, mut game, actor, city, industrial_zone) = fixture();
+    let buildings = &mut game.districts.get_mut(industrial_zone).unwrap().buildings;
+    buildings.remove("coal_power_plant");
+    buildings.remove("research_lab");
+    assert!(game.board.distance(PlotId(0), PlotId(3)).unwrap() <= 6);
+    let source = game.cities.insert(City {
+        owner: actor,
+        plot: PlotId(3),
+        production: Some(Production::Project("industrial_zone_logistics".into())),
+        ..City::default()
+    });
+    add_power_test_district(
+        &mut game,
+        source,
+        PlotId(3),
+        "industrial_zone",
+        Some("electronics_factory"),
+    );
+    rules
+        .buildings
+        .get_mut("electronics_factory")
+        .unwrap()
+        .modifier_rules
+        .iter_mut()
+        .find(|rule| {
+            rule.conditions
+                .contains(&RecipientCondition::SourceCityPowered)
+        })
+        .unwrap()
+        .operations = vec![
+        Operation::Add(Value::Production(725)),
+        Operation::Add(Value::Culture(125)),
+    ];
+    game.players.get_mut(actor).unwrap().civilization = "england".into();
+    assert!(effective_power(&rules, &game, source).is_powered());
+    assert!(!effective_power(&rules, &game, city).is_powered());
+    assert_eq!(regional_yields(&rules, &game, source), Yields::ZERO);
+    let local = city_yield_adjustment(&rules, &game, source);
+    assert_eq!((local.production, local.culture), (1125, 525));
+    let regional = city_yield_adjustment(&rules, &game, city);
+    assert_eq!((regional.production, regional.culture), (1125, 0));
+
+    game.cities.get_mut(city).unwrap().production =
+        Some(Production::Project("industrial_zone_logistics".into()));
+    assert!(effective_power(&rules, &game, city).is_powered());
+    assert_eq!(regional_yields(&rules, &game, city).production, 425);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 1125);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "magnus".into(),
+            city: Some(city),
+            promotions: ["vertical_integration".into()].into(),
+            established_turn: 0,
+            established_departures: Default::default(),
+        });
+    assert_eq!(regional_yields(&rules, &game, city).production, 1425);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 2125);
+    game.cities.get_mut(source).unwrap().production = None;
+    assert_eq!(regional_yields(&rules, &game, city).production, 300);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 1000);
+}
+
+#[test]
 fn amenity_buildings_require_full_live_power_in_their_source_city() {
     let (rules, mut game, actor, city, plant) = fixture();
     let mall = add_power_test_district(
@@ -365,7 +553,7 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
         .unwrap()
         .buildings
         .extend(["broadcast_center".into(), "airport".into()]);
-    assert_eq!(effective_power(&r, &g, c).demand, 11);
+    assert_eq!(effective_power(&r, &g, c).demand, 9);
     assert_eq!(effective_power(&r, &g, c).supplied, 8);
 
     let other = g.players.ids().find(|id| *id != p).unwrap();
@@ -386,7 +574,7 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
         .resources
         .insert("coal".into(), 3);
     let before = serde_json::to_string(&g).unwrap();
-    assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 11);
+    assert_eq!(preview_power(&r, &g, p).0[&c].supplied, 9);
     assert_eq!(observation(&r, &g, p).power[&c].fuel_power, 8);
     assert_eq!(
         observation(&r, &g, p)
@@ -403,7 +591,7 @@ fn live_power_retains_paid_generation_across_demand_and_stock_changes() {
 
     g.turn += 1;
     on_player_turn(&r, &mut g, p);
-    assert_eq!(effective_power(&r, &g, c).supplied, 11);
+    assert_eq!(effective_power(&r, &g, c).supplied, 9);
     assert_eq!(g.players.get(p).unwrap().resources["coal"], 0);
     assert_eq!(g.world.co2, 16_400);
 }

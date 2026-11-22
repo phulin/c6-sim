@@ -369,6 +369,11 @@ pub struct BuildingDef {
     pub specialist_yield_bonus: Yields,
     #[serde(default)]
     pub effects: Vec<crate::ordinary_content::BuildingEffect>,
+    /// Whole Power required while operating. An explicit load, including zero,
+    /// makes powered yields come solely from the definition's modifier rules.
+    /// Omitted loads retain historical defaults for older building definitions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power_load: Option<u32>,
     /// Local yields, regional Amenities and permanent training Experience from this building.
     /// A definition without a training rule grants no training Experience.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -672,6 +672,31 @@ impl Rule {
         }
     }
 
+    pub(crate) fn local_powered_building_yields(&self) -> Option<Yields> {
+        use RecipientCondition::{SameCity, SameOwner, SourceCityPowered};
+
+        if self.recipient != RecipientKind::City
+            || self.conditions.len() != 3
+            || !self.conditions.contains(&SourceCityPowered)
+            || !self.conditions.contains(&SameCity)
+            || !self.conditions.contains(&SameOwner)
+            || self.operations.is_empty()
+        {
+            return None;
+        }
+        let mut values = Values::default();
+        for &operation in &self.operations {
+            let Operation::Add(value) = operation else {
+                return None;
+            };
+            if !value.is_yield() {
+                return None;
+            }
+            values.add(value);
+        }
+        Some(values.yields)
+    }
+
     pub(crate) fn unit_start_movement_bonus(&self) -> Option<u8> {
         use RecipientCondition::{SameOwner, WithinRadius};
         if self.recipient != RecipientKind::Unit
@@ -2218,6 +2243,29 @@ pub fn city_building_modifiers<'a>(
     game: &'a Game,
     city: CityId,
 ) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
+    let powered = LazyCell::new(move || {
+        game.cities
+            .get(city)
+            .is_some_and(|source| ActorPowerLookup::new(rules, game, source.owner).is_powered(city))
+    });
+    local_building_modifiers(rules, game, city, move || *powered)
+}
+
+pub(crate) fn city_building_modifiers_without_power<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
+    // Powered building yields are scaled by building policies in the Power stage.
+    local_building_modifiers(rules, game, city, || false)
+}
+
+fn local_building_modifiers<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    powered: impl Fn() -> bool + 'a,
+) -> impl Iterator<Item = BuildingModifier<'a>> + 'a {
     let facts = RecipientFacts::resolve(rules, game, Recipient::City(city));
     operating_building_definitions(rules, game, city)
         .flat_map(|(district, plot, building, definition)| {
@@ -2228,12 +2276,29 @@ pub fn city_building_modifiers<'a>(
                 .map(move |(index, rule)| (district, plot, building, index, rule))
         })
         .filter_map(move |(district, plot, building, rule_index, rule)| {
-            if rule.regional_building_value().is_some() || rule.powered_building_value().is_some() {
-                return None;
-            }
             let facts = facts.as_ref()?;
             let owner = facts.location.owner;
-            let adjustments = facts.assess(game, Some(city), owner, || Some(plot), rule)?;
+            let adjustments = if rule
+                .conditions
+                .contains(&RecipientCondition::SourceCityPowered)
+            {
+                let yields = rule.local_powered_building_yields()?;
+                if !powered() {
+                    return None;
+                }
+                Adjustments {
+                    add: Values {
+                        yields,
+                        ..Values::default()
+                    },
+                    ..Adjustments::default()
+                }
+            } else {
+                if rule.regional_building_value().is_some() {
+                    return None;
+                }
+                facts.assess(game, Some(city), owner, || Some(plot), rule)?
+            };
             Some(BuildingModifier {
                 building,
                 district,

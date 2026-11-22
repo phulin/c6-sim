@@ -683,6 +683,51 @@ fn powered_building_modifiers_require_supported_city_amenity_operations() {
 }
 
 #[test]
+fn powered_building_yield_modifiers_require_local_additive_yields() {
+    use RecipientCondition::{SameCity, SameOwner, SourceCityPowered, WithinRadius};
+
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let local = Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![SourceCityPowered, SameCity, SameOwner],
+        operations: vec![
+            Operation::Add(Value::Food(100)),
+            Operation::Add(Value::Faith(200)),
+        ],
+    };
+    let valid = |rules: &mut Ruleset, rule| {
+        rules
+            .buildings
+            .get_mut("research_lab")
+            .unwrap()
+            .modifier_rules = vec![rule];
+        Simulator::new(Arc::new(rules.clone()), game.clone()).is_ok()
+    };
+    assert!(valid(&mut rules, local.clone()));
+    for rule in [
+        Rule {
+            conditions: vec![SameOwner, WithinRadius(6), SourceCityPowered],
+            ..local.clone()
+        },
+        Rule {
+            conditions: vec![SameCity, SameOwner, SourceCityPowered, SourceCityPowered],
+            ..local.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::Food(100))],
+            ..local.clone()
+        },
+        Rule {
+            recipient: RecipientKind::Plot,
+            ..local
+        },
+    ] {
+        assert!(!valid(&mut rules, rule));
+    }
+}
+
+#[test]
 fn stock_regional_amenities_follow_district_range_base_and_current_ownership() {
     let (rules, mut game, source, source_center) = fixture();
     for (key, radius, powered) in [

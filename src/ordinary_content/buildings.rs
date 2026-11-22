@@ -2,7 +2,8 @@
 use super::*;
 use crate::modifier::{
     Condition, LandTraining, Operation, PlotBuildingEffect, RecipientCondition, RecipientKind,
-    Rule, Value, city_building_modifiers, plot_building_effects, regional_building_amenities,
+    Rule, Value, city_building_modifiers_without_power, plot_building_effects,
+    regional_building_amenities,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +174,37 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             }
         }
     }
+    for (key, load, bonus) in [
+        ("research_lab", 3, Some(Value::Science(500))),
+        ("broadcast_center", 3, Some(Value::Culture(400))),
+        ("film_studio", 3, Some(Value::Culture(400))),
+        ("stock_exchange", 3, Some(Value::Gold(700))),
+        ("food_market", 1, Some(Value::Food(200))),
+        ("shopping_mall", 1, Some(Value::Gold(200))),
+        ("airport", 1, Some(Value::Production(200))),
+        ("factory", 2, Some(Value::Production(300))),
+        ("electronics_factory", 2, Some(Value::Production(500))),
+        ("stadium", 2, None),
+        ("aquatic_center", 2, None),
+    ] {
+        if let Some(definition) = rules.buildings.get_mut(key) {
+            definition.power_load = Some(load);
+            if let Some(bonus) = bonus {
+                let rule = Rule {
+                    recipient: RecipientKind::City,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::SameCity,
+                        RecipientCondition::SourceCityPowered,
+                    ],
+                    operations: vec![Operation::Add(bonus)],
+                };
+                if !definition.modifier_rules.contains(&rule) {
+                    definition.modifier_rules.push(rule);
+                }
+            }
+        }
+    }
     let plot_yield = |conditions, value| Rule {
         recipient: RecipientKind::PlotInCityContext,
         conditions,
@@ -315,7 +347,13 @@ pub(crate) fn install_building_effects(rules: &mut Ruleset) {
             Some((
                 key.clone(),
                 definition.effects.clone(),
-                definition.modifier_rules.clone(),
+                definition
+                    .modifier_rules
+                    .iter()
+                    // Power yield profiles belong to each installed building.
+                    .filter(|rule| rule.local_powered_building_yields().is_none())
+                    .cloned()
+                    .collect::<Vec<_>>(),
             ))
         })
         .collect();
@@ -478,7 +516,7 @@ pub fn ordinary_building_yields(rules: &Ruleset, game: &Game, city: CityId) -> Y
             _ => {}
         }
     }
-    for modifier in city_building_modifiers(rules, game, city) {
+    for modifier in city_building_modifiers_without_power(rules, game, city) {
         out += modifier.adjustments.add.yields;
     }
     out

@@ -298,8 +298,8 @@ fn supply(load: &mut Power, available: u32) -> u32 {
 
 fn local_power(rules: &Ruleset, game: &Game, city: CityId) -> Power {
     let demand = buildings(game, city)
-        .map(|b| power_building(b).0)
-        .sum::<u32>()
+        .map(|b| building_power_load(rules, b))
+        .fold(0u32, u32::saturating_add)
         .saturating_add(crate::space_race::terrestrial_power_demand(game, city));
     if demand == 0 {
         return Power::default();
@@ -519,7 +519,7 @@ fn describe_power(rules: &Ruleset, game: &Game, city: CityId, power: Power) -> P
     };
     let powered = power.is_powered();
     for b in buildings(game, city) {
-        if power_building(b).0 == 0 {
+        if building_power_load(rules, b) == 0 {
             continue;
         }
         if powered {
@@ -547,6 +547,11 @@ pub(super) fn regional_yields_with_power(
 ) -> Yields {
     let stacks = crate::diplomacy::regional_industrial_stacks(game, city);
     let radius = 6 + crate::diplomacy::citystate_regional_range(game, c.owner);
+    let england = std::cell::LazyCell::new(|| {
+        game.players
+            .get(c.owner)
+            .is_some_and(|p| p.civilization == "england")
+    });
     let mut factories = Vec::new();
     let mut plants = Vec::new();
     let mut plant_science = 0;
@@ -563,23 +568,13 @@ pub(super) fn regional_yields_with_power(
     }) {
         for factory in ["factory", "electronics_factory"] {
             if d.building_operational(factory) {
-                let supplied = power.is_powered(d.city);
-                let england = game
-                    .players
-                    .get(c.owner)
-                    .is_some_and(|p| p.civilization == "england");
-                let value = 300
-                    + if supplied && england { 400 } else { 0 }
-                    + if supplied {
-                        if factory == "electronics_factory" {
-                            500
-                        } else {
-                            300
-                        }
-                    } else {
-                        0
-                    };
-                factories.push((d.city, value));
+                let bonus = if power.is_powered(d.city) {
+                    let extra = powered_building_yields(factory, rules.buildings.get(factory));
+                    english_powered_yield(extra.production, *england)
+                } else {
+                    0
+                };
+                factories.push((d.city, 300i32.saturating_add(bonus)));
             }
         }
         if d.building_operational("oil_power_plant") {
@@ -590,11 +585,13 @@ pub(super) fn regional_yields_with_power(
             plant_science = plant_science.max(300);
         }
     }
+    // The city already counts its own Factory base yield and local modifier.
+    // Subtract their raw regional contribution before applying the top-up.
     let own_factory = factories
         .iter()
         .filter(|(id, _)| *id == city)
         .map(|(_, v)| *v)
-        .sum::<i32>();
+        .fold(0, i32::saturating_add);
     let own_plant = buildings(game, city)
         .filter(|b| matches!(*b, "oil_power_plant" | "nuclear_power_plant"))
         .filter_map(|b| rules.buildings.get(b))
@@ -615,7 +612,10 @@ pub(super) fn regional_yields_with_power(
         .map(|(_, d)| crate::query::district_adjacency(rules, game, d.plot, &d.kind).production)
         .sum::<i32>();
     let factory = if stacks {
-        factories.iter().map(|(_, v)| *v).sum::<i32>()
+        factories
+            .iter()
+            .map(|(_, v)| *v)
+            .fold(0, i32::saturating_add)
     } else {
         factories.iter().map(|(_, v)| *v).max().unwrap_or(0)
     };
@@ -625,8 +625,10 @@ pub(super) fn regional_yields_with_power(
         plants.iter().map(|(_, v)| *v).max().unwrap_or(0)
     };
     Yields {
-        production: (factory - own_factory).max(0)
-            + (plant - own_plant.production - own_coal).max(0),
+        production: factory
+            .saturating_sub(own_factory)
+            .max(0)
+            .saturating_add((plant - own_plant.production - own_coal).max(0)),
         science: (plant_science - own_plant.science).max(0),
         ..Yields::ZERO
     }

@@ -1,6 +1,12 @@
 //! Public-documentation-inspired, approximate Gathering Storm environment and ages.
 use crate::{
-    geography, ids::*, model::*, ordinary_content::is_lake, query, rng::mix_u64, rules::Ruleset,
+    geography,
+    ids::*,
+    model::*,
+    ordinary_content::is_lake,
+    query,
+    rng::mix_u64,
+    rules::{BuildingDef, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -403,6 +409,8 @@ fn buildings(game: &Game, city: CityId) -> impl Iterator<Item = &str> {
         .filter(move |(_, d)| d.city == city && crate::production::district_operational(d))
         .flat_map(|(_, d)| d.operating_buildings().map(String::as_str))
 }
+/// Historical load and yield defaults for older rulesets. Installed definitions
+/// can override these values. Use `power_breakdown` for live city Power.
 pub fn power_building(key: &str) -> (u32, Yields) {
     match key {
         "electronics_factory" => (
@@ -472,6 +480,40 @@ pub fn power_building(key: &str) -> (u32, Yields) {
         _ => (0, Yields::ZERO),
     }
 }
+
+fn building_power_load(rules: &Ruleset, key: &str) -> u32 {
+    rules
+        .buildings
+        .get(key)
+        .and_then(|building| building.power_load)
+        .unwrap_or_else(|| power_building(key).0)
+}
+
+fn powered_building_yields(key: &str, definition: Option<&BuildingDef>) -> Yields {
+    if let Some(definition) = definition {
+        let declared = definition
+            .modifier_rules
+            .iter()
+            .filter_map(crate::modifier::Rule::local_powered_building_yields)
+            .reduce(|a, b| a + b);
+        if let Some(yields) = declared {
+            return yields;
+        }
+        if definition.power_load.is_some() {
+            return Yields::ZERO;
+        }
+    }
+    power_building(key).1
+}
+
+fn english_powered_yield(value: i32, england: bool) -> i32 {
+    if england && value > 0 {
+        value.saturating_add(400)
+    } else {
+        value
+    }
+}
+
 pub fn city_yield_adjustment(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
@@ -488,42 +530,40 @@ pub(crate) fn city_yield_adjustment_with_power(
     power: &ActorPowerLookup<'_>,
 ) -> Yields {
     let powered = std::cell::LazyCell::new(|| power.is_powered(city));
+    let england = std::cell::LazyCell::new(|| {
+        game.players
+            .get(c.owner)
+            .is_some_and(|p| p.civilization == "england")
+    });
     let mut result = Yields::ZERO;
     for b in buildings(game, city) {
-        let (need, mut extra) = power_building(b);
-        if need == 0 || *powered {
-            if need > 0
-                && game
-                    .players
-                    .get(c.owner)
-                    .is_some_and(|p| p.civilization == "england")
-            {
-                for value in [
-                    &mut extra.food,
-                    &mut extra.production,
-                    &mut extra.gold,
-                    &mut extra.science,
-                    &mut extra.culture,
-                    &mut extra.faith,
-                ] {
-                    if *value > 0 {
-                        *value += 400;
-                    }
-                }
-            }
-            if let Some(definition) = rules.buildings.get(b) {
-                let family = rules
-                    .unique_content
-                    .get(&definition.district)
-                    .and_then(|content| content.replaces.as_deref())
-                    .unwrap_or(&definition.district);
-                extra = crate::query::apply_yield_percent(
-                    extra,
-                    crate::ordinary_content::building_yield_percent(rules, game, city, family),
-                );
-            }
-            result += extra;
+        let definition = rules.buildings.get(b);
+        let mut extra = powered_building_yields(b, definition);
+        if extra == Yields::ZERO || !*powered {
+            continue;
         }
+        for value in [
+            &mut extra.food,
+            &mut extra.production,
+            &mut extra.gold,
+            &mut extra.science,
+            &mut extra.culture,
+            &mut extra.faith,
+        ] {
+            *value = english_powered_yield(*value, *england);
+        }
+        if let Some(definition) = definition {
+            let family = rules
+                .unique_content
+                .get(&definition.district)
+                .and_then(|content| content.replaces.as_deref())
+                .unwrap_or(&definition.district);
+            extra = crate::query::apply_yield_percent(
+                extra,
+                crate::ordinary_content::building_yield_percent(rules, game, city, family),
+            );
+        }
+        result += extra;
     }
     if buildings(game, city).any(|b| b == "electronics_factory")
         && game
