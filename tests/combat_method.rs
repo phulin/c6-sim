@@ -6,7 +6,8 @@ mod legacy_fortifications;
 use c6_sim::{
     air,
     content::stock_ruleset,
-    engine::{AttackTarget, Command, Simulator},
+    engine::{AttackMode, AttackTarget, Command, Simulator},
+    fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
     rules::Ruleset,
@@ -258,6 +259,128 @@ fn normal_unit_orders_distinguish_ranged_bombard_and_naval_ranged() {
         assert_eq!(plain.game.rng, promoted.game.rng);
     }
 }
+#[test]
+fn siege_bombard_strength_penalty_applies_to_land_units() {
+    for (kind, terrain, damage) in [
+        ("warrior", Terrain::Grassland, 30),
+        ("galley", Terrain::Coast, 60),
+    ] {
+        let (mut rules, mut game) = fixture();
+        let from = PlotId(0);
+        let to = game.board.neighbors(from)[0];
+        game.board.get_mut(to).unwrap().terrain = terrain;
+        game.rng.gameplay.state = 42;
+        rules.units.get_mut("catapult").unwrap().bombard = 55;
+        rules.units.get_mut(kind).unwrap().melee = 40;
+        let attacker = unit(&rules, &mut game, 0, "catapult", from);
+        let defender = unit(&rules, &mut game, 1, kind, to);
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        sim.execute(
+            PlayerId(0),
+            Command::Attack {
+                mode: AttackMode::Bombard,
+                attacker,
+                target: AttackTarget::Unit(defender),
+            },
+        )
+        .unwrap();
+        // Seed 42 rolls 33 with a strength difference of -2 on land and +15 at sea.
+        assert_eq!(
+            sim.game.units.get(defender).unwrap().hp,
+            100 - damage,
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn siege_bombard_uses_full_strength_against_city_and_encampment() {
+    for encampment in [false, true] {
+        let (mut rules, mut game) = fixture();
+        let from = PlotId(0);
+        let neighbors = game.board.neighbors(from);
+        let to = neighbors[0];
+        let city = city(&mut game, 1, if encampment { neighbors[1] } else { to });
+        let center = game.cities.get(city).unwrap().districts[0];
+        game.districts
+            .get_mut(center)
+            .unwrap()
+            .buildings
+            .remove("ancient_walls");
+        game.systems.tactics.strongest_melee.insert(PlayerId(1), 50);
+        let (target, site) = if encampment {
+            let district = game.districts.insert(District {
+                city,
+                kind: "encampment".into(),
+                plot: to,
+                fortification: Some(Default::default()),
+                ..Default::default()
+            });
+            game.cities.get_mut(city).unwrap().districts.push(district);
+            let tile = game.board.get_mut(to).unwrap();
+            tile.owner = Some(PlayerId(1));
+            tile.district = Some(district);
+            (
+                AttackTarget::District(district),
+                FortifiedSiteId::District(district),
+            )
+        } else {
+            (AttackTarget::City(city), FortifiedSiteId::City(city))
+        };
+        // The empire's melee baseline gives both sites 40 Combat Strength on defense.
+        rules.units.get_mut("catapult").unwrap().bombard = 40;
+        game.rng.gameplay.state = 42;
+        let attacker = unit(&rules, &mut game, 0, "catapult", from);
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        let before = fortifications::site(&sim.rules, &sim.game, site).unwrap();
+        sim.execute(
+            PlayerId(0),
+            Command::Attack {
+                mode: AttackMode::Bombard,
+                attacker,
+                target,
+            },
+        )
+        .unwrap();
+        let after = fortifications::site(&sim.rules, &sim.game, site).unwrap();
+        assert_eq!(before.inner_hp - after.inner_hp, 33, "{site:?}");
+    }
+}
+
+#[test]
+fn siege_unit_defends_against_melee_at_full_strength() {
+    let (mut rules, mut game) = fixture();
+    let from = PlotId(0);
+    let to = game.board.neighbors(from)[0];
+    game.board.set_river(from, to, false);
+    game.rng.gameplay.state = 42;
+    rules.units.get_mut("catapult").unwrap().melee = 40;
+    rules.units.get_mut("warrior").unwrap().melee = 40;
+    let attacker = unit(&rules, &mut game, 0, "warrior", from);
+    let defender = unit(&rules, &mut game, 1, "catapult", to);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    sim.execute(
+        PlayerId(0),
+        Command::Attack {
+            mode: AttackMode::Melee,
+            attacker,
+            target: AttackTarget::Unit(defender),
+        },
+    )
+    .unwrap();
+    assert_eq!(sim.game.units.get(defender).unwrap().hp, 100 - 33);
+    assert_eq!(sim.game.units.get(attacker).unwrap().hp, 100 - 25);
+}
+
 #[test]
 fn city_fire_applies_ranged_and_city_specific_defenses() {
     for (kind, promotion) in [("warrior", "tortoise"), ("archer", "emplacement")] {

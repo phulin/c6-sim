@@ -1880,9 +1880,19 @@ fn combat(
     if let Some(enemy) = opponent {
         attack += super::combat_context::class_modifier(rules, game, id, enemy);
     }
+    let attacker_def = &rules.units[&attacker.kind];
     if matches!(target, AttackTarget::City(_) | AttackTarget::District(_))
         && method == crate::tactics::AttackMethod::Ranged
-        && rules.units[&attacker.kind].class == crate::rules::UnitClass::Ranged
+        && attacker_def.class == crate::rules::UnitClass::Ranged
+    {
+        attack -= 17;
+    }
+    if method == crate::tactics::AttackMethod::Bombard
+        && attacker_def.class == crate::rules::UnitClass::Siege
+        && attacker_def.domain == Domain::Land
+        && defender
+            .as_ref()
+            .is_some_and(|unit| rules.units[&unit.kind].domain == Domain::Land)
     {
         attack -= 17;
     }
