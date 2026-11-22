@@ -170,6 +170,131 @@ pub fn site_revealed(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
         .is_some_and(|(player, site)| site_kind_revealed(player, site.kind))
 }
 
+pub(crate) struct Excavation {
+    actor: PlayerId,
+    unit: UnitId,
+    plot: PlotId,
+    kind: SiteKind,
+    era: Era,
+    origin: PlayerId,
+    destination: Slot,
+    victim: Option<PlayerId>,
+}
+
+impl Excavation {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        unit: UnitId,
+        plot: PlotId,
+        origin: PlayerId,
+        destination: &Slot,
+    ) -> Result<Self, String> {
+        let player = game.players.get(actor).ok_or("unknown culture actor")?;
+        if !player.alive || player.kind != PlayerKind::Major {
+            return Err("living major required".into());
+        }
+        let site = game
+            .systems
+            .culture
+            .sites
+            .get(&plot)
+            .ok_or(COMMAND_PREREQUISITES)?;
+        if !site_kind_revealed(player, site.kind)
+            || !player.visible.contains(&plot)
+            || !site.civilizations.contains(&origin)
+            || !game.units.get(unit).is_some_and(|u| {
+                u.owner == actor
+                    && u.kind == "archaeologist"
+                    && u.charges > 0
+                    && !u.movement.is_empty()
+                    && u.plot == plot
+            })
+            || !archaeologist_destination(game, unit, destination)
+            || !slot_valid(game, actor, destination, WorkKind::Artifact)
+            || !free(game, destination)
+        {
+            return Err(COMMAND_PREREQUISITES.into());
+        }
+        let owner = game.board.get(plot).ok_or(COMMAND_PREREQUISITES)?.owner;
+        if !crate::query::movement::territorial_entry_allowed(rules, game, unit, owner) {
+            return Err(COMMAND_PREREQUISITES.into());
+        }
+        // The incident belongs to the present territorial owner.
+        let victim = owner.filter(|&owner| {
+            owner != actor
+                && game
+                    .players
+                    .get(owner)
+                    .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                && !crate::systems::is_at_war(game, actor, owner)
+        });
+        Ok(Self {
+            actor,
+            unit,
+            plot,
+            kind: site.kind,
+            era: site.era,
+            origin,
+            destination: destination.clone(),
+            victim,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        use crate::environment::{HistoricMoment, historic_moment};
+
+        let Self {
+            actor,
+            unit,
+            plot,
+            kind,
+            era,
+            origin,
+            destination,
+            victim,
+        } = self;
+        exhaust_site(game, plot).expect("prepared excavation site");
+        if kind == SiteKind::Shipwreck {
+            historic_moment(game, actor, HistoricMoment::FirstShipwreck);
+        }
+        historic_moment(
+            game,
+            actor,
+            HistoricMoment::Artifact {
+                id: u64::from(plot.0),
+            },
+        );
+        game.systems.culture.works.push(Work {
+            name: format!("Artifact from site {}", plot.0),
+            creator: format!("site_{}", plot.0),
+            kind: WorkKind::Artifact,
+            era,
+            origin,
+            location: destination.into(),
+        });
+        consume_unit(rules, game, unit);
+        if let Some(victim) = victim {
+            crate::diplomacy::record_diplomatic_incident(
+                game,
+                actor,
+                victim,
+                crate::diplomacy::PromiseKind::StopDigging,
+            );
+        }
+        crate::research_boosts::record(
+            game,
+            actor,
+            crate::research_boosts::Event::Occurred(
+                crate::research_boosts::Historical::ArtifactExtracted,
+            ),
+        );
+        reconcile_archaeologists(rules, game);
+        vec!["culture action completed".into()]
+    }
+}
+
 pub(super) fn site_kind_for_plot(plot: &Plot) -> Option<SiteKind> {
     if crate::query::is_navigable_water(plot) {
         Some(SiteKind::Shipwreck)

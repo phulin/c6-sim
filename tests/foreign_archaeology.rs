@@ -198,7 +198,7 @@ fn excavation(
     actor: PlayerId,
     plot: PlotId,
     index: u8,
-) {
+) -> c6_sim::engine::Report {
     sim.game.active_player = actor;
     sim.game.units.get_mut(unit).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
     let command = dig(unit, plot, city, index);
@@ -207,7 +207,7 @@ fn excavation(
         actor,
         Command::System(c6_sim::systems::SystemCommand::Culture(command)),
     )
-    .unwrap();
+    .unwrap()
 }
 fn diplomacy(sim: &mut Simulator, actor: PlayerId, cmd: d::Command) {
     sim.game.active_player = actor;
@@ -280,7 +280,35 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
     let (mut sim, city, unit, actor, plot) = foreign();
     grant(&mut sim, PlayerId(1), actor);
     move_to(&mut sim, actor, unit, plot);
-    excavation(&mut sim, city, unit, actor, plot, 0);
+    let rng = sim.game.rng.clone();
+    let report = excavation(&mut sim, city, unit, actor, plot, 0);
+    assert_eq!(report.events.first().unwrap(), "culture action completed");
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|e| e == "Research boost: combustion")
+    );
+    assert_eq!(report.movement, None);
+    assert_eq!(sim.game.rng, rng);
+    let culture = &sim.game.systems.culture;
+    assert!(!culture.sites.contains_key(&plot));
+    assert!(culture.exhausted_sites.contains(&plot));
+    let artifact = &culture.works[0];
+    assert_eq!(artifact.kind, culture::WorkKind::Artifact);
+    assert_eq!(artifact.era, Era::Classical);
+    assert_eq!(artifact.origin, PlayerId(1));
+    let Dig::Excavate { to, .. } = dig(unit, plot, city, 0) else {
+        unreachable!();
+    };
+    assert_eq!(artifact.location.slot(), Some(&to));
+    assert_eq!(culture.archaeologist_museum.get(&unit), Some(&city));
+    let archaeologist = sim.game.units.get(unit).unwrap();
+    assert_eq!(archaeologist.charges, 2);
+    assert!(archaeologist.movement.is_empty());
+    let moments = &sim.game.systems.environment.historic_moments[&actor];
+    assert!(moments.contains(&format!("artifact:{}", plot.0)));
+    assert!(!moments.contains("first-shipwreck"));
     assert_eq!(sim.game.systems.diplomacy.incidents.len(), 1);
     assert_eq!(sim.game.systems.diplomacy.incidents[0].victim, PlayerId(1));
     assert_eq!(d::grievances(&sim.game, PlayerId(1), actor), 0);
@@ -307,6 +335,13 @@ fn real_foreign_digs_acceptance_rewards_and_retirement_are_once_only() {
         roundtrip(&mut sim);
     }
     assert!(!sim.game.units.contains(unit));
+    assert!(
+        !sim.game
+            .systems
+            .culture
+            .archaeologist_museum
+            .contains_key(&unit)
+    );
     assert_eq!(sim.game.systems.culture.works.len(), 3);
     assert_eq!(sim.game.systems.diplomacy.incidents.len(), 3);
     assert_eq!(sim.game.systems.diplomacy.promises[0].offenses, 2);
@@ -406,6 +441,7 @@ fn territorial_owner_awareness_is_not_contact_or_artifact_origin() {
         Command::System(c6_sim::systems::SystemCommand::Culture(command)),
     )
     .unwrap();
+    assert_eq!(sim.game.systems.culture.works[0].origin, actor);
     assert!(
         !sim.game
             .players
@@ -662,7 +698,18 @@ fn actual_refused_digs_allow_later_same_round_requests_without_stacking() {
 
 #[test]
 fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
-    for failure in ["slot", "home", "charge", "movement", "site"] {
+    for failure in [
+        "slot",
+        "occupied slot",
+        "home",
+        "charge",
+        "movement",
+        "site",
+        "revelation",
+        "visibility",
+        "origin",
+        "closed borders",
+    ] {
         let (mut sim, city, unit, actor, plot) = foreign();
         grant(&mut sim, PlayerId(1), actor);
         move_to(&mut sim, actor, unit, plot);
@@ -672,6 +719,18 @@ fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
             "slot" => {
                 if let Dig::Excavate { to, .. } = &mut cmd {
                     to.index = 99;
+                }
+            }
+            "occupied slot" => {
+                if let Dig::Excavate { to, .. } = &cmd {
+                    sim.game.systems.culture.works.push(culture::Work {
+                        name: "Occupied".into(),
+                        creator: "other site".into(),
+                        kind: culture::WorkKind::Artifact,
+                        era: Era::Ancient,
+                        origin: actor,
+                        location: to.clone().into(),
+                    });
                 }
             }
             "home" => {
@@ -686,9 +745,41 @@ fn excavation_prerequisite_failures_preserve_full_game_and_rng() {
             "site" => {
                 sim.game.systems.culture.sites.remove(&plot);
             }
+            "revelation" => {
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .civics
+                    .remove("natural_history");
+            }
+            "visibility" => {
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .visible
+                    .remove(&plot);
+            }
+            "origin" => {
+                if let Dig::Excavate { origin, .. } = &mut cmd {
+                    *origin = PlayerId(999);
+                }
+            }
+            "closed borders" => {
+                sim.game.systems.diplomacy.treaties.clear();
+            }
             _ => unreachable!(),
         }
         let before = serde_json::to_string(&sim.game).unwrap();
+        let error = culture::validate(&sim.rules, &sim.game, actor, &cmd).unwrap_err();
+        let direct_events = culture::apply(&sim.rules, &mut sim.game, actor, cmd.clone());
+        assert_eq!(direct_events, vec![error], "{failure}");
+        assert_eq!(
+            serde_json::to_string(&sim.game).unwrap(),
+            before,
+            "{failure}"
+        );
         assert!(
             sim.execute(
                 actor,

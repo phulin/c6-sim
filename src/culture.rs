@@ -670,27 +670,7 @@ pub fn validate(
             origin,
             to,
         } => {
-            site_revealed(game, actor, *site)
-                && archaeologist_destination(game, *unit, to)
-                && slot_valid(game, actor, to, WorkKind::Artifact)
-                && free(game, to)
-                && p.visible.contains(site)
-                && game
-                    .systems
-                    .culture
-                    .sites
-                    .get(site)
-                    .is_some_and(|s| s.civilizations.contains(origin))
-                && game.units.get(*unit).is_some_and(|u| {
-                    u.owner == actor
-                        && u.kind == "archaeologist"
-                        && u.charges > 0
-                        && !u.movement.is_empty()
-                        && u.plot == *site
-                })
-                && game.board.get(*site).is_some_and(|t| {
-                    crate::query::movement::territorial_entry_allowed(rules, game, *unit, t.owner)
-                })
+            return Excavation::prepare(rules, game, actor, *unit, *site, *origin, to).map(|_| ());
         }
         Command::FoundPark { unit, city, plots } => {
             park_valid(rules, game, actor, *unit, *city, plots)
@@ -829,54 +809,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             origin,
             to,
         } => {
-            // Territory, not chosen artifact origin, determines the affected civilization.
-            let victim = game.board.get(site).and_then(|p| p.owner).filter(|&owner| {
-                owner != actor
-                    && game
-                        .players
-                        .get(owner)
-                        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-                    && !crate::systems::is_at_war(game, actor, owner)
-            });
-            let s = exhaust_site(game, site).unwrap();
-            if s.kind == SiteKind::Shipwreck {
-                crate::environment::historic_moment(
-                    game,
-                    actor,
-                    crate::environment::HistoricMoment::FirstShipwreck,
-                );
-            }
-            crate::environment::historic_moment(
-                game,
-                actor,
-                crate::environment::HistoricMoment::Artifact {
-                    id: u64::from(site.0),
-                },
-            );
-            game.systems.culture.works.push(Work {
-                name: format!("Artifact from site {}", site.0),
-                creator: format!("site_{}", site.0),
-                kind: WorkKind::Artifact,
-                era: s.era,
-                origin,
-                location: to.into(),
-            });
-            consume_unit(rules, game, unit);
-            if let Some(victim) = victim {
-                crate::diplomacy::record_diplomatic_incident(
-                    game,
-                    actor,
-                    victim,
-                    crate::diplomacy::PromiseKind::StopDigging,
-                );
-            }
-            crate::research_boosts::record(
-                game,
-                actor,
-                crate::research_boosts::Event::Occurred(
-                    crate::research_boosts::Historical::ArtifactExtracted,
-                ),
-            );
+            return match Excavation::prepare(rules, game, actor, unit, site, origin, &to) {
+                Ok(excavation) => excavation.apply(rules, game),
+                Err(error) => vec![error],
+            };
         }
         Command::FoundPark { unit, city, plots } => {
             game.systems.culture.parks.push(Park { city, plots });
