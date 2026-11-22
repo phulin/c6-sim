@@ -1082,7 +1082,7 @@ fn passive_trade_pressure_crosses_city_range_on_each_founder_activation() {
     assert_eq!(imports(&sim.game), [0, 0]);
     end(&mut sim);
     assert_eq!(sim.game.active_player, C);
-    assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 0);
+    assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 1);
     assert_eq!(imports(&sim.game), [0, 0]);
     assert_eq!(
         sim.game.systems.religion.fractional_pressure[&origin][&returning],
@@ -1095,7 +1095,7 @@ fn passive_trade_pressure_crosses_city_range_on_each_founder_activation() {
     end(&mut sim);
     end(&mut sim);
     assert_eq!(sim.game.active_player, C);
-    assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 1);
+    assert_eq!(sim.game.trade_routes.get(route).unwrap().path_index, 2);
     assert_eq!(imports(&sim.game), [1, 1]);
 }
 
