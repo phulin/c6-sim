@@ -13,6 +13,7 @@ use crate::civilization::{self, ContentKind};
 use crate::modifier::{
     Adjustments, Context, Effect, Modifier, Target, WonderChannel, city_modifiers,
 };
+use crate::trade::CityTradeRouteIndex;
 use crate::{ids::*, model::*, rules::*, yields::Yields};
 
 pub(crate) use recurring_research::RecurringResearchIncome;
@@ -400,7 +401,7 @@ pub(crate) struct CityYieldFacts {
 
 pub(crate) fn city_yield_facts(rules: &Ruleset, game: &Game, id: CityId) -> Option<CityYieldFacts> {
     let city = game.cities.get(id)?;
-    Some(city_yields_inner(rules, game, id, city, None))
+    Some(city_yields_inner(rules, game, id, city, None, None))
 }
 
 /// Sample yields in the supplied city order from a single immutable game state.
@@ -455,10 +456,16 @@ pub(crate) fn owner_city_yield_facts<'a>(
     cities: &'a [CityId],
 ) -> impl Iterator<Item = (CityId, CityYieldFacts)> + 'a {
     let owner_allocation = OnceCell::new();
+    let trade_routes = OnceCell::new();
     cities.iter().copied().filter_map(move |id| {
         let city = game.cities.get(id)?;
         let allocation = (city.owner == owner).then_some(&owner_allocation);
-        Some((id, city_yields_inner(rules, game, id, city, allocation)))
+        let routes = (cities.len() > 1)
+            .then(|| trade_routes.get_or_init(|| CityTradeRouteIndex::new(game, cities)));
+        Some((
+            id,
+            city_yields_inner(rules, game, id, city, allocation, routes),
+        ))
     })
 }
 
@@ -468,6 +475,7 @@ fn city_yields_inner(
     id: CityId,
     c: &City,
     owner_allocation: Option<&OnceCell<LuxuryAllocation>>,
+    trade_routes: Option<&CityTradeRouteIndex<'_>>,
 ) -> CityYieldFacts {
     let mut y = worked_plot_yields(rules, game, id, c.plot);
     if crate::capital::has_palace(game, id) {
@@ -514,12 +522,16 @@ fn city_yields_inner(
     }
     let wonder_modifiers = city_modifiers(rules, game, id, WonderChannel::All);
     y += wonder_modifiers.add.yields;
-    for (_, route) in game.trade_routes.iter() {
-        if route.origin == id {
-            y += trade_route_yields(rules, game, route);
+    if let Some(routes) = trade_routes {
+        routes.add_yields(rules, id, &mut y);
+    } else {
+        for (_, route) in game.trade_routes.iter() {
+            if route.origin == id {
+                y += trade_route_yields(rules, game, route);
+            }
         }
+        y += crate::trade::incoming_yields(rules, game, id);
     }
-    y += crate::trade::incoming_yields(rules, game, id);
     y += crate::diplomacy::citystate_extra_city_yields(rules, game, id);
     y += crate::religion::city_yields(rules, game, id);
     y += crate::ordinary_content::city_yields_without_modifiers(rules, game, id);

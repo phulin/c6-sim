@@ -9,6 +9,7 @@ use crate::{
 pub use path::{find_itinerary, find_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub(crate) use yields::CityTradeRouteIndex;
 pub use yields::{incoming_yields, route_yields};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct State {
