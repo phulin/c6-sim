@@ -355,8 +355,17 @@ impl Rule {
         }
     }
 
+    pub(crate) fn uses_wonder_amenity_neighborhood(&self) -> bool {
+        self.recipient == RecipientKind::PlotInCityContext
+            && self.conditions.contains(&RecipientCondition::SameCity)
+            && self
+                .conditions
+                .iter()
+                .any(|condition| matches!(condition, RecipientCondition::WithinRadius(0..=1)))
+    }
+
     fn has_plot_amenities(&self) -> bool {
-        self.recipient == RecipientKind::Plot
+        (self.recipient == RecipientKind::Plot || self.uses_wonder_amenity_neighborhood())
             && self
                 .operations
                 .iter()
@@ -1839,7 +1848,7 @@ pub(crate) fn city_modifiers(
     ))
 }
 
-/// Sum a completed wonder's Amenity grants attached to plots assigned to this city.
+/// Sum a completed wonder's Amenity grants from assigned plots or from its host's neighborhood.
 pub(crate) fn wonder_plot_amenities(
     rules: &Ruleset,
     game: &Game,
@@ -1864,9 +1873,26 @@ pub(crate) fn wonder_plot_amenities(
     }
     let source_plot =
         LazyCell::new(|| crate::ordinary_content::wonder_plot(game, source_city, wonder));
-    city.territory
-        .iter()
-        .filter_map(|&plot| {
+    let territory = amenity_rules
+        .clone()
+        .any(|rule| rule.recipient == RecipientKind::Plot)
+        .then_some(&city.territory)
+        .into_iter()
+        .flatten()
+        .copied()
+        .map(|plot| (RecipientKind::Plot, plot));
+    let neighborhood = (source_city == city_id
+        && amenity_rules
+            .clone()
+            .any(Rule::uses_wonder_amenity_neighborhood))
+    .then(|| *source_plot)
+    .flatten()
+    .into_iter()
+    .flat_map(|plot| std::iter::once(plot).chain(game.board.neighbors(plot)))
+    .map(|plot| (RecipientKind::PlotInCityContext, plot));
+    territory
+        .chain(neighborhood)
+        .filter_map(|(kind, plot)| {
             RecipientFacts::resolve(
                 rules,
                 game,
@@ -1875,20 +1901,24 @@ pub(crate) fn wonder_plot_amenities(
                     plot,
                 },
             )
+            .map(|facts| (kind, facts))
         })
-        .flat_map(|facts| {
+        .flat_map(|(kind, facts)| {
             let source_plot = &source_plot;
-            amenity_rules.clone().filter_map(move |rule| {
-                facts
-                    .assess(
-                        game,
-                        Some(source_city),
-                        source.owner,
-                        || **source_plot,
-                        rule,
-                    )
-                    .map(|adjustments| adjustments.add.amenities)
-            })
+            amenity_rules
+                .clone()
+                .filter(move |rule| rule.recipient == kind)
+                .filter_map(move |rule| {
+                    facts
+                        .assess(
+                            game,
+                            Some(source_city),
+                            source.owner,
+                            || **source_plot,
+                            rule,
+                        )
+                        .map(|adjustments| adjustments.add.amenities)
+                })
         })
         .fold(0, i32::saturating_add)
 }

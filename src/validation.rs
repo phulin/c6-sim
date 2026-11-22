@@ -1047,6 +1047,13 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
             "owned plot wonder modifiers require flat Appeal and conditions independent of city assignment",
         )?;
     }
+    let plot_amenities = rule.recipient == RecipientKind::Plot
+        && rule.conditions.contains(&RecipientCondition::SameOwner)
+        || rule.uses_wonder_amenity_neighborhood()
+            && rule
+                .operations
+                .iter()
+                .all(|op| matches!(op, Operation::Add(Value::Amenities(_))));
     for operation in &rule.operations {
         let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
         require(
@@ -1058,9 +1065,7 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
                             Operation::Add(Value::Housing(_) | Value::GreatPersonPoints { .. })
                         )
                         || matches!(operation, Operation::AddPercent(Value::Growth(_))))
-                || matches!(operation, Operation::Add(Value::Amenities(_)))
-                    && rule.recipient == RecipientKind::Plot
-                    && rule.conditions.contains(&RecipientCondition::SameOwner)
+                || plot_amenities && matches!(operation, Operation::Add(Value::Amenities(_)))
                 || matches!(operation, Operation::Add(Value::Appeal(_)))
                     && matches!(
                         rule.recipient,

@@ -640,12 +640,23 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Lake, AdjacentLand],
             amenities: 0,
-            effects: vec![LakeAmenities],
-            modifier_rules: vec![plot_yields_in_city_context(
-                RecipientCondition::SameOwner,
-                RecipientCondition::Lake,
-                vec![Add(Value::Food(100)), Add(Value::Production(100))],
-            )],
+            effects: vec![],
+            modifier_rules: vec![
+                plot_yields_in_city_context(
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::Lake,
+                    vec![Add(Value::Food(100)), Add(Value::Production(100))],
+                ),
+                Rule {
+                    recipient: RecipientKind::PlotInCityContext,
+                    conditions: vec![
+                        RecipientCondition::SameCity,
+                        RecipientCondition::WithinRadius(1),
+                        RecipientCondition::Lake,
+                    ],
+                    operations: vec![Add(Value::Amenities(1))],
+                },
+            ],
             grants: vec![],
         },
         WonderRule {

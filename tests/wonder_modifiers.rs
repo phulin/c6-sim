@@ -1581,7 +1581,62 @@ fn wonder_plot_amenities_compose_with_other_plot_conditions_and_yields() {
 }
 
 #[test]
-fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
+fn wonder_neighborhood_amenity_rules_require_host_scope_range_and_flat_values() {
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let key = "huey_teocalli";
+    let valid = rules.wonders[key].modifier_rules[1].clone();
+    let mut site_only = valid.clone();
+    site_only.conditions[1] = RecipientCondition::WithinRadius(0);
+    rules.wonders.get_mut(key).unwrap().modifier_rules = vec![site_only];
+    validate_game(&rules, &game).unwrap();
+
+    for (conditions, operations) in [
+        (
+            vec![
+                RecipientCondition::WithinRadius(1),
+                RecipientCondition::Lake,
+            ],
+            valid.operations.clone(),
+        ),
+        (
+            vec![RecipientCondition::SameCity, RecipientCondition::Lake],
+            valid.operations.clone(),
+        ),
+        (
+            vec![
+                RecipientCondition::SameCity,
+                RecipientCondition::WithinRadius(2),
+            ],
+            valid.operations.clone(),
+        ),
+        (
+            valid.conditions.clone(),
+            vec![Operation::AddPercent(Value::Amenities(1))],
+        ),
+        (
+            valid.conditions.clone(),
+            vec![
+                Operation::Add(Value::Amenities(1)),
+                Operation::Add(Value::Food(100)),
+            ],
+        ),
+    ] {
+        rules.wonders.get_mut(key).unwrap().modifier_rules = vec![Rule {
+            conditions,
+            operations,
+            ..valid.clone()
+        }];
+        assert!(
+            validate_game(&rules, &game)
+                .unwrap_err()
+                .contains("modifier")
+        );
+    }
+}
+
+#[test]
+fn huey_lake_amenities_count_the_site_locally_and_yields_follow_the_owner() {
     let (mut rules, mut game) = fixture();
     let host = city(&mut game, OWNER, 9, 4);
     let friendly = city(&mut game, OWNER, 4, 4);
@@ -1592,6 +1647,8 @@ fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
     game.board.get_mut(unassigned).unwrap().terrain = Terrain::Coast;
     let foreign_adjacent = plot(&game, 11, 4);
     claim(&mut game, rival, foreign_adjacent).terrain = Terrain::Coast;
+    let distant_lake = plot(&game, 12, 4);
+    game.board.get_mut(distant_lake).unwrap().terrain = Terrain::Coast;
     let friendly_lake = plot(&game, 5, 4);
     claim(&mut game, friendly, friendly_lake).terrain = Terrain::Coast;
     game.players
@@ -1609,7 +1666,16 @@ fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
             conditions: vec![RecipientCondition::SameOwner, RecipientCondition::Lake],
             operations: vec![Operation::Add(Value::Gold(17))],
         });
-    let amenity_baseline = ordinary_content::amenities(&rules, &game, host);
+    let cities = [host, friendly, rival];
+    let amenity_baseline = cities.map(|city| ordinary_content::amenities(&rules, &game, city));
+    let check_amenities = |rules: &Ruleset, game: &Game, grant| {
+        let mut expected = amenity_baseline;
+        expected[0] += grant;
+        assert_eq!(
+            cities.map(|city| ordinary_content::amenities(rules, game, city)),
+            expected
+        );
+    };
     let tile_baseline = query::worked_plot_yields(&rules, &game, friendly, friendly_lake);
     select_wonder(&rules, &mut game, host, "huey_teocalli", site);
     assert!(engine::complete_city_production(
@@ -1631,6 +1697,9 @@ fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
     definition
         .effects
         .push(WonderEffect::LakeYields(lake_yields));
+    definition
+        .effects
+        .push(serde_json::from_str(r#""LakeAmenities""#).unwrap());
     let grant = wonder_modifiers(
         &legacy,
         &game,
@@ -1651,9 +1720,11 @@ fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
         Yields::ZERO
     );
     assert_eq!(
-        ordinary_content::amenities(&rules, &game, host),
-        amenity_baseline + 2
+        ordinary_content::plot_yields(&rules, &game, host, distant_lake),
+        lake_yields
     );
+    check_amenities(&rules, &game, 3);
+    check_amenities(&legacy, &game, 2);
     assert_eq!(
         query::worked_plot_yields(&rules, &game, friendly, friendly_lake),
         tile_baseline
@@ -1690,10 +1761,8 @@ fn huey_lake_yields_use_current_owner_and_keep_adjacent_amenities() {
         Yields::ZERO
     );
     engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
-    assert_eq!(
-        ordinary_content::amenities(&rules, &game, host),
-        amenity_baseline + 2
-    );
+    check_amenities(&rules, &game, 3);
+    check_amenities(&legacy, &game, 2);
     assert_eq!(
         ordinary_content::plot_yields(&rules, &game, rival, foreign_adjacent),
         Yields {
