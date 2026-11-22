@@ -1955,14 +1955,14 @@ fn combat(
             defender.as_ref().unwrap().hp.max(1)
         }
     } else {
-        let roll = 24 + game.rng.gameplay.below(13).unwrap();
+        let roll = 24 + game.rng.gameplay.below(12).unwrap();
         crate::tactics::combat_damage(attack - defense, roll)
     };
     let retaliation = if ranged || support_target || embarked_defender {
         0
     } else {
-        let roll = 24 + game.rng.gameplay.below(13).unwrap() as i32;
-        crate::tactics::combat_damage(defense - attack, roll as u32)
+        let roll = 24 + game.rng.gameplay.below(12).unwrap();
+        crate::tactics::combat_damage(defense - attack, roll)
     };
     let knockback = opponent.map_or(crate::tactics::Knockback::None, |other| {
         crate::tactics::knockback_plan(rules, game, id, other, method, damage, retaliation)
