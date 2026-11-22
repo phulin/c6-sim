@@ -205,9 +205,12 @@ fn great_lighthouse_movement_stacks_with_letters_of_marque_and_follows_current_o
 
     let mut legacy = (*s.rules).clone();
     let wonder = legacy.wonders.get_mut("great_lighthouse").unwrap();
-    let movement = wonder.modifier_rules.pop().unwrap();
-    assert_eq!(movement.recipient, RecipientKind::Unit);
-    assert_eq!(movement.operations, [Operation::Add(Value::Movement(1))]);
+    let rule_count = wonder.modifier_rules.len();
+    wonder.modifier_rules.retain(|rule| {
+        rule.recipient != RecipientKind::Unit
+            || rule.operations != [Operation::Add(Value::Movement(1))]
+    });
+    assert_eq!(wonder.modifier_rules.len() + 1, rule_count);
     wonder.effects.push(WonderEffect::NavalMovement(1));
     legacy
         .policies
