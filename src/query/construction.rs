@@ -231,14 +231,25 @@ fn unit_gate(
     Ok(())
 }
 
-fn building_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Result<(), String> {
+fn wall_upgrade_gate(rules: &Ruleset, game: &Game, city: CityId) -> Result<(), &'static str> {
+    if crate::fortifications::steel(game, game.cities.get(city).ok_or("unknown city")?.owner) {
+        return Err("walls obsolete at Steel");
+    }
+    if crate::fortifications::missing(rules, game, city) > 0 {
+        return Err("repair all outer defenses before upgrading walls");
+    }
+    Ok(())
+}
+
+fn building_gate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    kind: &str,
+    wall_upgrade: &OnceCell<Result<(), &'static str>>,
+) -> Result<(), String> {
     if crate::fortifications::wall_family(rules, kind) {
-        if crate::fortifications::steel(game, game.cities.get(city).ok_or("unknown city")?.owner) {
-            return Err("walls obsolete at Steel".into());
-        }
-        if crate::fortifications::missing(rules, game, city) > 0 {
-            return Err("repair all outer defenses before upgrading walls".into());
-        }
+        (*wall_upgrade.get_or_init(|| wall_upgrade_gate(rules, game, city)))?;
     }
     crate::ordinary_content::building_allowed(rules, game, city, kind)?;
     if kind == "flood_barrier" && crate::environment::coastal_lowland_count(game, city) == 0 {
@@ -296,6 +307,7 @@ fn city_facts<'a>(
     };
     // The observation catalog groups all formations of each unit kind.
     let mut last_unit_gate = None::<(&str, Result<(), String>)>;
+    let wall_upgrade = OnceCell::new();
     for item in items {
         let key = match item {
             Production::Unit(k) => {
@@ -316,9 +328,10 @@ fn city_facts<'a>(
                 quote.then(|| PurchaseItem::Unit(k.clone()))
             }
             Production::Building(k) => {
-                facts
-                    .building_restrictions
-                    .insert(k.clone(), building_gate(rules, game, city, k));
+                facts.building_restrictions.insert(
+                    k.clone(),
+                    building_gate(rules, game, city, k, &wall_upgrade),
+                );
                 Some(PurchaseItem::Building(k.clone()))
             }
             Production::Project(k) => {

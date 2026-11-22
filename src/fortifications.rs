@@ -55,16 +55,13 @@ pub struct FortifiedSite {
     pub shots_used: u32,
 }
 pub fn wall_family(rules: &Ruleset, key: &str) -> bool {
-    ["ancient_walls", "medieval_walls", "renaissance_walls"]
-        .iter()
-        .any(|base| {
-            crate::civilization::is_kind(
-                rules,
-                crate::civilization::ContentKind::Building,
-                key,
-                base,
-            )
-        })
+    const WALLS: [&str; 3] = ["ancient_walls", "medieval_walls", "renaissance_walls"];
+    if !rules.unique_content.contains_key(key) {
+        return WALLS.contains(&key) && rules.buildings.contains_key(key);
+    }
+    WALLS.iter().any(|base| {
+        crate::civilization::is_kind(rules, crate::civilization::ContentKind::Building, key, base)
+    })
 }
 pub fn steel(game: &Game, owner: PlayerId) -> bool {
     game.players

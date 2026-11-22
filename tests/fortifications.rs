@@ -860,27 +860,116 @@ fn successful_nuclear_footprint_stamps_district_outside_city_footprint() {
     assert!(f::recovery_gate(&s.rules, &s.game, c).is_err());
 }
 #[test]
+fn wall_family_requires_a_complete_building_replacement_chain() {
+    use c6_sim::{
+        civilization::{ContentKind, UniqueContent},
+        rules::{BuildingDef, Ruleset},
+    };
+    let mut rules = Ruleset::default();
+    let replacement = |kind, parent: &str| UniqueContent {
+        kind,
+        replaces: Some(parent.into()),
+        constructible: true,
+        civilization: None,
+        leader: None,
+    };
+    let base = "medieval_walls";
+    let parent = "custom_fortification";
+    let child = "custom_wall";
+    assert!(!f::wall_family(&rules, base));
+    for key in [base, parent, child] {
+        rules.buildings.insert(key.into(), BuildingDef::default());
+    }
+    assert!(f::wall_family(&rules, base));
+    assert!(!f::wall_family(&rules, child));
+
+    // A wall name can be an intermediate ancestor in a custom family.
+    for (actual, ancestor) in [(child, base), (base, parent)] {
+        rules
+            .unique_content
+            .insert(actual.into(), replacement(ContentKind::Building, ancestor));
+    }
+    assert!(f::wall_family(&rules, child));
+    rules.buildings.remove(parent);
+    assert!(!f::wall_family(&rules, child));
+    rules
+        .buildings
+        .insert(parent.into(), BuildingDef::default());
+
+    for kind in [ContentKind::District, ContentKind::Building] {
+        rules
+            .unique_content
+            .insert(parent.into(), replacement(kind, child));
+        assert!(!f::wall_family(&rules, child));
+        assert!(!f::wall_family(&rules, base));
+    }
+}
+
+#[test]
 fn wall_upgrade_requires_every_site_restored_and_steel_obsoletes_construction() {
-    let (mut s, _, c, d, _) = fixture();
+    use c6_sim::query::{
+        can_produce,
+        construction::{PurchaseItem, observe_facts},
+    };
+
+    let (mut s, other, c, d, _) = fixture();
+    let actor = PlayerId(1);
     walls(&mut s.game, c, 1);
     s.game
         .players
-        .get_mut(PlayerId(1))
+        .get_mut(actor)
         .unwrap()
         .technologies
         .insert("castles".into());
     f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
-    s.game.active_player = PlayerId(1);
+    s.game.active_player = actor;
+    let item = Production::Building("medieval_walls".into());
     let cmd = Command::SetProduction {
         city: c,
-        production: c6_sim::model::Production::Building("medieval_walls".into()),
+        production: item.clone(),
     };
-    assert!(s.validate(PlayerId(1), &cmd).is_err());
-    s.execute(PlayerId(1), repair(c)).unwrap();
+    let check_walls = |s: &Simulator, expected: Result<(), &str>| {
+        let facts = observe_facts(&s.rules, &s.game, actor);
+        assert!(!facts.cities.contains_key(&other));
+        let city_facts = &facts.cities[&c];
+        let spare = &facts.cities[&siege_city(s)];
+        let spare_expected = if f::steel(&s.game, actor) {
+            expected.map_err(str::to_owned)
+        } else {
+            Ok(())
+        };
+        for key in [
+            "ancient_walls",
+            "medieval_walls",
+            "renaissance_walls",
+            "tsikhe",
+        ] {
+            assert_eq!(
+                city_facts.building_restrictions[key],
+                expected.map_err(str::to_owned)
+            );
+            assert_eq!(spare.building_restrictions[key], spare_expected);
+            assert!(
+                city_facts
+                    .prices
+                    .contains_key(&PurchaseItem::Building(key.into()))
+            );
+        }
+        assert_eq!(
+            can_produce(&s.rules, &s.game, c, &item),
+            expected.map_err(str::to_owned)
+        );
+    };
+    check_walls(&s, Err("repair all outer defenses before upgrading walls"));
+    assert!(s.validate(actor, &cmd).is_err());
+    s.execute(actor, repair(c)).unwrap();
     production::add(&s.rules, &mut s.game, c, 100).unwrap();
-    assert!(s.validate(PlayerId(1), &cmd).is_ok());
-    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false).unwrap();
-    assert!(s.validate(PlayerId(1), &cmd).is_err());
+    check_walls(&s, Ok(()));
+    assert!(s.validate(actor, &cmd).is_ok());
+    c6_sim::engine::grant_research(&s.rules, &mut s.game, actor, "steel", false).unwrap();
+    f::outer_mut(&mut s.game, S::District(d)).unwrap().damage = 1;
+    check_walls(&s, Err("walls obsolete at Steel"));
+    assert!(s.validate(actor, &cmd).is_err());
 }
 #[test]
 fn real_placed_shell_completion_preserves_inner_injury_and_inherits_outer_injury_once() {
