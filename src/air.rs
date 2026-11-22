@@ -142,7 +142,7 @@ pub fn base_info(
                     u.plot,
                     2 + ["flight_deck", "hangar_deck", "folding_wings"]
                         .iter()
-                        .filter(|k| u.promotions.contains(**k))
+                        .filter(|k| u.promotions.contains(k))
                         .count(),
                 )
             }),

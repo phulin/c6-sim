@@ -736,7 +736,7 @@ pub struct Unit {
     pub training_movement_bonus: i32,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permanent_abilities: BTreeMap<PermanentUnitAbility, i32>,
-    pub promotions: BTreeSet<Key>,
+    pub promotions: crate::tactics::PromotionSet,
     pub charges: u32,
     /// Action history since the last activation began. Budget grants do not clear it.
     #[serde(default)]

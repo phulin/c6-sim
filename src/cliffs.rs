@@ -28,7 +28,7 @@ pub fn can_scale(rules: &Ruleset, unit: &Unit) -> bool {
         d.class == UnitClass::GiantDeathRobot
             || crate::tactics::PROMOTIONS
                 .iter()
-                .any(|p| p.class == d.class && p.scales_cliffs && unit.promotions.contains(p.key))
+                .any(|p| p.class == d.class && p.scales_cliffs && unit.promotions.contains_id(p.id))
     })
 }
 

@@ -1,5 +1,6 @@
 //! Conditional promotion effects and support auras. All queries are pure.
 use super::*;
+use PromotionId::*;
 /// The method used by the initiating side, shared by both sides of an encounter.
 /// Unit promotion class is separate: naval ranged fire is Ranged, not Bombard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,9 +104,9 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
     {
         bonus += crate::congress::religious_combat_modifier(game, religion);
     }
-    for key in &u.promotions {
-        bonus += match key.as_str() {
-            "battlecry"
+    for promotion in u.promotions.iter_ids() {
+        bonus += match promotion {
+            Battlecry
                 if matches!(
                     class,
                     Some(UnitClass::Melee | UnitClass::Ranged | UnitClass::AntiCavalry)
@@ -113,11 +114,11 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             {
                 7
             }
-            "tortoise" if !ctx.attacking && ctx.method.is_ranged() => 10,
-            "zweihander" if class == Some(UnitClass::AntiCavalry) => 7,
-            "urban_warfare" if district => 10,
-            "volley" if ctx.attacking && ctx.method.is_ranged() && land => 5,
-            "garrison"
+            Tortoise if !ctx.attacking && ctx.method.is_ranged() => 10,
+            Zweihander if class == Some(UnitClass::AntiCavalry) => 7,
+            UrbanWarfare if district => 10,
+            Volley if ctx.attacking && ctx.method.is_ranged() && land => 5,
+            Garrison
                 if own_tile.is_some_and(|p| {
                     p.district.is_some()
                         || p.city.is_some()
@@ -126,14 +127,13 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             {
                 10
             }
-            "arrow_storm" if ctx.attacking && ctx.method.is_ranged() && (land || sea) => 7,
-            "incendiaries"
-                if ctx.attacking && ctx.method.is_ranged() && ctx.city().is_some() => 7,
-            "emplacement" if !ctx.attacking && ctx.method == AttackMethod::CityRanged => 10,
-            "echelon" if cavalry => 5,
-            "thrust" if class == Some(UnitClass::Melee) => 5,
-            "schiltron" if !ctx.attacking && class == Some(UnitClass::Melee) => 10,
-            "choke_points"
+            ArrowStorm if ctx.attacking && ctx.method.is_ranged() && (land || sea) => 7,
+            Incendiaries if ctx.attacking && ctx.method.is_ranged() && ctx.city().is_some() => 7,
+            Emplacement if !ctx.attacking && ctx.method == AttackMethod::CityRanged => 10,
+            Echelon if cavalry => 5,
+            Thrust if class == Some(UnitClass::Melee) => 5,
+            Schiltron if !ctx.attacking && class == Some(UnitClass::Melee) => 10,
+            ChokePoints
                 if !ctx.attacking
                     && own_tile.is_some_and(|p| {
                         p.hills
@@ -145,19 +145,19 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             {
                 7
             }
-            "caparison" if class == Some(UnitClass::AntiCavalry) => 5,
-            "coursers"
+            Caparison if class == Some(UnitClass::AntiCavalry) => 5,
+            Coursers
                 if ctx.attacking && matches!(class, Some(UnitClass::Ranged | UnitClass::Siege)) =>
             {
                 5
             }
-            "spiking_the_guns" if class == Some(UnitClass::Siege) => 7,
-            "charge" if ctx.attacking && enemy.is_some_and(|e| e.fortified) => 10,
-            "barding" if !ctx.attacking && ctx.method.is_ranged() => 7,
-            "marauding" if enemy.is_some() && district => 7,
-            "rout" if enemy.is_some_and(|e| e.hp < 100) => 5,
-            "armor_piercing" if class == Some(UnitClass::HeavyCavalry) => 7,
-            "reactive_armor"
+            SpikingTheGuns if class == Some(UnitClass::Siege) => 7,
+            Charge if ctx.attacking && enemy.is_some_and(|e| e.fortified) => 10,
+            Barding if !ctx.attacking && ctx.method.is_ranged() => 7,
+            Marauding if enemy.is_some() && district => 7,
+            Rout if enemy.is_some_and(|e| e.hp < 100) => 5,
+            ArmorPiercing if class == Some(UnitClass::HeavyCavalry) => 7,
+            ReactiveArmor
                 if !ctx.attacking
                     && matches!(
                         class,
@@ -166,15 +166,15 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             {
                 7
             }
-            "grape_shot" if ctx.attacking && land => 7,
-            "crew_weapons" if !ctx.attacking => 7,
-            "shrapnel" if ctx.attacking && land => 10,
-            "shells" if ctx.attacking && ctx.site().is_some() => 10,
-            "advanced_rangefinding" if ctx.attacking && sea => 10,
-            "ambush" => 20,
-            "exploding_palms" => 10,
-            "cobra_strike" => 15,
-            "jangi_kara"
+            GrapeShot if ctx.attacking && land => 7,
+            CrewWeapons if !ctx.attacking => 7,
+            Shrapnel if ctx.attacking && land => 10,
+            Shells if ctx.attacking && ctx.site().is_some() => 10,
+            AdvancedRangefinding if ctx.attacking && sea => 10,
+            Ambush => 20,
+            ExplodingPalms => 10,
+            CobraStrike => 15,
+            JangiKara
                 if crate::diplomacy::has_suzerain_ability(
                     game,
                     u.owner,
@@ -183,37 +183,35 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
             {
                 10
             }
-            "tegh"
-                if !ctx.attacking
-                    && enemy.is_some_and(|enemy| {
-                        game.units
-                            .iter()
-                            .filter(|(_, v)| {
-                                v.owner == enemy.owner
-                                    && game.board.distance(v.plot, u.plot) == Some(1)
-                            })
-                            .count()
-                            >= 2
-                    }) =>
+            Tegh if !ctx.attacking
+                && enemy.is_some_and(|enemy| {
+                    game.units
+                        .iter()
+                        .filter(|(_, v)| {
+                            v.owner == enemy.owner && game.board.distance(v.plot, u.plot) == Some(1)
+                        })
+                        .count()
+                        >= 2
+                }) =>
             {
                 7
             }
-            "embolon" | "line_of_battle" if sea => 7,
-            "reinforced_hull" if !ctx.attacking && ctx.method.is_ranged() => 10,
-            "convoy" if is_escorted(game, id) || formation(game, id) > 1 => 10,
-            "creeping_attack" if class == Some(UnitClass::NavalRaider) => 14,
-            "bombardment" if ctx.attacking && ctx.site().is_some() => 7,
-            "preparatory_fire" if ctx.attacking && land => 7,
-            "rolling_barrage" if ctx.attacking && ctx.site().is_some() => 10,
-            "proximity_fuses" if !ctx.attacking && ed.is_some_and(|d| d.domain == Domain::Air) => 7,
-            "homing_torpedoes" if sea => 10,
-            "dogfighting" if class == Some(UnitClass::AirFighter) => 7,
-            "interceptor" if class == Some(UnitClass::AirBomber) => 7,
-            "strafe" if ctx.attacking && land && !cavalry => 17,
-            "tank_buster" if ctx.attacking && cavalry => 17,
-            "box_formation" if !ctx.attacking && class == Some(UnitClass::AirFighter) => 7,
-            "torpedo_bomber" if ctx.attacking && sea => 17,
-            "close_air_support" if ctx.attacking && land => 12,
+            Embolon | LineOfBattle if sea => 7,
+            ReinforcedHull if !ctx.attacking && ctx.method.is_ranged() => 10,
+            Convoy if is_escorted(game, id) || formation(game, id) > 1 => 10,
+            CreepingAttack if class == Some(UnitClass::NavalRaider) => 14,
+            Bombardment if ctx.attacking && ctx.site().is_some() => 7,
+            PreparatoryFire if ctx.attacking && land => 7,
+            RollingBarrage if ctx.attacking && ctx.site().is_some() => 10,
+            ProximityFuses if !ctx.attacking && ed.is_some_and(|d| d.domain == Domain::Air) => 7,
+            HomingTorpedoes if sea => 10,
+            Dogfighting if class == Some(UnitClass::AirFighter) => 7,
+            Interceptor if class == Some(UnitClass::AirBomber) => 7,
+            Strafe if ctx.attacking && land && !cavalry => 17,
+            TankBuster if ctx.attacking && cavalry => 17,
+            BoxFormation if !ctx.attacking && class == Some(UnitClass::AirFighter) => 7,
+            TorpedoBomber if ctx.attacking && sea => 17,
+            CloseAirSupport if ctx.attacking && land => 12,
             _ => 0,
         };
     }
@@ -222,7 +220,7 @@ pub fn combat_modifier(rules: &Ruleset, game: &Game, id: UnitId, ctx: &CombatCon
         && game.units.iter().any(|(other, v)| {
             other != id
                 && v.owner == u.owner
-                && v.promotions.contains("hold_the_line")
+                && v.promotions.contains_id(HoldTheLine)
                 && rules
                     .units
                     .get(v.kind.as_str())
@@ -285,31 +283,36 @@ pub fn has(game: &Game, id: UnitId, key: &str) -> bool {
         .get(id)
         .is_some_and(|u| u.promotions.contains(key))
 }
+fn has_id(game: &Game, id: UnitId, promotion: PromotionId) -> bool {
+    game.units
+        .get(id)
+        .is_some_and(|u| u.promotions.contains_id(promotion))
+}
 pub fn movement_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     let gdr = i32::from(gdr_upgrade(rules, game, id, "cybernetics")) * 3;
     [
-        "commando",
-        "redeploy",
-        "pursuit",
-        "helmsman",
-        "swift_keel",
-        "advanced_engines",
-        "dancing_crane",
-        "jangi_mojeh",
+        Commando,
+        Redeploy,
+        Pursuit,
+        Helmsman,
+        SwiftKeel,
+        AdvancedEngines,
+        DancingCrane,
+        JangiMojeh,
     ]
-    .iter()
-    .filter(|k| has(game, id, k))
+    .into_iter()
+    .filter(|k| has_id(game, id, *k))
     .count() as i32
         + gdr
 }
 pub fn range_bonus(_rules: &Ruleset, game: &Game, id: UnitId) -> u32 {
-    u32::from(has(game, id, "forward_observers") || has(game, id, "coincidence_rangefinding"))
-        + 2 * u32::from(has(game, id, "drop_tanks") || has(game, id, "long_range"))
+    u32::from(has_id(game, id, ForwardObservers) || has_id(game, id, CoincidenceRangefinding))
+        + 2 * u32::from(has_id(game, id, DropTanks) || has_id(game, id, LongRange))
 }
 pub fn sight_bonus(game: &Game, id: UnitId) -> u32 {
-    ["spyglass", "rutter", "observation", "scout_planes"]
-        .iter()
-        .filter(|k| has(game, id, k))
+    [Spyglass, Rutter, Observation, ScoutPlanes]
+        .into_iter()
+        .filter(|k| has_id(game, id, *k))
         .count() as u32
 }
 pub fn ignores_zoc(game: &Game, id: UnitId) -> bool {
@@ -318,14 +321,14 @@ pub fn ignores_zoc(game: &Game, id: UnitId) -> bool {
 }
 pub fn moves_after_attacking(game: &Game, id: UnitId) -> bool {
     [
-        "guerrilla",
-        "elite_guard",
-        "breakthrough",
-        "silent_running",
-        "sweeping_wind",
+        Guerrilla,
+        EliteGuard,
+        Breakthrough,
+        SilentRunning,
+        SweepingWind,
     ]
-    .iter()
-    .any(|k| has(game, id, k))
+    .into_iter()
+    .any(|k| has_id(game, id, k))
 }
 
 /// A Wolfpack follow-up uses the remaining attack allowance even after the
@@ -336,21 +339,21 @@ pub(super) fn attack_ready(unit: &Unit, definition: &crate::rules::UnitDef) -> b
             || (definition.class == UnitClass::NavalRaider
                 && unit.activity == crate::model::UnitActivity::Attacked
                 && unit.attacks_remaining == 1
-                && unit.promotions.contains("wolfpack")
-                && !unit.promotions.contains("silent_running")))
+                && unit.promotions.contains_id(Wolfpack)
+                && !unit.promotions.contains_id(SilentRunning)))
 }
 
 pub fn attacks_per_turn(game: &Game, id: UnitId) -> u32 {
     1 + u32::from(
         [
-            "elite_guard",
-            "breakthrough",
-            "wolfpack",
-            "expert_marksman",
-            "sweeping_wind",
+            EliteGuard,
+            Breakthrough,
+            Wolfpack,
+            ExpertMarksman,
+            SweepingWind,
         ]
-        .iter()
-        .any(|k| has(game, id, k)),
+        .into_iter()
+        .any(|k| has_id(game, id, k)),
     )
 }
 pub fn can_attack_after_moving(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
@@ -381,7 +384,7 @@ pub(super) fn attack_after_movement(
     }
     let base = crate::MovementPoints::from_whole(d.movement);
     if d.move_and_fire
-        || u.promotions.contains("expert_crew")
+        || u.promotions.contains_id(ExpertCrew)
         || (u.movement_start.is_some() && u.has_full_movement(base))
     {
         return true;
@@ -434,22 +437,22 @@ pub fn can_attack_after_moving_observed(
 }
 
 pub fn flanking_multiplier(game: &Game, id: UnitId) -> i32 {
-    if has(game, id, "double_envelopment") || has(game, id, "shadow_strike") {
+    if has_id(game, id, DoubleEnvelopment) || has_id(game, id, ShadowStrike) {
         2
     } else {
         1
     }
 }
 pub fn support_multiplier(game: &Game, id: UnitId) -> i32 {
-    if has(game, id, "square") { 2 } else { 1 }
+    if has_id(game, id, Square) { 2 } else { 1 }
 }
 pub fn amphibious(game: &Game, id: UnitId) -> bool {
-    has(game, id, "amphibious")
+    has_id(game, id, Amphibious)
 }
 pub fn heals_after_attack(game: &Game, id: UnitId) -> bool {
-    has(game, id, "deck_crews")
-        || has(game, id, "ground_crews")
-        || has(game, id, "tactical_maintenance")
+    has_id(game, id, DeckCrews)
+        || has_id(game, id, GroundCrews)
+        || has_id(game, id, TacticalMaintenance)
 }
 
 /// Movement and offensive attacks capture the permission available at the time.
@@ -460,9 +463,9 @@ pub(crate) fn update_recovery_after_action(game: &mut Game, id: UnitId) {
 
 /// Territorial permission from a naval promotion. Activity rules apply separately.
 pub fn heals_outside_friendly_sea(game: &Game, id: UnitId) -> bool {
-    ["auxiliary_ships", "supply_fleet"]
-        .iter()
-        .any(|k| has(game, id, k))
+    [AuxiliaryShips, SupplyFleet]
+        .into_iter()
+        .any(|k| has_id(game, id, k))
 }
 pub fn near_support(game: &Game, id: UnitId, kinds: &[&str], radius: u32) -> bool {
     game.units.get(id).is_some_and(|u| {
@@ -715,7 +718,7 @@ pub(super) fn scaled_naval_promotion_gold(game: &Game, standard_gold: i32) -> i3
 
 /// Boarding uses the naval victim's base melee strength as its Standard Gold reward.
 pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
-    if has(game, id, "boarding") {
+    if has_id(game, id, Boarding) {
         let owner = game.units.get(id).unwrap().owner;
         let gold = scaled_naval_promotion_gold(game, victim_strength);
         game.players
@@ -727,7 +730,7 @@ pub fn on_naval_kill(game: &mut Game, id: UnitId, victim_strength: i32) {
 
 pub fn escort_movement(rules: &Ruleset, game: &Game, id: UnitId, base: i32) -> i32 {
     movement_participants(game, id)
-        .filter(|&other| other != id && has(game, other, "escort_mobility"))
+        .filter(|&other| other != id && has_id(game, other, EscortMobility))
         .filter_map(|other| {
             let definition = rules.units.get(game.units.get(other)?.kind.as_str())?;
             Some(definition.movement + movement_bonus(rules, game, other))
@@ -746,7 +749,7 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
         .units
         .get(victim.kind.as_str())
         .is_some_and(|d| d.domain == Domain::Sea)
-        && killer.promotions.contains("boarding")
+        && killer.promotions.contains_id(Boarding)
     {
         let gold = scaled_naval_promotion_gold(game, strength);
         game.players
@@ -754,7 +757,7 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
             .unwrap()
             .add_generated_gold_saturating(gold);
     }
-    if killer.promotions.contains("trehsool_mukh") {
+    if killer.promotions.contains_id(TrehsoolMukh) {
         game.players
             .get_mut(killer.owner)
             .unwrap()
@@ -762,7 +765,7 @@ pub(crate) fn on_kill_snapshot(rules: &Ruleset, game: &mut Game, killer: &Unit, 
     }
 }
 pub fn ignores_wounded_penalty(game: &Game, id: UnitId) -> bool {
-    has(game, id, "sanjo")
+    has_id(game, id, Sanjo)
 }
 
 pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: &str) -> bool {
@@ -779,7 +782,7 @@ pub fn gdr_upgrade(rules: &Ruleset, game: &Game, id: UnitId, technology: &str) -
 }
 
 pub fn anti_air_defense_bonus(game: &Game, id: UnitId) -> i32 {
-    7 * i32::from(has(game, id, "cockpit_armor") || has(game, id, "evasive_maneuvers"))
+    7 * i32::from(has_id(game, id, CockpitArmor) || has_id(game, id, EvasiveManeuvers))
 }
 
 /// Static strength belongs to unit statistics; conditional combat modifiers omit it.

@@ -1,582 +1,588 @@
 //! Ordinary military promotion trees. Prerequisites are alternatives, not cumulative requirements.
 use super::*;
+
+mod membership;
+pub use membership::{PromotionId, PromotionSet};
+
+use PromotionId::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PromotionDef {
-    pub key: &'static str,
+    pub id: PromotionId,
     pub class: UnitClass,
     /// Personal ability; never granted to an escorted companion.
     pub scales_cliffs: bool,
-    pub prerequisites: &'static [&'static str],
+    pub prerequisites: &'static [PromotionId],
 }
 /// Definitions in stock index order within each promotion class.
 pub const PROMOTIONS: &[PromotionDef] = &[
     PromotionDef {
-        key: "battlecry",
+        id: Battlecry,
         scales_cliffs: false,
         class: UnitClass::Melee,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "tortoise",
+        id: Tortoise,
         scales_cliffs: false,
         class: UnitClass::Melee,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "commando",
+        id: Commando,
         scales_cliffs: true,
         class: UnitClass::Melee,
-        prerequisites: &["battlecry", "amphibious"],
+        prerequisites: &[Battlecry, Amphibious],
     },
     PromotionDef {
-        key: "amphibious",
+        id: Amphibious,
         scales_cliffs: false,
         class: UnitClass::Melee,
-        prerequisites: &["tortoise", "commando"],
+        prerequisites: &[Tortoise, Commando],
     },
     PromotionDef {
-        key: "zweihander",
+        id: Zweihander,
         scales_cliffs: false,
         class: UnitClass::Melee,
-        prerequisites: &["commando", "amphibious"],
+        prerequisites: &[Commando, Amphibious],
     },
     PromotionDef {
-        key: "urban_warfare",
+        id: UrbanWarfare,
         scales_cliffs: false,
         class: UnitClass::Melee,
-        prerequisites: &["commando", "amphibious"],
+        prerequisites: &[Commando, Amphibious],
     },
     PromotionDef {
-        key: "elite_guard",
+        id: EliteGuard,
         scales_cliffs: false,
         class: UnitClass::Melee,
-        prerequisites: &["zweihander", "urban_warfare"],
+        prerequisites: &[Zweihander, UrbanWarfare],
     },
     PromotionDef {
-        key: "volley",
+        id: Volley,
         scales_cliffs: false,
         class: UnitClass::Ranged,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "garrison",
+        id: Garrison,
         scales_cliffs: false,
         class: UnitClass::Ranged,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "arrow_storm",
+        id: ArrowStorm,
         scales_cliffs: false,
         class: UnitClass::Ranged,
-        prerequisites: &["volley"],
+        prerequisites: &[Volley],
     },
     PromotionDef {
-        key: "incendiaries",
+        id: Incendiaries,
         scales_cliffs: false,
         class: UnitClass::Ranged,
-        prerequisites: &["garrison"],
+        prerequisites: &[Garrison],
     },
     PromotionDef {
-        key: "suppression",
+        id: Suppression,
         scales_cliffs: false,
         class: UnitClass::Ranged,
-        prerequisites: &["arrow_storm", "incendiaries"],
+        prerequisites: &[ArrowStorm, Incendiaries],
     },
     PromotionDef {
-        key: "emplacement",
+        id: Emplacement,
         scales_cliffs: false,
         class: UnitClass::Ranged,
-        prerequisites: &["arrow_storm", "incendiaries"],
+        prerequisites: &[ArrowStorm, Incendiaries],
     },
     PromotionDef {
-        key: "expert_marksman",
+        id: ExpertMarksman,
         scales_cliffs: false,
         class: UnitClass::Ranged,
-        prerequisites: &["suppression", "emplacement"],
+        prerequisites: &[Suppression, Emplacement],
     },
     PromotionDef {
-        key: "echelon",
+        id: Echelon,
         scales_cliffs: false,
         class: UnitClass::AntiCavalry,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "thrust",
+        id: Thrust,
         scales_cliffs: false,
         class: UnitClass::AntiCavalry,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "square",
+        id: Square,
         scales_cliffs: false,
         class: UnitClass::AntiCavalry,
-        prerequisites: &["echelon"],
+        prerequisites: &[Echelon],
     },
     PromotionDef {
-        key: "schiltron",
+        id: Schiltron,
         scales_cliffs: false,
         class: UnitClass::AntiCavalry,
-        prerequisites: &["thrust"],
+        prerequisites: &[Thrust],
     },
     PromotionDef {
-        key: "redeploy",
+        id: Redeploy,
         scales_cliffs: false,
         class: UnitClass::AntiCavalry,
-        prerequisites: &["square", "schiltron"],
+        prerequisites: &[Square, Schiltron],
     },
     PromotionDef {
-        key: "choke_points",
+        id: ChokePoints,
         scales_cliffs: false,
         class: UnitClass::AntiCavalry,
-        prerequisites: &["square", "schiltron"],
+        prerequisites: &[Square, Schiltron],
     },
     PromotionDef {
-        key: "hold_the_line",
+        id: HoldTheLine,
         scales_cliffs: false,
         class: UnitClass::AntiCavalry,
-        prerequisites: &["redeploy", "choke_points"],
+        prerequisites: &[Redeploy, ChokePoints],
     },
     PromotionDef {
-        key: "caparison",
+        id: Caparison,
         scales_cliffs: false,
         class: UnitClass::LightCavalry,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "coursers",
+        id: Coursers,
         scales_cliffs: false,
         class: UnitClass::LightCavalry,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "depredation",
+        id: Depredation,
         scales_cliffs: false,
         class: UnitClass::LightCavalry,
-        prerequisites: &["caparison"],
+        prerequisites: &[Caparison],
     },
     PromotionDef {
-        key: "double_envelopment",
+        id: DoubleEnvelopment,
         scales_cliffs: false,
         class: UnitClass::LightCavalry,
-        prerequisites: &["coursers"],
+        prerequisites: &[Coursers],
     },
     PromotionDef {
-        key: "spiking_the_guns",
+        id: SpikingTheGuns,
         scales_cliffs: false,
         class: UnitClass::LightCavalry,
-        prerequisites: &["depredation", "double_envelopment"],
+        prerequisites: &[Depredation, DoubleEnvelopment],
     },
     PromotionDef {
-        key: "pursuit",
+        id: Pursuit,
         scales_cliffs: false,
         class: UnitClass::LightCavalry,
-        prerequisites: &["depredation", "double_envelopment"],
+        prerequisites: &[Depredation, DoubleEnvelopment],
     },
     PromotionDef {
-        key: "escort_mobility",
+        id: EscortMobility,
         scales_cliffs: false,
         class: UnitClass::LightCavalry,
-        prerequisites: &["spiking_the_guns", "pursuit"],
+        prerequisites: &[SpikingTheGuns, Pursuit],
     },
     PromotionDef {
-        key: "charge",
+        id: Charge,
         scales_cliffs: false,
         class: UnitClass::HeavyCavalry,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "barding",
+        id: Barding,
         scales_cliffs: false,
         class: UnitClass::HeavyCavalry,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "marauding",
+        id: Marauding,
         scales_cliffs: false,
         class: UnitClass::HeavyCavalry,
-        prerequisites: &["charge", "rout"],
+        prerequisites: &[Charge, Rout],
     },
     PromotionDef {
-        key: "rout",
+        id: Rout,
         scales_cliffs: false,
         class: UnitClass::HeavyCavalry,
-        prerequisites: &["barding", "marauding"],
+        prerequisites: &[Barding, Marauding],
     },
     PromotionDef {
-        key: "armor_piercing",
+        id: ArmorPiercing,
         scales_cliffs: false,
         class: UnitClass::HeavyCavalry,
-        prerequisites: &["marauding", "rout"],
+        prerequisites: &[Marauding, Rout],
     },
     PromotionDef {
-        key: "reactive_armor",
+        id: ReactiveArmor,
         scales_cliffs: false,
         class: UnitClass::HeavyCavalry,
-        prerequisites: &["rout"],
+        prerequisites: &[Rout],
     },
     PromotionDef {
-        key: "breakthrough",
+        id: Breakthrough,
         scales_cliffs: false,
         class: UnitClass::HeavyCavalry,
-        prerequisites: &["armor_piercing", "reactive_armor"],
+        prerequisites: &[ArmorPiercing, ReactiveArmor],
     },
     PromotionDef {
-        key: "grape_shot",
+        id: GrapeShot,
         scales_cliffs: false,
         class: UnitClass::Siege,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "crew_weapons",
+        id: CrewWeapons,
         scales_cliffs: false,
         class: UnitClass::Siege,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "shrapnel",
+        id: Shrapnel,
         scales_cliffs: false,
         class: UnitClass::Siege,
-        prerequisites: &["grape_shot"],
+        prerequisites: &[GrapeShot],
     },
     PromotionDef {
-        key: "shells",
+        id: Shells,
         scales_cliffs: false,
         class: UnitClass::Siege,
-        prerequisites: &["crew_weapons"],
+        prerequisites: &[CrewWeapons],
     },
     PromotionDef {
-        key: "advanced_rangefinding",
+        id: AdvancedRangefinding,
         scales_cliffs: false,
         class: UnitClass::Siege,
-        prerequisites: &["shrapnel", "shells"],
+        prerequisites: &[Shrapnel, Shells],
     },
     PromotionDef {
-        key: "expert_crew",
+        id: ExpertCrew,
         scales_cliffs: false,
         class: UnitClass::Siege,
-        prerequisites: &["shrapnel", "shells"],
+        prerequisites: &[Shrapnel, Shells],
     },
     PromotionDef {
-        key: "forward_observers",
+        id: ForwardObservers,
         scales_cliffs: false,
         class: UnitClass::Siege,
-        prerequisites: &["advanced_rangefinding", "expert_crew"],
+        prerequisites: &[AdvancedRangefinding, ExpertCrew],
     },
     PromotionDef {
-        key: "ranger",
+        id: Ranger,
         scales_cliffs: false,
         class: UnitClass::Recon,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "alpine",
+        id: Alpine,
         scales_cliffs: false,
         class: UnitClass::Recon,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "sentry",
+        id: Sentry,
         scales_cliffs: false,
         class: UnitClass::Recon,
-        prerequisites: &["ranger", "alpine"],
+        prerequisites: &[Ranger, Alpine],
     },
     PromotionDef {
-        key: "guerrilla",
+        id: Guerrilla,
         scales_cliffs: false,
         class: UnitClass::Recon,
-        prerequisites: &["ranger", "alpine"],
+        prerequisites: &[Ranger, Alpine],
     },
     PromotionDef {
-        key: "spyglass",
+        id: Spyglass,
         scales_cliffs: false,
         class: UnitClass::Recon,
-        prerequisites: &["sentry"],
+        prerequisites: &[Sentry],
     },
     PromotionDef {
-        key: "ambush",
+        id: Ambush,
         scales_cliffs: false,
         class: UnitClass::Recon,
-        prerequisites: &["guerrilla"],
+        prerequisites: &[Guerrilla],
     },
     PromotionDef {
-        key: "camouflage",
+        id: Camouflage,
         scales_cliffs: false,
         class: UnitClass::Recon,
-        prerequisites: &["spyglass", "ambush"],
+        prerequisites: &[Spyglass, Ambush],
     },
     PromotionDef {
-        key: "embolon",
+        id: Embolon,
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "helmsman",
+        id: Helmsman,
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "reinforced_hull",
+        id: ReinforcedHull,
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
-        prerequisites: &["embolon"],
+        prerequisites: &[Embolon],
     },
     PromotionDef {
-        key: "rutter",
+        id: Rutter,
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
-        prerequisites: &["helmsman"],
+        prerequisites: &[Helmsman],
     },
     PromotionDef {
-        key: "auxiliary_ships",
+        id: AuxiliaryShips,
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
-        prerequisites: &["rutter", "reinforced_hull"],
+        prerequisites: &[Rutter, ReinforcedHull],
     },
     PromotionDef {
-        key: "convoy",
+        id: Convoy,
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
-        prerequisites: &["rutter", "reinforced_hull"],
+        prerequisites: &[Rutter, ReinforcedHull],
     },
     PromotionDef {
-        key: "creeping_attack",
+        id: CreepingAttack,
         scales_cliffs: false,
         class: UnitClass::NavalMelee,
-        prerequisites: &["convoy", "auxiliary_ships"],
+        prerequisites: &[Convoy, AuxiliaryShips],
     },
     PromotionDef {
-        key: "line_of_battle",
+        id: LineOfBattle,
         scales_cliffs: false,
         class: UnitClass::NavalRanged,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "bombardment",
+        id: Bombardment,
         scales_cliffs: false,
         class: UnitClass::NavalRanged,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "preparatory_fire",
+        id: PreparatoryFire,
         scales_cliffs: false,
         class: UnitClass::NavalRanged,
-        prerequisites: &["line_of_battle"],
+        prerequisites: &[LineOfBattle],
     },
     PromotionDef {
-        key: "rolling_barrage",
+        id: RollingBarrage,
         scales_cliffs: false,
         class: UnitClass::NavalRanged,
-        prerequisites: &["bombardment"],
+        prerequisites: &[Bombardment],
     },
     PromotionDef {
-        key: "supply_fleet",
+        id: SupplyFleet,
         scales_cliffs: false,
         class: UnitClass::NavalRanged,
-        prerequisites: &["preparatory_fire", "rolling_barrage"],
+        prerequisites: &[PreparatoryFire, RollingBarrage],
     },
     PromotionDef {
-        key: "proximity_fuses",
+        id: ProximityFuses,
         scales_cliffs: false,
         class: UnitClass::NavalRanged,
-        prerequisites: &["preparatory_fire", "rolling_barrage"],
+        prerequisites: &[PreparatoryFire, RollingBarrage],
     },
     PromotionDef {
-        key: "coincidence_rangefinding",
+        id: CoincidenceRangefinding,
         scales_cliffs: false,
         class: UnitClass::NavalRanged,
-        prerequisites: &["supply_fleet", "proximity_fuses"],
+        prerequisites: &[SupplyFleet, ProximityFuses],
     },
     PromotionDef {
-        key: "loot",
+        id: Loot,
         scales_cliffs: false,
         class: UnitClass::NavalRaider,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "boarding",
+        id: Boarding,
         scales_cliffs: false,
         class: UnitClass::NavalRaider,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "swift_keel",
+        id: SwiftKeel,
         scales_cliffs: false,
         class: UnitClass::NavalRaider,
-        prerequisites: &["loot", "homing_torpedoes"],
+        prerequisites: &[Loot, HomingTorpedoes],
     },
     PromotionDef {
-        key: "homing_torpedoes",
+        id: HomingTorpedoes,
         scales_cliffs: false,
         class: UnitClass::NavalRaider,
-        prerequisites: &["boarding", "swift_keel"],
+        prerequisites: &[Boarding, SwiftKeel],
     },
     PromotionDef {
-        key: "observation",
+        id: Observation,
         scales_cliffs: false,
         class: UnitClass::NavalRaider,
-        prerequisites: &["swift_keel"],
+        prerequisites: &[SwiftKeel],
     },
     PromotionDef {
-        key: "silent_running",
+        id: SilentRunning,
         scales_cliffs: false,
         class: UnitClass::NavalRaider,
-        prerequisites: &["homing_torpedoes"],
+        prerequisites: &[HomingTorpedoes],
     },
     PromotionDef {
-        key: "wolfpack",
+        id: Wolfpack,
         scales_cliffs: false,
         class: UnitClass::NavalRaider,
-        prerequisites: &["observation", "silent_running"],
+        prerequisites: &[Observation, SilentRunning],
     },
     PromotionDef {
-        key: "flight_deck",
+        id: FlightDeck,
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "hangar_deck",
+        id: HangarDeck,
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
-        prerequisites: &["flight_deck", "advanced_engines"],
+        prerequisites: &[FlightDeck, AdvancedEngines],
     },
     PromotionDef {
-        key: "folding_wings",
+        id: FoldingWings,
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
-        prerequisites: &["hangar_deck", "deck_crews"],
+        prerequisites: &[HangarDeck, DeckCrews],
     },
     PromotionDef {
-        key: "scout_planes",
+        id: ScoutPlanes,
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "advanced_engines",
+        id: AdvancedEngines,
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
-        prerequisites: &["scout_planes", "hangar_deck"],
+        prerequisites: &[ScoutPlanes, HangarDeck],
     },
     PromotionDef {
-        key: "deck_crews",
+        id: DeckCrews,
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
-        prerequisites: &["advanced_engines", "folding_wings"],
+        prerequisites: &[AdvancedEngines, FoldingWings],
     },
     PromotionDef {
-        key: "supercarrier",
+        id: Supercarrier,
         scales_cliffs: false,
         class: UnitClass::NavalCarrier,
-        prerequisites: &["folding_wings", "deck_crews"],
+        prerequisites: &[FoldingWings, DeckCrews],
     },
     PromotionDef {
-        key: "dogfighting",
+        id: Dogfighting,
         scales_cliffs: false,
         class: UnitClass::AirFighter,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "cockpit_armor",
+        id: CockpitArmor,
         scales_cliffs: false,
         class: UnitClass::AirFighter,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "interceptor",
+        id: Interceptor,
         scales_cliffs: false,
         class: UnitClass::AirFighter,
-        prerequisites: &["dogfighting"],
+        prerequisites: &[Dogfighting],
     },
     PromotionDef {
-        key: "strafe",
+        id: Strafe,
         scales_cliffs: false,
         class: UnitClass::AirFighter,
-        prerequisites: &["cockpit_armor"],
+        prerequisites: &[CockpitArmor],
     },
     PromotionDef {
-        key: "ground_crews",
+        id: GroundCrews,
         scales_cliffs: false,
         class: UnitClass::AirFighter,
-        prerequisites: &["interceptor"],
+        prerequisites: &[Interceptor],
     },
     PromotionDef {
-        key: "tank_buster",
+        id: TankBuster,
         scales_cliffs: false,
         class: UnitClass::AirFighter,
-        prerequisites: &["strafe"],
+        prerequisites: &[Strafe],
     },
     PromotionDef {
-        key: "drop_tanks",
+        id: DropTanks,
         scales_cliffs: false,
         class: UnitClass::AirFighter,
-        prerequisites: &["ground_crews", "tank_buster"],
+        prerequisites: &[GroundCrews, TankBuster],
     },
     PromotionDef {
-        key: "box_formation",
+        id: BoxFormation,
         scales_cliffs: false,
         class: UnitClass::AirBomber,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "evasive_maneuvers",
+        id: EvasiveManeuvers,
         scales_cliffs: false,
         class: UnitClass::AirBomber,
         prerequisites: &[],
     },
     PromotionDef {
-        key: "torpedo_bomber",
+        id: TorpedoBomber,
         scales_cliffs: false,
         class: UnitClass::AirBomber,
-        prerequisites: &["box_formation", "evasive_maneuvers"],
+        prerequisites: &[BoxFormation, EvasiveManeuvers],
     },
     PromotionDef {
-        key: "close_air_support",
+        id: CloseAirSupport,
         scales_cliffs: false,
         class: UnitClass::AirBomber,
-        prerequisites: &["box_formation", "evasive_maneuvers"],
+        prerequisites: &[BoxFormation, EvasiveManeuvers],
     },
     PromotionDef {
-        key: "tactical_maintenance",
+        id: TacticalMaintenance,
         scales_cliffs: false,
         class: UnitClass::AirBomber,
-        prerequisites: &["torpedo_bomber"],
+        prerequisites: &[TorpedoBomber],
     },
     PromotionDef {
-        key: "long_range",
+        id: LongRange,
         scales_cliffs: false,
         class: UnitClass::AirBomber,
-        prerequisites: &["close_air_support"],
+        prerequisites: &[CloseAirSupport],
     },
     PromotionDef {
-        key: "superfortress",
+        id: Superfortress,
         scales_cliffs: false,
         class: UnitClass::AirBomber,
-        prerequisites: &["tactical_maintenance", "long_range"],
+        prerequisites: &[TacticalMaintenance, LongRange],
     },
 ];
-pub const MONK_PROMOTIONS: &[(&str, &[&str])] = &[
-    ("shadow_strike", &[]),
-    ("twilight_veil", &[]),
-    ("exploding_palms", &["shadow_strike", "twilight_veil"]),
-    ("disciples", &["shadow_strike", "twilight_veil"]),
-    ("sweeping_wind", &["exploding_palms", "disciples"]),
-    ("dancing_crane", &["exploding_palms", "disciples"]),
-    ("cobra_strike", &["sweeping_wind", "dancing_crane"]),
+pub const MONK_PROMOTIONS: &[(PromotionId, &[PromotionId])] = &[
+    (ShadowStrike, &[]),
+    (TwilightVeil, &[]),
+    (ExplodingPalms, &[ShadowStrike, TwilightVeil]),
+    (Disciples, &[ShadowStrike, TwilightVeil]),
+    (SweepingWind, &[ExplodingPalms, Disciples]),
+    (DancingCrane, &[ExplodingPalms, Disciples]),
+    (CobraStrike, &[SweepingWind, DancingCrane]),
 ];
-pub const NIHANG_PROMOTIONS: &[(&str, &[&str])] = &[
-    ("tegh", &[]),
-    ("trehsool_mukh", &[]),
-    ("jangi_mojeh", &["tegh", "sanjo"]),
-    ("sanjo", &["trehsool_mukh", "jangi_mojeh"]),
-    ("jangi_kara", &["jangi_mojeh", "sanjo"]),
+pub const NIHANG_PROMOTIONS: &[(PromotionId, &[PromotionId])] = &[
+    (Tegh, &[]),
+    (TrehsoolMukh, &[]),
+    (JangiMojeh, &[Tegh, Sanjo]),
+    (Sanjo, &[TrehsoolMukh, JangiMojeh]),
+    (JangiKara, &[JangiMojeh, Sanjo]),
 ];
 fn definitions(
     rules: &Ruleset,
     kind: &str,
-) -> impl Iterator<Item = (&'static str, &'static [&'static str])> + use<> {
+) -> impl Iterator<Item = (PromotionId, &'static [PromotionId])> + use<> {
     let special = match kind {
         "warrior_monk" => Some(MONK_PROMOTIONS),
         "nihang" => Some(NIHANG_PROMOTIONS),
@@ -587,39 +593,42 @@ fn definitions(
         PROMOTIONS
             .iter()
             .filter(move |p| special.is_none() && class == Some(p.class))
-            .map(|p| (p.key, p.prerequisites)),
+            .map(|p| (p.id, p.prerequisites)),
     )
 }
 
-fn can_gain(unit: &Unit, key: &str, prerequisites: &[&str]) -> bool {
-    !unit.promotions.contains(key)
-        && (prerequisites.is_empty() || prerequisites.iter().any(|k| unit.promotions.contains(*k)))
+fn can_gain(unit: &Unit, id: PromotionId, prerequisites: &[PromotionId]) -> bool {
+    !unit.promotions.contains_id(id)
+        && (prerequisites.is_empty()
+            || prerequisites
+                .iter()
+                .any(|&parent| unit.promotions.contains_id(parent)))
 }
 
 pub(super) fn formation_level_limit(rules: &Ruleset, unit: &Unit) -> usize {
     // Include already-owned promotions outside the current tree, such as from earlier unit types.
     unit.promotions.len()
         + definitions(rules, &unit.kind)
-            .filter(|(key, _)| !unit.promotions.contains(*key))
+            .filter(|(id, _)| !unit.promotions.contains_id(*id))
             .count()
 }
 
 pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
     definitions(rules, &u.kind)
-        .filter(|(key, prerequisites)| can_gain(u, key, prerequisites))
-        .map(|(key, _)| key)
+        .filter(|&(id, prerequisites)| can_gain(u, id, prerequisites))
+        .map(|(id, _)| id.key())
         .collect()
 }
 
 pub(super) fn inherit_formation_promotions(
     rules: &Ruleset,
     unit: &mut Unit,
-    source: &BTreeSet<Key>,
+    source: &PromotionSet,
 ) {
     // Visit each definition once. Earlier grants can satisfy a later prerequisite.
-    for (key, prerequisites) in definitions(rules, &unit.kind) {
-        if source.contains(key) && can_gain(unit, key, prerequisites) {
-            unit.promotions.insert(key.into());
+    for (id, prerequisites) in definitions(rules, &unit.kind) {
+        if source.contains_id(id) && can_gain(unit, id, prerequisites) {
+            unit.promotions.insert_id(id);
         }
     }
 }
@@ -627,7 +636,7 @@ pub(super) fn inherit_formation_promotions(
 pub(crate) struct Plan {
     actor: PlayerId,
     unit: UnitId,
-    promotion: &'static str,
+    promotion: PromotionId,
     next_level: u32,
     remaining_credits: u32,
     hp: i32,
@@ -666,9 +675,9 @@ pub(super) fn prepare_for_player(
     if credits == 0 && u.experience < threshold {
         return None;
     }
-    let promotion = promotion_choices(rules, u)
-        .into_iter()
-        .find(|&choice| choice == promotion)?;
+    let promotion = PromotionId::from_key(promotion)?;
+    definitions(rules, &u.kind)
+        .find(|&(id, prerequisites)| id == promotion && can_gain(u, id, prerequisites))?;
     let movement = if crate::civilization::complete::promotion_ends_movement(rules, player) {
         crate::MovementPoints::ZERO
     } else {
@@ -700,7 +709,7 @@ impl Plan {
         let u = game.units.get_mut(self.unit).unwrap();
         u.preserve_legacy_recovery_eligibility();
         u.mark_activity();
-        u.promotions.insert(self.promotion.into());
+        u.promotions.insert_id(self.promotion);
         u.hp = self.hp;
         u.movement = self.movement;
         crate::research_boosts::record(
@@ -712,7 +721,7 @@ impl Plan {
         );
         cleanup(game);
         crate::query::reconcile_escort_allowances(rules, game, self.previous_allowances);
-        if self.promotion == "escort_mobility" {
+        if self.promotion == EscortMobility {
             escorts::loan_after_promotion(rules, game, self.unit);
         }
         vec!["tactical action completed".into()]

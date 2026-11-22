@@ -54,11 +54,7 @@ pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitI
         .or_default();
     if all
         .iter()
-        .filter(|k| {
-            game.units
-                .get(id)
-                .is_none_or(|u| !u.promotions.contains(**k))
-        })
+        .filter(|k| game.units.get(id).is_none_or(|u| !u.promotions.contains(k)))
         .all(|k| used.contains(*k))
     {
         used.clear();
@@ -66,11 +62,7 @@ pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitI
     let mut pool: Vec<String> = all
         .into_iter()
         .filter(|k| {
-            !used.contains(*k)
-                && game
-                    .units
-                    .get(id)
-                    .is_none_or(|u| !u.promotions.contains(*k))
+            !used.contains(*k) && game.units.get(id).is_none_or(|u| !u.promotions.contains(k))
         })
         .map(String::from)
         .collect();
@@ -78,11 +70,7 @@ pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitI
     if yerevan {
         choices = apostle_promotions()
             .into_iter()
-            .filter(|k| {
-                game.units
-                    .get(id)
-                    .is_none_or(|u| !u.promotions.contains(*k))
-            })
+            .filter(|k| game.units.get(id).is_none_or(|u| !u.promotions.contains(k)))
             .map(String::from)
             .collect();
     } else {

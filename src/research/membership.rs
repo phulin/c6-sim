@@ -1,6 +1,5 @@
 use std::{
     borrow::{Borrow, Cow},
-    cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fmt,
     marker::PhantomData,
@@ -9,7 +8,10 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeSeq};
 
-use crate::{ids::Id, model::Key};
+use crate::{
+    ids::{Id, merge_names},
+    model::Key,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TechnologyId(usize);
@@ -122,26 +124,6 @@ impl<I: Id> Bound<I> {
             });
         merge_names(dense, self.extra.iter())
     }
-}
-
-fn merge_names<'a>(
-    left: impl Iterator<Item = &'a Key>,
-    right: impl Iterator<Item = &'a Key>,
-) -> impl Iterator<Item = &'a Key> {
-    let mut left = left.peekable();
-    let mut right = right.peekable();
-    std::iter::from_fn(move || match (left.peek(), right.peek()) {
-        (Some(a), Some(b)) => match a.cmp(b) {
-            Ordering::Less => left.next(),
-            Ordering::Greater => right.next(),
-            Ordering::Equal => {
-                right.next();
-                left.next()
-            }
-        },
-        (Some(_), None) => left.next(),
-        (None, _) => right.next(),
-    })
 }
 
 /// An indexed view can only read bits from the domain that produced its IDs.
