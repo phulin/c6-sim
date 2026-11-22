@@ -2,196 +2,33 @@
 use super::{
     Ruleset, UnitDef,
     compiled_construction::{CompiledConstruction, Prerequisites, ResearchPrerequisites},
+    rule_keys::rule_kind,
 };
 use crate::{
     civilization::{self, ContentKind, UniqueContent},
-    model::{Key, Player},
+    model::Player,
 };
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::{
-    cmp::Ordering,
-    fmt,
-    hash::{Hash, Hasher},
-    ops::Deref,
-    sync::Arc,
-};
+use std::sync::Arc;
 
-/// An ordinal in the installed unit catalog's lexical key order.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) struct UnitTypeId(usize);
-
-/// A unit's ruleset key. Managed games share the installed unit key table.
-#[derive(Clone)]
-pub struct UnitKind(UnitKindRepr);
-
-#[derive(Clone)]
-enum UnitKindRepr {
-    Named(Box<str>),
-    Bound {
-        names: Arc<UnitTypeNames>,
-        id: UnitTypeId,
-    },
-}
-
-impl UnitKind {
-    pub fn as_str(&self) -> &str {
-        match &self.0 {
-            UnitKindRepr::Named(key) => key,
-            UnitKindRepr::Bound { names, id } => &names.keys[id.0],
-        }
-    }
-
-    fn bound_id(&self, domain: &Arc<UnitTypeNames>) -> Option<UnitTypeId> {
-        match &self.0 {
-            UnitKindRepr::Bound { names, id } if Arc::ptr_eq(names, domain) => Some(*id),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn bind(&mut self, names: &Arc<UnitTypeNames>) {
-        if self.bound_id(names).is_some() {
-            return;
-        }
-        if let Some(id) = names.resolve(self.as_str()) {
-            *self = names.bound_kind(id);
-        } else if matches!(self.0, UnitKindRepr::Bound { .. }) {
-            *self = self.as_str().into();
-        }
-    }
-}
-
-impl Default for UnitKind {
-    fn default() -> Self {
-        "".into()
-    }
-}
-
-impl Deref for UnitKind {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl From<Key> for UnitKind {
-    fn from(key: Key) -> Self {
-        Self(UnitKindRepr::Named(key.into_boxed_str()))
-    }
-}
-
-impl From<&str> for UnitKind {
-    fn from(key: &str) -> Self {
-        Self(UnitKindRepr::Named(key.into()))
-    }
-}
-
-impl From<&Key> for UnitKind {
-    fn from(key: &Key) -> Self {
-        key.as_str().into()
-    }
-}
-
-impl fmt::Debug for UnitKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_str(), formatter)
-    }
-}
-
-impl fmt::Display for UnitKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl PartialEq for UnitKind {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl PartialEq<&str> for UnitKind {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
-    }
-}
-
-impl PartialEq<Key> for UnitKind {
-    fn eq(&self, other: &Key) -> bool {
-        self.as_str() == other
-    }
-}
-
-impl Eq for UnitKind {}
-
-impl Ord for UnitKind {
-    fn cmp(&self, other: &Self) -> Ordering {
-        if let UnitKindRepr::Bound { names, id } = &self.0
-            && let Some(other_id) = other.bound_id(names)
-        {
-            return id.cmp(&other_id);
-        }
-        self.as_str().cmp(other.as_str())
-    }
-}
-
-impl PartialOrd for UnitKind {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Hash for UnitKind {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
-    }
-}
-
-impl Serialize for UnitKind {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for UnitKind {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer).map(Into::into)
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct UnitTypeNames {
-    keys: Box<[Key]>,
-}
+rule_kind!(
+    /// A unit's ruleset key. Managed games share the installed unit key table.
+    UnitKind,
+    UnitTypeId,
+    UnitTypeNames
+);
 
 impl UnitTypeNames {
     pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
-        Arc::new(Self {
-            keys: rules.units.keys().cloned().collect(),
-        })
+        Self::from_map(&rules.units)
     }
 
     pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
-        self.keys.len() == rules.units.len() && self.keys.iter().eq(rules.units.keys())
-    }
-
-    fn resolve(&self, key: &str) -> Option<UnitTypeId> {
-        self.keys
-            .binary_search_by(|probe| probe.as_str().cmp(key))
-            .ok()
-            .map(UnitTypeId)
+        self.matches_map(&rules.units)
     }
 
     pub(crate) fn kind(self: &Arc<Self>, key: &str) -> UnitKind {
         self.resolve(key)
-            .map_or_else(|| key.into(), |id| self.bound_kind(id))
-    }
-
-    fn bound_kind(self: &Arc<Self>, id: UnitTypeId) -> UnitKind {
-        UnitKind(UnitKindRepr::Bound {
-            names: Arc::clone(self),
-            id,
-        })
+            .map_or_else(|| key.into(), |id| UnitKind(self.bound_key(id)))
     }
 }
 
@@ -266,13 +103,11 @@ impl<'r> CompiledUnits<'r> {
     }
 
     pub(super) fn kind(&self, id: UnitTypeId) -> UnitKind {
-        self.names.bound_kind(id)
+        UnitKind(self.names.bound_key(id))
     }
 
     pub(crate) fn definition_for(&self, kind: &UnitKind) -> Option<&'r UnitDef> {
-        let id = kind
-            .bound_id(&self.names)
-            .or_else(|| self.resolve(kind.as_str()))?;
+        let id = kind.0.id_for(&self.names)?;
         Some(self.get(id)?.definition)
     }
 
@@ -299,6 +134,7 @@ impl UnitType<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::rule_keys::RuleKey;
     use crate::{
         civilization::ContentAccess,
         model::{Unit, UnitStore},
@@ -306,7 +142,7 @@ mod tests {
         resources::ResourceTypeNames,
         rules::{DecisionRules, compiled_construction::ConstructionCatalog},
     };
-    use std::collections::HashSet;
+    use std::{cmp::Ordering, collections::HashSet};
 
     #[test]
     fn bound_kinds_use_checked_domains_and_keep_lexical_identity() {
@@ -327,7 +163,7 @@ mod tests {
         });
         let bound = units.get(unit).unwrap().kind.clone();
         let named = UnitKind::from("shared");
-        assert_eq!(bound.bound_id(&first_names), Some(UnitTypeId(1)));
+        assert_eq!(bound.0.bound_id(&first_names), Some(UnitTypeId(1)));
         assert_eq!(bound, named);
         assert_eq!(HashSet::from([bound.clone(), named]).len(), 1);
         assert_eq!(serde_json::to_string(&bound).unwrap(), "\"shared\"");
@@ -342,7 +178,7 @@ mod tests {
         });
         let second_names = units.bind_types(&second);
         assert_eq!(
-            units.get(unit).unwrap().kind.bound_id(&second_names),
+            units.get(unit).unwrap().kind.0.bound_id(&second_names),
             Some(UnitTypeId(0))
         );
         let rebound = &units.get(unit).unwrap().kind;
@@ -354,7 +190,7 @@ mod tests {
         assert_eq!(HashSet::from([bound.clone(), rebound.clone()]).len(), 1);
         let removed = &units.get(removed).unwrap().kind;
         assert_eq!(removed.as_str(), "before");
-        assert!(matches!(removed.0, UnitKindRepr::Named(_)));
+        assert!(matches!(removed.0, RuleKey::Named(_)));
         let compiled = CompiledUnits::with_names(
             &second,
             second_names,
@@ -442,7 +278,7 @@ mod tests {
 
         let check_bound = |game: &Game| {
             let unit = game.units.iter().next().unwrap().1;
-            let UnitKindRepr::Bound { names, .. } = &unit.kind.0 else {
+            let RuleKey::Bound { names, .. } = &unit.kind.0 else {
                 panic!("live unit kind must be bound");
             };
             let city = game.cities.get(city).unwrap();
@@ -464,7 +300,7 @@ mod tests {
                     panic!("expected a unit production item");
                 };
                 assert_eq!(
-                    order.kind.bound_id(names).unwrap(),
+                    order.kind.0.bound_id(names).unwrap(),
                     names.resolve(key).unwrap()
                 );
                 assert_eq!(order.as_str(), key);

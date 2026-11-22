@@ -1,0 +1,227 @@
+//! Lexical identities shared by compiled rule catalogs.
+use crate::{ids::Id, model::Key};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::{
+    cmp::Ordering,
+    collections::BTreeMap,
+    hash::{Hash, Hasher},
+    marker::PhantomData,
+    sync::Arc,
+};
+
+/// The immutable name table that gives each ordinal its meaning.
+#[derive(Debug)]
+pub(crate) struct RuleNames<I> {
+    keys: Box<[Key]>,
+    id: PhantomData<I>,
+}
+
+impl<I: Id> RuleNames<I> {
+    pub(super) fn from_map<V>(map: &BTreeMap<Key, V>) -> Arc<Self> {
+        Arc::new(Self {
+            keys: map.keys().cloned().collect(),
+            id: PhantomData,
+        })
+    }
+
+    pub(super) fn matches_map<V>(&self, map: &BTreeMap<Key, V>) -> bool {
+        self.keys.len() == map.len() && self.keys.iter().eq(map.keys())
+    }
+
+    pub(super) fn resolve(&self, key: &str) -> Option<I> {
+        resolve_key(&self.keys, key, String::as_str)
+    }
+
+    pub(super) fn bound_key(self: &Arc<Self>, id: I) -> RuleKey<I> {
+        RuleKey::Bound {
+            names: Arc::clone(self),
+            id,
+        }
+    }
+}
+
+/// Resolve over a sorted catalog, including borrowed entries in standalone queries.
+pub(super) fn resolve_key<I: Id, T>(
+    entries: &[T],
+    key: &str,
+    entry_key: impl Fn(&T) -> &str,
+) -> Option<I> {
+    entries
+        .binary_search_by(|entry| entry_key(entry).cmp(key))
+        .ok()
+        .map(I::from_index)
+}
+
+#[derive(Clone)]
+pub(super) enum RuleKey<I> {
+    Named(Box<str>),
+    Bound { names: Arc<RuleNames<I>>, id: I },
+}
+
+impl<I: Id> RuleKey<I> {
+    pub(super) fn as_str(&self) -> &str {
+        match self {
+            Self::Named(key) => key,
+            Self::Bound { names, id } => &names.keys[id.index()],
+        }
+    }
+
+    pub(super) fn bound_id(&self, domain: &Arc<RuleNames<I>>) -> Option<I> {
+        match self {
+            Self::Bound { names, id } if Arc::ptr_eq(names, domain) => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn id_for(&self, names: &Arc<RuleNames<I>>) -> Option<I> {
+        self.bound_id(names)
+            .or_else(|| names.resolve(self.as_str()))
+    }
+
+    pub(super) fn bind(&mut self, names: &Arc<RuleNames<I>>) {
+        if self.bound_id(names).is_some() {
+            return;
+        }
+        if let Some(id) = names.resolve(self.as_str()) {
+            *self = names.bound_key(id);
+        } else if matches!(self, Self::Bound { .. }) {
+            *self = Self::Named(self.as_str().into());
+        }
+    }
+}
+
+impl<I: Id> PartialEq for RuleKey<I> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl<I: Id> Eq for RuleKey<I> {}
+
+impl<I: Id> Ord for RuleKey<I> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if let Self::Bound { names, id } = self
+            && let Some(other_id) = other.bound_id(names)
+        {
+            return id.cmp(&other_id);
+        }
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl<I: Id> PartialOrd for RuleKey<I> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<I: Id> Hash for RuleKey<I> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl<I: Id> Serialize for RuleKey<I> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de, I> Deserialize<'de> for RuleKey<I> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|key| Self::Named(key.into_boxed_str()))
+    }
+}
+
+/// Keep the public, domain-specific key APIs aligned with their shared representation.
+macro_rules! rule_kind {
+    ($(#[$meta:meta])* $kind:ident, $id:ident, $names:ident) => {
+        /// An ordinal in an installed catalog's lexical key order.
+        #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+        pub(crate) struct $id(usize);
+
+        impl $crate::ids::Id for $id {
+            fn from_index(index: usize) -> Self {
+                Self(index)
+            }
+
+            fn index(self) -> usize {
+                self.0
+            }
+        }
+
+        pub(crate) type $names = $crate::rules::rule_keys::RuleNames<$id>;
+
+        $(#[$meta])*
+        #[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
+        #[serde(transparent)]
+        pub struct $kind($crate::rules::rule_keys::RuleKey<$id>);
+
+        impl $kind {
+            pub fn as_str(&self) -> &str {
+                self.0.as_str()
+            }
+
+            pub(crate) fn bind(&mut self, names: &std::sync::Arc<$names>) {
+                self.0.bind(names);
+            }
+        }
+
+        impl Default for $kind {
+            fn default() -> Self {
+                "".into()
+            }
+        }
+
+        impl std::ops::Deref for $kind {
+            type Target = str;
+
+            fn deref(&self) -> &str {
+                self.as_str()
+            }
+        }
+
+        impl From<$crate::model::Key> for $kind {
+            fn from(key: $crate::model::Key) -> Self {
+                Self($crate::rules::rule_keys::RuleKey::Named(key.into_boxed_str()))
+            }
+        }
+
+        impl From<&str> for $kind {
+            fn from(key: &str) -> Self {
+                Self($crate::rules::rule_keys::RuleKey::Named(key.into()))
+            }
+        }
+
+        impl From<&$crate::model::Key> for $kind {
+            fn from(key: &$crate::model::Key) -> Self {
+                key.as_str().into()
+            }
+        }
+
+        impl std::fmt::Debug for $kind {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                std::fmt::Debug::fmt(self.as_str(), formatter)
+            }
+        }
+
+        impl std::fmt::Display for $kind {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str(self.as_str())
+            }
+        }
+
+        impl PartialEq<&str> for $kind {
+            fn eq(&self, other: &&str) -> bool {
+                self.as_str() == *other
+            }
+        }
+
+        impl PartialEq<$crate::model::Key> for $kind {
+            fn eq(&self, other: &$crate::model::Key) -> bool {
+                self.as_str() == other
+            }
+        }
+    };
+}
+pub(super) use rule_kind;
