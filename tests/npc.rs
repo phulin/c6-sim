@@ -361,6 +361,8 @@ fn growth_purchase_free_expansion_and_culture_bombs_redeem_the_same_village() {
     let actor = PlayerId(0);
     let city = found(&mut sim, PlotId(130));
     let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    // Extra Production makes this plot win even after reseeding the gameplay RNG.
+    sim.game.board.get_mut(village).unwrap().hills = true;
     npc::place_village(&mut sim.game, village).unwrap();
     let trigger = sim
         .game
@@ -420,6 +422,8 @@ fn territorial_village_rewards_have_no_visitor_and_continue_after_ancient() {
     let city = found(&mut sim, PlotId(130));
     sim.game.world.era = Era::Classical;
     let village = city_economy::next_border_tile(&sim.rules, &sim.game, city).unwrap();
+    // Extra Production makes this plot win even after reseeding the gameplay RNG.
+    sim.game.board.get_mut(village).unwrap().hills = true;
     npc::place_village(&mut sim.game, village).unwrap();
     let scout = unit(&mut sim.game, actor, "scout", PlotId(130));
     sim.game.units.get_mut(scout).unwrap().hp = 50;

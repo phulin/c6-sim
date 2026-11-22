@@ -191,7 +191,7 @@ fn actual_move_and_coastal_raid_award_once_and_change_suzerainty() {
                 .action_space()
                 .contains(&command)
         );
-        let rng = s.game.rng.clone();
+        let mut expected_rng = s.game.rng.clone();
         let gold = s.game.players.get(A).unwrap().gold;
         s.execute(A, command.clone()).unwrap();
         assert_eq!(d::effective_envoys(&s.game, A, CS), 4);
@@ -203,7 +203,9 @@ fn actual_move_and_coastal_raid_award_once_and_change_suzerainty() {
         assert!(!pending(&s, A));
         assert!(!pending(&s, B));
         assert!(s.game.players.get(A).unwrap().gold > gold);
-        assert_eq!(s.game.rng, rng);
+        // Finishing the quest grants one Envoy and resolves a tied border expansion.
+        expected_rng.gameplay.next_u64();
+        assert_eq!(s.game.rng, expected_rng);
         assert!(s.execute(A, command).is_err());
         d::on_round(&s.rules, &mut s.game);
         assert_eq!(d::effective_envoys(&s.game, A, CS), 4);
