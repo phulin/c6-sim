@@ -53,7 +53,9 @@ pub(super) fn add_navigation(out: &mut ActionSpace, rules: &Ruleset, o: &Observa
                 .flatten()
         });
         let formation_can_move = group.is_none_or(|group| {
-            group.co_located(u.plot, |peer| own_unit(peer).map(|unit| unit.plot))
+            group
+                .members()
+                .all(|peer| own_unit(peer).is_none_or(|unit| unit.plot == u.plot))
         });
         // Local endpoint suggestions require only a two-ring geometry lookup.
         // Route search runs on demand for the chosen unit and destination.
