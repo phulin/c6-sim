@@ -136,6 +136,7 @@ pub enum Command {
         target: PlayerId,
         give: Terms,
         receive: Terms,
+        /// Actual rounds at the current Game Speed.
         duration: u32,
     },
     Respond {
@@ -1009,6 +1010,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         out.retain(|cmd| validate(rules, game, actor, cmd).is_ok());
         return out;
     }
+    let duration = negotiated_deal_duration(crate::environment::speed_percent(game)).max;
     for target in p.met.iter().copied() {
         out.push(Command::SendEnvoy { city_state: target });
         out.push(Command::LevyArmy { city_state: target });
@@ -1059,7 +1061,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 target,
                 give: terms.clone(),
                 receive: terms,
-                duration: 30,
+                duration,
             });
         }
     }
@@ -1399,7 +1401,7 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         if d.proposer == d.target
             || game.players.get(d.proposer).is_none()
             || game.players.get(d.target).is_none()
-            || !(10..=30).contains(&d.duration)
+            || !d.has_valid_stored_duration(game)
         {
             return Err("invalid persisted diplomatic offer".into());
         }

@@ -1,12 +1,20 @@
 use c6_sim::{
     content::stock_ruleset,
-    diplomacy::{self as d, Alliance, AllianceKind, CasusBelli, Command, PromiseKind, Terms},
+    diplomacy::{
+        self as d, Alliance, AllianceKind, CasusBelli, Command, OfferOutcome, PromiseKind, Terms,
+    },
+    engine::Simulator,
     ids::*,
     model::*,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
 };
+use std::sync::Arc;
+
 fn fixture() -> (Ruleset, Game) {
+    fixture_at_speed(GameSpeed::Standard)
+}
+fn fixture_at_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     let r = stock_ruleset();
     let mut g = new_game(
         &r,
@@ -14,6 +22,7 @@ fn fixture() -> (Ruleset, Game) {
             major_players: 3,
             city_states: 1,
             barbarians: false,
+            game_speed,
             ..GameConfig::default()
         },
     )
@@ -36,9 +45,23 @@ fn fixture() -> (Ruleset, Game) {
             ]
             .map(String::from),
         );
+        p.civic_research
+            .investments
+            .retain(|key, _| !p.civics.contains(key));
         p.met.extend((0..4).filter(|b| *b != a).map(PlayerId));
     }
     (r, g)
+}
+fn round_trip(sim: &mut Simulator) {
+    let snapshot = sim.snapshot_json().unwrap();
+    *sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+}
+fn advance_diplomacy(sim: &mut Simulator, turn: u32) {
+    while sim.game.turn < turn {
+        sim.game.turn += 1;
+        d::on_round(&sim.rules, &mut sim.game);
+    }
 }
 fn act(r: &Ruleset, g: &mut Game, a: u32, c: Command) {
     d::apply_checked(r, g, PlayerId(a), c).unwrap();
@@ -1265,6 +1288,235 @@ fn negotiated_options_keep_own_budgets_exact_and_foreign_amounts_unknown() {
     }));
 }
 #[test]
+fn negotiated_ranges_and_representative_commands_use_saved_speed() {
+    use c6_sim::action_space::ActionFamily;
+
+    let actor = PlayerId(0);
+    let peer = PlayerId(1);
+    for (speed, min, max) in [
+        (GameSpeed::Online, 5, 15),
+        (GameSpeed::Quick, 6, 20),
+        (GameSpeed::Standard, 10, 30),
+        (GameSpeed::Epic, 15, 45),
+        (GameSpeed::Marathon, 30, 90),
+    ] {
+        let (r, g) = fixture_at_speed(speed);
+        let observation = diplomatic_view(&r, &g, actor);
+        let observation =
+            serde_json::from_str(&serde_json::to_string(&observation).unwrap()).unwrap();
+        let families = d::action_options(&r, &observation);
+        let deal = families
+            .iter()
+            .find_map(|family| match &family.choices {
+                ActionFamily::NegotiatedDeal(deal) if deal.target == peer => Some(deal),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((deal.duration.min, deal.duration.max), (min, max));
+
+        let mut generated = d::legal_commands(&r, &g, actor);
+        generated.retain(
+            |command| matches!(command, Command::Propose { target, .. } if *target == peer),
+        );
+        assert!(!generated.is_empty());
+        for command in generated {
+            assert!(deal.contains(&command));
+            assert!(matches!(command, Command::Propose { duration, .. } if duration == max));
+        }
+
+        for (duration, valid) in [(min - 1, false), (min, true), (max, true), (max + 1, false)] {
+            let proposal = Command::Propose {
+                target: peer,
+                give: Terms {
+                    gold: 100,
+                    ..Terms::default()
+                },
+                receive: Terms::default(),
+                duration,
+            };
+            assert_eq!(deal.contains(&proposal), valid);
+            assert_eq!(d::validate(&r, &g, actor, &proposal).is_ok(), valid);
+        }
+    }
+}
+
+#[test]
+fn epic_deal_round_trips_and_pays_exactly_the_accepted_rounds() {
+    use c6_sim::action_space::ActionFamily;
+
+    let (r, mut g) = fixture_at_speed(GameSpeed::Epic);
+    g.turn = 1;
+    let sender = PlayerId(0);
+    let receiver = PlayerId(1);
+    g.players.get_mut(sender).unwrap().gold = 4_500;
+    let initial_receiver_gold = g.players.get(receiver).unwrap().gold;
+    let proposal = |gold_per_turn| Command::Propose {
+        target: receiver,
+        give: Terms {
+            gold_per_turn,
+            open_borders: true,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 45,
+    };
+    let families = d::action_options(&r, &diplomatic_view(&r, &g, sender));
+    let menu = families
+        .iter()
+        .find_map(|family| match &family.choices {
+            ActionFamily::NegotiatedDeal(deal) if deal.target == receiver => Some(deal),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!menu.contains(&proposal(101)));
+    assert!(d::validate(&r, &g, sender, &proposal(101)).is_err());
+    assert!(menu.contains(&proposal(100)));
+    let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+    act(&sim.rules, &mut sim.game, sender.0, proposal(100));
+    assert_eq!(sim.game.systems.diplomacy.offers[0].expires, 11);
+    round_trip(&mut sim);
+    advance_diplomacy(&mut sim, 4);
+    assert_eq!(sim.game.players.get(sender).unwrap().gold, 4_500);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        receiver.0,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Accepted)
+    );
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .all(|treaty| treaty.until == 49)
+    );
+
+    advance_diplomacy(&mut sim, 48);
+    assert_eq!(sim.game.players.get(sender).unwrap().gold, 100);
+    assert!(d::has_open_borders(&sim.rules, &sim.game, sender, receiver));
+    round_trip(&mut sim);
+    advance_diplomacy(&mut sim, 49);
+    assert_eq!(sim.game.players.get(sender).unwrap().gold, 0);
+    assert!(!d::has_open_borders(
+        &sim.rules, &sim.game, sender, receiver
+    ));
+    advance_diplomacy(&mut sim, 50);
+    assert_eq!(
+        sim.game.players.get(receiver).unwrap().gold,
+        initial_receiver_gold + 4_500
+    );
+}
+
+#[test]
+fn synthesized_mission_offers_scale_but_the_response_window_stays_ten_rounds() {
+    for (speed, duration, embassy, fee) in [
+        (GameSpeed::Online, 15, false, 2_500),
+        (GameSpeed::Marathon, 90, true, 5_000),
+    ] {
+        let (r, mut g) = fixture_at_speed(speed);
+        g.turn = 1;
+        let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+        for target in [PlayerId(1), PlayerId(2)] {
+            act(
+                &sim.rules,
+                &mut sim.game,
+                0,
+                Command::SendMission { target, embassy },
+            );
+        }
+        assert!(
+            sim.game
+                .systems
+                .diplomacy
+                .offers
+                .iter()
+                .all(|offer| offer.duration == duration && offer.expires == 11)
+        );
+        round_trip(&mut sim);
+        advance_diplomacy(&mut sim, 10);
+        act(
+            &sim.rules,
+            &mut sim.game,
+            1,
+            Command::Respond {
+                offer: 0,
+                accept: true,
+            },
+        );
+        assert_eq!(
+            sim.game.systems.diplomacy.offers[0].outcome,
+            Some(OfferOutcome::Accepted)
+        );
+        assert_eq!(
+            sim.game.players.get(PlayerId(0)).unwrap().gold,
+            100_000 - fee
+        );
+        let mission =
+            &sim.game.systems.diplomacy.missions[&d::directed_key(PlayerId(0), PlayerId(1))];
+        assert_eq!(mission.embassy, embassy);
+        advance_diplomacy(&mut sim, 11);
+        assert_eq!(
+            sim.game.systems.diplomacy.offers[1].outcome,
+            Some(OfferOutcome::Expired)
+        );
+    }
+}
+
+#[test]
+fn carried_forward_offer_honors_its_stored_duration() {
+    let (r, mut g) = fixture();
+    g.turn = 1;
+    let proposal = Command::Propose {
+        target: PlayerId(1),
+        give: Terms {
+            open_borders: true,
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30,
+    };
+    act(&r, &mut g, 0, proposal.clone());
+    g.systems.environment.speed_percent = GameSpeed::Online.percent();
+    let rules = Arc::new(r);
+    let mut invalid = g.clone();
+    invalid.systems.diplomacy.offers[0].duration = 31;
+    assert!(Simulator::new(rules.clone(), invalid).is_err());
+
+    let mut sim = Simulator::new(rules, g).unwrap();
+    round_trip(&mut sim);
+    act(
+        &sim.rules,
+        &mut sim.game,
+        1,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert_eq!(
+        sim.game.systems.diplomacy.offers[0].outcome,
+        Some(OfferOutcome::Accepted)
+    );
+    assert!(
+        sim.game
+            .systems
+            .diplomacy
+            .treaties
+            .iter()
+            .all(|treaty| treaty.until == 31)
+    );
+    assert!(d::validate(&sim.rules, &sim.game, PlayerId(0), &proposal).is_err());
+}
+
+#[test]
 fn offer_responses_have_explicit_knowledge_classification() {
     use c6_sim::action_space::{ActionFamily, Availability};
     let (r, mut g) = fixture();
@@ -1311,23 +1563,50 @@ fn known_finite_diplomacy_choices_validate_without_truth_filtering_the_adapter()
 #[test]
 fn peace_deal_family_requires_public_war_and_ten_elapsed_turns() {
     use c6_sim::action_space::ActionFamily;
-    let (r, mut g) = fixture();
-    let has = |g: &Game| {
-        d::action_options(&r,&diplomatic_view(&r,g,PlayerId(0))).iter().any(|f|matches!(&f.choices,ActionFamily::NegotiatedDeal(d) if d.target==PlayerId(3)&&d.peace_required))
+    let (r, mut g) = fixture_at_speed(GameSpeed::Quick);
+    let actor = PlayerId(0);
+    let target = PlayerId(3);
+    let duration = |g: &Game| {
+        d::action_options(&r, &diplomatic_view(&r, g, actor))
+            .into_iter()
+            .find_map(|family| match family.choices {
+                ActionFamily::NegotiatedDeal(deal)
+                    if deal.target == target && deal.peace_required =>
+                {
+                    Some((deal.duration.min, deal.duration.max))
+                }
+                _ => None,
+            })
     };
-    assert!(!has(&g));
+    assert_eq!(duration(&g), None);
     act(
         &r,
         &mut g,
-        0,
+        actor.0,
         Command::DeclareWar {
-            target: PlayerId(3),
+            target,
             casus_belli: CasusBelli::Surprise,
         },
     );
-    assert!(!has(&g));
+    g.turn = 9;
+    assert_eq!(duration(&g), None);
     g.turn = 10;
-    assert!(has(&g));
+    assert_eq!(duration(&g), Some((6, 20)));
+    let peace = d::legal_commands(&r, &g, actor).into_iter().find(|command| {
+        matches!(command, Command::Propose { target: peer, give, duration: 20, .. } if *peer == target && give.peace)
+    }).unwrap();
+    act(&r, &mut g, actor.0, peace);
+    act(
+        &r,
+        &mut g,
+        target.0,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    assert_eq!(g.diplomacy.relation(actor, target).unwrap().peace_until, 20);
+    assert_eq!(g.systems.diplomacy.treaties[0].until, 30);
 }
 
 #[path = "support/government.rs"]

@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     action_space::{
         ActionFamily, Amount, Availability, DealOptions, Family, JointWarOption, Knowledge,
-        Quantity, TermsBudget, TermsOptions,
+        TermsBudget, TermsOptions,
     },
     engine::Obligation,
     visibility::Observation as PlayerObservation,
@@ -755,6 +755,7 @@ fn deal_options(
     kind: PlayerKind,
     peer: &DiplomaticPeer,
 ) -> DealOptions {
+    let duration = negotiated_deal_duration(o.game_speed_percent.unwrap_or(100));
     let mut give = TermsOptions {
         gold: amount(o.player.gold),
         gold_per_turn: amount(o.player.gold.max(0)),
@@ -790,7 +791,7 @@ fn deal_options(
             target,
             give,
             receive,
-            duration: Quantity { min: 10, max: 30 },
+            duration,
             peace_required: true,
         };
     }
@@ -944,7 +945,7 @@ fn deal_options(
         target,
         give,
         receive,
-        duration: Quantity { min: 10, max: 30 },
+        duration,
         peace_required: peer.relation.at_war,
     }
 }

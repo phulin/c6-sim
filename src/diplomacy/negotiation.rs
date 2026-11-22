@@ -245,6 +245,7 @@ pub(super) fn validate_mission(
     Ok(())
 }
 pub(super) fn send_mission(game: &mut Game, actor: PlayerId, target: PlayerId, embassy: bool) {
+    let duration = negotiated_deal_duration(crate::environment::speed_percent(game)).max;
     game.systems.diplomacy.offers.push(Offer {
         proposer: actor,
         target,
@@ -254,7 +255,7 @@ pub(super) fn send_mission(game: &mut Game, actor: PlayerId, target: PlayerId, e
             ..Terms::default()
         },
         receive: Terms::default(),
-        duration: 30,
+        duration,
         expires: game.turn + 10,
         resolved: false,
         outcome: None,

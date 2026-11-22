@@ -1,5 +1,5 @@
 use super::*;
-use crate::action_space::{InstallmentCommitment, TermsBudget};
+use crate::action_space::{InstallmentCommitment, Quantity, TermsBudget};
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CasusBelli {
@@ -82,6 +82,15 @@ impl Terms {
             && !self.peace
     }
 }
+
+pub(super) fn negotiated_deal_duration(speed_percent: u32) -> Quantity {
+    let scale = |rounds: u64| (rounds * u64::from(speed_percent) / 100).max(1) as u32;
+    Quantity {
+        min: scale(10),
+        max: scale(30),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkTransfer {
     pub work: u32,
@@ -108,6 +117,15 @@ pub struct Offer {
     #[serde(default)]
     pub outcome: Option<OfferOutcome>,
 }
+
+impl Offer {
+    pub(super) fn has_valid_stored_duration(&self, game: &Game) -> bool {
+        // Older Game state used the Standard range at every speed.
+        negotiated_deal_duration(crate::environment::speed_percent(game)).contains(self.duration)
+            || negotiated_deal_duration(100).contains(self.duration)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Treaty {
     /// Stable accepted offer index; both directional baskets share this identity.
@@ -166,6 +184,9 @@ pub(super) fn validate_proposal(
     receive: &Terms,
     duration: u32,
 ) -> Result<(), String> {
+    if !negotiated_deal_duration(crate::environment::speed_percent(game)).contains(duration) {
+        return Err("invalid diplomatic offer duration".into());
+    }
     assess_offer(rules, game, actor, target, (give, receive), duration, true).map(|_| ())
 }
 fn assess_offer(
@@ -186,7 +207,6 @@ fn assess_offer(
             game.players.get(target).unwrap().kind,
             PlayerKind::Major | PlayerKind::CityState
         )
-        || !(10..=30).contains(&duration)
         || give.is_empty() && receive.is_empty()
         || !affordable(rules, game, actor, give, gold_costs[0])
         || !proposal && !affordable(rules, game, target, receive, gold_costs[1])
@@ -462,6 +482,9 @@ pub(super) fn prepare_acceptance(
     game: &Game,
     offer: &Offer,
 ) -> Result<AcceptedOffer, String> {
+    if !offer.has_valid_stored_duration(game) {
+        return Err("invalid diplomatic offer duration".into());
+    }
     let gold_costs = assess_offer(
         rules,
         game,
