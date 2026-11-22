@@ -1200,6 +1200,9 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     game.players.get_mut(a).unwrap().unassigned_envoys = 4;
     let warrior = game.players.get(cs).unwrap().units[0];
     let levy = Command::LevyArmy { city_state: cs };
+    let levy_price = d::levy_price(&rules, &game, b, cs);
+    assert!(levy_price > 0);
+    game.players.get_mut(b).unwrap().gold = 2 * levy_price;
     act(&rules, &mut game, b, levy.clone());
     act(
         &rules,
@@ -1261,6 +1264,7 @@ fn envoys_pacify_and_return_active_enemy_levies_on_each_real_transition() {
     d::grant_envoys(&sim.rules, &mut sim.game, b, cs, 1);
     assert!(c6_sim::systems::is_at_war(&sim.game, a, cs));
     act(&sim.rules, &mut sim.game, b, levy);
+    assert_eq!(sim.game.players.get(b).unwrap().gold, 0);
     let mut expired = sim.game.clone();
     expired.turn = expired.systems.diplomacy.levies.last().unwrap().expires;
     d::apply_checked(&sim.rules, &mut expired, a, envoy).unwrap();
@@ -1680,28 +1684,26 @@ fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume()
     assert_eq!(expected, local * 115 / 100);
     assert!(expected > local);
     assert_eq!(s.game.rng, rng);
-    let before = s
-        .game
-        .players
-        .get(actor)
-        .unwrap()
-        .research
-        .invested("pottery");
-    let mut resumed =
-        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
-    let report = s.execute(actor, EngineCommand::EndTurn).unwrap();
-    let replay = resumed.execute(actor, EngineCommand::EndTurn).unwrap();
-    assert_eq!(
-        s.game
+    let invested = |sim: &Simulator| {
+        sim.game
             .players
             .get(actor)
             .unwrap()
             .research
             .invested("pottery")
-            - before,
-        expected
-    );
-    assert_eq!(report.events, replay.events);
+    };
+    let before = invested(&s);
+    let mut resumed =
+        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
+    for (ending, next, credit) in [(actor, cs, 0), (cs, actor, expected)] {
+        let report = s.execute(ending, EngineCommand::EndTurn).unwrap();
+        let replay = resumed.execute(ending, EngineCommand::EndTurn).unwrap();
+        assert_eq!(report.next_player, Some(next));
+        assert_eq!(replay.next_player, Some(next));
+        assert_eq!(invested(&s) - before, credit);
+        assert_eq!(invested(&resumed) - before, credit);
+        assert_eq!(report.events, replay.events);
+    }
     assert_eq!(s.game.rng, resumed.game.rng);
     assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
 }
@@ -2073,12 +2075,16 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
         .board
         .neighbors(inside)
         .into_iter()
-        .find(|&plot| sim.game.board.get(plot).unwrap().owner.is_none())
+        .find(|&plot| {
+            sim.game.board.get(plot).unwrap().owner.is_none()
+                && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
         .unwrap();
     for plot in [inside, religious_plot, enemy_plot, outside] {
         let tile = sim.game.board.get_mut(plot).unwrap();
         tile.terrain = Terrain::Grassland;
         tile.feature = None;
+        tile.original_vegetation = OriginalVegetation::Absent;
         tile.hills = false;
     }
     let warrior = border_unit(&mut sim.game, visitor, inside.0, "warrior");
@@ -2086,9 +2092,10 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     let invader = border_unit(&mut sim.game, enemy, enemy_plot.0, "warrior");
     sim.game.diplomacy.relation_mut(owner, enemy).at_war = true;
     let player = sim.game.players.get_mut(owner).unwrap();
-    player
-        .civics
-        .extend(["code_of_laws".into(), "foreign_trade".into()]);
+    for civic in ["code_of_laws", "foreign_trade"] {
+        player.civics.insert(civic.into());
+        player.civic_research.investments.remove(civic);
+    }
     let cost = research::remaining_cost(
         &sim.rules,
         &sim.game,
@@ -2123,11 +2130,38 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     }
     assert!(query::can_enter(&sim.rules, &sim.game, warrior, inside));
     assert_eq!(sim.game.units.get(warrior).unwrap().plot, inside);
-    let rng = sim.game.rng.clone();
-
     let report = sim.execute(owner, EngineCommand::EndTurn).unwrap();
-
     assert_eq!(report.next_player, Some(visitor));
+    assert_eq!(sim.game.units.get(warrior).unwrap().plot, inside);
+
+    for actor in [visitor, enemy] {
+        assert_eq!(sim.game.active_player, actor);
+        sim.execute(
+            actor,
+            EngineCommand::ChooseResearch {
+                technology: "pottery".into(),
+            },
+        )
+        .unwrap();
+        sim.execute(
+            actor,
+            EngineCommand::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        )
+        .unwrap();
+        if actor == visitor {
+            sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        }
+    }
+    // The new round can draw from the RNG. Compare the same activation with
+    // the visitor's Warrior already outside the borders.
+    let mut control_game = sim.game.clone();
+    control_game.units.get_mut(warrior).unwrap().plot = outside;
+    let mut control = Simulator::new(sim.rules.clone(), control_game).unwrap();
+    let control_report = control.execute(enemy, EngineCommand::EndTurn).unwrap();
+    let report = sim.execute(enemy, EngineCommand::EndTurn).unwrap();
+    assert_eq!(report.next_player, Some(owner));
     let completed = report
         .events
         .iter()
@@ -2138,23 +2172,42 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
             .iter()
             .any(|event| event == "A unit was expelled after Early Empire closed the borders")
     );
-    assert_eq!(sim.game.rng, rng);
+    assert!(
+        control_report
+            .events
+            .iter()
+            .all(|event| event != "A unit was expelled after Early Empire closed the borders")
+    );
+    assert_eq!(sim.game.rng, control.game.rng);
     assert_eq!(sim.game.units.get(missionary).unwrap().plot, religious_plot);
     assert_eq!(sim.game.units.get(invader).unwrap().plot, enemy_plot);
+    assert_eq!(sim.decision_frame().unwrap().player(), owner);
+    assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
+    assert!(sim.game.flow.pending_events.is_empty());
+    let position = sim.game.units.get(warrior).unwrap().plot;
+    assert_eq!(sim.game.board.distance(position, inside), Some(1));
+    assert_ne!(sim.game.board.get(position).unwrap().owner, Some(owner));
+
+    sim.execute(
+        owner,
+        EngineCommand::ChooseCivic {
+            civic: "craftsmanship".into(),
+        },
+    )
+    .unwrap();
+    let report = sim.execute(owner, EngineCommand::EndTurn).unwrap();
+    assert_eq!(report.next_player, Some(visitor));
     let frame = sim.decision_frame().unwrap();
     assert_eq!(frame.player(), visitor);
     assert!(!frame.observation().known_players[&owner].open_borders);
     assert!(d::has_open_borders(&sim.rules, &sim.game, visitor, owner));
-    assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
-    assert!(sim.game.flow.pending_events.is_empty());
-    let position = frame
+    let observed_position = frame
         .observation()
         .units
         .iter()
         .find_map(|(id, unit)| (*id == warrior).then_some(unit.plot))
         .unwrap();
-    assert_eq!(sim.game.board.distance(position, inside), Some(1));
-    assert_ne!(sim.game.board.get(position).unwrap().owner, Some(owner));
+    assert_eq!(observed_position, position);
     let reentry = EngineCommand::MoveUnit {
         unit: warrior,
         to: inside,
