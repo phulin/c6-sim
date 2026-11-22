@@ -1686,6 +1686,25 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
     for id in [strongest, hostile, second_site] {
         game.districts.get_mut(id).unwrap().kind = "lavra".into();
     }
+    let mut reserved = game.clone();
+    let district = reserved.districts.get_mut(strongest).unwrap();
+    district.construction = c6_sim::production::ConstructionStatus::Placed;
+    district.buildings = BuildingInventory::default();
+    reserved.districts.get_mut(second_site).unwrap().buildings = BuildingInventory::default();
+    assert_eq!(
+        c6_sim::query::district_adjacency(&rules, &reserved, to, "lavra").faith,
+        0
+    );
+    assert_eq!(
+        c6_sim::query::starting_district_adjacency(&rules, &reserved, to, "lavra").faith,
+        0
+    );
+    check_damage(&reserved, -16);
+
+    reserved.units.get_mut(defender).unwrap().hp = 50;
+    religion::on_unit_turn(&rules, &mut reserved, defender);
+    assert_eq!(reserved.units.get(defender).unwrap().hp, 50);
+
     // The on-tile Lavra adds 1 adjacency, 2 Shrine, and 4 Temple Faith to +15.
     check_damage(&game, -22);
     game.districts
@@ -1694,9 +1713,44 @@ fn theological_lavras_use_the_strongest_matching_faith_output() {
         .buildings
         .set_pillaged("temple", true);
     check_damage(&game, -18);
+    game.districts
+        .get_mut(strongest)
+        .unwrap()
+        .buildings
+        .set_pillaged("shrine", true);
     game.districts.get_mut(strongest).unwrap().pillaged = true;
-    // When the stronger site is pillaged, the defender still gets the foreign site's +2.
+    // When the stronger site's district and buildings are pillaged, the foreign site adds +2.
     check_damage(&game, -17);
+
+    let mut flooded = game.clone();
+    let district = flooded.districts.get_mut(strongest).unwrap();
+    district.pillaged = false;
+    district.buildings.install("dar_e_mehr".into());
+    flooded.world.era = Era::Classical;
+    religion::building_completed(&mut flooded, foreign, "dar_e_mehr");
+    flooded.world.era = Era::Renaissance;
+    flooded.board.get_mut(to).unwrap().river = true;
+    c6_sim::environment::resolve_disaster(
+        &rules,
+        &mut flooded,
+        c6_sim::environment::DisasterKind::Flood,
+        to,
+        1,
+    );
+    let district = flooded.districts.get(strongest).unwrap();
+    assert!(district.pillaged);
+    assert!(district.buildings.is_unpillaged("dar_e_mehr"));
+    assert!(
+        flooded
+            .systems
+            .religion
+            .surviving_dar_e_mehr
+            .contains(&foreign)
+    );
+    // The site's adjacency and the Dar-e Mehr age bonus are absent from the raw +3.
+    flooded.units.get_mut(defender).unwrap().hp = 100;
+    check_damage(&flooded, -18);
+
     game.districts.get_mut(strongest).unwrap().pillaged = false;
     religion::force_majority(&mut game, foreign, attack_faith);
     check_damage(&game, -2);

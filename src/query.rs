@@ -1733,7 +1733,22 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
 }
 /// Current adjacency yields, including governor, city-state, and policy effects.
 pub fn district_adjacency(rules: &Ruleset, game: &Game, plot: PlotId, kind: &str) -> Yields {
-    district_adjacency_with_modifiers(rules, game, plot, kind, true)
+    district_adjacency_with_modifiers(rules, game, plot, kind, DistrictAdjacencyMode::Current)
+}
+
+/// Modifier-aware adjacency for a placed district, including unfinished construction.
+pub(crate) fn placed_district_adjacency(
+    rules: &Ruleset,
+    game: &Game,
+    district: &District,
+) -> Yields {
+    district_adjacency_with_modifiers(
+        rules,
+        game,
+        district.plot,
+        &district.kind,
+        DistrictAdjacencyMode::Placed,
+    )
 }
 
 /// Adjacency sources at this plot, including flat bonuses such as pantheon adjacency.
@@ -1744,7 +1759,13 @@ pub fn starting_district_adjacency(
     plot: PlotId,
     kind: &str,
 ) -> Yields {
-    district_adjacency_with_modifiers(rules, game, plot, kind, false)
+    district_adjacency_with_modifiers(rules, game, plot, kind, DistrictAdjacencyMode::Starting)
+}
+
+enum DistrictAdjacencyMode {
+    Current,
+    Starting,
+    Placed,
 }
 
 fn district_adjacency_with_modifiers(
@@ -1752,8 +1773,9 @@ fn district_adjacency_with_modifiers(
     game: &Game,
     plot: PlotId,
     kind: &str,
-    with_yield_modifiers: bool,
+    mode: DistrictAdjacencyMode,
 ) -> Yields {
+    let with_yield_modifiers = !matches!(mode, DistrictAdjacencyMode::Starting);
     let (Some(def), Some(tile)) = (rules.districts.get(kind), game.board.get(plot)) else {
         return Yields::ZERO;
     };
@@ -1763,7 +1785,12 @@ fn district_adjacency_with_modifiers(
         .and_then(|u| u.replaces.as_deref())
         .unwrap_or(kind);
     let district = tile.district.and_then(|id| game.districts.get(id));
-    if district.is_some_and(|d| d.kind == kind && !crate::production::district_operational(d)) {
+    if district.is_some_and(|d| {
+        d.kind == kind
+            && (d.pillaged
+                || !matches!(mode, DistrictAdjacencyMode::Placed)
+                    && !crate::production::district_completed(d))
+    }) {
         return Yields::ZERO;
     }
     let owned_by = tile

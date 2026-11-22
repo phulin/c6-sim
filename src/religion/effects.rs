@@ -132,31 +132,33 @@ pub fn movement_ignores_terrain(game: &Game, unit: &Unit) -> bool {
         "apostle" | "missionary" | "inquisitor" | "guru"
     )
 }
-fn nearby_operating_holy_sites<'a>(
-    rules: &'a Ruleset,
-    game: &'a Game,
-    plot: PlotId,
-) -> impl Iterator<Item = &'a District> {
+fn nearby_districts(game: &Game, plot: PlotId) -> impl Iterator<Item = &District> {
     let mut neighbors = [PlotId(0); 6];
     let count = game.board.neighbors_into(plot, &mut neighbors).len();
     // Snapshot validation checks both directions of the live plot–district link.
     std::iter::once(plot)
         .chain(neighbors.into_iter().take(count))
         .filter_map(move |plot| game.districts.get(game.board.get(plot)?.district?))
-        .filter(move |d| {
-            crate::production::district_operational(d) && district_is(rules, &d.kind, "holy_site")
-        })
 }
 
-/// Adjacency and raw operating building Faith, in hundredths.
-fn holy_site_faith(rules: &Ruleset, game: &Game, district: &District) -> i32 {
-    let adjacency =
-        crate::query::district_adjacency(rules, game, district.plot, &district.kind).faith;
+fn nearby_operating_holy_sites<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    plot: PlotId,
+) -> impl Iterator<Item = &'a District> {
+    nearby_districts(game, plot).filter(move |d| {
+        crate::production::district_operational(d) && district_is(rules, &d.kind, "holy_site")
+    })
+}
+
+/// Raw Faith from intact installed buildings, in hundredths.
+fn intact_building_faith(rules: &Ruleset, district: &District) -> i32 {
     district
-        .operating_buildings()
+        .buildings
+        .unpillaged()
         .filter_map(|key| rules.buildings.get(key))
         .map(|building| building.yields.faith)
-        .fold(adjacency, i32::saturating_add)
+        .fold(0, i32::saturating_add)
 }
 
 pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
@@ -512,16 +514,24 @@ fn holy_ground_strength(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
 
     // The stock combat lookup selects the Lavra. The strongest qualifying site
     // on or adjacent to the defender contributes once.
-    let holy_site = nearby_operating_holy_sites(rules, game, unit.plot)
+    let holy_site = nearby_districts(game, unit.plot)
         .filter(|site| {
             site.kind == "lavra" && game.cities.get(site.city).and_then(majority) == Some(religion)
         })
         .map(|site| {
-            let base = rules
-                .districts
-                .get(&site.kind)
-                .map_or(0, |def| def.base_yields.faith);
-            base.saturating_add(holy_site_faith(rules, game, site))
+            let district_faith = if site.pillaged {
+                0
+            } else {
+                let base = rules
+                    .districts
+                    .get(&site.kind)
+                    .map_or(0, |def| def.base_yields.faith);
+                base.saturating_add(
+                    crate::query::placed_district_adjacency(rules, game, site).faith,
+                )
+            };
+            district_faith
+                .saturating_add(intact_building_faith(rules, site))
                 .max(0)
         })
         .max()
@@ -861,7 +871,9 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
                 } else {
                     0
                 };
-                holy_site_faith(rules, game, d)
+                crate::query::district_adjacency(rules, game, d.plot, &d.kind)
+                    .faith
+                    .saturating_add(intact_building_faith(rules, d))
                     .saturating_add(age)
                     .max(0)
                     .saturating_mul(3)
