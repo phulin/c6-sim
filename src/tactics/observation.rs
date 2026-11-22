@@ -408,20 +408,18 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 {
                     targets.push(PillageTarget::TribalVillage);
                 }
-                if t.owner.is_some_and(|p| at_war(o, p))
-                    && pillage::improvement_target_allowed(rules, t)
-                {
-                    targets.push(PillageTarget::Improvement);
-                }
-                known.extend(
-                    district_targets(rules, o, s, *plot, t)
-                        .into_iter()
-                        .map(|target| Command::CoastalRaid {
+                if coastal::hostile_tile(t, |owner| at_war(o, owner)) {
+                    if pillage::improvement_target_allowed(rules, t) {
+                        targets.push(PillageTarget::Improvement);
+                    }
+                    known.extend(district_targets(rules, o, s, *plot, t).into_iter().map(
+                        |target| Command::CoastalRaid {
                             unit: *id,
                             plot: *plot,
                             target,
-                        }),
-                );
+                        },
+                    ));
+                }
                 targets.extend(
                     o.units
                         .iter()

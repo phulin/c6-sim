@@ -1,6 +1,7 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
+    action_space::Availability,
     content::stock_ruleset,
     engine::{Command as EngineCommand, Simulator},
     ids::*,
@@ -9,6 +10,7 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     tactics::{self, AttackMethod, CombatContext, Command, EngineerWork, PillageTarget},
+    visibility::refresh_visibility,
 };
 use std::sync::Arc;
 fn fixture() -> (Ruleset, Game) {
@@ -309,6 +311,88 @@ fn coastal_raids_preserve_ship_position_and_reject_guarded_targets() {
         )
         .is_err()
     );
+}
+#[test]
+fn coastal_district_raids_require_hostile_ownership_in_the_decision_frame() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let rival = PlayerId(1);
+    let sea = PlotId(0);
+    game.board.get_mut(sea).unwrap().terrain = Terrain::Coast;
+    let raider = unit(&mut game, actor.0, "privateer", sea);
+    let neighbors = game.board.neighbors(sea);
+    let (own, empty, developed) = (neighbors[0], neighbors[1], neighbors[2]);
+    let mut add_city = |owner: PlayerId| {
+        let city = game.cities.insert(City {
+            owner,
+            plot: PlotId(game.board.width * 10 + owner.0),
+            ..Default::default()
+        });
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        city
+    };
+    let own_city = add_city(actor);
+    let rival_city = add_city(rival);
+    for (plot, city, owner, buildings) in [
+        (own, own_city, actor, &[][..]),
+        (empty, rival_city, rival, &[][..]),
+        (developed, rival_city, rival, &["library"][..]),
+    ] {
+        let id = game.districts.insert(District {
+            plot,
+            city,
+            kind: "campus".into(),
+            buildings: buildings.iter().map(|key| (*key).to_owned()).collect(),
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(id);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.district = Some(id);
+    }
+    game.diplomacy.relation_mut(actor, rival).at_war = false;
+    refresh_visibility(&rules, &mut game);
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let raid = |plot, target| {
+        EngineCommand::System(SystemCommand::Tactics(Command::CoastalRaid {
+            unit: raider,
+            plot,
+            target,
+        }))
+    };
+    let own_district = raid(own, PillageTarget::District);
+    let rival_district = raid(empty, PillageTarget::District);
+    let rival_building = raid(developed, PillageTarget::Building("library".into()));
+
+    let peace = sim.decision_frame().unwrap();
+    for command in [&own_district, &rival_district, &rival_building] {
+        assert_eq!(peace.action_space().availability(command), None);
+        assert!(sim.validate(actor, command).is_err());
+    }
+
+    sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
+    let war = sim.decision_frame().unwrap();
+    assert_eq!(war.action_space().availability(&own_district), None);
+    assert!(sim.validate(actor, &own_district).is_err());
+    for command in [&rival_district, &rival_building] {
+        assert_eq!(
+            war.action_space().availability(command),
+            Some(&Availability::Known)
+        );
+        sim.validate(actor, command).unwrap();
+    }
+
+    // Inventory disclosure can coexist with stale tile ownership in the view.
+    let remembered = &mut sim.game.players.get_mut(actor).unwrap().known_plots;
+    remembered.get_mut(&empty).unwrap().owner = Some(actor);
+    remembered.get_mut(&developed).unwrap().owner = None;
+    let stale = sim.decision_frame().unwrap();
+    for command in [&rival_district, &rival_building] {
+        assert_eq!(stale.action_space().availability(command), None);
+    }
 }
 #[test]
 fn carrier_promotions_increase_capacity() {

@@ -4,6 +4,10 @@ pub(super) fn land_target(tile: &Plot) -> bool {
     !matches!(tile.terrain, Terrain::Coast | Terrain::Ocean)
 }
 
+pub(super) fn hostile_tile(tile: &Plot, at_war: impl FnOnce(PlayerId) -> bool) -> bool {
+    tile.owner.is_some_and(at_war)
+}
+
 pub(super) fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -27,9 +31,7 @@ pub(super) fn validate(
         || (!matches!(
             target,
             PillageTarget::Outpost | PillageTarget::TribalVillage | PillageTarget::Civilian(_)
-        ) && t
-            .owner
-            .is_none_or(|o| !crate::systems::is_at_war(game, actor, o)))
+        ) && !hostile_tile(t, |owner| crate::systems::is_at_war(game, actor, owner)))
     {
         return Err("invalid coastal raid".into());
     }
