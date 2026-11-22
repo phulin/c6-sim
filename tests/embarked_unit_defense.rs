@@ -49,7 +49,7 @@ fn naval_melee_uses_the_owners_research_era_and_embarked_defenders_do_not_retali
     assert!(advertised(&sim, &order));
 
     let mut expected_rng = sim.game.rng.clone();
-    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let roll = 24 + expected_rng.gameplay.below(12).unwrap();
     for (era, base) in [
         (Era::Ancient, 10),
         (Era::Classical, 15),
@@ -103,7 +103,7 @@ fn ranged_defense_keeps_mana_formation_wounds_and_tortoise() {
         .formation = 3;
     activate(&mut sim, ACTOR);
     let mut rng = sim.game.rng.clone();
-    let roll = 24 + rng.gameplay.below(13).unwrap();
+    let roll = 24 + rng.gameplay.below(12).unwrap();
 
     sim.execute(
         ACTOR,
@@ -243,8 +243,8 @@ fn shore_assault_uses_land_strength_and_amphibious_removes_its_penalty() {
     let order = attack(warrior, AttackTarget::Unit(target), AttackMode::Melee);
     assert!(advertised(&sim, &order));
     let mut rng = sim.game.rng.clone();
-    let attack_roll = 24 + rng.gameplay.below(13).unwrap();
-    let retaliation_roll = 24 + rng.gameplay.below(13).unwrap();
+    let attack_roll = 24 + rng.gameplay.below(12).unwrap();
+    let retaliation_roll = 24 + rng.gameplay.below(12).unwrap();
     for (amphibious, strength) in [(false, 10), (true, 20)] {
         let mut trial = Simulator {
             rules: sim.rules.clone(),

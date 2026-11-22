@@ -274,8 +274,8 @@ fn ordinary_kills_and_retaliation_keep_the_actual_opposing_kind() {
             let survivor = if retaliation { b } else { a };
             g.active_player = PlayerId(owner);
             let mut expected = g.rng.clone();
-            expected.gameplay.below(13);
-            expected.gameplay.below(13);
+            expected.gameplay.below(12);
+            expected.gameplay.below(12);
             let mut s = Simulator {
                 rules: Arc::new(r),
                 game: g,

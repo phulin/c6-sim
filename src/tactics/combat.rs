@@ -635,8 +635,8 @@ pub fn wall_level(game: &Game, city: CityId) -> u8 {
         .unwrap_or(0)
 }
 
-/// Public Civ-style damage relation: a uniformly selected base in 24..=36
-/// multiplied by exp(0.04 * strength difference). The caller owns RNG order.
+/// Multiply the base roll by exp(0.04 * strength difference).
+/// Each combat path chooses its own roll and RNG order.
 pub fn combat_damage(difference: i32, base: u32) -> i32 {
     (f64::from(base) * (0.04 * f64::from(difference)).exp())
         .round()

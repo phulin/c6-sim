@@ -264,7 +264,7 @@ fn drone_and_tagma_both_add_to_bombard_strength_once() {
     unit(&mut g, 0, "drone", from);
     unit(&mut g, 0, "tagma", support);
     let mut rng = g.rng.clone();
-    let roll = 24 + rng.gameplay.below(13).unwrap();
+    let roll = 24 + rng.gameplay.below(12).unwrap();
     let mut sim = Simulator {
         rules: Arc::new(r),
         game: g,

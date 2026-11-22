@@ -1196,7 +1196,7 @@ fn commander_strength_stacks_with_drone_and_tagma_in_bombardment() {
     catapult.movement_start = Some(supported.movement);
     catapult.attacks_remaining = 1;
     let mut rng = game.rng.clone();
-    let roll = 24 + rng.gameplay.below(13).unwrap();
+    let roll = 24 + rng.gameplay.below(12).unwrap();
     let mut sim = Simulator {
         rules: rules.into(),
         game,

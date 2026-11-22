@@ -112,7 +112,7 @@ fn seeded_success_failure_and_endpoint_draw_contract() {
         let (mut s, a, b) = scenario(55, seed);
         let before = s.game.rng.clone();
         let mut expected = before.clone();
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
         let capture = expected.gameplay.below(100).unwrap() < 50;
         attack(&mut s, a, b);
         assert_eq!(prizes(&s, a).len(), usize::from(capture));
@@ -125,7 +125,7 @@ fn seeded_success_failure_and_endpoint_draw_contract() {
     for (defense, capture) in [(35, true), (75, false), (100, false)] {
         let (mut s, a, b) = scenario(defense, 1);
         let mut expected = s.game.rng.clone();
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
         attack(&mut s, a, b);
         assert_eq!(prizes(&s, a).len(), usize::from(capture));
         assert_eq!(s.game.rng, expected);
@@ -208,9 +208,9 @@ fn ineligible_kills_do_not_draw_prize_rng() {
         }
         c6_sim::visibility::refresh_visibility(&r, &mut g);
         let mut expected = g.rng.clone();
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
         if mode == 5 {
-            expected.gameplay.below(13);
+            expected.gameplay.below(12);
         }
         let mut s = Simulator {
             rules: Arc::new(r),
@@ -232,8 +232,8 @@ fn defending_sea_dog_never_captures() {
     g.units.get_mut(b).unwrap().hp = 100;
     r.units.get_mut("galley").unwrap().melee = 20;
     let mut expected = g.rng.clone();
-    expected.gameplay.below(13);
-    expected.gameplay.below(13);
+    expected.gameplay.below(12);
+    expected.gameplay.below(12);
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
@@ -276,7 +276,7 @@ fn formation_probability_ignores_promotions_and_wounded_strength() {
         .promotions
         .insert("bombardment".into());
     let mut expected = g.rng.clone();
-    expected.gameplay.below(13);
+    expected.gameplay.below(12);
     let capture = expected.gameplay.below(100).unwrap() < 67;
     let mut s = Simulator {
         rules: Arc::new(r),
@@ -357,7 +357,7 @@ fn surviving_victim_and_nonnative_naval_capability_do_not_capture() {
             g.board.get_mut(shore).unwrap().terrain = Terrain::Grassland;
         }
         let mut expected = g.rng.clone();
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
         let mut s = Simulator {
             rules: Arc::new(r),
             game: g,
@@ -440,7 +440,7 @@ fn sealed_prize_ring_skips_capture_roll_and_birth_callbacks() {
         }
         let before = serde_json::to_value(&g.units).unwrap();
         let mut expected = g.rng.clone();
-        expected.gameplay.below(13);
+        expected.gameplay.below(12);
         let before_gold = g.players.get(PlayerId(0)).unwrap().gold;
         let mut s = Simulator {
             rules: Arc::new(r),

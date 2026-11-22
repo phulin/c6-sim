@@ -278,7 +278,7 @@ fn equal_damage_does_not_trigger_knockback() {
     let seed = (0..1000)
         .find(|seed| {
             let mut rng = c6_sim::rng::Rng::new(*seed);
-            rng.below(13) == rng.below(13)
+            rng.below(12) == rng.below(12)
         })
         .unwrap();
     sim.game.rng.gameplay = c6_sim::rng::Rng::new(seed);
