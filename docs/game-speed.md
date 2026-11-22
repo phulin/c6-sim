@@ -24,7 +24,9 @@ Government Influence uses the saved speed percentage to scale the threshold for 
 
 The Era Score columns show the simulator's approximation of light Game Speed scaling. Thresholds move by one point per full 25 percentage points below Standard or per full 50 above it, bounded to −2 through +3. In the Ancient Era, the Golden Age target takes three times that reduction on faster speeds, giving 19 on Online and 25 on Standard as reported in public matches. Historic Moments and Dedications award their usual points. [Firaxis June 2019 patch notes](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019) · [Online and Standard gameplay report](https://forums.civfanatics.com/threads/victoria-delay-rndy-or-prior-rndy.650982/page-2) · [Era Score thresholds](environment.md)
 
-Game Speed scales the Production cost of units, ordinary buildings, districts, wonders, and fixed-cost projects. Continuous processes, Flood Barriers, and repairs use their own rules. Banked Production, project rewards, and strategic payments keep their original amounts. See [city Production](production.md).
+Game Speed scales the Production cost of units, ordinary buildings, districts, wonders, and fixed-cost projects. Continuous processes, Flood Barriers, and repairs use their own rules. See [city Production](production.md).
+
+Game Speed also scales strategic stockpile capacity and the upfront resource costs of training, purchasing, and upgrading units. See [unit economy](unit-economy.md) for rounding and committed payments.
 
 Food required for the next city population scales by the saved speed percentage. The Standard formula is evaluated in hundredths, then scaled and rounded down to hundredths. Food consumption, surplus modifiers, banked Food and starvation retain their existing amounts and rules; overflow carries into the next population threshold. See [city economy](city-economy.md).
 
