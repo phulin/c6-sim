@@ -995,93 +995,130 @@ pub fn envoy_city_yield_amount(rules: &Ruleset, game: &Game, city: CityId, cs: P
     if envoys == 0 {
         return 0;
     }
-    // Enumerate physical, operating buildings. Replacement families determine
-    // eligibility independently of the current owner's civilization or unlocks.
-    let buildings: Vec<&str> = c
-        .districts
-        .iter()
-        .filter_map(|&id| game.districts.get(id))
-        .flat_map(|d| d.operating_buildings().map(String::as_str))
-        .collect();
-    let tiers: [&[&str]; 3] = match state.category {
-        CityStateCategory::Scientific => [&["library"], &["university"], &["research_lab"]],
-        CityStateCategory::Cultural => [
-            &["amphitheater"],
-            &["art_museum", "archaeological_museum"],
-            &["broadcast_center"],
-        ],
-        CityStateCategory::Religious => [
-            &["shrine"],
-            &["temple"],
-            &[
-                "cathedral",
-                "gurdwara",
-                "meeting_house",
-                "mosque",
-                "pagoda",
-                "stupa",
-                "synagogue",
-                "wat",
-                "dar_e_mehr",
-            ],
-        ],
-        CityStateCategory::Militaristic => {
-            [&["barracks", "stable"], &["armory"], &["military_academy"]]
-        }
-        CityStateCategory::Industrial => [
-            &["workshop"],
-            &["factory"],
-            &["coal_power_plant", "oil_power_plant", "nuclear_power_plant"],
-        ],
-        CityStateCategory::Trade => [
-            &["market", "lighthouse"],
-            &["bank", "shipyard"],
-            &["stock_exchange", "seaport"],
-        ],
-    };
-    let is_family = |actual: &str, base: &str| {
-        crate::civilization::is_kind(
-            rules,
-            crate::civilization::ContentKind::Building,
-            actual,
-            base,
-        )
-    };
-    let mut amount = i32::from(
-        game.players
-            .get(c.owner)
-            .is_some_and(|p| p.capital == Some(city)),
-    );
-    for building in buildings {
-        for (tier, bases) in tiers.iter().enumerate() {
-            let threshold = [1, 3, 6][tier];
-            // Worship buildings are an explicit belief-defined set, rather than
-            // every tier-three Holy Site building or arbitrary replacement.
-            let matches = bases.iter().any(|base| {
-                if state.category == CityStateCategory::Religious && tier == 2 {
-                    building == *base
-                } else {
-                    is_family(building, base)
-                }
-            });
-            if envoys >= threshold && matches {
-                amount += tier as i32 + 1;
-                break;
+    EnvoyCityYields::new(rules, game, city, c).amount(state.category, envoys)
+}
+
+const ENVOY_CATEGORY_COUNT: usize = CityStateCategory::Trade as usize + 1;
+const ENVOY_TIER_COUNT: usize = 3;
+
+#[derive(Default)]
+struct EnvoyBuildingTiers {
+    category: [Option<usize>; ENVOY_CATEGORY_COUNT],
+    consulate: bool,
+    chancery: bool,
+}
+
+impl EnvoyBuildingTiers {
+    fn record_family(&mut self, key: &str) {
+        use CityStateCategory::*;
+        let (category, tier) = match key {
+            "library" => (Scientific, 0),
+            "university" => (Scientific, 1),
+            "research_lab" => (Scientific, 2),
+            "amphitheater" => (Cultural, 0),
+            "art_museum" | "archaeological_museum" => (Cultural, 1),
+            "broadcast_center" => (Cultural, 2),
+            "shrine" => (Religious, 0),
+            "temple" => (Religious, 1),
+            "barracks" | "stable" => (Militaristic, 0),
+            "armory" => (Militaristic, 1),
+            "military_academy" => (Militaristic, 2),
+            "workshop" => (Industrial, 0),
+            "factory" => (Industrial, 1),
+            "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant" => (Industrial, 2),
+            "market" | "lighthouse" => (Trade, 0),
+            "bank" | "shipyard" => (Trade, 1),
+            "stock_exchange" | "seaport" => (Trade, 2),
+            "consulate" => {
+                self.consulate = true;
+                return;
             }
-        }
-        if envoys >= 3 && is_family(building, "consulate") {
-            amount += 2;
-        }
-        if envoys >= 6 && is_family(building, "chancery") {
-            amount += 3;
-        }
+            "chancery" => {
+                self.chancery = true;
+                return;
+            }
+            _ => return,
+        };
+        let lowest = self.category[category as usize].get_or_insert(tier);
+        *lowest = (*lowest).min(tier);
     }
-    amount
-        * if state.category == CityStateCategory::Trade {
-            200
-        } else {
-            100
+}
+
+/// Operating building counts shared by all contributing City-States for one city.
+#[derive(Default)]
+pub(super) struct EnvoyCityYields {
+    capital: bool,
+    category_buildings: [[i32; ENVOY_TIER_COUNT]; ENVOY_CATEGORY_COUNT],
+    consulates: i32,
+    chanceries: i32,
+}
+
+impl EnvoyCityYields {
+    pub(super) fn new(rules: &Ruleset, game: &Game, city_id: CityId, city: &City) -> Self {
+        let mut yields = Self {
+            capital: game
+                .players
+                .get(city.owner)
+                .is_some_and(|p| p.capital == Some(city_id)),
+            ..Self::default()
+        };
+        let buildings = city
+            .districts
+            .iter()
+            .filter_map(|&id| game.districts.get(id))
+            .flat_map(|d| d.operating_buildings());
+        for key in buildings {
+            let mut tiers = civilization::infrastructure::fold_ancestors(
+                rules,
+                ContentKind::Building,
+                key,
+                EnvoyBuildingTiers::default(),
+                EnvoyBuildingTiers::record_family,
+            )
+            .map_or_else(|_| EnvoyBuildingTiers::default(), |(_, tiers)| tiers);
+
+            // Worship eligibility uses the installed building's exact key.
+            if matches!(
+                key.as_str(),
+                "cathedral"
+                    | "gurdwara"
+                    | "meeting_house"
+                    | "mosque"
+                    | "pagoda"
+                    | "stupa"
+                    | "synagogue"
+                    | "wat"
+                    | "dar_e_mehr"
+            ) {
+                tiers.category[CityStateCategory::Religious as usize].get_or_insert(2);
+            }
+            for (counts, tier) in yields.category_buildings.iter_mut().zip(tiers.category) {
+                if let Some(tier) = tier {
+                    counts[tier] += 1;
+                }
+            }
+            yields.consulates += i32::from(tiers.consulate);
+            yields.chanceries += i32::from(tiers.chancery);
         }
+        yields
+    }
+
+    pub(super) fn amount(&self, category: CityStateCategory, envoys: u32) -> i32 {
+        let [first, second, third] = self.category_buildings[category as usize];
+        let mut amount = i32::from(self.capital) + first;
+        if envoys >= 3 {
+            amount += (second + self.consulates) * 2;
+        }
+        if envoys >= 6 {
+            amount += (third + self.chanceries) * 3;
+        }
+        amount
+            * if category == CityStateCategory::Trade {
+                200
+            } else {
+                100
+            }
+    }
 }
 /// The owner's current passive Envoy terms. Influence values are in hundredths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

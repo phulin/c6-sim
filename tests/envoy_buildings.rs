@@ -1,5 +1,6 @@
 use c6_sim::{
-    civilization::ContentKind,
+    civilization::{ContentKind, UniqueContent},
+    culture::{Person, PersonLocation},
     diplomacy::{self as d, CityStateCategory as Category, CityStateIdentity},
     engine::transfer_city,
     ids::*,
@@ -314,4 +315,135 @@ fn worship_scope_and_production_categories_remain_restricted() {
         game.cities.get_mut(city).unwrap().production = Some(eligible);
         assert!(envoy_delta(&rules, &mut game, city, cs).production > 0);
     }
+}
+
+fn add_city_state(game: &mut Game, category: Category, identity: CityStateIdentity) -> PlayerId {
+    let id = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        id,
+        d::CityState {
+            identity,
+            category,
+            quests: Default::default(),
+        },
+    );
+    id
+}
+
+#[test]
+fn shared_envoy_tiers_preserve_city_state_order_and_war_gating() {
+    let (rules, mut game, city, first) = fixture(Category::Cultural);
+    let owner = PlayerId(0);
+    game.systems
+        .diplomacy
+        .city_states
+        .get_mut(&first)
+        .unwrap()
+        .identity = CityStateIdentity::Antananarivo;
+    let second = add_city_state(&mut game, Category::Cultural, CityStateIdentity::Kabul);
+    let trade = add_city_state(&mut game, Category::Trade, CityStateIdentity::Kumasi);
+    let player = game.players.get_mut(owner).unwrap();
+    player.capital = Some(city);
+    player.envoys.insert(first, 7);
+    player.envoys.insert(second, 3);
+    player.envoys.insert(trade, 1);
+    game.systems.culture.people.push(Person {
+        definition: "homer".into(),
+        owner,
+        charges: 0,
+        location: PersonLocation::Retired,
+        activations: 0,
+        charge_grants: Default::default(),
+    });
+    for key in [
+        "amphitheater",
+        "art_museum",
+        "broadcast_center",
+        "consulate",
+        "chancery",
+        "market",
+    ] {
+        building(&rules, &mut game, city, key);
+    }
+
+    let base = Yields {
+        culture: 1000,
+        ..Yields::ZERO
+    };
+    // Antananarivo adds 1200, then 2% of 2200. The next City-State adds 600.
+    let yields = d::modify_city_yields(&rules, &game, city, base);
+    assert_eq!(yields.culture, 2844);
+    assert_eq!(yields.gold, 400);
+
+    game.diplomacy.relation_mut(owner, first).at_war = true;
+    assert_eq!(d::envoy_city_yield_amount(&rules, &game, city, first), 1200);
+    let yields = d::modify_city_yields(&rules, &game, city, base);
+    assert_eq!(yields.culture, 1600);
+    assert_eq!(yields.gold, 400);
+}
+
+#[test]
+fn replacement_ancestry_preserves_lowest_category_tier_and_exact_worship_keys() {
+    let (mut rules, mut game, city, religious) = fixture(Category::Religious);
+    let scientific = add_city_state(&mut game, Category::Scientific, CityStateIdentity::Geneva);
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .envoys
+        .insert(scientific, 6);
+    rules
+        .buildings
+        .insert("chapel".into(), rules.buildings["cathedral"].clone());
+
+    for (key, parent) in [
+        ("chapel", "cathedral"),
+        ("cathedral", "temple"),
+        ("temple", "shrine"),
+        ("shrine", "consulate"),
+        ("consulate", "library"),
+    ] {
+        rules.unique_content.insert(
+            key.into(),
+            UniqueContent {
+                constructible: false,
+                kind: ContentKind::Building,
+                civilization: None,
+                leader: None,
+                replaces: Some(parent.into()),
+            },
+        );
+    }
+    building(&rules, &mut game, city, "chapel");
+    assert_eq!(
+        d::envoy_city_yield_amount(&rules, &game, city, religious),
+        300
+    );
+    assert_eq!(
+        d::envoy_city_yield_amount(&rules, &game, city, scientific),
+        300
+    );
+    let yields = d::city_yields(&rules, &game, city);
+    assert_eq!((yields.faith, yields.science), (300, 300));
+
+    building(&rules, &mut game, city, "cathedral");
+    assert_eq!(
+        d::envoy_city_yield_amount(&rules, &game, city, religious),
+        600
+    );
+    rules.unique_content.get_mut("consulate").unwrap().replaces = Some("shrine".into());
+    // The cycle invalidates family matches. The installed Cathedral still qualifies.
+    assert_eq!(
+        d::envoy_city_yield_amount(&rules, &game, city, religious),
+        300
+    );
+    assert_eq!(
+        d::envoy_city_yield_amount(&rules, &game, city, scientific),
+        0
+    );
+    let yields = d::city_yields(&rules, &game, city);
+    assert_eq!((yields.faith, yields.science), (300, 0));
 }

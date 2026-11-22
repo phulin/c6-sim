@@ -38,12 +38,15 @@ impl fmt::Display for AncestryError<'_> {
     }
 }
 
-fn resolve<'a>(
+/// Collect facts about the installed key and its ancestors. The result is
+/// available only when the whole replacement chain is valid.
+pub(crate) fn fold_ancestors<'a, T>(
     rules: &'a Ruleset,
     kind: ContentKind,
     key: &'a str,
-    ancestor: Option<&str>,
-) -> Result<(&'a str, bool), AncestryError<'a>> {
+    mut facts: T,
+    mut visit: impl FnMut(&mut T, &'a str),
+) -> Result<(&'a str, T), AncestryError<'a>> {
     let exists = |current: &str| match kind {
         ContentKind::District => rules.districts.contains_key(current),
         ContentKind::Building => rules.buildings.contains_key(current),
@@ -53,22 +56,21 @@ fn resolve<'a>(
         return Err(AncestryError::UnsupportedKind(kind));
     }
     let mut current = key;
-    let mut matches = false;
     // Every edge belongs to a unique declaration. Following any more edges
     // must revisit a key. Continue past a match to validate the whole chain.
     for _ in 0..=rules.unique_content.len() {
         if !exists(current) {
             return Err(AncestryError::MissingDefinition { kind, key: current });
         }
-        matches |= ancestor == Some(current);
+        visit(&mut facts, current);
         let Some(declaration) = rules.unique_content.get(current) else {
-            return Ok((current, matches));
+            return Ok((current, facts));
         };
         if declaration.kind != kind {
             return Err(AncestryError::IncompatibleDeclaration { kind, key: current });
         }
         let Some(parent) = declaration.replaces.as_deref() else {
-            return Ok((current, matches));
+            return Ok((current, facts));
         };
         current = parent;
     }
@@ -80,7 +82,7 @@ pub(crate) fn root<'a>(
     kind: ContentKind,
     key: &'a str,
 ) -> Result<&'a str, AncestryError<'a>> {
-    resolve(rules, kind, key, None).map(|(root, _)| root)
+    fold_ancestors(rules, kind, key, (), |_, _| {}).map(|(root, ())| root)
 }
 
 pub(crate) fn matches_ancestor(
@@ -89,7 +91,10 @@ pub(crate) fn matches_ancestor(
     actual: &str,
     required: &str,
 ) -> bool {
-    resolve(rules, kind, actual, Some(required)).is_ok_and(|(_, matches)| matches)
+    fold_ancestors(rules, kind, actual, false, |matches, key| {
+        *matches |= key == required;
+    })
+    .is_ok_and(|(_, matches)| matches)
 }
 
 pub(crate) fn same_family(rules: &Ruleset, kind: ContentKind, a: &str, b: &str) -> bool {

@@ -874,39 +874,35 @@ pub fn modify_city_yields(rules: &Ruleset, game: &Game, city: CityId, mut base: 
     let Some(c) = game.cities.get(city) else {
         return base;
     };
+    let mut envoy_yields = None;
     for (&cs, state) in &game.systems.diplomacy.city_states {
-        if crate::systems::is_at_war(game, c.owner, cs) {
-            continue;
-        }
         let envoys = effective_envoys(game, c.owner, cs);
-        if envoys == 0 {
+        if envoys == 0 || crate::systems::is_at_war(game, c.owner, cs) {
             continue;
         }
-        let bonus = envoy_city_yield_amount(rules, game, city, cs);
-        match state.category {
-            CityStateCategory::Scientific => base.science = base.science.saturating_add(bonus),
-            CityStateCategory::Cultural => base.culture = base.culture.saturating_add(bonus),
-            CityStateCategory::Religious => base.faith = base.faith.saturating_add(bonus),
-            CityStateCategory::Trade => base.gold = base.gold.saturating_add(bonus),
-            CityStateCategory::Industrial | CityStateCategory::Militaristic => {
-                let eligible = matches!(
-                    (&state.category, &c.production),
-                    (CityStateCategory::Militaristic, Some(Production::Unit(_)))
-                        | (
-                            CityStateCategory::Industrial,
-                            Some(
-                                Production::Building(_)
-                                    | Production::District { .. }
-                                    | Production::Wonder { .. }
-                            )
-                        )
-                );
-                if eligible {
-                    base.production = base.production.saturating_add(bonus);
-                }
-            }
+        let field = match (state.category, &c.production) {
+            (CityStateCategory::Scientific, _) => Some(&mut base.science),
+            (CityStateCategory::Cultural, _) => Some(&mut base.culture),
+            (CityStateCategory::Religious, _) => Some(&mut base.faith),
+            (CityStateCategory::Trade, _) => Some(&mut base.gold),
+            (CityStateCategory::Militaristic, Some(Production::Unit(_)))
+            | (
+                CityStateCategory::Industrial,
+                Some(
+                    Production::Building(_)
+                    | Production::District { .. }
+                    | Production::Wonder { .. },
+                ),
+            ) => Some(&mut base.production),
+            _ => None,
+        };
+        if let Some(field) = field {
+            let bonus = envoy_yields
+                .get_or_insert_with(|| EnvoyCityYields::new(rules, game, city, c))
+                .amount(state.category, envoys);
+            *field = field.saturating_add(bonus);
         }
-        if suzerain(game, cs) == Some(c.owner) && state.identity.key() == "antananarivo" {
+        if state.identity.key() == "antananarivo" && suzerain(game, cs) == Some(c.owner) {
             let n = game
                 .systems
                 .culture
