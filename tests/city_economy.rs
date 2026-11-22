@@ -18,6 +18,10 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
 }
 
 fn fixture_at_speed(speed: GameSpeed) -> (Ruleset, Game, PlayerId, CityId) {
+    settle_fixture(speed, None)
+}
+
+fn settle_fixture(speed: GameSpeed, deposit: Option<&str>) -> (Ruleset, Game, PlayerId, CityId) {
     let rules = Ruleset::stock();
     let game = new_game(
         &rules,
@@ -40,6 +44,13 @@ fn fixture_at_speed(speed: GameSpeed) -> (Ruleset, Game, PlayerId, CityId) {
         .into_iter()
         .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
         .unwrap();
+    if let Some(deposit) = deposit {
+        let EngineCommand::FoundCity { settler, .. } = found else {
+            unreachable!();
+        };
+        let center = sim.game.units.get(settler).unwrap().plot;
+        sim.game.board.get_mut(center).unwrap().resource = Some(deposit.into());
+    }
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
     (rules, sim.game, actor, city)
@@ -180,6 +191,20 @@ fn frontier_prefers_nearby_resources_yields_and_plot_id_across_wrap() {
     game.board.get_mut(center).unwrap().owner = Some(actor);
     let pick = |game: &Game| economy::next_border_tile(&rules, game, city);
     assert_eq!(pick(&game), Some(east));
+
+    let mut hidden = game.clone();
+    hidden.board.get_mut(west).unwrap().resource = Some("horses".into());
+    assert_eq!(pick(&hidden), pick(&game));
+    hidden.board.get_mut(east).unwrap().resource = Some("rice".into());
+    assert_eq!(pick(&hidden), Some(east));
+    hidden
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("animal_husbandry".into());
+    assert_eq!(pick(&hidden), Some(west));
+
     let tile = game.board.get_mut(west).unwrap();
     tile.hills = true;
     tile.resource = Some("rice".into());
@@ -593,6 +618,135 @@ fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_
     assert_eq!(
         game.cities.get(city).unwrap().worked_plots,
         BTreeSet::from([first, locked])
+    );
+}
+
+#[test]
+fn citizen_assignment_and_yields_use_the_city_owners_resource_reveals() {
+    let (rules, mut empty, actor, city) = fixture();
+    let center = empty.cities.get(city).unwrap().plot;
+    let mut neighbors = empty.board.neighbors(center);
+    neighbors.sort_unstable();
+    let (first, second) = (neighbors[0], neighbors[1]);
+    for plot in [first, second] {
+        *empty.board.get_mut(plot).unwrap() = Plot {
+            owner: Some(actor),
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+    }
+    let c = empty.cities.get_mut(city).unwrap();
+    c.population = 1;
+    c.focus = CitizenFocus::Food;
+    c.territory = BTreeSet::from([center, first, second]);
+
+    let other = empty.players.ids().find(|player| *player != actor).unwrap();
+    empty
+        .players
+        .get_mut(other)
+        .unwrap()
+        .technologies
+        .insert("animal_husbandry".into());
+    let mut hidden = empty.clone();
+    hidden.board.get_mut(second).unwrap().resource = Some("horses".into());
+    for game in [&mut hidden, &mut empty] {
+        economy::assign_citizens(&rules, game, city);
+        assert_eq!(
+            game.cities.get(city).unwrap().worked_plots,
+            BTreeSet::from([first])
+        );
+    }
+    let base = query::worked_plot_yields(&rules, &empty, city, second);
+    let city_base = query::city_yields(&rules, &empty, city);
+    assert_eq!(
+        query::worked_plot_yields(&rules, &hidden, city, second),
+        base
+    );
+    assert_eq!(query::city_yields(&rules, &hidden, city), city_base);
+    let horses = rules.resources["horses"].yields;
+    assert_eq!(
+        query::tile_yields(&rules, &hidden, second) - query::tile_yields(&rules, &empty, second),
+        horses
+    );
+
+    hidden
+        .systems
+        .culture
+        .people_effects
+        .revealed_resources
+        .entry(actor)
+        .or_default()
+        .insert("horses".into());
+    economy::assign_citizens(&rules, &mut hidden, city);
+    assert_eq!(
+        hidden.cities.get(city).unwrap().worked_plots,
+        BTreeSet::from([second])
+    );
+    assert_eq!(
+        query::worked_plot_yields(&rules, &hidden, city, second) - base,
+        horses
+    );
+    assert_eq!(
+        query::city_yields(&rules, &hidden, city) - city_base,
+        horses
+    );
+
+    empty.board.get_mut(second).unwrap().resource = Some("rice".into());
+    economy::assign_citizens(&rules, &mut empty, city);
+    assert_eq!(
+        empty.cities.get(city).unwrap().worked_plots,
+        BTreeSet::from([second])
+    );
+    assert_eq!(
+        query::city_yields(&rules, &empty, city) - city_base,
+        rules.resources["rice"].yields
+    );
+}
+
+#[test]
+fn settled_iron_adds_city_center_yield_on_bronze_working() {
+    let (rules, mut settled, actor, city) = settle_fixture(GameSpeed::Standard, Some("iron"));
+    let center = settled.cities.get(city).unwrap().plot;
+    assert_eq!(
+        settled.board.get(center).unwrap().resource.as_deref(),
+        Some("iron")
+    );
+    assert_eq!(settled.board.get(center).unwrap().owner, Some(actor));
+    assert!(
+        !settled
+            .players
+            .get(actor)
+            .unwrap()
+            .technologies
+            .contains("bronze_working")
+    );
+    let mut empty = settled.clone();
+    empty.board.get_mut(center).unwrap().resource = None;
+    assert_eq!(
+        query::worked_plot_yields(&rules, &settled, city, center),
+        query::worked_plot_yields(&rules, &empty, city, center)
+    );
+    assert_eq!(
+        query::city_yields(&rules, &settled, city),
+        query::city_yields(&rules, &empty, city)
+    );
+
+    for game in [&mut settled, &mut empty] {
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("bronze_working".into());
+    }
+    let iron = rules.resources["iron"].yields;
+    assert_eq!(
+        query::worked_plot_yields(&rules, &settled, city, center)
+            - query::worked_plot_yields(&rules, &empty, city, center),
+        iron
+    );
+    assert_eq!(
+        query::city_yields(&rules, &settled, city) - query::city_yields(&rules, &empty, city),
+        iron
     );
 }
 

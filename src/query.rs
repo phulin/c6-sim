@@ -299,18 +299,32 @@ pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
             || game.diplomacy.relation(a, b).is_some_and(|r| r.at_war))
 }
 
+/// Tile output from the authoritative board, including undiscovered deposits.
 pub fn tile_yields(rules: &Ruleset, game: &Game, plot: PlotId) -> Yields {
-    tile_yields_inner(rules, game, plot, false)
+    tile_yields_inner(rules, game, plot, None, false)
 }
 
-// Flight uses the same conditional bonuses, excluding intrinsic map yields.
-fn tile_yields_inner(rules: &Ruleset, game: &Game, plot: PlotId, flight: bool) -> Yields {
-    let Some(p) = game.board.get(plot) else {
-        return Yields::ZERO;
-    };
-    if p.feature == Some(Feature::Ice) {
-        return Yields::ZERO;
-    }
+pub(crate) fn tile_yields_for_actor(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> Yields {
+    tile_yields_inner(rules, game, plot, Some(actor), false)
+}
+
+pub(crate) fn revealed_tile_resource<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    tile: &'a Plot,
+) -> Option<&'a str> {
+    tile.resource
+        .as_deref()
+        .filter(|key| crate::resources::resource_revealed(rules, game, actor, key))
+}
+
+pub(crate) fn terrain_feature_yields(p: &Plot) -> Yields {
     let mut y = match p.terrain {
         Terrain::Grassland => Yields {
             food: 200,
@@ -336,19 +350,6 @@ fn tile_yields_inner(rules: &Ruleset, game: &Game, plot: PlotId, flight: bool) -
         },
         _ => Yields::ZERO,
     };
-    if crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot) {
-        return Yields::ZERO;
-    }
-    if crate::geography::natural_wonder_at(game, plot).is_some() {
-        if flight {
-            return Yields::ZERO;
-        }
-        return crate::geography::tile_yields(rules, game, plot)
-            + crate::civilization::traits::contextual_plot_yields(rules, game, plot);
-    }
-    if p.terrain == Terrain::Mountain {
-        return crate::civilization::traits::contextual_plot_yields(rules, game, plot);
-    }
     if p.hills {
         y.production += 100;
     }
@@ -364,10 +365,46 @@ fn tile_yields_inner(rules: &Ruleset, game: &Game, plot: PlotId, flight: bool) -
         Some(Feature::Geothermal) => y.science += 100,
         _ => {}
     }
-    if flight {
-        y = Yields::ZERO;
-    } else if let Some(r) = p.resource.as_ref().and_then(|k| rules.resources.get(k)) {
-        y += r.yields;
+    y
+}
+
+// Flight uses the same conditional bonuses, excluding intrinsic map yields.
+fn tile_yields_inner(
+    rules: &Ruleset,
+    game: &Game,
+    plot: PlotId,
+    actor: Option<PlayerId>,
+    flight: bool,
+) -> Yields {
+    let Some(p) = game.board.get(plot) else {
+        return Yields::ZERO;
+    };
+    if p.feature == Some(Feature::Ice)
+        || crate::air::fallout_at(game, plot)
+        || crate::environment::flood_at(game, plot)
+    {
+        return Yields::ZERO;
+    }
+    if crate::geography::natural_wonder_at(game, plot).is_some() {
+        if flight {
+            return Yields::ZERO;
+        }
+        return crate::geography::tile_yields(rules, game, plot)
+            + crate::civilization::traits::contextual_plot_yields(rules, game, plot);
+    }
+    if p.terrain == Terrain::Mountain {
+        return crate::civilization::traits::contextual_plot_yields(rules, game, plot);
+    }
+    let mut y = Yields::ZERO;
+    if !flight {
+        y = terrain_feature_yields(p);
+        let key = match actor {
+            Some(actor) => revealed_tile_resource(rules, game, actor, p),
+            None => p.resource.as_deref(),
+        };
+        if let Some(resource) = key.and_then(|key| rules.resources.get(key)) {
+            y += resource.yields;
+        }
     }
     if let Some(i) = &p.improvement
         && !i.pillaged
@@ -2100,7 +2137,7 @@ fn composed_plot_yields(
     if crate::air::fallout_at(game, plot) || crate::environment::flood_at(game, plot) {
         return Yields::ZERO;
     }
-    let base = tile_yields_inner(rules, game, plot, flight)
+    let base = tile_yields_inner(rules, game, plot, Some(c.owner), flight)
         + crate::diplomacy::citystate_plot_yields(rules, game, city, plot)
         + crate::diplomacy::special_improvement_yields(rules, game, city, plot);
     crate::ordinary_content::plot_yields_from_base(rules, game, city, plot, base)

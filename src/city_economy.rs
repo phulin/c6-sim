@@ -813,8 +813,10 @@ pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<Pl
             else {
                 continue;
             };
-            let resource = std::cmp::Reverse(tile.resource.is_some());
-            // Yields only break ties on distance and resource presence.
+            let resource = std::cmp::Reverse(
+                crate::query::revealed_tile_resource(rules, game, c.owner, tile).is_some(),
+            );
+            // Yields only break ties on distance and revealed resource presence.
             if best.is_some_and(|(d, r, _, _)| (d, r) < (distance, resource)) {
                 continue;
             }
@@ -823,7 +825,7 @@ pub fn next_border_tile(rules: &Ruleset, game: &Game, city: CityId) -> Option<Pl
                 resource,
                 std::cmp::Reverse(focus_score(
                     CitizenFocus::Balanced,
-                    crate::query::tile_yields(rules, game, plot),
+                    crate::query::tile_yields_for_actor(rules, game, c.owner, plot),
                 )),
                 plot,
             );

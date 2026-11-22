@@ -154,6 +154,54 @@ fn seeded_start_modes_improve_major_rings_while_preserving_placement_and_geograp
 }
 
 #[test]
+fn hidden_strategic_yields_do_not_change_generated_start_neighborhoods() {
+    let rules = Ruleset::stock();
+    let mut enhanced = rules.clone();
+    for resource in enhanced
+        .resources
+        .values_mut()
+        .filter(|resource| resource.class == ResourceClass::Strategic)
+    {
+        assert!(resource.reveal_technology.is_some());
+        resource.yields.food += 1_000;
+        resource.yields.production += 1_000;
+    }
+    for start_position in [
+        StartPosition::Standard,
+        StartPosition::Balanced,
+        StartPosition::Legendary,
+    ] {
+        let config = GameConfig {
+            resources: Resources::Abundant,
+            start_position,
+            ..Default::default()
+        };
+        let ordinary = new_game(&rules, config.clone()).unwrap();
+        let boosted = new_game(&enhanced, config).unwrap();
+        let starts = major_starts(&ordinary);
+        assert!(
+            starts
+                .iter()
+                .flat_map(|&start| ordinary.board.neighbors(start))
+                .any(|plot| {
+                    ordinary
+                        .board
+                        .get(plot)
+                        .unwrap()
+                        .resource
+                        .as_ref()
+                        .is_some_and(|key| rules.resources[key].class == ResourceClass::Strategic)
+                })
+        );
+        assert_eq!(major_starts(&boosted), starts);
+        assert_eq!(
+            serde_json::to_vec(&ordinary.board).unwrap(),
+            serde_json::to_vec(&boosted.board).unwrap()
+        );
+    }
+}
+
+#[test]
 fn first_ring_deposit_tuning_respects_the_resolved_resources_setting() {
     let rules = Arc::new(Ruleset::stock());
     let mut all_snapshots = Vec::new();

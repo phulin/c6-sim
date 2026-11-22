@@ -3,7 +3,7 @@ use crate::{
     hex::Board,
     ids::PlotId,
     model::{Feature, Plot, Terrain},
-    query::{is_navigable_water, is_passable_land},
+    query::{is_navigable_water, is_passable_land, terrain_feature_yields},
     rules::{ResourceClass, ResourceDef, Ruleset},
     yields::Yields,
 };
@@ -105,7 +105,7 @@ pub(super) fn choose_land_starts(
             for id in board.neighbors(plot) {
                 let tile = board.get(id)?;
                 if is_passable_land(tile) {
-                    let yields = generated_land_yields(tile);
+                    let yields = terrain_feature_yields(tile);
                     land += 1;
                     food += u32::from(yields.food >= 200);
                     production += u32::from(yields.production >= 100);
@@ -199,6 +199,7 @@ pub(super) fn balance_land_starts(board: &mut Board, rules: &Ruleset, starts: &[
     for &start in starts {
         // Keep a clear, fertile city center. Preserve the generated ring
         // unless it needs more workable land producing at least two Food.
+        // Use the terrain and features so the Resources setting cannot affect baseline fertility.
         let center = board.get_mut(start).unwrap();
         center.hills = false;
         center.feature = None;
@@ -209,7 +210,7 @@ pub(super) fn balance_land_starts(board: &mut Board, rules: &Ruleset, starts: &[
         let mut deficient = Vec::new();
         for id in ring {
             let tile = board.get(id).unwrap();
-            let food = generated_land_yields(tile).food;
+            let food = terrain_feature_yields(tile).food;
             if food >= 200 {
                 fertile += 1;
             } else {
@@ -237,29 +238,7 @@ fn make_grassland(rules: &Ruleset, plot: &mut Plot) {
 }
 
 fn opening_land_yields(rules: &Ruleset, plot: &Plot) -> Yields {
-    generated_land_yields(plot) + visible_resource_yields(deposit(rules, plot))
-}
-
-// Use only terrain, relief and vegetation during placement and baseline terrain
-// balancing so choosing a Resources setting cannot move starts or their rivers.
-fn generated_land_yields(plot: &Plot) -> Yields {
-    let food = match plot.terrain {
-        Terrain::Grassland => 200,
-        Terrain::Plains | Terrain::Tundra => 100,
-        _ => 0,
-    } + match plot.feature {
-        Some(Feature::Rainforest | Feature::Marsh | Feature::Floodplains | Feature::Oasis) => 100,
-        _ => 0,
-    };
-    let production = 100
-        * (i32::from(plot.terrain == Terrain::Plains)
-            + i32::from(plot.hills)
-            + i32::from(plot.feature == Some(Feature::Woods)));
-    Yields {
-        food,
-        production,
-        ..Yields::ZERO
-    }
+    terrain_feature_yields(plot) + visible_resource_yields(deposit(rules, plot))
 }
 
 fn deposit<'a>(rules: &'a Ruleset, plot: &Plot) -> Option<&'a ResourceDef> {
