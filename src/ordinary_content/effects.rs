@@ -3,9 +3,10 @@ use super::*;
 use crate::{
     diplomacy::CityStateCategory,
     modifier::{
-        CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, RecipientKind, RecipientLocation,
-        WonderChannel, city_modifiers, city_policy_effects, plot_modifiers, plot_policy_modifiers,
-        wonder_plot_amenities,
+        CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, NationalYieldPercent,
+        RecipientKind, RecipientLocation, WonderChannel, city_modifiers, city_policy_effects,
+        live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
+        plot_policy_modifiers, wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -162,17 +163,6 @@ pub fn government_building_count(rules: &Ruleset, game: &Game, city: CityId) -> 
         .sum::<i32>()
         + i32::from(crate::capital::has_palace(game, city))
 }
-fn suzerains(game: &Game, actor: PlayerId) -> i32 {
-    game.players
-        .iter()
-        .filter(|(id, p)| {
-            p.alive
-                && p.kind == PlayerKind::CityState
-                && crate::diplomacy::suzerain(game, *id) == Some(actor)
-        })
-        .count()
-        .min(i32::MAX as usize) as i32
-}
 fn times(y: Yields, n: i32) -> Yields {
     y.scale_percent(n.saturating_mul(100))
 }
@@ -254,7 +244,7 @@ pub(crate) fn city_yields_without_modifiers(rules: &Ruleset, game: &Game, city: 
                         production: y.production,
                         ..Yields::ZERO
                     },
-                    suzerains(game, c.owner),
+                    live_suzerain_count(game, c.owner),
                 );
             }
             _ => {}
@@ -328,7 +318,7 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
             local.science = 0;
             local.culture = 0;
             if local != Yields::ZERO {
-                out += times(local, suzerains(game, c.owner));
+                out += times(local, live_suzerain_count(game, c.owner));
             }
         }
     }
@@ -1399,77 +1389,16 @@ pub fn turn_start_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> 
     crate::modifier::unit_activation_movement_modifier(rules, game, unit)
 }
 
-/// Fixed national recurring policy income. Food/Production stay capital-local.
-/// Real assigned envoys count at living typed city-states, including retained wartime envoys;
-/// unassigned and virtual governor envoys do not. No persistent derived counter is stored.
+/// Fixed national recurring policy Gold, Science, Culture, and Faith.
 pub fn policy_recurring_yields(rules: &Ruleset, game: &Game, actor: PlayerId) -> Yields {
-    let Some(p) = game
-        .players
-        .get(actor)
-        .filter(|p| p.alive && p.kind == PlayerKind::Major)
-    else {
-        return Yields::ZERO;
-    };
-    let mut suzerain_count = None;
-    let mut envoy_count = None;
-    let mut totals = [0i64; 4];
-    for effect in active_policy_effects(rules, game, actor) {
-        let (rates, count) = match effect {
-            PolicyEffect::SuzerainYields(y) => (
-                [y.gold, y.science, y.culture, y.faith],
-                *suzerain_count.get_or_insert_with(|| i64::from(suzerains(game, actor))),
-            ),
-            PolicyEffect::EnvoyGold(n) => (
-                [*n, 0, 0, 0],
-                *envoy_count.get_or_insert_with(|| {
-                    p.envoys
-                        .iter()
-                        .filter(|(id, _)| {
-                            game.players.get(**id).is_some_and(|target| {
-                                target.alive && target.kind == PlayerKind::CityState
-                            })
-                        })
-                        .fold(0i64, |sum, (_, n)| sum.saturating_add(i64::from(*n)))
-                }),
-            ),
-            _ => continue,
-        };
-        for (total, rate) in totals.iter_mut().zip(rates) {
-            *total = total.saturating_add(i64::from(rate).saturating_mul(count));
-        }
-    }
-    let [gold, science, culture, faith] = totals
-        .map(|n| p.generated_income(n.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32));
-    Yields {
-        gold,
-        science,
-        culture,
-        faith,
-        ..Yields::ZERO
-    }
-}
-
-fn policy_empire_percent(rules: &Ruleset, game: &Game, actor: PlayerId, culture: bool) -> i32 {
-    let rate = active_policy_effects(rules, game, actor)
-        .filter_map(|effect| match effect {
-            PolicyEffect::SuzerainYieldPercent(y) => {
-                Some(i64::from(if culture { y.culture } else { y.science }))
-            }
-            _ => None,
-        })
-        .fold(0i64, i64::saturating_add);
-    if rate == 0 {
-        return 0;
-    }
-    rate.saturating_mul(i64::from(suzerains(game, actor)))
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    national_policy_yields(rules, game, actor)
 }
 
 /// Installed policy effects whose Science contribution is empire-scoped.
 pub fn policy_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    policy_empire_percent(rules, game, actor, false)
+    national_policy_yield_percent(rules, game, actor, NationalYieldPercent::Science)
 }
 /// Installed policy effects whose Culture contribution is empire-scoped.
 pub fn policy_empire_culture_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    policy_empire_percent(rules, game, actor, true)
+    national_policy_yield_percent(rules, game, actor, NationalYieldPercent::Culture)
 }

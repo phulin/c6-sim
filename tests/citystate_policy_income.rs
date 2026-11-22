@@ -9,10 +9,13 @@ use c6_sim::{
     government::GovernmentPhase,
     ids::*,
     model::*,
+    modifier::{CityStateCount, NationalYieldModifier, Operation, RecipientKind, Value},
     ordinary_content::{self as ordinary, PolicyEffect},
     query, research,
     rules::*,
     setup::{self, DifficultySettings, GameConfig, GameDifficulty},
+    trade,
+    validation::validate_game,
     yields::Yields,
 };
 use std::sync::Arc;
@@ -233,6 +236,45 @@ fn stock_cards_credit_fixed_national_income_and_pre_growth_city_yields_once() {
         without.game.systems.city_economy.cities[&c].border_culture
     );
 }
+
+#[test]
+fn raj_trade_route_gold_does_not_require_suzerainty() {
+    let mut s = fixture(true, false);
+    let target = cs(&mut s, 1);
+    let origin = city(&s);
+    let destination = s.game.cities.insert(City {
+        owner: target,
+        ..City::default()
+    });
+    let trader = s.game.units.insert(Unit {
+        owner: A,
+        kind: "trader".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    let route = trade::TradeRoute {
+        owner: A,
+        origin,
+        destination,
+        trader,
+        path: vec![],
+        path_domains: vec![],
+        path_index: 0,
+        returning: false,
+        elapsed_turns: 0,
+    };
+    let base = trade::route_yields(&s.rules, &s.game, &route);
+    assert!(base.gold > 0);
+    select(&mut s, &["raj"]);
+    assert_eq!(income(&s), Yields::ZERO);
+    assert_eq!(
+        trade::route_yields(&s.rules, &s.game, &route),
+        Yields {
+            gold: base.gold + 200,
+            ..base
+        }
+    );
+}
 #[test]
 fn fixed_income_ignores_capital_local_conditions_city_count_and_capital_move() {
     let mut s = fixture(true, false);
@@ -414,18 +456,27 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
         .policies
         .get_mut("raj")
         .unwrap()
-        .effects = vec![PolicyEffect::SuzerainYields(Yields {
-        gold: 123,
-        culture: 456,
-        ..Yields::ZERO
+        .effects = vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
+        recipient: RecipientKind::Player,
+        count: CityStateCount::Suzerainties,
+        operations: vec![
+            Operation::Add(Value::Gold(123)),
+            Operation::Add(Value::Culture(456)),
+            Operation::AddPercent(Value::Culture(5)),
+        ],
     })];
     assert_eq!(income(&s).gold, 123);
     assert_eq!(income(&s).culture, 456);
+    assert_eq!(query::recurring_culture_percent(&s.rules, &s.game, A), 5);
     let mut anarchy = fork(&s);
     anarchy.game.players.get_mut(A).unwrap().government_phase = GovernmentPhase::Anarchy {
         remaining_owner_settlements: 1,
     };
     assert_eq!(income(&anarchy), Yields::ZERO);
+    assert_eq!(
+        query::recurring_culture_percent(&anarchy.rules, &anarchy.game, A),
+        0
+    );
     assert_eq!(
         query::player_recurring_culture(&anarchy.rules, &anarchy.game, A),
         0
@@ -448,6 +499,106 @@ fn installed_definitions_and_eligibility_are_the_only_authority() {
     assert_eq!(income(&unavailable).gold, 0);
     select(&mut s, &[]);
     assert_eq!(income(&s), Yields::ZERO);
+}
+
+#[test]
+fn serialized_legacy_and_typed_policy_adjustments_compose_before_clamping() {
+    let mut s = fixture(false, false);
+    cs(&mut s, 3);
+    cs(&mut s, 4);
+    select(&mut s, &["raj", "merchant_confederation"]);
+    let legacy = serde_json::json!([
+        {"SuzerainYields": {"food": 0, "production": 0, "gold": -2147483147,
+            "science": 0, "culture": 0, "faith": 0}},
+        {"SuzerainYieldPercent": {"food": 0, "production": 0, "gold": 0,
+            "science": -6, "culture": 21, "faith": 0}},
+        {"EnvoyGold": -100}
+    ]);
+    let mut effects: Vec<PolicyEffect> = serde_json::from_value(legacy).unwrap();
+    effects.insert(
+        0,
+        PolicyEffect::NationalYieldModifier(NationalYieldModifier {
+            recipient: RecipientKind::Player,
+            count: CityStateCount::Suzerainties,
+            operations: vec![
+                Operation::Add(Value::Gold(i32::MAX)),
+                Operation::Add(Value::Science(-123)),
+                Operation::AddPercent(Value::Culture(-20)),
+            ],
+        }),
+    );
+    Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut("raj")
+        .unwrap()
+        .effects = effects;
+    let rules: Ruleset = serde_json::from_slice(&serde_json::to_vec(&*s.rules).unwrap()).unwrap();
+    let restored =
+        Simulator::from_snapshot_json(Arc::new(rules), &s.snapshot_json().unwrap()).unwrap();
+    assert_eq!(
+        income(&restored),
+        Yields {
+            gold: 1000,
+            science: -246,
+            ..Yields::ZERO
+        }
+    );
+    assert_eq!(
+        query::recurring_science_percent(&restored.rules, &restored.game, A),
+        -12
+    );
+    assert_eq!(
+        query::recurring_culture_percent(&restored.rules, &restored.game, A),
+        2
+    );
+}
+
+#[test]
+fn unsupported_national_yield_operations_are_rejected() {
+    let mut s = fixture(false, false);
+    let definitions = [
+        (
+            RecipientKind::City,
+            CityStateCount::Suzerainties,
+            vec![Operation::Add(Value::Gold(1))],
+        ),
+        (RecipientKind::Player, CityStateCount::Suzerainties, vec![]),
+        (
+            RecipientKind::Player,
+            CityStateCount::Suzerainties,
+            vec![Operation::Add(Value::Food(1))],
+        ),
+        (
+            RecipientKind::Player,
+            CityStateCount::Suzerainties,
+            vec![Operation::Add(Value::Production(1))],
+        ),
+        (
+            RecipientKind::Player,
+            CityStateCount::Suzerainties,
+            vec![Operation::AddPercent(Value::Gold(1))],
+        ),
+        (
+            RecipientKind::Player,
+            CityStateCount::AssignedEnvoys,
+            vec![Operation::AddPercent(Value::Science(1))],
+        ),
+    ];
+    for (recipient, count, operations) in definitions {
+        Arc::make_mut(&mut s.rules)
+            .policies
+            .get_mut("raj")
+            .unwrap()
+            .effects = vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
+            recipient,
+            count,
+            operations,
+        })];
+        assert_eq!(
+            validate_game(&s.rules, &s.game).unwrap_err(),
+            "invalid policy effect: raj"
+        );
+    }
 }
 #[test]
 fn one_time_research_income_and_recurring_credit_compose_independently() {

@@ -688,6 +688,9 @@ fn scientific_city_state(s: &mut Simulator, name: &str) -> PlayerId {
 }
 #[test]
 fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
+    use c6_sim::modifier::{
+        CityStateCount, NationalYieldModifier, Operation, RecipientKind, Value,
+    };
     use c6_sim::ordinary_content::{self, PolicyEffect, WonderEffect};
     let (mut s, city) = fixture();
     let a = PlayerId(0);
@@ -707,9 +710,10 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
     Arc::make_mut(&mut s.rules).policies.insert(
         "test_science".into(),
         PolicyDef {
-            effects: vec![PolicyEffect::SuzerainYieldPercent(Yields {
-                science: 5,
-                ..Yields::ZERO
+            effects: vec![PolicyEffect::NationalYieldModifier(NationalYieldModifier {
+                recipient: RecipientKind::Player,
+                count: CityStateCount::Suzerainties,
+                operations: vec![Operation::AddPercent(Value::Science(5))],
             })],
             modifiers: vec![modifier(Target::Player, 7)],
             ..Default::default()

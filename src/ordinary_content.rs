@@ -193,8 +193,13 @@ pub enum PolicyEffect {
     FirstEnvoyDouble,
     DifferentGovernmentEnvoyDouble,
     OpenCityStates,
+    /// Recurring yield adjustments paid once to the policy owner per counted input.
+    NationalYieldModifier(crate::modifier::NationalYieldModifier),
+    /// Legacy serialized suzerainty yields, including capital-local Food and Production.
     SuzerainYields(Yields),
+    /// Legacy serialized suzerainty rates. Only Science and Culture are national.
     SuzerainYieldPercent(Yields),
+    /// Legacy serialized Gold per assigned Envoy.
     EnvoyGold(i32),
     SpyOffense(i32),
     SpyDefense(i32),

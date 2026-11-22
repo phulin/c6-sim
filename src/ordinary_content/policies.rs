@@ -3,9 +3,10 @@ use super::*;
 use crate::{
     culture::Class,
     modifier::{
-        CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
-        ItemProductionSelector, Modifier, Operation, PillageRewardChannel, RecipientCondition,
-        RecipientKind, Rule, Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
+        CityStateCount, CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
+        ItemProductionSelector, Modifier, NationalYieldModifier, Operation, PillageRewardChannel,
+        RecipientCondition, RecipientKind, Rule, Target, TradeRouteCondition,
+        TradeRouteResourceSelector, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -42,6 +43,14 @@ fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> Policy
     CityModifier(Rule {
         recipient: RecipientKind::City,
         conditions,
+        operations,
+    })
+}
+
+fn national_yield_modifier(count: CityStateCount, operations: Vec<Operation>) -> PolicyEffect {
+    NationalYieldModifier(NationalYieldModifier {
+        recipient: RecipientKind::Player,
+        count,
         operations,
     })
 }
@@ -327,7 +336,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![SuzerainYieldPercent(y(0, 0, 0, 0, 5, 0))],
+            effects: vec![national_yield_modifier(
+                CityStateCount::Suzerainties,
+                vec![AddPercent(Value::Culture(5))],
+            )],
         },
         PolicyRule {
             key: "collectivism",
@@ -1590,7 +1602,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![SuzerainYieldPercent(y(0, 0, 0, 5, 0, 0))],
+            effects: vec![national_yield_modifier(
+                CityStateCount::Suzerainties,
+                vec![AddPercent(Value::Science(5))],
+            )],
         },
         PolicyRule {
             key: "international_waters",
@@ -2019,7 +2034,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![EnvoyGold(100)],
+            effects: vec![national_yield_modifier(
+                CityStateCount::AssignedEnvoys,
+                vec![Add(Value::Gold(100))],
+            )],
         },
         PolicyRule {
             key: "meritocracy",
@@ -2581,7 +2599,15 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                SuzerainYields(y(0, 0, 200, 200, 200, 200)),
+                national_yield_modifier(
+                    CityStateCount::Suzerainties,
+                    vec![
+                        Add(Value::Gold(200)),
+                        Add(Value::Science(200)),
+                        Add(Value::Culture(200)),
+                        Add(Value::Faith(200)),
+                    ],
+                ),
                 TradeYields {
                     scope: TradeScope::CityState,
                     origin: y(0, 0, 200, 0, 0, 0),
