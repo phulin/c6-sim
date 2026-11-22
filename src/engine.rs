@@ -210,9 +210,15 @@ fn resolve_city_production(
     defer_citizens: bool,
     trace: &mut Vec<String>,
 ) -> ProductionResolution {
-    let Some(item) = game.cities.get(city).and_then(|c| c.production.clone()) else {
+    let Some(c) = game.cities.get(city) else {
         return ProductionResolution::NotReady;
     };
+    let Some(item) = c.production.clone() else {
+        return ProductionResolution::NotReady;
+    };
+    if !game.players.contains(c.owner) {
+        return ProductionResolution::Unavailable;
+    }
     if crate::fortifications::recovery(rules, &item) {
         return ProductionResolution::NotReady;
     }
@@ -222,22 +228,8 @@ fn resolve_city_production(
     if crate::production::progress(game, city) < cost {
         return ProductionResolution::NotReady;
     }
-    // Temporary building damage delays completion and keeps the selected investment.
-    if let Production::Unit(order) = &item
-        && crate::query::construction::missing_unit_local_building(
-            rules,
-            game,
-            city,
-            order.as_str(),
-        )
-        .is_some()
-    {
-        return ProductionResolution::NotReady;
-    }
-    if crate::query::can_continue_production(rules, game, city, &item).is_err() {
-        return ProductionResolution::Unavailable;
-    }
     let placement = if let Production::Unit(key) = &item {
+        // Training checks run when work arrives. A ready front still tries to deploy.
         let Some(deployment) =
             crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str())
         else {
@@ -248,6 +240,9 @@ fn resolve_city_production(
             defer_citizens,
         }
     } else {
+        if crate::query::can_continue_production(rules, game, city, &item).is_err() {
+            return ProductionResolution::Unavailable;
+        }
         actions::CompletionPlacement::Default
     };
     crate::production::finish(game, city, &item, cost).expect("ready production investment");

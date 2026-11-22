@@ -556,113 +556,44 @@ fn strategic_stock_switches_new_selection_and_purchase_without_cancelling_quest(
 }
 
 #[test]
-fn unfunded_queue_waits_for_stock_to_drop_while_a_banked_copy_can_resume() {
+fn superseded_waiting_unit_pops_at_front_and_banked_unit_stays_available_to_direct_selection() {
     let (mut s, actor, city, _) = fixture();
     unlock(&mut s, actor, "swordsman");
     let warrior = Production::Unit("warrior".into());
-    let swordsman = Production::Unit("swordsman".into());
+    let scout = Production::Unit("scout".into());
     let edit = |edit| Command::EditProductionQueue { city, edit };
     let append = edit(QueueEdit::Append {
         item: warrior.clone(),
     });
-    let retry = edit(QueueEdit::Retry);
-    let remove_active = edit(QueueEdit::RemoveActive);
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), 19);
-    production::select(
-        &s.rules,
-        &mut s.game,
-        city,
-        Production::Unit("scout".into()),
-    )
-    .unwrap();
-    assert!(observed(&s, actor, &append));
-    s.execute(actor, append.clone()).unwrap();
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), 20);
-    assert!(!observed(&s, actor, &append));
-    assert!(s.execute(actor, append.clone()).is_err());
-    s.execute(actor, remove_active).unwrap();
-    assert!(
-        production::queue_head_status(&s.rules, &s.game, city)
+    let set_stock = |s: &mut Simulator, amount| {
+        s.game
+            .players
+            .get_mut(actor)
             .unwrap()
-            .is_err()
-    );
-    assert!(!observed(&s, actor, &retry));
-    assert!(s.execute(actor, retry.clone()).is_err());
-    assert_eq!(
-        s.game.cities.get(city).unwrap().production_bank.queue,
-        vec![warrior.clone()]
-    );
-    let mut automatic =
-        Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
-    automatic
-        .execute(
-            actor,
-            Command::Purchase {
-                city,
-                item: swordsman,
-                currency: Currency::Gold,
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        automatic.game.cities.get(city).unwrap().production,
-        Some(warrior.clone())
-    );
-    assert!(
-        automatic
-            .game
-            .cities
-            .get(city)
-            .unwrap()
-            .production_bank
-            .queue
-            .is_empty()
-    );
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), 19);
-    assert!(observed(&s, actor, &retry));
-    s.execute(actor, retry).unwrap();
+            .resources
+            .insert("iron".into(), amount);
+    };
+    set_stock(&mut s, 19);
+    production::select(&s.rules, &mut s.game, city, warrior.clone()).unwrap();
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .insert("iron".into(), 20);
-    // A second copy while the first is selected needs its own admission.
-    assert!(!observed(&s, actor, &append));
-    assert!(s.execute(actor, append.clone()).is_err());
-    production::select(
-        &s.rules,
-        &mut s.game,
-        city,
-        Production::Unit("scout".into()),
-    )
-    .unwrap();
+    production::select(&s.rules, &mut s.game, city, scout).unwrap();
+    assert!(observed(&s, actor, &append));
+    s.execute(actor, append).unwrap();
+    set_stock(&mut s, 20);
+    let swap = edit(QueueEdit::SwapActive { index: 0 });
+    assert!(!observed(&s, actor, &swap));
+    assert!(s.execute(actor, swap).is_err());
+    s.execute(actor, edit(QueueEdit::RemoveActive)).unwrap();
+    let current = s.game.cities.get(city).unwrap();
+    assert!(current.production.is_none());
+    assert!(current.production_bank.queue.is_empty());
+    assert_eq!(current.production_bank.invested(&warrior), 123);
     let resume = Command::SetProduction {
         city,
         production: warrior.clone(),
     };
     assert!(observed(&s, actor, &resume));
-    assert!(observed(&s, actor, &append));
-    s.execute(actor, append.clone()).unwrap();
-    assert!(!observed(&s, actor, &append));
-    s.execute(actor, edit(QueueEdit::SwapActive { index: 0 }))
-        .unwrap();
+    s.execute(actor, resume).unwrap();
     assert_eq!(production::progress(&s.game, city), 123);
     assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 20);
     assert!(query::can_purchase(&s.rules, &s.game, city, &warrior, false).is_err());
@@ -733,96 +664,53 @@ fn newer_affordable_kind_suppresses_past_unfunded_tiers_after_actual_unlocks() {
 }
 
 #[test]
-fn blocked_obsolete_selection_keeps_exact_receipt_work_and_snapshot() {
-    for separately_invested in [false, true] {
-        let (mut s, actor, city, _) = fixture();
-        let rules = Arc::make_mut(&mut s.rules);
-        rules
-            .units
-            .get_mut("swordsman")
-            .unwrap()
-            .obsolete_technology = Some("pottery".into());
-        unlock(&mut s, actor, "swordsman");
-        let item = Production::Unit("swordsman".into());
-        production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();
-        production::add(&s.rules, &mut s.game, city, 123).unwrap();
-        let original = serde_json::to_value(
-            s.game
-                .cities
-                .get(city)
-                .unwrap()
-                .production_bank
-                .investment(&item),
-        )
-        .unwrap();
+fn final_successor_training_failure_preserves_active_order_and_progress() {
+    let (mut s, actor, city, _) = fixture();
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .obsolete_technology = Some("pottery".into());
+    unlock(&mut s, actor, "swordsman");
+    let source = Production::Unit("swordsman".into());
+    let next = Production::Unit("man_at_arms".into());
+    production::select(&s.rules, &mut s.game, city, source.clone()).unwrap();
+    production::add(&s.rules, &mut s.game, city, 123).unwrap();
+    let original = serde_json::to_value(
         s.game
-            .players
-            .get_mut(actor)
+            .cities
+            .get(city)
             .unwrap()
-            .technologies
-            .extend(["pottery".into(), "apprenticeship".into()]);
-        s.game
-            .players
-            .get_mut(actor)
-            .unwrap()
-            .resources
-            .insert("iron".into(), 0);
-        if separately_invested {
-            s.game
-                .cities
-                .get_mut(city)
-                .unwrap()
-                .production_bank
-                .investments
-                .push(production::ProductionInvestment {
-                    item: Production::Unit("man_at_arms".into()),
-                    invested: 77,
-                    upfront_resources: [("iron".into(), 20)].into(),
-                    started_turn: 0,
-                });
-            s.game
-                .players
-                .get_mut(actor)
-                .unwrap()
-                .resources
-                .insert("iron".into(), 100);
-        } else {
-            // Change successor material to require a genuinely additional payment.
-            Arc::make_mut(&mut s.rules)
-                .units
-                .get_mut("man_at_arms")
-                .unwrap()
-                .resource_cost
-                .as_mut()
-                .unwrap()
-                .resource = "niter".into();
-            s.game
-                .players
-                .get_mut(actor)
-                .unwrap()
-                .resources
-                .insert("niter".into(), 0);
-        }
-        assert!(production::refresh_obsolete(&s.rules, &mut s.game, city).unwrap());
-        assert!(s.game.cities.get(city).unwrap().production.is_none());
-        assert_eq!(
-            serde_json::to_value(
-                s.game
-                    .cities
-                    .get(city)
-                    .unwrap()
-                    .production_bank
-                    .investment(&item)
-            )
-            .unwrap(),
-            original
-        );
-        let before = s.snapshot_json().unwrap();
-        assert!(production::select(&s.rules, &mut s.game, city, item.clone()).is_err());
-        assert_eq!(s.snapshot_json().unwrap(), before);
-        let restored = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
-        assert_eq!(restored.snapshot_json().unwrap(), before);
-    }
+            .production_bank
+            .investment(&source),
+    )
+    .unwrap();
+    let player = s.game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(["pottery".into(), "apprenticeship".into()]);
+    player.resources.insert("iron".into(), 19);
+    s.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .overflow = 100;
+
+    production::add(&s.rules, &mut s.game, city, 200).unwrap();
+
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.production.as_ref(), Some(&source));
+    assert_eq!(
+        serde_json::to_value(c.production_bank.investment(&source)).unwrap(),
+        original
+    );
+    assert!(c.production_bank.investment(&next).is_none());
+    assert_eq!(c.production_bank.overflow, 0);
+    assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 19);
+    let snapshot = s.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
 }
 
 fn enable_land_formations(s: &mut Simulator, actor: PlayerId, city: CityId) {
@@ -854,6 +742,51 @@ fn enable_land_formations(s: &mut Simulator, actor: PlayerId, city: CityId) {
         .unwrap()
         .civics
         .extend(["nationalism".into(), "mobilization".into()]);
+}
+
+#[test]
+fn ready_obsolete_front_can_deploy_when_successor_training_fails() {
+    let (mut s, actor, city, _) = fixture();
+    Arc::make_mut(&mut s.rules)
+        .units
+        .get_mut("swordsman")
+        .unwrap()
+        .obsolete_technology = Some("pottery".into());
+    unlock(&mut s, actor, "swordsman");
+    let source = Production::Unit("swordsman".into());
+    production::select(&s.rules, &mut s.game, city, source.clone()).unwrap();
+    let cost = query::production_cost_in_city(&s.rules, &s.game, city, &source).unwrap();
+    production::add(&s.rules, &mut s.game, city, cost).unwrap();
+    let player = s.game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(["pottery".into(), "apprenticeship".into()]);
+    player.resources.insert("iron".into(), 19);
+
+    production::add(&s.rules, &mut s.game, city, 200).unwrap();
+    assert_eq!(production::progress(&s.game, city), cost);
+    assert!(engine::complete_city_production(
+        &s.rules,
+        &mut s.game,
+        city,
+        &mut Vec::new()
+    ));
+    assert!(
+        s.game
+            .units
+            .iter()
+            .any(|(_, unit)| unit.owner == actor && unit.kind == "swordsman")
+    );
+    assert!(
+        s.game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .investment(&source)
+            .is_none()
+    );
+    assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 19);
 }
 
 #[test]
@@ -997,7 +930,7 @@ fn observed_successors_keep_city_discounts_and_purchase_quotes_local() {
 }
 
 #[test]
-fn existing_migration_keeps_formation_work_and_historical_payment() {
+fn rollover_overwrites_banked_successor_and_debits_full_formation_cost() {
     let (mut s, actor, city, _) = fixture();
     enable_land_formations(&mut s, actor, city);
     unlock(&mut s, actor, "swordsman");
@@ -1005,37 +938,35 @@ fn existing_migration_keeps_formation_work_and_historical_payment() {
     let next = Production::Unit(UnitOrder::new("man_at_arms", UnitFormation::CorpsOrFleet));
     production::select(&s.rules, &mut s.game, city, old.clone()).unwrap();
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
-    s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
+    let player = s.game.players.get_mut(actor).unwrap();
+    player
         .technologies
-        .insert("apprenticeship".into());
-    // An older commitment already paid the full stock amount.
-    let city_bank = &mut s.game.cities.get_mut(city).unwrap().production_bank;
-    city_bank
-        .investments
-        .iter_mut()
-        .find(|entry| entry.item == old)
-        .unwrap()
-        .upfront_resources
-        .insert("iron".into(), 40);
-    *s.game
-        .players
-        .get_mut(actor)
-        .unwrap()
-        .resources
-        .get_mut("iron")
-        .unwrap() -= 10;
-    let stock = s.game.players.get(actor).unwrap().resources.clone();
-    assert!(production::refresh_obsolete(&s.rules, &mut s.game, city).unwrap());
+        .extend(["apprenticeship".into(), "replaceable_parts".into()]);
+    player.resources.insert("iron".into(), 25);
+    let bank = &mut s.game.cities.get_mut(city).unwrap().production_bank;
+    bank.overflow = 100;
+    bank.investments.push(production::ProductionInvestment {
+        item: next.clone(),
+        invested: 999,
+        upfront_resources: [("iron".into(), 30)].into(),
+        started_turn: s.game.turn,
+    });
+
+    production::add(&s.rules, &mut s.game, city, 200).unwrap();
+
     let c = s.game.cities.get(city).unwrap();
     assert_eq!(c.production, Some(next.clone()));
-    assert!(c.production_bank.investment(&old).is_none());
+    let source = c.production_bank.investment(&old).unwrap();
+    assert_eq!(source.invested, -300);
+    assert_eq!(source.upfront_resources["iron"], 30);
     let entry = c.production_bank.investment(&next).unwrap();
-    assert_eq!(entry.invested, 123);
-    assert_eq!(entry.upfront_resources["iron"], 40);
-    assert_eq!(s.game.players.get(actor).unwrap().resources, stock);
+    assert_eq!(entry.invested, 423);
+    assert_eq!(entry.upfront_resources["iron"], 25);
+    assert_eq!(c.production_bank.overflow, 0);
+    assert_eq!(s.game.players.get(actor).unwrap().resources["iron"], 0);
+    let snapshot = s.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), snapshot);
 }
 
 #[test]
@@ -1106,7 +1037,6 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
                 started_turn: s.game.turn,
             });
         }
-        let started_turn = bank.investment(&old).unwrap().started_turn;
         let before = serde_json::to_value(&bank.investments).unwrap();
 
         next_activation(&mut s, actor);
@@ -1116,27 +1046,164 @@ fn owner_activation_migrates_selected_corps_past_hard_obsolete_successor() {
         let stock = &s.game.players.get(actor).unwrap().resources;
         assert_eq!(stock["iron"], iron, "{case:?}");
         assert!(bank.investment(&skipped).is_none(), "{case:?}");
-        if case == Case::Funded {
-            assert_eq!(c.production.as_ref(), Some(&next));
-            assert!(bank.investment(&old).is_none());
-            let investment = bank.investment(&next).unwrap();
-            assert!(investment.invested >= 123);
-            assert_eq!(investment.started_turn, started_turn);
-            assert_eq!(
-                investment.upfront_resources,
-                [("iron".into(), 30), ("niter".into(), 30)].into()
-            );
-            assert_eq!(stock["niter"], 0);
-        } else {
-            assert!(c.production.is_none(), "{case:?}");
-            assert_eq!(
-                serde_json::to_value(&bank.investments).unwrap(),
-                before,
-                "{case:?}"
-            );
-            assert_eq!(stock["niter"], niter, "{case:?}");
+        match case {
+            Case::Funded | Case::AlreadyBanked | Case::InsufficientStock => {
+                assert_eq!(
+                    c.production.as_ref(),
+                    (case != Case::InsufficientStock).then_some(&next)
+                );
+                assert!(bank.invested(&old) < 0);
+                let investment = bank.investment(&next).unwrap();
+                assert_eq!(investment.invested, 123 - bank.invested(&old));
+                assert_eq!(
+                    investment.upfront_resources,
+                    [("niter".into(), niter)].into()
+                );
+                assert_eq!(stock["niter"], 0);
+            }
+            Case::MissingIntermediateUnlock | Case::Cycle => {
+                assert!(c.production.is_none(), "{case:?}");
+                assert_eq!(
+                    serde_json::to_value(&bank.investments).unwrap(),
+                    before,
+                    "{case:?}"
+                );
+                assert_eq!(stock["niter"], niter, "{case:?}");
+            }
         }
     }
+}
+
+#[test]
+fn civil_engineering_reconciles_battering_ram_and_siege_tower_production() {
+    for (kind, technologies, expected) in [
+        (
+            "battering_ram",
+            &["machinery", "sanitation"][..],
+            Some("medic"),
+        ),
+        ("siege_tower", &["sanitation"][..], Some("medic")),
+        (
+            "battering_ram",
+            &["machinery", "sanitation", "combustion"][..],
+            Some("supply_convoy"),
+        ),
+        ("battering_ram", &["machinery"][..], Some("battering_ram")),
+        ("battering_ram", &["sanitation"][..], None),
+    ] {
+        let (mut s, actor, city, _) = fixture();
+        unlock(&mut s, actor, kind);
+        let old = Production::Unit(kind.into());
+        production::select(&s.rules, &mut s.game, city, old.clone()).unwrap();
+        production::add(&s.rules, &mut s.game, city, 123).unwrap();
+        let original = s
+            .game
+            .cities
+            .get(city)
+            .unwrap()
+            .production_bank
+            .investment(&old)
+            .unwrap()
+            .clone();
+        let player = s.game.players.get_mut(actor).unwrap();
+        player
+            .technologies
+            .extend(technologies.iter().map(|key| (*key).into()));
+        let stock = player.resources.clone();
+
+        engine::grant_research(&s.rules, &mut s.game, actor, "civil_engineering", true).unwrap();
+        configuration_fixture::repair(&mut s, actor);
+        assert_eq!(
+            s.game.cities.get(city).unwrap().production.as_ref(),
+            Some(&old)
+        );
+
+        production::add(&s.rules, &mut s.game, city, 200).unwrap();
+
+        let c = s.game.cities.get(city).unwrap();
+        let next = expected.map(|key| Production::Unit(key.into()));
+        assert_eq!(c.production, next, "{kind}, {technologies:?}");
+        let source = c.production_bank.investment(&old).unwrap();
+        assert_eq!(source.started_turn, original.started_turn);
+        assert_eq!(source.upfront_resources, original.upfront_resources);
+        if let Some(next) = next.filter(|next| next != &old) {
+            assert_eq!(source.invested, -200);
+            assert_eq!(c.production_bank.invested(&next), original.invested + 200);
+        } else {
+            assert_eq!(source.invested, original.invested);
+        }
+        assert_eq!(s.game.players.get(actor).unwrap().resources, stock);
+    }
+}
+
+#[test]
+fn owner_activation_carries_observation_balloon_production_to_drone() {
+    let (mut s, actor, city, _) = fixture();
+    unlock(&mut s, actor, "observation_balloon");
+    let balloon = Production::Unit("observation_balloon".into());
+    let drone = Production::Unit("drone".into());
+    production::select(&s.rules, &mut s.game, city, balloon.clone()).unwrap();
+    production::add(&s.rules, &mut s.game, city, 123).unwrap();
+    let scout = Production::Unit("scout".into());
+    s.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: scout.clone(),
+            },
+        },
+    )
+    .unwrap();
+    Arc::make_mut(&mut s.rules)
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .wildcard_slots = 1;
+    s.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("code_of_laws".into());
+    configuration_fixture::repair(&mut s, actor);
+    let policy = s
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .policies
+        .iter()
+        .next()
+        .unwrap()
+        .clone();
+    Arc::make_mut(&mut s.rules)
+        .policies
+        .get_mut(&policy)
+        .unwrap()
+        .effects
+        .push(c6_sim::ordinary_content::PolicyEffect::Production(
+            c6_sim::ordinary_content::ProductionSelector::Unit("drone".into()),
+            50,
+        ));
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("computers".into());
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("craftsmanship".into());
+
+    let base = query::city_yields(&s.rules, &s.game, city).production;
+    next_activation(&mut s, actor);
+
+    let c = s.game.cities.get(city).unwrap();
+    assert_eq!(c.production.as_ref(), Some(&drone));
+    assert_eq!(c.production_bank.queue, [scout]);
+    assert_eq!(c.production_bank.invested(&balloon), -base * 3 / 2);
+    let investment = c.production_bank.investment(&drone).unwrap();
+    assert_eq!(
+        investment.invested,
+        123 - c.production_bank.invested(&balloon)
+    );
+    assert!(investment.upfront_resources.is_empty());
 }
 
 #[test]
@@ -1163,7 +1230,6 @@ fn existing_obsolete_field_unit_survives_and_upgrades_normally() {
         .unwrap()
         .technologies
         .insert("gunpowder".into());
-    production::reconcile_unit_availability(&s.rules, &mut s.game, Some(actor));
     assert_eq!(s.game.units.get(unit).unwrap().kind, "warrior");
     refresh_visibility(&s.rules, &mut s.game);
     s.execute(actor, Command::UpgradeUnit { unit }).unwrap();
@@ -1171,7 +1237,7 @@ fn existing_obsolete_field_unit_survives_and_upgrades_normally() {
 }
 
 #[test]
-fn real_research_event_clears_blocked_selection_before_next_policy_decision() {
+fn research_event_reconciles_quest_and_stale_active_order_waits_for_production_credit() {
     let (mut s, actor, city, cs) = fixture();
     issue(&mut s, actor, cs, "warrior");
     production::select(
@@ -1185,6 +1251,11 @@ fn real_research_event_clears_blocked_selection_before_next_policy_decision() {
     engine::grant_research(&s.rules, &mut s.game, actor, "gunpowder", false).unwrap();
     let unit = s.game.players.get(actor).unwrap().units[0];
     s.execute(actor, Command::SkipUnit { unit }).unwrap();
+    assert_eq!(
+        s.game.cities.get(city).unwrap().production,
+        Some(Production::Unit("warrior".into()))
+    );
+    production::add(&s.rules, &mut s.game, city, 200).unwrap();
     assert!(s.game.cities.get(city).unwrap().production.is_none());
     assert_eq!(
         s.game
@@ -1203,7 +1274,7 @@ fn real_research_event_clears_blocked_selection_before_next_policy_decision() {
 }
 
 #[test]
-fn replayed_research_reconciliation_does_not_repeat_migration_or_payment() {
+fn later_production_credits_do_not_repeat_the_rollover_payment() {
     let (mut s, actor, city, _) = fixture();
     unlock(&mut s, actor, "swordsman");
     let rules = Arc::make_mut(&mut s.rules);
@@ -1212,7 +1283,6 @@ fn replayed_research_reconciliation_does_not_repeat_migration_or_payment() {
         .get_mut("swordsman")
         .unwrap()
         .obsolete_technology = Some("pottery".into());
-    // Make the first migration need a different material while retaining old iron.
     rules
         .units
         .get_mut("man_at_arms")
@@ -1222,7 +1292,7 @@ fn replayed_research_reconciliation_does_not_repeat_migration_or_payment() {
         .unwrap()
         .resource = "niter".into();
     let old = Production::Unit("swordsman".into());
-    production::select(&s.rules, &mut s.game, city, old).unwrap();
+    production::select(&s.rules, &mut s.game, city, old.clone()).unwrap();
     production::add(&s.rules, &mut s.game, city, 321).unwrap();
     s.game
         .players
@@ -1230,20 +1300,17 @@ fn replayed_research_reconciliation_does_not_repeat_migration_or_payment() {
         .unwrap()
         .technologies
         .extend(["pottery".into(), "apprenticeship".into()]);
-    production::reconcile_unit_availability(&s.rules, &mut s.game, Some(actor));
+    production::add(&s.rules, &mut s.game, city, 200).unwrap();
+    production::add(&s.rules, &mut s.game, city, 100).unwrap();
     let next = Production::Unit("man_at_arms".into());
     let c = s.game.cities.get(city).unwrap();
-    assert_eq!(c.production, Some(next.clone()));
-    let receipt = &c
-        .production_bank
-        .investment(&next)
-        .unwrap()
-        .upfront_resources;
-    assert_eq!(receipt["iron"], 20);
-    assert_eq!(receipt["niter"], 20);
-    let before = s.snapshot_json().unwrap();
-    production::reconcile_unit_availability(&s.rules, &mut s.game, Some(actor));
-    assert_eq!(s.snapshot_json().unwrap(), before);
+    assert_eq!(c.production.as_ref(), Some(&next));
+    let source = c.production_bank.investment(&old).unwrap();
+    assert_eq!(source.invested, -200);
+    assert_eq!(source.upfront_resources, [("iron".into(), 20)].into());
+    let successor = c.production_bank.investment(&next).unwrap();
+    assert_eq!(successor.invested, 621);
+    assert_eq!(successor.upfront_resources, [("niter".into(), 20)].into());
     assert_eq!(s.game.players.get(actor).unwrap().resources["niter"], 80);
 }
 
@@ -1405,15 +1472,19 @@ fn actual_production_purchase_and_upgrade_fulfill_exact_kind_once() {
 }
 
 #[test]
-fn canonical_round_reconciles_imported_unavailable_production_and_quest() {
+fn round_reconciles_imported_quest_and_leaves_unavailable_production_until_credit() {
     let (mut s, actor, city, cs) = fixture();
     issue(&mut s, actor, cs, "warrior");
     let item = Production::Unit("warrior".into());
     production::select(&s.rules, &mut s.game, city, item.clone()).unwrap();
     production::add(&s.rules, &mut s.game, city, 123).unwrap();
     cutoff(&mut s, actor, "warrior");
-    // Imported/manual research has no event; the round orchestrator reconciles it.
     c6_sim::systems::on_round(&s.rules, &mut s.game);
+    assert_eq!(
+        s.game.cities.get(city).unwrap().production.as_ref(),
+        Some(&item)
+    );
+    production::add(&s.rules, &mut s.game, city, 200).unwrap();
     assert!(s.game.cities.get(city).unwrap().production.is_none());
     assert_eq!(
         s.game
@@ -1549,19 +1620,24 @@ fn superseded_support_queue_rejects_fresh_copies_and_keeps_banked_work() {
     assert_eq!(s.snapshot_json().unwrap(), before);
     s.execute(actor, edit(QueueEdit::RemoveActive)).unwrap();
     assert!(
-        production::queue_head_status(&s.rules, &s.game, city)
+        s.game
+            .cities
+            .get(city)
             .unwrap()
-            .is_err()
-    );
-    assert_eq!(
-        s.game.cities.get(city).unwrap().production_bank.queue,
-        vec![balloon]
+            .production_bank
+            .queue
+            .is_empty()
     );
 
     unlock(&mut banked, actor, "drone");
     assert!(!observed(&banked, actor, &append));
     let swap = edit(QueueEdit::SwapActive { index: 0 });
-    assert!(observed(&banked, actor, &swap));
-    banked.execute(actor, swap).unwrap();
-    assert_eq!(production::progress(&banked.game, city), 123);
+    assert!(!observed(&banked, actor, &swap));
+    assert!(banked.execute(actor, swap).is_err());
+    banked
+        .execute(actor, edit(QueueEdit::RemoveActive))
+        .unwrap();
+    let c = banked.game.cities.get(city).unwrap();
+    assert!(c.production_bank.queue.is_empty());
+    assert_eq!(c.production_bank.invested(&balloon), 123);
 }

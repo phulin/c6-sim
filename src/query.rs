@@ -1881,6 +1881,8 @@ pub fn can_place_district(
 #[derive(Clone, Copy)]
 enum AcquisitionMethod {
     Production,
+    UpdatingUnit,
+    QueuePromotion,
     Selection,
     Queue,
     Purchase { faith: bool },

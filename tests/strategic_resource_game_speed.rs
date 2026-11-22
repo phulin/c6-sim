@@ -346,7 +346,7 @@ fn queued_resume_preserves_current_and_legacy_receipts_after_reload() {
 }
 
 #[test]
-fn production_refresh_pays_the_speed_adjusted_successor_and_records_it_once() {
+fn production_rollover_pays_the_speed_adjusted_successor_and_records_it_once() {
     for (speed, cost, _, _) in [PROFILES[1], PROFILES[4]] {
         let (mut sim, actor, city) = fixture(speed);
         let warrior = unit("warrior");
@@ -355,18 +355,27 @@ fn production_refresh_pays_the_speed_adjusted_successor_and_records_it_once() {
         production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
         unlock_swordsman(&mut sim, actor);
         set_iron(&mut sim, actor, cost - 1);
-        assert!(!production::refresh_obsolete(&sim.rules, &mut sim.game, city).unwrap());
-        assert_eq!(sim.game.cities.get(city).unwrap().production, Some(warrior));
+        production::add(&sim.rules, &mut sim.game, city, 100).unwrap();
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().production.as_ref(),
+            Some(&warrior)
+        );
         assert_eq!(iron(&sim, actor), cost - 1);
         set_iron(&mut sim, actor, cost);
-        assert!(production::refresh_obsolete(&sim.rules, &mut sim.game, city).unwrap());
-        assert!(!production::refresh_obsolete(&sim.rules, &mut sim.game, city).unwrap());
+        production::add(&sim.rules, &mut sim.game, city, 100).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 100).unwrap();
         let current = sim.game.cities.get(city).unwrap();
         assert_eq!(current.production.as_ref(), Some(&swordsman));
         let investment = current.production_bank.investment(&swordsman).unwrap();
         assert_eq!(investment.upfront_resources["iron"], cost);
-        assert_eq!(investment.invested, 123);
+        assert_eq!(investment.invested, 423);
+        assert_eq!(current.production_bank.invested(&warrior), -100);
         assert_eq!(iron(&sim, actor), 0);
+        sim.execute(actor, train(city, warrior)).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 40).unwrap();
+        assert_eq!(production::progress(&sim.game, city), -60);
+        production::add(&sim.rules, &mut sim.game, city, 100).unwrap();
+        assert_eq!(production::progress(&sim.game, city), 40);
     }
 }
 

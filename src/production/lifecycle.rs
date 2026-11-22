@@ -3,7 +3,7 @@ use crate::{
     civilization::{ContentKind, replacement_for},
     ids::{CityId, DistrictId},
     model::{District, Game, Player, UnitOrder},
-    rules::{Ruleset, UnitClass, UnitDef},
+    rules::Ruleset,
 };
 use std::collections::BTreeSet;
 
@@ -61,13 +61,40 @@ pub fn plan_start_or_resume(
     city: CityId,
     item: Production,
 ) -> Result<SelectionPlan, String> {
+    plan_selection(rules, game, city, item, false)
+}
+
+pub(super) fn plan_queue_activation(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: Production,
+) -> Result<SelectionPlan, String> {
+    plan_selection(rules, game, city, item, true)
+}
+
+fn plan_selection(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: Production,
+    from_queue: bool,
+) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
-    let payment = crate::query::selection_payment(rules, game, city, &item)?;
+    let from_unit_queue = from_queue && matches!(item, Production::Unit(_));
+    let payment = if from_unit_queue {
+        crate::query::construction::queue_unit_payment(rules, game, city, &item)?
+    } else {
+        crate::query::selection_payment(rules, game, city, &item)?
+    };
     let owner = c.owner;
-    let existing = c.production_bank.investment(&item).is_some();
+    let existing = c
+        .production_bank
+        .investment(&item)
+        .is_some_and(|entry| entry.invested >= 0 && (!from_unit_queue || entry.invested > 0));
     let finite = !continuous(rules, &item);
     let cost_basis = if !existing && finite {
         Some(
@@ -204,17 +231,22 @@ pub(super) fn apply_investment(
                 crate::canals::place_sides(rules, game, city, plan);
             }
         }
-        game.cities
-            .get_mut(city)
-            .unwrap()
-            .production_bank
+        let bank = &mut game.cities.get_mut(city).unwrap().production_bank;
+        if let Some(entry) = bank
             .investments
-            .push(ProductionInvestment {
+            .iter_mut()
+            .find(|entry| &entry.item == item)
+        {
+            entry.upfront_resources = upfront_resources;
+            entry.started_turn = game.turn;
+        } else {
+            bank.investments.push(ProductionInvestment {
                 item: item.clone(),
                 invested: 0,
                 upfront_resources,
                 started_turn: game.turn,
             });
+        }
         SelectionChange::Started { placed }
     }
 }
@@ -315,14 +347,9 @@ fn add_credit(
         crate::fortifications::credit(rules, game, city, amount)?;
         return Ok(amount);
     }
-    let selection_changed = reconcile_city_unit_availability(rules, game, city)?;
-    let percent = percent.map(|quoted| {
-        if selection_changed {
-            crate::query::production_percent(rules, game, city)
-        } else {
-            quoted
-        }
-    });
+    if let Some(credited) = update_unit_progress(rules, game, city, base)? {
+        return Ok(credited);
+    }
     let c = game.cities.get(city).unwrap();
     let selected = c
         .production
@@ -523,170 +550,156 @@ pub fn sabotage(game: &mut Game, city: CityId) {
     }
 }
 
-/// Preserve the existing deterministic successor migration and payment profile.
-/// If migration cannot proceed and the current kind is unavailable, clear only
-/// selection. Its banked work and historical payment require external reselection.
-pub fn refresh_obsolete(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<bool, String> {
-    if migrate_successor(rules, game, city)? {
-        return Ok(true);
-    }
-    let c = game.cities.get(city).ok_or("unknown production city")?;
-    let Some(Production::Unit(order)) = c.production.as_ref() else {
-        return Ok(false);
-    };
-    let player = game
-        .players
-        .get(c.owner)
-        .ok_or("unknown production owner")?;
-    let available = crate::unit_economy::availability(rules, player, order.as_str())
-        .ok_or("unknown production unit")?;
-    if available.can_train() {
-        return Ok(false);
-    }
-    game.cities.get_mut(city).unwrap().production = None;
-    Ok(true)
-}
-
-fn migrate_successor(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<bool, String> {
-    let c = game.cities.get(city).ok_or("unknown production city")?;
-    let Some(Production::Unit(key)) = c.production.as_ref() else {
-        return Ok(false);
-    };
-    let player = game
-        .players
-        .get(c.owner)
-        .ok_or("unknown production owner")?;
-    let Some(next) = migration_target(rules, player, key.as_str()) else {
-        return Ok(false);
-    };
-    let next_order = UnitOrder::new(next, key.formation);
-    let target = Production::Unit(next_order.clone());
-    if c.production_bank.investment(&target).is_some() {
-        return Ok(false);
-    }
-    if crate::query::can_continue_production(rules, game, city, &target).is_err() {
-        return Ok(false);
-    }
-    let previous = c.production.clone().unwrap();
-    let investment = c
-        .production_bank
-        .investment(&previous)
-        .ok_or("selected production has no investment")?;
-    let owner = c.owner;
-    let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
-    let mut payment = crate::formation_production::city_resource_cost_at_speed(
-        &rules.units[next],
-        &next_order,
-        retained,
-        crate::environment::speed_percent(game),
-        crate::formation_production::has_military_academy(rules, game, city),
-    );
-    if let Some(p) = payment.as_mut() {
-        p.amount = (p.amount
-            - investment
-                .upfront_resources
-                .get(&p.resource)
-                .copied()
-                .unwrap_or(0))
-        .max(0);
-    }
-    let stock = &mut game
-        .players
-        .get_mut(owner)
-        .ok_or("unknown production owner")?
-        .resources;
-    if !crate::unit_economy::can_pay(stock, payment.as_ref()) {
-        return Ok(false);
-    }
-    crate::unit_economy::pay_resource(stock, payment.as_ref())?;
-    let c = game.cities.get_mut(city).unwrap();
-    let mut investment = c.production_bank.remove(&previous).unwrap();
-    investment.item = target.clone();
-    if let Some(payment) = payment.filter(|p| p.amount > 0) {
-        let paid = investment
-            .upfront_resources
-            .entry(payment.resource)
-            .or_default();
-        *paid = paid.saturating_add(payment.amount);
-    }
-    c.production_bank.investments.push(investment);
-    c.production = Some(target);
-    Ok(true)
-}
-
-/// For selected military production, pass through unlocked hard-obsolete units.
-/// The first non-obsolete successor still needs the ordinary migration preflight.
-fn migration_target<'r>(rules: &'r Ruleset, player: &Player, source: &str) -> Option<&'r str> {
-    let source_def = rules.units.get(source)?;
-    let in_military_line = |def: &UnitDef| {
-        def.domain == source_def.domain
-            && !matches!(
-                def.class,
-                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-            )
-    };
-    let mut current = source_def;
-    let mut skipped = BTreeSet::new();
-    while let Some(base) = current.upgrades_to.as_deref() {
-        let next = replacement_for(rules, player, ContentKind::Unit, base);
-        let available = crate::unit_economy::availability(rules, player, next)?;
-        let next_def = &rules.units[next];
-        if !available.hard_obsolete {
-            return (skipped.is_empty() || in_military_line(next_def)).then_some(next);
-        }
-        if !available.owned_identity
-            || !available.unlocked
-            || !in_military_line(source_def)
-            || !in_military_line(next_def)
-            || next == source
-            || !skipped.insert(next)
-        {
-            return None;
-        }
-        current = next_def;
-    }
-    None
-}
-
-/// Reconcile only newly unavailable orders here. Ordinary turn settlement owns
-/// opportunistic migration of still-available orders. Replayed research callbacks
-/// cannot advance a second successor or charge its payment again.
-fn reconcile_city_unit_availability(
+/// Production checks the active unit at the point when work arrives.
+fn update_unit_progress(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-) -> Result<bool, String> {
+    base: i32,
+) -> Result<Option<i32>, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
-    if let Some(Production::Unit(order)) = &c.production {
-        let player = game
+    let Some(previous @ Production::Unit(order)) = c.production.as_ref() else {
+        return Ok(None);
+    };
+    if crate::query::construction::check_active_unit_training(rules, game, city, previous).is_ok() {
+        return Ok(None);
+    }
+    let owner = c.owner;
+    let player = game.players.get(owner).ok_or("unknown production owner")?;
+    let account = c
+        .production_bank
+        .investment(previous)
+        .ok_or("selected production has no investment")?;
+    let old_work = account.invested;
+    let Some(next) = migration_target(rules, player, order.as_str()) else {
+        let c = game.cities.get_mut(city).unwrap();
+        c.production = None;
+        c.production_bank.overflow = 0;
+        super::advance_queue(rules, game, city);
+        return Ok(Some(0));
+    };
+    let next_order = UnitOrder::new(next, order.formation);
+    let single = UnitOrder::from(next);
+    let target = Production::Unit(next_order.clone());
+    let target_banked = c.production_bank.invested(&target) > 0;
+    let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
+    let speed = crate::environment::speed_percent(game);
+    let academy = crate::formation_production::has_military_academy(rules, game, city);
+    let def = &rules.units[next];
+    let resource_cost = |order: &UnitOrder| {
+        (player.kind == crate::model::PlayerKind::Major)
+            .then(|| {
+                crate::formation_production::city_resource_cost_at_speed(
+                    def, order, retained, speed, academy,
+                )
+            })
+            .flatten()
+    };
+    let can_train = |item: &Production| {
+        crate::query::construction::truth_can_enqueue(rules, game, city, item).is_ok()
+    };
+    let single_payment = resource_cost(&single);
+    if (next_order.formation != single.formation && !crate::formation_production::eligible(def))
+        || !can_train(&Production::Unit(single))
+        || (!target_banked
+            && !crate::unit_economy::can_pay(&player.resources, single_payment.as_ref()))
+    {
+        game.cities.get_mut(city).unwrap().production_bank.overflow = 0;
+        return Ok(Some(0));
+    }
+    let full_payment = resource_cost(&next_order);
+    let select_target = (next_order.formation == crate::model::UnitFormation::Single
+        || can_train(&target))
+        && (target_banked
+            || crate::unit_economy::can_pay(&player.resources, full_payment.as_ref()));
+    let credited = successor_work(
+        rules,
+        game,
+        city,
+        &next_order,
+        base.saturating_add(c.production_bank.overflow),
+    );
+    let previous = previous.clone();
+    let combined = old_work.saturating_add(credited);
+    let mut upfront_resources = std::collections::BTreeMap::new();
+    if combined > 0
+        && let Some(payment) = full_payment
+        && let Some(balance) = game
             .players
-            .get(c.owner)
-            .ok_or("unknown production owner")?;
-        let available = crate::unit_economy::availability(rules, player, order.as_str())
-            .ok_or("unknown production unit")?;
-        if !available.can_train() {
-            return refresh_obsolete(rules, game, city);
+            .get_mut(owner)
+            .unwrap()
+            .resources
+            .get_mut(&payment.resource)
+    {
+        // The request spends the full formation cost, bounded by the accumulating stockpile.
+        let paid = payment.amount.min(*balance);
+        *balance -= paid;
+        if paid > 0 {
+            upfront_resources.insert(payment.resource, paid);
         }
     }
-    Ok(false)
+    let c = game.cities.get_mut(city).unwrap();
+    let bank = &mut c.production_bank;
+    bank.overflow = 0;
+    bank.investments
+        .iter_mut()
+        .find(|entry| entry.item == previous)
+        .expect("checked source production investment")
+        .invested = old_work.saturating_sub(combined);
+    bank.remove(&target);
+    bank.investments.push(ProductionInvestment {
+        item: target.clone(),
+        invested: combined,
+        upfront_resources,
+        started_turn: game.turn,
+    });
+    c.production = select_target.then_some(target);
+    if !select_target {
+        super::advance_queue(rules, game, city);
+    }
+    Ok(Some(credited))
 }
 
-/// Research events and imported/manual-state round reconciliation share this path.
-pub fn reconcile_unit_availability(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: Option<crate::ids::PlayerId>,
-) {
-    let cities: Vec<_> = game
+fn successor_work(rules: &Ruleset, game: &Game, city: CityId, order: &UnitOrder, base: i32) -> i32 {
+    let total =
+        crate::production_rules::adapter::unit_order_production_percent(rules, game, city, order)
+            .unwrap_or(-100);
+    let gov = game
         .cities
-        .iter()
-        .filter(|(_, c)| actor.is_none_or(|actor| actor == c.owner))
-        .map(|(city, _)| city)
-        .collect();
-    for city in cities {
-        reconcile_city_unit_availability(rules, game, city)
-            .expect("valid unit production selection and investment");
+        .get(city)
+        .and_then(|c| game.players.get(c.owner))
+        .and_then(Player::active_government)
+        .and_then(|key| rules.governments.get(key))
+        .map_or(0, |def| i64::from(def.abilities.unit_production_percent));
+    // Convert between the bank's hundredths and the native eight fractional bits.
+    let fixed = (i128::from(base) * 256 + 50) / 100;
+    let mul = |work: i128, percent: i64| {
+        let factor = (100 + i128::from(percent)).max(0) * 256 / 100;
+        work.saturating_mul(factor) / 256
+    };
+    let credited = mul(mul(fixed, total - gov), gov);
+    (credited.saturating_mul(100).saturating_add(128) / 256).min(i128::from(i32::MAX)) as i32
+}
+
+/// Try the deepest consecutively researched owner-resolved successor. Trainability
+/// and full rank admission are checked only after selecting the destination.
+fn migration_target<'r>(rules: &'r Ruleset, player: &Player, source: &str) -> Option<&'r str> {
+    let mut current = rules.units.get(source)?;
+    let mut visited = BTreeSet::new();
+    let mut candidate = None;
+    while let Some(base) = current.upgrades_to.as_deref() {
+        let next = replacement_for(rules, player, ContentKind::Unit, base);
+        if next == source || !visited.insert(next) {
+            return None;
+        }
+        let available = crate::unit_economy::availability(rules, player, next)?;
+        if !available.unlocked {
+            break;
+        }
+        candidate = Some(next);
+        current = &rules.units[next];
     }
+    candidate
 }
 
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {

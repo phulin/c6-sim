@@ -477,14 +477,17 @@ fn snapshot_preserves_investments_payment_receipts_and_capture_clears_only_selec
 }
 
 #[test]
-fn malformed_bank_rejects_negative_and_duplicate_investments() {
-    let item = Production::Unit("scout".into());
+fn bank_allows_signed_unit_work_and_rejects_negative_buildings_and_duplicates() {
+    let unit = Production::Unit("scout".into());
     let mut bank = ProductionBank::default();
     assert!(bank.credit(None, -1).is_err());
-    bank.investments.push(entry(item.clone(), -1));
+    bank.investments.push(entry(unit.clone(), -1));
+    assert!(bank.validate().is_ok());
+    bank.investments
+        .push(entry(Production::Building("monument".into()), -1));
     assert!(bank.validate().is_err());
-    bank.investments[0].invested = 1;
-    bank.investments.push(entry(item, 2));
+    bank.investments.pop();
+    bank.investments.push(entry(unit, 2));
     assert!(bank.validate().is_err());
 }
 
@@ -630,9 +633,10 @@ fn owner_activation_migrates_an_unlocked_unit_and_pays_for_the_successor() {
     let c = sim.game.cities.get(city).unwrap();
     let successor = Production::Unit(target.into());
     assert_eq!(c.production.as_ref(), Some(&successor));
-    assert!(c.production_bank.investment(&warrior).is_none());
+    let source_work = c.production_bank.invested(&warrior);
+    assert!(source_work < 0);
     let investment = c.production_bank.investment(&successor).unwrap();
-    assert!(investment.invested >= 101);
+    assert_eq!(investment.invested, 101 - source_work);
     assert_eq!(
         investment.upfront_resources[&payment.resource],
         payment.amount

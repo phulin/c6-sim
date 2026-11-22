@@ -37,6 +37,7 @@ pub struct ProductionBank {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProductionInvestment {
     pub item: Production,
+    /// Hundredths of a Production point. Unit rollover can leave signed work.
     pub invested: i32,
     /// Historical acquisition payment. Resuming never charges it again.
     pub upfront_resources: BTreeMap<Key, i32>,
@@ -173,7 +174,9 @@ impl ProductionBank {
             return Err("invalid pending Wonder salvage".into());
         }
         for (index, entry) in self.investments.iter().enumerate() {
-            if entry.invested < 0 || entry.upfront_resources.values().any(|amount| *amount <= 0) {
+            if (entry.invested < 0 && !matches!(entry.item, Production::Unit(_)))
+                || entry.upfront_resources.values().any(|amount| *amount <= 0)
+            {
                 return Err("invalid production investment amount".into());
             }
             if self.investments[..index]

@@ -2087,18 +2087,30 @@ pub(crate) fn has_unit_order_for_quest(
 }
 
 fn new_unit_commitment(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
-    let invested = city.production_bank.investment(item).is_some();
+    let invested = city
+        .production_bank
+        .investment(item)
+        .map(|entry| entry.invested);
     match method {
-        AcquisitionMethod::Production => false,
+        AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit => false,
         AcquisitionMethod::Purchase { .. } => true,
-        AcquisitionMethod::Selection => !invested,
+        AcquisitionMethod::Selection => invested.is_none_or(|work| work < 0),
+        AcquisitionMethod::QueuePromotion => invested.unwrap_or(0) <= 0,
         // A banked investment covers one order. Further copies need fresh admission.
         AcquisitionMethod::Queue => {
-            !invested
+            invested.is_none_or(|work| work < 0)
                 || city.production.as_ref() == Some(item)
                 || city.production_bank.queue.contains(item)
         }
     }
+}
+
+fn checks_unit_supersession(city: &City, item: &Production, method: AcquisitionMethod) -> bool {
+    new_unit_commitment(city, item, method)
+        || matches!(
+            method,
+            AcquisitionMethod::UpdatingUnit | AcquisitionMethod::QueuePromotion
+        )
 }
 
 /// A catalog unit has passed owner availability and prerequisites.
@@ -2161,8 +2173,10 @@ fn eligibility(
                 (
                     UnitAcquisition::PurchaseOnly,
                     AcquisitionMethod::Production
+                    | AcquisitionMethod::UpdatingUnit
                     | AcquisitionMethod::Selection
-                    | AcquisitionMethod::Queue,
+                    | AcquisitionMethod::Queue
+                    | AcquisitionMethod::QueuePromotion,
                 ) => {
                     return Err("unit is available only through purchase".into());
                 }
@@ -2172,7 +2186,10 @@ fn eligibility(
             // Selected orders finish even if capacity falls. Switching away retains the
             // bank but resuming is a new selection; simultaneous orders do not reserve slots.
             if d.can_trade
-                && !matches!(method, AcquisitionMethod::Production)
+                && !matches!(
+                    method,
+                    AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit
+                )
                 && facts.trader_capacity_available != Some(true)
             {
                 return Err("trader capacity reached".into());
@@ -2217,7 +2234,7 @@ fn eligibility(
             }
             let new_commitment = new_unit_commitment(c, item, method);
             let retained = cf.resource_retained_percent.unwrap_or(100);
-            if new_commitment {
+            if checks_unit_supersession(c, item, method) {
                 let derive = || {
                     unit_economy::fundable_training_successors(
                         content,
@@ -2241,7 +2258,7 @@ fn eligibility(
                 }) {
                     return Err("unit superseded by a strategically affordable successor".into());
                 }
-                if !matches!(method, AcquisitionMethod::Queue) {
+                if new_commitment && !matches!(method, AcquisitionMethod::Queue) {
                     assessment.resource_payment =
                         crate::formation_production::city_resource_cost_at_speed(
                             d,
@@ -2904,7 +2921,7 @@ fn truth_acquisition_assessment(
     let content = ContentAccess::new(rules, player);
     let speed_percent = crate::environment::speed_percent(game);
     let successors = if let Production::Unit(order) = item
-        && new_unit_commitment(c, item, method)
+        && checks_unit_supersession(c, item, method)
     {
         let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
         let has_academy = crate::formation_production::has_military_academy(rules, game, city);
@@ -2925,7 +2942,10 @@ fn truth_acquisition_assessment(
         &quotes,
         city,
         orders.clone(),
-        matches!(method, AcquisitionMethod::Production),
+        matches!(
+            method,
+            AcquisitionMethod::Production | AcquisitionMethod::UpdatingUnit
+        ),
     )
     .ok_or("unknown city")?;
     if matches!(item, Production::District { .. })
@@ -3089,6 +3109,25 @@ pub(super) fn truth_selection_payment(
 ) -> Result<Option<ResourcePayment>, String> {
     truth_acquisition_assessment(rules, game, city, item, AcquisitionMethod::Selection)
         .map(|assessment| assessment.resource_payment)
+}
+
+pub(crate) fn queue_unit_payment(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> Result<Option<ResourcePayment>, String> {
+    truth_acquisition_assessment(rules, game, city, item, AcquisitionMethod::QueuePromotion)
+        .map(|assessment| assessment.resource_payment)
+}
+
+pub(crate) fn check_active_unit_training(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> Result<(), String> {
+    truth_can_acquire(rules, game, city, item, AcquisitionMethod::UpdatingUnit)
 }
 
 pub(crate) fn truth_can_enqueue(
@@ -3423,6 +3462,13 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         }
         let edit_queue = |edit| Command::EditProductionQueue { city: *city, edit };
         let queue = &c.production_bank.queue;
+        let queue_method = |item: &Production| {
+            if matches!(item, Production::Unit(_)) {
+                AcquisitionMethod::QueuePromotion
+            } else {
+                AcquisitionMethod::Selection
+            }
+        };
         let mut queue_edits = Vec::new();
         if c.production.is_some() {
             queue_edits.push(edit_queue(QueueEdit::RemoveActive));
@@ -3431,8 +3477,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             queue_edits.push(edit_queue(QueueEdit::Remove { index }));
             let item = &queue[usize::from(index)];
             if can_swap_active(rules, c, item)
-                && let Ok(assessment) =
-                    eligibility(&context, item, AcquisitionMethod::Selection, None)
+                && let Ok(assessment) = eligibility(&context, item, queue_method(item), None)
                 && assessment.uncertain.is_none()
             {
                 queue_edits.push(edit_queue(QueueEdit::SwapActive { index }));
@@ -3445,7 +3490,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         }
         if c.production.is_none()
             && let Some(head) = queue.first()
-            && let Ok(assessment) = eligibility(&context, head, AcquisitionMethod::Selection, None)
+            && let Ok(assessment) = eligibility(&context, head, queue_method(head), None)
             && assessment.uncertain.is_none()
         {
             queue_edits.push(edit_queue(QueueEdit::Retry));
@@ -3531,7 +3576,10 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
                         city: *city,
                         production: item.clone(),
                     },
-                    AcquisitionMethod::Production | AcquisitionMethod::Queue => {
+                    AcquisitionMethod::Production
+                    | AcquisitionMethod::UpdatingUnit
+                    | AcquisitionMethod::Queue
+                    | AcquisitionMethod::QueuePromotion => {
                         unreachable!("handled outside the selection and purchase choices")
                     }
                     AcquisitionMethod::Purchase { faith } => {

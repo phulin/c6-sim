@@ -1,7 +1,7 @@
 //! Saved future orders share the city's existing placement and investment lifecycle.
 use super::{
     SelectionPlan, apply_investment, apply_selection, continuous, placed_district,
-    plan_start_or_resume,
+    plan_queue_activation, plan_start_or_resume,
 };
 use crate::{
     ids::CityId,
@@ -195,7 +195,7 @@ pub(crate) fn plan_queue_edit(
             Ok(QueuePlan::SwapActive {
                 city,
                 index,
-                selection: plan_start_or_resume(rules, game, city, item.clone())?,
+                selection: plan_queue_activation(rules, game, city, item.clone())?,
             })
         }
         QueueEdit::Retry => Ok(QueuePlan::Retry {
@@ -268,7 +268,7 @@ fn plan_head(rules: &Ruleset, game: &Game, city: CityId) -> Result<Option<Select
     c.production_bank
         .queue
         .first()
-        .map(|item| plan_start_or_resume(rules, game, city, item.clone()))
+        .map(|item| plan_queue_activation(rules, game, city, item.clone()))
         .transpose()
 }
 
@@ -282,11 +282,23 @@ fn start_head(rules: &Ruleset, game: &mut Game, city: CityId, selection: Selecti
     apply_selection(rules, game, selection);
 }
 
-/// When idle, attempt only the first saved directive. An unavailable order
-/// stays queued for an explicit edit or a later retry.
+/// Waiting units pass ordinary training checks when they reach the front.
 pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
-    if let Ok(Some(selection)) = plan_head(rules, game, city) {
-        start_head(rules, game, city, selection);
+    loop {
+        match plan_head(rules, game, city) {
+            Ok(Some(selection)) => {
+                start_head(rules, game, city, selection);
+                return;
+            }
+            Err(_) => {
+                let c = game.cities.get_mut(city).unwrap();
+                if !matches!(c.production_bank.queue.first(), Some(Production::Unit(_))) {
+                    return;
+                }
+                c.production_bank.queue.remove(0);
+            }
+            Ok(None) => return,
+        }
     }
 }
 

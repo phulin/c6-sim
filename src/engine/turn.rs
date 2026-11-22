@@ -238,11 +238,6 @@ fn settle_cities_and_income(
         if crate::production::blocked_project_order(rules, game, id) {
             game.cities.get_mut(id).unwrap().production = None;
             events.push(format!("City {} production became unavailable", id.0));
-        } else if game.cities.contains(id)
-            && crate::production::refresh_obsolete(rules, game, id)
-                .expect("valid production investment")
-        {
-            events.push(format!("City {} updated its unit production", id.0));
         }
         // Recheck an idle head after settling income, environment and availability.
         crate::production::advance_queue(rules, game, id);
