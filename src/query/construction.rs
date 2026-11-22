@@ -298,13 +298,10 @@ fn city_facts<'a>(
     let (rules, game) = (quotes.rules, quotes.game);
     game.cities.get(city)?;
     let city_quotes = quotes.for_city(city);
-    let mut facts = CityConstructionFacts {
-        resource_retained_percent: Some(unit_economy::adapter::acquisition_retained_percent(
-            game, city,
-        )),
-        extra_specialty_districts: extra_specialty_districts(game, city),
-        ..Default::default()
-    };
+    let mut unit_recruitment = Vec::new();
+    let mut building_restrictions = Vec::new();
+    let mut project_restrictions = Vec::new();
+    let mut prices = Vec::new();
     // The observation catalog groups all formations of each unit kind.
     let mut last_unit_gate = None::<(&str, Result<(), String>)>;
     let wall_upgrade = OnceCell::new();
@@ -324,26 +321,24 @@ fn city_facts<'a>(
                     .clone()
                     .and_then(|()| crate::formation_production::gate(rules, game, city, k));
                 let quote = recruitment.is_ok();
-                facts.unit_recruitment.insert(k.clone(), recruitment);
+                unit_recruitment.push((k.clone(), recruitment));
                 quote.then(|| PurchaseItem::Unit(k.clone()))
             }
             Production::Building(k) => {
-                facts.building_restrictions.insert(
+                building_restrictions.push((
                     k.clone(),
                     building_gate(rules, game, city, k, &wall_upgrade),
-                );
+                ));
                 Some(PurchaseItem::Building(k.clone()))
             }
             Production::Project(k) => {
-                facts
-                    .project_restrictions
-                    .insert(k.clone(), project_gate(rules, game, city, k));
+                project_restrictions.push((k.clone(), project_gate(rules, game, city, k)));
                 None
             }
             _ => None,
         };
         if let Some(key) = key {
-            facts.prices.insert(
+            prices.push((
                 key,
                 PurchasePrices {
                     gold: city_quotes
@@ -353,10 +348,22 @@ fn city_facts<'a>(
                         .as_ref()
                         .and_then(|quotes| quotes.cost(item, true)),
                 },
-            );
+            ));
         }
     }
-    Some(facts)
+    // The observation catalog is already in key order within each map.
+    // Collect the entries at once so the maps can be built in bulk.
+    Some(CityConstructionFacts {
+        resource_retained_percent: Some(unit_economy::adapter::acquisition_retained_percent(
+            game, city,
+        )),
+        extra_specialty_districts: extra_specialty_districts(game, city),
+        unit_recruitment: unit_recruitment.into_iter().collect(),
+        building_restrictions: building_restrictions.into_iter().collect(),
+        project_restrictions: project_restrictions.into_iter().collect(),
+        prices: prices.into_iter().collect(),
+        ..Default::default()
+    })
 }
 
 fn extra_specialty_districts(game: &Game, city: CityId) -> u32 {
@@ -1068,15 +1075,20 @@ struct ConstructionContext<'a> {
     speed_percent: u32,
     /// Admission only projects facts for the requested order and these candidates.
     fundable_successors: Option<&'a [UnitOrder]>,
-    district_discovery: Option<&'a DistrictDiscovery<'a>>,
+    district_discovery: Option<&'a CityDistrictDiscovery<'a>>,
 }
 
 struct DistrictDiscovery<'a> {
-    unlocked: BTreeMap<&'a str, &'a DistrictDef>,
+    unlocked: BTreeMap<&'a str, DisclosedDistrict<'a>>,
     hallstatt: bool,
     religious_convert: bool,
     preserve_feature: bool,
     specialty_capacity_bonus: usize,
+}
+
+struct DisclosedDistrict<'a> {
+    def: &'a DistrictDef,
+    family: Option<&'a str>,
 }
 
 impl<'a> DistrictDiscovery<'a> {
@@ -1091,12 +1103,56 @@ impl<'a> DistrictDiscovery<'a> {
                     kind.as_str() != "city_center"
                         && district_unlock(content, kind, &def.requirements).is_ok()
                 })
-                .map(|(kind, def)| (kind.as_str(), def))
+                .map(|(kind, def)| {
+                    let family =
+                        civilization::infrastructure::root(rules, ContentKind::District, kind).ok();
+                    (kind.as_str(), DisclosedDistrict { def, family })
+                })
                 .collect(),
             hallstatt: has(rules, player, Trait::Hallstatt),
             religious_convert: has(rules, player, Trait::ReligiousConvert),
             preserve_feature: has(rules, player, Trait::NineDragonRiverDelta),
             specialty_capacity_bonus: specialty_district_capacity_bonus(rules, player) as usize,
+        }
+    }
+}
+
+struct CityDistrictDiscovery<'a> {
+    catalog: &'a DistrictDiscovery<'a>,
+    placed: BTreeMap<(PlotId, &'a str), DistrictId>,
+    present_families: BTreeSet<&'a str>,
+    specialty_count: usize,
+}
+
+impl<'a> CityDistrictDiscovery<'a> {
+    fn new(
+        catalog: &'a DistrictDiscovery<'a>,
+        rules: &'a Ruleset,
+        map: &PlacementMap<'a>,
+        city: CityId,
+    ) -> Self {
+        let mut placed = BTreeMap::new();
+        let mut present_families = BTreeSet::new();
+        let mut specialty_count = 0;
+        for (&id, d) in map.districts.iter().filter(|(_, d)| d.city == city) {
+            if d.construction == ConstructionStatus::Placed {
+                // Keep the first district in stable ID order, as a scan would.
+                placed.entry((d.plot, d.kind)).or_insert(id);
+            }
+            if let Ok(family) =
+                civilization::infrastructure::root(rules, ContentKind::District, d.kind)
+            {
+                present_families.insert(family);
+            }
+            if rules.districts.get(d.kind).is_some_and(|def| def.specialty) {
+                specialty_count += 1;
+            }
+        }
+        Self {
+            catalog,
+            placed,
+            present_families,
+            specialty_count,
         }
     }
 }
@@ -1150,8 +1206,10 @@ fn district_placement<'a>(
         ..
     } = *context;
     let (rules, player) = (content.rules, content.player);
-    let def = if let Some(def) = district_discovery.and_then(|d| d.unlocked.get(kind)) {
-        *def
+    let catalog = district_discovery.map(|d| d.catalog);
+    let disclosed = catalog.and_then(|d| d.unlocked.get(kind));
+    let def = if let Some(disclosed) = disclosed {
+        disclosed.def
     } else {
         let def = rules.districts.get(kind).ok_or("unknown district")?;
         district_unlock(content, kind, &def.requirements)?;
@@ -1165,9 +1223,17 @@ fn district_placement<'a>(
         return Err("national park plot protected".into());
     }
     let existing = || map.districts.iter().filter(|(_, d)| d.city == city);
-    if let Some((id, _)) = existing().find(|(_, d)| {
-        d.plot == plot && d.kind == kind && d.construction == ConstructionStatus::Placed
-    }) {
+    let placed = district_discovery.map_or_else(
+        || {
+            existing()
+                .find(|(_, d)| {
+                    d.plot == plot && d.kind == kind && d.construction == ConstructionStatus::Placed
+                })
+                .map(|(&id, _)| id)
+        },
+        |d| d.placed.get(&(plot, kind)).copied(),
+    );
+    if let Some(id) = placed {
         if map.contaminated.contains(&plot) {
             return Err("district construction is contaminated by fallout".into());
         }
@@ -1179,7 +1245,7 @@ fn district_placement<'a>(
         if !bonus && c.production_bank.investments.iter().any(|entry| {
             matches!(&entry.item, Production::Wonder{layout: WonderLayout::Canal(plan),..} if plan.districts.iter().any(|d| d.plot==plot))
         }) { return Err("Canal site belongs to a wonder commitment".into()); }
-        return Ok((Some(*id), def));
+        return Ok((Some(id), def));
     }
     if crate::ordinary_content::government_plaza_district(rules, kind)
         && map.districts.values().any(|d| {
@@ -1195,25 +1261,39 @@ fn district_placement<'a>(
     if !bonus
         && !def.naval_passage
         && kind != "dam"
-        && existing().any(|(_, d)| {
-            civilization::infrastructure::same_family(rules, ContentKind::District, d.kind, kind)
-        })
+        && district_discovery.zip(disclosed).map_or_else(
+            || {
+                existing().any(|(_, d)| {
+                    civilization::infrastructure::same_family(
+                        rules,
+                        ContentKind::District,
+                        d.kind,
+                        kind,
+                    )
+                })
+            },
+            |(d, kind)| {
+                kind.family
+                    .is_some_and(|family| d.present_families.contains(family))
+            },
+        )
     {
         return Err("district already present".into());
     }
     if def.specialty
-        && existing()
-            .filter(|(_, d)| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
-            .count()
-            >= crate::city_economy::specialty_district_cap(c.population)
-                + district_discovery.map_or_else(
-                    || {
-                        civilization::traits::specialty_district_capacity_bonus(rules, player)
-                            as usize
-                    },
-                    |d| d.specialty_capacity_bonus,
-                )
-                + city_facts.extra_specialty_districts as usize
+        && district_discovery.map_or_else(
+            || {
+                existing()
+                    .filter(|(_, d)| rules.districts.get(d.kind).is_some_and(|d| d.specialty))
+                    .count()
+            },
+            |d| d.specialty_count,
+        ) >= crate::city_economy::specialty_district_cap(c.population)
+            + catalog.map_or_else(
+                || civilization::traits::specialty_district_capacity_bonus(rules, player) as usize,
+                |d| d.specialty_capacity_bonus,
+            )
+            + city_facts.extra_specialty_districts as usize
     {
         return Err("specialty district population limit".into());
     }
@@ -1223,19 +1303,19 @@ fn district_placement<'a>(
     use crate::civilization::traits::{Trait, has};
     if def.specialty
         && distance == Some(1)
-        && district_discovery.map_or_else(|| has(rules, player, Trait::Hallstatt), |d| d.hallstatt)
+        && catalog.map_or_else(|| has(rules, player, Trait::Hallstatt), |d| d.hallstatt)
     {
         return Err("Gaul specialty districts cannot adjoin a City Center".into());
     }
     civilization::complete::validate_new_district_owner(
         rules,
         kind,
-        district_discovery.map_or_else(
+        catalog.map_or_else(
             || has(rules, player, Trait::ReligiousConvert),
             |d| d.religious_convert,
         ),
     )?;
-    let preserve_feature = district_discovery.map_or_else(
+    let preserve_feature = catalog.map_or_else(
         || has(rules, player, Trait::NineDragonRiverDelta),
         |d| d.preserve_feature,
     );
@@ -3040,6 +3120,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
         .unwrap_or(ExpeditionDestination::STANDARD);
     let mut out = Vec::new();
     for (city, c, cf) in cities {
+        let city_districts = CityDistrictDiscovery::new(&district_discovery, rules, &map, *city);
         let context = ConstructionContext {
             content: &content,
             city_id: *city,
@@ -3050,12 +3131,12 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             expedition_destination,
             speed_percent: o.game_speed_percent.unwrap_or(100),
             fundable_successors: None,
-            district_discovery: Some(&district_discovery),
+            district_discovery: Some(&city_districts),
         };
         let mut items = Vec::new();
         for &plot in &c.territory {
-            for (&kind, &def) in &district_discovery.unlocked {
-                if !def.naval_passage {
+            for (&kind, district) in &district_discovery.unlocked {
+                if !district.def.naval_passage {
                     items.push(Production::District {
                         kind: kind.into(),
                         plot,
@@ -3319,6 +3400,57 @@ mod tests {
         setup::{GameConfig, StartEra, new_game},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn district_discovery_preserves_placed_order_and_city_limits() {
+        let rules = Ruleset::stock();
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let player = game.players.get(game.active_player).unwrap();
+        let content = ContentAccess::indexed(&rules, player);
+        let catalog = DistrictDiscovery::new(&content);
+        let mut map = truth_map(&game);
+        let city = CityId(0);
+        let plot = PlotId(5);
+        let district = |city, kind, construction| DistrictFacts {
+            layout: &DistrictLayout::SinglePlot,
+            construction,
+            construction_cost: None,
+            city,
+            kind,
+            pillaged: false,
+            buildings: None,
+            plot,
+        };
+        map.districts = BTreeMap::from([
+            (
+                DistrictId(4),
+                district(city, "campus", ConstructionStatus::Placed),
+            ),
+            (
+                DistrictId(2),
+                district(city, "campus", ConstructionStatus::Placed),
+            ),
+            (
+                DistrictId(1),
+                district(city, "campus", ConstructionStatus::Complete),
+            ),
+            (
+                DistrictId(3),
+                district(city, "seowon", ConstructionStatus::Complete),
+            ),
+            (
+                DistrictId(0),
+                district(CityId(1), "campus", ConstructionStatus::Placed),
+            ),
+        ]);
+        let discovery = CityDistrictDiscovery::new(&catalog, &rules, &map, city);
+        assert_eq!(
+            discovery.placed,
+            BTreeMap::from([((plot, "campus"), DistrictId(2))])
+        );
+        assert_eq!(discovery.present_families, BTreeSet::from(["campus"]));
+        assert_eq!(discovery.specialty_count, 4);
+    }
 
     #[test]
     fn observed_purchases_preserve_missing_quotes_and_currency_order() {
