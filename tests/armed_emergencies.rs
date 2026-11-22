@@ -948,6 +948,7 @@ fn betrayal_routes_cancel_without_destroying_traders_and_production_and_wearines
 #[test]
 fn failed_citystate_trade_reward_applies_only_to_routes_to_the_occupied_city() {
     let (rules, mut game) = fixture();
+    game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Diplomacy]);
     let home = city(&mut game, 0, 100);
     let occupied = city(&mut game, 4, 2);
     game.players
@@ -961,7 +962,7 @@ fn failed_citystate_trade_reward_applies_only_to_routes_to_the_occupied_city() {
         .envoys
         .insert(PlayerId(4), 1);
     c6_sim::engine::transfer_city(&rules, &mut game, occupied, PlayerId(0)).unwrap();
-    c::city_captured(&mut game, occupied, PlayerId(4), PlayerId(0));
+    c::city_captured(&rules, &mut game, occupied, PlayerId(4), PlayerId(0));
     let index = propose(&rules, &mut game, 1, 0);
     join_all(&rules, &mut game, index);
     let destination_route = route(&mut game, 0, home, occupied);
@@ -994,7 +995,11 @@ fn military_healing_prize_reaches_activation_recovery_in_target_territory() {
     let liberated = city(&mut game, 1, 10);
     city(&mut game, 0, 200);
     c6_sim::engine::transfer_city(&rules, &mut game, liberated, PlayerId(0)).unwrap();
-    c::city_captured(&mut game, liberated, PlayerId(1), PlayerId(0));
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .diplomatic_victory_points = 1;
+    c::city_captured(&rules, &mut game, liberated, PlayerId(1), PlayerId(0));
     let index = propose(&rules, &mut game, 1, 0);
     join_all(&rules, &mut game, index);
     c::record_emergency_contribution(&mut game, PlayerId(1), PlayerId(0), 5);

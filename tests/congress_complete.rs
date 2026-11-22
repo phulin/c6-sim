@@ -566,6 +566,79 @@ fn scheduled_special_session_never_supplies_policy_votes() {
     assert!(c::pending_decision(&game, PlayerId(1)).is_some());
 }
 #[test]
+fn religious_opportunity_can_be_requested_by_a_victim_or_an_eligible_participant() {
+    let (rules, mut game) = fixture();
+    let victim = PlayerId(0);
+    let sponsor = PlayerId(1);
+    let aggressor = PlayerId(2);
+    let city = game.cities.insert(City {
+        owner: victim,
+        founder: victim,
+        population: 4,
+        ..Default::default()
+    });
+    let lost_faith = game.world.religions.insert(Religion {
+        founder: victim,
+        holy_city: Some(city),
+        ..Default::default()
+    });
+    let imposed_faith = game.world.religions.insert(Religion {
+        founder: aggressor,
+        ..Default::default()
+    });
+    game.players.get_mut(victim).unwrap().religion = Some(lost_faith);
+    game.players.get_mut(victim).unwrap().met.remove(&victim);
+    c6_sim::religion::force_majority(&mut game, city, imposed_faith);
+    c::holy_city_converted(&mut game, city, victim, aggressor, imposed_faith);
+    let request = c::Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
+    let available = |game: &Game, actor| {
+        let advertised = c::observe(&rules, game, actor).commands.contains(&request);
+        assert_eq!(
+            advertised,
+            c::validate(&rules, game, actor, &request).is_ok()
+        );
+        advertised
+    };
+    assert!(available(&game, victim));
+    assert!(!available(&game, aggressor));
+    assert!(!available(&game, sponsor));
+
+    let founded_faith = game.world.religions.insert(Religion {
+        founder: sponsor,
+        ..Default::default()
+    });
+    let player = game.players.get_mut(sponsor).unwrap();
+    player.religion = Some(founded_faith);
+    player.met.remove(&victim);
+    assert!(!available(&game, sponsor));
+    game.players.get_mut(sponsor).unwrap().met.insert(victim);
+    game.diplomacy.relation_mut(sponsor, aggressor).friendship = true;
+    assert!(!available(&game, sponsor));
+    game.diplomacy.relation_mut(sponsor, aggressor).friendship = false;
+    assert!(available(&game, sponsor));
+
+    c6_sim::religion::force_majority(&mut game, city, lost_faith);
+    assert!(!available(&game, sponsor));
+    c6_sim::religion::force_majority(&mut game, city, imposed_faith);
+    let before = game.players.get(sponsor).unwrap().diplomatic_favor;
+    command(
+        &rules,
+        &mut game,
+        sponsor.0,
+        EmergencyCommand::Propose { opportunity: 0 },
+    );
+    assert_eq!(
+        game.players.get(sponsor).unwrap().diplomatic_favor,
+        before - 30
+    );
+    assert_eq!(
+        game.systems.congress.competitions[0].invited,
+        vec![victim, sponsor]
+    );
+    assert!(!available(&game, victim));
+}
+
+#[test]
 fn religious_emergency_needs_sixteen_actual_consecutive_rounds() {
     let (rules, mut game) = fixture();
     let city = game.cities.insert(City {
@@ -584,6 +657,11 @@ fn religious_emergency_needs_sixteen_actual_consecutive_rounds() {
         ..Default::default()
     });
     game.players.get_mut(PlayerId(0)).unwrap().religion = Some(old);
+    let third = game.world.religions.insert(Religion {
+        founder: PlayerId(1),
+        ..Default::default()
+    });
+    game.players.get_mut(PlayerId(1)).unwrap().religion = Some(third);
     c6_sim::religion::force_majority(&mut game, city, new);
     c::holy_city_converted(&mut game, city, PlayerId(0), PlayerId(2), new);
     command(

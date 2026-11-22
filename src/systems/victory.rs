@@ -1,4 +1,6 @@
 use super::*;
+use crate::space_race::{ExpeditionDestination, SpaceRacePhase};
+use std::collections::BTreeMap;
 
 pub(crate) const DIPLOMATIC_VICTORY_POINT_GOAL: u32 = 20;
 
@@ -11,6 +13,139 @@ pub(crate) fn domination_capital_holder(game: &Game, claimant: &Player) -> Optio
         .capital_identity
         .and_then(|identity| game.cities.get(identity.domination_city))
         .map(|city| city.owner)
+}
+
+pub(crate) fn domination_capital_counts<'a>(
+    game: &Game,
+    players: impl IntoIterator<Item = &'a Player>,
+) -> (u32, BTreeMap<PlayerId, u32>) {
+    let mut claimants = 0;
+    let mut counts = BTreeMap::new();
+    for claimant in players.into_iter().filter(|p| is_domination_claimant(p)) {
+        claimants += 1;
+        if let Some(holder) = domination_capital_holder(game, claimant) {
+            *counts.entry(holder).or_default() += 1;
+        }
+    }
+    (claimants, counts)
+}
+
+pub(crate) fn religious_majority_counts(
+    game: &Game,
+    players: impl IntoIterator<Item = PlayerId>,
+) -> BTreeMap<ReligionId, u32> {
+    let mut counts = BTreeMap::new();
+    for id in players {
+        if let Some(faith) = crate::religion::empire_majority(game, id) {
+            *counts.entry(faith).or_default() += 1;
+        }
+    }
+    counts
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ScienceVictoryMilestone {
+    BeforeLaunch,
+    EarthSatellite,
+    MoonLanding,
+    MarsColony,
+    ExoplanetExpeditionLaunched,
+    ExoplanetExpeditionArrived,
+}
+
+impl ScienceVictoryMilestone {
+    pub(crate) fn from_phase(phase: SpaceRacePhase, destination: ExpeditionDestination) -> Self {
+        match phase {
+            SpaceRacePhase::BeforeLaunch => Self::BeforeLaunch,
+            SpaceRacePhase::EarthSatellite => Self::EarthSatellite,
+            SpaceRacePhase::MoonLanding => Self::MoonLanding,
+            SpaceRacePhase::MarsColony => Self::MarsColony,
+            SpaceRacePhase::Expedition(_) if phase.has_arrived_at(destination) => {
+                Self::ExoplanetExpeditionArrived
+            }
+            SpaceRacePhase::Expedition(_) => Self::ExoplanetExpeditionLaunched,
+        }
+    }
+}
+
+fn science_standing(
+    player: &Player,
+    destination: ExpeditionDestination,
+) -> (ScienceVictoryMilestone, u32) {
+    let phase = player.space_race;
+    let progress = match phase {
+        SpaceRacePhase::BeforeLaunch => player.technologies.len() as u32,
+        SpaceRacePhase::Expedition(expedition) => expedition.light_years,
+        _ => 0,
+    };
+    (
+        ScienceVictoryMilestone::from_phase(phase, destination),
+        progress,
+    )
+}
+
+/// Compare the captor with all living majors at the capture event. Each enabled
+/// race uses its own progress measure and shared first place does not qualify.
+pub(crate) fn leads_a_victory(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
+    let living = || major_players(game).filter(|(_, player)| player.alive);
+    let rivals = || living().filter(|(id, _)| *id != actor);
+    let Some(player) = game
+        .players
+        .get(actor)
+        .filter(|player| player.alive && player.kind == PlayerKind::Major)
+    else {
+        return false;
+    };
+    if rivals().next().is_none() {
+        return false;
+    }
+    let enabled = |kind| game.world.victory_conditions.is_enabled(kind);
+    if enabled(VictoryKind::Domination) {
+        let (_, capitals) = domination_capital_counts(game, major_players(game).map(|(_, p)| p));
+        let held = |id| capitals.get(&id).copied().unwrap_or_default();
+        if rivals().all(|(id, _)| held(actor) > held(id)) {
+            return true;
+        }
+    }
+    if enabled(VictoryKind::Science) {
+        let destination = crate::space_race::expedition_destination(game);
+        let standing = science_standing(player, destination);
+        if rivals().all(|(_, rival)| standing > science_standing(rival, destination)) {
+            return true;
+        }
+    }
+    if enabled(VictoryKind::Diplomacy)
+        && rivals()
+            .all(|(_, rival)| player.diplomatic_victory_points > rival.diplomatic_victory_points)
+    {
+        return true;
+    }
+    if enabled(VictoryKind::Culture) {
+        let visiting = crate::culture::visiting_tourists(game, actor);
+        if visiting > 0
+            && rivals().all(|(id, _)| visiting > crate::culture::visiting_tourists(game, id))
+        {
+            return true;
+        }
+    }
+    if enabled(VictoryKind::Religion) && player.religion.is_some() {
+        let conversions = religious_majority_counts(game, living().map(|(id, _)| id));
+        let converted = |player: &Player| {
+            player
+                .religion
+                .and_then(|faith| conversions.get(&faith).copied())
+                .unwrap_or_default()
+        };
+        if rivals().all(|(_, rival)| converted(player) > converted(rival)) {
+            return true;
+        }
+    }
+    if enabled(VictoryKind::Score) {
+        let scores = scoring_breakdowns(rules, game, living().map(|(id, _)| id));
+        let total = scores[&actor].total();
+        return rivals().all(|(id, _)| total > scores[&id].total());
+    }
+    false
 }
 
 /// All satisfied conditions in deterministic player/condition order, independent of activation.

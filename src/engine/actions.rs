@@ -2187,7 +2187,7 @@ fn combat(
                         crate::religion::apply_military_capture_conversion(game, conversion);
                     }
 
-                    crate::congress::city_captured(game, c, owner, attacker.owner);
+                    crate::congress::city_captured(rules, game, c, owner, attacker.owner);
                     emit_game_event(
                         game,
                         GameEvent::CityCaptured {

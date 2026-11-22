@@ -527,6 +527,131 @@ fn aid_requires_proposal_and_invitation_and_conserves_gold() {
     );
 }
 #[test]
+fn military_emergency_requires_a_clear_lead_in_an_enabled_victory_at_capture() {
+    let (rules, mut game) = fixture();
+    let victim = PlayerId(0);
+    let rival = PlayerId(1);
+    let aggressor = PlayerId(2);
+    game.turn = 20;
+    game.systems.congress.last_session = 1;
+    game.world.victory_conditions = VictoryConditions::from_enabled([VictoryKind::Diplomacy]);
+    let city = game.cities.insert(City {
+        owner: aggressor,
+        founder: victim,
+        ..Default::default()
+    });
+    game.players.get_mut(aggressor).unwrap().space_race =
+        c6_sim::space_race::SpaceRacePhase::EarthSatellite;
+    game.players
+        .get_mut(rival)
+        .unwrap()
+        .diplomatic_victory_points = 3;
+    c::city_captured(&rules, &mut game, city, victim, aggressor);
+    assert!(game.systems.congress.opportunities.is_empty());
+
+    game.players
+        .get_mut(aggressor)
+        .unwrap()
+        .diplomatic_victory_points = 3;
+    c::city_captured(&rules, &mut game, city, victim, aggressor);
+    assert!(game.systems.congress.opportunities.is_empty());
+
+    game.players
+        .get_mut(aggressor)
+        .unwrap()
+        .diplomatic_victory_points = 4;
+    assert!(game.systems.congress.opportunities.is_empty());
+    c::city_captured(&rules, &mut game, city, victim, aggressor);
+    assert_eq!(game.systems.congress.opportunities.len(), 1);
+
+    game.players
+        .get_mut(rival)
+        .unwrap()
+        .diplomatic_victory_points = 5;
+    let request = Command::Emergency(EmergencyCommand::Propose { opportunity: 0 });
+    assert!(
+        c::observe(&rules, &game, victim)
+            .commands
+            .contains(&request)
+    );
+    act(&rules, &mut game, victim.0, request);
+    assert_eq!(
+        game.systems.congress.competitions[0].kind,
+        EmergencyKind::Military {
+            victim,
+            aggressor,
+            city
+        }
+    );
+}
+
+#[test]
+fn military_emergency_recognizes_progress_in_each_victory_race() {
+    use c6_sim::{
+        capital::CapitalIdentity,
+        space_race::{Expedition, SpaceRacePhase},
+    };
+
+    let (rules, baseline) = fixture();
+    let [victim, rival, aggressor] = [PlayerId(0), PlayerId(1), PlayerId(2)];
+    for victory in VictoryKind::ALL {
+        let mut game = baseline.clone();
+        game.world.victory_conditions = VictoryConditions::from_enabled([victory]);
+        let city = game.cities.insert(City {
+            owner: aggressor,
+            founder: victim,
+            population: 4,
+            ..Default::default()
+        });
+        match victory {
+            VictoryKind::Domination => {
+                game.players.get_mut(victim).unwrap().capital_identity = Some(CapitalIdentity {
+                    first_founded_plot: PlotId(0),
+                    domination_city: city,
+                });
+            }
+            VictoryKind::Science => {
+                for (player, light_years) in [(rival, 19), (aggressor, 20)] {
+                    game.players.get_mut(player).unwrap().space_race =
+                        SpaceRacePhase::Expedition(Expedition {
+                            light_years,
+                            lagrange_stations: 0,
+                        });
+                }
+            }
+            VictoryKind::Culture => {
+                let pressure = c6_sim::culture::tourist_threshold(&game);
+                game.systems
+                    .culture
+                    .tourism_by_target
+                    .entry(aggressor)
+                    .or_default()
+                    .insert(victim, pressure);
+            }
+            VictoryKind::Religion => {
+                let religion = game.world.religions.insert(Religion {
+                    founder: aggressor,
+                    ..Default::default()
+                });
+                let player = game.players.get_mut(aggressor).unwrap();
+                player.religion = Some(religion);
+                player.cities.push(city);
+                c6_sim::religion::force_majority(&mut game, city, religion);
+            }
+            VictoryKind::Diplomacy => {
+                game.players
+                    .get_mut(aggressor)
+                    .unwrap()
+                    .diplomatic_victory_points = 1
+            }
+            VictoryKind::Score => {}
+        }
+        c::city_captured(&rules, &mut game, city, victim, aggressor);
+        assert_eq!(game.systems.congress.opportunities.len(), 1, "{victory:?}");
+    }
+}
+
+#[test]
 fn military_emergency_requires_external_join_and_rewards_liberation() {
     let (r, mut g) = fixture();
     g.turn = 20;
@@ -537,7 +662,11 @@ fn military_emergency_requires_external_join_and_rewards_liberation() {
         founder: PlayerId(0),
         ..Default::default()
     });
-    c::city_captured(&mut g, city, PlayerId(0), PlayerId(2));
+    g.players
+        .get_mut(PlayerId(2))
+        .unwrap()
+        .diplomatic_victory_points = 1;
+    c::city_captured(&r, &mut g, city, PlayerId(0), PlayerId(2));
     act(
         &r,
         &mut g,

@@ -1,13 +1,14 @@
 //! Public victory progress for the observer and contacted major civilizations.
 
+pub use crate::systems::ScienceVictoryMilestone;
 use crate::{
     culture::CultureObservation,
     ids::PlayerId,
     model::{Game, PlayerKind, VictoryKind},
     rules::Ruleset,
-    space_race::{ExpeditionDestination, SpaceRacePhase, expedition_destination},
+    space_race::expedition_destination,
     systems::{
-        DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_holder, is_domination_claimant,
+        DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_counts, religious_majority_counts,
         scoring_breakdowns,
     },
 };
@@ -42,31 +43,6 @@ pub struct VictoryProgress {
     /// Living known majors following this civilization's religion, including itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_civilizations_converted: Option<u32>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub enum ScienceVictoryMilestone {
-    BeforeLaunch,
-    EarthSatellite,
-    MoonLanding,
-    MarsColony,
-    ExoplanetExpeditionLaunched,
-    ExoplanetExpeditionArrived,
-}
-
-impl ScienceVictoryMilestone {
-    fn from_phase(phase: SpaceRacePhase, destination: ExpeditionDestination) -> Self {
-        match phase {
-            SpaceRacePhase::BeforeLaunch => Self::BeforeLaunch,
-            SpaceRacePhase::EarthSatellite => Self::EarthSatellite,
-            SpaceRacePhase::MoonLanding => Self::MoonLanding,
-            SpaceRacePhase::MarsColony => Self::MarsColony,
-            SpaceRacePhase::Expedition(_) if phase.has_arrived_at(destination) => {
-                Self::ExoplanetExpeditionArrived
-            }
-            SpaceRacePhase::Expedition(_) => Self::ExoplanetExpeditionLaunched,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,25 +112,16 @@ pub(super) fn observe(
         }
     }
     let known_capital_claimants = domination.then(|| {
-        let mut claimants = 0;
-        for (_, claimant) in known.iter().filter(|(_, p)| is_domination_claimant(p)) {
-            claimants += 1;
-            if let Some(holder) = domination_capital_holder(game, claimant)
-                && let Some(progress) = civilizations.get_mut(&holder)
-                && let Some(held) = &mut progress.known_capitals_held
-            {
-                *held += 1;
+        let (claimants, counts) = domination_capital_counts(game, known.iter().map(|&(_, p)| p));
+        for (holder, count) in counts {
+            if let Some(progress) = civilizations.get_mut(&holder) {
+                progress.known_capitals_held = Some(count);
             }
         }
         claimants
     });
     if religion {
-        let mut conversions = BTreeMap::new();
-        for &id in civilizations.keys() {
-            if let Some(faith) = crate::religion::empire_majority(game, id) {
-                *conversions.entry(faith).or_insert(0) += 1;
-            }
-        }
+        let conversions = religious_majority_counts(game, civilizations.keys().copied());
         for (id, player) in known {
             if let Some(faith) = player.religion
                 && let Some(progress) = civilizations.get_mut(&id)

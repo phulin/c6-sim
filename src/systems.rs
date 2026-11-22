@@ -4,17 +4,17 @@ mod state;
 mod upkeep;
 mod victory;
 use crate::{ids::*, model::*, rules::Ruleset};
-use serde::{Deserialize, Serialize};
-pub use score::{ScoreBreakdown, score_breakdown};
 pub(crate) use score::scoring_breakdowns;
+pub use score::{ScoreBreakdown, score_breakdown};
+use serde::{Deserialize, Serialize};
 pub use state::*;
 pub use upkeep::{on_player_turn, on_round};
 pub(crate) use upkeep::{settle_end_turn, settle_recurring_economy};
-pub use victory::victories;
 pub(crate) use victory::{
-    DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_holder, is_domination_claimant,
-    victories_at_activation, victory_after_action,
+    DIPLOMATIC_VICTORY_POINT_GOAL, domination_capital_counts, leads_a_victory,
+    religious_majority_counts, victories_at_activation, victory_after_action,
 };
+pub use victory::{ScienceVictoryMilestone, victories};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaptureDisposition {
     Keep,

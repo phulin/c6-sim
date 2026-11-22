@@ -95,6 +95,7 @@ pub struct Opportunity {
     pub kind: EmergencyKind,
     pub expires: u32,
     pub proposed: bool,
+    /// Sponsors recorded at the event. Religious third parties qualify through participation.
     #[serde(default)]
     pub eligible_proposers: Vec<PlayerId>,
 }
@@ -170,42 +171,53 @@ pub fn disaster(game: &mut Game, victim: PlayerId) {
         opportunity(game, EmergencyKind::Aid { victim }, vec![victim], expires);
     }
 }
-pub fn city_captured(game: &mut Game, city: CityId, victim: PlayerId, aggressor: PlayerId) {
-    if victim == aggressor || !majors(game).contains(&aggressor) {
+pub fn city_captured(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    victim: PlayerId,
+    aggressor: PlayerId,
+) {
+    if victim == aggressor || living_major(game, aggressor).is_err() {
         return;
     }
-    let is_citystate = game
-        .players
-        .get(victim)
-        .is_some_and(|p| p.kind == PlayerKind::CityState);
-    let kind = if is_citystate {
-        EmergencyKind::CityState {
-            victim,
-            aggressor,
-            city,
+    match game.players.get(victim).map(|player| player.kind) {
+        Some(PlayerKind::CityState) => {
+            let eligible = game
+                .players
+                .iter()
+                .filter(|(id, player)| {
+                    *id != aggressor
+                        && is_living_major(player)
+                        && player.envoys.get(&victim).copied().unwrap_or(0) > 0
+                })
+                .map(|(id, _)| id)
+                .collect();
+            opportunity(
+                game,
+                EmergencyKind::CityState {
+                    victim,
+                    aggressor,
+                    city,
+                },
+                eligible,
+                u32::MAX,
+            );
         }
-    } else {
-        EmergencyKind::Military {
-            victim,
-            aggressor,
-            city,
+        Some(PlayerKind::Major) if crate::systems::leads_a_victory(rules, game, aggressor) => {
+            opportunity(
+                game,
+                EmergencyKind::Military {
+                    victim,
+                    aggressor,
+                    city,
+                },
+                vec![victim],
+                u32::MAX,
+            );
         }
-    };
-    let eligible = if is_citystate {
-        majors(game)
-            .into_iter()
-            .filter(|id| {
-                *id != aggressor
-                    && game
-                        .players
-                        .get(*id)
-                        .is_some_and(|p| p.envoys.get(&victim).copied().unwrap_or(0) > 0)
-            })
-            .collect()
-    } else {
-        vec![victim]
-    };
-    opportunity(game, kind, eligible, u32::MAX);
+        _ => {}
+    }
     record_emergency_contribution(game, aggressor, victim, 10);
 }
 pub fn holy_city_converted(
@@ -220,7 +232,7 @@ pub fn holy_city_converted(
             .world
             .religions
             .iter()
-            .any(|(_, r)| r.founder == victim && r.holy_city == Some(city))
+            .any(|(id, r)| id != religion && r.founder == victim && r.holy_city == Some(city))
     {
         opportunity(
             game,
@@ -364,8 +376,15 @@ fn eligible(game: &Game, actor: PlayerId, kind: &EmergencyKind) -> bool {
                         .any(|o| o.kind == *kind && o.eligible_proposers.contains(&actor)))
         }
         EmergencyKind::Religious { city, religion, .. } => {
-            player.met.contains(&kind.victim())
-                && player.religion != Some(religion)
+            (actor == kind.victim() || player.met.contains(&kind.victim()))
+                && player.religion.is_some_and(|faith| {
+                    faith != religion
+                        && game
+                            .world
+                            .religions
+                            .get(faith)
+                            .is_some_and(|r| r.founder == actor)
+                })
                 && game.cities.get(city).is_some()
         }
         EmergencyKind::Nuclear { aggressor, .. } | EmergencyKind::Betrayal { aggressor, .. } => {
@@ -438,6 +457,7 @@ fn proposal_kind(
     actor: PlayerId,
     opportunity: usize,
 ) -> Result<&EmergencyKind, String> {
+    let player = living_major(game, actor)?;
     let state = &game.systems.congress;
     let o = state
         .opportunities
@@ -446,19 +466,19 @@ fn proposal_kind(
     if !o.kind.supported() {
         return Err("emergency effect integration is incomplete".into());
     }
-    let sponsor = o.eligible_proposers.contains(&actor)
-        || (o.eligible_proposers.is_empty() && o.kind.victim() == actor);
-    let sponsor_eligible = o.kind.aid() || eligible(game, actor, &o.kind);
+    let sponsor = if matches!(o.kind, EmergencyKind::Religious { .. }) {
+        actor == o.kind.victim() || eligible(game, actor, &o.kind)
+    } else {
+        (o.eligible_proposers.contains(&actor)
+            || (o.eligible_proposers.is_empty() && o.kind.victim() == actor))
+            && (o.kind.aid() || eligible(game, actor, &o.kind))
+    };
     if o.proposed
         || o.expires < game.turn
         || !sponsor
-        || !sponsor_eligible
         || !reason_valid(game, &o.kind)
         || state.last_session == 0
-        || game
-            .players
-            .get(actor)
-            .is_none_or(|p| p.diplomatic_favor < PROPOSAL_COST)
+        || player.diplomatic_favor < PROPOSAL_COST
     {
         return Err("emergency unavailable or sponsor ineligible".into());
     }
