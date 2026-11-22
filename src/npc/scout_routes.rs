@@ -7,7 +7,7 @@ use crate::{
     rules::Domain,
     visibility::Observation,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 const MAX_CONTINUATION_STEPS: u32 = 12;
 
@@ -119,13 +119,16 @@ impl ScoutRoutes {
 
 fn open_edge(o: &Observation, caps: &MovementCapabilities, from: PlotId, to: PlotId) -> bool {
     match caps.domain {
-        Domain::Land => !crate::cliffs::observed_surface_blocked(
-            o,
-            from,
-            to,
-            is_water(&o.known_tiles[&from]),
-            is_water(&o.known_tiles[&to]),
-        ),
+        Domain::Land => {
+            o.known_cliff_edges.get(&crate::cliffs::edge(from, to)) != Some(&true)
+                || !crate::cliffs::observed_surface_blocked(
+                    o,
+                    from,
+                    to,
+                    is_water(&o.known_tiles[&from]),
+                    is_water(&o.known_tiles[&to]),
+                )
+        }
         Domain::Sea => crate::canals::observed_naval_edge(o, from, to),
         Domain::Air => false,
     }
@@ -181,10 +184,11 @@ fn return_steps(
 }
 
 fn borders_unknown(o: &Observation, geometry: HexGeometry, plot: PlotId) -> bool {
+    let mut neighbors = [PlotId(0); 6];
     geometry
-        .neighbors(plot)
-        .into_iter()
-        .any(|neighbor| !o.known_tiles.contains_key(&neighbor))
+        .neighbors_into(plot, &mut neighbors)
+        .iter()
+        .any(|neighbor| !o.known_tiles.contains_key(neighbor))
 }
 
 fn exploration_steps(
@@ -195,37 +199,59 @@ fn exploration_steps(
     offered: &BTreeSet<PlotId>,
     obstacles: &Obstacles,
 ) -> BTreeSet<PlotId> {
-    // Search from all offered moves at once. Nodes reached in the same layer
-    // keep every shortest first step. Exclude the origin to avoid backtracking.
-    let mut visited = BTreeSet::from([origin]);
-    let mut layer: BTreeMap<_, _> = offered
-        .iter()
-        .map(|&plot| (plot, BTreeSet::from([plot])))
-        .collect();
+    // Record the shortest distance from any offer. Tunnels can offer more
+    // moves than the six adjacent plots, so the distance is independent of
+    // the number of offers. Exclude the origin from continuations.
+    let mut reached: BTreeMap<_, _> = offered.iter().map(|&plot| (plot, 0)).collect();
+    reached.entry(origin).or_insert(u32::MAX);
+    let mut layer: Vec<_> = offered.iter().copied().collect();
+    let mut next_layer = Vec::new();
+    let mut adjacent = [PlotId(0); 6];
     let mut steps = 0;
     loop {
-        let best: BTreeSet<_> = layer
+        let frontier: Vec<_> = layer
             .iter()
-            .filter(|(plot, _)| borders_unknown(o, geometry, **plot))
-            .flat_map(|(_, first_steps)| first_steps.iter().copied())
+            .copied()
+            .filter(|&plot| borders_unknown(o, geometry, plot))
             .collect();
-        if !best.is_empty() || layer.is_empty() || steps == MAX_CONTINUATION_STEPS {
-            return best;
+        if !frontier.is_empty() {
+            layer = frontier;
+            break;
         }
-
-        visited.extend(layer.keys().copied());
-        let mut next_layer = BTreeMap::<_, BTreeSet<_>>::new();
-        for (plot, first_steps) in layer {
-            for next in geometry.neighbors(plot).into_iter().filter(|&next| {
-                !visited.contains(&next)
+        if layer.is_empty() || steps == MAX_CONTINUATION_STEPS {
+            return BTreeSet::new();
+        }
+        steps += 1;
+        for plot in layer.drain(..) {
+            for &next in geometry.neighbors_into(plot, &mut adjacent) {
+                if let Entry::Vacant(entry) = reached.entry(next)
                     && !obstacles.occupied.contains(&next)
                     && obstacles.passable(o, caps, next)
                     && open_edge(o, caps, plot, next)
-            }) {
-                next_layer.entry(next).or_default().extend(&first_steps);
+                {
+                    entry.insert(steps);
+                    next_layer.push(next);
+                }
             }
         }
-        layer = next_layer;
-        steps += 1;
+        std::mem::swap(&mut layer, &mut next_layer);
     }
+
+    // Every preceding plot one step closer to an offer is part of a shortest
+    // route if its edge is open in the original travel direction.
+    for previous_step in (0..steps).rev() {
+        for to in layer.drain(..) {
+            for &from in geometry.neighbors_into(to, &mut adjacent) {
+                if let Entry::Occupied(entry) = reached.entry(from)
+                    && *entry.get() == previous_step
+                    && open_edge(o, caps, from, to)
+                {
+                    entry.remove();
+                    next_layer.push(from);
+                }
+            }
+        }
+        std::mem::swap(&mut layer, &mut next_layer);
+    }
+    layer.into_iter().collect()
 }

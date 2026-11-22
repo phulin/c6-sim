@@ -1,6 +1,7 @@
 use c6_sim::{
     MovementPoints,
-    engine::{Command, Simulator},
+    action_space::ActionSpace,
+    engine::{Command, Decision, Simulator},
     hex::Hex,
     ids::{PlayerId, PlotId, UnitId},
     model::{Game, Player, PlayerKind, Plot, Terrain, Unit},
@@ -10,7 +11,7 @@ use c6_sim::{
     setup::{GameConfig, new_game},
     visibility::refresh_visibility,
 };
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 struct RouteFixture {
     sim: Simulator,
@@ -393,6 +394,125 @@ fn searching_naval_scout_routes_through_known_coast() {
                 unit: scout,
                 to: path[0]
             })
+        );
+    }
+}
+
+#[test]
+fn searching_scout_preserves_tied_first_steps_across_the_wrap_with_many_offers() {
+    let RouteFixture {
+        sim,
+        barbarian,
+        scout,
+        ..
+    } = exploration();
+    let geometry = sim.game.board.geometry();
+    let frame = sim.decision_frame().unwrap();
+    let mut observation = frame.observation().clone();
+    assert!(observation.wrap_x);
+    let origin = PlotId(7 * observation.width - 1);
+    let start = geometry.hex(origin).unwrap();
+    let at = |dq, dr| {
+        geometry
+            .id_at(Hex {
+                q: start.q + dq,
+                r: start.r + dr,
+            })
+            .unwrap()
+    };
+    let (_, unit) = observation
+        .units
+        .iter_mut()
+        .find(|(id, _)| *id == scout)
+        .unwrap();
+    unit.plot = origin;
+    unit.owned.as_mut().unwrap().plot = origin;
+    let starts = [at(1, 0), at(0, 1)];
+    let merge = at(1, 1);
+    let frontier = at(2, 1);
+    let unknown = at(3, 1);
+    assert_eq!(starts[0].0 % observation.width, 0);
+    let other_offers: Vec<_> = (0..observation.width * observation.height)
+        .map(PlotId)
+        .filter(|&plot| geometry.distance(plot, frontier).unwrap() > 6)
+        .take(65)
+        .collect();
+    assert_eq!(other_offers.len(), 65);
+    let land: BTreeSet<_> = [origin, merge, frontier]
+        .into_iter()
+        .chain(starts)
+        .chain(other_offers.iter().copied())
+        .collect();
+    observation.known_tiles = (0..observation.width * observation.height)
+        .map(PlotId)
+        .filter(|&plot| plot != unknown)
+        .map(|plot| {
+            let terrain = if land.contains(&plot) {
+                Terrain::Grassland
+            } else {
+                Terrain::Mountain
+            };
+            (
+                plot,
+                Plot {
+                    terrain,
+                    ..Plot::default()
+                },
+            )
+        })
+        .collect();
+    // Public policy callers can supply extra offers, including remembered
+    // tunnel exits and plot IDs with no geometry in a partial observation.
+    let out_of_range = PlotId(u32::MAX);
+    observation
+        .known_tiles
+        .insert(out_of_range, Plot::default());
+    let move_to = |to| Command::MoveUnit { unit: scout, to };
+    let decision_for = |legal_commands: Vec<_>| {
+        let mut action_space = ActionSpace::default();
+        action_space.extend_finite(legal_commands.iter().cloned(), &[]);
+        Decision {
+            player: barbarian,
+            turn: frame.turn(),
+            mandatory: vec![],
+            action_space,
+            legal_commands,
+        }
+    };
+    let tied = decision_for(starts.into_iter().map(move_to).collect());
+    let all = decision_for(
+        starts
+            .into_iter()
+            .chain(other_offers)
+            .chain([out_of_range])
+            .map(move_to)
+            .collect(),
+    );
+    let mut chosen = BTreeSet::new();
+    for seed in 0..32 {
+        let command = NpcPolicy::new(seed).choose(&observation, &all);
+        assert_eq!(command, NpcPolicy::new(seed).choose(&observation, &tied));
+        let Some(Command::MoveUnit { to, .. }) = command else {
+            panic!("expected a Scout move");
+        };
+        chosen.insert(to);
+    }
+    assert_eq!(chosen, BTreeSet::from(starts));
+
+    // The same frontier is still reachable through the second offer. Tracing
+    // backward must exclude the first offer when its edge crosses a cliff.
+    observation
+        .unit_movement
+        .get_mut(&scout)
+        .unwrap()
+        .can_embark = true;
+    observation.known_tiles.get_mut(&starts[0]).unwrap().terrain = Terrain::Coast;
+    let edge = c6_sim::cliffs::edge(starts[0], merge);
+    observation.known_cliff_edges.insert(edge, true);
+    for seed in 0..32 {
+        assert_eq!(
+            NpcPolicy::new(seed).choose(&observation, &all),
+            Some(move_to(starts[1]))
         );
     }
 }
