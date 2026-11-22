@@ -401,24 +401,50 @@ fn independent_explicit_city_and_district_shots_use_real_origin() {
         .unwrap();
     let target = unit(&mut s, 0, "giant_death_robot", target_plot);
     let cmds = [
-        tactics::Command::CityRangedAttack { city: c, target },
-        tactics::Command::DistrictRangedAttack {
-            district: d1,
-            target,
-        },
-        tactics::Command::DistrictRangedAttack {
-            district: d2,
-            target,
-        },
+        (
+            S::City(c),
+            tactics::Command::CityRangedAttack { city: c, target },
+        ),
+        (
+            S::District(d1),
+            tactics::Command::DistrictRangedAttack {
+                district: d1,
+                target,
+            },
+        ),
+        (
+            S::District(d2),
+            tactics::Command::DistrictRangedAttack {
+                district: d2,
+                target,
+            },
+        ),
     ];
-    for cmd in cmds {
+    let actor = PlayerId(1);
+    for (site, cmd) in cmds {
+        assert!(f::shot_allowed(&s.rules, &s.game, actor, site, target));
+        tactics::validate(&s.rules, &s.game, actor, &cmd).unwrap();
         let cmd = Command::System(SystemCommand::Tactics(cmd));
-        s.execute(PlayerId(1), cmd.clone()).unwrap();
-        assert!(s.validate(PlayerId(1), &cmd).is_err());
+        let hp = s.game.units.get(target).unwrap().hp;
+        let before = s.snapshot_json().unwrap();
+        s.validate(actor, &cmd).unwrap();
+        assert_eq!(s.snapshot_json().unwrap(), before);
+        let mut rng = s.game.rng.clone();
+        rng.gameplay.below(13).unwrap();
+        let report = s.execute(actor, cmd.clone()).unwrap();
+        assert_eq!(report.events[0], "tactical action completed");
+        assert_eq!(s.game.rng, rng);
+        assert!(s.game.units.get(target).unwrap().hp < hp);
+        assert_eq!(view(&s, site).shots_used, 1);
+        assert!(!f::shot_allowed(&s.rules, &s.game, actor, site, target));
+        let spent = s.snapshot_json().unwrap();
+        assert!(s.validate(actor, &cmd).is_err());
+        assert!(s.execute(actor, cmd).is_err());
+        assert_eq!(s.snapshot_json().unwrap(), spent);
     }
     assert_eq!(view(&s, S::City(c)).last_attack_round, None);
     assert_eq!(view(&s, S::District(d1)).last_attack_round, None);
-    tactics::on_player_turn(&s.rules, &mut s.game, PlayerId(1));
+    tactics::on_player_turn(&s.rules, &mut s.game, actor);
     assert_eq!(view(&s, S::District(d1)).shots_used, 0);
 }
 #[test]

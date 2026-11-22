@@ -2,6 +2,7 @@
 use crate::lifecycle::remove_unit;
 use crate::{
     environment::{FormationKind, HistoricMoment, historic_moment},
+    fortifications::{self, FortifiedSiteId},
     ids::*,
     model::*,
     rules::{Domain, Ruleset, UnitClass},
@@ -268,16 +269,9 @@ pub fn validate(
                 _ => false,
             }
         }),
-        Command::CityRangedAttack { city, target } => crate::fortifications::shot_allowed(rules, game, actor,
-            crate::fortifications::FortifiedSiteId::City(*city),
-            *target,
-        ),
-        Command::DistrictRangedAttack { district, target } => crate::fortifications::shot_allowed(
-            rules,
-            game, actor,
-            crate::fortifications::FortifiedSiteId::District(*district),
-            *target,
-        ),
+        Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. } => {
+            return DefensiveStrikePlan::prepare(rules, game, actor, cmd).map(|_| ());
+        }
         Command::CaptureCivilian { unit, target } => ready(*unit).is_some_and(|u| {
             military(rules, u)
                 && !is_escorted(game, *unit)
@@ -387,6 +381,15 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if matches!(
+        cmd,
+        Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. }
+    ) {
+        return match prepare_defensive_strike(rules, game, actor, &cmd) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
@@ -445,81 +448,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             u.movement = crate::MovementPoints::ZERO;
             events.extend(on_unit_enter(rules, game, unit));
         }
-        Command::CityRangedAttack { target, .. } | Command::DistrictRangedAttack { target, .. } => {
-            let site_id = match cmd {
-                Command::CityRangedAttack { city, .. } => {
-                    crate::fortifications::FortifiedSiteId::City(city)
-                }
-                Command::DistrictRangedAttack { district, .. } => {
-                    crate::fortifications::FortifiedSiteId::District(district)
-                }
-                _ => unreachable!(),
-            };
-            let facts = crate::fortifications::site(rules, game, site_id).unwrap();
-            let city = facts.city;
-            let city_plot = facts.plot;
-            let defender = game.units.get(target).unwrap();
-            let strength = city_ranged_strength(rules, game, city)
-                + crate::congress::emergency_city_strike_bonus(game, actor, defender.owner);
-            let defense = crate::query::unit_defensive_strength(rules, game, target).unwrap()
-                + crate::civilization::enkidu::strength(rules, game, defender.owner, actor)
-                + combat_modifier(
-                    rules,
-                    game,
-                    target,
-                    &CombatContext {
-                        opponent: Some(site_id.into()),
-                        attacking: false,
-                        method: AttackMethod::CityRanged,
-                        from: city_plot,
-                        to: defender.plot,
-                    },
-                )
-                + crate::diplomacy::defensive_unit_bonus(game, defender.owner, defender.plot);
-            let roll = 24 + game.rng.gameplay.below(13).unwrap();
-            let damage = combat_damage(strength - defense, roll);
-            let (owner, plot, lost) = (defender.owner, defender.plot, defender.hp <= damage);
-            crate::diplomacy::record_battle(rules, game, actor, owner, plot, false, lost);
-            let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
-            crate::air::mark_patrol_combat(game, target);
-            game.units.get_mut(target).unwrap().hp -= damage;
-            if game.units.get(target).unwrap().hp <= 0 {
-                crate::engine::defeat::resolve(
-                    rules,
-                    game,
-                    target,
-                    &crate::engine::defeat::Killer::city(actor),
-                    &mut events,
-                );
-            } else {
-                let xp = experience_gain(rules, game, target, Experience::CityDefense);
-                let shared_gain = shared.map_or(0, |r| {
-                    shared_experience_gain(rules, game, r.unit, Experience::CityDefense)
-                });
-                let defender = game.units.get_mut(target).unwrap();
-                defender.experience = defender.experience.saturating_add(xp);
-                crate::civilization::enkidu::share_xp(game, shared, shared_gain);
-            }
-            match site_id {
-                crate::fortifications::FortifiedSiteId::City(city) => {
-                    game.systems.tactics.city_attacks.insert(city);
-            *game
-                .systems
-                .tactics
-                .city_attack_counts
-                .entry(city)
-                .or_default() += 1;
-                }
-                crate::fortifications::FortifiedSiteId::District(district) => {
-                    game.districts
-                        .get_mut(district)
-                        .unwrap()
-                        .fortification
-                        .as_mut()
-                        .unwrap()
-                        .shots_used += 1
-                }
-            }
+        Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. } => {
+            unreachable!("defensive strikes use a prepared action")
         }
         Command::FormFormation { unit, other } => {
             let n = formation(game, unit) + formation(game, other);
@@ -607,6 +537,136 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     events.push("tactical action completed".into());
     events
 }
+
+pub(crate) struct DefensiveStrikePlan {
+    actor: PlayerId,
+    site: FortifiedSiteId,
+    city: CityId,
+    origin: PlotId,
+    target: UnitId,
+    owner: PlayerId,
+    plot: PlotId,
+    hp: i32,
+}
+
+pub(crate) fn prepare_defensive_strike(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<DefensiveStrikePlan, String> {
+    command_player(game, actor, false)?;
+    DefensiveStrikePlan::prepare(rules, game, actor, cmd)
+}
+
+impl DefensiveStrikePlan {
+    fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        cmd: &Command,
+    ) -> Result<Self, String> {
+        let (site_id, target) = match *cmd {
+            Command::CityRangedAttack { city, target } => (FortifiedSiteId::City(city), target),
+            Command::DistrictRangedAttack { district, target } => {
+                (FortifiedSiteId::District(district), target)
+            }
+            _ => unreachable!("preparation requires a defensive strike command"),
+        };
+        let (site, defender) = fortifications::ready_shot(rules, game, actor, site_id, target)
+            .ok_or("tactical prerequisites unmet")?;
+        Ok(Self {
+            actor,
+            site: site.id,
+            city: site.city,
+            origin: site.plot,
+            target,
+            owner: defender.owner,
+            plot: defender.plot,
+            hp: defender.hp,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            site,
+            city,
+            origin,
+            target,
+            owner,
+            plot,
+            hp,
+        } = self;
+        let strength = city_ranged_strength(rules, game, city)
+            + crate::congress::emergency_city_strike_bonus(game, actor, owner);
+        let defense = crate::query::unit_defensive_strength(rules, game, target).unwrap()
+            + crate::civilization::enkidu::strength(rules, game, owner, actor)
+            + combat_modifier(
+                rules,
+                game,
+                target,
+                &CombatContext {
+                    opponent: Some(site.into()),
+                    attacking: false,
+                    method: AttackMethod::CityRanged,
+                    from: origin,
+                    to: plot,
+                },
+            )
+            + crate::diplomacy::defensive_unit_bonus(game, owner, plot);
+        let strength_difference = strength - defense;
+        let mut events = Vec::new();
+        let roll = 24 + game.rng.gameplay.below(13).unwrap();
+        let damage = combat_damage(strength_difference, roll);
+        let lost = hp <= damage;
+        crate::diplomacy::record_battle(rules, game, actor, owner, plot, false, lost);
+        let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
+        crate::air::mark_patrol_combat(game, target);
+        game.units.get_mut(target).unwrap().hp -= damage;
+        if lost {
+            crate::engine::defeat::resolve(
+                rules,
+                game,
+                target,
+                &crate::engine::defeat::Killer::city(actor),
+                &mut events,
+            );
+        } else {
+            let xp = experience_gain(rules, game, target, Experience::CityDefense);
+            let shared_gain = shared.map_or(0, |r| {
+                shared_experience_gain(rules, game, r.unit, Experience::CityDefense)
+            });
+            let defender = game.units.get_mut(target).unwrap();
+            defender.experience = defender.experience.saturating_add(xp);
+            crate::civilization::enkidu::share_xp(game, shared, shared_gain);
+        }
+        match site {
+            FortifiedSiteId::City(city) => {
+                game.systems.tactics.city_attacks.insert(city);
+                *game
+                    .systems
+                    .tactics
+                    .city_attack_counts
+                    .entry(city)
+                    .or_default() += 1;
+            }
+            FortifiedSiteId::District(district) => {
+                game.districts
+                    .get_mut(district)
+                    .unwrap()
+                    .fortification
+                    .as_mut()
+                    .unwrap()
+                    .shots_used += 1;
+            }
+        }
+        cleanup(game);
+        events.push("tactical action completed".into());
+        events
+    }
+}
+
 /// Shared infrastructure damage and immediate consequences, without loot or movement costs.
 /// Callers must validate the target first.
 pub(crate) fn damage_infrastructure(

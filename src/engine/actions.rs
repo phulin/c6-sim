@@ -74,6 +74,7 @@ pub(super) enum PreparedAction<'r, C> {
     AirPillage {
         plan: crate::air::AirPillagePlan,
     },
+    DefensiveStrike(crate::tactics::DefensiveStrikePlan),
     Airlift {
         plan: crate::air::AirliftPlan,
     },
@@ -492,6 +493,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             let plan = crate::air::prepare_pillage(rules, game, actor, *unit, target.clone())?;
             return Ok(PreparedAction::AirPillage { plan });
         }
+        Command::System(crate::systems::SystemCommand::Tactics(
+            cmd @ (crate::tactics::Command::CityRangedAttack { .. }
+            | crate::tactics::Command::DistrictRangedAttack { .. }),
+        )) => {
+            return crate::tactics::prepare_defensive_strike(rules, game, actor, cmd)
+                .map(PreparedAction::DefensiveStrike);
+        }
         Command::System(crate::systems::SystemCommand::Air(crate::air::Command::Airlift {
             unit,
             airport,
@@ -708,6 +716,9 @@ pub(super) fn apply(
         }
         PreparedAction::AirPillage { plan } => {
             events.extend(crate::air::apply_pillage(rules, game, plan));
+        }
+        PreparedAction::DefensiveStrike(plan) => {
+            events.extend(plan.apply(rules, game));
         }
         PreparedAction::Airlift { plan } => {
             events.extend(crate::air::apply_airlift(rules, game, plan));

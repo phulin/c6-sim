@@ -702,7 +702,17 @@ pub fn shot_allowed(
     id: FortifiedSiteId,
     target: UnitId,
 ) -> bool {
-    site(rules, game, id).is_some_and(|s| {
+    ready_shot(rules, game, actor, id, target).is_some()
+}
+
+pub(crate) fn ready_shot<'g>(
+    rules: &Ruleset,
+    game: &'g Game,
+    actor: PlayerId,
+    id: FortifiedSiteId,
+    target: UnitId,
+) -> Option<(FortifiedSite, &'g Unit)> {
+    let site = site(rules, game, id).filter(|s| {
         s.owner == actor
             && s.completed
             && s.inner_hp > 0
@@ -718,24 +728,28 @@ pub fn shot_allowed(
                 .units
                 .iter()
                 .any(|(_, u)| u.plot == s.plot && crate::query::at_war(game, actor, u.owner))
-            && game.units.get(target).is_some_and(|u| {
-                rules.units.get(&u.kind).is_some_and(|d| {
-                    d.melee > 0
-                        && !matches!(
-                            d.class,
-                            crate::rules::UnitClass::Civilian
-                                | crate::rules::UnitClass::Religious
-                                | crate::rules::UnitClass::Support
-                        )
-                }) && !protects(game, u.owner, u.plot)
-                    && crate::air::ranged_target_allowed(rules, game, target)
-                    && crate::visibility::unit_visible(rules, game, actor, target)
-                    && crate::query::at_war(game, actor, u.owner)
-                    && game.board.distance(s.plot, u.plot).is_some_and(|n| n <= 2)
-                    && crate::geography::actor_line_of_sight(game, actor, s.plot, u.plot)
-                        == crate::geography::Sight::Clear
-            })
-    })
+    })?;
+    let defender = game.units.get(target).filter(|u| {
+        rules.units.get(&u.kind).is_some_and(|d| {
+            d.melee > 0
+                && !matches!(
+                    d.class,
+                    crate::rules::UnitClass::Civilian
+                        | crate::rules::UnitClass::Religious
+                        | crate::rules::UnitClass::Support
+                )
+        }) && !protects(game, u.owner, u.plot)
+            && crate::air::ranged_target_allowed(rules, game, target)
+            && crate::visibility::unit_visible(rules, game, actor, target)
+            && crate::query::at_war(game, actor, u.owner)
+            && game
+                .board
+                .distance(site.plot, u.plot)
+                .is_some_and(|n| n <= 2)
+            && crate::geography::actor_line_of_sight(game, actor, site.plot, u.plot)
+                == crate::geography::Sight::Clear
+    })?;
+    Some((site, defender))
 }
 
 /// Clear a selected recovery whose extant pools no longer need work. This is
