@@ -36,6 +36,21 @@ pub enum RecipientKind {
     /// A district whose matching yield adjustments go to its city.
     District,
     Player,
+    /// Flat Trade Route yields paid to this endpoint.
+    TradeRoute(TradeRouteEndpoint),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TradeRouteEndpoint {
+    Origin,
+    Destination,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TradeRouteCondition {
+    DestinationIsSourceCity,
+    Domestic,
+    International,
 }
 
 /// A plot is evaluated with the supplied city as context.
@@ -87,6 +102,7 @@ pub enum RecipientCondition {
         radius: u32,
         minimum: u32,
     },
+    TradeRoute(TradeRouteCondition),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -522,6 +538,93 @@ impl Values {
         self.city_ranged_strike_strength = self
             .city_ranged_strike_strength
             .saturating_add(other.city_ranged_strike_strength);
+    }
+}
+
+/// Live endpoint facts for an operational Trade Route or a legal preview.
+#[derive(Clone, Copy)]
+pub(crate) struct TradeRouteContext {
+    destination: CityId,
+    foreign: bool,
+}
+
+impl TradeRouteContext {
+    pub(crate) fn new(destination: CityId, foreign: bool) -> Self {
+        Self {
+            destination,
+            foreign,
+        }
+    }
+
+    fn matches(self, source_city: CityId, condition: &RecipientCondition) -> bool {
+        match condition {
+            RecipientCondition::TradeRoute(TradeRouteCondition::DestinationIsSourceCity) => {
+                self.destination == source_city
+            }
+            RecipientCondition::TradeRoute(TradeRouteCondition::Domestic) => !self.foreign,
+            RecipientCondition::TradeRoute(TradeRouteCondition::International) => self.foreign,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn add_wonder_yields(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        recipient: TradeRouteEndpoint,
+        out: &mut Yields,
+    ) {
+        // Sender payouts require an international route. Screen sources by city
+        // before looking up definitions, keeping completed wonder key order.
+        if recipient == TradeRouteEndpoint::Origin && !self.foreign {
+            return;
+        }
+        for (key, &city) in &game.world.wonders {
+            if city != self.destination {
+                continue;
+            }
+            let Some(wonder) = rules.wonders.get(key) else {
+                continue;
+            };
+            for effect in &wonder.effects {
+                match (recipient, effect) {
+                    (
+                        TradeRouteEndpoint::Origin,
+                        WonderEffect::CityTradeIncomingForeign(yields),
+                    )
+                    | (TradeRouteEndpoint::Destination, WonderEffect::CityTradeIncoming(yields)) => {
+                        *out += *yields;
+                    }
+                    (
+                        TradeRouteEndpoint::Destination,
+                        WonderEffect::CityTradeIncomingDomestic(yields),
+                    ) if !self.foreign => *out += *yields,
+                    _ => {}
+                }
+            }
+            for rule in &wonder.modifier_rules {
+                if rule.recipient != RecipientKind::TradeRoute(recipient)
+                    || !rule
+                        .conditions
+                        .iter()
+                        .all(|condition| self.matches(city, condition))
+                {
+                    continue;
+                }
+                // Add operations directly to the running total so mixed signs
+                // retain their effect order at the saturation limits.
+                let mut values = Values {
+                    yields: *out,
+                    ..Values::default()
+                };
+                for &operation in &rule.operations {
+                    if let Operation::Add(value) = operation {
+                        values.add(value);
+                    }
+                }
+                *out = values.yields;
+            }
+        }
     }
 }
 

@@ -6,6 +6,11 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
+    modifier::{
+        Operation, RecipientCondition, RecipientKind, TradeRouteCondition, TradeRouteEndpoint,
+        Value,
+    },
+    ordinary_content::WonderEffect,
     rules::Ruleset,
     setup::{GameConfig, new_game},
     systems::{CaptureDisposition, PendingCapture, SystemCommand},
@@ -946,6 +951,272 @@ fn city_economy_collects_current_route_income_once() {
     let after = c6_sim::query::city_yields(&r, &g, a);
     assert_eq!(after.food - before.food, route.food);
     assert_eq!(after.production - before.production, route.production);
+}
+
+#[test]
+fn sankore_pays_live_trade_yields_to_the_correct_endpoints() {
+    const WONDER: &str = "university_of_sankore";
+    let (rules, mut game, origin, other_city, trader) = fixture(9);
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let (host_plot, campus_plot, wonder_plot) = (PlotId(4), PlotId(5), PlotId(6));
+    let host = city(&mut game, actor, host_plot);
+    let campus = game.districts.insert(District {
+        city: host,
+        kind: "campus".into(),
+        plot: campus_plot,
+        buildings: ["library".into(), "university".into()].into(),
+        ..Default::default()
+    });
+    let city = game.cities.get_mut(host).unwrap();
+    city.districts.push(campus);
+    city.territory.extend([campus_plot, wonder_plot]);
+    game.board.get_mut(campus_plot).unwrap().district = Some(campus);
+    game.board.get_mut(campus_plot).unwrap().owner = Some(actor);
+    let site = game.board.get_mut(wonder_plot).unwrap();
+    site.terrain = Terrain::Desert;
+    site.owner = Some(actor);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("education".into());
+
+    let order = Production::Wonder {
+        kind: WONDER.into(),
+        plot: wonder_plot,
+        layout: Default::default(),
+    };
+    c6_sim::production::select(&rules, &mut game, host, order.clone()).unwrap();
+    let domestic_preview = trade::preview(&rules, &game, actor, trader, host)
+        .unwrap()
+        .yields;
+    let domestic = start(&rules, &mut game, trader, host);
+    assert_eq!(trade::incoming_yields(&rules, &game, host), Yields::ZERO);
+    let cost = c6_sim::query::production_cost_in_city(&rules, &game, host, &order).unwrap();
+    c6_sim::production::add(&rules, &mut game, host, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    assert!(rules.wonders[WONDER].effects.is_empty());
+    let outgoing = |game: &Game, route| {
+        trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap())
+    };
+    assert_eq!(outgoing(&game, domestic), domestic_preview);
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, host),
+        Yields {
+            science: 200,
+            faith: 100,
+            ..Yields::ZERO
+        }
+    );
+    assert_eq!(trade::incoming_yields(&rules, &game, origin), Yields::ZERO);
+
+    c6_sim::engine::transfer_city(&rules, &mut game, host, neighbor).unwrap();
+    assert!(!game.trade_routes.contains(domestic));
+    assert_eq!(game.world.wonders.get(WONDER), Some(&host));
+    assert_eq!(trade::incoming_yields(&rules, &game, host), Yields::ZERO);
+
+    let remembered = game.board.get(host_plot).unwrap().clone();
+    let player = game.players.get_mut(actor).unwrap();
+    player.known_plots.insert(host_plot, remembered);
+    player.visible.remove(&host_plot);
+    player.visible.remove(&wonder_plot);
+    game.units.get_mut(trader).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    let foreign_preview = trade::preview(&rules, &game, actor, trader, host).unwrap();
+    assert!(foreign_preview.yields_complete);
+    assert_eq!(
+        foreign_preview.yields,
+        Yields {
+            gold: 400,
+            science: 200,
+            ..Yields::ZERO
+        }
+    );
+    let foreign = start(&rules, &mut game, trader, host);
+    assert_eq!(outgoing(&game, foreign), foreign_preview.yields);
+    let foreign_incoming = Yields {
+        gold: 100,
+        science: 200,
+        ..Yields::ZERO
+    };
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, host),
+        foreign_incoming
+    );
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, other_city),
+        Yields::ZERO
+    );
+
+    // The completed wonder stays active if its original prerequisite is pillaged.
+    game.districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .set_pillaged("university", true);
+    assert_eq!(outgoing(&game, foreign), foreign_preview.yields);
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, host),
+        foreign_incoming
+    );
+    // Route queries stop paying before the deferred route cleanup runs.
+    game.diplomacy.relation_mut(actor, neighbor).at_war = true;
+    assert_eq!(outgoing(&game, foreign), Yields::ZERO);
+    assert_eq!(trade::incoming_yields(&rules, &game, host), Yields::ZERO);
+
+    game.diplomacy.relation_mut(actor, neighbor).at_war = false;
+    trade::cancel(&mut game, foreign);
+    game.units.get_mut(trader).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    let passing = start(&rules, &mut game, trader, other_city);
+    assert!(
+        game.trade_routes
+            .get(passing)
+            .unwrap()
+            .path
+            .contains(&host_plot)
+    );
+    assert_eq!(outgoing(&game, passing).science, 0);
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, host),
+        Yields {
+            gold: 100,
+            ..Yields::ZERO
+        },
+    );
+}
+
+#[test]
+fn legacy_wonder_route_effects_keep_their_individual_addition_order() {
+    use WonderEffect::{CityTradeIncoming, CityTradeIncomingDomestic, CityTradeIncomingForeign};
+
+    let (mut rules, mut game, _, host, trader) = fixture(5);
+    let route = start(&rules, &mut game, trader, host);
+    let science = |science| Yields {
+        science,
+        ..Yields::ZERO
+    };
+    for (key, effects) in [
+        (
+            "alhambra",
+            vec![
+                CityTradeIncoming(science(i32::MAX)),
+                CityTradeIncomingForeign(science(i32::MAX)),
+            ],
+        ),
+        (
+            "university_of_sankore",
+            vec![
+                CityTradeIncomingDomestic(science(100)),
+                CityTradeIncoming(science(-200)),
+                CityTradeIncomingForeign(science(100)),
+                CityTradeIncomingForeign(science(-200)),
+            ],
+        ),
+    ] {
+        let definition = rules.wonders.get_mut(key).unwrap();
+        definition.effects = effects;
+        definition.modifier_rules.clear();
+        *definition = serde_json::from_value(serde_json::to_value(&*definition).unwrap()).unwrap();
+        game.world.wonders.insert(key.into(), host);
+    }
+    let outgoing =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
+    assert_eq!(outgoing(&game).science, 0);
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, host),
+        science(i32::MAX - 200)
+    );
+
+    game.cities.get_mut(host).unwrap().owner = PlayerId(1);
+    assert_eq!(outgoing(&game).science, i32::MAX - 200);
+    assert_eq!(
+        trade::incoming_yields(&rules, &game, host),
+        Yields {
+            gold: 100,
+            ..science(i32::MAX - 200)
+        }
+    );
+}
+
+#[test]
+fn wonder_trade_route_modifiers_validate_only_supported_rule_shapes() {
+    use RecipientCondition::TradeRoute;
+    use TradeRouteCondition::{DestinationIsSourceCity, Domestic, International};
+    use TradeRouteEndpoint::{Destination, Origin};
+
+    let mut rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let source = TradeRoute(DestinationIsSourceCity);
+    let domestic = TradeRoute(Domestic);
+    let international = TradeRoute(International);
+    let add_science = Operation::Add(Value::Science(100));
+    let route = RecipientKind::TradeRoute;
+    for (recipient, conditions, operation, valid) in [
+        (route(Destination), vec![source.clone()], add_science, true),
+        (
+            route(Destination),
+            vec![domestic.clone(), source.clone()],
+            add_science,
+            true,
+        ),
+        (
+            route(Origin),
+            vec![source.clone(), international.clone()],
+            add_science,
+            true,
+        ),
+        (
+            route(Origin),
+            vec![source.clone(), domestic.clone()],
+            add_science,
+            false,
+        ),
+        (
+            route(Destination),
+            vec![domestic.clone()],
+            add_science,
+            false,
+        ),
+        (
+            route(Destination),
+            vec![source.clone(), domestic, international],
+            add_science,
+            false,
+        ),
+        (
+            route(Destination),
+            vec![source.clone()],
+            Operation::AddPercent(Value::Science(100)),
+            false,
+        ),
+        (
+            route(Destination),
+            vec![source.clone()],
+            Operation::Add(Value::Housing(1)),
+            false,
+        ),
+        (RecipientKind::City, vec![source], add_science, false),
+    ] {
+        rules
+            .wonders
+            .get_mut("university_of_sankore")
+            .unwrap()
+            .modifier_rules = vec![c6_sim::modifier::Rule {
+            recipient,
+            conditions,
+            operations: vec![operation],
+        }];
+        let result = c6_sim::validation::validate_game(&rules, &game);
+        if valid {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err().contains("Trade Route"));
+        }
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@ use crate::{
     model::*,
     modifier::{
         Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
-        Value,
+        TradeRouteCondition, TradeRouteEndpoint, Value,
     },
     rules::{Domain, Requirements, Ruleset},
     yields::Yields,
@@ -806,6 +806,9 @@ fn validate_city_or_plot_condition(
             recipient == RecipientKind::City && *minimum > 0,
             "modifier territory terrain condition requires a city recipient and a positive minimum",
         ),
+        RecipientCondition::TradeRoute(_) => {
+            Err("modifier condition requires a Trade Route recipient".into())
+        }
         _ => Ok(()),
     }
 }
@@ -969,6 +972,36 @@ fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if let RecipientKind::TradeRoute(endpoint) = rule.recipient {
+        use RecipientCondition::TradeRoute;
+        use TradeRouteCondition::{DestinationIsSourceCity, Domestic, International};
+
+        let source = TradeRoute(DestinationIsSourceCity);
+        let has_supported_conditions = match rule.conditions.as_slice() {
+            [TradeRoute(DestinationIsSourceCity)] => endpoint == TradeRouteEndpoint::Destination,
+            [
+                condition,
+                TradeRoute(relationship @ (Domestic | International)),
+            ]
+            | [
+                TradeRoute(relationship @ (Domestic | International)),
+                condition,
+            ] => {
+                *condition == source
+                    && (endpoint == TradeRouteEndpoint::Destination
+                        || *relationship == International)
+            }
+            _ => false,
+        };
+        return require(
+            has_supported_conditions
+                && !rule.operations.is_empty()
+                && rule.operations.iter().all(
+                    |operation| matches!(operation, Operation::Add(value) if value.is_yield()),
+                ),
+            "wonder Trade Route modifier requires the source city as destination and additive yields, with an international route for origin payouts",
+        );
+    }
     if rule.operations.iter().any(|operation| {
         matches!(
             operation,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::civilization::{ContentKind, is_kind};
+use crate::modifier::{TradeRouteContext, TradeRouteEndpoint};
 use crate::ordinary_content::{BuildingEffect, PolicyEffect, TradeScope, WonderEffect};
 use crate::yields::Yields;
 fn family(rules: &Ruleset, actual: &str, base: &str) -> bool {
@@ -322,15 +323,12 @@ pub(super) fn route_yields_for_viewer(
             _ => {}
         }
     }
-    if foreign {
-        for (_, city, effect) in crate::ordinary_content::wonder_effects(rules, game, b.owner) {
-            if city == route.destination
-                && let WonderEffect::CityTradeIncomingForeign(yields) = *effect
-            {
-                out += yields;
-            }
-        }
-    }
+    TradeRouteContext::new(route.destination, foreign).add_wonder_yields(
+        rules,
+        game,
+        TradeRouteEndpoint::Origin,
+        &mut out,
+    );
     if !foreign
         && game.players.get(b.owner).is_some_and(|p| {
             p.governors.iter().any(|g| {
@@ -502,22 +500,12 @@ fn sum_incoming_yields<'a>(
                 None,
             )
             .destination;
-            for (_, wonder_city, effect) in
-                crate::ordinary_content::wonder_effects(rules, game, city.owner)
-            {
-                if wonder_city != id {
-                    continue;
-                }
-                match *effect {
-                    WonderEffect::CityTradeIncoming(yields) => out += yields,
-                    WonderEffect::CityTradeIncomingDomestic(yields)
-                        if route.owner == city.owner =>
-                    {
-                        out += yields
-                    }
-                    _ => {}
-                }
-            }
+            TradeRouteContext::new(route.destination, route.owner != city.owner).add_wonder_yields(
+                rules,
+                game,
+                TradeRouteEndpoint::Destination,
+                &mut out,
+            );
         }
         if route.owner == city.owner {
             continue;

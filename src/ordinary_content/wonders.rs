@@ -5,7 +5,7 @@ use crate::{
     modifier::{
         Condition, Operation,
         Operation::{Add, AddPercent},
-        RecipientCondition, RecipientKind, Rule, Value,
+        RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -13,23 +13,6 @@ use WonderEffect::*;
 use WonderGrant::*;
 use WonderPlacement::*;
 use std::sync::LazyLock;
-const fn y(
-    food: i32,
-    production: i32,
-    gold: i32,
-    science: i32,
-    culture: i32,
-    faith: i32,
-) -> Yields {
-    Yields {
-        food,
-        production,
-        gold,
-        science,
-        culture,
-        faith,
-    }
-}
 struct WonderRule {
     key: &'static str,
     name: &'static str,
@@ -1083,14 +1066,37 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 AdjacentBuilding("university".into()),
             ],
             amenities: 0,
-            effects: vec![
-                CityTradeIncomingForeign(y(0, 0, 100, 100, 0, 0)),
-                CityTradeIncoming(y(0, 0, 0, 200, 0, 0)),
-                CityTradeIncomingDomestic(y(0, 0, 0, 0, 0, 100)),
-            ],
+            effects: vec![],
             modifier_rules: vec![
                 local_city_modifier(vec![Add(Value::Science(300)), Add(Value::Faith(100))]),
                 local_great_person_points(&[(Class::Scientist, 200)]),
+                Rule {
+                    recipient: RecipientKind::TradeRoute(TradeRouteEndpoint::Origin),
+                    conditions: vec![
+                        RecipientCondition::TradeRoute(
+                            TradeRouteCondition::DestinationIsSourceCity,
+                        ),
+                        RecipientCondition::TradeRoute(TradeRouteCondition::International),
+                    ],
+                    operations: vec![Add(Value::Gold(100)), Add(Value::Science(100))],
+                },
+                Rule {
+                    recipient: RecipientKind::TradeRoute(TradeRouteEndpoint::Destination),
+                    conditions: vec![RecipientCondition::TradeRoute(
+                        TradeRouteCondition::DestinationIsSourceCity,
+                    )],
+                    operations: vec![Add(Value::Science(200))],
+                },
+                Rule {
+                    recipient: RecipientKind::TradeRoute(TradeRouteEndpoint::Destination),
+                    conditions: vec![
+                        RecipientCondition::TradeRoute(
+                            TradeRouteCondition::DestinationIsSourceCity,
+                        ),
+                        RecipientCondition::TradeRoute(TradeRouteCondition::Domestic),
+                    ],
+                    operations: vec![Add(Value::Faith(100))],
+                },
             ],
             grants: vec![],
         },
