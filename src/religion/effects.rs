@@ -436,20 +436,26 @@ pub fn add_pressure_by(
         );
     }
 }
+pub(super) enum TheologyRole {
+    Attacker,
+    Defender,
+}
+
 pub(super) fn tactical_strength(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
     target: UnitId,
-    defending: bool,
+    role: TheologyRole,
 ) -> i32 {
     let u = game.units.get(id).unwrap();
     let enemy = game.units.get(target).unwrap();
+    let defending = matches!(role, TheologyRole::Defender);
     let mut n = u
         .religion
         .map_or(0, |r| crate::congress::religious_combat_modifier(game, r));
     if defending {
-        n += crate::tactics::fortification_bonus(rules, game, id);
+        n += crate::tactics::fortification_bonus(rules, game, id) + holy_ground_strength(game, u);
     }
     let adjacent = game
         .units
@@ -473,30 +479,38 @@ pub(super) fn tactical_strength(
     {
         n += 35;
     }
-    if defending
-        && let Some(r) = u.religion
-        && let Some((city, _)) = game
-            .cities
-            .iter()
-            .find(|(_, c)| c.plot == u.plot || c.territory.contains(&u.plot))
-        && game
-            .cities
-            .get(city)
-            .is_some_and(|c| majority(c) == Some(r))
-    {
-        n += if game
-            .world
-            .religions
-            .get(r)
-            .is_some_and(|v| v.holy_city == Some(city))
-        {
-            15
-        } else {
-            5
-        };
-    }
     n
 }
+
+fn holy_ground_strength(game: &Game, unit: &Unit) -> i32 {
+    let Some(religion) = unit.religion else {
+        return 0;
+    };
+    let Some((id, city)) = game
+        .cities
+        .iter()
+        .find(|(_, city)| city.plot == unit.plot || city.territory.contains(&unit.plot))
+    else {
+        return 0;
+    };
+    if majority(city) != Some(religion) {
+        return 0;
+    }
+
+    // The Civilopedia also names Holy Site proximity. Its independent value
+    // and stacking with city territory bonuses are unverified.
+    if game
+        .world
+        .religions
+        .get(religion)
+        .is_some_and(|faith| faith.holy_city == Some(id))
+    {
+        15
+    } else {
+        5
+    }
+}
+
 pub fn on_unit_moved(rules: &Ruleset, game: &mut Game) {
     super::promotions::refresh_pilgrims(rules, game);
 }
@@ -614,6 +628,7 @@ pub fn reconcile(game: &mut Game) {
     r.secular_pressure.retain(|c, _| cities.contains(c));
     r.population.retain(|c, _| cities.contains(c));
     r.fractional_pressure.retain(|c, _| cities.contains(c));
+    r.city_pressure_remainder.retain(|c, _| cities.contains(c));
     r.promotion_choices.retain(|u, _| units.contains(u));
     r.extra_promotions.retain(|u, _| units.contains(u));
     r.initialized_units.retain(|u| units.contains(u));
@@ -875,6 +890,8 @@ fn clear_city_religion(game: &mut Game, city: CityId) {
     initialize_population(game, city);
     let c = game.cities.get_mut(city).unwrap();
     c.religious_pressure.clear();
+    game.systems.religion.fractional_pressure.remove(&city);
+    game.systems.religion.city_pressure_remainder.remove(&city);
     let secular = game.systems.religion.secular_pressure[&city];
     recompute_with_secular(c, secular);
 }

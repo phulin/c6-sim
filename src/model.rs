@@ -294,6 +294,9 @@ pub struct City {
     pub amenity_rebel_rounds: u32,
     pub religion_followers: BTreeMap<ReligionId, u32>,
     pub religious_pressure: BTreeMap<ReligionId, i32>,
+    /// Organized pressure buckets in discovery order. Unaffiliated pressure is first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub religious_pressure_order: Vec<ReligionId>,
     pub governor: Option<Key>,
     pub occupied: bool,
     pub founded_turn: u32,

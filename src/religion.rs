@@ -68,6 +68,9 @@ pub struct State {
     pub population: BTreeMap<CityId, u32>,
     #[serde(default)]
     pub fractional_pressure: BTreeMap<CityId, BTreeMap<ReligionId, i32>>,
+    /// Remainders below one hundredth of pressure, with Game Speed as denominator.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub city_pressure_remainder: BTreeMap<CityId, BTreeMap<ReligionId, u32>>,
     #[serde(default)]
     pub extra_promotions: BTreeMap<UnitId, u32>,
     #[serde(default)]
@@ -508,47 +511,66 @@ fn charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
         remove_unit(rules, game, id);
     }
 }
-/// Largest-remainder proportional followers with a persistent secular pressure baseline.
-/// This is a documented approximation, independent of capture owner and stable on growth.
+/// Largest-remainder proportional followers with a persistent unaffiliated bucket.
 pub fn recompute_followers(city: &mut City) {
-    let secular = (city.population as i32).saturating_mul(50);
+    let secular = i32::try_from(city.population)
+        .unwrap_or(i32::MAX)
+        .saturating_mul(50);
     recompute_with_secular(city, secular);
 }
+
+fn sync_pressure_buckets(city: &mut City) {
+    // Legacy saves have only the map. Its stable ID order is the reconstruction.
+    let known: BTreeSet<_> = city.religious_pressure_order.iter().copied().collect();
+    city.religious_pressure_order.extend(
+        city.religious_pressure
+            .keys()
+            .filter(|religion| !known.contains(religion))
+            .copied(),
+    );
+}
+
+fn record_pressure_bucket(city: &mut City, religion: ReligionId) {
+    sync_pressure_buckets(city);
+    if !city.religious_pressure_order.contains(&religion) {
+        city.religious_pressure_order.push(religion);
+    }
+}
+
 fn recompute_with_secular(city: &mut City, secular: i32) {
-    city.religious_pressure.retain(|_, p| *p > 0);
-    let total = i64::from(secular.max(1))
-        + city
-            .religious_pressure
-            .values()
-            .map(|&p| i64::from(p))
-            .sum::<i64>();
-    let pop = i64::from(city.population);
-    let mut pieces: Vec<_> = city
-        .religious_pressure
-        .iter()
-        .map(|(&id, &p)| {
-            (
-                Some(id),
-                pop * i64::from(p) / total,
-                pop * i64::from(p) % total,
-            )
+    sync_pressure_buckets(city);
+    city.religious_pressure.retain(|_, pressure| *pressure > 0);
+    let buckets = std::iter::once((None, secular.max(0))).chain(
+        city.religious_pressure_order.iter().filter_map(|id| {
+            city.religious_pressure
+                .get(id)
+                .map(|&pressure| (Some(*id), pressure))
+        }),
+    );
+    let total: u128 = buckets.clone().map(|(_, pressure)| pressure as u128).sum();
+    if total == 0 {
+        city.religion_followers.clear();
+        return;
+    }
+    let population = u128::from(city.population);
+    let mut pieces: Vec<_> = buckets
+        .enumerate()
+        .map(|(position, (religion, pressure))| {
+            let share = population * pressure as u128;
+            (religion, share / total, share % total, position)
         })
         .collect();
-    pieces.push((
-        None,
-        pop * i64::from(secular.max(1)) / total,
-        pop * i64::from(secular.max(1)) % total,
-    ));
-    let assigned: i64 = pieces.iter().map(|x| x.1).sum();
-    pieces.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-    for x in pieces.iter_mut().take((pop - assigned) as usize) {
-        x.1 += 1;
+    let unassigned = population - pieces.iter().map(|piece| piece.1).sum::<u128>();
+    pieces.sort_unstable_by_key(|piece| std::cmp::Reverse((piece.2, piece.3)));
+    for piece in pieces.iter_mut().take(unassigned as usize) {
+        piece.1 += 1;
     }
     city.religion_followers = pieces
         .into_iter()
-        .filter_map(|(id, n, _)| id.map(|id| (id, n as u32)))
+        .filter_map(|(religion, followers, _, _)| religion.map(|id| (id, followers as u32)))
         .collect();
 }
+
 fn pressure(game: &mut Game, city: CityId, religion: ReligionId, amount: i32, remove_percent: i32) {
     pressure_by(
         game,
@@ -588,8 +610,11 @@ fn apply_pressure(
             *p = (*p as i64 * i64::from(100 - remove_percent) / 100) as i32;
         }
     }
-    let entry = c.religious_pressure.entry(religion).or_default();
-    *entry = entry.saturating_add(amount).max(0);
+    if amount > 0 {
+        record_pressure_bucket(c, religion);
+        let entry = c.religious_pressure.entry(religion).or_default();
+        *entry = entry.saturating_add(amount);
+    }
     recompute_with_secular(c, secular);
 }
 fn notify_majority_changed(game: &mut Game, city: CityId, before: Option<ReligionId>) {
@@ -759,10 +784,14 @@ impl SpreadPlan {
                 });
                 // Remove all competing presence, including unspent fractional passive
                 // pressure, without inventing pressure for the Inquisitor's own faith.
-                if full_removal
-                    && let Some(carry) = game.systems.religion.fractional_pressure.get_mut(&city)
-                {
-                    carry.retain(|id, _| *id == religion);
+                if full_removal {
+                    let state = &mut game.systems.religion;
+                    if let Some(carry) = state.fractional_pressure.get_mut(&city) {
+                        carry.retain(|id, _| *id == religion);
+                    }
+                    if let Some(carry) = state.city_pressure_remainder.get_mut(&city) {
+                        carry.retain(|id, _| *id == religion);
+                    }
                 }
                 pressure_by(
                     game,
@@ -824,12 +853,12 @@ impl TheologicalCombatPlan {
         );
         let delta = strength(attacking_unit) + civ_a - civ_b + aura_a - aura_b
             + strength_bonus(rules, game, attacking_unit)
-            + tactical_strength(rules, game, attacker, defender, false)
+            + tactical_strength(rules, game, attacker, defender, TheologyRole::Attacker)
             + crate::diplomacy::alliance_religious_combat_bonus(game, a.owner, b.religion)
             - strength(defending_unit)
             - crate::diplomacy::alliance_religious_combat_bonus(game, b.owner, a.religion)
             - strength_bonus(rules, game, defending_unit)
-            - tactical_strength(rules, game, defender, attacker, true);
+            - tactical_strength(rules, game, defender, attacker, TheologyRole::Defender);
         let roll = 24 + game.rng.gameplay.below(13).unwrap();
         let counterroll = 24 + game.rng.gameplay.below(13).unwrap();
         let damage = crate::tactics::combat_damage(delta, roll);
@@ -868,8 +897,9 @@ impl TheologicalCombatPlan {
                 for city in cities {
                     if !has(game, lost, "monastic_isolation") {
                         let c = game.cities.get_mut(city).unwrap();
-                        let p = c.religious_pressure.entry(lost).or_default();
-                        *p = (*p - 250).max(0);
+                        if let Some(p) = c.religious_pressure.get_mut(&lost) {
+                            *p = p.saturating_sub(250).max(0);
+                        }
                     }
                     pressure_by(
                         game,
@@ -949,6 +979,60 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     result.unwrap_or_else(|error| vec![format!("rejected religion command: {error}")])
 }
 
+#[derive(Default)]
+struct PassivePressure {
+    city: i64,
+    trade: i64,
+}
+
+fn passive_addition(
+    additions: &mut BTreeMap<CityId, Vec<(ReligionId, PassivePressure)>>,
+    city: CityId,
+    religion: ReligionId,
+) -> &mut PassivePressure {
+    let city = additions.entry(city).or_default();
+    if let Some(index) = city.iter().position(|(id, _)| *id == religion) {
+        return &mut city[index].1;
+    }
+    city.push((religion, PassivePressure::default()));
+    &mut city.last_mut().unwrap().1
+}
+
+fn settle_passive_pressure(
+    game: &mut Game,
+    city: CityId,
+    religion: ReligionId,
+    addition: PassivePressure,
+    speed: i64,
+) {
+    let state = &mut game.systems.religion;
+    let residual = state.city_pressure_remainder.entry(city).or_default();
+    let city_numerator = addition.city * 100 + i64::from(residual.remove(&religion).unwrap_or(0));
+    let remainder = (city_numerator % speed) as u32;
+    if remainder > 0 {
+        residual.insert(religion, remainder);
+    } else if residual.is_empty() {
+        state.city_pressure_remainder.remove(&city);
+    }
+    let carry = state
+        .fractional_pressure
+        .entry(city)
+        .or_default()
+        .entry(religion)
+        .or_default();
+    let total = i64::from(*carry) + city_numerator / speed + addition.trade;
+    *carry = (total % 100) as i32;
+    if total >= 100 {
+        pressure(
+            game,
+            city,
+            religion,
+            (total / 100).min(i64::from(i32::MAX)) as i32,
+            0,
+        );
+    }
+}
+
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     use crate::civilization::traits::{Trait, has as has_trait};
     use crate::production::district_projects;
@@ -973,7 +1057,8 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         })
         .collect();
     let mut religion_modifiers = BTreeMap::new();
-    let mut additions: BTreeMap<(CityId, ReligionId), i32> = BTreeMap::new();
+    // Capture each city's source order before accumulating equal-religion contributions.
+    let mut additions = BTreeMap::new();
     for source in &cities {
         let Some(religion) = source.majority else {
             continue;
@@ -1033,14 +1118,14 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 && !crate::diplomacy::ignores_foreign_religious_pressure(game, city, religion)
                 && !crate::diplomacy::alliance_blocks_religious_pressure(game, city, religion)
             {
-                *additions.entry((city, religion)).or_default() += amount
-                    * (100
-                        + crate::diplomacy::alliance_religious_pressure_percent(
-                            game,
-                            source.owner,
-                            city,
-                        ))
-                    / 100;
+                let allied_percent = 100
+                    + crate::diplomacy::alliance_religious_pressure_percent(
+                        game,
+                        source.owner,
+                        city,
+                    );
+                passive_addition(&mut additions, city, religion).city +=
+                    i64::from(amount) * i64::from(allied_percent) / 100;
             }
         }
     }
@@ -1066,23 +1151,17 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                 && !crate::diplomacy::alliance_blocks_religious_pressure(game, dest, r)
                 && !crate::diplomacy::ignores_foreign_religious_pressure(game, dest, r)
             {
-                *additions.entry((dest, r)).or_default() += amount * multiplier;
+                passive_addition(&mut additions, dest, r).trade += i64::from(amount * multiplier);
             }
         }
     }
-    for ((city, r), amount) in additions {
-        let carry = game
-            .systems
-            .religion
-            .fractional_pressure
-            .entry(city)
-            .or_default()
-            .entry(r)
-            .or_default();
-        let total = *carry + amount;
-        *carry = total % 100;
-        if total >= 100 {
-            pressure(game, city, r, total / 100, 0);
+    let speed = i64::from(crate::environment::speed_percent(game));
+    for (city, additions) in additions {
+        for (religion, addition) in additions {
+            if addition.city > 0 || addition.trade > 0 {
+                record_pressure_bucket(game.cities.get_mut(city).unwrap(), religion);
+                settle_passive_pressure(game, city, religion, addition, speed);
+            }
         }
     }
     for CityPressureFacts { id: city, .. } in cities {
@@ -1344,6 +1423,18 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
                         .iter()
                         .any(|(r, n)| !game.world.religions.contains(*r) || !(0..100).contains(n))
             })
+        || game
+            .systems
+            .religion
+            .city_pressure_remainder
+            .iter()
+            .any(|(id, rs)| {
+                !game.cities.contains(*id)
+                    || rs.iter().any(|(religion, remainder)| {
+                        !game.world.religions.contains(*religion)
+                            || *remainder >= crate::environment::speed_percent(game)
+                    })
+            })
     {
         return Err("invalid persistent city pressure".into());
     }
@@ -1369,6 +1460,13 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
     }
     for (_, c) in game.cities.iter() {
+        let mut buckets = BTreeSet::new();
+        if c.religious_pressure_order
+            .iter()
+            .any(|id| !game.world.religions.contains(*id) || !buckets.insert(*id))
+        {
+            return Err("invalid religious pressure bucket order".into());
+        }
         if c.religion_followers
             .values()
             .map(|&n| u64::from(n))

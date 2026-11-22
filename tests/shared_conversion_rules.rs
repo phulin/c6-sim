@@ -429,8 +429,8 @@ fn passive_end_round_conversion_credits_founder_without_actor_or_emergency() {
     fez(&r, &mut g, B);
     faith(&mut g, c[0], f[1], 10000);
     g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[2]);
-    // Six citizens cross majority when pressure increases from 420 to 421.
-    faith(&mut g, c[2], f[1], 420);
+    // The organized faith wins the remainder tie at 420 pressure.
+    faith(&mut g, c[2], f[1], 419);
     assert_eq!(religion::majority(g.cities.get(c[2]).unwrap()), None);
     let mut s = Simulator {
         rules: Arc::new(r),
@@ -872,4 +872,107 @@ fn existing_taxis_combat_pressure_uses_shared_transition_kernel() {
     );
     assert!(s.game.systems.diplomacy.conversions.is_empty());
     assert!(s.game.systems.congress.opportunities.is_empty());
+}
+
+#[test]
+fn follower_ties_use_the_last_pressure_bucket_after_snapshot_and_depletion() {
+    let (rules, mut game, [_, _, city]) = scenario();
+    let [first_id, later_id, _] = religions(&mut game);
+    game.cities.get_mut(city).unwrap().population = 1;
+    religion::add_pressure(&mut game, city, later_id, 50);
+    assert_eq!(
+        religion::majority(game.cities.get(city).unwrap()),
+        Some(later_id)
+    );
+
+    religion::add_pressure(&mut game, city, first_id, 50);
+    let state = game.cities.get(city).unwrap();
+    assert_eq!(state.religious_pressure_order, [later_id, first_id]);
+    assert_eq!(religion::majority(state), Some(first_id));
+
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let mut resumed = replay(&sim);
+    assert_eq!(
+        resumed
+            .game
+            .cities
+            .get(city)
+            .unwrap()
+            .religious_pressure_order,
+        [later_id, first_id]
+    );
+
+    let depleted = resumed.game.cities.get_mut(city).unwrap();
+    depleted.religious_pressure.insert(later_id, 0);
+    religion::recompute_followers(depleted);
+    religion::add_pressure(&mut resumed.game, city, later_id, 50);
+    let state = resumed.game.cities.get(city).unwrap();
+    assert_eq!(state.religious_pressure_order, [later_id, first_id]);
+    assert_eq!(religion::majority(state), Some(first_id));
+
+    let mut old_city = serde_json::to_value(state).unwrap();
+    old_city
+        .as_object_mut()
+        .unwrap()
+        .remove("religious_pressure_order");
+    let mut old_city: City = serde_json::from_value(old_city).unwrap();
+    religion::recompute_followers(&mut old_city);
+    assert_eq!(old_city.religious_pressure_order, [first_id, later_id]);
+    assert_eq!(religion::majority(&old_city), Some(later_id));
+}
+
+#[test]
+fn passive_city_pressure_uses_inverse_speed_and_preserves_fractional_carry() {
+    let (rules, mut game, [source, target, second_source]) = scenario();
+    let [low_id, high_id, _] = religions(&mut game);
+    faith(&mut game, source, high_id, 6000);
+    faith(&mut game, second_source, low_id, 6000);
+
+    for (speed, expected) in [
+        (GameSpeed::Online, 6),
+        (GameSpeed::Standard, 3),
+        (GameSpeed::Epic, 2),
+        (GameSpeed::Marathon, 1),
+    ] {
+        let mut game = game.clone();
+        game.systems.environment.speed_percent = speed.percent();
+        for _ in 0..3 {
+            religion::on_round(&rules, &mut game);
+        }
+        let state = game.cities.get(target).unwrap();
+        assert_eq!(state.religious_pressure_order, [high_id, low_id]);
+        assert_eq!(
+            state.religious_pressure,
+            [(low_id, expected), (high_id, expected)].into()
+        );
+    }
+
+    game.systems.environment.speed_percent = GameSpeed::Quick.percent();
+    religion::on_round(&rules, &mut game);
+    assert_eq!(
+        game.cities.get(target).unwrap().religious_pressure[&high_id],
+        1
+    );
+    assert_ne!(
+        game.systems.religion.city_pressure_remainder[&target][&high_id],
+        0
+    );
+    let sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let mut resumed = replay(&sim);
+    for _ in 0..66 {
+        religion::on_round(&resumed.rules, &mut resumed.game);
+    }
+    let state = resumed.game.cities.get(target).unwrap();
+    assert_eq!(
+        state.religious_pressure,
+        [(low_id, 100), (high_id, 100)].into()
+    );
+    assert!(
+        !resumed
+            .game
+            .systems
+            .religion
+            .city_pressure_remainder
+            .contains_key(&target)
+    );
 }

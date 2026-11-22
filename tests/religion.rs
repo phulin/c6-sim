@@ -1541,3 +1541,47 @@ fn religious_strength_and_moksha_pressure_have_executable_consumers() {
         control.cities.get(b).unwrap().religious_pressure[&faith] * 2
     );
 }
+
+#[test]
+fn theological_holy_ground_uses_the_defenders_territory_and_live_majority() {
+    let (rules, mut game, attacker, defender) = theological_combat_fixture();
+    let actor = PlayerId(0);
+    let foreign = game.players.get(PlayerId(1)).unwrap().cities[0];
+    let attack_faith = game.units.get(attacker).unwrap().religion.unwrap();
+    let defend_faith = game.units.get(defender).unwrap().religion.unwrap();
+
+    let check_damage = |game: &Game, delta| {
+        let mut sim = c6_sim::Simulator {
+            rules: std::sync::Arc::new(rules.clone()),
+            game: game.clone(),
+        };
+        let mut rng = game.rng.gameplay.clone();
+        let attack_roll = 24 + rng.below(13).unwrap();
+        let defense_roll = 24 + rng.below(13).unwrap();
+        let command = c6_sim::Command::System(systems::SystemCommand::Religion(
+            Command::TheologicalCombat { attacker, defender },
+        ));
+        sim.execute(actor, command).unwrap();
+        assert_eq!(
+            sim.game.units.get(defender).unwrap().hp,
+            100 - c6_sim::tactics::combat_damage(delta, attack_roll),
+        );
+        assert_eq!(
+            sim.game.units.get(attacker).unwrap().hp,
+            100 - c6_sim::tactics::combat_damage(-delta, defense_roll),
+        );
+    };
+
+    // The attacker's Holy City does not add attacking strength.
+    check_damage(&game, 0);
+    religion::force_majority(&mut game, foreign, defend_faith);
+    check_damage(&game, -5);
+    game.world
+        .religions
+        .get_mut(defend_faith)
+        .unwrap()
+        .holy_city = Some(foreign);
+    check_damage(&game, -15);
+    religion::force_majority(&mut game, foreign, attack_faith);
+    check_damage(&game, 0);
+}
