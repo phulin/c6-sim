@@ -126,6 +126,7 @@ pub(super) enum PreparedAction<'r, C> {
     CoastalRaid(crate::tactics::CoastalRaidPlan),
     Infrastructure(crate::tactics::InfrastructurePlan),
     FormFormation(crate::tactics::FormationPlan),
+    Promote(crate::tactics::PromotionPlan),
     Engineer(crate::tactics::EngineerPlan),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
     PromiseRequest(crate::diplomacy::PromiseRequest),
@@ -669,6 +670,13 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::tactics::prepare_engineer_work(rules, game, actor, *unit, work)
                 .map(PreparedAction::Engineer);
         }
+        Command::System(SystemCommand::Tactics(crate::tactics::Command::Promote {
+            unit,
+            promotion,
+        })) => {
+            return crate::tactics::prepare_promotion(rules, game, actor, *unit, promotion)
+                .map(PreparedAction::Promote);
+        }
         Command::System(crate::systems::SystemCommand::Espionage(cmd)) => {
             return crate::espionage::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::Espionage);
@@ -1164,6 +1172,9 @@ pub(super) fn apply(
         PreparedAction::FormFormation(plan) => {
             events.extend(plan.apply(rules, game));
         }
+        PreparedAction::Promote(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
         PreparedAction::Engineer(plan) => {
             events.extend(plan.apply(rules, game));
         }
@@ -1370,14 +1381,9 @@ fn apply_legacy(
                 }
             }
         }
-        Command::PromoteUnit { unit } => {
-            let u = game.units.get_mut(unit).unwrap();
-            u.promotions
-                .insert(format!("veteran_{}", u.promotions.len() + 1));
-            u.hp = (u.hp + 50).min(100);
-            u.mark_activity();
-            u.movement = crate::MovementPoints::ZERO;
-            events.push(format!("Unit {} promoted", unit.0));
+        Command::PromoteUnit { .. } => unreachable!("implicit unit promotions are rejected"),
+        Command::System(SystemCommand::Tactics(crate::tactics::Command::Promote { .. })) => {
+            unreachable!("unit promotions use a prepared action")
         }
         Command::ImproveTile { .. }
         | Command::RepairTile { .. }

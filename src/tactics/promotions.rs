@@ -602,3 +602,95 @@ pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
         .map(|p| p.key)
         .collect()
 }
+
+pub(crate) struct Plan {
+    actor: PlayerId,
+    unit: UnitId,
+    promotion: &'static str,
+    next_level: u32,
+    remaining_credits: u32,
+    hp: i32,
+    movement: crate::MovementPoints,
+    previous_allowances: Vec<(UnitId, crate::MovementPoints)>,
+}
+
+pub(crate) fn prepare(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    promotion: &str,
+) -> Result<Plan, String> {
+    let player = command_player(game, actor, false)?;
+    prepare_for_player(rules, game, actor, player, unit, promotion)
+        .ok_or_else(|| "tactical prerequisites unmet".into())
+}
+
+pub(super) fn prepare_for_player(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    unit: UnitId,
+    promotion: &str,
+) -> Option<Plan> {
+    let u = game.units.get(unit)?;
+    if u.owner != actor || u.hp <= 0 || u.movement.is_empty() {
+        return None;
+    }
+    let level = promotion_level(game, unit);
+    let credits = free_promotion_count(game, unit);
+    if credits == 0 && u.experience < experience_required(level as usize) {
+        return None;
+    }
+    let promotion = promotion_choices(rules, u)
+        .into_iter()
+        .find(|&choice| choice == promotion)?;
+    let movement = if crate::civilization::complete::promotion_ends_movement(rules, player) {
+        crate::MovementPoints::ZERO
+    } else {
+        u.movement
+    };
+    Some(Plan {
+        actor,
+        unit,
+        promotion,
+        next_level: level.saturating_add(1),
+        remaining_credits: credits.saturating_sub(1),
+        hp: u.hp.saturating_add(50).min(100),
+        movement,
+        previous_allowances: crate::query::escort_allowances(rules, game, unit),
+    })
+}
+
+impl Plan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let tactics = &mut game.systems.tactics;
+        if self.remaining_credits == 0 {
+            tactics.free_promotions.remove(&self.unit);
+        } else {
+            tactics
+                .free_promotions
+                .insert(self.unit, self.remaining_credits);
+        }
+        tactics.promotion_levels.insert(self.unit, self.next_level);
+        let u = game.units.get_mut(self.unit).unwrap();
+        u.mark_activity();
+        u.promotions.insert(self.promotion.into());
+        u.hp = self.hp;
+        u.movement = self.movement;
+        crate::research_boosts::record(
+            game,
+            self.actor,
+            crate::research_boosts::Event::Occurred(
+                crate::research_boosts::Historical::UnitPromoted,
+            ),
+        );
+        cleanup(game);
+        crate::query::reconcile_escort_allowances(rules, game, self.previous_allowances);
+        if self.promotion == "escort_mobility" {
+            escorts::loan_after_promotion(rules, game, self.unit);
+        }
+        vec!["tactical action completed".into()]
+    }
+}

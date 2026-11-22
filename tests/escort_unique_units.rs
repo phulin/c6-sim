@@ -273,30 +273,51 @@ fn civilian_founder_removal_detaches_without_replenishing_provider() {
 #[test]
 fn promotion_can_lend_movement_to_an_exhausted_companion() {
     let mut s = fixture(false);
-    let h = add(&mut s, "horseman", Mp::from_whole(4));
+    let actor = PlayerId(0);
+    let h = add(&mut s, "horseman", Mp::ZERO);
     let c = add(&mut s, "builder", Mp::ZERO);
-    s.game.players.get_mut(PlayerId(0)).unwrap().civilization = "gran_colombia".into();
-    s.game.players.get_mut(PlayerId(0)).unwrap().leader = "simon_bolivar".into();
-    s.game
-        .units
-        .get_mut(h)
-        .unwrap()
-        .promotions
-        .insert("pursuit".into());
+    let player = s.game.players.get_mut(actor).unwrap();
+    player.civilization = "gran_colombia".into();
+    player.leader = "simon_bolivar".into();
+    let horseman = s.game.units.get_mut(h).unwrap();
+    horseman.hp = 63;
+    horseman.promotions.insert("pursuit".into());
+    let horseman_allowance = Mp::from_whole(6);
+    horseman.movement_start = Some(horseman_allowance);
     tactics::grant_free_promotion(&s.rules, &mut s.game, h, 1).unwrap();
     linked(&mut s, h, c);
-    order(
-        &mut s,
-        Tactical::Promote {
-            unit: h,
-            promotion: "escort_mobility".into(),
-        },
-    );
+    let promote = Tactical::Promote {
+        unit: h,
+        promotion: "escort_mobility".into(),
+    };
+    let command = Command::System(SystemCommand::Tactics(promote.clone()));
+    let exhausted = s.snapshot_json().unwrap();
+    assert!(tactics::validate(&s.rules, &s.game, actor, &promote).is_err());
     assert_eq!(
-        s.game.units.get(h).unwrap().movement,
-        s.game.units.get(c).unwrap().movement
+        tactics::apply(&s.rules, &mut s.game, actor, promote),
+        ["tactical prerequisites unmet"]
     );
-    assert!(!s.game.units.get(c).unwrap().movement.is_empty());
+    assert!(s.execute(actor, command.clone()).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), exhausted);
+
+    let spent = Mp::from_quarters(7);
+    let shared_allowance = Mp::from_whole(3);
+    s.game.units.get_mut(h).unwrap().movement = shared_allowance.spend(spent);
+    s.validate(actor, &command).unwrap();
+    let report = s.execute(actor, command).unwrap();
+    assert_eq!(report.events, ["tactical action completed"]);
+    let horseman = s.game.units.get(h).unwrap();
+    assert_eq!(horseman.hp, 100);
+    assert_eq!(horseman.experience, 0);
+    assert_eq!(horseman.activity, UnitActivity::Active);
+    assert!(horseman.promotions.contains("escort_mobility"));
+    assert_eq!(horseman.movement, horseman_allowance.spend(spent));
+    assert_eq!(horseman.movement_start, Some(horseman_allowance));
+    let builder = s.game.units.get(c).unwrap();
+    assert_eq!(builder.movement, horseman.movement);
+    assert_eq!(builder.movement_start, horseman.movement_start);
+    assert_eq!(tactics::free_promotion_count(&s.game, h), 0);
+    assert_eq!(tactics::promotion_level(&s.game, h), 2);
 }
 #[test]
 fn jong_bonus_changes_public_ranged_combat_damage() {

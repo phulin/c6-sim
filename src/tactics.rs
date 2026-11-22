@@ -314,12 +314,9 @@ pub fn validate(
                 )
         }),
         Command::UnlinkEscort { unit } => own(*unit).is_some() && is_escorted(game, *unit),
-        Command::Promote { unit, promotion } => ready(*unit).is_some_and(|u| {
-            (u.experience >= experience_required(promotion_level(game, *unit) as usize)
-                || free_promotion_count(game, *unit) > 0)
-                && promotion_choices(rules, u).contains(&promotion.as_str())
-                && !u.promotions.contains(promotion)
-        }),
+        Command::Promote { unit, promotion } => {
+            promotions::prepare_for_player(rules, game, actor, p, *unit, promotion).is_some()
+        }
     };
     if valid {
         Ok(())
@@ -372,6 +369,16 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if let Command::Promote {
+        unit,
+        ref promotion,
+    } = cmd
+    {
+        return match prepare_promotion(rules, game, actor, unit, promotion) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
     if matches!(cmd, Command::Pillage { .. } | Command::Repair { .. }) {
         return match prepare_infrastructure_action(rules, game, actor, &cmd) {
             Ok(plan) => plan.apply(rules, game),
@@ -381,18 +388,6 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
-    let gained_mobility = match &cmd {
-        Command::Promote { unit, promotion }
-            if promotion == "escort_mobility" && !has(game, *unit, promotion) =>
-        {
-            Some(*unit)
-        }
-        _ => None,
-    };
-    let previous = match &cmd {
-        Command::Promote { unit, .. } => crate::query::escort_allowances(rules, game, *unit),
-        _ => Vec::new(),
-    };
     let mut events = vec![];
     match cmd {
         Command::Paradrop { .. } => unreachable!("Paradrop uses a prepared action"),
@@ -446,38 +441,9 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             }
             detach_unit(rules, game, unit);
         }
-        Command::Promote { unit, promotion } => {
-            let ends_movement = crate::civilization::complete::promotion_ends_movement(
-                rules,
-                game.players.get(actor).unwrap(),
-            );
-            if let Some(credits) = game.systems.tactics.free_promotions.get_mut(&unit) {
-                *credits = credits.saturating_sub(1);
-            }
-            game.systems.tactics.free_promotions.retain(|_, n| *n > 0);
-            let level = promotion_level(game, unit).saturating_add(1);
-            game.systems.tactics.promotion_levels.insert(unit, level);
-            let u = game.units.get_mut(unit).unwrap();
-            u.mark_activity();
-            u.promotions.insert(promotion);
-            u.hp = (u.hp + 50).min(100);
-            if ends_movement {
-                u.movement = crate::MovementPoints::ZERO;
-            }
-            crate::research_boosts::record(
-                game,
-                actor,
-                crate::research_boosts::Event::Occurred(
-                    crate::research_boosts::Historical::UnitPromoted,
-                ),
-            );
-        }
+        Command::Promote { .. } => unreachable!("unit promotions use a prepared action"),
     }
     cleanup(game);
-    crate::query::reconcile_escort_allowances(rules, game, previous);
-    if let Some(id) = gained_mobility {
-        escorts::loan_after_promotion(rules, game, id);
-    }
     events.push("tactical action completed".into());
     events
 }
@@ -988,6 +954,7 @@ mod engineers;
 pub(crate) use engineers::{Plan as EngineerPlan, prepare as prepare_engineer_work};
 mod promotions;
 pub use promotions::{PROMOTIONS, PromotionDef, promotion_choices};
+pub(crate) use promotions::{Plan as PromotionPlan, prepare as prepare_promotion};
 mod combat;
 pub use combat::*;
 /// Place a single participant after the caller has validated the full movement.
