@@ -65,6 +65,7 @@ fn fixture() -> (Simulator, CityId, PlotId) {
         river: true,
         ..Default::default()
     };
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     for (id, player) in sim.game.players.iter_mut() {
         player.gold = 1_000_000;
         player.diplomatic_favor = 100;

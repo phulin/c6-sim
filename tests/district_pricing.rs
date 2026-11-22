@@ -89,6 +89,7 @@ fn fixture() -> (Ruleset, Game, PlayerId, [CityId; 2]) {
             tile.resource = None;
         }
     }
+    c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
     (rules, sim.game, actor, [cities[0], cities[1]])
 }
 fn item(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Production {
