@@ -758,8 +758,9 @@ mod tests {
         });
         let actor = sim.game.active_player;
         let center = sim.game.cities.get(city).unwrap().plot;
-        let vacant =
-            |&plot| plot != center && sim.game.units.iter().all(|(_, unit)| unit.plot != plot);
+        let vacant = |&plot: &crate::ids::PlotId| {
+            plot != center && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        };
         let sea = sim
             .game
             .board
