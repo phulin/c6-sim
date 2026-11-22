@@ -4,11 +4,13 @@
 //! reads world state and performs neither price calculation nor affordability checks.
 use crate::{
     civilization::{ContentAccess, ContentKind},
-    model::{Key, Player, Unit, UnitOrder},
+    ids::PlayerId,
+    model::{Key, Player, Plot, Unit, UnitOrder},
     modifier::UpgradeCostChannel,
     ordinary_content::PolicyEffect,
     resources::ResourceBalances,
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
+    territory::Territory,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -194,6 +196,14 @@ pub struct UpgradeQuote {
 pub struct UpgradePlan<'a> {
     pub target: &'a str,
     pub quote: UpgradeQuote,
+}
+
+fn known_friendly_upgrade_plot(
+    visible: bool,
+    known_tile: Option<&Plot>,
+    territory: impl FnOnce(Option<PlayerId>) -> Territory,
+) -> bool {
+    visible && known_tile.is_some_and(|tile| territory(tile.owner).is_friendly())
 }
 
 /// Compile Standard speed metadata after the stock catalog has installed its unit

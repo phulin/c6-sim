@@ -932,6 +932,7 @@ pub(crate) use civilian_actions::{
 mod engineers;
 pub(crate) use engineers::{Plan as EngineerPlan, prepare as prepare_engineer_work};
 mod promotions;
+pub(crate) use promotions::available_choices as available_promotions;
 pub use promotions::{PROMOTIONS, PromotionDef, PromotionId, PromotionSet, promotion_choices};
 pub(crate) use promotions::{Plan as PromotionPlan, prepare as prepare_promotion};
 mod combat;

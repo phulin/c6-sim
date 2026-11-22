@@ -59,29 +59,88 @@ pub fn from_game(game: &Game, actor: PlayerId, owner: Option<PlayerId>) -> Terri
 /// Uses only current public peer facts and the observer's own diplomacy view.
 /// Missing diplomacy domains grant no foreign friendly capability.
 pub fn from_observation(view: &Observation, owner: Option<PlayerId>) -> Territory {
+    let diplomacy = view.domains.diplomacy.as_ref();
     let actor = view.player_id;
+    from_disclosure(
+        actor,
+        owner,
+        |peer| {
+            let public = view.known_players.get(&peer)?;
+            Some((
+                public.kind,
+                public.alive && view.player.alive,
+                public.at_war,
+            ))
+        },
+        |peer| {
+            diplomacy.is_some_and(|d| {
+                d.alliances
+                    .values()
+                    .any(|a| a.partner(actor) == Some(peer) && a.until > view.turn)
+            })
+        },
+        |peer| {
+            diplomacy.is_some_and(|d| {
+                d.governors_citystates
+                    .city_states
+                    .iter()
+                    .any(|cs| cs.player == peer && cs.known_suzerain == Some(actor))
+            })
+        },
+    )
+}
+
+/// Project territory at a visible plot from its remembered border and disclosed relationships.
+pub(crate) fn from_visible_border(
+    game: &Game,
+    actor: PlayerId,
+    player: &crate::model::Player,
+    owner: Option<PlayerId>,
+) -> Territory {
+    let diplomacy = &game.systems.diplomacy;
+    from_disclosure(
+        actor,
+        owner,
+        |peer| {
+            // A visible border discloses its current contact even before a formal meeting.
+            let public = game.players.get(peer)?;
+            Some((
+                public.kind,
+                public.alive && player.alive,
+                crate::query::at_war(game, actor, peer),
+            ))
+        },
+        |peer| {
+            diplomacy
+                .alliances
+                .values()
+                .any(|a| a.partner(actor) == Some(peer) && a.until > game.turn)
+        },
+        |peer| {
+            player.met.contains(&peer)
+                && diplomacy.city_states.contains_key(&peer)
+                && crate::diplomacy::suzerain(game, peer) == Some(actor)
+        },
+    )
+}
+
+fn from_disclosure(
+    actor: PlayerId,
+    owner: Option<PlayerId>,
+    contact: impl FnOnce(PlayerId) -> Option<(PlayerKind, bool, bool)>,
+    allied: impl FnOnce(PlayerId) -> bool,
+    suzerain: impl FnOnce(PlayerId) -> bool,
+) -> Territory {
     let Some(peer) = owner.filter(|&peer| peer != actor) else {
         return classify(actor, owner, false, false, false);
     };
-    let public = view.known_players.get(&peer);
-    let at_war = public.is_some_and(|p| p.at_war);
-    let alive = public.is_some_and(|p| p.alive) && view.player.alive;
-    let diplomacy = view.domains.diplomacy.as_ref();
-    let allied = alive
-        && diplomacy.is_some_and(|d| {
-            d.alliances
-                .values()
-                .any(|a| a.partner(actor) == Some(peer) && a.until > view.turn)
-        });
-    let suzerain = alive
-        && public.is_some_and(|p| p.kind == PlayerKind::CityState)
-        && diplomacy.is_some_and(|d| {
-            d.governors_citystates
-                .city_states
-                .iter()
-                .any(|cs| cs.player == peer && cs.known_suzerain == Some(actor))
-        });
-    classify(actor, owner, at_war, allied, suzerain)
+    let Some((kind, both_alive, at_war)) = contact(peer) else {
+        return Territory::Rival;
+    };
+    let friendly = both_alive
+        && !at_war
+        && (allied(peer) || (kind == PlayerKind::CityState && suzerain(peer)));
+    classify(actor, owner, at_war, friendly, false)
 }
 
 /// Ordinary land healing before bonuses and restrictions.

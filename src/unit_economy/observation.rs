@@ -1,5 +1,5 @@
 //! Evaluate upgrade commands from the actor's own unit and treasury facts.
-use super::plan_upgrade_at_speed;
+use super::{known_friendly_upgrade_plot, plan_upgrade_at_speed};
 use crate::{engine::Command, rules::Ruleset, visibility::Observation};
 
 pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
@@ -27,10 +27,11 @@ pub fn observed_upgrades(rules: &Ruleset, view: &Observation) -> Vec<Command> {
             if trade.routes.iter().any(|route| route.trader == *id) {
                 return None;
             }
-            let friendly_territory = view.visible.contains(&unit.plot)
-                && view.known_tiles.get(&unit.plot).is_some_and(|tile| {
-                    crate::territory::from_observation(view, tile.owner).is_friendly()
-                });
+            let friendly_territory = known_friendly_upgrade_plot(
+                view.visible.contains(&unit.plot),
+                view.known_tiles.get(&unit.plot),
+                |owner| crate::territory::from_observation(view, owner),
+            );
             plan_upgrade_at_speed(
                 rules,
                 unit,

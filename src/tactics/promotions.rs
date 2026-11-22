@@ -614,10 +614,42 @@ pub(super) fn formation_level_limit(rules: &Ruleset, unit: &Unit) -> usize {
 }
 
 pub fn promotion_choices(rules: &Ruleset, u: &Unit) -> Vec<&'static str> {
+    tree_choices(rules, u).map(PromotionId::key).collect()
+}
+
+fn tree_choices<'a>(rules: &Ruleset, u: &'a Unit) -> impl Iterator<Item = PromotionId> + 'a {
     definitions(rules, &u.kind)
-        .filter(|&(id, prerequisites)| can_gain(u, id, prerequisites))
-        .map(|(id, _)| id.key())
-        .collect()
+        .filter(move |&(id, prerequisites)| can_gain(u, id, prerequisites))
+        .map(|(id, _)| id)
+}
+
+pub(super) fn ready(u: &Unit, actor: PlayerId, level: u32, credits: u32, speed: u32) -> bool {
+    u.owner == actor
+        && u.hp > 0
+        && !u.movement.is_empty()
+        && (u.promotion_ready
+            || credits > 0
+            || u.experience >= experience_required_at_speed(level as usize, speed))
+}
+
+pub(crate) fn available_choices<'a>(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    id: UnitId,
+    u: &'a Unit,
+) -> impl Iterator<Item = &'static str> + 'a {
+    ready(
+        u,
+        actor,
+        promotion_level(game, id),
+        free_promotion_count(game, id),
+        crate::environment::speed_percent(game),
+    )
+    .then(|| tree_choices(rules, u))
+    .into_iter()
+    .flatten()
+    .map(PromotionId::key)
 }
 
 pub(super) fn inherit_formation_promotions(
@@ -665,19 +697,19 @@ pub(super) fn prepare_for_player(
     promotion: &str,
 ) -> Option<Plan> {
     let u = game.units.get(unit)?;
-    if u.owner != actor || u.hp <= 0 || u.movement.is_empty() {
-        return None;
-    }
     let level = promotion_level(game, unit);
     let credits = free_promotion_count(game, unit);
-    let threshold =
-        experience_required_at_speed(level as usize, crate::environment::speed_percent(game));
-    if !u.promotion_ready && credits == 0 && u.experience < threshold {
+    if !ready(
+        u,
+        actor,
+        level,
+        credits,
+        crate::environment::speed_percent(game),
+    ) {
         return None;
     }
     let promotion = PromotionId::from_key(promotion)?;
-    definitions(rules, &u.kind)
-        .find(|&(id, prerequisites)| id == promotion && can_gain(u, id, prerequisites))?;
+    tree_choices(rules, u).find(|&id| id == promotion)?;
     let movement = if crate::civilization::complete::promotion_ends_movement(rules, player) {
         crate::MovementPoints::ZERO
     } else {

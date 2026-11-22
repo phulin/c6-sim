@@ -296,6 +296,12 @@ impl<'g> PlayerView<'g> {
             )) => Ok(self
                 .local_tactics()
                 .is_some_and(|choices| choices.allows_capture(*unit, *target))),
+            Command::System(crate::systems::SystemCommand::Tactics(TacticalCommand::Promote {
+                unit,
+                promotion,
+            })) => Ok(self.can_promote(*unit, promotion)),
+            Command::PromoteUnit { .. } => Ok(false),
+            Command::UpgradeUnit { unit } => Ok(self.upgrade_option(*unit).is_some()),
             Command::EndTurn => Ok(self.can_end_turn()),
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
@@ -459,6 +465,41 @@ impl<'g> PlayerView<'g> {
         blocking_obligations(self.rules, self.game, self.actor)
             .next()
             .is_none()
+    }
+
+    /// Selectable named promotions for one owned unit, in promotion tree order.
+    pub fn promotion_options(&self, unit: UnitId) -> impl Iterator<Item = &'static str> + '_ {
+        self.owned_unit(unit)
+            .filter(|u| {
+                self.rules.units.contains_key(u.kind.as_str())
+                    && self.is_alive()
+                    && self.can_offer_unit_orders()
+            })
+            .into_iter()
+            .flat_map(move |u| {
+                crate::tactics::available_promotions(self.rules, self.game, self.actor, unit, u)
+            })
+    }
+
+    /// Whether the unit can select this promotion by its canonical key.
+    pub fn can_promote(&self, unit: UnitId, promotion: &str) -> bool {
+        self.promotion_options(unit).any(|key| key == promotion)
+    }
+
+    /// The selectable field upgrade for an owned unit and its Gold and resource quote.
+    pub fn upgrade_option(&self, unit: UnitId) -> Option<crate::unit_economy::UpgradePlan<'g>> {
+        let u = self.owned_unit(unit)?;
+        if !self.is_alive() || !self.can_offer_unit_orders() {
+            return None;
+        }
+        crate::unit_economy::adapter::upgrade_option(
+            self.rules,
+            self.game,
+            self.actor,
+            self.player,
+            unit,
+            u,
+        )
     }
 
     /// Tactical choices for one owned attacker, grouped by mode and availability.
@@ -1204,6 +1245,269 @@ mod tests {
 
     fn tactical(command: TacticalCommand) -> Command {
         Command::System(crate::systems::SystemCommand::Tactics(command))
+    }
+
+    fn promote(unit: UnitId, promotion: &str) -> Command {
+        tactical(TacticalCommand::Promote {
+            unit,
+            promotion: promotion.into(),
+        })
+    }
+
+    #[track_caller]
+    fn assert_promotion_options(sim: &Simulator, unit: UnitId, expected: &[&str]) {
+        let view = sim.player_view().unwrap();
+        let space = view.action_space().unwrap();
+        let exported: Vec<_> = space
+            .representative_commands()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::System(crate::systems::SystemCommand::Tactics(
+                    TacticalCommand::Promote {
+                        unit: id,
+                        promotion,
+                    },
+                )) if id == unit => Some(promotion),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(exported, expected);
+        assert_eq!(view.promotion_options(unit).collect::<Vec<_>>(), expected);
+        for key in ["battlecry", "tortoise", "commando", "volley", "unknown"] {
+            assert_eq!(
+                view.allows(&promote(unit, key)).unwrap(),
+                expected.contains(&key)
+            );
+        }
+        assert!(!view.allows(&Command::PromoteUnit { unit }).unwrap());
+    }
+
+    #[test]
+    fn borrowed_promotions_match_exported_readiness_tree_and_retries() {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let plot = PlotId(0);
+        let unit = add_unit(&mut sim.game, actor, plot, "warrior", 40);
+        let foreign = add_unit(&mut sim.game, PlayerId(1), plot, "warrior", 100);
+        let dead = add_unit(&mut sim.game, actor, plot, "warrior", 0);
+        sim.game.systems.environment.speed_percent = crate::setup::GameSpeed::Quick.percent();
+        for id in [foreign, dead] {
+            sim.game.units.get_mut(id).unwrap().promotion_ready = true;
+            assert_promotion_options(&sim, id, &[]);
+        }
+        assert_promotion_options(&sim, UnitId(u32::MAX), &[]);
+
+        let warrior = sim.game.units.get_mut(unit).unwrap();
+        warrior.promotions.insert("battlecry".into());
+        warrior.promotions.insert("authored_ability".into());
+        warrior.experience = 29;
+        sim.game.systems.tactics.promotion_levels.insert(unit, 1);
+        assert_promotion_options(&sim, unit, &[]);
+        sim.game.units.get_mut(unit).unwrap().experience = 30;
+        assert_promotion_options(&sim, unit, &["tortoise", "commando"]);
+        assert!(!sim.player_view().unwrap().is_visible(plot));
+
+        sim.game.units.get_mut(unit).unwrap().experience = 0;
+        crate::tactics::grant_free_promotion(&sim.rules, &mut sim.game, unit, 1).unwrap();
+        assert_promotion_options(&sim, unit, &["tortoise", "commando"]);
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
+        assert_promotion_options(&sim, unit, &[]);
+        let command = promote(unit, "commando");
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.execute(actor, command.clone()).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+
+        let warrior = sim.game.units.get_mut(unit).unwrap();
+        warrior.movement = MovementPoints::ONE;
+        warrior.promotion_ready = true;
+        assert_promotion_options(&sim, unit, &["tortoise", "commando"]);
+        sim.execute(actor, command.clone()).unwrap();
+        let warrior = sim.game.units.get(unit).unwrap();
+        assert_eq!(warrior.hp, 90);
+        assert!(warrior.promotions.contains("commando"));
+        assert_eq!(crate::tactics::free_promotion_count(&sim.game, unit), 1);
+        assert_eq!(crate::tactics::promotion_level(&sim.game, unit), 2);
+        assert_promotion_options(&sim, unit, &[]);
+        assert!(sim.execute(actor, command).is_err());
+        assert!(sim.execute(actor, Command::PromoteUnit { unit }).is_err());
+    }
+
+    fn upgrade_fixture() -> (Simulator, PlayerId, UnitId, PlotId) {
+        let mut sim = unit_order_fixture();
+        let actor = sim.game.active_player;
+        let plot = PlotId(0);
+        sim.game.board.get_mut(plot).unwrap().owner = Some(actor);
+        remember_work_plot(&mut sim, plot);
+        let unit = add_unit(&mut sim.game, actor, plot, "warrior", 100);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.technologies.insert("iron_working".into());
+        player.gold = 11_000;
+        player.resources.insert("iron".into(), 20);
+        (sim, actor, unit, plot)
+    }
+
+    #[track_caller]
+    fn assert_upgrade_option(sim: &Simulator, unit: UnitId, expected: bool) {
+        let view = sim.player_view().unwrap();
+        let command = Command::UpgradeUnit { unit };
+        assert_eq!(view.upgrade_option(unit).is_some(), expected);
+        assert_eq!(view.allows(&command).unwrap(), expected);
+        assert_eq!(view.action_space().unwrap().contains(&command), expected);
+    }
+
+    #[test]
+    fn borrowed_upgrades_match_exported_funds_levy_and_readiness() {
+        let (mut sim, actor, unit, _) = upgrade_fixture();
+        let command = Command::UpgradeUnit { unit };
+        assert_upgrade_option(&sim, unit, true);
+        let quote = sim.player_view().unwrap().upgrade_option(unit).unwrap();
+        assert_eq!(quote.target, "swordsman");
+        assert_eq!(quote.quote.gold, 11_000);
+        assert_eq!(quote.quote.resource.unwrap().amount, 20);
+
+        sim.game.players.get_mut(actor).unwrap().gold = 10_999;
+        assert_upgrade_option(&sim, unit, false);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.gold = 11_000;
+        player.resources.insert("iron".into(), 19);
+        assert_upgrade_option(&sim, unit, false);
+        let before = sim.snapshot_json().unwrap();
+        assert!(sim.execute(actor, command.clone()).is_err());
+        assert_eq!(sim.snapshot_json().unwrap(), before);
+
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.civilization = "hungary".into();
+        player.leader = "matthias_corvinus".into();
+        player.gold = 2_500;
+        player.resources.insert("iron".into(), 5);
+        sim.game
+            .systems
+            .diplomacy
+            .levies
+            .push(crate::diplomacy::ArmyLevy {
+                city_state: PlayerId(1),
+                controller: actor,
+                units: vec![unit],
+                expires: sim.game.turn + 30,
+                paid: 0,
+                returned: false,
+            });
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
+        assert_upgrade_option(&sim, unit, false);
+        sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ONE;
+        assert_upgrade_option(&sim, unit, true);
+        let plan = sim.player_view().unwrap().upgrade_option(unit).unwrap();
+        assert_eq!(plan.quote.gold, 2_500);
+        let resource = plan.quote.resource.unwrap();
+        assert_eq!((resource.resource.as_str(), resource.amount), ("iron", 5));
+        sim.execute(actor, command).unwrap();
+        let player = sim.game.players.get(actor).unwrap();
+        assert_eq!(player.gold, 0);
+        assert_eq!(player.resources["iron"], 0);
+        assert_upgrade_option(&sim, unit, false);
+    }
+
+    #[test]
+    fn borrowed_advancement_preserves_disclosed_territory_and_action_gates() {
+        let (mut sim, actor, unit, plot) = upgrade_fixture();
+        let rival = PlayerId(1);
+        assert_ne!(actor, rival);
+        let foreign = add_unit(&mut sim.game, rival, plot, "warrior", 100);
+        assert_upgrade_option(&sim, foreign, false);
+        assert_upgrade_option(&sim, UnitId(u32::MAX), false);
+        sim.game.units.get_mut(unit).unwrap().promotion_ready = true;
+
+        sim.game.board.get_mut(plot).unwrap().owner = Some(rival);
+        let upgrade = Command::UpgradeUnit { unit };
+        assert_upgrade_option(&sim, unit, true);
+        assert!(sim.validate(actor, &upgrade).is_err());
+        remember_work_plot(&mut sim, plot);
+        assert_upgrade_option(&sim, unit, false);
+        sim.game.players.get_mut(actor).unwrap().met.remove(&rival);
+        sim.game.systems.diplomacy.alliances.insert(
+            crate::model::Diplomacy::key(actor, rival),
+            crate::diplomacy::Alliance {
+                a: actor,
+                b: rival,
+                kind: crate::diplomacy::AllianceKind::Economic,
+                experience: 0,
+                until: sim.game.turn + 30,
+                boost_elapsed: 0,
+            },
+        );
+        assert_upgrade_option(&sim, unit, true);
+        sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
+        assert_upgrade_option(&sim, unit, false);
+        sim.game.diplomacy.relation_mut(actor, rival).at_war = false;
+
+        sim.game.systems.diplomacy.alliances.clear();
+        sim.game.players.get_mut(rival).unwrap().kind = PlayerKind::CityState;
+        sim.game.players.get_mut(actor).unwrap().met.insert(rival);
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .envoys
+            .insert(rival, 3);
+        assert_upgrade_option(&sim, unit, false);
+        sim.game.systems.diplomacy.city_states.insert(
+            rival,
+            crate::diplomacy::CityState {
+                identity: crate::diplomacy::CityStateIdentity::Geneva,
+                category: crate::diplomacy::CityStateCategory::Scientific,
+                quests: Default::default(),
+            },
+        );
+        assert_upgrade_option(&sim, unit, true);
+        sim.game.players.get_mut(actor).unwrap().met.remove(&rival);
+        assert_upgrade_option(&sim, unit, false);
+        sim.game.players.get_mut(actor).unwrap().met.insert(rival);
+
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&plot);
+        assert_upgrade_option(&sim, unit, false);
+        assert_promotion_options(&sim, unit, &["battlecry", "tortoise"]);
+        remember_work_plot(&mut sim, plot);
+        sim.game.trade_routes.insert(crate::trade::TradeRoute {
+            owner: actor,
+            origin: CityId(0),
+            destination: CityId(1),
+            trader: unit,
+            path: vec![plot],
+            path_domains: Vec::new(),
+            path_index: 0,
+            returning: false,
+            elapsed_turns: 0,
+        });
+        assert_upgrade_option(&sim, unit, false);
+        sim.game.trade_routes = Default::default();
+
+        sim.game.systems.pending_captures.insert(
+            CityId(0),
+            crate::systems::PendingCapture {
+                captor: actor,
+                previous_owner: rival,
+            },
+        );
+        assert_upgrade_option(&sim, unit, false);
+        assert_promotion_options(&sim, unit, &[]);
+        sim.game.systems.pending_captures.clear();
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .policies
+            .insert("unknown_card".into());
+        assert_upgrade_option(&sim, unit, false);
+        assert_promotion_options(&sim, unit, &[]);
+        sim.game.players.get_mut(actor).unwrap().policies.clear();
+        sim.game.players.get_mut(actor).unwrap().alive = false;
+        assert_upgrade_option(&sim, unit, false);
+        assert_promotion_options(&sim, unit, &[]);
     }
 
     fn add_defensive_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {

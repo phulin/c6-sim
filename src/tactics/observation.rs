@@ -196,17 +196,16 @@ pub(crate) fn action_options_with_ordinary_attacks(
         if u.movement.is_empty() {
             continue;
         }
-        if u.promotion_ready
-            || u.experience
-                >= experience_required_at_speed(
-                    s.promotion_levels
-                        .get(id)
-                        .copied()
-                        .unwrap_or(u.promotions.len() as u32) as usize,
-                    speed_percent,
-                )
-            || s.free_promotions.get(id).copied().unwrap_or(0) > 0
-        {
+        if promotions::ready(
+            u,
+            o.player_id,
+            s.promotion_levels
+                .get(id)
+                .copied()
+                .unwrap_or(u.promotions.len() as u32),
+            s.free_promotions.get(id).copied().unwrap_or(0),
+            speed_percent,
+        ) {
             known.extend(
                 s.promotion_choices
                     .get(id)
