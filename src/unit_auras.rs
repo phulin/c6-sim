@@ -2,7 +2,7 @@
 use crate::{
     ids::{PlayerId, PlotId, UnitId},
     model::Game,
-    modifier::RecipientLocation,
+    modifier::{Operation, RecipientCondition, RecipientKind, RecipientLocation, Value},
     rules::Ruleset,
 };
 use std::collections::BTreeMap;
@@ -11,6 +11,21 @@ use std::collections::BTreeMap;
 pub enum Strength {
     Combat,
     Religious,
+}
+
+impl Strength {
+    fn adjustment(self, operations: &[Operation]) -> i32 {
+        operations
+            .iter()
+            .filter_map(|operation| match (self, operation) {
+                (Self::Combat, Operation::Add(Value::CombatStrength(strength)))
+                | (Self::Religious, Operation::Add(Value::ReligiousStrength(strength))) => {
+                    Some(*strength)
+                }
+                _ => None,
+            })
+            .fold(0, i32::saturating_add)
+    }
 }
 
 /// Strongest matching same-owner source within its declared radius, excluding
@@ -35,19 +50,47 @@ pub fn strength_bonus(rules: &Ruleset, game: &Game, id: UnitId, effect: Strength
         .iter()
         .filter_map(|source_id| {
             let source = game.units.get(*source_id)?;
-            if *source_id == id || !location.same_owner(source.owner) {
-                return None;
-            }
-            let aura = rules.units.get(&source.kind)?.support_aura?;
-            if aura.recipient_domain != recipient.domain
-                || !location.within_radius(&game.board, source.plot, aura.range)
-            {
-                return None;
-            }
-            Some(match effect {
-                Strength::Combat => aura.combat_strength,
-                Strength::Religious => aura.religious_strength,
-            })
+            let definition = rules.units.get(&source.kind)?;
+            let assess = |conditions: &[RecipientCondition], operations: &[Operation]| {
+                if conditions.iter().all(|condition| {
+                    location
+                        .matches_condition(
+                            &game.board,
+                            source.owner,
+                            || Some(source.plot),
+                            condition,
+                        )
+                        .unwrap_or_else(|| match condition {
+                            RecipientCondition::OtherUnit => *source_id != id,
+                            RecipientCondition::UnitDomain(domain) => *domain == recipient.domain,
+                            _ => false,
+                        })
+                }) {
+                    effect.adjustment(operations)
+                } else {
+                    0
+                }
+            };
+            let modifier = definition
+                .support_modifier
+                .as_ref()
+                .filter(|rule| rule.recipient == RecipientKind::Unit)
+                .map_or(0, |rule| assess(&rule.conditions, &rule.operations));
+            let legacy = definition.support_aura.map_or(0, |aura| {
+                assess(
+                    &[
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::OtherUnit,
+                        RecipientCondition::UnitDomain(aura.recipient_domain),
+                        RecipientCondition::WithinRadius(aura.range),
+                    ],
+                    &[
+                        Operation::Add(Value::CombatStrength(aura.combat_strength)),
+                        Operation::Add(Value::ReligiousStrength(aura.religious_strength)),
+                    ],
+                )
+            });
+            Some(modifier.max(legacy))
         })
         .fold(0, i32::max)
 }

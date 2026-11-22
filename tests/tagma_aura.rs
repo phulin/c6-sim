@@ -4,9 +4,11 @@ use c6_sim::{
     engine::AttackTarget,
     ids::*,
     model::*,
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
     religion,
     rules::{Domain, Ruleset, UnitSupportAura},
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     unit_auras::{Strength, strength_bonus},
 };
 use std::sync::Arc;
@@ -29,11 +31,10 @@ fn fixture() -> (Ruleset, Game) {
     g.board.cliff_edges.clear();
     for (_, p) in g.players.iter_mut() {
         p.units.clear();
+        p.known_cliff_edges.clear();
         p.visible
             .extend((0..g.board.plots.len()).map(|n| PlotId(n as u32)));
     }
-    g.board.cliff_edges.clear();
-    for (_, player) in g.players.iter_mut() { player.known_cliff_edges.clear(); }
     for p in &mut g.board.plots {
         p.terrain = Terrain::Grassland;
         p.feature = None;
@@ -77,16 +78,20 @@ fn radius_domain_owner_nonstacking_and_installed_definition_authority() {
         assert_eq!(bonus(&r, &g), 0);
     }
     g.units.get_mut(recipient).unwrap().kind = "warrior".into();
-    r.units.get_mut("tagma").unwrap().support_aura = None;
+    r.units.get_mut("tagma").unwrap().support_modifier = None;
     assert_eq!(bonus(&r, &g), 0);
-    let mut custom = r.units["warrior"].clone();
-    custom.support_aura = Some(UnitSupportAura {
-        range: 1,
-        recipient_domain: Domain::Land,
-        combat_strength: 7,
-        religious_strength: 9,
+    let mut custom = serde_json::to_value(&r.units["warrior"]).unwrap();
+    assert!(custom.get("support_modifier").is_none());
+    custom["support_aura"] = serde_json::json!({
+        "range": 1,
+        "recipient_domain": "Land",
+        "combat_strength": 7,
+        "religious_strength": 9
     });
-    r.units.insert("custom_source".into(), custom);
+    r.units.insert(
+        "custom_source".into(),
+        serde_json::from_value(custom).unwrap(),
+    );
     g.units.get_mut(source).unwrap().kind = "custom_source".into();
     assert_eq!(bonus(&r, &g), 7);
     assert_eq!(strength_bonus(&r, &g, recipient, Strength::Religious), 9);
@@ -97,6 +102,7 @@ fn radius_domain_owner_nonstacking_and_installed_definition_authority() {
     assert_eq!(bonus(&r, &g), 0);
     g.units.get_mut(source).unwrap().plot = PlotId(0);
     assert_eq!(bonus(&r, &g), 7);
+    assert!(Simulator::new(Arc::new(r), g).is_ok());
 }
 
 #[test]
@@ -120,6 +126,20 @@ fn wrapped_radius_and_strongest_source_are_evaluated_per_strength() {
     g.board.wrap_x = false;
     assert_eq!(strength_bonus(&r, &g, recipient, Strength::Combat), 7);
     assert_eq!(strength_bonus(&r, &g, recipient, Strength::Religious), 3);
+
+    // Both formats may be installed on a single source. Its strongest value
+    // in each channel still applies once.
+    let mut modifier = r.units["tagma"].support_modifier.clone().unwrap();
+    modifier.operations = vec![
+        Operation::Add(Value::CombatStrength(2)),
+        Operation::Add(Value::CombatStrength(3)),
+        Operation::Add(Value::ReligiousStrength(8)),
+    ];
+    r.units.get_mut("warrior").unwrap().support_modifier = Some(modifier);
+    assert_eq!(strength_bonus(&r, &g, recipient, Strength::Combat), 7);
+    assert_eq!(strength_bonus(&r, &g, recipient, Strength::Religious), 8);
+    r.units.get_mut("warrior").unwrap().support_aura = None;
+    assert_eq!(strength_bonus(&r, &g, recipient, Strength::Combat), 5);
 }
 
 #[test]
@@ -149,8 +169,47 @@ fn self_exclusion_mutual_tagmas_colocated_apostles_and_query_purity() {
         4
     );
     let mut changed = (*r).clone();
-    changed.units.get_mut("tagma").unwrap().support_aura = None;
+    changed.units.get_mut("tagma").unwrap().support_modifier = None;
     assert!(Simulator::from_snapshot_json(Arc::new(changed), &snapshot).is_err());
+}
+
+#[test]
+fn checked_installation_rejects_unsupported_unit_support_rules() {
+    let (mut rules, game) = fixture();
+    let valid = rules.units["tagma"].support_modifier.clone().unwrap();
+    let mut invalid = vec![Rule {
+        recipient: RecipientKind::City,
+        ..valid.clone()
+    }];
+    for operations in [
+        vec![],
+        vec![Operation::Add(Value::Food(1))],
+        vec![Operation::AddPercent(Value::CombatStrength(4))],
+    ] {
+        invalid.push(Rule {
+            operations,
+            ..valid.clone()
+        });
+    }
+    for condition in [
+        RecipientCondition::SameOwner,
+        RecipientCondition::OtherUnit,
+        RecipientCondition::WithinRadius(1),
+    ] {
+        let mut rule = valid.clone();
+        rule.conditions.retain(|c| *c != condition);
+        invalid.push(rule);
+    }
+    let mut rule = valid;
+    rule.conditions.push(RecipientCondition::SameCity);
+    invalid.push(rule);
+    for rule in invalid {
+        rules.units.get_mut("tagma").unwrap().support_modifier = Some(rule);
+        let error = Simulator::new(Arc::new(rules.clone()), game.clone())
+            .err()
+            .expect("unsupported unit support rule must be rejected");
+        assert!(error.to_string().contains("unit support modifier"));
+    }
 }
 
 #[test]
@@ -205,7 +264,7 @@ fn attack_and_defense_receive_contextual_military_strength() {
             .unwrap();
         unit(&mut g, supported_owner, "tagma", plot.0);
         let mut plain = r.clone();
-        plain.units.get_mut("tagma").unwrap().support_aura = None;
+        plain.units.get_mut("tagma").unwrap().support_modifier = None;
         let mut boosted = Simulator::new(Arc::new(r), g.clone()).unwrap();
         let mut baseline = Simulator::new(Arc::new(plain), g).unwrap();
         let cmd = Command::Attack {
@@ -248,23 +307,36 @@ fn theological_attacker_and_defender_use_same_aura_query_and_damage_formula() {
             .promotions
             .insert("debater".into());
         g.units.get_mut(a).unwrap().hp = 90;
+        let mut expected_rng = g.rng.clone();
+        let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+        let counterroll = 24 + expected_rng.gameplay.below(13).unwrap();
         let mut plain = r.clone();
-        plain.units.get_mut("tagma").unwrap().support_aura = None;
-        let mut baseline = g.clone();
-        let cmd = religion::Command::TheologicalCombat {
-            attacker: a,
-            defender: b,
-        };
-        religion::validate(&r, &g, PlayerId(0), &cmd).unwrap();
-        religion::apply(&r, &mut g, PlayerId(0), cmd.clone());
-        religion::apply(&plain, &mut baseline, PlayerId(0), cmd);
-        if supported_owner == 0 {
-            assert!(g.units.get(b).unwrap().hp < baseline.units.get(b).unwrap().hp);
-            assert!(g.units.get(a).unwrap().hp > baseline.units.get(a).unwrap().hp);
-        } else {
-            assert!(g.units.get(b).unwrap().hp > baseline.units.get(b).unwrap().hp);
-            assert!(g.units.get(a).unwrap().hp < baseline.units.get(a).unwrap().hp);
+        plain.units.get_mut("tagma").unwrap().support_modifier = None;
+        let mut boosted = Simulator::new(Arc::new(r), g.clone()).unwrap();
+        let mut baseline = Simulator::new(Arc::new(plain), g).unwrap();
+        let cmd = Command::System(SystemCommand::Religion(
+            religion::Command::TheologicalCombat {
+                attacker: a,
+                defender: b,
+            },
+        ));
+        boosted.execute(PlayerId(0), cmd.clone()).unwrap();
+        baseline.execute(PlayerId(0), cmd).unwrap();
+        let base_difference = 20 - 1;
+        let support_difference = if supported_owner == 0 { 4 } else { -4 };
+        for (game, difference) in [
+            (&baseline.game, base_difference),
+            (&boosted.game, base_difference + support_difference),
+        ] {
+            assert_eq!(
+                game.units.get(b).unwrap().hp,
+                100 - c6_sim::tactics::combat_damage(difference, roll)
+            );
+            assert_eq!(
+                game.units.get(a).unwrap().hp,
+                90 - c6_sim::tactics::combat_damage(-difference, counterroll)
+            );
+            assert_eq!(game.rng, expected_rng);
         }
-        assert_eq!(g.rng, baseline.rng);
     }
 }

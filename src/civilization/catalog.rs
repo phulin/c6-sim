@@ -3,7 +3,10 @@
 use crate::{
     civilization::{Ability, CivilizationDef, ContentKind, LeaderDef, UniqueContent},
     model::{Feature, Terrain},
-    modifier::{Condition, Effect, Modifier, Target},
+    modifier::{
+        Condition, Effect, Modifier, Operation, RecipientCondition, RecipientKind, Rule, Target,
+        Value,
+    },
     rules::*,
     yields::Yields,
 };
@@ -2037,11 +2040,19 @@ fn install_units(r: &mut Ruleset) {
             "war_cart" => d.class = UnitClass::HeavyCavalry,
             _ => {}
         }
-        d.support_aura = (id == "tagma").then_some(UnitSupportAura {
-            range: 1,
-            recipient_domain: Domain::Land,
-            combat_strength: 4,
-            religious_strength: 4,
+        d.support_aura = None;
+        d.support_modifier = (id == "tagma").then(|| Rule {
+            recipient: RecipientKind::Unit,
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::OtherUnit,
+                RecipientCondition::UnitDomain(Domain::Land),
+                RecipientCondition::WithinRadius(1),
+            ],
+            operations: vec![
+                Operation::Add(Value::CombatStrength(4)),
+                Operation::Add(Value::ReligiousStrength(4)),
+            ],
         });
         d.religious_support_strength =
             (id == "conquistador").then_some(crate::rules::ReligiousSupportStrength {

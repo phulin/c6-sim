@@ -709,7 +709,7 @@ fn validate_modifiers(rules: &Ruleset, modifiers: &[Modifier]) -> Result<(), Str
         .try_for_each(|m| validate_modifier_condition(rules, &m.condition))
 }
 
-fn validate_recipient_condition(
+fn validate_city_or_plot_condition(
     rules: &Ruleset,
     condition: &RecipientCondition,
 ) -> Result<(), String> {
@@ -718,7 +718,9 @@ fn validate_recipient_condition(
             (0..=100).contains(minimum),
             "modifier Loyalty threshold must be 0 to 100",
         ),
-        RecipientCondition::Fact(Condition::UnitClass(_)) => {
+        RecipientCondition::OtherUnit
+        | RecipientCondition::UnitDomain(_)
+        | RecipientCondition::Fact(Condition::UnitClass(_)) => {
             Err("modifier condition requires a unit recipient".into())
         }
         RecipientCondition::Fact(condition) => validate_modifier_condition(rules, condition),
@@ -732,13 +734,13 @@ pub(crate) fn validate_city_yield_rule(rules: &Ruleset, rule: &Rule) -> Result<(
             && !rule.operations.is_empty()
             && rule.operations.iter().all(|operation| {
                 let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
-                !matches!(value, Value::Amenities(_) | Value::Loyalty(_))
+                value.is_yield()
             }),
         "modifier requires city yields",
     )?;
     rule.conditions
         .iter()
-        .try_for_each(|condition| validate_recipient_condition(rules, condition))
+        .try_for_each(|condition| validate_city_or_plot_condition(rules, condition))
 }
 
 pub(crate) fn validate_additive_city_yield_rule(
@@ -748,44 +750,68 @@ pub(crate) fn validate_additive_city_yield_rule(
     require(
         rule.recipient == RecipientKind::City
             && !rule.operations.is_empty()
-            && rule.operations.iter().all(|operation| {
-                matches!(
-                    operation,
-                    Operation::Add(
-                        Value::Food(_)
-                            | Value::Production(_)
-                            | Value::Gold(_)
-                            | Value::Science(_)
-                            | Value::Culture(_)
-                            | Value::Faith(_)
-                    )
-                )
-            }),
+            && rule
+                .operations
+                .iter()
+                .all(|operation| matches!(operation, Operation::Add(value) if value.is_yield())),
         "modifier requires additive city yields",
     )?;
     rule.conditions
         .iter()
-        .try_for_each(|condition| validate_recipient_condition(rules, condition))
+        .try_for_each(|condition| validate_city_or_plot_condition(rules, condition))
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
     require(
-        !rule.operations.is_empty(),
-        "wonder modifier has no operations",
+        rule.recipient != RecipientKind::Unit && !rule.operations.is_empty(),
+        "wonder modifier requires a city or plot recipient and at least one operation",
     )?;
-    if rule.recipient == RecipientKind::Plot {
-        for operation in &rule.operations {
-            let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
-            require(
-                !matches!(value, Value::Amenities(_) | Value::Loyalty(_)),
-                "plot modifier requires a plot yield",
-            )?;
-        }
+    for operation in &rule.operations {
+        let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
+        require(
+            value.is_yield()
+                || rule.recipient == RecipientKind::City
+                    && matches!(value, Value::Amenities(_) | Value::Loyalty(_)),
+            "wonder modifier value is invalid for its recipient",
+        )?;
     }
     rule.conditions
         .iter()
-        .try_for_each(|condition| validate_recipient_condition(rules, condition))
+        .try_for_each(|condition| validate_city_or_plot_condition(rules, condition))
 }
+
+fn validate_unit_support_modifier(key: &str, rule: &Rule) -> Result<(), String> {
+    require(
+        rule.recipient == RecipientKind::Unit
+            && !rule.operations.is_empty()
+            && rule.operations.iter().all(|operation| {
+                matches!(
+                    operation,
+                    Operation::Add(Value::CombatStrength(_) | Value::ReligiousStrength(_))
+                )
+            }),
+        format!("unit support modifier requires additive unit strength: {key}"),
+    )?;
+    require(
+        rule.conditions.contains(&RecipientCondition::SameOwner)
+            && rule.conditions.contains(&RecipientCondition::OtherUnit)
+            && rule
+                .conditions
+                .iter()
+                .any(|condition| matches!(condition, RecipientCondition::WithinRadius(_)))
+            && rule.conditions.iter().all(|condition| {
+                matches!(
+                    condition,
+                    RecipientCondition::SameOwner
+                        | RecipientCondition::OtherUnit
+                        | RecipientCondition::WithinRadius(_)
+                        | RecipientCondition::UnitDomain(_)
+                )
+            }),
+        format!("invalid unit support modifier conditions: {key}"),
+    )
+}
+
 fn validate_requirements(rules: &Ruleset, r: &Requirements) -> Result<(), String> {
     require(
         r.technology
@@ -833,6 +859,9 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
     }
     for (key, d) in &rules.units {
+        if let Some(rule) = &d.support_modifier {
+            validate_unit_support_modifier(key, rule)?;
+        }
         require(
             d.obsolete_technology
                 .as_ref()

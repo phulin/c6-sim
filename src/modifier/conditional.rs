@@ -5,7 +5,7 @@ use crate::{
     ids::{CityId, DistrictId, PlayerId, PlotId},
     model::{City, Feature, Game, Plot},
     ordinary_content::{PolicyEffect, active_policy_definitions, operating_building_definitions},
-    rules::Ruleset,
+    rules::{Domain, Ruleset},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ use std::cell::OnceCell;
 pub enum RecipientKind {
     City,
     Plot,
+    Unit,
 }
 
 /// A plot is evaluated in the context of the city to which it is assigned.
@@ -29,6 +30,8 @@ pub enum RecipientCondition {
     SameOwner,
     SameCity,
     WithinRadius(u32),
+    OtherUnit,
+    UnitDomain(Domain),
     ExcludesFeature(Feature),
     /// The recipient city's current Loyalty, including the city assigned to a plot.
     LoyaltyAtLeast(i32),
@@ -47,6 +50,22 @@ pub enum Value {
     Faith(i32),
     Amenities(i32),
     Loyalty(i32),
+    CombatStrength(i32),
+    ReligiousStrength(i32),
+}
+
+impl Value {
+    pub(crate) fn is_yield(self) -> bool {
+        matches!(
+            self,
+            Self::Food(_)
+                | Self::Production(_)
+                | Self::Gold(_)
+                | Self::Science(_)
+                | Self::Culture(_)
+                | Self::Faith(_)
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +102,7 @@ impl Values {
             Value::Faith(n) => (&mut self.yields.faith, n),
             Value::Amenities(n) => (&mut self.amenities, n),
             Value::Loyalty(n) => (&mut self.loyalty, n),
+            Value::CombatStrength(_) | Value::ReligiousStrength(_) => return,
         };
         *total = total.saturating_add(amount);
     }
@@ -173,6 +193,23 @@ impl RecipientLocation {
             .distance(source_plot, self.plot)
             .is_some_and(|distance| distance <= radius)
     }
+
+    /// Leaves conditions outside ownership and range to the recipient evaluator.
+    pub(crate) fn matches_condition(
+        self,
+        board: &Board,
+        source_owner: PlayerId,
+        source_plot: impl FnOnce() -> Option<PlotId>,
+        condition: &RecipientCondition,
+    ) -> Option<bool> {
+        match condition {
+            RecipientCondition::SameOwner => Some(self.same_owner(source_owner)),
+            RecipientCondition::WithinRadius(radius) => {
+                Some(source_plot().is_some_and(|plot| self.within_radius(board, plot, *radius)))
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -235,11 +272,14 @@ impl<'a> RecipientFacts<'a> {
         source_plot: impl Fn() -> Option<PlotId>,
         condition: &RecipientCondition,
     ) -> bool {
+        if let Some(matches) =
+            self.location
+                .matches_condition(&game.board, source_owner, source_plot, condition)
+        {
+            return matches;
+        }
         match condition {
-            RecipientCondition::SameOwner => self.location.same_owner(source_owner),
             RecipientCondition::SameCity => source_city == Some(self.city_id),
-            RecipientCondition::WithinRadius(radius) => source_plot()
-                .is_some_and(|plot| self.location.within_radius(&game.board, plot, *radius)),
             RecipientCondition::ExcludesFeature(feature) => {
                 self.plot.is_some_and(|plot| plot.feature != Some(*feature))
             }
@@ -260,6 +300,7 @@ impl<'a> RecipientFacts<'a> {
             }
             RecipientCondition::Fact(Condition::Always) => true,
             RecipientCondition::Fact(condition) => condition.matches(self.context(game)),
+            _ => false,
         }
     }
 

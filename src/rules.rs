@@ -1,6 +1,6 @@
 use crate::{
     model::{Era, Feature, Key, Plot, Terrain},
-    modifier::Modifier,
+    modifier::{Modifier, Rule},
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,7 @@ pub enum AttackMode {
     Ranged,
     Bombard,
 }
-/// Bounded same-owner support aura; overlapping sources use the strongest effect.
+/// Legacy bounded same-owner support definition, evaluated as a unit modifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitSupportAura {
     pub range: u32,
@@ -120,6 +120,9 @@ pub struct UnitDef {
     /// Installed ordinary attack capabilities, independent of defensive strengths.
     pub attack_modes: Vec<AttackMode>,
     /// Contextual support for other units, including a different unit on this hex.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_modifier: Option<Rule>,
+    /// Backward-compatible input for contextual unit support.
     #[serde(default)]
     pub support_aura: Option<UnitSupportAura>,
     /// Non-stacking combat bonus for a living same-owner Religious-class unit nearby.
