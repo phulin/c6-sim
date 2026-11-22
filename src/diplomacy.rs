@@ -475,6 +475,11 @@ pub fn validate(
         Command::RespondPromise { promise, accept } => {
             return PromiseResponse::prepare(game, actor, *promise, *accept).map(|_| ());
         }
+        Command::AppointGovernor { .. }
+        | Command::AssignGovernor { .. }
+        | Command::PromoteGovernor { .. } => {
+            return GovernorPlan::prepare(game, actor, cmd).map(|_| ());
+        }
         _ => {}
     }
     let p = diplomatic_actor(game, actor)?;
@@ -508,11 +513,6 @@ pub fn validate(
             target,
             casus_belli,
         } => validate_war(game, actor, *target, *casus_belli),
-        Command::AppointGovernor { kind, city } => validate_appointment(game, actor, *kind, *city),
-        Command::AssignGovernor { kind, city } => validate_assignment(game, actor, *kind, *city),
-        Command::PromoteGovernor { kind, promotion } => {
-            validate_promotion(game, actor, *kind, *promotion)
-        }
         Command::SendEnvoy { city_state } => {
             if p.unassigned_envoys == 0
                 || !contact(game, actor, *city_state)
@@ -532,7 +532,10 @@ pub fn validate(
         | Command::Respond { .. }
         | Command::RespondDefection { .. }
         | Command::RequestPromise { .. }
-        | Command::RespondPromise { .. } => unreachable!(),
+        | Command::RespondPromise { .. }
+        | Command::AppointGovernor { .. }
+        | Command::AssignGovernor { .. }
+        | Command::PromoteGovernor { .. } => unreachable!(),
     }
 }
 
@@ -830,21 +833,6 @@ impl LevyPlan {
 }
 
 pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    let governor_hosts = match &cmd {
-        Command::AssignGovernor {
-            kind: GovernorKind::Amani,
-            city,
-        } => [
-            amani_host(game, actor),
-            city.and_then(|id| game.cities.get(id).map(|c| c.owner)),
-        ],
-        Command::PromoteGovernor {
-            promotion: Promotion::Puppeteer,
-            ..
-        } => [amani_host(game, actor), None],
-        _ => [None, None],
-    };
-    let previous = peaceful_suzerains(game, governor_hosts.into_iter().flatten(), game.turn);
     let mut events = Vec::new();
     match cmd {
         offer @ (Command::Propose { .. }
@@ -907,33 +895,13 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
             target,
             casus_belli,
         } => return declare_war(_rules, game, actor, target, casus_belli),
-        Command::AppointGovernor { kind, city } => {
-            unassign_city_governor(game, actor, city, kind);
-            let turn = game.turn;
-            let p = game.players.get_mut(actor).unwrap();
-            p.governor_titles -= 1;
-            p.governors.push(Governor {
-                kind: kind.key().into(),
-                city: Some(city),
-                established_turn: turn.saturating_add(kind.establishment()),
-                ..Governor::default()
-            });
-            if game.cities.get(city).unwrap().owner == actor {
-                game.cities.get_mut(city).unwrap().governor = Some(kind.key().into());
-            }
-            crate::congress::on_governor_changed(game, actor, kind.key());
-        }
-        Command::AssignGovernor { kind, city } => assign_governor(game, actor, kind, city),
-        Command::PromoteGovernor { kind, promotion } => {
-            let p = game.players.get_mut(actor).unwrap();
-            p.governor_titles -= 1;
-            p.governors
-                .iter_mut()
-                .find(|g| g.kind == kind.key())
-                .unwrap()
-                .promotions
-                .insert(promotion.key().into());
-            crate::congress::on_governor_changed(game, actor, kind.key());
+        command @ (Command::AppointGovernor { .. }
+        | Command::AssignGovernor { .. }
+        | Command::PromoteGovernor { .. }) => {
+            return match GovernorPlan::prepare(game, actor, &command) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("governor command rejected: {e}")],
+            };
         }
         Command::SendEnvoy { city_state } => {
             let p = game.players.get_mut(actor).unwrap();
@@ -958,8 +926,6 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         }
     }
     finish_action(_rules, game, &mut events);
-    let lost = lost_suzerainties(game, previous);
-    expel_former_suzerains(_rules, game, &lost, &mut events);
     events
 }
 
@@ -1735,6 +1701,11 @@ pub fn apply_checked(
         }
         Command::LevyArmy { city_state } => {
             prepare_levy_command(rules, game, actor, city_state)?.apply(rules, game)
+        }
+        command @ (Command::AppointGovernor { .. }
+        | Command::AssignGovernor { .. }
+        | Command::PromoteGovernor { .. }) => {
+            GovernorPlan::prepare(game, actor, &command)?.apply(rules, game)
         }
         command => {
             validate(rules, game, actor, &command)?;

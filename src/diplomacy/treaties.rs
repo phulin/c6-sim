@@ -916,7 +916,7 @@ fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
             .collect();
         for kind in assigned {
             if matches!(kind.as_str(), "amani" | "ibrahim") {
-                assign_governor(
+                recall_governor(
                     game,
                     from,
                     if kind == "amani" {
@@ -924,7 +924,6 @@ fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
                     } else {
                         GovernorKind::Ibrahim
                     },
-                    None,
                 );
             }
         }

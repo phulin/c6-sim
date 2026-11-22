@@ -638,29 +638,23 @@ fn city_state_options(
     }
 }
 fn governor_options(o: &PlayerObservation, out: &mut Vec<Family>) {
+    let titles = o.player.governor_titles;
     for kind in GovernorKind::ALL {
-        if kind == GovernorKind::Ibrahim && o.player.leader != "suleiman" {
+        if check_governor_leader(&o.player.leader, kind).is_err() {
             continue;
         }
         let governor = o.player.governors.iter().find(|g| g.kind == kind.key());
         if let Some(g) = governor {
-            if g.city.is_some() {
+            if check_assignment(g, o.turn, None).is_ok() {
                 finite(
                     out,
                     Command::AssignGovernor { kind, city: None },
                     Availability::Known,
                 );
             }
-            if o.player.governor_titles > 0 {
+            if titles > 0 {
                 for promotion in Promotion::ALL {
-                    if promotion.kind() == kind
-                        && !g.promotions.contains(promotion.key())
-                        && (promotion.prerequisites().is_empty()
-                            || promotion
-                                .prerequisites()
-                                .iter()
-                                .any(|p| g.promotions.contains(p.key())))
-                    {
+                    if check_promotion(g, titles, promotion).is_ok() {
                         finite(
                             out,
                             Command::PromoteGovernor { kind, promotion },
@@ -669,22 +663,28 @@ fn governor_options(o: &PlayerObservation, out: &mut Vec<Family>) {
                     }
                 }
             }
+        } else if check_appointment(titles, false).is_err() {
+            continue;
         }
         for (city, c) in &o.cities {
+            let city = *city;
             let own = c.owner == o.player_id && c.owned.is_some();
-            let foreign = matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim)
-                && o.known_players.get(&c.owner).is_some_and(|p| {
-                    p.alive
-                        && !p.at_war
-                        && ((kind == GovernorKind::Amani && p.kind == PlayerKind::CityState)
-                            || (kind == GovernorKind::Ibrahim
-                                && p.kind == PlayerKind::Major
-                                && c.capital))
-                })
-                && o.known_tiles
-                    .get(&c.plot)
-                    .is_some_and(|p| p.city == Some(*city));
-            if !own && !foreign {
+            let known_peaceful_host =
+                if !own && matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim) {
+                    o.known_players
+                        .get(&c.owner)
+                        .filter(|p| {
+                            p.alive
+                                && !p.at_war
+                                && o.known_tiles
+                                    .get(&c.plot)
+                                    .is_some_and(|p| p.city == Some(city))
+                        })
+                        .map(|p| (p.kind, c.capital))
+                } else {
+                    None
+                };
+            if !eligible_governor_destination(kind, own, known_peaceful_host) {
                 continue;
             }
             let availability = if own || kind == GovernorKind::Amani {
@@ -692,24 +692,18 @@ fn governor_options(o: &PlayerObservation, out: &mut Vec<Family>) {
             } else {
                 conditional("Foreign Ibrahim assignment requires the target's current capital")
             };
-            if let Some(g) = governor {
-                if g.city != Some(*city) && !governor_recovering(g, o.turn) {
-                    finite(
-                        out,
-                        Command::AssignGovernor {
-                            kind,
-                            city: Some(*city),
-                        },
-                        availability,
-                    );
+            let command = if let Some(g) = governor {
+                if check_assignment(g, o.turn, Some(city)).is_err() {
+                    continue;
                 }
-            } else if o.player.governor_titles > 0 {
-                finite(
-                    out,
-                    Command::AppointGovernor { kind, city: *city },
-                    availability,
-                );
-            }
+                Command::AssignGovernor {
+                    kind,
+                    city: Some(city),
+                }
+            } else {
+                Command::AppointGovernor { kind, city }
+            };
+            finite(out, command, availability);
         }
     }
 }

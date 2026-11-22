@@ -378,6 +378,25 @@ pub(super) fn governor_loyalty_auras(rules: &Ruleset, game: &Game, city: CityId)
         .sum()
 }
 
+pub(super) fn check_governor_leader(leader: &str, kind: GovernorKind) -> Result<(), &'static str> {
+    if kind == GovernorKind::Ibrahim && leader != "suleiman" {
+        return Err("Ibrahim requires Suleiman Kanuni");
+    }
+    Ok(())
+}
+
+pub(super) fn eligible_governor_destination(
+    kind: GovernorKind,
+    own: bool,
+    known_peaceful_host: Option<(PlayerKind, bool)>,
+) -> bool {
+    own || matches!(
+        (kind, known_peaceful_host),
+        (GovernorKind::Amani, Some((PlayerKind::CityState, _)))
+            | (GovernorKind::Ibrahim, Some((PlayerKind::Major, true)))
+    )
+}
+
 pub(super) fn valid_governor_city(
     game: &Game,
     actor: PlayerId,
@@ -385,60 +404,31 @@ pub(super) fn valid_governor_city(
     city: CityId,
 ) -> Result<(), String> {
     let c = game.cities.get(city).ok_or("unknown governor city")?;
-    if kind == GovernorKind::Ibrahim {
-        if game
-            .players
-            .get(actor)
-            .is_none_or(|p| p.leader != "suleiman")
-        {
-            return Err("Ibrahim requires Suleiman Kanuni".into());
-        }
-        if c.owner != actor
-            && game
-                .players
-                .get(c.owner)
-                .is_some_and(|p| p.kind == PlayerKind::Major && p.capital == Some(city))
-            && contact(game, actor, c.owner)
-            && !crate::systems::is_at_war(game, actor, c.owner)
-            && game.players.get(actor).is_some_and(|p| {
-                p.known_plots
-                    .get(&c.plot)
-                    .is_some_and(|p| p.city == Some(city))
-            })
-        {
-            return Ok(());
-        }
-    }
-
-    if c.owner == actor {
-        return Ok(());
-    }
-    if kind == GovernorKind::Amani
-        && game
-            .players
-            .get(c.owner)
-            .is_some_and(|p| p.kind == PlayerKind::CityState)
+    let player = game.players.get(actor);
+    check_governor_leader(player.map_or("", |p| &p.leader), kind)?;
+    let own = c.owner == actor;
+    let known_peaceful_host = if !own
+        && matches!(kind, GovernorKind::Amani | GovernorKind::Ibrahim)
         && contact(game, actor, c.owner)
-        && game
-            .players
-            .get(actor)
-            .unwrap()
-            .known_plots
-            .get(&c.plot)
+        && !is_at_war(game, actor, c.owner)
+        && player
+            .and_then(|p| p.known_plots.get(&c.plot))
             .is_some_and(|p| p.city == Some(city))
-        && !crate::systems::is_at_war(game, actor, c.owner)
     {
+        game.players
+            .get(c.owner)
+            .map(|host| (host.kind, host.capital == Some(city)))
+    } else {
+        None
+    };
+    if eligible_governor_destination(kind, own, known_peaceful_host) {
         Ok(())
     } else {
         Err("governor requires own city or known peaceful city-state for Amani".into())
     }
 }
-pub(super) fn unassign_city_governor(
-    game: &mut Game,
-    actor: PlayerId,
-    city: CityId,
-    except: GovernorKind,
-) {
+
+fn unassign_city_governor(game: &mut Game, actor: PlayerId, city: CityId, except: GovernorKind) {
     if let Some(p) = game.players.get_mut(actor) {
         for g in &mut p.governors {
             if g.city == Some(city) && g.kind != except.key() {
@@ -452,99 +442,259 @@ pub(super) fn unassign_city_governor(
         c.governor = None;
     }
 }
-pub(super) fn validate_appointment(
-    game: &Game,
-    actor: PlayerId,
-    kind: GovernorKind,
-    city: CityId,
-) -> Result<(), String> {
-    let p = game.players.get(actor).unwrap();
-    valid_governor_city(game, actor, kind, city)?;
-    if p.governor_titles == 0 || p.governors.iter().any(|g| g.kind == kind.key()) {
-        Err("governor already appointed or no title available".into())
+
+pub(super) fn check_appointment(titles: u32, appointed: bool) -> Result<(), &'static str> {
+    if titles == 0 || appointed {
+        Err("governor already appointed or no title available")
     } else {
         Ok(())
     }
 }
-pub(super) fn validate_assignment(
-    game: &Game,
-    actor: PlayerId,
-    kind: GovernorKind,
+
+pub(super) fn check_assignment(
+    governor: &Governor,
+    turn: u32,
     city: Option<CityId>,
-) -> Result<(), String> {
-    let g = game
-        .players
-        .get(actor)
-        .unwrap()
-        .governors
-        .iter()
-        .find(|g| g.kind == kind.key())
-        .ok_or("governor not appointed")?;
-    if governor_recovering(g, game.turn) {
-        return Err("governor is recovering from neutralization".into());
+) -> Result<(), &'static str> {
+    if governor_recovering(governor, turn) {
+        return Err("governor is recovering from neutralization");
     }
-    if g.city == city {
-        return Err("governor already has this assignment".into());
-    }
-    if let Some(city) = city {
-        valid_governor_city(game, actor, kind, city)?;
+    if governor.city == city {
+        return Err("governor already has this assignment");
     }
     Ok(())
 }
-pub(super) fn validate_promotion(
-    game: &Game,
+
+fn has_promotion_prerequisite(governor: &Governor, promotion: Promotion) -> bool {
+    let parents = promotion.prerequisites();
+    parents.is_empty()
+        || parents
+            .iter()
+            .any(|p| governor.promotions.contains(p.key()))
+}
+
+pub(super) fn check_promotion(
+    governor: &Governor,
+    titles: u32,
+    promotion: Promotion,
+) -> Result<(), &'static str> {
+    if titles == 0
+        || promotion.kind().key() != governor.kind
+        || governor.promotions.contains(promotion.key())
+    {
+        return Err("invalid promotion or no title");
+    }
+    if !has_promotion_prerequisite(governor, promotion) {
+        return Err("promotion prerequisite missing");
+    }
+    Ok(())
+}
+
+pub(crate) struct GovernorPlan {
     actor: PlayerId,
     kind: GovernorKind,
-    promotion: Promotion,
-) -> Result<(), String> {
-    let p = game.players.get(actor).unwrap();
-    let g = p
-        .governors
-        .iter()
-        .find(|g| g.kind == kind.key())
-        .ok_or("governor not appointed")?;
-    if p.governor_titles == 0 || promotion.kind() != kind || g.promotions.contains(promotion.key())
-    {
-        return Err("invalid promotion or no title".into());
-    }
-    let parents = promotion.prerequisites();
-    if !parents.is_empty() && !parents.iter().any(|p| g.promotions.contains(p.key())) {
-        return Err("promotion prerequisite missing".into());
-    }
-    Ok(())
+    change: GovernorChange,
 }
-pub(super) fn assign_governor(
+
+enum GovernorChange {
+    Appoint(GovernorPlacement),
+    Assign {
+        governor: usize,
+        destination: Option<GovernorPlacement>,
+    },
+    Promote {
+        governor: usize,
+        promotion: Promotion,
+    },
+}
+
+struct GovernorPlacement {
+    city: CityId,
+    established_turn: u32,
+}
+
+fn governor_index(player: &Player, kind: GovernorKind) -> Option<usize> {
+    player.governors.iter().position(|g| g.kind == kind.key())
+}
+
+impl GovernorPlan {
+    pub(crate) fn prepare(game: &Game, actor: PlayerId, command: &Command) -> Result<Self, String> {
+        let player = diplomatic_actor(game, actor)?;
+        require_diplomatic_actor_kind(player, false)?;
+        let appointed = |kind| governor_index(player, kind).ok_or("governor not appointed");
+        let (kind, change) = match *command {
+            Command::AppointGovernor { kind, city } => {
+                valid_governor_city(game, actor, kind, city)?;
+                check_appointment(
+                    player.governor_titles,
+                    governor_index(player, kind).is_some(),
+                )?;
+                let destination = GovernorPlacement {
+                    city,
+                    established_turn: game.turn.saturating_add(kind.establishment()),
+                };
+                (kind, GovernorChange::Appoint(destination))
+            }
+            Command::AssignGovernor { kind, city } => {
+                let governor = appointed(kind)?;
+                let current = &player.governors[governor];
+                check_assignment(current, game.turn, city)?;
+                let destination = if let Some(city) = city {
+                    valid_governor_city(game, actor, kind, city)?;
+                    let delay = current.return_delay_for_kind(city, game.turn, kind);
+                    Some(GovernorPlacement {
+                        city,
+                        established_turn: game.turn.saturating_add(delay),
+                    })
+                } else {
+                    None
+                };
+                (
+                    kind,
+                    GovernorChange::Assign {
+                        governor,
+                        destination,
+                    },
+                )
+            }
+            Command::PromoteGovernor { kind, promotion } => {
+                let governor = appointed(kind)?;
+                check_promotion(
+                    &player.governors[governor],
+                    player.governor_titles,
+                    promotion,
+                )?;
+                (
+                    kind,
+                    GovernorChange::Promote {
+                        governor,
+                        promotion,
+                    },
+                )
+            }
+            _ => unreachable!("governor preparation requires a governor command"),
+        };
+        Ok(Self {
+            actor,
+            kind,
+            change,
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            kind,
+            change,
+        } = self;
+        let city_owner = |city| game.cities.get(city).map(|city| city.owner);
+        let current_host = |governor: usize| {
+            game.players.get(actor).unwrap().governors[governor]
+                .city
+                .and_then(city_owner)
+        };
+        let hosts = match &change {
+            GovernorChange::Assign {
+                governor,
+                destination,
+            } if kind == GovernorKind::Amani => [
+                current_host(*governor),
+                destination
+                    .as_ref()
+                    .and_then(|placement| city_owner(placement.city)),
+            ],
+            GovernorChange::Promote {
+                governor,
+                promotion: Promotion::Puppeteer,
+            } => [current_host(*governor), None],
+            _ => [None, None],
+        };
+        let previous = peaceful_suzerains(game, hosts.into_iter().flatten(), game.turn);
+        match change {
+            GovernorChange::Appoint(GovernorPlacement {
+                city,
+                established_turn,
+            }) => {
+                unassign_city_governor(game, actor, city, kind);
+                let player = game.players.get_mut(actor).unwrap();
+                player.governor_titles -= 1;
+                player.governors.push(Governor {
+                    kind: kind.key().into(),
+                    city: Some(city),
+                    established_turn,
+                    ..Governor::default()
+                });
+                mark_owned_governor_city(game, actor, kind, city);
+                crate::congress::on_governor_changed(game, actor, kind.key());
+            }
+            GovernorChange::Assign {
+                governor,
+                destination,
+            } => {
+                apply_assignment(game, actor, kind, governor, destination);
+            }
+            GovernorChange::Promote {
+                governor,
+                promotion,
+            } => {
+                let player = game.players.get_mut(actor).unwrap();
+                player.governor_titles -= 1;
+                player.governors[governor]
+                    .promotions
+                    .insert(promotion.key().into());
+                crate::congress::on_governor_changed(game, actor, kind.key());
+            }
+        }
+        let mut events = Vec::new();
+        finish_action(rules, game, &mut events);
+        let lost = lost_suzerainties(game, previous);
+        expel_former_suzerains(rules, game, &lost, &mut events);
+        events
+    }
+}
+
+pub(super) fn recall_governor(game: &mut Game, actor: PlayerId, kind: GovernorKind) {
+    let governor = governor_index(game.players.get(actor).unwrap(), kind).unwrap();
+    apply_assignment(game, actor, kind, governor, None);
+}
+
+fn apply_assignment(
     game: &mut Game,
     actor: PlayerId,
     kind: GovernorKind,
-    city: Option<CityId>,
+    governor: usize,
+    destination: Option<GovernorPlacement>,
 ) {
-    if let Some(city) = city {
-        unassign_city_governor(game, actor, city, kind);
+    if let Some(placement) = &destination {
+        unassign_city_governor(game, actor, placement.city, kind);
     }
     let p = game.players.get_mut(actor).unwrap();
-    let g = p
-        .governors
-        .iter_mut()
-        .find(|g| g.kind == kind.key())
-        .unwrap();
+    let g = &mut p.governors[governor];
     if let Some(old) = depart_governor(g, game.turn).and_then(|id| game.cities.get_mut(id))
         && old.owner == actor
     {
         old.governor = None;
     }
-    g.city = city;
-    g.established_turn = city.map_or(0, |city| {
-        game.turn
-            .saturating_add(g.return_delay_for_kind(city, game.turn, kind))
-    });
-    if let Some(c) = city.and_then(|id| game.cities.get_mut(id))
+    if let Some(GovernorPlacement {
+        city,
+        established_turn,
+    }) = destination
+    {
+        g.city = Some(city);
+        g.established_turn = established_turn;
+        mark_owned_governor_city(game, actor, kind, city);
+    }
+}
+
+fn mark_owned_governor_city(game: &mut Game, actor: PlayerId, kind: GovernorKind, city: CityId) {
+    if let Some(c) = game.cities.get_mut(city)
         && c.owner == actor
     {
         c.governor = Some(kind.key().into());
     }
 }
-pub(super) fn governor_recovering(g: &Governor, turn: u32) -> bool {
+
+fn governor_recovering(g: &Governor, turn: u32) -> bool {
     g.city.is_none() && g.established_turn > turn
 }
 
@@ -1209,12 +1359,7 @@ pub fn validate_governor_promotions(governor: &Governor) -> Result<(), String> {
             .iter()
             .find(|p| p.key() == key && p.kind().key() == governor.kind)
             .ok_or("invalid governor promotion")?;
-        let parents = p.prerequisites();
-        if !parents.is_empty()
-            && !parents
-                .iter()
-                .any(|p| governor.promotions.contains(p.key()))
-        {
+        if !has_promotion_prerequisite(governor, *p) {
             return Err("persisted governor promotion prerequisite missing".into());
         }
     }

@@ -435,6 +435,57 @@ fn amani_foreign_envoys_war_recall_and_hidden_history() {
 }
 
 #[test]
+fn conditional_foreign_ibrahim_assignment_is_rechecked_after_city_transfer() {
+    use c6_sim::action_space::Availability;
+
+    let (mut s, [home, _, foreign]) = fixture();
+    let kind = GovernorKind::Ibrahim;
+    let player = s.game.players.get_mut(A).unwrap();
+    player.civilization = "ottoman".into();
+    player.leader = "suleiman".into();
+    d::apply_checked(
+        &s.rules,
+        &mut s.game,
+        A,
+        Diplomatic::AppointGovernor { kind, city: home },
+    )
+    .unwrap();
+    assert_eq!(s.game.players.get(A).unwrap().governor_titles, 19);
+
+    let plot = s.game.cities.get(foreign).unwrap().plot;
+    let known = s.game.board.get(plot).unwrap().clone();
+    let player = s.game.players.get_mut(A).unwrap();
+    player.known_plots.insert(plot, known);
+    player.visible.insert(plot);
+    let assignment = Diplomatic::AssignGovernor {
+        kind,
+        city: Some(foreign),
+    };
+    let order = Command::System(SystemCommand::Diplomacy(assignment.clone()));
+    assert!(matches!(
+        s.decision().action_space.availability(&order),
+        Some(Availability::Conditional { .. })
+    ));
+    s.validate(A, &order).unwrap();
+
+    let recipient = s.game.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::FreeCities,
+        ..Default::default()
+    });
+    c6_sim::engine::transfer_city(&s.rules, &mut s.game, foreign, recipient).unwrap();
+    let before = s.snapshot_json().unwrap();
+    assert!(s.execute(A, order).is_err());
+    assert!(d::apply_checked(&s.rules, &mut s.game, A, assignment).is_err());
+    assert_eq!(s.snapshot_json().unwrap(), before);
+    assert_eq!(governor(&s, kind).city, Some(home));
+    assert_eq!(
+        s.game.cities.get(home).unwrap().governor.as_deref(),
+        Some("ibrahim")
+    );
+}
+
+#[test]
 fn neutralization_preserves_history_but_requires_recovery_then_external_assignment() {
     use c6_sim::espionage::{self as e, Mission, MissionState};
     let (mut s, [home, _, away]) = fixture();
