@@ -907,6 +907,16 @@ fn every_noncreator_can_activate_its_real_effect_family() {
                 });
                 target = Target::District(site);
             }
+            culture::ActivationSite::OwnedHarbor | culture::ActivationSite::OwnedCityCenter => {
+                let kind = if d.activation_site == culture::ActivationSite::OwnedHarbor {
+                    "harbor"
+                } else {
+                    "city_center"
+                };
+                let site = district(&g, c, kind);
+                g.board.get_mut(plot).unwrap().district = Some(site);
+                target = Target::District(site);
+            }
             culture::ActivationSite::Ordinary => {}
         }
         let id = person(&mut g, &d.id, plot);
@@ -927,6 +937,240 @@ fn every_noncreator_can_activate_its_real_effect_family() {
         );
     }
 }
+fn loyalty_retirement_site(game: &mut Game, city: CityId, plot: PlotId, kind: &str) -> DistrictId {
+    let district = game.districts.insert(District {
+        city,
+        plot,
+        kind: kind.into(),
+        ..District::default()
+    });
+    let city = game.cities.get_mut(city).unwrap();
+    city.districts.push(district);
+    city.territory.insert(plot);
+    let tile = game.board.get_mut(plot).unwrap();
+    tile.owner = Some(city.owner);
+    tile.district = Some(district);
+    if kind != "city_center" {
+        tile.terrain = Terrain::Coast;
+    }
+    district
+}
+
+#[test]
+fn loyalty_retirements_require_the_owned_district_under_the_person() {
+    use c6_sim::{MovementPoints, engine::Simulator, production::ConstructionStatus};
+
+    for (key, kind) in [("togo_heihachiro", "harbor"), ("sudirman", "city_center")] {
+        let (rules, mut game, city) = fixture();
+        game.districts = Store::new();
+        game.cities.get_mut(city).unwrap().districts.clear();
+        let actor = game.active_player;
+        let naval = kind == "harbor";
+        let center = game.cities.get(city).unwrap().plot;
+        let (correct, start) = if naval {
+            (PlotId(66), center)
+        } else {
+            (center, PlotId(64))
+        };
+        let site = loyalty_retirement_site(&mut game, city, correct, kind);
+        let (wrong, wrong_kind) = if naval {
+            (center, "city_center")
+        } else {
+            (PlotId(66), "harbor")
+        };
+        let wrong_site = loyalty_retirement_site(&mut game, city, wrong, wrong_kind);
+        let foreign = add_stacking_city(&mut game, PlayerId(1), PlotId(88));
+        let foreign_plot = if naval { PlotId(89) } else { PlotId(88) };
+        let foreign_site = loyalty_retirement_site(&mut game, foreign, foreign_plot, kind);
+        let target_unit = stacking_unit(
+            &mut game,
+            actor,
+            if naval { "galley" } else { "warrior" },
+            correct,
+        );
+        let id = person(&mut game, key, wrong);
+        remember_stacking_map(&mut game, actor);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+
+        let at = |sim: &mut Simulator, plot, movement| {
+            sim.game.systems.culture.people[id as usize].location =
+                culture::PersonLocation::OnMap {
+                    plot,
+                    movement: MovementPoints::from_whole(movement),
+                    embarked: false,
+                };
+        };
+        let check = |sim: &Simulator, targets: &[Target], expected| {
+            let frame = sim.decision_frame().unwrap();
+            for target in targets {
+                let command = stacking_command(Command::Activate {
+                    person: id,
+                    target: target.clone(),
+                });
+                assert_eq!(
+                    sim.validate(actor, &command).is_ok(),
+                    expected,
+                    "{key}: {command:?}"
+                );
+                assert_eq!(
+                    frame.action_space().contains(&command),
+                    expected,
+                    "{key}: {command:?}"
+                );
+            }
+        };
+        let aliases = [
+            Target::City(city),
+            Target::District(site),
+            Target::Plot(correct),
+        ];
+        check(&sim, &aliases, false);
+        check(
+            &sim,
+            &[
+                Target::District(wrong_site),
+                Target::Plot(wrong),
+                Target::Unit(target_unit),
+            ],
+            false,
+        );
+        at(&mut sim, foreign_plot, 4);
+        check(
+            &sim,
+            &[
+                Target::City(foreign),
+                Target::District(foreign_site),
+                Target::Plot(foreign_plot),
+            ],
+            false,
+        );
+
+        at(&mut sim, start, 1);
+        let travel = stacking_command(Command::MovePerson {
+            person: id,
+            to: correct,
+        });
+        assert!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&travel)
+        );
+        sim.execute(actor, travel).unwrap();
+        assert_eq!(
+            culture::person_position(&sim.game, id),
+            Some((correct, MovementPoints::ZERO))
+        );
+        check(&sim, &aliases, false);
+        at(&mut sim, correct, 4);
+        check(&sim, &aliases, true);
+        check(
+            &sim,
+            &[
+                Target::City(foreign),
+                Target::District(wrong_site),
+                Target::Plot(wrong),
+            ],
+            false,
+        );
+
+        sim.game.districts.get_mut(site).unwrap().construction = ConstructionStatus::Placed;
+        check(&sim, &aliases, false);
+        sim.game.districts.get_mut(site).unwrap().construction = ConstructionStatus::Complete;
+        sim.game.districts.get_mut(site).unwrap().pillaged = true;
+        check(&sim, &aliases, false);
+        sim.game.districts.get_mut(site).unwrap().pillaged = false;
+        sim.game.board.get_mut(correct).unwrap().owner = Some(PlayerId(1));
+        check(&sim, &aliases, false);
+        sim.game.board.get_mut(correct).unwrap().owner = Some(actor);
+
+        if naval {
+            let player = sim.game.players.get_mut(actor).unwrap();
+            player.civilization = "england".into();
+            player.leader = "victoria".into();
+            check(&sim, &aliases, true);
+            sim.game.districts.get_mut(site).unwrap().kind = "royal_navy_dockyard".into();
+            check(&sim, &aliases, true);
+            sim.game.districts.get_mut(site).unwrap().kind = "cothon".into();
+            check(&sim, &aliases, false);
+        }
+    }
+}
+
+#[test]
+fn loyalty_retirements_grant_six_per_owner_activation_through_all_site_aliases() {
+    use c6_sim::{diplomacy, engine::Simulator};
+
+    for (key, kind) in [("togo_heihachiro", "harbor"), ("sudirman", "city_center")] {
+        let (rules, mut game, city) = fixture();
+        game.districts = Store::new();
+        game.cities.get_mut(city).unwrap().districts.clear();
+        let actor = game.active_player;
+        let center = game.cities.get(city).unwrap().plot;
+        let other_city = add_stacking_city(&mut game, actor, PlotId(88));
+        let plot = if kind == "harbor" {
+            loyalty_retirement_site(&mut game, city, center, "city_center");
+            PlotId(66)
+        } else {
+            center
+        };
+        let site = loyalty_retirement_site(&mut game, city, plot, kind);
+        game.cities.get_mut(city).unwrap().set_loyalty(25);
+        let id = person(&mut game, key, plot);
+        remember_stacking_map(&mut game, actor);
+        let baseline = diplomacy::loyalty_breakdown(&rules, &game, city).total_units();
+        let sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+
+        for target in [
+            Target::Plot(plot),
+            Target::District(site),
+            Target::City(city),
+        ] {
+            let mut sim = Simulator {
+                rules: sim.rules.clone(),
+                game: sim.game.clone(),
+            };
+            let command = stacking_command(Command::Activate { person: id, target });
+            sim.execute(actor, command.clone()).unwrap();
+            let p = &sim.game.systems.culture.people[id as usize];
+            assert_eq!(p.location, culture::PersonLocation::Retired);
+            assert_eq!(p.charges, 0);
+            assert_eq!(p.activations, 1);
+            assert!(sim.validate(actor, &command).is_err());
+            assert!(
+                !sim.decision_frame()
+                    .unwrap()
+                    .action_space()
+                    .contains(&command)
+            );
+            assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 25);
+            assert_eq!(
+                culture::city_bonus(&sim.game, other_city, culture::CityBonusKind::Loyalty),
+                0
+            );
+            let forecast = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city);
+            assert_eq!(forecast.great_people, 6);
+            assert_eq!(forecast.total_units(), baseline + 6 * City::LOYALTY_SCALE);
+            let owner_view = diplomacy::observe_governors_citystates(&sim.rules, &sim.game, actor);
+            assert_eq!(owner_view.loyalty[&city], forecast);
+            for _ in 0..2 {
+                let before = sim.game.cities.get(city).unwrap().loyalty_units();
+                diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+                assert_eq!(
+                    sim.game.cities.get(city).unwrap().loyalty_units(),
+                    (before + forecast.total_units()).min(City::MAX_LOYALTY_UNITS)
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn physical_travel_and_activation_reject_remote_city_and_replenish_on_turn() {
     let (r, mut g, c) = fixture();

@@ -789,6 +789,9 @@ pub struct ActivationSiteContext {
     pub plot: PlotId,
     pub family: String,
     pub operational: bool,
+    /// An owned tile and city with the listed district or the actor's replacement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owned_stock_or_replacement: bool,
     pub friendly_foreign: bool,
     /// Owned inventory only; foreign inventories are never observed here.
     pub artifacts: usize,
@@ -799,7 +802,8 @@ pub(super) fn activation_site_context(
     actor: PlayerId,
     plot: PlotId,
 ) -> Option<ActivationSiteContext> {
-    let district = game.board.get(plot)?.district?;
+    let tile = game.board.get(plot)?;
+    let district = tile.district?;
     let d = game.districts.get(district).filter(|d| d.plot == plot)?;
     let owner = game.cities.get(d.city)?.owner;
     let family = civilization::infrastructure::root(rules, ContentKind::District, &d.kind).ok()?;
@@ -815,6 +819,19 @@ pub(super) fn activation_site_context(
         plot,
         family: family.into(),
         operational: crate::production::district_operational(d),
+        owned_stock_or_replacement: matches!(family, "harbor" | "city_center")
+            && owner == actor
+            && tile.owner == Some(actor)
+            && (d.kind == family
+                || game.players.get(actor).is_some_and(|player| {
+                    d.kind
+                        == civilization::replacement_for(
+                            rules,
+                            player,
+                            ContentKind::District,
+                            family,
+                        )
+                })),
         friendly_foreign: owner != actor
             && relation != crate::territory::Territory::Hostile
             && (relation == crate::territory::Territory::Friendly || explicit_borders),
@@ -875,6 +892,12 @@ pub(super) fn contextual_site_allows(
             ActivationSite::OwnedTheaterWithArtifacts => {
                 site.owner == actor && site.family == "theater_square" && site.artifacts > 0
             }
+            ActivationSite::OwnedHarbor => {
+                site.owned_stock_or_replacement && site.family == "harbor"
+            }
+            ActivationSite::OwnedCityCenter => {
+                site.owned_stock_or_replacement && site.family == "city_center"
+            }
             ActivationSite::Ordinary => false,
         }
 }
@@ -933,7 +956,6 @@ struct EffectActivation {
     target: Target,
     plot: PlotId,
     city: Option<CityId>,
-    completion_city: Option<CityId>,
     site_artifacts: Option<usize>,
     effects: &'static [PersonEffect],
 }
@@ -1011,14 +1033,14 @@ impl PersonActivation {
                 }
             }
             Ability::Effects(effects) if !effects.is_empty() => {
-                let completion_city = target_city(game, target);
+                let city = site
+                    .as_ref()
+                    .map(|site| site.city)
+                    .or_else(|| target_city(game, target));
                 let activation = EffectActivation {
                     target: target.clone(),
                     plot,
-                    city: site
-                        .as_ref()
-                        .map_or(completion_city, |site| Some(site.city)),
-                    completion_city,
+                    city,
                     site_artifacts: site.as_ref().map(|site| site.artifacts),
                     effects,
                 };
@@ -1242,7 +1264,6 @@ impl EffectActivation {
             target,
             plot,
             city,
-            completion_city,
             site_artifacts,
             effects,
         } = self;
@@ -1625,7 +1646,7 @@ impl EffectActivation {
                 }
             }
         }
-        if let Some(city) = completion_city.filter(|_| production_credited) {
+        if let Some(city) = city.filter(|_| production_credited) {
             let mut trace = vec![];
             crate::engine::complete_city_production(rules, game, city, &mut trace);
         }
@@ -1971,6 +1992,8 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
     d.activation_site = match d.id.as_str() {
         "margaret_mead" => ActivationSite::FriendlyForeignCampus,
         "mary_leakey" => ActivationSite::OwnedTheaterWithArtifacts,
+        "togo_heihachiro" => ActivationSite::OwnedHarbor,
+        "sudirman" => ActivationSite::OwnedCityCenter,
         _ => ActivationSite::Ordinary,
     };
     let b = |k: &str| Boost {
@@ -2273,7 +2296,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "sarah_breedlove" => vec![empire(EmpireBonusKind::TradeTourism, 25)],
         "shah_jahan" => vec![TreasuryWonder],
         "stamford_raffles" => vec![AbsorbCityState],
-        "togo_heihachiro" => vec![promote(75)],
+        "togo_heihachiro" => vec![city(CityBonusKind::Loyalty, 6)],
         "tupac_amaru" => vec![Musketmen],
         "chester_nimitz" => vec![
             spawn("submarine", true),
@@ -2323,7 +2346,7 @@ pub(super) fn complete_definition(d: &mut PersonDef) {
         "melitta_bentz" => vec![empire(EmpireBonusKind::TradeTourism, 25), TradeCapacity(1)],
         "sergei_korolev" => vec![ProjectProduction(150000)],
         "sergey_gorshkov" => vec![promote(100)],
-        "sudirman" => vec![promote(100)],
+        "sudirman" => vec![city(CityBonusKind::Loyalty, 6)],
         "abdus_salam" => vec![random(u32::MAX, Era::Information, Era::Information)],
         "ahmad_shah_massoud" => vec![spawn("modern_at", true)],
         "carl_sagan" => vec![ProjectProduction(300000)],
@@ -2487,15 +2510,11 @@ fn activation_plot(rules: &Ruleset, game: &Game, d: &PersonDef, target: &Target)
                 .map(|d| d.plot)
                 .or(Some(city.plot))
         }
-        Target::City(_) => (match d.activation_site {
-            ActivationSite::FriendlyForeignCampus => Some("campus"),
-            ActivationSite::OwnedTheaterWithArtifacts => Some("theater_square"),
-            ActivationSite::Ordinary => required_district(d),
-        })
-        .and_then(|kind| target_district(rules, game, target, kind))
-        .and_then(|id| game.districts.get(id))
-        .map(|d| d.plot)
-        .or_else(|| target_plot(game, target)),
+        Target::City(_) => required_district(d)
+            .and_then(|kind| target_district(rules, game, target, kind))
+            .and_then(|id| game.districts.get(id))
+            .map(|d| d.plot)
+            .or_else(|| target_plot(game, target)),
         _ => target_plot(game, target),
     }
 }

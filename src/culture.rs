@@ -89,6 +89,8 @@ pub enum ActivationSite {
     Ordinary,
     FriendlyForeignCampus,
     OwnedTheaterWithArtifacts,
+    OwnedHarbor,
+    OwnedCityCenter,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersonDef {
