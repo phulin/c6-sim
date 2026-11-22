@@ -43,7 +43,7 @@ fn member_overstacked(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
     if matches!(layer, PlotLayer::Trader | PlotLayer::Spy) {
         return false;
     }
-    let Some(definition) = rules.units.get(&unit.kind) else {
+    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
         return false;
     };
 
@@ -56,7 +56,7 @@ fn member_overstacked(rules: &Ruleset, game: &Game, unit: &Unit) -> bool {
         {
             return None;
         }
-        let other = rules.units.get(&candidate.kind)?;
+        let other = rules.units.get(candidate.kind.as_str())?;
         let counts = if unit.owner == candidate.owner {
             !other.can_trade
                 && shares_formation_type(definition, other.domain, other.formation_class())
