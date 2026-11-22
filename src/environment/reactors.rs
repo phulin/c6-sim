@@ -80,20 +80,48 @@ impl Impact {
 
 pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: PlotId, severity: u32) {
     let mut victims = BTreeSet::new();
-    if let Some((id, district)) = reactor_at(game, epicenter) {
+    let reactor = if let Some((id, district)) = reactor_at(game, epicenter) {
         if !district.building_operational(NUCLEAR_PLANT) {
             return;
         }
         if let Some(city) = game.cities.get(district.city) {
             victims.insert(city.owner);
         }
+        Some(id)
+    } else {
+        None
+    };
+    let affected = disaster_footprint(game, DisasterKind::NuclearAccident, epicenter);
+    // Count who was working when the accident hit, before its damage changes the assignments.
+    let cities: Vec<_> = game
+        .cities
+        .iter()
+        .filter(|(_, city)| {
+            affected
+                .iter()
+                .any(|plot| *plot == city.plot || city.territory.contains(plot))
+        })
+        .map(|(id, city)| {
+            let exposed = if severity == 3 {
+                let worked = crate::city_economy::citizen_tiles(rules, game, id);
+                affected
+                    .iter()
+                    .filter(|plot| **plot == city.plot || worked.contains(plot))
+                    .take(2)
+                    .count() as u32
+            } else {
+                0
+            };
+            (id, exposed)
+        })
+        .collect();
+    if let Some(id) = reactor {
         game.districts
             .get_mut(id)
             .unwrap()
             .buildings
             .set_pillaged(NUCLEAR_PLANT, true);
     }
-    let affected = disaster_footprint(game, DisasterKind::NuclearAccident, epicenter);
     let duration = match severity {
         1 => 2,  // Radioactive Steam Venting
         2 => 10, // Major Radiation Leak
@@ -205,25 +233,10 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
             crate::lifecycle::remove_unit(rules, game, id);
         }
     }
-    let cities: Vec<_> = game
-        .cities
-        .iter()
-        .filter_map(|(id, city)| {
-            affected
-                .iter()
-                .any(|plot| *plot == city.plot || city.territory.contains(plot))
-                .then_some(id)
-        })
-        .collect();
-    for id in cities {
-        if severity == 3 {
+    for (id, exposed) in cities {
+        if exposed > 0 {
             let city = game.cities.get_mut(id).unwrap();
             let old_population = city.population;
-            let exposed = affected
-                .iter()
-                .filter(|plot| **plot == city.plot || city.worked_plots.contains(plot))
-                .take(2)
-                .count() as u32;
             city.population = old_population.saturating_sub(exposed).max(1);
             if city.population < old_population {
                 victims.insert(city.owner);

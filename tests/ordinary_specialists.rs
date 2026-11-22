@@ -1281,3 +1281,243 @@ fn actual_district_pillage_and_both_repairs_leave_assignments_empty() {
         Yields::ZERO
     );
 }
+
+fn balanced_fixture<const N: usize>(
+    population: u32,
+    job_yields: [Yields; N],
+) -> (Simulator, PlayerId, CityId, [PlotId; N]) {
+    let (mut sim, actor, city) = fixture();
+    sim.game.systems.geography = Default::default();
+    let c = sim.game.cities.get_mut(city).unwrap();
+    c.population = population;
+    let center = c.plot;
+    let city_center = sim.game.board.get(center).unwrap().district;
+    *sim.game.board.get_mut(center).unwrap() = Plot {
+        terrain: Terrain::Grassland,
+        owner: Some(actor),
+        city: Some(city),
+        district: city_center,
+        ..Default::default()
+    };
+    let plots: [_; N] = c
+        .territory
+        .iter()
+        .copied()
+        .filter(|plot| *plot != center)
+        .take(N)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    c.territory = std::iter::once(center).chain(plots).collect();
+    let rules = Arc::make_mut(&mut sim.rules);
+    for (index, (&plot, yields)) in plots.iter().zip(job_yields).enumerate() {
+        let kind = format!("test_job_{index}");
+        let mut resource = rules.resources["rice"].clone();
+        resource.yields = yields;
+        rules.resources.insert(kind.clone(), resource);
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            terrain: Terrain::Desert,
+            resource: Some(kind),
+            owner: Some(actor),
+            ..Default::default()
+        };
+        assert_eq!(
+            c6_sim::query::worked_plot_yields(rules, &sim.game, city, plot),
+            yields
+        );
+    }
+    let balance = c6_sim::query::amenities(rules, &sim.game, city);
+    sim.game.cities.get_mut(city).unwrap().amenities_bonus -= balance;
+    economy::assign_citizens(rules, &mut sim.game, city);
+    (sim, actor, city, plots)
+}
+
+fn lock_plot(sim: &mut Simulator, actor: PlayerId, city: CityId, plot: PlotId, locked: bool) {
+    sim.execute(
+        actor,
+        Command::System(SystemCommand::CityEconomy(Economy::LockTile {
+            city,
+            plot,
+            locked,
+        })),
+    )
+    .unwrap();
+}
+
+#[test]
+fn balanced_maximizes_feasible_score_after_fixed_food_loyalty_and_tile_locks() {
+    let (mut sim, actor, city, [gold, silver, bronze, grain, second_grain, surplus]) =
+        balanced_fixture(
+            3,
+            [
+                y(0, 0, 6_000, 0, 0, 0),
+                y(100, 0, 4_700, 0, 0, 0),
+                y(100, 0, 4_200, 0, 0, 0),
+                y(225, 0, 3_525, 0, 0, 0),
+                y(175, 0, 3_575, 0, 0, 0),
+                y(320, 0, 2_240, 0, 0, 0),
+            ],
+        );
+    let tiles = |sim: &Simulator| economy::citizen_tiles(&sim.rules, &sim.game, city);
+    let food = |sim: &Simulator| c6_sim::query::city_yields(&sim.rules, &sim.game, city).food;
+
+    assert_eq!(tiles(&sim), [gold, grain, second_grain]);
+    assert_eq!(food(&sim), 600);
+
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let center_district = sim.game.board.get(center).unwrap().district.unwrap();
+    let buildings = &mut sim
+        .game
+        .districts
+        .get_mut(center_district)
+        .unwrap()
+        .buildings;
+    buildings.install("granary".into());
+    buildings.install("water_mill".into());
+    assert_eq!(tiles(&sim), [gold, silver, bronze]);
+    assert_eq!(food(&sim), 600);
+
+    sim.game.cities.get_mut(city).unwrap().loyalty = 75;
+    assert_eq!(tiles(&sim), [gold, grain, second_grain]);
+    assert_eq!(food(&sim), 600);
+
+    lock_plot(&mut sim, actor, city, bronze, true);
+    // The two best feasible choices tie at a score of 9,200; the earlier
+    // ranked Gold job wins even though the other choice yields more Food.
+    assert_eq!(tiles(&sim), [bronze, gold, surplus]);
+    lock_plot(&mut sim, actor, city, bronze, false);
+
+    sim.game.cities.get_mut(city).unwrap().loyalty = 50;
+    assert_eq!(tiles(&sim), [grain, second_grain, surplus]);
+    assert_eq!(food(&sim), 560);
+}
+
+#[test]
+fn balanced_keeps_explicit_specialist_counts_and_accounts_for_their_food() {
+    let (mut sim, actor, city, [reserved, gold, silver, grain, surplus]) = balanced_fixture(
+        3,
+        [
+            Yields::ZERO,
+            y(0, 0, 6_000, 0, 0, 0),
+            y(100, 0, 4_700, 0, 0, 0),
+            y(200, 0, 3_100, 0, 0, 0),
+            y(300, 0, 2_100, 0, 0, 0),
+        ],
+    );
+    Arc::make_mut(&mut sim.rules)
+        .districts
+        .get_mut("campus")
+        .unwrap()
+        .specialist_yields = Some(y(100, 0, 7_000, 200, 0, 0));
+    let campus = district(&mut sim, city, "campus", &["library", "university"]);
+    assert_eq!(sim.game.districts.get(campus).unwrap().plot, reserved);
+
+    let tiles = |sim: &Simulator| economy::citizen_tiles(&sim.rules, &sim.game, city);
+    let specialist_food =
+        |sim: &Simulator| economy::specialist_yields(&sim.rules, &sim.game, city).food;
+    let food = |sim: &Simulator| c6_sim::query::city_yields(&sim.rules, &sim.game, city).food;
+    assert_eq!(tiles(&sim), [grain]);
+    assert_eq!(specialist_food(&sim), 200);
+    assert_eq!(food(&sim), 600);
+
+    lock_plot(&mut sim, actor, city, gold, true);
+    assert_eq!(tiles(&sim), [gold, surplus]);
+    assert_eq!(specialist_food(&sim), 100);
+    assert_eq!(food(&sim), 600);
+
+    assign(&mut sim, actor, city, campus, 2);
+    assert_eq!(tiles(&sim), [gold]);
+    assert_eq!(specialist_food(&sim), 200);
+    assert_eq!(food(&sim), 400);
+
+    lock_plot(&mut sim, actor, city, gold, false);
+    assert_eq!(tiles(&sim), [grain]);
+    assert_eq!(food(&sim), 600);
+
+    assign(&mut sim, actor, city, campus, 0);
+    assert_eq!(tiles(&sim), [gold, silver, surplus]);
+    assert_eq!(specialist_food(&sim), 0);
+    assert_eq!(food(&sim), 600);
+}
+
+#[test]
+fn balanced_counts_food_from_a_production_conversion() {
+    let (mut sim, actor, city, [gold, _, production, grain]) = balanced_fixture(
+        2,
+        [
+            y(0, 0, 5_000, 0, 0, 0),
+            y(0, 0, 4_000, 0, 0, 0),
+            y(0, 200, 2_700, 0, 0, 0),
+            y(200, 0, 1_500, 0, 0, 0),
+        ],
+    );
+    assert_eq!(
+        economy::citizen_tiles(&sim.rules, &sim.game, city),
+        [gold, grain]
+    );
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.civilization = "china".into();
+    player.leader = "yongle".into();
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Project("lijia_food".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().worked_plots,
+        [gold, production].into()
+    );
+    assert_eq!(
+        economy::citizen_tiles(&sim.rules, &sim.game, city),
+        [gold, production]
+    );
+    let yields = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
+    assert_eq!(yields.food, 450);
+    assert_eq!(yields.production, 0);
+}
+
+#[test]
+fn meltdown_counts_current_balanced_workers_before_fallout() {
+    use c6_sim::environment::{DisasterKind, resolve_disaster};
+
+    let (mut sim, _, city, [gold, spare, grain]) = balanced_fixture(
+        2,
+        [
+            y(0, 0, 5_000, 0, 0, 0),
+            y(0, 0, 4_000, 0, 0, 0),
+            y(200, 0, 0, 0, 0, 0),
+        ],
+    );
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let epicenter = sim
+        .game
+        .board
+        .neighbors(grain)
+        .into_iter()
+        .find(|&plot| {
+            [center, gold, spare].into_iter().all(|other| {
+                sim.game
+                    .board
+                    .distance(plot, other)
+                    .is_some_and(|distance| distance > 1)
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        economy::citizen_tiles(&sim.rules, &sim.game, city),
+        [gold, grain]
+    );
+    sim.game.cities.get_mut(city).unwrap().worked_plots = [gold, spare].into();
+
+    resolve_disaster(
+        &sim.rules,
+        &mut sim.game,
+        DisasterKind::NuclearAccident,
+        epicenter,
+        3,
+    );
+    assert_eq!(sim.game.cities.get(city).unwrap().population, 1);
+}

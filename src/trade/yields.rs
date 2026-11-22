@@ -380,7 +380,12 @@ impl<'a> CityTradeRouteIndex<'a> {
         Self { game, by_city }
     }
 
-    pub(crate) fn add_yields(&self, rules: &Ruleset, id: CityId, yields: &mut Yields) {
+    pub(crate) fn add_yields(
+        &self,
+        rules: &Ruleset,
+        id: CityId,
+        yields: &mut impl std::ops::AddAssign<Yields>,
+    ) {
         let Some(routes) = self.by_city.get(&id) else {
             return;
         };
