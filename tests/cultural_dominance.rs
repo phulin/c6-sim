@@ -250,12 +250,12 @@ fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
         assert_eq!(after[&A], base[&A] * 125 / 100);
         assert_eq!(after[&B], base[&B]);
         assert_eq!(diplomacy::citizen_pressure(&r, &g, home), home_base);
-        let delta = diplomacy::loyalty_change(&r, &g, away);
-        g.cities.get_mut(away).unwrap().loyalty = 50;
+        g.cities.get_mut(away).unwrap().set_loyalty(50);
+        let delta = diplomacy::loyalty_breakdown(&r, &g, away).total_units();
         diplomacy::settle_city_loyalty(&r, &mut g, away);
         assert_eq!(
-            g.cities.get(away).unwrap().loyalty,
-            (50 + delta).clamp(0, 100)
+            g.cities.get(away).unwrap().loyalty_units(),
+            (50 * City::LOYALTY_SCALE + delta).clamp(0, City::MAX_LOYALTY_UNITS)
         );
         assert_eq!(g.rng.policy, rng.policy);
     }

@@ -4,7 +4,7 @@ use c6_sim::{
     diplomacy::{self, Terms},
     engine::{AttackMode, AttackTarget, Command, Simulator},
     ids::*,
-    model::{OriginalVegetation, Production, Terrain, Unit},
+    model::{City, OriginalVegetation, Production, Terrain, Unit},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
@@ -318,7 +318,7 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
         query::amenities(&s.rules, &s.game, city) - query::amenities(&without, &s.game, city),
         1
     );
-    s.game.cities.get_mut(city).unwrap().loyalty = 30;
+    s.game.cities.get_mut(city).unwrap().set_loyalty(30);
     s.game.cities.get_mut(city).unwrap().housing_bonus = 20;
     s.game.cities.get_mut(city).unwrap().food = c6_sim::city_economy::growth_threshold(6);
     for plot in s.game.cities.get(city).unwrap().territory.clone() {
@@ -330,32 +330,32 @@ fn peaceful_transfers_apply_recurring_loyalty_and_amenity_then_remove_them() {
         }
     }
     c6_sim::city_economy::assign_citizens(&s.rules, &mut s.game, city);
-    let expected = 30
-        + diplomacy::loyalty_change(&s.rules, &s.game, city)
-        + complete::loyalty(&s.rules, &s.game, city);
+    let forecast = diplomacy::loyalty_breakdown(&s.rules, &s.game, city);
+    assert_eq!(forecast.civilization, 4);
+    let expected = 30 * City::LOYALTY_SCALE + forecast.total_units();
     end(&mut s);
     end(&mut s);
     assert_eq!(
-        s.game.cities.get(city).unwrap().loyalty,
-        expected.clamp(0, 100)
+        s.game.cities.get(city).unwrap().loyalty_units(),
+        expected.clamp(0, City::MAX_LOYALTY_UNITS)
     );
     assert_eq!(
         s.game.systems.religion.population[&city],
         s.game.cities.get(city).unwrap().population
     );
     // A second full round grants the trait loyalty again, without an event.
-    s.game.cities.get_mut(city).unwrap().loyalty = 10;
-    let expected = 10
-        + diplomacy::loyalty_change(&s.rules, &s.game, city)
-        + complete::loyalty(&s.rules, &s.game, city);
+    s.game.cities.get_mut(city).unwrap().set_loyalty(10);
+    let forecast = diplomacy::loyalty_breakdown(&s.rules, &s.game, city);
+    assert_eq!(forecast.civilization, 4);
+    let expected = 10 * City::LOYALTY_SCALE + forecast.total_units();
     end(&mut s);
     end(&mut s);
     assert_eq!(
-        s.game.cities.get(city).unwrap().loyalty,
-        expected.clamp(0, 100)
+        s.game.cities.get(city).unwrap().loyalty_units(),
+        expected.clamp(0, City::MAX_LOYALTY_UNITS)
     );
     // Stable loyalty allows a positive food surplus for actual turn growth.
-    s.game.cities.get_mut(city).unwrap().loyalty = 100;
+    s.game.cities.get_mut(city).unwrap().set_loyalty(100);
     s.game.cities.get_mut(city).unwrap().food = c6_sim::city_economy::growth_threshold(6);
     assert!(query::city_yields(&s.rules, &s.game, city).food > 1200);
     end(&mut s);

@@ -495,14 +495,21 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
         player.research.selected = None;
         assert_eq!(cost(&sim), 112_500);
 
-        sim.game.cities.get_mut(city).unwrap().loyalty = 70;
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .set_loyalty_units(70 * City::LOYALTY_SCALE + 100);
         let player = sim.game.players.get(actor).unwrap();
         let pre_award = (
             player.gold,
             player.faith,
             player.great_people_points.clone(),
         );
-        for (times, loyalty) in [(1, 90), (2, 100)] {
+        for (times, loyalty) in [
+            (1, 90 * City::LOYALTY_SCALE + 100),
+            (2, City::MAX_LOYALTY_UNITS),
+        ] {
             let required = cost(&sim);
             production::add(&sim.rules, &mut sim.game, city, required).unwrap();
             assert!(complete_city_production(
@@ -513,7 +520,7 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
             ));
             let c = sim.game.cities.get(city).unwrap();
             assert_eq!(c.completed_projects[key], times);
-            assert_eq!(c.loyalty, loyalty);
+            assert_eq!(c.loyalty_units(), loyalty);
             assert_eq!(c.production, None);
             assert!(!complete_city_production(
                 &sim.rules,
@@ -658,10 +665,10 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
         )
         .unwrap();
     let source = completing.game.cities.get_mut(city).unwrap();
-    source.loyalty = 100;
+    source.set_loyalty(100);
     source.population = 30 / (10 - distance);
     let target_city = completing.game.cities.get_mut(target).unwrap();
-    target_city.loyalty = 70;
+    target_city.set_loyalty(70);
     target_city.population = 3;
     target_city.modifiers.push(c6_sim::modifier::Modifier {
         target: c6_sim::modifier::Target::City,
@@ -697,7 +704,7 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
             sim.game.cities.get(city).unwrap().production,
             Some(project.clone())
         );
-        sim.game.cities.get_mut(target).unwrap().loyalty = 70;
+        sim.game.cities.get_mut(target).unwrap().set_loyalty(70);
         sim.execute(neighbor, Command::EndTurn).unwrap();
         assert_eq!(sim.game.cities.get(target).unwrap().loyalty, 70);
     }
@@ -717,12 +724,11 @@ fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
         Production::Unit("scout".into()),
     );
     let [without, with] = [completing, repeating].map(|mut sim| {
+        let before = sim.game.cities.get(target).unwrap().loyalty_units();
+        let forecast = diplomacy::loyalty_breakdown(&sim.rules, &sim.game, target);
         sim.execute(actor, Command::EndTurn).unwrap();
-        let loyalty = sim.game.cities.get(target).unwrap().loyalty;
-        assert_eq!(
-            loyalty,
-            70 + diplomacy::loyalty_change(&sim.rules, &sim.game, target)
-        );
+        let loyalty = sim.game.cities.get(target).unwrap().loyalty_units();
+        assert_eq!(loyalty, before + forecast.total_units());
         loyalty
     });
     assert!(with < without);
