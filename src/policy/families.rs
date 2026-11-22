@@ -524,6 +524,8 @@ fn compatibility_allows(activation: &Activation, command: &Command) -> bool {
                         | SystemCommand::Diplomacy(_)
                         | SystemCommand::Religion(_)
                         | SystemCommand::SpreadReligion { .. }
+                        | SystemCommand::Culture(_)
+                        | SystemCommand::RockBand(_)
                 )
         )
         && !matches!(command, Command::System(SystemCommand::Tactics(order)) if borrowed_tactics(order))
@@ -1375,7 +1377,11 @@ mod tests {
                 | ActionFamily::Attack(_)
                 | ActionFamily::CityEconomy(_)
                 | ActionFamily::Diplomacy(_)
-                | ActionFamily::NegotiatedDeal(_) => false,
+                | ActionFamily::NegotiatedDeal(_)
+                | ActionFamily::Culture(_)
+                | ActionFamily::RockBand(_)
+                | ActionFamily::RockBandName(_)
+                | ActionFamily::RockBandPurchase(_) => false,
                 ActionFamily::Base(commands) => {
                     commands.retain(|command| compatibility_allows(&activation, command));
                     !commands.is_empty()
@@ -1605,6 +1611,215 @@ mod tests {
                 .cities
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn stock_optional_culture_and_rock_band_sample_authored_deployment_without_compatibility() {
+        use crate::{
+            culture::{self, Class, DecisionScope},
+            model::District,
+            policy::DecisionInputMode,
+            rock_bands,
+            rules::Domain,
+            visibility::refresh_visibility,
+        };
+
+        let sim = optional_sim(0, true);
+        let mut rules = (*sim.rules).clone();
+        for key in ["naturalist", "rock_band"] {
+            rules.units.get_mut(key).unwrap().domain = Domain::Air;
+        }
+        let mut sim = Simulator::new(Arc::new(rules), sim.game).unwrap();
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        let city = player.cities[0];
+        player.faith = 100_000;
+        player.pantheon = Some("fertility_rites".into());
+        player
+            .civics
+            .extend(["conservation".into(), "cold_war".into()]);
+        for id in std::mem::take(&mut player.units) {
+            sim.game.units.remove(id);
+        }
+        let passed = Class::ALL
+            .into_iter()
+            .filter_map(|class| culture::candidate(&sim.game, class))
+            .map(|definition| definition.id.clone())
+            .collect();
+        sim.game.systems.culture.passed.insert(actor, passed);
+
+        let city_data = sim.game.cities.get_mut(city).unwrap();
+        let plot = city_data
+            .territory
+            .iter()
+            .copied()
+            .find(|&plot| plot != city_data.plot)
+            .unwrap();
+        let aerodrome = sim.game.districts.insert(District {
+            city,
+            plot,
+            kind: "aerodrome".into(),
+            ..Default::default()
+        });
+        city_data.districts.push(aerodrome);
+        *sim.game.board.get_mut(plot).unwrap() = Plot {
+            owner: Some(actor),
+            district: Some(aerodrome),
+            terrain: Terrain::Grassland,
+            ..Default::default()
+        };
+        refresh_visibility(&sim.rules, &mut sim.game);
+        sim.game.players.get_mut(actor).unwrap().met.clear();
+
+        let naturalist = Command::System(SystemCommand::Culture(
+            culture::Command::PurchaseNaturalist { city },
+        ));
+        let purchase = |name: &str| {
+            Command::System(SystemCommand::RockBand(rock_bands::Command::Purchase {
+                city,
+                name: name.into(),
+            }))
+        };
+        let suggested = purchase("New Band");
+        let custom = purchase("The Comets");
+        let invalid = purchase("\n");
+        for command in [&naturalist, &suggested, &custom] {
+            assert!(sim.validate(actor, command).is_ok(), "{command:?}");
+        }
+        assert!(sim.validate(actor, &invalid).is_err());
+
+        let before = sim.game.rng.clone();
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        assert!(view.obligations().is_empty());
+        assert_eq!(view.culture_scopes(), [DecisionScope::City(city)]);
+        assert!(matches!(
+            &view.rock_band_scopes()[..],
+            [RockBandScope::Purchase(id)] if *id == city
+        ));
+        assert!(view.religion_scopes().is_empty());
+        assert!(view.air_scopes().is_empty());
+        assert!(view.diplomatic_scopes().next().is_none());
+        let (full_facts, full) = session.self_play_inputs(DecisionInputMode::Full).unwrap();
+        let (stock_facts, residual) = session
+            .self_play_inputs(DecisionInputMode::StockOptional)
+            .unwrap();
+        let full_city = &full_facts.construction.unwrap().cities[&city];
+        assert!(full_city.air_deployment_plots.contains(&plot));
+        assert!(stock_facts.construction.unwrap().cities.is_empty());
+        assert!(stock_facts.domains.culture.is_none());
+        assert!(stock_facts.domains.people.is_none());
+        assert!(stock_facts.domains.rock_bands.is_none());
+        assert!(stock_facts.domains.derived_appeal.is_none());
+        assert!(stock_facts.domains.planting_sites.is_some());
+        for command in [&naturalist, &suggested, &custom] {
+            assert!(view.allows(command).unwrap(), "{command:?}");
+            assert!(full.contains(command), "{command:?}");
+            assert!(!residual.contains(command), "{command:?}");
+        }
+        assert!(!view.allows(&invalid).unwrap());
+        assert!(!full.contains(&invalid));
+        for seed in 0..16 {
+            let mut legacy = RandomPolicy::new(seed);
+            let mut projected = RandomPolicy::new(seed);
+            assert_eq!(
+                legacy.choose_compatibility(&full),
+                projected.choose_compatibility(&residual)
+            );
+            assert_eq!(legacy.rng, projected.rng);
+        }
+
+        // The empty roster leaves Purchase, City Economy and the two new kinds before compatibility.
+        for (kind, expected) in [(2, naturalist), (3, suggested)] {
+            let seed = seed_for_kind(kind, 5);
+            let mut first = RandomPolicy::new(seed);
+            let mut second = RandomPolicy::new(seed);
+            for policy in [&mut first, &mut second] {
+                let command = policy
+                    .choose_stock_view(&view, || panic!("scoped order requested compatibility"))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(command, expected);
+                assert_eq!(policy.activation.used, [command]);
+            }
+            assert_eq!(first.rng, second.rng);
+        }
+        assert_eq!(session.game().rng, before);
+    }
+
+    #[test]
+    fn stock_optional_rock_band_retries_unused_choices_in_the_drawn_scope() {
+        use crate::rock_bands::{Band, Command as BandCommand, Promotion};
+
+        let mut sim = optional_sim(0, false);
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        let plot = sim.game.units.get(player.units[0]).unwrap().plot;
+        for id in std::mem::take(&mut player.units) {
+            sim.game.units.remove(id);
+        }
+        player.met.clear();
+        let unit = sim.game.units.insert(Unit {
+            owner: actor,
+            kind: "rock_band".into(),
+            plot,
+            hp: 100,
+            movement: crate::MovementPoints::ONE,
+            ..Default::default()
+        });
+        player.units.push(unit);
+        sim.game.systems.culture.rock_bands.bands.insert(
+            unit,
+            Band {
+                owner: actor,
+                name: "The Comets".into(),
+                level: 1,
+                album_sales: 0,
+                promotions: Default::default(),
+                offered: vec![Promotion::SpaceRock, Promotion::AlbumCoverArt],
+                performed: Default::default(),
+            },
+        );
+
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.rock_band_ids().collect::<Vec<_>>(), [unit]);
+        let families = view.rock_band_options(unit);
+        let [naming, promotions] = families.as_slice() else {
+            panic!("expected naming and promotions");
+        };
+        assert!(matches!(&naming.choices, ActionFamily::RockBandName(_)));
+        let promote = |promotion| BandCommand::Promote { unit, promotion };
+        let album = promote(Promotion::AlbumCoverArt);
+        let space = promote(Promotion::SpaceRock);
+        assert!(matches!(
+            &promotions.choices,
+            ActionFamily::RockBand(offers) if offers.as_slice() == [&album, &space].map(Clone::clone)
+        ));
+        let rename = Command::System(SystemCommand::RockBand(BandCommand::Name {
+            unit,
+            name: "The Comets".into(),
+        }));
+        let used_promotion = Command::System(SystemCommand::RockBand(album));
+        let remaining = Command::System(SystemCommand::RockBand(space));
+        let full = view.action_space().unwrap();
+        for order in [&rename, &used_promotion, &remaining] {
+            assert!(view.allows(order).unwrap(), "{order:?}");
+            assert!(full.contains(order), "{order:?}");
+        }
+
+        // Navigation and Unit Orders precede the Band draw with this roster.
+        let mut policy = RandomPolicy::new(seed_for_kind(2, 4));
+        policy.activation.begin(view.turn(), view.player());
+        policy.activation.record(&rename);
+        policy.activation.record(&used_promotion);
+        let selected = policy
+            .choose_stock_view(&view, || {
+                panic!("remaining band promotion requested compatibility")
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected, remaining);
+        assert_eq!(policy.activation.used, [rename, used_promotion, remaining]);
     }
 
     #[test]
