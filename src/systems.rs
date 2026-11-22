@@ -140,7 +140,7 @@ pub fn validate(
         SystemCommand::Diplomacy(c) => crate::diplomacy::validate(rules, game, actor, c),
         SystemCommand::Environment(c) => crate::environment::validate(rules, game, actor, c),
         SystemCommand::ResolveCapturedCity { city, disposition } => {
-            crate::engine::capture::validate(rules, game, actor, *city, *disposition)
+            crate::engine::capture::prepare(rules, game, actor, *city, *disposition).map(|_| ())
         }
         SystemCommand::DeclareWar { target } => crate::diplomacy::validate(
             rules,
@@ -206,7 +206,10 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: SystemComma
         SystemCommand::Diplomacy(c) => crate::diplomacy::apply(rules, game, actor, c),
         SystemCommand::Environment(c) => crate::environment::apply(rules, game, actor, c),
         SystemCommand::ResolveCapturedCity { city, disposition } => {
-            crate::engine::capture::apply(rules, game, actor, city, disposition)
+            match crate::engine::capture::prepare(rules, game, actor, city, disposition) {
+                Ok(plan) => plan.apply(rules, game),
+                Err(error) => vec![error],
+            }
         }
         SystemCommand::DeclareWar { target } => crate::diplomacy::apply(
             rules,

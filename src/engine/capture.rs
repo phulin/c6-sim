@@ -1,63 +1,93 @@
 //! Capture disposition is an external decision. Razing removes authoritative entities.
-use crate::{ids::*, model::*, rules::Ruleset, systems::CaptureDisposition};
+use crate::{
+    ids::*,
+    lifecycle::{self, CityRaze, CityTransfer},
+    model::*,
+    rules::Ruleset,
+    systems::CaptureDisposition,
+};
 
-pub(crate) fn validate(
+pub(crate) struct Plan {
+    actor: PlayerId,
+    city: CityId,
+    resolution: Resolution,
+}
+
+enum Resolution {
+    Keep,
+    Raze {
+        raze: CityRaze,
+        previous_owner: PlayerId,
+    },
+    Liberate(CityTransfer),
+}
+
+pub(crate) fn prepare(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
     city: CityId,
     choice: CaptureDisposition,
-) -> Result<(), String> {
+) -> Result<Plan, String> {
+    let player = game.players.get(actor).ok_or("unknown actor")?;
+    if !player.alive {
+        return Err("player eliminated".into());
+    }
     let pending = game
         .systems
         .pending_captures
         .get(&city)
         .ok_or("city has no pending disposition")?;
-    let c = game.cities.get(city).ok_or("missing captured city")?;
-    if c.owner != actor || pending.captor != actor {
+    let state = game.cities.get(city).ok_or("missing captured city")?;
+    if state.owner != actor || pending.captor != actor {
         return Err("captured city is not owned".into());
     }
-    match choice {
-        CaptureDisposition::Keep => Ok(()),
-        CaptureDisposition::Raze if !crate::capital::is_protected(game, city) => Ok(()),
-        CaptureDisposition::Liberate if c.founder != actor && game.players.contains(c.founder) => {
-            crate::captured_infrastructure::prepare(rules, game, city, c.founder).map(|_| ())
+    let resolution = match choice {
+        CaptureDisposition::Keep => Resolution::Keep,
+        CaptureDisposition::Raze => Resolution::Raze {
+            raze: lifecycle::prepare_city_raze(game, city)
+                .map_err(|_| "city disposition unavailable")?,
+            previous_owner: pending.previous_owner,
+        },
+        CaptureDisposition::Liberate => {
+            Resolution::Liberate(CityTransfer::prepare_liberation(rules, game, city)?)
         }
-        _ => Err("city disposition unavailable".into()),
-    }
+    };
+    Ok(Plan {
+        actor,
+        city,
+        resolution,
+    })
 }
 
-pub(crate) fn apply(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    city: CityId,
-    choice: CaptureDisposition,
-) -> Vec<String> {
-    let pending = game
-        .systems
-        .pending_captures
-        .remove(&city)
-        .expect("capture validated");
-    match choice {
-        CaptureDisposition::Keep => {
-            vec![format!("Kept captured city {}", city.0)]
-        }
-        CaptureDisposition::Raze => {
-            crate::diplomacy::record_city_capture(game, actor, city, pending.previous_owner, true);
-            raze(rules, game, city).expect("raze validated");
-            vec![format!("Razed captured city {}", city.0)]
-        }
-        CaptureDisposition::Liberate => {
-            let founder = game.cities.get(city).unwrap().founder;
-            game.players.get_mut(founder).unwrap().alive = true;
-            super::transfer_city(rules, game, city, founder).expect("liberation validated");
-            let c = game.cities.get_mut(city).unwrap();
-            c.occupied = false;
-            c.loyalty = 100;
-            crate::diplomacy::peace_after_liberation(game, actor, founder);
-            super::emit_game_event(game, super::GameEvent::CityLiberated { actor, city });
-            vec![format!("Liberated city {} to {}", city.0, founder.0)]
+impl Plan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            city,
+            resolution,
+        } = self;
+        game.systems.pending_captures.remove(&city);
+        match resolution {
+            Resolution::Keep => vec![format!("Kept captured city {}", city.0)],
+            Resolution::Raze {
+                raze,
+                previous_owner,
+            } => {
+                crate::diplomacy::record_city_capture(game, actor, city, previous_owner, true);
+                lifecycle::apply_city_raze(rules, game, raze);
+                vec![format!("Razed captured city {}", city.0)]
+            }
+            Resolution::Liberate(transfer) => {
+                let founder = transfer.recipient();
+                transfer.apply(rules, game);
+                let state = game.cities.get_mut(city).unwrap();
+                state.occupied = false;
+                state.loyalty = 100;
+                crate::diplomacy::peace_after_liberation(game, actor, founder);
+                super::emit_game_event(game, super::GameEvent::CityLiberated { actor, city });
+                vec![format!("Liberated city {} to {}", city.0, founder.0)]
+            }
         }
     }
 }

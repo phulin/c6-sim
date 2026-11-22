@@ -111,6 +111,7 @@ pub(super) enum PreparedAction<'r, C> {
     Harvest(harvest::Plan<'r>),
     RemoveImprovement(harvest::RemovalPlan),
     Espionage(crate::espionage::Plan),
+    ResolveCapturedCity(capture::Plan),
     Trade(crate::trade::Plan),
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
@@ -581,6 +582,10 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::espionage::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::Espionage);
         }
+        Command::System(SystemCommand::ResolveCapturedCity { city, disposition }) => {
+            return capture::prepare(rules, game, actor, *city, *disposition)
+                .map(PreparedAction::ResolveCapturedCity);
+        }
         Command::System(
             cmd @ (crate::systems::SystemCommand::Trade(_)
             | crate::systems::SystemCommand::EstablishTradeRoute { .. }),
@@ -925,6 +930,9 @@ pub(super) fn apply(
         PreparedAction::RemoveImprovement(plan) => plan.apply(game, &mut events),
         PreparedAction::Espionage(plan) => {
             events.extend(crate::espionage::apply_plan(rules, game, actor, plan));
+        }
+        PreparedAction::ResolveCapturedCity(plan) => {
+            events.extend(plan.apply(rules, game));
         }
         PreparedAction::Trade(plan) => {
             events.extend(crate::trade::apply_plan(rules, game, actor, plan));

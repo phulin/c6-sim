@@ -189,6 +189,7 @@ pub(crate) struct CityTransfer {
     city: CityId,
     old_owner: PlayerId,
     recipient: PlayerId,
+    revive_recipient: bool,
     normalization: crate::captured_infrastructure::Plan,
 }
 
@@ -206,6 +207,30 @@ impl CityTransfer {
         if old_owner == recipient {
             return Err("city already owned".into());
         }
+        Self::prepare_change(rules, game, city, old_owner, recipient, false)
+    }
+
+    /// A historical founder can regain a city after military elimination.
+    pub(crate) fn prepare_liberation(
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+    ) -> Result<Self, String> {
+        let state = game.cities.get(city).ok_or("unknown city")?;
+        if state.founder == state.owner || !game.players.contains(state.founder) {
+            return Err("city disposition unavailable".into());
+        }
+        Self::prepare_change(rules, game, city, state.owner, state.founder, true)
+    }
+
+    fn prepare_change(
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        old_owner: PlayerId,
+        recipient: PlayerId,
+        revive_recipient: bool,
+    ) -> Result<Self, String> {
         if !game.players.contains(old_owner) {
             return Err("missing previous owner".into());
         }
@@ -214,8 +239,13 @@ impl CityTransfer {
             city,
             old_owner,
             recipient,
+            revive_recipient,
             normalization,
         })
+    }
+
+    pub(crate) fn recipient(&self) -> PlayerId {
+        self.recipient
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) {
@@ -223,8 +253,12 @@ impl CityTransfer {
             city,
             old_owner,
             recipient,
+            revive_recipient,
             normalization,
         } = self;
+        if revive_recipient {
+            game.players.get_mut(recipient).unwrap().alive = true;
+        }
         let air_bases = crate::air::city_transfer_bases(game, city);
         let previous_slots = [old_owner, recipient].map(|actor| {
             (
@@ -295,6 +329,17 @@ impl CityTransfer {
 /// Remove a non-original-capital city and release its territory. Fog-of-war
 /// observations remain historical until the observing player sees those plots.
 pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String> {
+    let plan = prepare_city_raze(game, city)?;
+    apply_city_raze(rules, game, plan);
+    Ok(())
+}
+
+pub(crate) struct CityRaze {
+    city: CityId,
+    owner: PlayerId,
+}
+
+pub(crate) fn prepare_city_raze(game: &Game, city: CityId) -> Result<CityRaze, String> {
     let owner = game.cities.get(city).ok_or("unknown city")?.owner;
     if crate::capital::is_protected(game, city) {
         return Err("original capital cannot be razed".into());
@@ -302,7 +347,11 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
     if !game.players.contains(owner) {
         return Err("missing previous owner".into());
     }
+    Ok(CityRaze { city, owner })
+}
 
+pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
+    let CityRaze { city, owner } = plan;
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     lose_city(game, owner, city);
     crate::trade::city_removed(game, city);
@@ -381,7 +430,6 @@ pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), S
     let _ = crate::air::reconcile(rules, game);
     crate::government::slots_changed(rules, game, owner, previous_slots);
     crate::district_pricing::refresh(rules, game, owner);
-    Ok(())
 }
 
 fn lose_city(game: &mut Game, owner: PlayerId, city: CityId) {

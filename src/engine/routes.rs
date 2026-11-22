@@ -35,10 +35,10 @@ pub(super) fn resolves_gate(
     matches!(
         action,
         PreparedAction::Configuration { .. }
-            | PreparedAction::Legacy(Command::System(
-                SystemCommand::ResolveCapturedCity { .. }
-                    | SystemCommand::Tactics(crate::tactics::Command::ResolveCivilian { .. })
-            ))
+            | PreparedAction::ResolveCapturedCity(_)
+            | PreparedAction::Legacy(Command::System(SystemCommand::Tactics(
+                crate::tactics::Command::ResolveCivilian { .. }
+            )))
     ) && actions::blocking_obligations(rules, game, actor)
         .next()
         .is_some()

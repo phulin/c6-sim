@@ -3,13 +3,13 @@ mod support;
 
 use c6_sim::{
     diplomacy,
-    engine::{self, AttackMode, AttackTarget, Command, Simulator},
+    engine::{self, AttackMode, AttackTarget, Command, Error, Simulator},
     ids::*,
-    model::{Player, PlayerKind, Terrain, WonderLayout, WonderSite},
+    model::{Player, PlayerKind, StandingOrder, Terrain, WonderLayout, WonderSite},
     production::ConstructionStatus,
     systems::{CaptureDisposition, SystemCommand},
 };
-use support::{activate, attack, fixture, unit};
+use support::{activate, attack, center, fixture, unit};
 
 fn capture(sim: &mut Simulator, actor: PlayerId, city: CityId) -> UnitId {
     let target = sim.game.cities.get_mut(city).unwrap();
@@ -83,6 +83,103 @@ fn military_capture_sets_foreign_founded_city_loyalty_before_disposition() {
         diplomacy::loyalty_breakdown(&sim.rules, &sim.game, city).founder_grievances,
         0
     );
+}
+
+#[test]
+fn liberation_revives_the_founder_only_after_transfer_preparation_succeeds() {
+    let (mut sim, home, first_city, _, _) = fixture();
+    let (actor, founder) = (PlayerId(0), PlayerId(1));
+    let city = sim.game.players.get(founder).unwrap().cities[1];
+    capture(&mut sim, actor, first_city);
+    keep(&mut sim, actor, first_city);
+    capture(&mut sim, actor, city);
+    assert!(!sim.game.players.get(founder).unwrap().alive);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().cities,
+        [home, first_city, city]
+    );
+
+    let before = sim.snapshot_json().unwrap();
+    assert_eq!(
+        engine::transfer_city(&sim.rules, &mut sim.game, city, founder),
+        Err("recipient must be alive".into())
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    let district = center(&sim.game, city);
+    let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
+    buildings.install("tsikhe".into());
+    buildings.install("renaissance_walls".into());
+    let before = sim.snapshot_json().unwrap();
+    let command = Command::System(SystemCommand::ResolveCapturedCity {
+        city,
+        disposition: CaptureDisposition::Liberate,
+    });
+    let error = Error::Invalid("captured building inventory rekey collision".into());
+    assert_eq!(sim.validate(actor, &command), Err(error.clone()));
+    assert_eq!(sim.execute(actor, command.clone()).unwrap_err(), error);
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    assert!(sim.game.systems.pending_captures.contains_key(&city));
+
+    sim.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .remove("renaissance_walls");
+    let favor = sim.game.players.get(actor).unwrap().diplomatic_favor;
+    sim.validate(actor, &command).unwrap();
+    sim.execute(actor, command).unwrap();
+
+    let revived = sim.game.players.get(founder).unwrap();
+    assert!(revived.alive);
+    assert_eq!(revived.cities, [city]);
+    assert_eq!(revived.capital, Some(city));
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().cities,
+        [home, first_city]
+    );
+    let returned = sim.game.cities.get(city).unwrap();
+    assert_eq!(returned.owner, founder);
+    assert_eq!(returned.loyalty, 100);
+    assert!(!returned.occupied);
+    let tile = sim.game.board.get(returned.plot).unwrap();
+    assert_eq!(tile.owner, Some(founder));
+    assert_eq!(tile.city, Some(city));
+    assert_eq!(tile.district, Some(district));
+    assert!(
+        sim.game
+            .districts
+            .get(district)
+            .unwrap()
+            .buildings
+            .is_installed("renaissance_walls")
+    );
+    assert!(!sim.game.systems.pending_captures.contains_key(&city));
+    let relation = sim.game.diplomacy.relation(actor, founder).unwrap();
+    assert!(!relation.at_war);
+    assert_eq!(relation.peace_until, sim.game.turn + 10);
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().diplomatic_favor,
+        favor + 100
+    );
+}
+
+#[test]
+fn keeping_a_captured_city_resumes_the_activations_standing_orders() {
+    let (mut sim, home, city, _, _) = fixture();
+    let actor = PlayerId(0);
+    capture(&mut sim, actor, city);
+    let start = sim.game.cities.get(home).unwrap().plot;
+    let destination = sim.game.board.neighbors(start)[0];
+    let marcher = unit(&mut sim, actor.0, "warrior", start);
+    sim.game.units.get_mut(marcher).unwrap().standing_order = StandingOrder::MoveTo { destination };
+
+    keep(&mut sim, actor, city);
+
+    let arrived = sim.game.units.get(marcher).unwrap();
+    assert_eq!(arrived.plot, destination);
+    assert_eq!(arrived.standing_order, StandingOrder::None);
 }
 
 #[test]
