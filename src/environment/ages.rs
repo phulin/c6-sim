@@ -1028,7 +1028,7 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     moments.push((
                         *actor,
                         HistoricMoment::UniqueUnit {
-                            key: key.kind.clone(),
+                            key: key.as_str().to_owned(),
                         },
                     ));
                 }

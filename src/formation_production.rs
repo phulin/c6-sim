@@ -6,14 +6,14 @@ use crate::{
     unit_economy::ResourcePayment,
 };
 
-pub fn orders(kind: &str) -> impl Iterator<Item = UnitOrder> + '_ {
+pub fn orders(kind: impl Into<UnitKind> + Clone) -> impl Iterator<Item = UnitOrder> {
     [
         UnitFormation::Single,
         UnitFormation::CorpsOrFleet,
         UnitFormation::ArmyOrArmada,
     ]
     .into_iter()
-    .map(move |formation| UnitOrder::new(kind, formation))
+    .map(move |formation| UnitOrder::new(kind.clone(), formation))
 }
 pub fn gate(rules: &Ruleset, game: &Game, city: CityId, order: &UnitOrder) -> Result<(), String> {
     gate_with_city(rules, order, |domain| {
@@ -30,7 +30,7 @@ pub(crate) fn gate_with_city(
     if order.formation == UnitFormation::Single {
         return Ok(());
     }
-    let d = rules.units.get(&order.kind).ok_or("unknown unit")?;
+    let d = rules.units.get(order.as_str()).ok_or("unknown unit")?;
     if !eligible(d) {
         return Err("unit cannot form a military formation");
     }
@@ -159,7 +159,7 @@ pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
             || game.players.get(reward.actor).is_none()
             || rules
                 .units
-                .get(&reward.order.kind)
+                .get(reward.order.as_str())
                 .is_none_or(|d| reward.order.formation != UnitFormation::Single && !eligible(d))
         {
             return Err("invalid pending unit order".into());

@@ -53,10 +53,7 @@ impl UnitKind {
             return;
         }
         if let Some(id) = names.resolve(self.as_str()) {
-            self.0 = UnitKindRepr::Bound {
-                names: Arc::clone(names),
-                id,
-            };
+            *self = names.bound_kind(id);
         } else if matches!(self.0, UnitKindRepr::Bound { .. }) {
             *self = self.as_str().into();
         }
@@ -89,6 +86,12 @@ impl From<&str> for UnitKind {
     }
 }
 
+impl From<&Key> for UnitKind {
+    fn from(key: &Key) -> Self {
+        key.as_str().into()
+    }
+}
+
 impl fmt::Debug for UnitKind {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self.as_str(), formatter)
@@ -103,7 +106,7 @@ impl fmt::Display for UnitKind {
 
 impl PartialEq for UnitKind {
     fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
+        self.cmp(other) == Ordering::Equal
     }
 }
 
@@ -123,6 +126,11 @@ impl Eq for UnitKind {}
 
 impl Ord for UnitKind {
     fn cmp(&self, other: &Self) -> Ordering {
+        if let UnitKindRepr::Bound { names, id } = &self.0
+            && let Some(other_id) = other.bound_id(names)
+        {
+            return id.cmp(&other_id);
+        }
         self.as_str().cmp(other.as_str())
     }
 }
@@ -175,15 +183,15 @@ impl UnitTypeNames {
     }
 
     pub(crate) fn kind(self: &Arc<Self>, key: &str) -> UnitKind {
-        self.resolve(key).map_or_else(
-            || key.into(),
-            |id| {
-                UnitKind(UnitKindRepr::Bound {
-                    names: Arc::clone(self),
-                    id,
-                })
-            },
-        )
+        self.resolve(key)
+            .map_or_else(|| key.into(), |id| self.bound_kind(id))
+    }
+
+    fn bound_kind(self: &Arc<Self>, id: UnitTypeId) -> UnitKind {
+        UnitKind(UnitKindRepr::Bound {
+            names: Arc::clone(self),
+            id,
+        })
     }
 }
 
@@ -193,7 +201,6 @@ pub(crate) struct CompiledUnits<'r> {
 }
 
 pub(crate) struct UnitType<'r> {
-    pub(crate) key: &'r str,
     pub(crate) definition: &'r UnitDef,
     pub(super) prerequisites: Prerequisites<'r>,
     pub(super) obsolete: ResearchPrerequisites<'r>,
@@ -216,9 +223,8 @@ impl<'r> CompiledUnits<'r> {
             names,
             entries: rules
                 .units
-                .iter()
-                .map(|(key, definition)| UnitType {
-                    key,
+                .values()
+                .map(|definition| UnitType {
                     definition,
                     prerequisites: construction.compile(&definition.requirements),
                     obsolete: construction.compile_research(
@@ -257,6 +263,10 @@ impl<'r> CompiledUnits<'r> {
 
     pub(crate) fn get(&self, id: UnitTypeId) -> Option<&UnitType<'r>> {
         self.entries.get(id.0)
+    }
+
+    pub(super) fn kind(&self, id: UnitTypeId) -> UnitKind {
+        self.names.bound_kind(id)
     }
 
     pub(crate) fn definition_for(&self, kind: &UnitKind) -> Option<&'r UnitDef> {
@@ -334,6 +344,13 @@ mod tests {
             units.get(unit).unwrap().kind.bound_id(&second_names),
             Some(UnitTypeId(0))
         );
+        let rebound = &units.get(unit).unwrap().kind;
+        let wrong = second_names.kind("wrong");
+        assert_eq!(&bound, rebound);
+        assert_eq!(bound.cmp(rebound), Ordering::Equal);
+        assert_eq!(bound.cmp(&wrong), Ordering::Less);
+        assert_eq!(rebound.cmp(&wrong), Ordering::Less);
+        assert_eq!(HashSet::from([bound.clone(), rebound.clone()]).len(), 1);
         let removed = &units.get(removed).unwrap().kind;
         assert_eq!(removed.as_str(), "before");
         assert!(matches!(removed.0, UnitKindRepr::Named(_)));
@@ -347,6 +364,132 @@ mod tests {
             &second.units["shared"]
         ));
         assert!(compiled.definition_for(removed).is_none());
+    }
+
+    #[test]
+    fn city_unit_orders_share_the_live_catalog_across_commands_import_and_session() {
+        use crate::{
+            content::stock_ruleset,
+            engine::{Command, Simulator},
+            model::{Game, Production, UnitFormation, UnitOrder},
+            production::QueueEdit,
+            setup::{GameConfig, new_game},
+        };
+
+        let mut rules = stock_ruleset();
+        let custom = "aaa_militia";
+        rules
+            .units
+            .insert(custom.into(), rules.units["warrior"].clone());
+        let rules = Arc::new(rules);
+        let game = new_game(&rules, GameConfig::default()).unwrap();
+        let actor = game.active_player;
+        let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
+        let found = sim
+            .decision_frame()
+            .unwrap()
+            .action_space()
+            .representative_commands()
+            .into_iter()
+            .find(|command| matches!(command, Command::FoundCity { .. }))
+            .unwrap();
+        sim.execute(actor, found).unwrap();
+        let city = sim.game.cities.iter().next().unwrap().0;
+
+        let militia = Production::Unit(custom.into());
+        let warrior = Production::Unit("warrior".into());
+        let mut named = Simulator {
+            rules: Arc::clone(&rules),
+            game: serde_json::from_value::<Game>(serde_json::to_value(&sim.game).unwrap()).unwrap(),
+        };
+        {
+            let mut session = sim.decision_session();
+            let managed_frame = session.decision_frame().unwrap();
+            let authored_frame = named.decision_frame().unwrap();
+            assert_eq!(
+                serde_json::to_vec(managed_frame.observation()).unwrap(),
+                serde_json::to_vec(authored_frame.observation()).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_vec(managed_frame.action_space()).unwrap(),
+                serde_json::to_vec(authored_frame.action_space()).unwrap()
+            );
+            for command in [
+                Command::SetProduction {
+                    city,
+                    production: militia.clone(),
+                },
+                Command::EditProductionQueue {
+                    city,
+                    edit: QueueEdit::Append {
+                        item: warrior.clone(),
+                    },
+                },
+            ] {
+                let wire = serde_json::to_string(&command).unwrap();
+                let command: Command = serde_json::from_str(&wire).unwrap();
+                assert_eq!(
+                    serde_json::to_value(session.execute(actor, command.clone()).unwrap()).unwrap(),
+                    serde_json::to_value(named.execute(actor, command).unwrap()).unwrap(),
+                );
+            }
+        }
+
+        let check_bound = |game: &Game| {
+            let unit = game.units.iter().next().unwrap().1;
+            let UnitKindRepr::Bound { names, .. } = &unit.kind.0 else {
+                panic!("live unit kind must be bound");
+            };
+            let city = game.cities.get(city).unwrap();
+            let investment = city.production_bank.investment(&militia).unwrap();
+            assert!(
+                city.production_bank
+                    .investment(&Production::Unit(UnitOrder::new(
+                        custom,
+                        UnitFormation::CorpsOrFleet
+                    )))
+                    .is_none()
+            );
+            for (item, key) in [
+                (city.production.as_ref().unwrap(), custom),
+                (&investment.item, custom),
+                (&city.production_bank.queue[0], "warrior"),
+            ] {
+                let Production::Unit(order) = item else {
+                    panic!("expected a unit production item");
+                };
+                assert_eq!(
+                    order.kind.bound_id(names).unwrap(),
+                    names.resolve(key).unwrap()
+                );
+                assert_eq!(order.as_str(), key);
+            }
+        };
+        check_bound(&sim.game);
+        let snapshot = sim.snapshot_json().unwrap();
+        assert_eq!(snapshot, named.snapshot_json().unwrap());
+        let mut restored = Simulator::from_snapshot_json(rules, &snapshot).unwrap();
+        check_bound(&restored.game);
+        check_bound(named.decision_session().game());
+
+        let remove_active = Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::RemoveActive,
+        };
+        let expected = restored.execute(actor, remove_active.clone()).unwrap();
+        let mut session = sim.decision_session();
+        let actual = session.execute(actor, remove_active).unwrap();
+        assert_eq!(actual.events, expected.events);
+        let active = session.game().cities.get(city).unwrap();
+        assert_eq!(active.production, Some(warrior.clone()));
+        assert!(active.production_bank.investment(&warrior).is_some());
+        assert!(active.production_bank.investment(&militia).is_some());
+        assert_eq!(session.game().rng, restored.game.rng);
+        drop(session);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            restored.snapshot_json().unwrap()
+        );
     }
 
     #[test]
@@ -397,12 +540,12 @@ mod tests {
         for (index, key) in rules.units.keys().enumerate() {
             let id = units.resolve(key).unwrap();
             assert_eq!(id, UnitTypeId(index));
-            assert_eq!(units.get(id).unwrap().key, key);
+            assert_eq!(units.kind(id).as_str(), key);
         }
         let compare = |player: &Player, expected: &[&str]| {
             let observed = ConstructionCatalog::new(&compiled)
                 .eligible_units(player)
-                .map(|(key, _)| key)
+                .map(|(key, _)| key.as_str().to_owned())
                 .collect::<Vec<_>>();
             assert_eq!(observed, expected);
             let authored = ContentAccess::indexed(&rules, player);

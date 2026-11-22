@@ -1854,7 +1854,7 @@ pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     match p {
         Production::Unit(k) => rules
             .units
-            .get(&k.kind)
+            .get(k.as_str())
             .map(|d| crate::formation_production::production_cost(d.cost, k)),
         Production::Building(k) => rules.buildings.get(k).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(kind).map(|d| d.cost),
@@ -2457,7 +2457,7 @@ pub(crate) fn production_cost_basis(
     } else if let Production::Unit(key) = item {
         let owner = game.cities.get(city)?.owner;
         Some(unit_production_cost_basis(
-            rules.units.get(&key.kind)?,
+            rules.units.get(key.as_str())?,
             key,
             crate::ordinary_content::unit_production_cost_percent(rules, game, owner, key.as_str()),
         ))

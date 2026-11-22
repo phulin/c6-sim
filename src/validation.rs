@@ -583,7 +583,7 @@ fn validate_production(
     match p {
         Production::Repair(target) => crate::tactics::validate_repair(rules, game, city_id, target),
         Production::Unit(k) => require(
-            rules.units.get(&k.kind).is_some_and(|d| {
+            rules.units.get(k.as_str()).is_some_and(|d| {
                 k.formation == UnitFormation::Single || crate::formation_production::eligible(d)
             }),
             "unknown or invalid production unit formation",

@@ -693,15 +693,19 @@ where
     authored_units
         .into_iter()
         .flatten()
-        .chain(
-            compiled
-                .into_iter()
-                .flat_map(|(catalog, player)| catalog.eligible_units(player)),
-        )
         .flat_map(|(key, def)| {
             crate::formation_production::orders(key)
                 .map(move |order| (Production::Unit(order), Some(def)))
         })
+        .chain(
+            compiled
+                .into_iter()
+                .flat_map(|(catalog, player)| catalog.eligible_units(player))
+                .flat_map(|(kind, def)| {
+                    crate::formation_production::orders(kind)
+                        .map(move |order| (Production::Unit(order), Some(def)))
+                }),
+        )
         .chain(
             authored_buildings
                 .into_iter()

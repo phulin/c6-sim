@@ -1,7 +1,7 @@
 use super::{DecisionRules, Requirements, Ruleset, UnitDef};
 use crate::{
     ids::Id,
-    model::Player,
+    model::{Player, UnitKind},
     query,
     research::membership::{CivicId, CompletionLookup, Domain, Domains, TechnologyId},
     unit_economy,
@@ -202,7 +202,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     pub(crate) fn eligible_units(
         &self,
         player: &Player,
-    ) -> impl Iterator<Item = (&'r str, &'r UnitDef)> {
+    ) -> impl Iterator<Item = (UnitKind, &'r UnitDef)> {
         self.eligible_units
             .get_or_init(|| {
                 let research = self.rules.construction.research_completions(player);
@@ -232,7 +232,7 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
                     .units
                     .get(*id)
                     .expect("eligible unit in installed catalog");
-                (unit.key, unit.definition)
+                (self.rules.units.kind(*id), unit.definition)
             })
     }
 

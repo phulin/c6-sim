@@ -159,10 +159,12 @@ pub(crate) fn plan_queue_edit(
                     placement: Some(plan),
                 });
             }
-            construction::truth_can_enqueue(rules, game, city, item)?;
+            let mut item = item.clone();
+            item.bind_unit_kind(&game.units);
+            construction::truth_can_enqueue(rules, game, city, &item)?;
             Ok(QueuePlan::Append {
                 city,
-                item: item.clone(),
+                item,
                 placement: None,
             })
         }

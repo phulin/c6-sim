@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     civilization::{ContentKind, replacement_for},
     ids::{CityId, DistrictId},
-    model::{District, Game, Player, UnitOrder},
+    model::{District, Game, Player, UnitFormation, UnitOrder},
     rules::Ruleset,
 };
 use std::collections::BTreeSet;
@@ -77,10 +77,11 @@ fn plan_selection(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
-    item: Production,
+    mut item: Production,
     from_queue: bool,
 ) -> Result<SelectionPlan, String> {
     let c = game.cities.get(city).ok_or("unknown production city")?;
+    item.bind_unit_kind(&game.units);
     if c.production.as_ref() == Some(&item) {
         return Err("production already selected".into());
     }
@@ -613,8 +614,9 @@ fn update_unit_progress(
         super::advance_queue(rules, game, city);
         return Ok(Some(0));
     };
-    let next_order = UnitOrder::new(next, order.formation);
-    let single = UnitOrder::from(next);
+    let kind = game.units.kind_for_key(next);
+    let next_order = UnitOrder::new(kind.clone(), order.formation);
+    let single = UnitOrder::new(kind, UnitFormation::Single);
     let target = Production::Unit(next_order.clone());
     let target_banked = c.production_bank.invested(&target) > 0;
     let retained = crate::unit_economy::adapter::acquisition_retained_percent(game, city);
@@ -763,7 +765,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 return Err("production investment starts in the future".into());
             }
             let known = match &entry.item {
-                Production::Unit(k) => rules.units.get(&k.kind).is_some_and(|d| {
+                Production::Unit(k) => rules.units.get(k.as_str()).is_some_and(|d| {
                     k.formation == crate::model::UnitFormation::Single
                         || crate::formation_production::eligible(d)
                 }),

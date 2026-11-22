@@ -502,7 +502,7 @@ impl Simulator {
             crate::district_pricing::initialize(&rules, &mut game);
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
-        game.units.bind_types(&rules);
+        game.bind_unit_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
@@ -566,7 +566,7 @@ impl Simulator {
         let force_full = std::env::var_os("C6_FULL_PUBLICATION").is_some_and(|value| value == "1");
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_completions(&mut self.game);
-        let unit_names = self.game.units.bind_types(&self.rules);
+        let unit_names = self.game.bind_unit_types(&self.rules);
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,

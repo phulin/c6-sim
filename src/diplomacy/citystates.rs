@@ -2363,7 +2363,7 @@ fn complete_event_quests(
             actor,
             item: Production::Unit(kind),
             ..
-        } => Some((*actor, Quest::TrainUnit(kind.kind.clone()), None)),
+        } => Some((*actor, Quest::TrainUnit(kind.as_str().to_owned()), None)),
         GameEvent::ProductionCompleted {
             actor,
             item: Production::District { kind, .. },

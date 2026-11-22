@@ -366,7 +366,7 @@ pub enum CitizenFocus {
 /// A specific trainable unit commitment. Formation is part of investment identity.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct UnitOrder {
-    pub kind: Key,
+    pub kind: UnitKind,
     #[serde(default)]
     pub formation: UnitFormation,
 }
@@ -395,9 +395,9 @@ impl UnitFormation {
 }
 impl UnitOrder {
     pub fn as_str(&self) -> &str {
-        &self.kind
+        self.kind.as_str()
     }
-    pub fn new(kind: impl Into<Key>, formation: UnitFormation) -> Self {
+    pub fn new(kind: impl Into<UnitKind>, formation: UnitFormation) -> Self {
         Self {
             kind: kind.into(),
             formation,
@@ -411,7 +411,7 @@ impl From<Key> for UnitOrder {
 }
 impl From<&str> for UnitOrder {
     fn from(kind: &str) -> Self {
-        kind.to_owned().into()
+        Self::new(kind, UnitFormation::Single)
     }
 }
 impl From<&UnitOrder> for UnitOrder {
@@ -468,6 +468,16 @@ pub enum Production {
         layout: WonderLayout,
     },
     Project(Key),
+}
+
+impl Production {
+    pub(crate) fn bind_unit_kind(&mut self, units: &UnitStore) {
+        if let Self::Unit(order) = self
+            && let Some(names) = &units.names
+        {
+            order.kind.bind(names);
+        }
+    }
 }
 /// Physical wonder reservation; production work lives only in ProductionBank.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1046,6 +1056,25 @@ pub struct Game {
     pub world: World,
     pub rng: RngStreams,
     pub systems: crate::systems::SystemsState,
+}
+
+impl Game {
+    pub(crate) fn bind_unit_types(&mut self, rules: &Ruleset) -> Arc<UnitTypeNames> {
+        let names = self.units.bind_types(rules);
+        for (_, city) in self.cities.iter_mut() {
+            for item in city
+                .production
+                .iter_mut()
+                .chain(&mut city.production_bank.queue)
+            {
+                item.bind_unit_kind(&self.units);
+            }
+            for entry in &mut city.production_bank.investments {
+                entry.item.bind_unit_kind(&self.units);
+            }
+        }
+        names
+    }
 }
 
 #[cfg(test)]
