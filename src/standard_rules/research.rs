@@ -155,33 +155,48 @@ const CIVICS: &[Row] = &[
     ("smart_power_doctrine", "Smart Power Doctrine", Era::Future, 3200, &[]),
 ];
 pub(super) fn install(rules: &mut Ruleset) {
-    use crate::research::layout::{Config, TrackConfig};
+    use crate::research::layout::{Config, RandomCostNode, TrackConfig};
     let keys = |items: &[&str]| items.iter().map(|k| (*k).into()).collect();
+    let members = |items: &[&str], costs: &[i32]| {
+        items
+            .iter()
+            .map(|key| RandomCostNode {
+                key: (*key).into(),
+                cost_groups: costs.to_vec(),
+            })
+            .collect()
+    };
     rules.future_layout = Config {
         technologies: Some(TrackConfig {
-            members: keys(&[
-                "advanced_ai",
-                "advanced_power_cells",
-                "cybernetics",
-                "predictive_systems",
-                "seasteads",
-                "smart_materials",
-            ]),
-            entry_prerequisites: keys(&["nanotechnology", "nuclear_fusion", "robotics"]),
-            terminals: vec!["offworld_mission".into(), "future_tech".into()],
-            second_layer_cost: 10000,
+            members: members(
+                &[
+                    "seasteads",
+                    "advanced_ai",
+                    "advanced_power_cells",
+                    "cybernetics",
+                    "smart_materials",
+                    "predictive_systems",
+                ],
+                &[220_000, 230_000],
+            ),
+            entry_prerequisites: keys(&["robotics", "nanotechnology", "nuclear_fusion"]),
+            terminals: keys(&["offworld_mission", "future_tech"]),
+            max_existing_group_size: 6,
         }),
         civics: Some(TrackConfig {
-            members: keys(&[
-                "cultural_hegemony",
-                "exodus_imperative",
-                "global_warming_mitigation",
-                "information_warfare",
-                "smart_power_doctrine",
-            ]),
+            members: members(
+                &[
+                    "global_warming_mitigation",
+                    "smart_power_doctrine",
+                    "information_warfare",
+                    "exodus_imperative",
+                    "cultural_hegemony",
+                ],
+                &[320_000, 330_000],
+            ),
             entry_prerequisites: keys(&["near_future_governance"]),
-            terminals: vec!["future_civic".into()],
-            second_layer_cost: 10000,
+            terminals: keys(&["future_civic"]),
+            max_existing_group_size: 5,
         }),
     };
     // In-game Gathering Storm Civics Tree reward icons and the expansion manual's

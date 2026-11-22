@@ -6,7 +6,7 @@ use c6_sim::{
     research::{
         self,
         ResearchKind::{self, Technology},
-        layout,
+        layout::{self, RandomCostNode},
     },
     rng::Rng,
     rules::{ResearchDef, Ruleset},
@@ -40,7 +40,8 @@ fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
     let rules = Ruleset::stock();
     let mut shapes = BTreeSet::new();
     let mut graphs = BTreeSet::new();
-    for seed in 0..64 {
+    let mut empty_cost_groups = BTreeSet::new();
+    for seed in 0..512 {
         let mut rng = Rng::new(seed);
         let generated = layout::generate(&rules, &mut rng).unwrap();
         let mut replay = Rng::new(seed);
@@ -56,6 +57,11 @@ fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
                 .collect();
             shape.sort();
             shapes.insert((kind.is_civic(), shape));
+            for &cost in &config.members[0].cost_groups {
+                if nodes.values().all(|node| node.cost != cost) {
+                    empty_cost_groups.insert((kind.is_civic(), cost));
+                }
+            }
             for (key, node) in nodes {
                 assert!(!node.prerequisites.is_empty());
                 assert!(node.prerequisites.windows(2).all(|p| p[0] < p[1]));
@@ -67,12 +73,9 @@ fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
                         assert!(config.entry_prerequisites.contains(p));
                     }
                 }
-                if config.members.contains(key) {
+                if let Some(member) = config.members.iter().find(|member| &member.key == key) {
                     assert!(node.layer <= 1);
-                    assert_eq!(
-                        node.cost,
-                        kind.definitions(&rules)[key].cost + i32::from(node.layer) * 10000
-                    );
+                    assert!(member.cost_groups.contains(&node.cost));
                 }
             }
         }
@@ -86,6 +89,15 @@ fn seed_changes_shape_edges_and_costs_while_preserving_public_constraints() {
         graphs.insert(serde_json::to_string(&generated).unwrap());
     }
     assert!(graphs.len() > 50);
+    assert_eq!(
+        empty_cost_groups,
+        BTreeSet::from([
+            (false, 220_000),
+            (false, 230_000),
+            (true, 320_000),
+            (true, 330_000)
+        ])
+    );
     // Shape variation proves this isn't merely renaming vertices in a fixed graph.
     assert!(shapes.len() > 12);
 }
@@ -324,7 +336,10 @@ fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative(
         .as_mut()
         .unwrap()
         .members
-        .insert("custom_future".into());
+        .push(RandomCostNode {
+            key: "custom_future".into(),
+            cost_groups: vec![230_000],
+        });
     rules.technologies.remove("seasteads");
     g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
     layout::validate(&rules, &g).unwrap();
@@ -339,7 +354,7 @@ fn explicit_custom_membership_removals_and_static_profiles_remain_authoritative(
         .members
         .clone()
     {
-        rules.technologies.remove(&key);
+        rules.technologies.remove(&key.key);
     }
     rules.technologies.remove("offworld_mission");
     g.research_layout = layout::generate(&rules, &mut g.rng.gameplay).unwrap();
@@ -428,7 +443,28 @@ fn invalid_custom_configuration_is_rejected_without_consuming_rng() {
         .as_mut()
         .unwrap()
         .entry_prerequisites
-        .insert("missing_anchor".into());
+        .push("missing_anchor".into());
     assert!(layout::generate(&rules, &mut rng).is_err());
     assert_eq!(rng, before);
+}
+
+#[test]
+fn full_random_cost_choices_fall_back_to_the_definition_cost() {
+    let mut rules = Ruleset::stock();
+    rules.future_layout.civics = None;
+    let track = rules.future_layout.technologies.as_mut().unwrap();
+    track.members.truncate(3);
+    track.max_existing_group_size = 1;
+    for member in &mut track.members {
+        member.cost_groups = vec![230_000];
+    }
+    let generated = game(&rules, 1);
+    layout::validate(&rules, &generated).unwrap();
+    let technologies = &generated.research_layout.technologies;
+    assert_eq!(technologies["seasteads"].cost, 230_000);
+    assert_eq!(technologies["advanced_ai"].cost, 230_000);
+    assert_eq!(technologies["advanced_power_cells"].cost, 220_000);
+    for key in ["seasteads", "advanced_ai"] {
+        assert_eq!(technologies[key].prerequisites, ["advanced_power_cells"]);
+    }
 }

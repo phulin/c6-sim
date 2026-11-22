@@ -1,5 +1,4 @@
-//! Per-game Future Era facts. This is a documented public-rule approximation,
-//! not a reconstruction of Civilization VI's unpublished randomization algorithm.
+//! Seeded Future Era cost groups and prerequisites.
 use super::ResearchKind;
 use crate::{
     model::{Era, Game, Key, Player},
@@ -17,12 +16,28 @@ pub struct Config {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackConfig {
-    pub members: BTreeSet<Key>,
-    pub entry_prerequisites: BTreeSet<Key>,
-    /// Fixed final sequence, e.g. Offworld Mission followed by Future Tech.
+    /// The member order is the research definition order for cost draws and edge draws.
+    pub members: Vec<RandomCostNode>,
+    /// The fixed-cost group before the first generated group, in definition order.
+    pub entry_prerequisites: Vec<Key>,
+    /// Fixed-cost nodes included in prerequisite generation.
     pub terminals: Vec<Key>,
-    /// Added to each definition's base cost for the second ordinary layer.
-    pub second_layer_cost: i32,
+    /// A random cost group is eligible while its current size is at most this value.
+    pub max_existing_group_size: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RandomCostNode {
+    pub key: Key,
+    /// Costs in fixed-point hundredths, in draw order.
+    pub cost_groups: Vec<i32>,
+}
+
+impl TrackConfig {
+    pub fn contains(&self, key: &str) -> bool {
+        self.members.iter().any(|member| member.key == key)
+            || self.terminals.iter().any(|terminal| terminal == key)
+    }
 }
 impl Config {
     pub fn track(&self, kind: ResearchKind) -> Option<&TrackConfig> {
@@ -32,8 +47,7 @@ impl Config {
         }
     }
     pub fn contains(&self, kind: ResearchKind, key: &str) -> bool {
-        self.track(kind)
-            .is_some_and(|c| c.members.contains(key) || c.terminals.iter().any(|k| k == key))
+        self.track(kind).is_some_and(|c| c.contains(key))
     }
 }
 /// Authoritative generated facts are serialized in Game, never re-created on load.
@@ -96,84 +110,90 @@ pub(super) fn resolve_definition<'a>(
     }
 }
 
-fn subset(keys: &[Key], rng: &mut Rng) -> Vec<Key> {
-    let mut result: Vec<_> = keys
-        .iter()
-        .filter(|_| rng.below(2) == Some(1))
-        .cloned()
-        .collect();
-    if result.is_empty() && !keys.is_empty() {
-        result.push(keys[rng.below(keys.len() as u32).unwrap() as usize].clone());
-    }
-    result.sort();
-    result
+/// The native ratio is truncated to eight fractional bits before taking its ceiling.
+fn prerequisite_count_bound(previous: usize, current: usize) -> u32 {
+    ((previous * 256 / current).div_ceil(256)) as u32
 }
-/// Draw order: technology then civic; stable sorted membership, Fisher-Yates,
-/// layer split, then predecessor subsets in shuffled node order. Setup calls this
-/// after existing world/start/NPC generation, using only the gameplay stream.
+
+fn draw_prerequisites(
+    parents: &[&Key],
+    weights: &mut [u32],
+    bound: u32,
+    rng: &mut Rng,
+) -> Vec<Key> {
+    let mut result = BTreeSet::new();
+    let count = parents
+        .len()
+        .min(1 + rng.below(bound).unwrap_or(0) as usize);
+    for _ in 0..count {
+        let mut roll = rng
+            .below(weights.iter().sum())
+            .expect("nonempty prerequisite pool");
+        for (index, weight) in weights.iter_mut().enumerate() {
+            if roll < *weight {
+                *weight = 1;
+                result.insert(parents[index].clone());
+                break;
+            }
+            roll -= *weight;
+        }
+    }
+    result.into_iter().collect()
+}
+
+fn cost_group_eligible(group_size: usize, config: &TrackConfig) -> bool {
+    group_size <= config.max_existing_group_size
+}
+
+/// Draw technology costs and edges, then civic costs and edges. Cost assignments
+/// visit members in definition order. Each occupied group shares a fresh weighted
+/// candidate pool from the nearest occupied cheaper group.
 pub fn generate(rules: &Ruleset, rng: &mut Rng) -> Result<Layout, String> {
     validate_config(rules)?;
     let mut layout = Layout::default();
     for kind in ResearchKind::ALL {
-        let Some(c) = rules.future_layout.track(kind) else {
+        let Some(config) = rules.future_layout.track(kind) else {
             continue;
         };
         let defs = kind.definitions(rules);
-        let mut members: Vec<_> = c
-            .members
-            .iter()
-            .filter(|k| defs.contains_key(*k))
-            .cloned()
-            .collect();
-        for i in (1..members.len()).rev() {
-            let j = rng.below((i + 1) as u32).unwrap() as usize;
-            members.swap(i, j);
+        let mut groups = BTreeMap::<i32, Vec<&Key>>::new();
+        for member in &config.members {
+            let Some(def) = defs.get(&member.key) else {
+                continue;
+            };
+            let eligible: Vec<_> = member
+                .cost_groups
+                .iter()
+                .copied()
+                .filter(|cost| cost_group_eligible(groups.get(cost).map_or(0, Vec::len), config))
+                .collect();
+            let cost = rng
+                .below(eligible.len() as u32)
+                .map_or(def.cost, |index| eligible[index as usize]);
+            groups.entry(cost).or_default().push(&member.key);
         }
-        let split = if members.len() > 1 {
-            1 + rng.below((members.len() - 1) as u32).unwrap() as usize
-        } else {
-            members.len()
-        };
-        let roots = &members[..split];
-        let anchors: Vec<_> = c.entry_prerequisites.iter().cloned().collect();
+        for terminal in &config.terminals {
+            if let Some(definition) = defs.get(terminal) {
+                groups.entry(definition.cost).or_default().push(terminal);
+            }
+        }
+        let mut parents: Vec<_> = config.entry_prerequisites.iter().collect();
         let mut nodes = BTreeMap::new();
-        for (i, key) in members.iter().enumerate() {
-            let layer = u8::from(i >= split);
-            nodes.insert(
-                key.clone(),
-                Node {
-                    layer,
-                    cost: defs[key].cost + i32::from(layer) * c.second_layer_cost,
-                    prerequisites: subset(if layer == 0 { &anchors } else { roots }, rng),
-                },
-            );
-        }
-        let mut predecessors = if split < members.len() {
-            members[split..].to_vec()
-        } else {
-            members.clone()
-        };
-        predecessors.sort();
-        let first_terminal_layer = if split < members.len() { 2u8 } else { 1u8 };
-        for (layer, key) in
-            (first_terminal_layer..).zip(c.terminals.iter().filter(|k| defs.contains_key(*k)))
-        {
-            nodes.insert(
-                key.clone(),
-                Node {
-                    layer,
-                    cost: defs[key].cost,
-                    prerequisites: subset(
-                        if predecessors.is_empty() {
-                            &anchors
-                        } else {
-                            &predecessors
-                        },
-                        rng,
-                    ),
-                },
-            );
-            predecessors = vec![key.clone()];
+        for (layer, (cost, children)) in groups.into_iter().enumerate() {
+            let mut weights = vec![100; parents.len()];
+            let bound = prerequisite_count_bound(parents.len(), children.len());
+            for key in &children {
+                let prerequisites = draw_prerequisites(&parents, &mut weights, bound, rng);
+                nodes.insert(
+                    (*key).clone(),
+                    Node {
+                        layer: layer as u8,
+                        cost,
+                        prerequisites,
+                    },
+                );
+            }
+            parents = children;
         }
         match kind {
             ResearchKind::Technology => layout.technologies = nodes,
@@ -185,105 +205,127 @@ pub fn generate(rules: &Ruleset, rng: &mut Rng) -> Result<Layout, String> {
 
 pub fn validate_config(rules: &Ruleset) -> Result<(), String> {
     for kind in ResearchKind::ALL {
-        let Some(c) = rules.future_layout.track(kind) else {
+        let Some(config) = rules.future_layout.track(kind) else {
             continue;
         };
         let defs = kind.definitions(rules);
-        let terminals: BTreeSet<_> = c.terminals.iter().collect();
-        if c.members.len() > 128
-            || c.terminals.len() > 8
-            || terminals.len() != c.terminals.len()
-            || c.members.iter().any(|k| terminals.contains(k))
-            || c.second_layer_cost < 0
-            || c.entry_prerequisites.is_empty()
-            || c.entry_prerequisites.len() > 128
-            || c.entry_prerequisites
-                .iter()
-                .any(|k| !defs.contains_key(k) || rules.future_layout.contains(kind, k))
+        let keys: Vec<_> = config
+            .members
+            .iter()
+            .map(|member| &member.key)
+            .chain(&config.terminals)
+            .collect();
+        let entry: BTreeSet<_> = config.entry_prerequisites.iter().collect();
+        let generated: BTreeSet<_> = keys.iter().copied().collect();
+        if keys.len() > 128
+            || generated.len() != keys.len()
+            || entry.is_empty()
+            || entry.len() > 128
+            || entry.len() != config.entry_prerequisites.len()
+            || !generated.is_disjoint(&entry)
+            || entry.iter().any(|key| !defs.contains_key(*key))
+            || config.members.iter().any(|member| {
+                member.cost_groups.len() > 128
+                    || member.cost_groups.iter().any(|&cost| cost <= 0)
+                    || member.cost_groups.iter().collect::<BTreeSet<_>>().len()
+                        != member.cost_groups.len()
+            })
         {
             return Err("invalid Future layout configuration".into());
         }
-        for key in c.members.iter().chain(c.terminals.iter()) {
-            if let Some(d) = defs.get(key)
-                && (d.era != Era::Future
-                    || d.cost <= 0
-                    || d.cost.checked_add(c.second_layer_cost).is_none())
-            {
-                return Err("invalid Future layout member definition".into());
-            }
+        let entry_cost = defs[&config.entry_prerequisites[0]].cost;
+        if entry.iter().any(|key| defs[*key].cost != entry_cost)
+            || config
+                .members
+                .iter()
+                .any(|member| member.cost_groups.iter().any(|&cost| cost <= entry_cost))
+            || keys
+                .into_iter()
+                .filter_map(|key| defs.get(key))
+                .any(|def| def.cost <= entry_cost || def.era != Era::Future)
+        {
+            return Err("invalid Future layout member or entry costs".into());
         }
     }
     Ok(())
 }
-/// Validate persisted facts directly; never sample RNG or regenerate a graph.
+
+/// Validate persisted facts directly without consuming randomness.
 pub fn validate(rules: &Ruleset, game: &Game) -> Result<(), String> {
     validate_config(rules)?;
     for kind in ResearchKind::ALL {
         let nodes = game.research_layout.track(kind);
-        let Some(c) = rules.future_layout.track(kind) else {
+        let Some(config) = rules.future_layout.track(kind) else {
             if !nodes.is_empty() {
                 return Err("unexpected Future layout".into());
             }
             continue;
         };
         let defs = kind.definitions(rules);
-        let expected: BTreeSet<_> = c
+        let expected: BTreeSet<_> = config
             .members
             .iter()
-            .chain(&c.terminals)
-            .filter(|k| defs.contains_key(*k))
+            .map(|member| &member.key)
+            .chain(&config.terminals)
+            .filter(|key| defs.contains_key(*key))
             .collect();
         if nodes.keys().collect::<BTreeSet<_>>() != expected {
             return Err("Future layout membership mismatch".into());
         }
-        let members: Vec<_> = c.members.iter().filter(|k| defs.contains_key(*k)).collect();
-        if !members.is_empty() && !members.iter().any(|k| nodes[*k].layer == 0) {
-            return Err("Future layout has no entry layer".into());
-        }
-        if members.len() > 1 && !members.iter().any(|k| nodes[*k].layer == 1) {
-            return Err("Future layout has no second layer".into());
-        }
-        let max_member_layer = members.iter().map(|k| nodes[*k].layer).max();
-        let mut previous_terminal: Option<&Key> = None;
-        let mut terminal_layer = match max_member_layer {
-            Some(l) => l.checked_add(1).ok_or("invalid Future layer")?,
-            None => 1,
-        };
-        for key in c.terminals.iter().filter(|k| defs.contains_key(*k)) {
-            let n = &nodes[key];
-            if n.layer != terminal_layer
-                || n.cost != defs[key].cost
-                || previous_terminal.is_some_and(|p| n.prerequisites != [p.clone()])
-            {
-                return Err("invalid Future terminal".into());
+        let mut group_sizes = BTreeMap::<i32, usize>::new();
+        for member in &config.members {
+            let Some(node) = nodes.get(&member.key) else {
+                continue;
+            };
+            let mut eligible = member
+                .cost_groups
+                .iter()
+                .copied()
+                .filter(|cost| {
+                    cost_group_eligible(group_sizes.get(cost).copied().unwrap_or(0), config)
+                })
+                .peekable();
+            let valid = if eligible.peek().is_some() {
+                eligible.any(|cost| cost == node.cost)
+            } else {
+                node.cost == defs[&member.key].cost
+            };
+            if !valid {
+                return Err("invalid Future layout member cost".into());
             }
-            previous_terminal = Some(key);
-            terminal_layer = terminal_layer
-                .checked_add(1)
-                .ok_or("invalid Future terminal layer")?;
+            *group_sizes.entry(node.cost).or_default() += 1;
         }
-        for (key, n) in nodes {
-            let ordinary = c.members.contains(key);
-            if n.prerequisites.is_empty()
-                || n.prerequisites.windows(2).any(|w| w[0] >= w[1])
-                || (ordinary
-                    && (n.layer > 1
-                        || n.cost != defs[key].cost + i32::from(n.layer) * c.second_layer_cost))
+        for key in &config.terminals {
+            if let Some(node) = nodes.get(key)
+                && node.cost != defs[key].cost
             {
-                return Err("invalid Future layout node".into());
+                return Err("invalid Future layout terminal cost".into());
             }
-            for p in &n.prerequisites {
-                let valid = if n.layer == 0 || (members.is_empty() && n.layer == 1) {
-                    c.entry_prerequisites.contains(p)
-                } else {
-                    nodes
-                        .get(p)
-                        .is_some_and(|parent| parent.layer.checked_add(1) == Some(n.layer))
-                };
-                if !valid {
-                    return Err("invalid Future prerequisite or layer".into());
+        }
+        let mut groups = BTreeMap::<i32, BTreeSet<&Key>>::new();
+        for (key, node) in nodes {
+            groups.entry(node.cost).or_default().insert(key);
+        }
+        let mut parents: BTreeSet<_> = config.entry_prerequisites.iter().collect();
+        for (layer, children) in groups.into_values().enumerate() {
+            let max_parents = parents
+                .len()
+                .min(prerequisite_count_bound(parents.len(), children.len()).max(1) as usize);
+            for &key in &children {
+                let node = &nodes[key];
+                if usize::from(node.layer) != layer
+                    || node.prerequisites.is_empty()
+                    || node.prerequisites.len() > max_parents
+                    || node.prerequisites.windows(2).any(|w| w[0] >= w[1])
+                    || node
+                        .prerequisites
+                        .iter()
+                        .any(|parent| !parents.contains(parent))
+                {
+                    return Err("invalid Future prerequisite or cost group".into());
                 }
             }
+            parents = children;
         }
     }
     for kind in ResearchKind::ALL {
@@ -378,4 +420,34 @@ pub fn observe(rules: &Ruleset, game: &Game, player: &Player) -> View {
         }
     }
     view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_weights_still_allow_duplicate_draws() {
+        let keys = [String::from("a"), String::from("b")];
+        let parents = [&keys[0], &keys[1]];
+        let mut rng = Rng::new(486);
+        let mut expected = rng.clone();
+        let mut weights = [100, 100];
+        // Two draws of b produce one edge, while b remains eligible at weight one.
+        assert_eq!(
+            draw_prerequisites(&parents, &mut weights, 2, &mut rng),
+            ["b"]
+        );
+        assert_eq!(weights, [100, 1]);
+        assert_eq!(expected.below(2), Some(1));
+        expected.below(200);
+        expected.below(101);
+        assert_eq!(rng, expected);
+        // The second sibling still uses the lowered weight for b.
+        assert_eq!(
+            draw_prerequisites(&parents, &mut weights, 2, &mut rng),
+            ["a", "b"]
+        );
+        assert_eq!(weights, [1, 1]);
+    }
 }
