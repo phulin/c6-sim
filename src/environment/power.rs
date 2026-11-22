@@ -296,9 +296,22 @@ fn supply(load: &mut Power, available: u32) -> u32 {
     supplied
 }
 
-fn local_power(rules: &Ruleset, game: &Game, city: CityId) -> Power {
-    let demand = buildings(game, city)
-        .map(|b| building_power_load(rules, b))
+fn local_building_loads<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: &'a City,
+) -> impl Iterator<Item = (&'a str, u32)> {
+    // Snapshot validation guarantees reciprocal, duplicate-free district membership.
+    city.districts
+        .iter()
+        .filter_map(|&id| game.districts.get(id))
+        .flat_map(District::operating_buildings)
+        .map(move |key| (key.as_str(), building_power_load(rules, key)))
+}
+
+fn local_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> Power {
+    let demand = local_building_loads(rules, game, c)
+        .map(|(_, load)| load)
         .fold(0u32, u32::saturating_add)
         .saturating_add(crate::space_race::terrestrial_power_demand(game, city));
     if demand == 0 {
@@ -335,7 +348,7 @@ fn local_network(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMap<City
     game.cities
         .iter()
         .filter(|(_, c)| c.owner == actor)
-        .map(|(id, _)| (id, local_power(rules, game, id)))
+        .map(|(id, c)| (id, local_power(rules, game, id, c)))
         .collect()
 }
 
@@ -377,7 +390,7 @@ fn apply_paid_generation(
 }
 
 fn direct_power(rules: &Ruleset, game: &Game, city: CityId, c: &City) -> Option<Power> {
-    let mut local = local_power(rules, game, city);
+    let mut local = local_power(rules, game, city, c);
     if local.supplied == local.demand {
         return Some(local);
     }
@@ -518,8 +531,9 @@ fn describe_power(rules: &Ruleset, game: &Game, city: CityId, power: Power) -> P
         ..Default::default()
     };
     let powered = power.is_powered();
-    for b in buildings(game, city) {
-        if building_power_load(rules, b) == 0 {
+    let city = game.cities.get(city).expect("positive demand has a city");
+    for (b, load) in local_building_loads(rules, game, city) {
+        if load == 0 {
             continue;
         }
         if powered {

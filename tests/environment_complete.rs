@@ -191,6 +191,67 @@ fn local_powered_yields_follow_full_demand_pillage_and_authored_loads() {
 }
 
 #[test]
+fn power_demand_uses_city_district_membership_after_snapshot_load() {
+    use c6_sim::{Command, Simulator};
+    use std::sync::Arc;
+
+    let mut rules = Ruleset::stock();
+    rules.buildings.get_mut("library").unwrap().power_load = Some(5);
+    let rules = Arc::new(rules);
+    let mut sim = Simulator::new(
+        rules.clone(),
+        new_game(&rules, GameConfig::default()).unwrap(),
+    )
+    .unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|cmd| matches!(cmd, Command::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    let state = sim.game.cities.get(city).unwrap();
+    let center = state.districts[0];
+    let site = state
+        .territory
+        .iter()
+        .copied()
+        .find(|&p| p != state.plot)
+        .unwrap();
+    let removed = sim.game.districts.insert(District::default());
+    sim.game.districts.remove(removed).unwrap();
+    let campus = add_power_test_district(&mut sim.game, city, site, "campus", Some("library"));
+    sim.game
+        .districts
+        .get_mut(campus)
+        .unwrap()
+        .buildings
+        .install("research_lab".into());
+    assert!(center < removed && removed < campus);
+    sim.game.cities.get_mut(city).unwrap().districts.reverse();
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+    assert!(!restored.game.districts.contains(removed));
+    assert_eq!(
+        restored.game.cities.get(city).unwrap().districts,
+        [campus, center]
+    );
+    let load = power_breakdown(&rules, &restored.game, city);
+    assert_eq!((load.demand, load.supplied), (8, 0));
+    assert_eq!(
+        load.unpowered_buildings,
+        ["library".into(), "research_lab".into()].into()
+    );
+    assert_eq!(
+        observation(&rules, &restored.game, actor).power[&city],
+        load
+    );
+}
+
+#[test]
 fn powered_factory_definitions_drive_local_and_regional_production_once() {
     use c6_sim::modifier::{Operation, RecipientCondition, Value};
 
@@ -676,12 +737,13 @@ fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
         .unwrap()
         .buildings
         .remove("research_lab");
-    g.districts.insert(District {
-        city: old_load,
-        plot: cities[1],
-        buildings: ["factory".into()].into(),
-        ..Default::default()
-    });
+    add_power_test_district(
+        &mut g,
+        old_load,
+        cities[1],
+        "industrial_zone",
+        Some("factory"),
+    );
     g.players
         .get_mut(p)
         .unwrap()
@@ -694,12 +756,13 @@ fn existing_deliveries_keep_priority_and_freed_output_can_supply_a_new_load() {
         .unwrap()
         .cities
         .retain(|&id| id != new_load);
-    let new_factory = g.districts.insert(District {
-        city: new_load,
-        plot: cities[0],
-        buildings: ["electronics_factory".into()].into(),
-        ..Default::default()
-    });
+    let new_factory = add_power_test_district(
+        &mut g,
+        new_load,
+        cities[0],
+        "industrial_zone",
+        Some("electronics_factory"),
+    );
     assert_eq!(effective_power(&r, &g, old_load).supplied, 2);
     assert_eq!(effective_power(&r, &g, new_load).supplied, 0);
     assert_eq!(regional_yields(&r, &g, new_load).production, 700);
@@ -944,13 +1007,7 @@ fn surplus_is_shared_within_one_plant_region_and_fuel_never_negative() {
         ..Default::default()
     });
     g.players.get_mut(p).unwrap().cities.push(c2);
-    g.districts.insert(District {
-        city: c2,
-        plot,
-        kind: "campus".into(),
-        buildings: ["research_lab".into()].into(),
-        ..Default::default()
-    });
+    add_power_test_district(&mut g, c2, plot, "campus", Some("research_lab"));
     g.players
         .get_mut(p)
         .unwrap()
