@@ -441,16 +441,40 @@ mod tests {
 
     #[test]
     fn stock_optional_purchase_skips_compatibility_export() {
-        let sim = optional_sim(0, true);
+        let mut sim = optional_sim(0, true);
+        let actor = sim.game.active_player;
+        let player = sim.game.players.get(actor).unwrap();
+        let city = player.cities[0];
+        let plot = sim.game.cities.get(city).unwrap().plot;
+        let outside = sim.game.board.neighbors(plot)[0];
+        for &id in &player.units {
+            let unit = sim.game.units.get_mut(id).unwrap();
+            if unit.plot == plot {
+                unit.plot = outside;
+            }
+        }
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let view = sim.player_view().unwrap();
+        let actions = view.action_space().unwrap();
+        let unit_purchases: Vec<_> =
+            purchase_orders(&view, (city, ConstructionCategory::Units, Currency::Gold)).collect();
+        assert!(
+            !unit_purchases.is_empty(),
+            "no Gold unit purchase in {city:?}"
+        );
+        assert!(
+            unit_purchases
+                .iter()
+                .all(|command| actions.contains(command))
+        );
         let mut stock = StockPolicy::Random(RandomPolicy::new(seed_for_kind(2, 5)));
         let command = stock
             .choose_view(&view, || panic!("purchase requested compatibility"))
             .unwrap()
             .unwrap();
-        assert!(matches!(command, Command::Purchase { .. }));
+        assert!(matches!(command, Command::Purchase { .. }), "{command:?}");
         assert!(view.allows(&command).unwrap());
-        assert!(view.action_space().unwrap().contains(&command));
+        assert!(actions.contains(&command));
     }
 
     #[test]
