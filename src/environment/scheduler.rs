@@ -94,7 +94,7 @@ fn flood_rivers(game: &Game) -> Vec<Vec<PlotId>> {
 }
 
 impl WeatherDefinition {
-    fn weight(self, game: &Game, temperature: f32) -> Option<u64> {
+    fn weight(self, game: &Game, temperature: f32) -> Option<i64> {
         const STANDARD_AREA: u64 = 84 * 54;
         let intensity = usize::from(u8::from(game.systems.environment.disaster_intensity));
         let occurrences = self.occurrence_tenths[intensity];
@@ -102,9 +102,9 @@ impl WeatherDefinition {
             return None;
         }
         let area = u64::from(game.board.width) * u64::from(game.board.height);
-        let base = u64::from(occurrences) * area / STANDARD_AREA;
+        let base = i64::try_from(u64::from(occurrences).checked_mul(area)? / STANDARD_AREA).ok()?;
         let warming = (base as f32 * self.warming_per_degree as f32 * temperature) as i64 / 100;
-        Some(base.saturating_add_signed(warming))
+        base.checked_add(warming)
     }
 
     fn find_location(self, game: &mut Game) -> Option<PlotId> {
@@ -123,7 +123,7 @@ impl WeatherDefinition {
                 } else {
                     return None;
                 };
-                Some((plot, u64::from(weight)))
+                Some((plot, i64::from(weight)))
             })
             .collect();
         weighted_choice(&mut game.rng.gameplay, &locations, 0).copied()
@@ -139,30 +139,32 @@ enum WorldEvent {
 
 fn weighted_choice<'a, T>(
     rng: &mut Rng,
-    entries: &'a [(T, u64)],
-    total_floor: u64,
+    entries: &'a [(T, i64)],
+    total_floor: i64,
 ) -> Option<&'a T> {
     if entries.is_empty() {
         return None;
     }
-    let total: u64 = entries.iter().map(|(_, weight)| weight).sum();
-    let total = total.max(total_floor);
-    let mut ticket = if let Ok(total) = u32::try_from(total) {
-        u64::from(rng.below(total)?)
+    let total: i128 = entries.iter().map(|(_, weight)| i128::from(*weight)).sum();
+    // The unused part of the draw is the final no-event ticket.
+    let upper = u64::try_from(total.max(i128::from(total_floor))).ok()?;
+    let draw = if let Ok(upper) = u32::try_from(upper) {
+        u64::from(rng.below(upper)?)
     } else {
-        let threshold = total.wrapping_neg() % total;
+        let threshold = upper.wrapping_neg() % upper;
         loop {
             let draw = rng.next_u64();
             if draw >= threshold {
-                break draw % total;
+                break draw % upper;
             }
         }
     };
+    let mut ticket = i128::from(draw);
     for (entry, weight) in entries {
-        if ticket < *weight {
+        ticket -= i128::from(*weight);
+        if ticket < 0 {
             return Some(entry);
         }
-        ticket -= weight;
     }
     None
 }
@@ -179,10 +181,7 @@ pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, Plot
     if game.turn <= opening {
         return None;
     }
-    let expected_turns = game.world.finite_turn_limit().map_or_else(
-        || speed.default_turn_limit(),
-        |end| end.get().saturating_sub(opening),
-    );
+    let expected_turns = expected_game_turns(game, speed, opening);
     let temperature = temperature_change(game);
     let mut entries: Vec<_> = weather_definitions()
         .filter_map(|event| Some((WorldEvent::Weather(event), event.weight(game, temperature)?)))
@@ -206,7 +205,7 @@ pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, Plot
             if !district.buildings.is_unpillaged(reactors::NUCLEAR_PLANT) {
                 return None;
             }
-            let weight = reactors::accident_weight(game, id, severity)?;
+            let weight = i64::try_from(reactors::accident_weight(game, id, severity)?).ok()?;
             Some((
                 WorldEvent::Reactor {
                     severity,
@@ -219,7 +218,7 @@ pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, Plot
     match *weighted_choice(
         &mut game.rng.gameplay,
         &entries,
-        u64::from(expected_turns) * 10,
+        i64::from(expected_turns) * 10,
     )? {
         WorldEvent::Weather(event) => {
             let plot = event.find_location(game)?;
@@ -234,6 +233,14 @@ pub(super) fn draw_world_disaster(game: &mut Game) -> Option<(DisasterKind, Plot
             Some((DisasterKind::NuclearAccident, plot, severity))
         }
     }
+}
+
+fn expected_game_turns(game: &Game, speed: GameSpeed, opening: u32) -> u32 {
+    game.world
+        .finite_turn_limit()
+        .and_then(|end| end.get().checked_sub(opening))
+        .filter(|&duration| duration > 0)
+        .unwrap_or_else(|| speed.default_turn_limit())
 }
 
 fn temperature_change(game: &Game) -> f32 {
@@ -254,12 +261,17 @@ mod tests {
     };
 
     #[test]
-    fn only_positive_strong_weather_weights_scale_with_signed_temperature() {
+    fn enabled_strong_weather_weights_scale_with_signed_temperature() {
         let rules = Ruleset::stock();
         let mut game = new_game(&rules, GameConfig::default()).unwrap();
         game.board = Board::new(84, 54, true, Plot::default());
         game.systems.environment.co2_per_point = 1_000_000;
-        for (co2, strong_drought) in [(-2_000_000, 25), (0, 50), (2_000_000, 75)] {
+        for (co2, multiplier, strong_drought) in [
+            (-6_000_000, -1, -25),
+            (-2_000_000, 1, 25),
+            (0, 2, 50),
+            (2_000_000, 3, 75),
+        ] {
             game.world.co2 = co2;
             let temperature = temperature_change(&game);
             let drought_weights: Vec<_> = weather_definitions()
@@ -277,12 +289,10 @@ mod tests {
                     .find(|event| event.kind == kind && event.severity == 3)
                     .unwrap();
                 let base = strong.weight(&game, 0.0).unwrap();
-                let expected = match co2.cmp(&0) {
-                    std::cmp::Ordering::Less => base / 2,
-                    std::cmp::Ordering::Equal => base,
-                    std::cmp::Ordering::Greater => base * 3 / 2,
-                };
-                assert_eq!(strong.weight(&game, temperature), Some(expected));
+                assert_eq!(
+                    strong.weight(&game, temperature),
+                    Some(base * multiplier / 2)
+                );
             }
         }
         game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
@@ -291,6 +301,48 @@ mod tests {
                 .filter(|event| event.severity == 3)
                 .all(|event| event.weight(&game, 10.0).is_none())
         );
+    }
+
+    #[test]
+    fn signed_tickets_affect_the_draw_bound_and_later_entries() {
+        let entries = [('a', -4), ('b', 6), ('c', 4)];
+        let mut expected = Rng::new(0);
+        assert_eq!(expected.below(10), Some(5));
+        let mut rng = Rng::new(0);
+        assert_eq!(weighted_choice(&mut rng, &entries, 10), Some(&'c'));
+        assert_eq!(rng, expected);
+
+        let mut expected = Rng::new(0);
+        assert_eq!(expected.below(6), Some(1));
+        let mut rng = Rng::new(0);
+        assert_eq!(weighted_choice(&mut rng, &entries, 0), Some(&'b'));
+        assert_eq!(rng, expected);
+    }
+
+    #[test]
+    fn singleton_and_no_event_tickets_keep_their_boundaries() {
+        let mut expected = Rng::new(0);
+        assert_eq!(expected.below(10), Some(5));
+        for (weight, choice) in [(5, None), (6, Some(&'a'))] {
+            let mut rng = Rng::new(0);
+            assert_eq!(weighted_choice(&mut rng, &[('a', weight)], 10), choice);
+            assert_eq!(rng, expected);
+        }
+        let mut rng = Rng::new(0);
+        assert_eq!(weighted_choice(&mut rng, &[('a', -1)], 0), None);
+        assert_eq!(weighted_choice(&mut rng, &[('a', i64::MAX); 3], 0), None);
+        assert_eq!(rng, Rng::new(0));
+    }
+
+    #[test]
+    fn expected_turns_uses_only_positive_time_between_game_limits() {
+        let rules = Ruleset::stock();
+        let mut game = new_game(&rules, GameConfig::default()).unwrap();
+        let speed = GameSpeed::Epic;
+        for (limit, expected) in [(0, 750), (74, 750), (75, 750), (76, 1), (500, 425)] {
+            game.world.turn_limit = limit;
+            assert_eq!(expected_game_turns(&game, speed, 75), expected);
+        }
     }
 
     #[test]
