@@ -10,6 +10,7 @@ pub(crate) use harvest::{
 mod knowledge;
 pub(crate) use crate::lifecycle::remove_unit;
 pub(crate) use actions::obligations as observed_obligations;
+pub(crate) use combat_context::terrain_and_fortification_defense;
 pub(crate) use knowledge::observed_primitive_choices;
 mod events;
 pub use events::{
@@ -158,7 +159,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v261\0".iter().copied().chain(bytes) {
+    for b in b"c6-sim/rules/mechanics/v262\0".iter().copied().chain(bytes) {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }

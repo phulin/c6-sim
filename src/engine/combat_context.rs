@@ -3,11 +3,11 @@ use crate::{
     ids::*,
     model::*,
     query::{OccupancyLayer, is_water},
-    rules::{Ruleset, UnitClass},
+    rules::{Domain, Ruleset, UnitClass},
     tactics::{AttackMethod, CombatContext},
 };
 
-pub fn terrain_defense(game: &Game, plot: PlotId) -> i32 {
+fn terrain_defense(game: &Game, plot: PlotId) -> i32 {
     game.board.get(plot).map_or(0, |p| {
         3 * i32::from(p.hills)
             + match p.feature {
@@ -17,6 +17,20 @@ pub fn terrain_defense(game: &Game, plot: PlotId) -> i32 {
                 _ => 0,
             }
     })
+}
+
+pub(crate) fn terrain_and_fortification_defense(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
+    game.units
+        .get(id)
+        .filter(|unit| {
+            rules
+                .units
+                .get(&unit.kind)
+                .is_some_and(|definition| definition.domain != Domain::Air)
+        })
+        .map_or(0, |unit| {
+            terrain_defense(game, unit.plot) + crate::tactics::fortification_bonus(rules, game, id)
+        })
 }
 
 pub fn class_modifier(rules: &Ruleset, game: &Game, unit: UnitId, enemy: UnitId) -> i32 {

@@ -474,6 +474,7 @@ impl DefensiveStrikePlan {
                     to: plot,
                 },
             )
+            + crate::engine::terrain_and_fortification_defense(rules, game, target)
             + crate::diplomacy::defensive_unit_bonus(game, owner, plot);
         let strength_difference = strength - defense;
         let mut events = Vec::new();

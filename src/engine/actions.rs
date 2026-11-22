@@ -1925,15 +1925,14 @@ fn combat(
                     false,
                     attacker.plot,
                 )
+                + super::combat_context::terrain_and_fortification_defense(rules, game, *t)
                 + if rules.units[&u.kind].domain == Domain::Air {
                     0
                 } else {
                     crate::geography::combat_bonus_at(game, *t, u.plot)
                         + crate::geography::defense_bonus(game, u.plot)
-                        + super::combat_context::terrain_defense(game, u.plot)
                         + super::combat_context::adjacency_modifier(rules, game, *t, &defense_ctx)
                         + super::combat_context::class_modifier(rules, game, *t, id)
-                        + crate::tactics::fortification_bonus(rules, game, *t)
                         + crate::tactics::fort_defense_bonus(game, u.plot)
                         + crate::diplomacy::special_improvement_defense(game, u.plot)
                 }

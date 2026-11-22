@@ -348,6 +348,59 @@ fn bastions_and_serialized_legacy_effects_strengthen_both_fortified_sites() {
 }
 
 #[test]
+fn city_and_encampment_strikes_use_target_terrain_and_fortification() {
+    use c6_sim::model::Feature;
+
+    let (mut sim, _, city, district, _) = fixture();
+    let actor = PlayerId(1);
+    let plot = PlotId(54);
+    walls(&mut sim.game, city, 1);
+    unit(&mut sim, actor.0, "archer", PlotId(39));
+    let target = unit(&mut sim, 0, "warrior", plot);
+    activate(&mut sim, actor);
+
+    let mut expected_rng = sim.game.rng.clone();
+    let roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    for command in [
+        tactics::Command::CityRangedAttack { city, target },
+        tactics::Command::DistrictRangedAttack { district, target },
+    ] {
+        for (hills, feature, fortified_turns, bonus) in [
+            (false, None, 0, 0),
+            (true, None, 0, 3),
+            (false, Some(Feature::Woods), 0, 3),
+            (false, Some(Feature::Marsh), 0, -2),
+            (false, None, 1, 3),
+            (false, None, 2, 6),
+            (true, Some(Feature::Woods), 2, 12),
+        ] {
+            let mut trial = Simulator {
+                rules: sim.rules.clone(),
+                game: sim.game.clone(),
+            };
+            let tile = trial.game.board.get_mut(plot).unwrap();
+            tile.hills = hills;
+            tile.feature = feature;
+            let defender = trial.game.units.get_mut(target).unwrap();
+            defender.fortified = fortified_turns > 0;
+            defender.fortified_turns = fortified_turns;
+            trial
+                .execute(
+                    actor,
+                    Command::System(SystemCommand::Tactics(command.clone())),
+                )
+                .unwrap();
+            assert_eq!(
+                trial.game.units.get(target).unwrap().hp,
+                100 - tactics::combat_damage(25 - (20 + bonus), roll),
+                "{command:?}, hills={hills}, feature={feature:?}, fortified_turns={fortified_turns}"
+            );
+            assert_eq!(trial.game.rng, expected_rng);
+        }
+    }
+}
+
+#[test]
 fn conditional_city_strength_uses_the_owning_city_and_keeps_legacy_effect_order() {
     let (mut s, _, city, district, _) = fixture();
     walls(&mut s.game, city, 1);
