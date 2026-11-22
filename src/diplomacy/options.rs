@@ -9,6 +9,8 @@ use crate::{
     visibility::Observation as PlayerObservation,
 };
 use std::collections::BTreeSet;
+mod borrowed;
+pub(crate) use borrowed::BorrowedDiplomacy;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DiplomaticPeer {
     /// Leader/civilization identities and the observer's own relationship are public.
@@ -87,17 +89,7 @@ pub(super) fn observe_eligibility(
                     civilization: p.civilization.clone(),
                     leader: p.leader.clone(),
                     relation,
-                    denouncements: state
-                        .denouncements
-                        .iter()
-                        .filter(|(key, d)| {
-                            let a = PlayerId((**key >> 32) as u32);
-                            let b = PlayerId(**key as u32);
-                            Diplomacy::key(a, b) == Diplomacy::key(actor, id)
-                                && (d.by == actor || d.by == id)
-                        })
-                        .map(|(_, d)| d.clone())
-                        .collect(),
+                    denouncements: pair_denouncements(state, actor, id).cloned().collect(),
                     war: state.wars.get(&Diplomacy::key(actor, id)).cloned(),
                 },
             ))
@@ -112,31 +104,7 @@ pub(super) fn observe_eligibility(
             .filter(|(_, offer)| super::negotiation::pending_offer_response(game, actor, offer))
             .map(|(id, _)| id as u32)
             .collect(),
-        joint_war_commitments: game
-            .players
-            .iter()
-            .filter(|(target, p)| {
-                *target != actor
-                    && p.alive
-                    && matches!(p.kind, PlayerKind::Major | PlayerKind::CityState)
-                    && (game
-                        .players
-                        .get(actor)
-                        .is_some_and(|p| p.met.contains(target))
-                        || crate::systems::is_at_war(game, actor, *target))
-            })
-            .filter_map(|(target, _)| {
-                let casus: Vec<_> = CAUSES
-                    .iter()
-                    .copied()
-                    .filter(|&casus| {
-                        super::treaties::validate_joint_war_commitment(game, actor, target, casus)
-                            .is_ok()
-                    })
-                    .collect();
-                (!casus.is_empty()).then_some(JointWarOption { target, casus })
-            })
-            .collect(),
+        joint_war_commitments: joint_war_options(game, actor).collect(),
         wartime_envoy_targets: peers
             .iter()
             .filter(|&(&target, peer)| {
@@ -251,70 +219,182 @@ fn finite(out: &mut Vec<Family>, command: Command, availability: Availability) {
         choices: ActionFamily::Diplomacy(vec![command]),
     });
 }
-fn denounced(peer: &DiplomaticPeer, turn: u32) -> bool {
-    peer.denouncements.iter().any(|d| d.is_active(turn))
-}
-fn pending(view: &Observation, actor: PlayerId, target: PlayerId, turn: u32) -> bool {
-    view.offers
-        .values()
-        .any(|o| o.proposer == actor && o.target == target && !o.resolved && o.expires > turn)
-}
-fn has_civic(o: &PlayerObservation, v: &Observation, c: CasusBelli) -> bool {
-    v.eligibility
-        .early_civics
-        .iter()
-        .find(|(cause, _)| *cause == c)
-        .map(|(_, k)| k.as_str())
-        .or(c.civic())
-        .is_none_or(|k| o.player.civics.contains(k))
-}
-fn justified(
-    o: &PlayerObservation,
-    v: &Observation,
-    peer: &DiplomaticPeer,
+fn pair_denouncements(
+    state: &State,
+    actor: PlayerId,
     target: PlayerId,
-    c: CasusBelli,
-) -> bool {
-    if c == CasusBelli::Surprise {
-        return true;
-    }
-    let promise = c == CasusBelli::Formal
-        && v.promises.values().any(|p| {
-            p.by == target
-                && p.to == o.player_id
-                && p.broken.is_some_and(|t| o.turn.saturating_sub(t) <= 30)
-        });
-    promise
-        || peer
+) -> impl Iterator<Item = &Denouncement> {
+    let mut directions = [(actor, target), (target, actor)];
+    directions.sort_unstable();
+    directions.into_iter().filter_map(|(from, to)| {
+        state
             .denouncements
-            .iter()
-            .any(|d| d.supports_casus(o.turn, c))
+            .get(&directed_key(from, to))
+            .filter(|d| d.by == from)
+    })
 }
-fn war_locked(
-    o: &PlayerObservation,
-    v: &Observation,
-    target: PlayerId,
-    peer: &DiplomaticPeer,
-) -> bool {
-    peer.relation.at_war
-        || peer.relation.friendship
-        || peer.relation.alliance
-        || peer.relation.peace_until > o.turn
-        || o.domains.congress.as_ref().is_some_and(|congress| {
-            congress.emergencies.iter().any(|emergency| {
-                emergency.started
-                    && !emergency.resolved
-                    && emergency.deadline > o.turn
-                    && !emergency.kind.aid()
-                    && emergency.members.contains(&o.player_id)
-                    && emergency.members.contains(&target)
+
+fn joint_war_options(game: &Game, actor: PlayerId) -> impl Iterator<Item = JointWarOption> {
+    game.players.iter().filter_map(move |(target, p)| {
+        if !joint_war_target(game, actor, target, p) {
+            return None;
+        }
+        let casus: Vec<_> = CAUSES
+            .into_iter()
+            .filter(|&casus| {
+                super::treaties::validate_joint_war_commitment(game, actor, target, casus).is_ok()
             })
-        })
-        || v.governors_citystates
-            .city_states
-            .iter()
-            .any(|cs| cs.player == target && cs.known_suzerain == Some(o.player_id))
+            .collect();
+        (!casus.is_empty()).then_some(JointWarOption { target, casus })
+    })
 }
+
+fn joint_war_target(game: &Game, actor: PlayerId, target: PlayerId, player: &Player) -> bool {
+    target != actor
+        && player.alive
+        && matches!(player.kind, PlayerKind::Major | PlayerKind::CityState)
+        && (game
+            .players
+            .get(actor)
+            .is_some_and(|p| p.met.contains(&target))
+            || crate::systems::is_at_war(game, actor, target))
+}
+
+fn diplomatic_player(player: &Player) -> bool {
+    player.alive && matches!(player.kind, PlayerKind::Major | PlayerKind::CityState)
+}
+
+fn proposal_pending(offer: &Offer, actor: PlayerId, target: PlayerId, turn: u32) -> bool {
+    offer.proposer == actor && offer.target == target && !offer.resolved && offer.expires > turn
+}
+
+fn recently_broken_promise<'a>(
+    turn: u32,
+    actor: PlayerId,
+    target: PlayerId,
+    mut promises: impl Iterator<Item = &'a Promise>,
+) -> bool {
+    promises.any(|p| {
+        p.by == target && p.to == actor && p.broken.is_some_and(|t| turn.saturating_sub(t) <= 30)
+    })
+}
+
+struct PeerFacts<'a> {
+    actor: PlayerId,
+    target: PlayerId,
+    player: &'a Player,
+    kind: PlayerKind,
+    civilization: &'a str,
+    turn: u32,
+    relation: &'a Relationship,
+    war: Option<&'a War>,
+    denouncements: [Option<&'a Denouncement>; 2],
+}
+
+impl PeerFacts<'_> {
+    fn denounced(&self) -> bool {
+        self.denouncements
+            .iter()
+            .flatten()
+            .any(|d| d.is_active(self.turn))
+    }
+
+    fn can_denounce(&self) -> bool {
+        self.kind == PlayerKind::Major
+            && denouncement_expiry(
+                self.turn,
+                Some(self.relation),
+                self.denouncements
+                    .iter()
+                    .flatten()
+                    .any(|d| d.by == self.actor && d.is_active(self.turn)),
+            )
+            .is_ok()
+    }
+
+    fn can_negotiate_mission(&self, pending: bool) -> bool {
+        self.kind == PlayerKind::Major
+            && !self.relation.at_war
+            && !self.denounced()
+            && !pending
+            && proposed_offer_expiry(self.turn).is_ok()
+    }
+
+    fn can_propose(&self, pending: bool) -> bool {
+        proposed_offer_expiry(self.turn).is_ok()
+            && (self.kind == PlayerKind::Major || self.relation.at_war)
+            && !pending
+            && (!self.relation.at_war
+                || self
+                    .war
+                    .is_none_or(|w| self.turn.saturating_sub(w.started) >= 10))
+    }
+
+    fn war_availability(
+        &self,
+        rules: &Ruleset,
+        cause: CasusBelli,
+        pact_locked: impl FnOnce() -> bool,
+        own_civic: Option<&str>,
+        broken_promise: impl FnOnce() -> bool,
+        golden_war: impl FnOnce() -> bool,
+    ) -> Option<Availability> {
+        if self.relation.at_war
+            || self.relation.friendship
+            || self.relation.alliance
+            || self.relation.peace_until > self.turn
+            || pact_locked()
+            || self.kind == PlayerKind::CityState && cause != CasusBelli::Surprise
+            || own_civic
+                .or(cause.civic())
+                .is_some_and(|key| !self.player.civics.contains(key))
+        {
+            return None;
+        }
+        let broken =
+            matches!(cause, CasusBelli::Formal | CasusBelli::Retribution) && broken_promise();
+        if cause != CasusBelli::Surprise
+            && !(cause == CasusBelli::Formal && broken)
+            && !self
+                .denouncements
+                .iter()
+                .flatten()
+                .any(|d| d.supports_casus(self.turn, cause))
+        {
+            return None;
+        }
+        let peaceful = self.player.civilization == "canada"
+            || crate::civilization::traits::has(
+                rules,
+                self.player,
+                crate::civilization::traits::Trait::FourFacesPeace,
+            );
+        if peaceful && (self.kind == PlayerKind::CityState || cause == CasusBelli::Surprise)
+            || cause == CasusBelli::Surprise && self.civilization == "canada"
+        {
+            return None;
+        }
+        match cause {
+            CasusBelli::HolyWar if self.player.religion.is_none() => None,
+            CasusBelli::Ideological
+                if !matches!(
+                    self.player.government.as_str(),
+                    "democracy" | "fascism" | "communism"
+                ) =>
+            {
+                None
+            }
+            CasusBelli::Colonial if self.player.era < Era::Medieval => None,
+            CasusBelli::Retribution if !broken => None,
+            CasusBelli::GoldenAge if !golden_war() => None,
+            CasusBelli::Surprise | CasusBelli::Formal => Some(Availability::Known),
+            _ => Some(conditional(
+                "Casus eligibility depends on disclosed history and current target conditions",
+            )),
+        }
+    }
+}
+
 pub(crate) fn defection_family(city: CityId, can_refuse: bool) -> Family {
     let choices = [false, true]
         .into_iter()
@@ -342,53 +422,21 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         return out;
     }
     for (&id, offer) in &view.offers {
-        if offer.resolved || offer.expires <= o.turn {
-            continue;
-        }
-        if offer.proposer == actor && o.player.kind == PlayerKind::Major {
-            finite(
-                &mut out,
-                Command::Withdraw { offer: id },
-                Availability::Known,
-            );
-        }
-        if offer.target == actor && view.eligibility.pending_offer_responses.contains(&id) {
-            finite(
-                &mut out,
-                Command::Respond {
-                    offer: id,
-                    accept: false,
-                },
-                Availability::Known,
-            );
-            finite(
-                &mut out,
-                Command::Respond {
-                    offer: id,
-                    accept: true,
-                },
-                conditional(
-                    "Both baskets are rechecked at acceptance; the proposer may have changed assets",
-                ),
-            );
-        }
+        offer_families(
+            &mut out,
+            id,
+            offer.withdrawable(actor, o.turn, o.player.kind),
+            offer.pending_for(actor, o.turn)
+                && view.eligibility.pending_offer_responses.contains(&id),
+        );
     }
     if o.player.kind == PlayerKind::CityState {
         city_state_options(rules, o, view, &mut out);
         return out;
     }
     for (&id, promise) in &view.promises {
-        if promise.by == actor && promise.accepted.is_none() && promise.expires > o.turn {
-            for accept in [false, true] {
-                finite(
-                    &mut out,
-                    Command::RespondPromise {
-                        promise: id,
-                        accept,
-                    },
-                    Availability::Known,
-                );
-            }
+        if promise.pending_for(actor, o.turn) {
+            promise_families(&mut out, id);
         }
     }
     for &city in &view.eligibility.defections {
@@ -398,7 +446,6 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         ));
     }
     governor_options(o, &mut out);
-    let can_propose = proposed_offer_expiry(o.turn).is_ok();
     for (&target, known) in &o.known_players {
         if !known.alive
             || target == actor
@@ -408,6 +455,18 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         }
         let Some(peer) = view.eligibility.peers.get(&target) else {
             continue;
+        };
+        let mut denunciations = peer.denouncements.iter();
+        let facts = PeerFacts {
+            actor,
+            target,
+            player: &o.player,
+            kind: known.kind,
+            civilization: &peer.civilization,
+            turn: o.turn,
+            relation: &peer.relation,
+            war: peer.war.as_ref(),
+            denouncements: [denunciations.next(), denunciations.next()],
         };
         if known.kind == PlayerKind::CityState {
             if can_dispatch_envoy(o.player.unassigned_envoys, known.at_war, || {
@@ -432,151 +491,179 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
                 );
             }
         }
-        if known.kind == PlayerKind::Major
-            && denouncement_expiry(
-                o.turn,
-                Some(&peer.relation),
-                peer.denouncements
-                    .iter()
-                    .any(|d| d.by == actor && d.is_active(o.turn)),
-            )
-            .is_ok()
-        {
-            finite(&mut out, Command::Denounce { target }, Availability::Known);
-        }
-        if !war_locked(o, view, target, peer) {
-            for cause in CAUSES {
-                if known.kind == PlayerKind::CityState && cause != CasusBelli::Surprise {
-                    continue;
-                }
-                if !has_civic(o, view, cause) || !justified(o, view, peer, target, cause) {
-                    continue;
-                }
-                if cause == CasusBelli::HolyWar && o.player.religion.is_none()
-                    || cause == CasusBelli::Ideological
-                        && !matches!(
-                            o.player.government.as_str(),
-                            "democracy" | "fascism" | "communism"
-                        )
-                    || cause == CasusBelli::Colonial && o.player.era < Era::Medieval
-                    || cause == CasusBelli::Retribution
-                        && !view.promises.values().any(|p| {
-                            p.by == target
-                                && p.to == actor
-                                && p.broken.is_some_and(|t| o.turn.saturating_sub(t) <= 30)
-                        })
-                {
-                    continue;
-                }
-
-                let peaceful = crate::civilization::traits::has(
-                    rules,
-                    &o.player,
-                    crate::civilization::traits::Trait::FourFacesPeace,
-                );
-                if peaceful
-                    && (known.kind == PlayerKind::CityState || cause == CasusBelli::Surprise)
-                    || cause == CasusBelli::Surprise && peer.civilization == "canada"
-                {
-                    continue;
-                }
-                if cause == CasusBelli::GoldenAge
-                    && !o
-                        .domains
-                        .environment
-                        .as_ref()
-                        .and_then(|e| e.era.as_ref())
-                        .is_some_and(|e| {
-                            matches!(
-                                e.age,
-                                crate::environment::Age::Golden | crate::environment::Age::Heroic
-                            ) && e
-                                .dedications
-                                .contains(&crate::environment::Dedication::ToArms)
-                        })
-                {
-                    continue;
-                }
-                finite(
-                    &mut out,
-                    Command::DeclareWar {
-                        target,
-                        casus_belli: cause,
-                    },
-                    if matches!(cause, CasusBelli::Surprise | CasusBelli::Formal) {
-                        Availability::Known
-                    } else {
-                        conditional(
-                            "Casus eligibility depends on disclosed history and current target conditions",
-                        )
-                    },
-                );
-            }
-        }
-        if !known.at_war && known.kind == PlayerKind::Major {
-            if can_propose && !denounced(peer, o.turn) && !pending(view, actor, target, o.turn) {
-                let existing = view
-                    .missions
-                    .iter()
-                    .find(|m| m.from == actor && m.to == target);
-                for embassy in [false, true] {
-                    if mission_available(
-                        o.player.gold,
-                        o.player.civics.contains("diplomatic_service"),
-                        existing,
-                        embassy,
-                    ) {
-                        finite(
-                            &mut out,
-                            Command::SendMission { target, embassy },
-                            Availability::Known,
-                        );
-                    }
-                }
-            }
-            if o.player.diplomatic_favor >= 30 {
-                for kind in PromiseKind::ALL {
-                    if assess_promise_request(
-                        o.turn,
-                        actor,
-                        target,
-                        kind,
-                        &view.eligibility.incidents,
-                        view.promises.values(),
-                    )
-                    .is_ok()
-                    {
-                        finite(
-                            &mut out,
-                            Command::RequestPromise { target, kind },
-                            Availability::Known,
-                        );
-                    }
-                }
-            }
-        }
-        if can_propose
-            && (known.kind == PlayerKind::Major || known.at_war)
-            && !pending(view, actor, target, o.turn)
-            && (!known.at_war
-                || peer
-                    .war
-                    .as_ref()
-                    .is_none_or(|w| o.turn.saturating_sub(w.started) >= 10))
-        {
-            out.push(Family {
-                availability: conditional(
-                    "Counterpart assets and coupled treaty conditions may be undisclosed",
-                ),
-                resolves: vec![],
-                choices: ActionFamily::NegotiatedDeal(Box::new(deal_options(
-                    rules, o, view, target, known.kind, peer,
-                ))),
-            });
+        let pact_locked = || {
+            o.domains.congress.as_ref().is_some_and(|congress| {
+                congress.emergencies.iter().any(|emergency| {
+                    emergency.started
+                        && !emergency.resolved
+                        && emergency.deadline > o.turn
+                        && !emergency.kind.aid()
+                        && emergency.members.contains(&actor)
+                        && emergency.members.contains(&target)
+                })
+            }) || view
+                .governors_citystates
+                .city_states
+                .iter()
+                .any(|cs| cs.player == target && cs.known_suzerain == Some(actor))
+        };
+        let civic = |cause| {
+            view.eligibility
+                .early_civics
+                .iter()
+                .find_map(|(key, civic)| (*key == cause).then_some(civic.as_str()))
+        };
+        let broken = || recently_broken_promise(o.turn, actor, target, view.promises.values());
+        let golden_war = || {
+            o.domains
+                .environment
+                .as_ref()
+                .and_then(|e| e.era.as_ref())
+                .is_some_and(|e| {
+                    matches!(
+                        e.age,
+                        crate::environment::Age::Golden | crate::environment::Age::Heroic
+                    ) && e
+                        .dedications
+                        .contains(&crate::environment::Dedication::ToArms)
+                })
+        };
+        let pending = view
+            .offers
+            .values()
+            .any(|offer| proposal_pending(offer, actor, target, o.turn));
+        let existing = view
+            .missions
+            .iter()
+            .find(|m| m.from == actor && m.to == target);
+        relationship_families(
+            &mut out,
+            &facts,
+            pending,
+            existing,
+            |cause| {
+                facts.war_availability(rules, cause, pact_locked, civic(cause), broken, golden_war)
+            },
+            |kind| {
+                assess_promise_request(
+                    o.turn,
+                    actor,
+                    target,
+                    kind,
+                    &view.eligibility.incidents,
+                    view.promises.values(),
+                )
+                .is_ok()
+            },
+        );
+        if facts.can_propose(pending) {
+            out.push(deal_family(deal_options(rules, o, view, &facts)));
         }
     }
     out
 }
+const ACCEPTANCE_CONDITIONS: &str =
+    "Both baskets are rechecked at acceptance; the proposer may have changed assets";
+const DEAL_CONDITIONS: &str = "Counterpart assets and coupled treaty conditions may be undisclosed";
+
+fn offer_families(out: &mut Vec<Family>, offer: u32, can_withdraw: bool, can_respond: bool) {
+    if can_withdraw {
+        finite(out, Command::Withdraw { offer }, Availability::Known);
+    }
+    if can_respond {
+        finite(
+            out,
+            Command::Respond {
+                offer,
+                accept: false,
+            },
+            Availability::Known,
+        );
+        finite(
+            out,
+            Command::Respond {
+                offer,
+                accept: true,
+            },
+            conditional(ACCEPTANCE_CONDITIONS),
+        );
+    }
+}
+
+fn promise_families(out: &mut Vec<Family>, promise: u32) {
+    for accept in [false, true] {
+        finite(
+            out,
+            Command::RespondPromise { promise, accept },
+            Availability::Known,
+        );
+    }
+}
+
+fn relationship_families(
+    out: &mut Vec<Family>,
+    facts: &PeerFacts<'_>,
+    pending: bool,
+    mission: Option<&DiplomaticMission>,
+    mut war: impl FnMut(CasusBelli) -> Option<Availability>,
+    mut promise: impl FnMut(PromiseKind) -> bool,
+) {
+    let target = facts.target;
+    if facts.can_denounce() {
+        finite(out, Command::Denounce { target }, Availability::Known);
+    }
+    for cause in CAUSES {
+        if let Some(availability) = war(cause) {
+            finite(
+                out,
+                Command::DeclareWar {
+                    target,
+                    casus_belli: cause,
+                },
+                availability,
+            );
+        }
+    }
+    if facts.can_negotiate_mission(pending) {
+        for embassy in [false, true] {
+            if mission_available(
+                facts.player.gold,
+                facts.player.civics.contains("diplomatic_service"),
+                mission,
+                embassy,
+            ) {
+                finite(
+                    out,
+                    Command::SendMission { target, embassy },
+                    Availability::Known,
+                );
+            }
+        }
+    }
+    if facts.kind == PlayerKind::Major
+        && !facts.relation.at_war
+        && facts.player.diplomatic_favor >= 30
+    {
+        for kind in PromiseKind::ALL {
+            if promise(kind) {
+                finite(
+                    out,
+                    Command::RequestPromise { target, kind },
+                    Availability::Known,
+                );
+            }
+        }
+    }
+}
+
+fn deal_family(options: DealOptions) -> Family {
+    Family {
+        availability: conditional(DEAL_CONDITIONS),
+        resolves: vec![],
+        choices: ActionFamily::NegotiatedDeal(Box::new(options)),
+    }
+}
+
 /// A city-state is entitled to know which requests it can issue. This domain
 /// grant is published only to that issuer, not to a major or another city-state.
 fn observe_quest_offers(
@@ -750,7 +837,9 @@ fn own_work_ids(o: &PlayerObservation) -> Vec<u32> {
                     .is_none_or(|&t| o.turn.saturating_sub(t) >= 10)
             }),
             crate::culture::WorkKind::Artifact => {
-                if matches!(w.location, crate::culture::WorkLocation::Reserve { .. }) { return true; }
+                if matches!(w.location, crate::culture::WorkLocation::Reserve { .. }) {
+                    return true;
+                }
                 culture
                     .works
                     .iter()
@@ -762,7 +851,10 @@ fn own_work_ids(o: &PlayerObservation) -> Vec<u32> {
                     == culture
                         .slots
                         .iter()
-                        .filter(|s| Some(s.city) == w.location.city() && Some(s.building.as_str()) == w.location.building())
+                        .filter(|s| {
+                            Some(s.city) == w.location.city()
+                                && Some(s.building.as_str()) == w.location.building()
+                        })
                         .count()
             }
             _ => true,
@@ -770,20 +862,17 @@ fn own_work_ids(o: &PlayerObservation) -> Vec<u32> {
         .map(|(id, _)| *id)
         .collect()
 }
-fn deal_options(
-    rules: &Ruleset,
-    o: &PlayerObservation,
-    v: &Observation,
-    target: PlayerId,
-    kind: PlayerKind,
-    peer: &DiplomaticPeer,
+fn basic_deal_options(
+    facts: &PeerFacts<'_>,
+    speed_percent: u32,
+    budget: Knowledge<TermsBudget>,
 ) -> DealOptions {
-    let duration = negotiated_deal_duration(o.game_speed_percent.unwrap_or(100));
+    let duration = negotiated_deal_duration(speed_percent);
     let mut give = TermsOptions {
-        gold: amount(o.player.gold),
-        gold_per_turn: amount(o.player.gold.max(0)),
-        diplomatic_favor: amount(o.player.diplomatic_favor),
-        budget: v.eligibility.budget.clone(),
+        gold: amount(facts.player.gold),
+        gold_per_turn: amount(facts.player.gold.max(0)),
+        diplomatic_favor: amount(facts.player.diplomatic_favor),
+        budget,
         ..TermsOptions::default()
     };
     // The exact budget varies with duration; the broad scalar cap must not
@@ -802,7 +891,7 @@ fn deal_options(
         cities: Knowledge::Unknown,
         ..TermsOptions::default()
     };
-    if kind == PlayerKind::CityState {
+    if facts.kind == PlayerKind::CityState {
         give.gold_per_turn = amount(0);
         give.diplomatic_favor = amount(0);
         receive.gold_per_turn = amount(0);
@@ -810,43 +899,143 @@ fn deal_options(
         receive.cities = Knowledge::Known(vec![]);
         give.peace = true;
         receive.peace = true;
-        return DealOptions {
-            target,
+    }
+    let peace_required = facts.relation.at_war || facts.kind == PlayerKind::CityState;
+    give.peace = peace_required;
+    receive.peace = peace_required;
+    DealOptions {
+        target: facts.target,
+        give,
+        receive,
+        duration,
+        peace_required,
+    }
+}
+
+fn set_resource_option(
+    resource: &str,
+    class: crate::rules::ResourceClass,
+    player: &Player,
+    capacity: Option<i32>,
+    luxury_exports: &BTreeMap<String, i32>,
+    give: &mut TermsOptions,
+    receive: &mut TermsOptions,
+) {
+    match class {
+        crate::rules::ResourceClass::Strategic => {
+            let own =
+                crate::unit_economy::strategic_offer_limit(player, resource, capacity.unwrap_or(0));
+            give.resources.insert(resource.into(), amount(own));
+            let incoming = capacity.map_or(
+                Amount {
+                    maximum: Knowledge::Unknown,
+                },
+                |cap| amount(cap.saturating_sub(player.available_resource(resource))),
+            );
+            receive.resources.insert(resource.into(), incoming);
+        }
+        crate::rules::ResourceClass::Luxury => {
+            give.luxuries.insert(
+                resource.into(),
+                amount(luxury_exports.get(resource).copied().unwrap_or(0)),
+            );
+            receive.luxuries.insert(
+                resource.into(),
+                Amount {
+                    maximum: Knowledge::Unknown,
+                },
+            );
+        }
+        _ => {}
+    }
+}
+
+fn set_relationship_terms<'a>(
+    options: &mut DealOptions,
+    facts: &PeerFacts<'_>,
+    missions: [Option<&DiplomaticMission>; 2],
+    border_treaties: [bool; 2],
+    alliances: impl Iterator<Item = &'a Alliance>,
+    joint_wars: impl FnOnce() -> Vec<JointWarOption>,
+) {
+    if options.peace_required || facts.denounced() {
+        return;
+    }
+    let give = &mut options.give;
+    let receive = &mut options.receive;
+    let player = facts.player;
+    let relation = facts.relation;
+    give.friendship = !relation.friendship && !relation.alliance;
+    receive.friendship = give.friendship;
+    if relation.friendship && !relation.alliance && player.civics.contains("civil_service") {
+        let active: Vec<_> = alliances
+            .filter(|a| a.until > facts.turn)
+            .map(|a| a.kind)
+            .collect();
+        let kinds: Vec<_> = ALLIANCES
+            .into_iter()
+            .filter(|k| !active.contains(k))
+            .collect();
+        give.alliances = kinds.clone();
+        receive.alliances = kinds;
+    }
+    // Counterpart civics and affordability remain conditional.
+    if player.civics.contains("early_empire") && !relation.alliance {
+        give.open_borders = !border_treaties[0];
+        receive.open_borders = !border_treaties[1];
+    }
+    let service = player.civics.contains("diplomatic_service");
+    give.delegation = mission_available(player.gold, service, missions[0], false);
+    give.embassy = mission_available(player.gold, service, missions[0], true);
+    receive.delegation = missions[1].is_none();
+    receive.embassy = missions[1].is_none_or(|m| !m.embassy);
+    if player.civics.contains("foreign_trade") {
+        give.joint_wars = joint_wars();
+        receive.joint_wars = give.joint_wars.clone();
+    }
+}
+
+fn open_border_terms(
+    treaties: &[Treaty],
+    actor: PlayerId,
+    target: PlayerId,
+    turn: u32,
+) -> [bool; 2] {
+    let terms = |from, to| {
+        treaties
+            .iter()
+            .any(|t| t.from == from && t.to == to && t.until > turn && t.terms.open_borders)
+    };
+    [terms(actor, target), terms(target, actor)]
+}
+
+fn deal_options(
+    rules: &Ruleset,
+    o: &PlayerObservation,
+    v: &Observation,
+    facts: &PeerFacts<'_>,
+) -> DealOptions {
+    let mut options = basic_deal_options(
+        facts,
+        o.game_speed_percent.unwrap_or(100),
+        v.eligibility.budget.clone(),
+    );
+    if facts.kind == PlayerKind::CityState {
+        return options;
+    }
+    let target = facts.target;
+    let give = &mut options.give;
+    let receive = &mut options.receive;
+    for (key, resource) in &rules.resources {
+        set_resource_option(
+            key,
+            resource.class,
+            &o.player,
+            v.eligibility.strategic_stockpile_capacity,
+            &v.eligibility.luxury_exports,
             give,
             receive,
-            duration,
-            peace_required: true,
-        };
-    }
-    for (key, resource) in &rules.resources {
-        match resource.class {
-            crate::rules::ResourceClass::Strategic => {
-                let cap = v.eligibility.strategic_stockpile_capacity;
-                let own =
-                    crate::unit_economy::strategic_offer_limit(&o.player, key, cap.unwrap_or(0));
-                give.resources.insert(key.clone(), amount(own));
-                let incoming = cap.map_or(
-                    Amount {
-                        maximum: Knowledge::Unknown,
-                    },
-                    |cap| amount(cap.saturating_sub(o.player.available_resource(key))),
-                );
-                receive.resources.insert(key.clone(), incoming);
-            }
-            crate::rules::ResourceClass::Luxury => {
-                give.luxuries.insert(
-                    key.clone(),
-                    amount(v.eligibility.luxury_exports.get(key).copied().unwrap_or(0)),
-                );
-                receive.luxuries.insert(
-                    key.clone(),
-                    Amount {
-                        maximum: Knowledge::Unknown,
-                    },
-                );
-            }
-            _ => {}
-        }
+        );
     }
     give.cities = Knowledge::Known(
         o.cities
@@ -897,77 +1086,21 @@ fn deal_options(
             .as_ref()
             .map_or(Knowledge::Unknown, |c| Knowledge::Known(c.slots.clone())),
     });
-    give.peace = peer.relation.at_war;
-    receive.peace = give.peace;
-    if !peer.relation.at_war {
-        let clear = !denounced(peer, o.turn);
-        give.friendship = clear && !peer.relation.friendship && !peer.relation.alliance;
-        receive.friendship = give.friendship;
-        if clear
-            && peer.relation.friendship
-            && !peer.relation.alliance
-            && o.player.civics.contains("civil_service")
-        {
-            let kinds: Vec<_> = ALLIANCES
-                .into_iter()
-                .filter(|kind| {
-                    !v.alliances
-                        .values()
-                        .any(|a| a.until > o.turn && a.kind == *kind)
-                })
-                .collect();
-            give.alliances = kinds.clone();
-            receive.alliances = kinds;
-        }
-        // Counterpart civic/mission capacity stays conditional, not truth-filtered.
-        give.open_borders = clear
-            && o.player.civics.contains("early_empire")
-            && !peer.relation.alliance
-            && !v.treaties.iter().any(|t| {
-                t.from == o.player_id && t.to == target && t.until > o.turn && t.terms.open_borders
-            });
-        receive.open_borders = clear
-            && o.player.civics.contains("early_empire")
-            && !peer.relation.alliance
-            && !v.treaties.iter().any(|t| {
-                t.from == target && t.to == o.player_id && t.until > o.turn && t.terms.open_borders
-            });
-        let existing = v
-            .missions
-            .iter()
-            .find(|m| m.from == o.player_id && m.to == target);
-        let has_diplomatic_service = o.player.civics.contains("diplomatic_service");
-        give.delegation =
-            clear && mission_available(o.player.gold, has_diplomatic_service, existing, false);
-        give.embassy =
-            clear && mission_available(o.player.gold, has_diplomatic_service, existing, true);
-        receive.delegation = clear
-            && !v
-                .missions
-                .iter()
-                .any(|m| m.from == target && m.to == o.player_id);
-        receive.embassy = clear
-            && !v
-                .missions
-                .iter()
-                .any(|m| m.from == target && m.to == o.player_id && m.embassy);
-        if clear && o.player.civics.contains("foreign_trade") {
-            let wars: Vec<_> = v
-                .eligibility
+    let mission = |from, to| v.missions.iter().find(|m| m.from == from && m.to == to);
+    set_relationship_terms(
+        &mut options,
+        facts,
+        [mission(o.player_id, target), mission(target, o.player_id)],
+        open_border_terms(&v.treaties, o.player_id, target, o.turn),
+        v.alliances.values(),
+        || {
+            v.eligibility
                 .joint_war_commitments
                 .iter()
                 .filter(|option| option.target != target)
                 .cloned()
-                .collect();
-            give.joint_wars = wars.clone();
-            receive.joint_wars = wars;
-        }
-    }
-    DealOptions {
-        target,
-        give,
-        receive,
-        duration,
-        peace_required: peer.relation.at_war,
-    }
+                .collect()
+        },
+    );
+    options
 }

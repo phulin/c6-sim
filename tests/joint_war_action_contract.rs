@@ -370,3 +370,73 @@ fn own_ongoing_war_without_contact_remains_an_admissible_commitment() {
     assert!(peaceful.execute(ACTOR, command).is_err());
     assert_eq!(peaceful.snapshot_json().unwrap(), before);
 }
+
+#[test]
+fn borrowed_peer_and_named_deal_match_export_and_leave_foreign_assets_unknown() {
+    let mut sim = fixture();
+    let actor = sim.game.players.get_mut(ACTOR).unwrap();
+    actor.civics.insert("early_empire".into());
+    actor.resources.insert("iron".into(), 10);
+    sim.game.players.get_mut(PARTNER).unwrap().gold = 0;
+
+    let owned = space(&sim);
+    let session = sim.decision_session();
+    let view = session.player_view().unwrap();
+    let borrowed = view.diplomatic_peer_options(PARTNER);
+    for choice in &borrowed {
+        if let ActionFamily::Diplomacy(commands) = &choice.choices {
+            for command in commands {
+                let engine = Command::System(SystemCommand::Diplomacy(command.clone()));
+                assert!(view.allows(&engine).unwrap());
+                assert_eq!(owned.availability(&engine), Some(&choice.availability));
+            }
+        }
+    }
+    let negotiated = |families: &[action_space::Family]| {
+        families.iter().find_map(|family| match &family.choices {
+            ActionFamily::NegotiatedDeal(deal) if deal.target == PARTNER => {
+                Some(serde_json::to_value(deal).unwrap())
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(negotiated(&borrowed), negotiated(&owned.families));
+    assert!(negotiated(&borrowed).is_some());
+
+    let mut deal = d::Command::Propose {
+        target: PARTNER,
+        give: Terms {
+            gold: 36,
+            gold_per_turn: 1,
+            resources: [("iron".into(), 4)].into(),
+            ..Default::default()
+        },
+        receive: Terms {
+            gold: 7000,
+            open_borders: true,
+            ..Default::default()
+        },
+        duration: 10,
+    };
+    let admission = |view: &c6_sim::player_view::PlayerView<'_>, deal: &d::Command| {
+        let command = Command::System(SystemCommand::Diplomacy(deal.clone()));
+        let admission = view.diplomatic_availability(deal);
+        assert_eq!(view.allows(&command).unwrap(), admission.is_some());
+        assert_eq!(owned.availability(&command), admission.as_ref());
+        admission
+    };
+    assert!(matches!(
+        admission(&view, &deal),
+        Some(action_space::Availability::Conditional { .. })
+    ));
+
+    let d::Command::Propose { ref mut give, .. } = deal else {
+        unreachable!()
+    };
+    give.gold_per_turn = i32::MAX;
+    assert_eq!(admission(&view, &deal), None);
+
+    let joint = proposal(ENEMY, CasusBelli::Formal);
+    assert!(view.allows(&joint).unwrap());
+    assert!(owned.contains(&joint));
+}

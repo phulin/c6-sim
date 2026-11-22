@@ -3,9 +3,7 @@ use super::*;
 /// Receipt of an offer authorizes its response even before reciprocal map contact.
 /// Asset eligibility remains deferred to acceptance; this grant reveals no inventory.
 pub(super) fn pending_offer_response(game: &Game, actor: PlayerId, offer: &Offer) -> bool {
-    offer.target == actor
-        && !offer.resolved
-        && offer.expires > game.turn
+    offer.pending_for(actor, game.turn)
         && game
             .players
             .get(actor)
@@ -61,6 +59,12 @@ pub struct Promise {
     #[serde(default)]
     pub refunded: bool,
 }
+impl Promise {
+    pub(super) fn pending_for(&self, actor: PlayerId, turn: u32) -> bool {
+        self.by == actor && self.to != actor && self.accepted.is_none() && self.expires > turn
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Conversion {
     pub by: PlayerId,
@@ -403,8 +407,7 @@ impl PromiseResponse {
             .diplomacy
             .promises
             .get(index)
-            .filter(|p| p.by == actor && p.accepted.is_none() && p.expires > game.turn)
-            .filter(|p| p.to != actor && game.players.get(p.to).is_some())
+            .filter(|p| p.pending_for(actor, game.turn) && game.players.get(p.to).is_some())
             .ok_or("no pending promise request")?;
         let outcome = if accept {
             PromiseResponseOutcome::Accepted {

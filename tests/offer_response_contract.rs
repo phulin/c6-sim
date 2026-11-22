@@ -757,3 +757,34 @@ fn city_deal_expelled_unit_uses_access_after_luxury_basket_cancellation() {
             .any(|event| event.contains("expelled after a city transfer"))
     );
 }
+
+#[test]
+fn borrowed_offer_query_is_scoped_to_one_participant_owned_id() {
+    let (rules, game) = fixture();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let snapshot = sim.snapshot_json().unwrap();
+    let actor = PlayerId(0);
+    let sender = PlayerId(1);
+    let expected = responses(&sim.rules, &sim.game, actor);
+    let session = sim.decision_session();
+    let view = session.player_view().unwrap();
+    assert_eq!(view.player(), actor);
+    assert!(view.diplomatic_peer_options(sender).is_empty());
+    assert!(view.diplomatic_offer_options(u32::MAX).is_empty());
+    let options = view.diplomatic_offer_options(0);
+    assert_eq!(options.len(), 2);
+    for (command, availability) in expected {
+        assert_eq!(view.diplomatic_availability(&command), Some(availability));
+        assert!(
+            view.allows(&EngineCommand::System(SystemCommand::Diplomacy(command)))
+                .unwrap()
+        );
+    }
+    drop(session);
+    assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    sim.game.active_player = PlayerId(2);
+    let session = sim.decision_session();
+    let stranger = session.player_view().unwrap();
+    assert!(stranger.diplomatic_offer_options(0).is_empty());
+    assert!(!stranger.allows(&engine_response(0, false)).unwrap());
+}

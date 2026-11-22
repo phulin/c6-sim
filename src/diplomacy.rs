@@ -641,12 +641,13 @@ pub(crate) struct OfferWithdrawal(u32);
 
 impl OfferWithdrawal {
     pub(crate) fn prepare(game: &Game, actor: PlayerId, id: u32) -> Result<Self, String> {
-        require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+        let player = diplomatic_actor(game, actor)?;
+        require_diplomatic_actor_kind(player, false)?;
         game.systems
             .diplomacy
             .offers
             .get(id as usize)
-            .filter(|offer| offer.proposer == actor && !offer.resolved && offer.expires > game.turn)
+            .filter(|offer| offer.withdrawable(actor, game.turn, player.kind))
             .ok_or("no pending own offer")?;
         Ok(Self(id))
     }

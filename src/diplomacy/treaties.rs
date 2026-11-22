@@ -151,6 +151,14 @@ pub struct Offer {
 }
 
 impl Offer {
+    pub(super) fn pending_for(&self, actor: PlayerId, turn: u32) -> bool {
+        self.target == actor && !self.resolved && self.expires > turn
+    }
+
+    pub(super) fn withdrawable(&self, actor: PlayerId, turn: u32, kind: PlayerKind) -> bool {
+        kind == PlayerKind::Major && self.proposer == actor && !self.resolved && self.expires > turn
+    }
+
     pub(super) fn has_valid_stored_duration(&self, game: &Game) -> bool {
         // Older Game state used the Standard range at every speed.
         negotiated_deal_duration(crate::environment::speed_percent(game)).contains(self.duration)
@@ -1333,6 +1341,32 @@ fn unique<T: Ord + Copy>(items: &[T]) -> bool {
         .len()
         == items.len()
 }
+pub(super) fn owned_city_transferable(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    city: CityId,
+) -> bool {
+    game.cities.get(city).is_some_and(|c| {
+        c.owner == owner
+            && !game.systems.pending_captures.contains_key(&city)
+            && c.hp >= 200
+            && !crate::capital::is_protected(game, city)
+            && game
+                .players
+                .get(owner)
+                .is_none_or(|p| p.capital != Some(city))
+            && crate::fortifications::city_remaining(rules, game, city)
+                >= c.districts
+                    .iter()
+                    .filter_map(|id| game.districts.get(*id))
+                    .flat_map(|d| d.buildings.unpillaged())
+                    .filter_map(|k| rules.buildings.get(k))
+                    .map(|b| b.defense)
+                    .sum::<i32>()
+    })
+}
+
 fn validate_extended_terms(
     rules: &Ruleset,
     game: &Game,
@@ -1361,24 +1395,7 @@ fn validate_extended_terms(
         return Err("duplicate deal item".into());
     }
     for city in &t.cities {
-        if game.cities.get(*city).is_none_or(|c| {
-            c.owner != from
-                || game.systems.pending_captures.contains_key(city)
-                || c.hp < 200
-                || crate::fortifications::city_remaining(rules, game, *city)
-                    < c.districts
-                        .iter()
-                        .filter_map(|id| game.districts.get(*id))
-                        .flat_map(|d| d.buildings.unpillaged())
-                        .filter_map(|k| rules.buildings.get(k))
-                        .map(|b| b.defense)
-                        .sum::<i32>()
-                || crate::capital::is_protected(game, *city)
-                || game
-                    .players
-                    .get(from)
-                    .is_some_and(|p| p.capital == Some(*city))
-        }) {
+        if !owned_city_transferable(rules, game, from, *city) {
             return Err("only owned non-capital cities may be transferred".into());
         }
         crate::captured_infrastructure::prepare(rules, game, *city, to)?;
