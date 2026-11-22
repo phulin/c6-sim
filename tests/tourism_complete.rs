@@ -21,6 +21,10 @@ use c6_sim::{
     systems::SystemCommand,
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
+    fixture_in(GameConfig::default())
+}
+
+fn fixture_in(config: GameConfig) -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     let mut r = stock_ruleset();
     rock_bands::install_rules(&mut r);
     let mut g = new_game(
@@ -29,7 +33,7 @@ fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
             major_players: 3,
             city_states: 0,
             barbarians: false,
-            ..GameConfig::default()
+            ..config
         },
     )
     .unwrap();
@@ -1976,7 +1980,10 @@ fn purchase_test_band(rules: &Ruleset, game: &mut Game, city: CityId) -> UnitId 
 fn music_festival_admits_concerts_on_canonical_natural_wonders() {
     use c6_sim::geography::{NaturalWonder, natural_wonder_at, place_wonder};
 
-    let (rules, mut game, home, foreign) = fixture();
+    let (rules, mut game, home, foreign) = fixture_in(GameConfig {
+        natural_wonder_pool: Some(Vec::new()),
+        ..GameConfig::default()
+    });
     let owner = game.cities.get(home).unwrap().owner;
     let host = game.cities.get(foreign).unwrap().owner;
     let plot = game
@@ -2028,7 +2035,7 @@ fn music_festival_admits_concerts_on_canonical_natural_wonders() {
     rock_bands::validate(&rules, &game, owner, &concert).unwrap();
 
     game.systems.geography.wonders.remove(&wonder);
-    game.board.get_mut(plot).unwrap().wonder = Some("stray_marker".into());
+    game.board.get_mut(plot).unwrap().wonder = Some("fountain_of_youth".into());
     assert!(rock_bands::validate(&rules, &game, owner, &concert).is_err());
 }
 

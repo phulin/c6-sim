@@ -75,9 +75,7 @@ fn execute(r: &c6_sim::rules::Ruleset, g: &mut Game, c: Command) {
     culture::validate(r, g, PlayerId(0), &c).unwrap();
     culture::apply(r, g, PlayerId(0), c);
 }
-#[test]
-fn points_are_independent_and_recruit_requires_targeted_activation() {
-    let (r, mut g, city) = fixture();
+fn remove_founding_settler(g: &mut Game, city: CityId) {
     let center = g.cities.get(city).unwrap().plot;
     let founding_settler = g.units.iter().find_map(|(id, unit)| {
         (unit.owner == PlayerId(0) && unit.kind == "settler" && unit.plot == center).then_some(id)
@@ -90,6 +88,12 @@ fn points_are_independent_and_recruit_requires_targeted_activation() {
             .units
             .retain(|&id| id != settler);
     }
+}
+
+#[test]
+fn points_are_independent_and_recruit_requires_targeted_activation() {
+    let (r, mut g, city) = fixture();
+    remove_founding_settler(&mut g, city);
     select(&mut g, Class::Writer, "homer");
     g.players
         .get_mut(PlayerId(0))
@@ -553,7 +557,13 @@ fn pass_retains_points_and_all_players_passing_advances_pool() {
 }
 #[test]
 fn prophet_recruit_spawns_real_unit_and_no_alternate_founding() {
-    let (r, mut g, _) = fixture();
+    let (r, mut g, city) = fixture();
+    remove_founding_settler(&mut g, city);
+    let center = g.cities.get(city).unwrap().plot;
+    // Leave space for all five recruits to remain near the city at once.
+    for plot in g.board.neighbors(center) {
+        g.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+    }
     g.players
         .get_mut(PlayerId(0))
         .unwrap()
