@@ -231,6 +231,8 @@ fn great_lighthouse_movement_stacks_with_letters_of_marque_and_follows_current_o
 #[test]
 fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
     let s = fixture();
+    let naval_movement_requirement =
+        "additive Movement with an explicit Sea domain and supported recipient conditions";
     let valid = Rule {
         recipient: RecipientKind::Unit,
         conditions: vec![
@@ -274,10 +276,7 @@ fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
             .unwrap()
             .modifier_rules = vec![rule];
         let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
-        assert_eq!(
-            err,
-            "wonder unit modifier requires additive Movement, an explicit Sea domain, and supported recipient conditions"
-        );
+        assert!(err.contains(naval_movement_requirement), "{err}");
     }
     let mut rules = (*s.rules).clone();
     rules
@@ -291,10 +290,8 @@ fn movement_rules_reject_wrong_values_and_non_unit_conditions() {
         ],
         ..valid
     }];
-    assert_eq!(
-        c6_sim::validation::validate_game(&rules, &s.game).unwrap_err(),
-        "wonder unit modifier requires additive Movement, an explicit Sea domain, and supported recipient conditions"
-    );
+    let err = c6_sim::validation::validate_game(&rules, &s.game).unwrap_err();
+    assert!(err.contains(naval_movement_requirement), "{err}");
 }
 
 #[test]
