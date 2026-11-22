@@ -280,7 +280,8 @@ fn drone_and_tagma_both_add_to_bombard_strength_once() {
     .unwrap();
     assert_eq!(
         sim.game.units.get(defender).unwrap().hp,
-        100 - tactics::combat_damage(base_difference + 5 + 4, roll),
+        // Drone and Tagma each add strength before the penalty against land units.
+        100 - tactics::combat_damage(base_difference + 5 + 4 - 17, roll),
     );
     assert_eq!(sim.game.rng, rng);
 }
