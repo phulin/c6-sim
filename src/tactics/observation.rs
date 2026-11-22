@@ -1,12 +1,13 @@
 //! Tactical policy choices use only the observer's serializable knowledge.
+use super::local_actions::{Capture, Strike, TacticalAvailability};
 use super::*;
 use crate::action_space::{ActionFamily, Availability, Family, distance, neighbors};
 
 #[path = "attack_discovery.rs"]
-mod attack_discovery;
+pub(super) mod attack_discovery;
 pub(crate) use attack_discovery::{attack_availability, attack_options, attack_sight};
 #[path = "local_units.rs"]
-mod local_units;
+pub(super) mod local_units;
 
 /// A concealment ability; attack-reveal duration belongs to core unit state.
 pub fn concealed(rules: &Ruleset, game: &Game, id: UnitId) -> bool {
@@ -285,68 +286,18 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
                 }
             }
         }
-        if !linked && let Some(nearby) = &nearby {
-            for (target, enemy) in nearby.iter() {
-                if at_war(o, enemy.owner)
-                    && (!crate::bridges::observed_deck(rules, o, enemy.plot)
-                        || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
-                            == crate::bridges::deck_unit(rules, &enemy.kind, enemy.embarked))
-                    && capturable_civilian_kind(rules, &enemy.kind)
-                    && distance(o, u.plot, enemy.plot).is_some_and(|d| d <= 1)
-                    && !crate::cliffs::observed_blocked(rules, o, *id, u, enemy.plot)
-                    && !units.at(enemy.plot).iter().any(|(other, v)| {
-                        *other != *id
-                            && v.plot == enemy.plot
-                            && (!crate::bridges::observed_deck(rules, o, enemy.plot)
-                                || crate::bridges::deck_unit(rules, &v.kind, v.embarked)
-                                    == crate::bridges::deck_unit(
-                                        rules,
-                                        &enemy.kind,
-                                        enemy.embarked,
-                                    ))
-                            && (rules.units.get(&v.kind).is_some_and(|d| {
-                                d.melee > 0
-                                    && !matches!(
-                                        d.class,
-                                        UnitClass::Civilian
-                                            | UnitClass::Support
-                                            | UnitClass::Religious
-                                    )
-                            }) || v.owner == o.player_id
-                                && rules
-                                    .units
-                                    .get(&v.kind)
-                                    .is_some_and(|d| d.class == UnitClass::Civilian))
-                    })
-                    && o.known_tiles.get(&enemy.plot).is_some_and(|t| {
-                        t.city.is_none()
-                            && t.terrain != Terrain::Mountain
-                            && if d.domain == Domain::Sea {
-                                (water(t)
-                                    || crate::canals::observed_naval_passage(rules, o, enemy.plot))
-                                    && crate::canals::observed_naval_edge(o, u.plot, enemy.plot)
-                            } else {
-                                d.domain == Domain::Land
-                                    && (!crate::bridges::observed_deck(rules, o, u.plot)
-                                        || u.plot == enemy.plot
-                                        || crate::bridges::observed_land_edge(
-                                            rules, o, u.plot, enemy.plot,
-                                        ))
-                                    && (!water(t)
-                                        || crate::bridges::observed_land_edge(
-                                            rules, o, u.plot, enemy.plot,
-                                        )
-                                        || u.plot == enemy.plot
-                                            && crate::bridges::observed_deck(rules, o, enemy.plot))
-                            }
-                    })
-                {
-                    uncertain.push(Command::CaptureCivilian {
+        if !linked
+            && let Some(nearby) = &nearby
+            && let Some(capture) = Capture::observed(rules, o, &units, *id, u)
+        {
+            uncertain.extend(nearby.iter().filter_map(|(target, enemy)| {
+                capture
+                    .target(enemy.into())
+                    .then_some(Command::CaptureCivilian {
                         unit: *id,
                         target: *target,
-                    });
-                }
-            }
+                    })
+            }));
         }
         if s.coastal_raiders.contains(id) {
             for plot in &adjacent {
@@ -461,40 +412,21 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             && site.inner_hp > 0
             && site.remaining > 0
             && site.owned.as_ref().is_some_and(|s| s.shots_used == 0)
-            && !o
-                .units
-                .iter()
-                .any(|(_, u)| u.plot == site.plot && at_war(o, u.owner))
+            && let Some(strike) = Strike::observed(rules, o, &units, site.plot)
         {
             for (target, u) in &o.units {
-                if at_war(o, u.owner)
-                    && !crate::fortifications::observed_protects(o, u.owner, u.plot)
-                    && rules.units.get(&u.kind).is_some_and(|d| {
-                        d.melee > 0
-                            && !matches!(
-                                d.class,
-                                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-                            )
-                    })
-                    && (rules.units[&u.kind].domain != Domain::Air
-                        || (u.patrolling && !crate::air::protected_patrol_observed(o, u.plot)))
-                    && distance(o, site.plot, u.plot).is_some_and(|n| n <= 2)
-                {
-                    let command = Command::DistrictRangedAttack {
-                        district: *district,
-                        target: *target,
-                    };
-                    match crate::geography::observed_line_of_sight(o, site.plot, u.plot) {
-                        crate::geography::Sight::Clear => uncertain.push(command),
-                        crate::geography::Sight::Blocked => {}
-                        crate::geography::Sight::Unconfirmed => out.push(Family {
-                            availability: Availability::Unconfirmed {
-                                reason: "Ranged line of sight needs current tile knowledge".into(),
-                            },
-                            resolves: Vec::new(),
-                            choices: ActionFamily::Tactics(vec![command]),
-                        }),
-                    }
+                let command = Command::DistrictRangedAttack {
+                    district: *district,
+                    target: *target,
+                };
+                match strike.target(u.into()) {
+                    Some(TacticalAvailability::Conditional) => uncertain.push(command),
+                    Some(TacticalAvailability::Unconfirmed) => out.push(Family {
+                        availability: TacticalAvailability::Unconfirmed.advertised(),
+                        resolves: Vec::new(),
+                        choices: ActionFamily::Tactics(vec![command]),
+                    }),
+                    None => {}
                 }
             }
         }
@@ -502,48 +434,25 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     for (city, v) in &o.cities {
         if v.owner == o.player_id
             && v.hp > 0
-            && !o
-                .units
-                .iter()
-                .any(|(_, u)| u.plot == v.plot && at_war(o, u.owner))
             && v.walls > 0
             && s.city_attacks_remaining.get(city).copied().unwrap_or(0) > 0
+            && let Some(strike) = Strike::observed(rules, o, &units, v.plot)
         {
-            let candidates = o
-                .units
-                .iter()
-                .filter(|(_, u)| {
-                    at_war(o, u.owner)
-                        && !crate::fortifications::observed_protects(o, u.owner, u.plot)
-                        && (rules.units[&u.kind].domain != Domain::Air
-                            || (u.patrolling && !crate::air::protected_patrol_observed(o, u.plot)))
-                        && rules.units.get(&u.kind).is_some_and(|d| {
-                            d.melee > 0
-                                && !matches!(
-                                    d.class,
-                                    UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
-                                )
-                        })
-                        && distance(o, v.plot, u.plot).is_some_and(|d| d <= 2)
-                })
-                .collect::<Vec<_>>();
             let mut unconfirmed = Vec::new();
-            for (target, u) in candidates {
+            for (target, u) in &o.units {
                 let command = Command::CityRangedAttack {
                     city: *city,
                     target: *target,
                 };
-                match crate::geography::observed_line_of_sight(o, v.plot, u.plot) {
-                    crate::geography::Sight::Clear => uncertain.push(command),
-                    crate::geography::Sight::Blocked => {}
-                    crate::geography::Sight::Unconfirmed => unconfirmed.push(command),
+                match strike.target(u.into()) {
+                    Some(TacticalAvailability::Conditional) => uncertain.push(command),
+                    Some(TacticalAvailability::Unconfirmed) => unconfirmed.push(command),
+                    None => {}
                 }
             }
             if !unconfirmed.is_empty() {
                 out.push(Family {
-                    availability: Availability::Unconfirmed {
-                        reason: "Ranged line of sight needs current tile knowledge".into(),
-                    },
+                    availability: TacticalAvailability::Unconfirmed.advertised(),
                     resolves: Vec::new(),
                     choices: ActionFamily::Tactics(unconfirmed),
                 });

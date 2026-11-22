@@ -65,7 +65,7 @@ impl<'a> Disclosed<'a> {
         self.player.visible.contains(&plot)
     }
 
-    fn tile(self, plot: PlotId) -> Option<&'a Plot> {
+    pub(super) fn tile(self, plot: PlotId) -> Option<&'a Plot> {
         self.player.known_plots.get(&plot)
     }
 
@@ -102,7 +102,7 @@ impl<'a> Disclosed<'a> {
             .then_some(district.fortification.as_ref()?.inner_hp)
     }
 
-    fn protects(self, owner: PlayerId, plot: PlotId) -> bool {
+    pub(super) fn protects(self, owner: PlayerId, plot: PlotId) -> bool {
         if owner == self.actor {
             return self.tile(plot).is_some_and(|tile| {
                 tile.city
@@ -131,7 +131,7 @@ impl<'a> Disclosed<'a> {
             })
     }
 
-    fn protected_patrol(self, plot: PlotId) -> bool {
+    pub(super) fn protected_patrol(self, plot: PlotId) -> bool {
         self.entities
             .current_units_at(plot)
             .any(|(_, unit)| self.protects(unit.owner, plot))
@@ -144,8 +144,60 @@ impl<'a> Disclosed<'a> {
                 }))
     }
 
-    fn deck(self, rules: &Ruleset, plot: PlotId) -> bool {
+    pub(super) fn deck(self, rules: &Ruleset, plot: PlotId) -> bool {
         crate::bridges::disclosed_deck(rules, self.tile(plot), self.wonder_site(plot))
+    }
+
+    pub(super) fn land_edge(self, rules: &Ruleset, from: PlotId, to: PlotId) -> bool {
+        crate::bridges::disclosed_land_edge(
+            rules,
+            self.game.board.geometry(),
+            from,
+            to,
+            |plot| self.tile(plot),
+            |plot| self.wonder_site(plot),
+        )
+    }
+
+    pub(super) fn cliff(
+        self,
+        rules: &Ruleset,
+        unit: &Unit,
+        to: PlotId,
+        source_deck: impl FnOnce() -> bool,
+        land_edge: impl FnOnce() -> bool,
+    ) -> bool {
+        let from = unit.plot;
+        self.player
+            .known_cliff_edges
+            .get(&crate::cliffs::edge(from, to))
+            == Some(&true)
+            && crate::cliffs::disclosed_assault_surfaces(
+                rules,
+                unit,
+                self.tile(from),
+                self.tile(to),
+                source_deck,
+                land_edge,
+            )
+            .is_some_and(|(from_sea, to_sea)| {
+                crate::cliffs::known_surface_blocked(
+                    self.game, self.actor, from, to, from_sea, to_sea,
+                )
+            })
+    }
+
+    pub(super) fn naval_edge(self, from: PlotId, to: PlotId) -> bool {
+        self.naval_ports(from).admits(to) && self.naval_ports(to).admits(from)
+    }
+
+    pub(super) fn naval_passage(self, rules: &Ruleset, plot: PlotId) -> bool {
+        crate::canals::disclosed_naval_passage(rules, self.tile(plot), self.visible(plot), |id| {
+            self.district(id, plot).is_some_and(|district| {
+                crate::canals::is_canal(rules, district.kind.as_str())
+                    && crate::production::district_operational(district)
+            })
+        })
     }
 
     fn naval_ports(self, plot: PlotId) -> crate::traversal::Ports<'a> {
@@ -798,39 +850,9 @@ impl<'a> ModeAssessment<'_, 'a> {
                 let from = a.unit.plot;
                 let tile = disclosed.tile(plot);
                 let source_deck = !ranged && disclosed.deck(a.rules, from);
-                let land_edge = !ranged
-                    && crate::bridges::disclosed_land_edge(
-                        a.rules,
-                        disclosed.game.board.geometry(),
-                        from,
-                        plot,
-                        |id| disclosed.tile(id),
-                        |id| disclosed.wonder_site(id),
-                    );
-                let cliff = !ranged
-                    && disclosed
-                        .player
-                        .known_cliff_edges
-                        .get(&crate::cliffs::edge(from, plot))
-                        == Some(&true)
-                    && crate::cliffs::disclosed_assault_surfaces(
-                        a.rules,
-                        a.unit,
-                        disclosed.tile(from),
-                        tile,
-                        || source_deck,
-                        || land_edge,
-                    )
-                    .is_some_and(|(from_sea, to_sea)| {
-                        crate::cliffs::known_surface_blocked(
-                            disclosed.game,
-                            disclosed.actor,
-                            from,
-                            plot,
-                            from_sea,
-                            to_sea,
-                        )
-                    });
+                let land_edge = !ranged && disclosed.land_edge(a.rules, from, plot);
+                let cliff =
+                    !ranged && disclosed.cliff(a.rules, a.unit, plot, || source_deck, || land_edge);
                 Approach {
                     sight: if ranged && a.stats.range <= 2 {
                         crate::geography::actor_line_of_sight_from(
@@ -847,21 +869,8 @@ impl<'a> ModeAssessment<'_, 'a> {
                     target_deck: !ranged && disclosed.deck(a.rules, plot),
                     source_deck,
                     land_edge,
-                    naval_edge: ranged
-                        || (disclosed.naval_ports(from).admits(plot)
-                            && disclosed.naval_ports(plot).admits(from)),
-                    naval_passage: !ranged
-                        && crate::canals::disclosed_naval_passage(
-                            a.rules,
-                            tile,
-                            disclosed.visible(plot),
-                            |id| {
-                                disclosed.district(id, plot).is_some_and(|district| {
-                                    crate::canals::is_canal(a.rules, district.kind.as_str())
-                                        && crate::production::district_operational(district)
-                                })
-                            },
-                        ),
+                    naval_edge: ranged || disclosed.naval_edge(from, plot),
+                    naval_passage: !ranged && disclosed.naval_passage(a.rules, plot),
                     traversal: Traversal::observed(tile, a.capabilities.as_ref()),
                 }
             }

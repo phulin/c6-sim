@@ -9,6 +9,7 @@ use crate::{
         AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
         observed_obligations, workers,
     },
+    fortifications::FortifiedSiteId,
     geography::Sight,
     ids::{CityId, DistrictId, PlayerId, PlotId, UnitId},
     model::{City, District, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
@@ -16,6 +17,7 @@ use crate::{
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
+    tactics::{Command as TacticalCommand, local_actions::Borrowed as LocalTactics},
     unit_orders::policy as unit_orders,
     visibility::{
         Observation, intelligence::PlayerEntityKnowledge, known_player, observe_with_rules,
@@ -27,6 +29,8 @@ pub use crate::query::construction::player::{
     ConstructionCategory, ConstructionChoice, ConstructionMethod,
 };
 pub use crate::visibility::KnownPlayer;
+
+pub use crate::tactics::local_actions::{TacticalAvailability, TacticalTarget};
 
 /// The active player's own state and observations. A view can be held until the
 /// simulator next needs mutable access. Export an `Observation` to keep a snapshot.
@@ -224,6 +228,17 @@ impl<'g> PlayerView<'g> {
                 mode,
                 target,
             } => Ok(self.attack_sight(*attacker, *mode, *target) == Some(Sight::Clear)),
+            Command::System(crate::systems::SystemCommand::Tactics(
+                TacticalCommand::CityRangedAttack { city, target },
+            )) => Ok(self.allows_defensive_strike(FortifiedSiteId::City(*city), *target)),
+            Command::System(crate::systems::SystemCommand::Tactics(
+                TacticalCommand::DistrictRangedAttack { district, target },
+            )) => Ok(self.allows_defensive_strike(FortifiedSiteId::District(*district), *target)),
+            Command::System(crate::systems::SystemCommand::Tactics(
+                TacticalCommand::CaptureCivilian { unit, target },
+            )) => Ok(self
+                .local_tactics()
+                .is_some_and(|choices| choices.allows_capture(*unit, *target))),
             Command::EndTurn => Ok(self.can_end_turn()),
             Command::ChooseResearch { .. }
             | Command::ChooseCivic { .. }
@@ -424,6 +439,31 @@ impl<'g> PlayerView<'g> {
             && blocking_obligations(self.rules, self.game, self.actor)
                 .next()
                 .is_none()
+    }
+
+    /// Defensive strike targets for one owned City Center or fortified district.
+    /// Unconfirmed lines of sight precede selectable targets, in export order.
+    pub fn defensive_strike_options(&self, site: FortifiedSiteId) -> Vec<TacticalTarget> {
+        self.local_tactics()
+            .map_or_else(Vec::new, |choices| choices.strike_options(site))
+    }
+
+    /// Selectable civilian capture targets for one owned unit, in ascending unit ID order.
+    pub fn civilian_capture_options(&self, unit: UnitId) -> Vec<TacticalTarget> {
+        self.local_tactics()
+            .map_or_else(Vec::new, |choices| choices.capture_options(unit))
+    }
+
+    fn allows_defensive_strike(&self, site: FortifiedSiteId, target: UnitId) -> bool {
+        self.local_tactics()
+            .and_then(|choices| choices.strike_availability(site, target))
+            == Some(TacticalAvailability::Conditional)
+    }
+
+    fn local_tactics(&self) -> Option<LocalTactics<'g>> {
+        self.can_offer_attacks()
+            .then(|| LocalTactics::new(self.rules, self.game, self.actor))
+            .flatten()
     }
 
     /// End Turn can be offered when the actor has resolved all obligations.
@@ -1048,6 +1088,314 @@ mod tests {
             .remove(&origin);
         assert!(assert_worker_options(&sim, worker).is_empty());
         assert!(!sim.player_view().unwrap().allows(&harvest).unwrap());
+    }
+
+    fn local_tactics_fixture() -> Simulator {
+        let mut sim = unit_order_fixture();
+        sim.game.board = crate::hex::Board::new(12, 8, false, Plot::default());
+        sim.game.systems.geography = Default::default();
+        sim.game
+            .players
+            .get_mut(PlayerId(0))
+            .unwrap()
+            .known_plots
+            .clear();
+        sim.game
+            .players
+            .get_mut(PlayerId(1))
+            .unwrap()
+            .known_plots
+            .clear();
+        sim.game
+            .diplomacy
+            .relation_mut(PlayerId(0), PlayerId(1))
+            .at_war = true;
+        sim
+    }
+
+    fn tactical(command: TacticalCommand) -> Command {
+        Command::System(crate::systems::SystemCommand::Tactics(command))
+    }
+
+    fn add_defensive_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            hp: 200,
+            population: 1,
+            territory: [plot].into(),
+            ..Default::default()
+        });
+        let district = game.districts.insert(crate::model::District {
+            city,
+            kind: "city_center".into(),
+            plot,
+            buildings: ["ancient_walls".to_owned()].into_iter().collect(),
+            ..Default::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        game.players.get_mut(owner).unwrap().cities.push(city);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.city = Some(city);
+        tile.district = Some(district);
+        tile.owner = Some(owner);
+        city
+    }
+
+    fn add_defensive_district(
+        game: &mut Game,
+        city: CityId,
+        plot: PlotId,
+    ) -> crate::ids::DistrictId {
+        let district = game.districts.insert(crate::model::District {
+            city,
+            kind: "encampment".into(),
+            plot,
+            fortification: Some(Default::default()),
+            ..Default::default()
+        });
+        let city = game.cities.get_mut(city).unwrap();
+        city.districts.push(district);
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.district = Some(district);
+        tile.owner = Some(city.owner);
+        district
+    }
+
+    fn assert_tactical_export(
+        view: &PlayerView<'_>,
+        options: Vec<TacticalTarget>,
+        select: impl Fn(&TacticalCommand) -> Option<UnitId>,
+    ) {
+        let space = view.action_space().unwrap();
+        let exported: Vec<_> = space
+            .families
+            .iter()
+            .filter_map(|family| match &family.choices {
+                crate::action_space::ActionFamily::Tactics(commands) => Some(commands),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|command| {
+                let target = select(command)?;
+                let command = tactical(command.clone());
+                let availability = match space.availability(&command)? {
+                    Availability::Conditional { .. } => TacticalAvailability::Conditional,
+                    Availability::Unconfirmed { .. } => TacticalAvailability::Unconfirmed,
+                    Availability::Known => panic!("unexpected known tactical command {command:?}"),
+                };
+                assert_eq!(view.allows(&command).unwrap(), space.contains(&command));
+                Some(TacticalTarget {
+                    target,
+                    availability,
+                })
+            })
+            .collect();
+        assert_eq!(options, exported);
+    }
+
+    #[test]
+    fn borrowed_defensive_strikes_match_exported_order_and_line_of_sight() {
+        let mut sim = local_tactics_fixture();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let city = add_defensive_city(&mut sim.game, actor, PlotId(27));
+        let district = add_defensive_district(&mut sim.game, city, PlotId(39));
+        let foreign_city = add_defensive_city(&mut sim.game, rival, PlotId(38));
+        let protected = add_unit(&mut sim.game, rival, PlotId(38), "warrior", 100);
+        let first = add_unit(&mut sim.game, rival, PlotId(40), "warrior", 100);
+        let second = add_unit(&mut sim.game, rival, PlotId(26), "slinger", 100);
+        let fogged = add_unit(&mut sim.game, rival, PlotId(29), "warrior", 100);
+        let concealed = add_unit(&mut sim.game, rival, PlotId(29), "warrior", 100);
+        sim.game
+            .units
+            .get_mut(concealed)
+            .unwrap()
+            .promotions
+            .insert("camouflage".into());
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert!(
+            sim.game
+                .players
+                .get(actor)
+                .unwrap()
+                .visible
+                .contains(&PlotId(29))
+        );
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&PlotId(28));
+
+        let city_site = FortifiedSiteId::City(city);
+        let district_site = FortifiedSiteId::District(district);
+        let city_command = |target| tactical(TacticalCommand::CityRangedAttack { city, target });
+        let district_command =
+            |target| tactical(TacticalCommand::DistrictRangedAttack { district, target });
+        let view = sim.player_view().unwrap();
+        assert_tactical_export(
+            &view,
+            view.defensive_strike_options(city_site),
+            |c| match *c {
+                TacticalCommand::CityRangedAttack { city: id, target } if id == city => {
+                    Some(target)
+                }
+                _ => None,
+            },
+        );
+        assert_tactical_export(
+            &view,
+            view.defensive_strike_options(district_site),
+            |c| match *c {
+                TacticalCommand::DistrictRangedAttack {
+                    district: id,
+                    target,
+                } if id == district => Some(target),
+                _ => None,
+            },
+        );
+        assert_eq!(
+            view.defensive_strike_options(city_site),
+            [
+                TacticalTarget {
+                    target: fogged,
+                    availability: TacticalAvailability::Unconfirmed
+                },
+                TacticalTarget {
+                    target: first,
+                    availability: TacticalAvailability::Conditional
+                },
+                TacticalTarget {
+                    target: second,
+                    availability: TacticalAvailability::Conditional
+                },
+            ]
+        );
+        assert!(
+            view.defensive_strike_options(FortifiedSiteId::City(foreign_city))
+                .is_empty()
+        );
+        assert!(
+            !view
+                .allows(&tactical(TacticalCommand::CityRangedAttack {
+                    city: foreign_city,
+                    target: first,
+                }))
+                .unwrap()
+        );
+        for target in [protected, concealed] {
+            assert!(!view.allows(&city_command(target)).unwrap());
+            assert!(!view.allows(&district_command(target)).unwrap());
+        }
+        assert!(!view.allows(&city_command(fogged)).unwrap());
+
+        // Current knowledge of an intervening mountain resolves the same ray as blocked.
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.visible.insert(PlotId(28));
+        player.known_plots.get_mut(&PlotId(28)).unwrap().terrain = crate::model::Terrain::Mountain;
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .defensive_strike_options(city_site)
+                .iter()
+                .any(|entry| entry.target == fogged)
+        );
+
+        sim.game.systems.pending_captures.insert(
+            city,
+            crate::systems::PendingCapture {
+                captor: actor,
+                previous_owner: rival,
+            },
+        );
+        let view = sim.player_view().unwrap();
+        assert!(view.defensive_strike_options(city_site).is_empty());
+        assert!(view.defensive_strike_options(district_site).is_empty());
+        assert!(!view.allows(&city_command(first)).unwrap());
+        assert!(!view.allows(&district_command(first)).unwrap());
+
+        sim.game.systems.pending_captures.clear();
+        sim.execute(actor, city_command(second)).unwrap();
+        sim.execute(actor, district_command(first)).unwrap();
+        let view = sim.player_view().unwrap();
+        assert!(view.defensive_strike_options(city_site).is_empty());
+        assert!(view.defensive_strike_options(district_site).is_empty());
+    }
+
+    #[test]
+    fn borrowed_civilian_capture_follows_movement_and_published_occupancy() {
+        let mut sim = local_tactics_fixture();
+        let actor = sim.game.active_player;
+        let rival = PlayerId(1);
+        let warrior = add_unit(&mut sim.game, actor, PlotId(27), "warrior", 100);
+        let first = add_unit(&mut sim.game, rival, PlotId(28), "settler", 100);
+        let second = add_unit(&mut sim.game, rival, PlotId(26), "builder", 100);
+        let guard = add_unit(&mut sim.game, rival, PlotId(25), "warrior", 100);
+        crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let capture = |target| {
+            tactical(TacticalCommand::CaptureCivilian {
+                unit: warrior,
+                target,
+            })
+        };
+        let check = |sim: &Simulator, expected: &[UnitId]| {
+            let view = sim.player_view().unwrap();
+            let options = view.civilian_capture_options(warrior);
+            assert_eq!(
+                options.iter().map(|entry| entry.target).collect::<Vec<_>>(),
+                expected
+            );
+            assert_tactical_export(&view, options, |c| match *c {
+                TacticalCommand::CaptureCivilian { unit, target } if unit == warrior => {
+                    Some(target)
+                }
+                _ => None,
+            });
+            assert!(
+                !view
+                    .allows(&tactical(TacticalCommand::CaptureCivilian {
+                        unit: guard,
+                        target: second,
+                    }))
+                    .unwrap()
+            );
+        };
+        check(&sim, &[first, second]);
+
+        sim.game.diplomacy.relation_mut(actor, rival).at_war = false;
+        check(&sim, &[]);
+        sim.game.diplomacy.relation_mut(actor, rival).at_war = true;
+
+        sim.game.active_player = rival;
+        let mut session = sim.decision_session();
+        session
+            .execute(
+                rival,
+                Command::MoveUnit {
+                    unit: guard,
+                    to: PlotId(26),
+                },
+            )
+            .unwrap();
+        session
+            .execute(
+                rival,
+                Command::MoveUnit {
+                    unit: first,
+                    to: PlotId(29),
+                },
+            )
+            .unwrap();
+        drop(session);
+        sim.game.active_player = actor;
+        check(&sim, &[]);
+        let view = sim.player_view().unwrap();
+        assert!(!view.allows(&capture(first)).unwrap());
+        assert!(!view.allows(&capture(second)).unwrap());
     }
 
     fn exported_orders(sim: &Simulator, id: UnitId) -> Vec<Command> {

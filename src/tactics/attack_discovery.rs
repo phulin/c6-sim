@@ -272,7 +272,7 @@ fn collect_local<'a>(
     });
 }
 
-fn visit_plot_ranges(
+pub(in crate::tactics) fn visit_plot_ranges(
     width: u32,
     height: u32,
     wrap_x: bool,

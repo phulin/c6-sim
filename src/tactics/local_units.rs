@@ -8,18 +8,18 @@ type UnitEntry = (UnitId, UnitView);
 // The rank refers to a position in the observation, which may repeat unit IDs.
 type PlotRank = (PlotId, usize);
 
-pub(super) struct LocalUnits<'a> {
+pub(in crate::tactics) struct LocalUnits<'a> {
     units: &'a [UnitEntry],
     by_plot: OnceCell<Vec<PlotRank>>,
 }
 
-pub(super) struct Candidates<'a, 'b> {
+pub(in crate::tactics) struct Candidates<'a, 'b> {
     units: &'a [UnitEntry],
     ranks: Option<&'b [PlotRank]>,
 }
 
 impl Candidates<'_, '_> {
-    pub(super) fn iter(&self) -> impl Iterator<Item = &UnitEntry> {
+    pub(in crate::tactics) fn iter(&self) -> impl Iterator<Item = &UnitEntry> {
         let all = if self.ranks.is_none() {
             self.units
         } else {
@@ -35,7 +35,7 @@ impl Candidates<'_, '_> {
 }
 
 impl<'a> LocalUnits<'a> {
-    pub(super) fn new(units: &'a [UnitEntry]) -> Self {
+    pub(in crate::tactics) fn new(units: &'a [UnitEntry]) -> Self {
         Self {
             units,
             by_plot: OnceCell::new(),
@@ -65,14 +65,14 @@ impl<'a> LocalUnits<'a> {
         })
     }
 
-    pub(super) fn at(&self, plot: PlotId) -> Candidates<'a, '_> {
+    pub(in crate::tactics) fn at(&self, plot: PlotId) -> Candidates<'a, '_> {
         Candidates {
             units: self.units,
             ranks: self.index().map(|index| ranks_at(index, plot)),
         }
     }
 
-    pub(super) fn nearby<'b>(
+    pub(in crate::tactics) fn nearby<'b>(
         &self,
         plot: PlotId,
         neighbors: &[PlotId],
