@@ -5,8 +5,8 @@ use crate::{
     model::{Game, Phase},
     research::planning::Compiled,
     rules::{
-        DecisionRules, Ruleset,
-        compiled_units::{CompiledUnits, ConstructionUnitCatalog},
+        DecisionRules, Ruleset, compiled_construction::ConstructionCatalog,
+        compiled_units::CompiledUnits,
     },
     visibility::{Observation, observe_decision},
 };
@@ -77,7 +77,7 @@ impl Simulator {
 pub(crate) struct DecisionIndexes<'a, 'r> {
     pub(crate) research: &'a Compiled,
     pub(crate) unit_types: &'a CompiledUnits<'r>,
-    pub(crate) construction_units: ConstructionUnitCatalog<'a, 'r>,
+    pub(crate) construction: ConstructionCatalog<'a, 'r>,
 }
 
 pub(crate) fn managed_decision_frame(
@@ -110,7 +110,7 @@ fn managed_decision_inputs(
     let indexes = DecisionIndexes {
         research,
         unit_types: &compiled_rules.units,
-        construction_units: ConstructionUnitCatalog::new(&compiled_rules.units),
+        construction: ConstructionCatalog::new(compiled_rules),
     };
     decision_inputs(
         compiled_rules.installed(),

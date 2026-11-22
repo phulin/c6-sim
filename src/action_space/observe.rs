@@ -198,10 +198,10 @@ pub(crate) fn from_observation_with_indexes(
             );
         }
         out.families.extend(
-            crate::query::construction::observed_production_options_with_units(
+            crate::query::construction::observed_production_options_with_catalog(
                 rules,
                 o,
-                indexes.map(|indexes| &indexes.construction_units),
+                indexes.map(|indexes| &indexes.construction),
             ),
         );
         if o.cities

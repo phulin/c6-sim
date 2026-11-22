@@ -68,15 +68,7 @@ pub(crate) fn availability_with_content(
 }
 
 fn unlocked(player: &Player, def: &UnitDef) -> bool {
-    def.requirements
-        .technology
-        .as_ref()
-        .is_none_or(|key| player.technologies.contains(key))
-        && def
-            .requirements
-            .civic
-            .as_ref()
-            .is_none_or(|key| player.civics.contains(key))
+    crate::query::research_requirements_met(player, &def.requirements)
 }
 
 fn hard_obsolete(player: &Player, def: &UnitDef) -> bool {
@@ -92,15 +84,12 @@ fn hard_obsolete(player: &Player, def: &UnitDef) -> bool {
 pub(crate) fn can_recruit_definition(
     player: &Player,
     def: &UnitDef,
+    resource_requirement_met: impl FnOnce() -> bool,
     owned_identity: impl FnOnce() -> bool,
 ) -> bool {
     unlocked(player, def)
         && !hard_obsolete(player, def)
-        && def
-            .requirements
-            .resource
-            .as_ref()
-            .is_none_or(|key| player.resources.get(key).is_some_and(|amount| *amount > 0))
+        && resource_requirement_met()
         && owned_identity()
 }
 

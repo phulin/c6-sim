@@ -1391,7 +1391,7 @@ pub(crate) fn observe_decision(
             game,
             &air_access,
             &view,
-            indexes.map(|indexes| &indexes.construction_units),
+            indexes.map(|indexes| &indexes.construction),
         )
     });
     view.pending_obligations = crate::engine::observed_obligations(rules, game, actor);

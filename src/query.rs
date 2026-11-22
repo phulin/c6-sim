@@ -1833,13 +1833,21 @@ pub fn movement_cost(
     movement::truth_cost(rules, game, id, to)
 }
 pub fn requirements_met(player: &Player, r: &Requirements) -> bool {
+    research_requirements_met(player, r)
+        && r.resource
+            .as_deref()
+            .is_none_or(|key| has_resource(player, key))
+}
+
+pub(crate) fn has_resource(player: &Player, key: &str) -> bool {
+    player.resources.get(key).is_some_and(|n| *n > 0)
+}
+
+pub(crate) fn research_requirements_met(player: &Player, r: &Requirements) -> bool {
     r.technology
         .as_ref()
         .is_none_or(|k| player.technologies.contains(k))
         && r.civic.as_ref().is_none_or(|k| player.civics.contains(k))
-        && r.resource
-            .as_ref()
-            .is_none_or(|k| player.resources.get(k).is_some_and(|n| *n > 0))
 }
 /// Ruleset price before game speed and city or owner modifiers.
 pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {

@@ -9,12 +9,14 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub(crate) mod compiled_construction;
 pub(crate) mod compiled_units;
 
 /// Immutable installed definitions compiled for managed decisions.
 pub(crate) struct DecisionRules<'r> {
     installed: &'r Ruleset,
     pub(crate) units: compiled_units::CompiledUnits<'r>,
+    construction_resources: compiled_construction::ConstructionResources<'r>,
 }
 
 impl<'r> DecisionRules<'r> {
@@ -22,9 +24,15 @@ impl<'r> DecisionRules<'r> {
         rules: &'r Ruleset,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
     ) -> Self {
+        let construction_resources = compiled_construction::ConstructionResources::new(rules);
         Self {
             installed: rules,
-            units: compiled_units::CompiledUnits::with_names(rules, unit_names),
+            units: compiled_units::CompiledUnits::with_names(
+                rules,
+                unit_names,
+                &construction_resources,
+            ),
+            construction_resources,
         }
     }
 

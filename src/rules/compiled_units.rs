@@ -1,13 +1,14 @@
 //! Dense unit identities scoped to one installed ruleset.
-use super::{Ruleset, UnitDef};
+use super::{
+    Ruleset, UnitDef,
+    compiled_construction::{ConstructionResources, ResourceRequirement},
+};
 use crate::{
     civilization::{self, ContentKind, UniqueContent},
     model::{Key, Player},
-    unit_economy,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
-    cell::OnceCell,
     cmp::Ordering,
     fmt,
     hash::{Hash, Hasher},
@@ -194,17 +195,17 @@ pub(crate) struct CompiledUnits<'r> {
 pub(crate) struct UnitType<'r> {
     pub(crate) key: &'r str,
     pub(crate) definition: &'r UnitDef,
+    pub(super) resource: Option<ResourceRequirement<'r>>,
     unique: Option<&'r UniqueContent>,
     replacements: Vec<(Option<UnitTypeId>, &'r UniqueContent)>,
 }
 
 impl<'r> CompiledUnits<'r> {
-    #[cfg(test)]
-    pub(crate) fn new(rules: &'r Ruleset) -> Self {
-        Self::with_names(rules, UnitTypeNames::new(rules))
-    }
-
-    pub(crate) fn with_names(rules: &'r Ruleset, names: Arc<UnitTypeNames>) -> Self {
+    pub(super) fn with_names(
+        rules: &'r Ruleset,
+        names: Arc<UnitTypeNames>,
+        resources: &ConstructionResources<'r>,
+    ) -> Self {
         let names = if names.matches(rules) {
             names
         } else {
@@ -218,6 +219,7 @@ impl<'r> CompiledUnits<'r> {
                 .map(|(key, definition)| UnitType {
                     key,
                     definition,
+                    resource: resources.compile(&definition.requirements),
                     unique: None,
                     replacements: Vec::new(),
                 })
@@ -259,7 +261,7 @@ impl<'r> CompiledUnits<'r> {
         Some(self.get(id)?.definition)
     }
 
-    fn iter(&self) -> impl Iterator<Item = (UnitTypeId, &UnitType<'r>)> {
+    pub(super) fn iter(&self) -> impl Iterator<Item = (UnitTypeId, &UnitType<'r>)> {
         self.entries
             .iter()
             .enumerate()
@@ -268,7 +270,7 @@ impl<'r> CompiledUnits<'r> {
 }
 
 impl UnitType<'_> {
-    fn available_to(&self, id: UnitTypeId, player: &Player) -> bool {
+    pub(super) fn available_to(&self, id: UnitTypeId, player: &Player) -> bool {
         self.unique
             .is_none_or(|unique| unique.constructible && civilization::owns(player, unique))
             && self
@@ -279,53 +281,13 @@ impl UnitType<'_> {
     }
 }
 
-/// Shares the eligible unit identities across construction facts and action
-/// discovery for a single decision. There is no cache across game changes.
-pub(crate) struct ConstructionUnitCatalog<'a, 'r> {
-    rules: &'a CompiledUnits<'r>,
-    eligible: OnceCell<Vec<UnitTypeId>>,
-}
-
-impl<'a, 'r> ConstructionUnitCatalog<'a, 'r> {
-    pub(crate) fn new(rules: &'a CompiledUnits<'r>) -> Self {
-        Self {
-            rules,
-            eligible: OnceCell::new(),
-        }
-    }
-
-    /// The construction facts and actions use the same observed player, including
-    /// its current luxury availability.
-    pub(crate) fn eligible(&self, player: &Player) -> impl Iterator<Item = (&'r str, &'r UnitDef)> {
-        self.eligible
-            .get_or_init(|| {
-                self.rules
-                    .iter()
-                    .filter(|(id, unit)| {
-                        unit_economy::can_recruit_definition(player, unit.definition, || {
-                            unit.available_to(*id, player)
-                        })
-                    })
-                    .map(|(id, _)| id)
-                    .collect()
-            })
-            .iter()
-            .map(|id| {
-                let unit = self
-                    .rules
-                    .get(*id)
-                    .expect("eligible unit in installed catalog");
-                (unit.key, unit.definition)
-            })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         civilization::ContentAccess,
         model::{Unit, UnitStore},
+        rules::{DecisionRules, compiled_construction::ConstructionCatalog},
     };
     use std::collections::HashSet;
 
@@ -369,7 +331,8 @@ mod tests {
         let removed = &units.get(removed).unwrap().kind;
         assert_eq!(removed.as_str(), "before");
         assert!(matches!(removed.0, UnitKindRepr::Named(_)));
-        let compiled = CompiledUnits::with_names(&second, second_names);
+        let compiled =
+            CompiledUnits::with_names(&second, second_names, &ConstructionResources::new(&second));
         assert!(std::ptr::eq(
             compiled.definition_for(&bound).unwrap(),
             &second.units["shared"]
@@ -419,7 +382,8 @@ mod tests {
                 },
             ),
         ]);
-        let units = CompiledUnits::new(&rules);
+        let compiled = DecisionRules::new(&rules, UnitTypeNames::new(&rules));
+        let units = &compiled.units;
         assert_eq!(units.resolve("unknown"), None);
         for (index, key) in rules.units.keys().enumerate() {
             let id = units.resolve(key).unwrap();
@@ -427,8 +391,8 @@ mod tests {
             assert_eq!(units.get(id).unwrap().key, key);
         }
         let compare = |player: &Player, expected: &[&str]| {
-            let observed = ConstructionUnitCatalog::new(&units)
-                .eligible(player)
+            let observed = ConstructionCatalog::new(&compiled)
+                .eligible_units(player)
                 .map(|(key, _)| key)
                 .collect::<Vec<_>>();
             assert_eq!(observed, expected);
