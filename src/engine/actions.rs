@@ -124,6 +124,8 @@ pub(super) enum PreparedAction<'r, C> {
     Trade(crate::trade::Plan),
     PlunderTradeRoute(crate::trade::PlunderPlan),
     CoastalRaid(crate::tactics::CoastalRaidPlan),
+    CaptureCivilian(crate::tactics::CivilianCapturePlan),
+    ResolveCivilian(crate::tactics::CivilianResolutionPlan),
     Infrastructure(crate::tactics::InfrastructurePlan),
     FormFormation(crate::tactics::FormationPlan),
     Promote(crate::tactics::PromotionPlan),
@@ -649,6 +651,20 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::tactics::prepare_coastal_raid(rules, game, actor, *unit, *plot, target)
                 .map(PreparedAction::CoastalRaid);
         }
+        Command::System(SystemCommand::Tactics(crate::tactics::Command::CaptureCivilian {
+            unit,
+            target,
+        })) => {
+            return crate::tactics::prepare_civilian_capture(rules, game, actor, *unit, *target)
+                .map(PreparedAction::CaptureCivilian);
+        }
+        Command::System(SystemCommand::Tactics(crate::tactics::Command::ResolveCivilian {
+            unit,
+            liberate,
+        })) => {
+            return crate::tactics::prepare_civilian_resolution(game, actor, *unit, *liberate)
+                .map(PreparedAction::ResolveCivilian);
+        }
         Command::System(SystemCommand::Tactics(
             cmd
             @ (crate::tactics::Command::Pillage { .. } | crate::tactics::Command::Repair { .. }),
@@ -1164,6 +1180,12 @@ pub(super) fn apply(
             events.extend(crate::tactics::apply_trade_plunder(rules, game, plan));
         }
         PreparedAction::CoastalRaid(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::CaptureCivilian(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::ResolveCivilian(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::Infrastructure(plan) => {

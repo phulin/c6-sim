@@ -9,7 +9,6 @@ use crate::{
     model::{Game, Phase, StandingOrder},
     query::movement::{self, Affordability, StepPlan},
     rules::{Domain, Ruleset},
-    systems::SystemCommand,
     unit_orders::{
         exploration_stop_reason, has_route_domain, plan_exploration_route, plan_move_to_route,
     },
@@ -36,9 +35,7 @@ pub(super) fn resolves_gate(
         action,
         PreparedAction::Configuration { .. }
             | PreparedAction::ResolveCapturedCity(_)
-            | PreparedAction::Legacy(Command::System(SystemCommand::Tactics(
-                crate::tactics::Command::ResolveCivilian { .. }
-            )))
+            | PreparedAction::ResolveCivilian(_)
     ) && actions::blocking_obligations(rules, game, actor)
         .next()
         .is_some()

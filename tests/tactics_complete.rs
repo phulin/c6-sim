@@ -627,6 +627,7 @@ fn combat_damage_is_multiplicative() {
 #[test]
 fn civilian_recapture_yields_return_decision_and_cleans_state() {
     let (r, mut g) = fixture();
+    let actor = PlayerId(0);
     let mut original = g.players.get(PlayerId(1)).unwrap().clone();
     original.units.clear();
     original.name = "Original".into();
@@ -638,27 +639,68 @@ fn civilian_recapture_yields_return_decision_and_cleans_state() {
         .tactics
         .civilian_origins
         .insert(target, original_id);
+    let capture = Command::CaptureCivilian {
+        unit: attacker,
+        target,
+    };
+    let mut direct = g.clone();
+    tactics::validate(&r, &direct, actor, &capture).unwrap();
+    let expected = tactics::apply(&r, &mut direct, actor, capture.clone());
     let mut s = Simulator {
         rules: Arc::new(r),
         game: g,
     };
-    execute(
-        &mut s,
-        Command::CaptureCivilian {
-            unit: attacker,
-            target,
-        },
+    let capture = EngineCommand::System(SystemCommand::Tactics(capture));
+    s.validate(actor, &capture).unwrap();
+    assert!(
+        s.execute(actor, capture)
+            .unwrap()
+            .events
+            .starts_with(&expected)
     );
-    assert_eq!(s.game.systems.tactics.liberation[&target], original_id);
-    assert!(tactics::has_pending_decision(&s.game, PlayerId(0)));
+    for game in [&direct, &s.game] {
+        assert_eq!(game.units.get(target).unwrap().owner, actor);
+        let attacker = game.units.get(attacker).unwrap();
+        assert_eq!(attacker.plot, to);
+        assert_eq!(attacker.activity, UnitActivity::Active);
+        assert!(attacker.movement.is_empty());
+        assert_eq!(game.systems.tactics.liberation[&target], original_id);
+        assert!(tactics::has_pending_decision(game, actor));
+    }
     let rng = s.game.rng.clone();
-    execute(
-        &mut s,
-        Command::ResolveCivilian {
-            unit: target,
-            liberate: true,
-        },
+    let keep = Command::ResolveCivilian {
+        unit: target,
+        liberate: false,
+    };
+    let return_civilian = Command::ResolveCivilian {
+        unit: target,
+        liberate: true,
+    };
+    let engine_order = |cmd| EngineCommand::System(SystemCommand::Tactics(cmd));
+    let decision = s.decision();
+    for cmd in [&keep, &return_civilian] {
+        let order = engine_order(cmd.clone());
+        assert!(decision.is_required_command(&order));
+        assert_eq!(
+            decision.action_space.availability(&order),
+            Some(&Availability::Known)
+        );
+        s.validate(actor, &order).unwrap();
+        tactics::validate(&s.rules, &direct, actor, cmd).unwrap();
+    }
+    let expected = tactics::apply(&s.rules, &mut direct, actor, return_civilian.clone());
+    assert_eq!(
+        expected,
+        ["civilian liberated", "tactical action completed"]
     );
+    assert!(
+        s.execute(actor, engine_order(return_civilian))
+            .unwrap()
+            .events
+            .starts_with(&expected)
+    );
+    assert_eq!(direct.units.get(target).unwrap().owner, original_id);
+    assert!(!tactics::unit_pending(&direct, target));
     assert_eq!(s.game.units.get(target).unwrap().owner, original_id);
     assert!(!s.game.systems.tactics.liberation.contains_key(&target));
     assert!(
@@ -679,6 +721,60 @@ fn civilian_recapture_yields_return_decision_and_cleans_state() {
     );
     assert_eq!(rng, s.game.rng);
     assert!(tactics::validate_state(&s.rules, &s.game).is_ok());
+}
+
+#[test]
+fn civilian_resolution_accepts_only_keep_after_the_original_owner_is_defeated() {
+    let (rules, mut game) = fixture();
+    let actor = PlayerId(0);
+    let original = PlayerId(1);
+    let civilian = unit(&mut game, 0, "builder", PlotId(0));
+    game.players.get_mut(original).unwrap().alive = false;
+    game.systems
+        .tactics
+        .civilian_origins
+        .insert(civilian, original);
+    game.systems.tactics.liberation.insert(civilian, original);
+    let return_civilian = Command::ResolveCivilian {
+        unit: civilian,
+        liberate: true,
+    };
+    let error = tactics::validate(&rules, &game, actor, &return_civilian).unwrap_err();
+    let before = serde_json::to_vec(&game).unwrap();
+    assert_eq!(
+        tactics::apply(&rules, &mut game, actor, return_civilian.clone()).as_slice(),
+        std::slice::from_ref(&error)
+    );
+    assert_eq!(serde_json::to_vec(&game).unwrap(), before);
+
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let return_civilian = EngineCommand::System(SystemCommand::Tactics(return_civilian));
+    assert!(!sim.decision().action_space.contains(&return_civilian));
+    assert_eq!(
+        sim.validate(actor, &return_civilian),
+        Err(Error::Invalid(error.clone()))
+    );
+    assert_eq!(
+        sim.execute(actor, return_civilian).unwrap_err(),
+        Error::Invalid(error)
+    );
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+
+    let keep = EngineCommand::System(SystemCommand::Tactics(Command::ResolveCivilian {
+        unit: civilian,
+        liberate: false,
+    }));
+    assert!(sim.decision().action_space.contains(&keep));
+    sim.execute(actor, keep).unwrap();
+    assert_eq!(sim.game.units.get(civilian).unwrap().owner, actor);
+    assert_eq!(
+        sim.game.systems.tactics.civilian_origins[&civilian],
+        original
+    );
+    assert!(!tactics::unit_pending(&sim.game, civilian));
 }
 #[test]
 fn engine_attack_replay_and_queries_preserve_independent_rng() {

@@ -232,15 +232,7 @@ pub fn validate(
             engineers::prepare_for_player(rules, game, actor, p, *unit, work).is_some()
         }
         Command::ResolveCivilian { unit, liberate } => {
-            own(*unit).is_some()
-                && game
-                    .systems
-                    .tactics
-                    .liberation
-                    .get(unit)
-                    .is_some_and(|owner| {
-                        !*liberate || game.players.get(*owner).is_some_and(|p| p.alive)
-                    })
+            CivilianResolutionPlan::prepare_for_player(game, actor, *unit, *liberate).is_some()
         }
         Command::CoastalRaid { unit, plot, target } => {
             coastal::prepare_for_player(rules, game, actor, p, *unit, *plot, target).is_some()
@@ -251,50 +243,9 @@ pub fn validate(
         Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. } => {
             return DefensiveStrikePlan::prepare(rules, game, actor, cmd).map(|_| ());
         }
-        Command::CaptureCivilian { unit, target } => ready(*unit).is_some_and(|u| {
-            military(rules, u)
-                && !is_escorted(game, *unit)
-                && game.units.get(*target).is_some_and(|v| {
-                    capturable_civilian(rules, game, *target)
-                        && !crate::cliffs::blocked(rules, game, *unit, v.plot)
-                        && (!crate::bridges::deck(rules, game, v.plot)
-                            || crate::bridges::deck_unit(rules, &u.kind, u.embarked)
-                                == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
-                        && crate::visibility::unit_visible(rules, game, actor, *target)
-                        && crate::systems::is_at_war(game, actor, v.owner)
-                        && game.board.distance(u.plot, v.plot).is_some_and(|d| d <= 1)
-                        && !game.units.iter().any(|(id, w)| {
-                            id != *unit
-                                && w.plot == v.plot
-                                && (!crate::bridges::deck(rules, game, v.plot)
-                                    || crate::bridges::deck_unit(rules, &w.kind, w.embarked)
-                                        == crate::bridges::deck_unit(rules, &v.kind, v.embarked))
-                                && (military(rules, w) || w.owner == actor && civilian(rules, w))
-                        })
-                        && game.board.get(v.plot).is_some_and(|t| {
-                            t.city.is_none()
-                                && t.terrain != Terrain::Mountain
-                                && if rules.units[&u.kind].domain == Domain::Sea {
-                                    (crate::query::is_water(t)
-                                        || crate::canals::naval_passage(rules, game, v.plot))
-                                        && crate::canals::naval_edge(rules, game, u.plot, v.plot)
-                                } else {
-                                    rules.units[&u.kind].domain == Domain::Land
-                                        && (!crate::bridges::deck(rules, game, u.plot)
-                                            || u.plot == v.plot
-                                            || crate::bridges::land_edge(
-                                                rules, game, u.plot, v.plot,
-                                            ))
-                                        && (!crate::query::is_water(t)
-                                            || crate::bridges::land_edge(
-                                                rules, game, u.plot, v.plot,
-                                            )
-                                            || u.plot == v.plot
-                                                && crate::bridges::deck(rules, game, v.plot))
-                                }
-                        })
-                })
-        }),
+        Command::CaptureCivilian { unit, target } => {
+            CivilianCapturePlan::prepare_for_player(rules, game, actor, *unit, *target).is_some()
+        }
         Command::FormFormation { unit, other } => {
             return FormationPlan::prepare(rules, game, actor, p, *unit, *other).map(|_| ());
         }
@@ -357,6 +308,18 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if let Command::CaptureCivilian { unit, target } = cmd {
+        return match prepare_civilian_capture(rules, game, actor, unit, target) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
+    if let Command::ResolveCivilian { unit, liberate } = cmd {
+        return match prepare_civilian_resolution(game, actor, unit, liberate) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![error],
+        };
+    }
     if let Command::FormFormation { unit, other } = cmd {
         return match prepare_formation(rules, game, actor, unit, other) {
             Ok(plan) => plan.apply(rules, game),
@@ -404,28 +367,11 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             events.extend(on_unit_enter(rules, game, unit));
         }
         Command::Engineer { .. } => unreachable!("Engineer work uses a prepared action"),
-        Command::ResolveCivilian { unit, liberate } => {
-            let original = game.systems.tactics.liberation.remove(&unit).unwrap();
-            if liberate {
-                transfer_civilian(rules, game, original, unit);
-                game.systems.tactics.liberation.remove(&unit);
-                events.push("civilian liberated".into());
-            }
+        Command::CaptureCivilian { .. } | Command::ResolveCivilian { .. } => {
+            unreachable!("civilian actions carry a prepared plan")
         }
         Command::Pillage { .. } | Command::Repair { .. } => {
             unreachable!("infrastructure actions carry a prepared plan")
-        }
-        Command::CaptureCivilian { unit, target } => {
-            let plot = game.units.get(target).unwrap().plot;
-            resolve_hostile_civilian_loss(rules, game, target, Some(actor), &mut events);
-            let embarked =
-                crate::bridges::embarked_after(rules, game, game.units.get(unit).unwrap(), plot);
-            let u = game.units.get_mut(unit).unwrap();
-            u.mark_activity();
-            u.embarked = embarked;
-            u.plot = plot;
-            u.movement = crate::MovementPoints::ZERO;
-            events.extend(on_unit_enter(rules, game, unit));
         }
         Command::CityRangedAttack { .. } | Command::DistrictRangedAttack { .. } => {
             unreachable!("defensive strikes use a prepared action")
@@ -950,6 +896,11 @@ mod repair;
 pub use repair::{RepairTarget, complete_repair, repair_candidates, repair_cost, validate_repair};
 mod coastal;
 pub(crate) use coastal::{Plan as CoastalRaidPlan, prepare as prepare_coastal_raid};
+mod civilian_actions;
+pub(crate) use civilian_actions::{
+    CapturePlan as CivilianCapturePlan, ResolutionPlan as CivilianResolutionPlan,
+    prepare_capture as prepare_civilian_capture, prepare_resolution as prepare_civilian_resolution,
+};
 mod engineers;
 pub(crate) use engineers::{Plan as EngineerPlan, prepare as prepare_engineer_work};
 mod promotions;
