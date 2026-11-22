@@ -15,6 +15,21 @@ pub enum CasusBelli {
     Retribution,
     Ideological,
 }
+
+impl CasusBelli {
+    pub(super) fn civic(self) -> Option<&'static str> {
+        match self {
+            Self::Surprise | Self::Formal | Self::GoldenAge => None,
+            Self::HolyWar | Self::Liberation => Some("diplomatic_service"),
+            Self::Reconquest | Self::Protectorate => Some("defensive_tactics"),
+            Self::Colonial => Some("nationalism"),
+            Self::TerritorialExpansion => Some("mobilization"),
+            Self::Retribution => Some("early_empire"),
+            Self::Ideological => Some("ideology"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AllianceKind {
     Research,
@@ -648,62 +663,77 @@ pub(super) fn accept_offer(
     }
     events
 }
-pub(super) fn validate_war(
-    game: &Game,
+pub(crate) struct WarDeclarationPlan {
     actor: PlayerId,
     target: PlayerId,
     casus_belli: CasusBelli,
-) -> Result<(), String> {
-    if crate::congress::emergency_peace_locked(game, actor, target)
-        || !contact(game, actor, target)
-        || crate::systems::is_at_war(game, actor, target)
-        || game
-            .diplomacy
-            .relation(actor, target)
-            .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
-        || game.players.get(target).is_some_and(|p| {
-            p.kind == PlayerKind::CityState && suzerain(game, target) == Some(actor)
-        })
-    {
-        return Err("war declaration blocked by contact or treaty".into());
-    }
-    crate::civilization::complete::war_allowed(game, actor, target, casus_belli)?;
-    validate_casus_belli(game, actor, target, casus_belli)?;
-    Ok(())
+    enkidu_exempt: bool,
 }
-pub(super) fn declare_war(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    target: PlayerId,
-    casus_belli: CasusBelli,
-) -> Vec<String> {
-    let exempt = crate::civilization::enkidu::declaration_exempt(rules, game, actor, target);
-    let declared_wars = begin_offensive_war(game, actor, target, casus_belli, exempt)
+
+impl WarDeclarationPlan {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        target: PlayerId,
+        casus_belli: CasusBelli,
+    ) -> Result<Self, String> {
+        require_diplomatic_actor_kind(diplomatic_actor(game, actor)?, false)?;
+        if crate::congress::emergency_peace_locked(game, actor, target)
+            || !contact(game, actor, target)
+            || crate::systems::is_at_war(game, actor, target)
+            || game
+                .diplomacy
+                .relation(actor, target)
+                .is_some_and(|r| r.friendship || r.alliance || r.peace_until > game.turn)
+            || game.players.get(target).is_some_and(|p| {
+                p.kind == PlayerKind::CityState && suzerain(game, target) == Some(actor)
+            })
+        {
+            return Err("war declaration blocked by contact or treaty".into());
+        }
+        crate::civilization::complete::war_allowed(game, actor, target, casus_belli)?;
+        validate_casus_belli(game, actor, target, casus_belli)?;
+        Ok(Self {
+            actor,
+            target,
+            casus_belli,
+            enkidu_exempt: crate::civilization::enkidu::declaration_exempt(
+                rules, game, actor, target,
+            ),
+        })
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let declared_wars = start_offensive_war(
+            game,
+            self.actor,
+            self.target,
+            self.casus_belli,
+            self.enkidu_exempt,
+        )
         .into_iter()
         .collect();
-    let mut events = Vec::new();
-    super::finish_action(rules, game, &mut events);
-    super::border_expulsion::relocate(
-        rules,
-        game,
-        super::border_expulsion::AccessLoss::DeclaredWars(&declared_wars),
-        &mut events,
-    );
-    events
+        let mut events = Vec::new();
+        super::finish_action(rules, game, &mut events);
+        super::border_expulsion::relocate(
+            rules,
+            game,
+            super::border_expulsion::AccessLoss::DeclaredWars(&declared_wars),
+            &mut events,
+        );
+        events
+    }
 }
 
 /// Return the territorial owner and visitor for a newly hostile major border.
-fn begin_offensive_war(
+fn start_offensive_war(
     game: &mut Game,
     actor: PlayerId,
     target: PlayerId,
     casus_belli: CasusBelli,
     enkidu_exempt: bool,
 ) -> Option<(PlayerId, PlayerId)> {
-    if crate::systems::is_at_war(game, actor, target) {
-        return None;
-    }
     let expels_units = game
         .players
         .get(actor)
@@ -711,7 +741,7 @@ fn begin_offensive_war(
         && game.players.get(target).is_some_and(|player| {
             player.kind == PlayerKind::Major && player.civics.contains("early_empire")
         });
-    begin_war(
+    start_war(
         game,
         actor,
         target,
@@ -736,9 +766,12 @@ enum WarDeclaration<'a> {
 }
 
 fn begin_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: WarDeclaration<'_>) {
-    if crate::systems::is_at_war(game, actor, target) {
-        return;
+    if !crate::systems::is_at_war(game, actor, target) {
+        start_war(game, actor, target, declaration);
     }
+}
+
+fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: WarDeclaration<'_>) {
     let offensive = !matches!(declaration, WarDeclaration::Obligation);
     let casus_belli = match declaration {
         WarDeclaration::Offensive { casus_belli, .. } => casus_belli,
@@ -1362,9 +1395,12 @@ fn apply_extended_terms(
         .joint_wars
         .iter()
         .filter_map(|&target| {
+            if crate::systems::is_at_war(game, from, target) {
+                return None;
+            }
             let casus = joint_casus(game, t, from, to, target);
             let exempt = declaration_exemptions[&(from, target)];
-            begin_offensive_war(game, from, target, casus, exempt)
+            start_offensive_war(game, from, target, casus, exempt)
         })
         .collect();
     if let Some(kind) = t.alliance {
@@ -1474,17 +1510,7 @@ fn validate_casus_belli(
     }
     let p = game.players.get(actor).unwrap();
     let q = game.players.get(target).unwrap();
-    let civic = match casus {
-        CasusBelli::Surprise | CasusBelli::Formal => None,
-        CasusBelli::HolyWar | CasusBelli::Liberation => Some("diplomatic_service"),
-        CasusBelli::Reconquest | CasusBelli::Protectorate => Some("defensive_tactics"),
-        CasusBelli::Colonial => Some("nationalism"),
-        CasusBelli::TerritorialExpansion => Some("mobilization"),
-        CasusBelli::Retribution => Some("early_empire"),
-        CasusBelli::Ideological => Some("ideology"),
-        CasusBelli::GoldenAge => None,
-    };
-    let civic = crate::civilization::complete::early_casus(game, actor, casus).or(civic);
+    let civic = crate::civilization::complete::early_casus(game, actor, casus).or(casus.civic());
     if civic.is_some_and(|c| !p.civics.contains(c)) {
         return Err("casus belli civic not researched".into());
     }

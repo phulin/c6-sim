@@ -241,24 +241,13 @@ fn pending(view: &Observation, actor: PlayerId, target: PlayerId, turn: u32) -> 
         .values()
         .any(|o| o.proposer == actor && o.target == target && !o.resolved && o.expires > turn)
 }
-fn civic(c: CasusBelli) -> Option<&'static str> {
-    match c {
-        CasusBelli::Surprise | CasusBelli::Formal | CasusBelli::GoldenAge => None,
-        CasusBelli::HolyWar | CasusBelli::Liberation => Some("diplomatic_service"),
-        CasusBelli::Reconquest | CasusBelli::Protectorate => Some("defensive_tactics"),
-        CasusBelli::Colonial => Some("nationalism"),
-        CasusBelli::TerritorialExpansion => Some("mobilization"),
-        CasusBelli::Retribution => Some("early_empire"),
-        CasusBelli::Ideological => Some("ideology"),
-    }
-}
 fn has_civic(o: &PlayerObservation, v: &Observation, c: CasusBelli) -> bool {
     v.eligibility
         .early_civics
         .iter()
         .find(|(cause, _)| *cause == c)
         .map(|(_, k)| k.as_str())
-        .or(civic(c))
+        .or(c.civic())
         .is_none_or(|k| o.player.civics.contains(k))
 }
 fn justified(
@@ -292,6 +281,16 @@ fn war_locked(
         || peer.relation.friendship
         || peer.relation.alliance
         || peer.relation.peace_until > o.turn
+        || o.domains.congress.as_ref().is_some_and(|congress| {
+            congress.emergencies.iter().any(|emergency| {
+                emergency.started
+                    && !emergency.resolved
+                    && emergency.deadline > o.turn
+                    && !emergency.kind.aid()
+                    && emergency.members.contains(&o.player_id)
+                    && emergency.members.contains(&target)
+            })
+        })
         || v.governors_citystates
             .city_states
             .iter()

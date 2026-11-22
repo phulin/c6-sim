@@ -137,6 +137,7 @@ pub(super) enum PreparedAction<'r, C> {
     DiplomaticMissionProposal(crate::diplomacy::MissionProposal),
     DiplomaticOfferWithdrawal(crate::diplomacy::OfferWithdrawal),
     DiplomaticOfferResponse(crate::diplomacy::OfferResponse),
+    DiplomaticWarDeclaration(crate::diplomacy::WarDeclarationPlan),
     PromiseRequest(crate::diplomacy::PromiseRequest),
     PromiseResponse(crate::diplomacy::PromiseResponse),
     DefectionResponse(crate::diplomacy::DefectionResponse),
@@ -755,6 +756,31 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::diplomacy::prepare_offer_response(rules, game, actor, *offer, *accept)
                 .map(PreparedAction::DiplomaticOfferResponse);
         }
+        Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::DeclareWar {
+            target,
+            casus_belli,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::WarDeclarationPlan::prepare(
+                rules,
+                game,
+                actor,
+                *target,
+                *casus_belli,
+            )
+            .map(PreparedAction::DiplomaticWarDeclaration);
+        }
+        Command::System(SystemCommand::DeclareWar { target }) => {
+            require(p.alive, "player eliminated")?;
+            return crate::diplomacy::WarDeclarationPlan::prepare(
+                rules,
+                game,
+                actor,
+                *target,
+                crate::diplomacy::CasusBelli::Surprise,
+            )
+            .map(PreparedAction::DiplomaticWarDeclaration);
+        }
         Command::System(SystemCommand::Diplomacy(crate::diplomacy::Command::RequestPromise {
             target,
             kind,
@@ -1274,6 +1300,9 @@ pub(super) fn apply(
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::DiplomaticOfferResponse(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
+        PreparedAction::DiplomaticWarDeclaration(plan) => {
             events.extend(plan.apply(rules, game));
         }
         PreparedAction::PromiseRequest(plan) => {

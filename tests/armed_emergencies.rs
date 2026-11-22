@@ -1,6 +1,6 @@
 //! Independent public-reference emergency scenarios; no original-engine parity claim.
 use c6_sim::{
-    MovementPoints,
+    MovementPoints, action_space,
     air::{self, Device, Launcher},
     congress::{self as c, ArmedKind, EmergencyCommand as E, EmergencyKind},
     content::stock_ruleset,
@@ -11,6 +11,7 @@ use c6_sim::{
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
+    systems::SystemCommand,
     visibility,
 };
 use std::sync::Arc;
@@ -532,6 +533,53 @@ fn armed(rules: &Ruleset, game: &mut Game, nuclear: bool, members: &[u32]) -> us
     }
     assert!(game.systems.congress.competitions[index].started);
     index
+}
+
+#[test]
+fn emergency_members_cannot_declare_war_on_each_other_until_the_deadline() {
+    let (rules, mut game) = fixture();
+    city(&mut game, 0, 200);
+    let actor = PlayerId(1);
+    let target = PlayerId(2);
+    let index = armed(&rules, &mut game, true, &[actor.0, target.0]);
+    let deadline = game.systems.congress.competitions[index].deadline;
+    game.turn = deadline - 1;
+    game.active_player = actor;
+    let mut sim = restore(&rules, game);
+    let declaration = |target| d::Command::DeclareWar {
+        target,
+        casus_belli: CasusBelli::Surprise,
+    };
+    let direct = declaration(target);
+    let command = Command::System(SystemCommand::Diplomacy(direct.clone()));
+    let legacy = Command::System(SystemCommand::DeclareWar { target });
+    let outsider = Command::System(SystemCommand::Diplomacy(declaration(PlayerId(3))));
+    let space = |sim: &Simulator| {
+        let observation = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        action_space::from_observation(&sim.rules, &observation)
+    };
+
+    assert!(c::emergency_peace_locked(&sim.game, actor, target));
+    assert!(!space(&sim).contains(&command));
+    assert!(space(&sim).contains(&outsider));
+    sim.validate(actor, &outsider).unwrap();
+    let before = sim.snapshot_json().unwrap();
+    let error = sim.execute(actor, command.clone()).unwrap_err();
+    assert!(matches!(error, c6_sim::engine::Error::Invalid(message)
+        if message == "war declaration blocked by contact or treaty"));
+    assert!(sim.execute(actor, legacy.clone()).is_err());
+    assert!(d::apply_checked(&sim.rules, &mut sim.game, actor, direct.clone()).is_err());
+    assert_eq!(
+        d::apply(&sim.rules, &mut sim.game, actor, direct),
+        ["war declaration rejected: war declaration blocked by contact or treaty"]
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+
+    sim.game.turn = deadline;
+    assert!(space(&sim).contains(&command));
+    sim.validate(actor, &legacy).unwrap();
+    sim.execute(actor, command).unwrap();
+    assert!(query::at_war(&sim.game, actor, target));
 }
 
 #[test]

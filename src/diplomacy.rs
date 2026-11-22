@@ -468,6 +468,13 @@ pub fn validate(
         Command::Withdraw { offer } => {
             return OfferWithdrawal::prepare(game, actor, *offer).map(|_| ());
         }
+        Command::DeclareWar {
+            target,
+            casus_belli,
+        } => {
+            return WarDeclarationPlan::prepare(rules, game, actor, *target, *casus_belli)
+                .map(|_| ());
+        }
         Command::RequestPromise { target, kind } => {
             return PromiseRequest::prepare(game, actor, *target, *kind).map(|_| ());
         }
@@ -511,13 +518,10 @@ pub fn validate(
                 Ok(())
             }
         }
-        Command::DeclareWar {
-            target,
-            casus_belli,
-        } => validate_war(game, actor, *target, *casus_belli),
         Command::Propose { .. }
         | Command::SendMission { .. }
         | Command::Withdraw { .. }
+        | Command::DeclareWar { .. }
         | Command::IssueQuest { .. }
         | Command::Respond { .. }
         | Command::RespondDefection { .. }
@@ -885,7 +889,12 @@ pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -
         Command::DeclareWar {
             target,
             casus_belli,
-        } => return declare_war(_rules, game, actor, target, casus_belli),
+        } => {
+            return match WarDeclarationPlan::prepare(_rules, game, actor, target, casus_belli) {
+                Ok(plan) => plan.apply(_rules, game),
+                Err(e) => vec![format!("war declaration rejected: {e}")],
+            };
+        }
         command @ (Command::AppointGovernor { .. }
         | Command::AssignGovernor { .. }
         | Command::PromoteGovernor { .. }) => {
@@ -1687,6 +1696,12 @@ pub fn apply_checked(
         }
         Command::LevyArmy { city_state } => {
             prepare_levy_command(rules, game, actor, city_state)?.apply(rules, game)
+        }
+        Command::DeclareWar {
+            target,
+            casus_belli,
+        } => {
+            WarDeclarationPlan::prepare(rules, game, actor, target, casus_belli)?.apply(rules, game)
         }
         command @ (Command::AppointGovernor { .. }
         | Command::AssignGovernor { .. }
