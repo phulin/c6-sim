@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{ResearchKind, full_cost, layout, remaining_at_price};
+use super::{ResearchKind, full_cost, layout, price_from_base, remaining_at_price};
 use crate::{
-    model::{Game, Key, Player},
+    model::{Era, Game, Key, Player},
     rules::Ruleset,
 };
 
@@ -214,42 +214,95 @@ fn quote(items: Vec<&str>, overflow: i32, cost: impl Fn(&str) -> i32) -> Plan {
 }
 
 pub fn observe(rules: &Ruleset, game: &Game, player: &Player) -> View {
-    let track = |kind: ResearchKind| {
-        let completed = |key: &str| kind.completed(player, key);
-        let disclosed: BTreeMap<_, _> = kind
-            .definitions(rules)
-            .keys()
-            .filter(|key| !completed(key))
-            .filter_map(|key| {
-                Some((
-                    key.as_str(),
-                    disclosed_prerequisites(rules, game, player, kind, key)?,
-                ))
-            })
-            .collect();
-        let nodes = order(&disclosed, completed)
-            .into_iter()
-            .map(|key| {
-                (
-                    key.into(),
-                    Node {
-                        remaining_cost: item_cost(rules, game, player, kind, key),
-                        prerequisites: disclosed[key]
-                            .iter()
-                            .filter(|parent| !completed(parent))
-                            .cloned()
-                            .collect(),
-                    },
-                )
-            })
-            .collect();
-        Graph {
-            nodes,
-            overflow: kind.track(player).overflow,
-        }
-    };
     View {
-        technologies: track(ResearchKind::Technology),
-        civics: track(ResearchKind::Civic),
+        technologies: observe_track(rules, game, player, ResearchKind::Technology),
+        civics: observe_track(rules, game, player, ResearchKind::Civic),
+    }
+}
+
+struct DisclosedNode<'a> {
+    key: &'a str,
+    era: Era,
+    base_cost: i32,
+    prerequisites: Vec<Key>,
+}
+
+fn observe_track(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKind) -> Graph {
+    let disclosed: Vec<_> = kind
+        .definitions(rules)
+        .iter()
+        .filter(|(key, _)| !kind.completed(player, key))
+        .filter_map(|(key, definition)| {
+            let node = layout::resolve_definition(rules, game, kind, key, definition)?;
+            let mut unfinished = node
+                .prerequisites
+                .iter()
+                .filter(|parent| !kind.completed(player, parent));
+            let prerequisites = if node.layer.is_some() && !kind.boosted(player, key) {
+                // An unfinished Future Era node without a boost is revealed
+                // only after all its prerequisites have been completed.
+                if unfinished.next().is_some() {
+                    return None;
+                }
+                Vec::new()
+            } else {
+                unfinished.cloned().collect()
+            };
+            Some(DisclosedNode {
+                key,
+                era: definition.era,
+                base_cost: node.cost,
+                prerequisites,
+            })
+        })
+        .collect();
+
+    // Observation needs only reachability. Keep the definitions' key order
+    // for lookups and let ready nodes satisfy their dependents in any order.
+    let mut prerequisites_left: Vec<_> = disclosed
+        .iter()
+        .map(|node| node.prerequisites.len())
+        .collect();
+    let mut dependents = vec![Vec::new(); disclosed.len()];
+    let mut ready = Vec::new();
+    for (index, node) in disclosed.iter().enumerate() {
+        if node.prerequisites.is_empty() {
+            ready.push(index);
+        }
+        for prerequisite in &node.prerequisites {
+            // An unfinished hidden or undefined prerequisite never clears.
+            if let Ok(parent) = disclosed.binary_search_by_key(&prerequisite.as_str(), |n| n.key) {
+                dependents[parent].push(index);
+            }
+        }
+    }
+    while let Some(index) = ready.pop() {
+        for &dependent in &dependents[index] {
+            prerequisites_left[dependent] -= 1;
+            if prerequisites_left[dependent] == 0 {
+                ready.push(dependent);
+            }
+        }
+    }
+
+    let track = kind.track(player);
+    let nodes = disclosed
+        .into_iter()
+        .zip(prerequisites_left)
+        .filter(|(_, count)| *count == 0)
+        .map(|(node, _)| {
+            let price = price_from_base(game, node.era, node.base_cost);
+            (
+                node.key.into(),
+                Node {
+                    remaining_cost: track.unpaid_at_price(node.key, price),
+                    prerequisites: node.prerequisites,
+                },
+            )
+        })
+        .collect();
+    Graph {
+        nodes,
+        overflow: track.overflow,
     }
 }

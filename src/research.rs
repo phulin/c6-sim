@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     ids::PlayerId,
-    model::{Game, Key, Player},
+    model::{Era, Game, Key, Player},
     rules::{ResearchDef, Ruleset},
 };
 
@@ -132,15 +132,19 @@ impl ResearchTrack {
 /// Full world-era and game-speed price before considering investment or banked overflow.
 pub fn full_cost(rules: &Ruleset, game: &Game, kind: ResearchKind, key: &str) -> Option<i32> {
     let definition = kind.definitions(rules).get(key)?;
-    let era_percent = match definition.era.cmp(&game.world.era) {
+    let node = layout::resolve_definition(rules, game, kind, key, definition)?;
+    Some(price_from_base(game, definition.era, node.cost))
+}
+
+fn price_from_base(game: &Game, era: Era, base_cost: i32) -> i32 {
+    let era_percent = match era.cmp(&game.world.era) {
         Ordering::Less => 80,
         Ordering::Equal => 100,
         Ordering::Greater => 120,
     };
-    let node = layout::resolve(rules, game, kind, key)?;
     let speed_percent = i64::from(crate::environment::speed_percent(game));
-    let scaled = (i64::from(node.cost) * era_percent).saturating_mul(speed_percent) / 10_000;
-    Some(scaled.clamp(1, i64::from(i32::MAX)) as i32)
+    let scaled = (i64::from(base_cost) * era_percent).saturating_mul(speed_percent) / 10_000;
+    scaled.clamp(1, i64::from(i32::MAX)) as i32
 }
 
 /// Current full price minus investment already committed to this item.

@@ -9,7 +9,7 @@ use c6_sim::{
     policy::DecisionFrame,
     query,
     research::{self, ResearchKind, ResearchKind::*},
-    rules::Ruleset,
+    rules::{ResearchDef, Ruleset},
     setup::{GameConfig, new_game_with_roster},
 };
 
@@ -183,6 +183,82 @@ fn destination_preview_shares_prerequisites_and_quotes_banked_work() {
             },
         )
         .is_err()
+    );
+}
+
+#[test]
+fn tree_observation_prunes_unreachable_custom_research_and_preserves_prerequisite_order() {
+    let mut sim = simulator();
+    let rules = Arc::make_mut(&mut sim.rules);
+    rules.technologies.clear();
+    rules.future_layout.technologies = None;
+    for (key, prerequisites) in [
+        ("a_branch", &["m_root"][..]),
+        ("blocked", &["dangling", "m_root"]),
+        ("cycle_a", &["cycle_b"]),
+        ("cycle_b", &["cycle_a", "m_root"]),
+        ("dangling", &["undefined"]),
+        ("downstream", &["cycle_b"]),
+        (
+            "goal",
+            &[
+                "z_root",
+                "completed_elsewhere",
+                "a_branch",
+                "m_root",
+                "z_root",
+            ],
+        ),
+        ("m_root", &[]),
+        ("self_cycle", &["self_cycle"]),
+        ("z_root", &["completed_elsewhere"]),
+    ] {
+        rules.technologies.insert(
+            key.into(),
+            ResearchDef {
+                era: Era::Classical,
+                cost: 137,
+                prerequisites: prerequisites.iter().map(|key| (*key).into()).collect(),
+                ..ResearchDef::default()
+            },
+        );
+    }
+    sim.game.world.era = Era::Ancient;
+    sim.game.systems.environment.speed_percent = 150;
+    let actor = sim.game.active_player;
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.technologies.insert("completed_elsewhere".into());
+    player.research.investments.insert("z_root".into(), 33);
+    player.research.overflow = 281;
+
+    let player = sim.game.players.get(actor).unwrap();
+    let view = research::planning::observe(&sim.rules, &sim.game, player);
+    let graph = &view.technologies;
+    assert!(
+        graph
+            .nodes
+            .keys()
+            .eq(["a_branch", "goal", "m_root", "z_root"])
+    );
+    assert_eq!(
+        graph.nodes["goal"].prerequisites,
+        ["z_root", "a_branch", "m_root", "z_root"],
+    );
+    assert!(graph.nodes["z_root"].prerequisites.is_empty());
+    assert_eq!(graph.nodes["z_root"].remaining_cost, 246 - 33);
+    assert_eq!(graph.overflow, 281);
+
+    let plan = graph.plan("goal").unwrap();
+    assert!(
+        plan.steps
+            .iter()
+            .map(|step| step.key.as_str())
+            .eq(["m_root", "a_branch", "z_root", "goal"]),
+    );
+    assert_eq!(plan.remaining_ordinary_cost, 4 * 246 - 33 - 281);
+    assert_eq!(
+        Some(plan),
+        research::planning::plan(&sim.rules, &sim.game, player, Technology, "goal"),
     );
 }
 
@@ -457,10 +533,15 @@ fn future_tree_destination_requires_all_unfinished_prerequisites_to_be_disclosed
     }
     let disclosed = sim.decision_frame().unwrap();
     assert!(disclosed.action_space().contains(&command));
-    let plan = tree(&disclosed, Technology).plan(key).unwrap();
+    let graph = tree(&disclosed, Technology);
+    let plan = graph.plan(key).unwrap();
     assert_eq!(plan.steps.last().unwrap().key, key);
     for required in parents.iter().chain(&hidden_ancestors) {
         assert!(plan.steps.iter().any(|step| step.key == *required));
+        assert_eq!(
+            graph.nodes[required].remaining_cost,
+            research::remaining_cost(&sim.rules, &sim.game, actor, Technology, required).unwrap(),
+        );
     }
     sim.execute(actor, command).unwrap();
     assert_eq!(

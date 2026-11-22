@@ -4,7 +4,7 @@ use super::ResearchKind;
 use crate::{
     model::{Era, Game, Key, Player},
     rng::Rng,
-    rules::Ruleset,
+    rules::{ResearchDef, Ruleset},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,7 +69,17 @@ pub fn resolve<'a>(
     kind: ResearchKind,
     key: &str,
 ) -> Option<Resolved<'a>> {
-    let d = kind.definitions(rules).get(key)?;
+    let definition = kind.definitions(rules).get(key)?;
+    resolve_definition(rules, game, kind, key, definition)
+}
+
+pub(super) fn resolve_definition<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    kind: ResearchKind,
+    key: &str,
+    definition: &'a ResearchDef,
+) -> Option<Resolved<'a>> {
     if rules.future_layout.contains(kind, key) {
         let n = game.research_layout.track(kind).get(key)?;
         Some(Resolved {
@@ -79,8 +89,8 @@ pub fn resolve<'a>(
         })
     } else {
         Some(Resolved {
-            cost: d.cost,
-            prerequisites: &d.prerequisites,
+            cost: definition.cost,
+            prerequisites: &definition.prerequisites,
             layer: None,
         })
     }
