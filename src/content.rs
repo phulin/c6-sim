@@ -535,9 +535,53 @@ pub fn stock_ruleset() -> Ruleset {
     crate::ordinary_content::install_building_effects(&mut rules);
     crate::city_economy::specialists::install(&mut rules);
     crate::culture::finalize_people_metadata(&mut rules);
+    install_resource_amenity_order(&mut rules);
     rules.unit_production_rules = crate::production_rules::catalog::compile(&rules);
     crate::unit_economy::install(&mut rules).expect("stock unit acquisition registry is valid");
     rules
+}
+
+fn install_resource_amenity_order(rules: &mut Ruleset) {
+    for (order, key) in [
+        "citrus",
+        "cocoa",
+        "coffee",
+        "cotton",
+        "diamonds",
+        "dyes",
+        "furs",
+        "gypsum",
+        "incense",
+        "ivory",
+        "jade",
+        "marble",
+        "mercury",
+        "pearls",
+        "salt",
+        "silk",
+        "silver",
+        "spices",
+        "sugar",
+        "tea",
+        "tobacco",
+        "truffles",
+        "whales",
+        "wine",
+        "jeans",
+        "perfume",
+        "cosmetics",
+        "toys",
+        "cinnamon",
+        "cloves",
+        "amber",
+        "olives",
+        "turtles",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rules.resources.get_mut(key).unwrap().amenity_order = Some(order as u32);
+    }
 }
 
 impl Ruleset {
@@ -1895,6 +1939,7 @@ fn add_improvements_resources(r: &mut Ruleset) {
             ResourceDef {
                 acquisition: ResourceAcquisition::Map,
                 amenity_cities: 4,
+                amenity_order: None,
                 name: name.into(),
                 class,
                 yields: output,

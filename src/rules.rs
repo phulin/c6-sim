@@ -601,6 +601,7 @@ impl Default for ResourceDef {
         Self {
             acquisition: ResourceAcquisition::Map,
             amenity_cities: 4,
+            amenity_order: None,
             name: String::new(),
             class: ResourceClass::default(),
             yields: Yields::ZERO,
@@ -628,6 +629,9 @@ pub struct ResourceDef {
     pub acquisition: ResourceAcquisition,
     #[serde(default = "default_amenity_cities")]
     pub amenity_cities: u32,
+    /// Tie order for empire-wide Amenity allocation when two awards have equal capacity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amenity_order: Option<u32>,
     pub name: String,
     pub class: ResourceClass,
     pub yields: Yields,

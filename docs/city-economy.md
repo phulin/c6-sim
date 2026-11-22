@@ -12,7 +12,7 @@ Policies can set a city focus, lock worked tiles, or set an exact specialist cou
 
 ## Amenities and bankruptcy
 
-Cities require one Amenity per two citizens, rounded up. The Palace, luxuries, infrastructure, policies and other installed effects contribute. War Weariness and some conditions reduce the balance. A connected luxury usually supplies one Amenity to each of up to four cities. The simulator allocates it to cities with the lowest balance first, processing luxury types by key. Duplicate copies are available for negotiation. [Gathering Storm Amenity Sources](https://www.civilopedia.net/en-US/gathering-storm/concepts/cities_17/)
+Cities require one Amenity per two citizens, rounded up. The Palace, luxuries, infrastructure, policies and other installed effects contribute. War Weariness and some conditions reduce the balance. A connected luxury usually supplies one Amenity to each of up to four cities. Perfume, Cinnamon and Cloves each cover up to six. Buenos Aires grants one Amenity to one city for each owned bonus resource type. Larger grants go first, with equal grants following resource definition order. Each grant starts with the cities that have the lowest balance from non-luxury sources and earlier grants. Tied cities keep their current order. Luxury Policy can activate extra copies, extending the grant and starting another pass through the same city list when needed. Duplicate copies are available for negotiation. [Gathering Storm Amenity Sources](https://www.civilopedia.net/en-US/gathering-storm/concepts/cities_17/)
 
 | Happiness | Net Amenities | Non-Food yields | Growth | Loyalty per owner activation |
 | --- | ---: | ---: | ---: | ---: |

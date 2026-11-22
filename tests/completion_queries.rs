@@ -741,6 +741,57 @@ fn luxury_allocation_tracks_operating_amenities_and_connected_sources() {
 }
 
 #[test]
+fn competing_stock_luxuries_allocate_larger_grants_first() {
+    let (rules, mut game, owner, _) = fixture();
+    let cities = [20, 30, 40, 50, 60, 70, 80].map(|plot| city(&mut game, owner, PlotId(plot)));
+    for (id, bonus) in cities.into_iter().zip([2, 2, 1, 0, 2, 2, 0]) {
+        game.cities.get_mut(id).unwrap().amenities_bonus = bonus;
+    }
+    let allocation = |game: &Game| cities.map(|id| query::luxury_amenities(&rules, game, id));
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .extend([("amber".into(), 1), ("diamonds".into(), 1)]);
+    assert_eq!(allocation(&game), [1, 1, 2, 2, 0, 0, 2]);
+
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .insert("perfume".into(), 1);
+    assert_eq!(allocation(&game), [1, 1, 3, 3, 1, 2, 3]);
+}
+
+#[test]
+fn competing_luxuries_keep_owner_order_and_prior_score_ties() {
+    let (mut rules, mut game, owner, _) = fixture();
+    let cities = [20, 30, 40].map(|plot| city(&mut game, owner, PlotId(plot)));
+    game.cities.get_mut(cities[0]).unwrap().amenities_bonus = 1;
+    let player = game.players.get_mut(owner).unwrap();
+    player.cities = [cities[2], cities[0], cities[1]].into();
+    for key in ["amber", "diamonds", "perfume"] {
+        rules.resources.get_mut(key).unwrap().amenity_cities = 1;
+        player.resources.insert(key.into(), 1);
+    }
+    let allocation = |game: &Game| cities.map(|id| query::luxury_amenities(&rules, game, id));
+    assert_eq!(allocation(&game), [0, 2, 1]);
+
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .remove("perfume");
+    assert_eq!(allocation(&game), [0, 1, 1]);
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .remove("diamonds");
+    assert_eq!(allocation(&game), [0, 0, 1]);
+}
+
+#[test]
 fn luxury_allocation_uses_earlier_type_grants_and_live_luxury_policy() {
     use c6_sim::congress::{Enactment, Resolution, Side, Target};
     use c6_sim::modifier::{Condition, Effect, Modifier, Target as ModifierTarget};
@@ -775,7 +826,7 @@ fn luxury_allocation_uses_earlier_type_grants_and_live_luxury_policy() {
     }
     let allocation = |game: &Game| cities.map(|id| query::luxury_amenities(&rules, game, id));
 
-    // Ceramics first raises the most needy city to a tie. Then Textiles uses CityId.
+    // Textiles and Ceramics each favor the city with the lowest current balance.
     assert_eq!(allocation(&game), [2, 1, 0]);
     game.systems.congress.active.push(Enactment {
         resolution: Resolution::LuxuryPolicy,
@@ -783,12 +834,105 @@ fn luxury_allocation_uses_earlier_type_grants_and_live_luxury_policy() {
         target: Target::Resource("ceramics".into()),
         expires: game.turn + 1,
     });
-    // Extra Ceramics copies make the other two cities the neediest for Textiles.
+    // The extra copy widens the Ceramics grant to two cities.
     assert_eq!(allocation(&game), [2, 1, 1]);
     game.systems.congress.active[0].side = Side::B;
     assert_eq!(allocation(&game), [1, 1, 0]);
     game.turn += 1;
     assert_eq!(allocation(&game), [2, 1, 0]);
+}
+
+#[test]
+fn luxury_policy_orders_expanded_grants_and_wraps_through_the_same_cities() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+
+    let (rules, mut game, owner, _) = fixture();
+    let cities = [20, 30, 40, 50, 60, 70, 80].map(|plot| city(&mut game, owner, PlotId(plot)));
+    let allocation = |game: &Game| cities.map(|id| query::luxury_amenities(&rules, game, id));
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .insert("diamonds".into(), 2);
+    assert_eq!(allocation(&game), [1, 1, 1, 1, 0, 0, 0]);
+    game.systems.congress.active.push(Enactment {
+        resolution: Resolution::LuxuryPolicy,
+        side: Side::A,
+        target: Target::Resource("diamonds".into()),
+        expires: game.turn + 1,
+    });
+    assert_eq!(allocation(&game), [2, 1, 1, 1, 1, 1, 1]);
+
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .resources
+        .extend([("amber".into(), 1), ("perfume".into(), 1)]);
+    assert_eq!(allocation(&game), [2, 3, 3, 3, 3, 2, 2]);
+}
+
+#[test]
+fn local_luxury_amenities_contribute_to_totals_but_stay_out_of_allocation_scores() {
+    let (mut rules, mut game, owner, _) = fixture();
+    let first_plot = PlotId(20);
+    let second_plot = PlotId(40);
+    let first = city(&mut game, owner, first_plot);
+    let second = city(&mut game, owner, second_plot);
+    let third = city(&mut game, owner, PlotId(80));
+    let adjacent = game.board.neighbors(first_plot)[0];
+    game.board.get_mut(adjacent).unwrap().resource = Some("amber".into());
+    game.board.get_mut(second_plot).unwrap().resource = Some("amber".into());
+    let bazaar = game.districts.insert(District {
+        city: second,
+        plot: PlotId(41),
+        kind: "commercial_hub".into(),
+        buildings: ["grand_bazaar".into()].into(),
+        ..Default::default()
+    });
+    game.cities.get_mut(second).unwrap().districts.push(bazaar);
+    rules.resources.get_mut("amber").unwrap().amenity_cities = 0;
+    rules.resources.get_mut("diamonds").unwrap().amenity_cities = 1;
+    let player = game.players.get_mut(owner).unwrap();
+    player.civilization = "maya".into();
+    let totals = |game: &Game| [first, second, third].map(|id| query::amenities(&rules, game, id));
+    assert_eq!(totals(&game), [0, 0, -1]);
+
+    let player = game.players.get_mut(owner).unwrap();
+    player.resources.insert("diamonds".into(), 1);
+    assert_eq!(totals(&game), [1, 0, -1]);
+    game.players.get_mut(owner).unwrap().cities.swap(0, 1);
+    assert_eq!(totals(&game), [0, 1, -1]);
+}
+
+#[test]
+fn buenos_aires_supplies_one_amenity_per_distinct_bonus_resource() {
+    use c6_sim::diplomacy::{CityState, CityStateCategory, CityStateIdentity};
+
+    let (rules, mut game, owner, _) = fixture();
+    let cities = [20, 40, 80].map(|plot| city(&mut game, owner, PlotId(plot)));
+    let state = game.players.insert(Player {
+        kind: PlayerKind::CityState,
+        alive: true,
+        ..Default::default()
+    });
+    game.systems.diplomacy.city_states.insert(
+        state,
+        CityState {
+            identity: CityStateIdentity::Other("buenos_aires".into()),
+            category: CityStateCategory::Industrial,
+            quests: Default::default(),
+        },
+    );
+    let player = game.players.get_mut(owner).unwrap();
+    player.envoys.insert(state, 3);
+    player
+        .resources
+        .extend([("wheat".into(), 2), ("rice".into(), 1)]);
+
+    assert_eq!(
+        cities.map(|id| query::luxury_amenities(&rules, &game, id)),
+        [1, 1, 0]
+    );
 }
 
 #[test]

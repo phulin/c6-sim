@@ -654,33 +654,22 @@ pub fn ordinary_building_housing(rules: &Ruleset, game: &Game, city: CityId) -> 
     crate::query::housing::subset_whole(rules, game, city, ordinary_building_housing_sources)
 }
 pub fn ordinary_building_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    building_amenities_with_regional(
-        rules,
-        game,
-        city,
-        regional_building_amenities(rules, game, city),
-    )
+    regional_building_amenities(rules, game, city) + local_luxury_amenities(rules, game, city)
 }
 
-pub(crate) fn building_amenities_with_regional(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    mut n: i32,
-) -> i32 {
-    for effect in building_effects(rules, game, city) {
-        if let AmenitiesPerLocalLuxuryType(amount) = effect {
-            n += amount
-                * crate::resources::city_connected_resource_types(
-                    rules,
-                    game,
-                    city,
-                    ResourceClass::Luxury,
-                )
-                .len() as i32;
-        }
+pub(crate) fn local_luxury_amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let per_type: i32 = building_effects(rules, game, city)
+        .filter_map(|effect| match effect {
+            AmenitiesPerLocalLuxuryType(amount) => Some(amount),
+            _ => None,
+        })
+        .sum();
+    if per_type == 0 {
+        return 0;
     }
-    n
+    per_type
+        * crate::resources::city_connected_resource_types(rules, game, city, ResourceClass::Luxury)
+            .len() as i32
 }
 pub fn ordinary_building_loyalty(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     building_effects(rules, game, city)

@@ -699,29 +699,35 @@ pub fn housing(r: &Ruleset, g: &Game, id: CityId) -> i32 {
     crate::query::housing::subset_whole(r, g, id, housing_sources)
 }
 pub fn amenities(r: &Ruleset, g: &Game, id: CityId) -> i32 {
-    let Some(c) = g.cities.get(id) else { return 0 };
-    let Some(p) = g.players.get(c.owner) else {
-        return 0;
+    let (regular, luxury) = amenity_sources(r, g, id);
+    regular + luxury
+}
+/// Regular Amenities and the Mayab luxury-adjacency grant, respectively.
+pub(crate) fn amenity_sources(r: &Ruleset, g: &Game, id: CityId) -> (i32, i32) {
+    let Some(c) = g.cities.get(id) else {
+        return (0, 0);
     };
-    let mut out = super::complete::amenities(r, g, id);
-    if has(r, p, Trait::Kupe) && crate::capital::has_palace(g, id) {
-        out += 1;
-    }
-    if has(r, p, Trait::Mayab) {
-        out += g
-            .board
+    let Some(p) = g.players.get(c.owner) else {
+        return (0, 0);
+    };
+    let regular = super::complete::amenities(r, g, id)
+        + i32::from(has(r, p, Trait::Kupe) && crate::capital::has_palace(g, id));
+    let luxury = if has(r, p, Trait::Mayab) {
+        g.board
             .neighbors(c.plot)
             .iter()
-            .filter(|id| {
+            .filter(|plot| {
                 g.board
-                    .get(**id)
+                    .get(**plot)
                     .and_then(|p| p.resource.as_ref())
                     .and_then(|k| r.resources.get(k))
                     .is_some_and(|d| d.class == ResourceClass::Luxury)
             })
-            .count() as i32;
-    }
-    out
+            .count() as i32
+    } else {
+        0
+    };
+    (regular, luxury)
 }
 pub fn can_work_mountains(r: &Ruleset, p: &Player) -> bool {
     has(r, p, Trait::Mita)

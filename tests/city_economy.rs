@@ -13,6 +13,10 @@ use c6_sim::{
     yields::Yields,
 };
 use std::{collections::BTreeSet, sync::Arc};
+
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
+
 fn fixture() -> (Ruleset, Game, PlayerId, CityId) {
     fixture_at_speed(GameSpeed::Standard)
 }
@@ -591,7 +595,7 @@ fn owner_turn_adds_amenity_and_other_growth_bonuses_before_housing() {
         sim.execute(actor, command).unwrap();
     }
     assert_eq!(query::city_yields(&sim.rules, &sim.game, city).food, 1065);
-    sim.execute(actor, EngineCommand::EndTurn).unwrap();
+    owner_activation::next_activation(&mut sim, actor);
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.population, 2);
     // 8.65 surplus at 140% adds 12.11 Food, leaving 0.11 after growth.

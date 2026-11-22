@@ -7,8 +7,8 @@ use crate::{
         RecipientKind, RecipientLocation, SpyOperationRecipient, TourismPolicyScope,
         UnitAcquisitionSource, WonderChannel, city_modifiers, city_policy_effects,
         live_suzerain_count, national_policy_yield_percent, national_policy_yields, plot_modifiers,
-        plot_policy_modifiers, policy_tourism_percents, spy_policy_adjustment,
-        wonder_plot_amenities,
+        plot_policy_modifiers, policy_tourism_percents, regional_building_amenities,
+        spy_policy_adjustment, wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -422,11 +422,13 @@ pub fn housing(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
 pub fn amenities(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let wonder = city_modifiers(rules, game, city, WonderChannel::Amenities);
     crate::query::apply_percent(
-        amenities_without_modifiers(rules, game, city, None).saturating_add(wonder.add.amenities),
+        amenities_without_luxuries_or_modifiers(rules, game, city, None)
+            .saturating_add(local_luxury_amenities(rules, game, city))
+            .saturating_add(wonder.add.amenities),
         wonder.percent.amenities,
     )
 }
-pub(crate) fn amenities_without_modifiers(
+pub(crate) fn amenities_without_luxuries_or_modifiers(
     rules: &Ruleset,
     game: &Game,
     city: CityId,
@@ -489,10 +491,7 @@ pub(crate) fn amenities_without_modifiers(
         n += wonder_plot_amenities(rules, game, city, source, key, definition);
     }
     n + infrastructure_amenities(rules, game, city)
-        + regional_buildings.map_or_else(
-            || ordinary_building_amenities(rules, game, city),
-            |regional| building_amenities_with_regional(rules, game, city, regional),
-        )
+        + regional_buildings.unwrap_or_else(|| regional_building_amenities(rules, game, city))
 }
 pub fn wonder_plot(game: &Game, city: CityId, key: &str) -> Option<PlotId> {
     if game.world.wonders.get(key) != Some(&city) {
