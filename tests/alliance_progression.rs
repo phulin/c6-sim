@@ -76,18 +76,14 @@ fn advance(sim: &mut Simulator) {
 
 fn negotiate(sim: &mut Simulator, terms: Terms) {
     let offer = sim.game.systems.diplomacy.offers.len() as u32;
-    d::apply_checked(
-        &sim.rules,
-        &mut sim.game,
-        A,
-        Command::Propose {
-            target: B,
-            give: terms.clone(),
-            receive: terms,
-            duration: 30,
-        },
-    )
-    .unwrap();
+    let proposal = d::legal_commands(&sim.rules, &sim.game, A)
+        .into_iter()
+        .find(|command| {
+            matches!(command, Command::Propose { target: B, give, receive, .. }
+                if *give == terms && *receive == terms)
+        })
+        .expect("the treaty can be proposed at the current Game Speed");
+    d::apply_checked(&sim.rules, &mut sim.game, A, proposal).unwrap();
     d::apply_checked(
         &sim.rules,
         &mut sim.game,
