@@ -1,8 +1,8 @@
 use super::*;
 use crate::modifier::{
-    DistrictYieldChannel, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
+    DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
     Operation, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteContext,
-    Value, city_district_yields,
+    Value, YieldChannel, city_district_yields,
 };
 use crate::rules::Domain;
 use std::sync::LazyLock;
@@ -13,8 +13,8 @@ const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier); 3] = [
         DistrictYieldModifier {
             recipient: DistrictYieldRecipient::OperationalFamilies(&["commercial_hub", "harbor"]),
             operation: DistrictYieldOperation::CopyAdjacency {
-                source: DistrictYieldChannel::Gold,
-                target: DistrictYieldChannel::Science,
+                source: YieldChannel::Gold,
+                target: YieldChannel::Science,
             },
         },
     ),
@@ -23,8 +23,8 @@ const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier); 3] = [
         DistrictYieldModifier {
             recipient: DistrictYieldRecipient::OperationalFamilies(&["campus"]),
             operation: DistrictYieldOperation::CopyAdjacency {
-                source: DistrictYieldChannel::Science,
-                target: DistrictYieldChannel::Production,
+                source: YieldChannel::Science,
+                target: YieldChannel::Production,
             },
         },
     ),

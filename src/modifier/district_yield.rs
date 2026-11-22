@@ -1,4 +1,4 @@
-use super::{Rule, Value, Values};
+use super::{Rule, Value, Values, YieldChannel};
 use crate::{
     civilization::{ContentKind, infrastructure},
     model::{City, Game},
@@ -17,46 +17,12 @@ pub(crate) enum DistrictYieldRecipient {
     UnpillagedSpecialty,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum DistrictYieldChannel {
-    Food,
-    Production,
-    Gold,
-    Science,
-    Culture,
-    Faith,
-}
-
-impl DistrictYieldChannel {
-    fn amount(self, yields: Yields) -> i32 {
-        match self {
-            Self::Food => yields.food,
-            Self::Production => yields.production,
-            Self::Gold => yields.gold,
-            Self::Science => yields.science,
-            Self::Culture => yields.culture,
-            Self::Faith => yields.faith,
-        }
-    }
-
-    fn value(self, amount: i32) -> Value {
-        match self {
-            Self::Food => Value::Food(amount),
-            Self::Production => Value::Production(amount),
-            Self::Gold => Value::Gold(amount),
-            Self::Science => Value::Science(amount),
-            Self::Culture => Value::Culture(amount),
-            Self::Faith => Value::Faith(amount),
-        }
-    }
-}
-
 /// An additional yield equal to the selected live adjacency yield.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DistrictAdjacencyYieldCopy {
-    pub source: DistrictYieldChannel,
-    pub target: DistrictYieldChannel,
+    pub source: YieldChannel,
+    pub target: YieldChannel,
 }
 
 impl DistrictAdjacencyYieldCopy {
@@ -70,8 +36,8 @@ pub(crate) enum DistrictYieldOperation {
     Add(Value),
     /// Adds a copy of the current adjacency without changing the source yield.
     CopyAdjacency {
-        source: DistrictYieldChannel,
-        target: DistrictYieldChannel,
+        source: YieldChannel,
+        target: YieldChannel,
     },
 }
 
@@ -87,8 +53,8 @@ impl DistrictYieldOperation {
 }
 
 pub(crate) const COAL_PLANT_ADJACENCY: DistrictAdjacencyYieldCopy = DistrictAdjacencyYieldCopy {
-    source: DistrictYieldChannel::Production,
-    target: DistrictYieldChannel::Production,
+    source: YieldChannel::Production,
+    target: YieldChannel::Production,
 };
 
 /// The caller supplies an operating building and its host's current adjacency.

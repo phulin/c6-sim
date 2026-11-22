@@ -72,6 +72,265 @@ fn add_power_test_district(
 }
 
 #[test]
+fn coal_plant_copies_its_operating_hosts_live_adjacency() {
+    use c6_sim::{
+        modifier::{DistrictAdjacencyYieldCopy, Operation, Value, YieldChannel},
+        production::ConstructionStatus,
+        query::{city_yields, district_adjacency},
+        rules::BuildingDef,
+    };
+
+    let (mut rules, mut game, owner, city, original) = fixture();
+    // Isolate adjacency from the additional citizen slot supplied by the plant.
+    rules
+        .buildings
+        .get_mut("coal_power_plant")
+        .unwrap()
+        .specialist_slots = 0;
+    let center = game.districts.get_mut(original).unwrap();
+    center.kind = "city_center".into();
+    center.buildings = Default::default();
+    let state = game.cities.get_mut(city).unwrap();
+    state.loyalty = 100;
+    state.amenities_bonus = 3;
+    let plot = PlotId(4);
+    let nearby = game.board.neighbors(plot);
+    for tile in std::iter::once(plot).chain(nearby.iter().copied()) {
+        *game.board.get_mut(tile).unwrap() = Plot::default();
+    }
+    let industry = add_power_test_district(&mut game, city, plot, "industrial_zone", None);
+    game.board.get_mut(nearby[0]).unwrap().improvement = Some(Improvement {
+        kind: "quarry".into(),
+        pillaged: false,
+    });
+    add_power_test_district(&mut game, city, nearby[1], "commercial_hub", None);
+    add_power_test_district(&mut game, city, PlotId(1), "campus", Some("research_lab"));
+
+    assert_eq!(
+        district_adjacency(&rules, &game, plot, "industrial_zone").production,
+        100
+    );
+    let baseline = city_yields(&rules, &game, city);
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    game.districts
+        .get_mut(industry)
+        .unwrap()
+        .buildings
+        .install("coal_power_plant".into());
+    assert_eq!(effective_power(&rules, &game, city).supplied, 0);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 100);
+    assert_eq!(
+        city_yields(&rules, &game, city).production - baseline.production,
+        100
+    );
+
+    let player = game.players.get_mut(owner).unwrap();
+    player.civilization = "germany".into();
+    player
+        .leader
+        .clone_from(&rules.civilizations["germany"].default_leader);
+    player.civics.insert("guilds".into());
+    player.policies.insert("craftsmen".into());
+    game.districts.get_mut(industry).unwrap().kind = "hansa".into();
+    assert_eq!(
+        district_adjacency(&rules, &game, plot, "hansa").production,
+        500
+    );
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 500);
+
+    game.districts
+        .get_mut(industry)
+        .unwrap()
+        .buildings
+        .set_pillaged("coal_power_plant", true);
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    let host = game.districts.get_mut(industry).unwrap();
+    host.buildings.set_pillaged("coal_power_plant", false);
+    host.pillaged = true;
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    let host = game.districts.get_mut(industry).unwrap();
+    host.pillaged = false;
+    host.construction = ConstructionStatus::Placed;
+    assert_eq!(city_yield_adjustment(&rules, &game, city), Yields::ZERO);
+    game.districts.get_mut(industry).unwrap().construction = ConstructionStatus::Complete;
+
+    let other = game
+        .players
+        .iter()
+        .find_map(|(id, player)| (id != owner && player.kind == PlayerKind::Major).then_some(id))
+        .unwrap();
+    c6_sim::engine::transfer_city(&rules, &mut game, city, other).unwrap();
+    assert_eq!(
+        game.districts.get(industry).unwrap().kind,
+        "industrial_zone"
+    );
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 100);
+
+    let authored = &mut rules
+        .buildings
+        .get_mut("coal_power_plant")
+        .unwrap()
+        .modifier_rules[0];
+    authored.operations = vec![Operation::Add(Value::DistrictAdjacencyYieldCopy(
+        DistrictAdjacencyYieldCopy {
+            source: YieldChannel::Production,
+            target: YieldChannel::Science,
+        },
+    ))];
+    let bonus = city_yield_adjustment(&rules, &game, city);
+    assert_eq!((bonus.production, bonus.science), (0, 100));
+
+    let mut legacy = serde_json::to_value(&rules.buildings["coal_power_plant"]).unwrap();
+    legacy.as_object_mut().unwrap().remove("modifier_rules");
+    let legacy: BuildingDef = serde_json::from_value(legacy).unwrap();
+    rules.buildings.insert("coal_power_plant".into(), legacy);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 100);
+
+    game.players
+        .get_mut(other)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 1);
+    on_player_turn(&rules, &mut game, other);
+    assert!(effective_power(&rules, &game, city).is_powered());
+    let bonus = city_yield_adjustment(&rules, &game, city);
+    assert_eq!((bonus.production, bonus.science), (100, 500));
+}
+
+#[test]
+fn coal_plant_adjacency_offsets_competing_regional_plant_production() {
+    let (mut rules, mut game, owner, city, industry) = fixture();
+    let city_plot = game.cities.get(city).unwrap().plot;
+    *game.board.get_mut(city_plot).unwrap() = Plot {
+        city: Some(city),
+        district: Some(industry),
+        owner: Some(owner),
+        ..Plot::default()
+    };
+    game.districts.get_mut(industry).unwrap().buildings = Default::default();
+    let neighbors = game.board.neighbors(city_plot);
+    for &plot in &neighbors {
+        *game.board.get_mut(plot).unwrap() = Plot::default();
+    }
+    add_power_test_district(&mut game, city, neighbors[0], "aqueduct", None);
+    let source = game.cities.insert(City {
+        owner,
+        plot: neighbors[1],
+        ..City::default()
+    });
+    add_power_test_district(
+        &mut game,
+        source,
+        neighbors[1],
+        "industrial_zone",
+        Some("oil_power_plant"),
+    );
+    assert_eq!(regional_yields(&rules, &game, city).production, 300);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 300);
+
+    let copy = rules.buildings["coal_power_plant"].modifier_rules[0].clone();
+    rules
+        .buildings
+        .get_mut("workshop")
+        .unwrap()
+        .modifier_rules
+        .push(copy);
+    game.districts
+        .get_mut(industry)
+        .unwrap()
+        .buildings
+        .install("workshop".into());
+    assert_eq!(regional_yields(&rules, &game, city).production, 300);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 600);
+
+    game.districts
+        .get_mut(industry)
+        .unwrap()
+        .buildings
+        .install("coal_power_plant".into());
+    let adjacency =
+        c6_sim::query::district_adjacency(&rules, &game, city_plot, "industrial_zone").production;
+    assert_eq!(adjacency, 300);
+    assert_eq!(regional_yields(&rules, &game, city).production, 0);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 600);
+
+    game.cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .retain(|&id| id != industry);
+    assert_eq!(regional_yields(&rules, &game, city).production, 300);
+    assert_eq!(city_yield_adjustment(&rules, &game, city).production, 300);
+}
+
+#[test]
+fn coal_plant_bonus_requires_an_additive_host_adjacency_rule() {
+    use c6_sim::{
+        modifier::{
+            DistrictAdjacencyYieldCopy, Operation, RecipientCondition, RecipientKind, Rule, Value,
+            YieldChannel,
+        },
+        validation::validate_game,
+    };
+
+    let rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let copy = Value::DistrictAdjacencyYieldCopy(DistrictAdjacencyYieldCopy {
+        source: YieldChannel::Production,
+        target: YieldChannel::Production,
+    });
+    let stock = Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::SameCity],
+        operations: vec![Operation::Add(copy)],
+    };
+    assert_eq!(
+        rules.buildings["coal_power_plant"].modifier_rules,
+        std::slice::from_ref(&stock)
+    );
+    let authored = serde_json::to_string(&rules).unwrap();
+    validate_game(&serde_json::from_str(&authored).unwrap(), &game).unwrap();
+
+    for rule in [
+        Rule {
+            recipient: RecipientKind::District,
+            ..stock.clone()
+        },
+        Rule {
+            conditions: vec![],
+            ..stock.clone()
+        },
+        Rule {
+            conditions: vec![
+                RecipientCondition::SameCity,
+                RecipientCondition::SourceCityPowered,
+            ],
+            ..stock.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(copy)],
+            ..stock.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::Production(100)), Operation::Add(copy)],
+            ..stock.clone()
+        },
+    ] {
+        let mut invalid = rules.clone();
+        invalid
+            .buildings
+            .get_mut("coal_power_plant")
+            .unwrap()
+            .modifier_rules = vec![rule];
+        assert!(
+            validate_game(&invalid, &game)
+                .unwrap_err()
+                .contains("invalid building modifier: coal_power_plant: host district adjacency")
+        );
+    }
+}
+
+#[test]
 fn stock_powered_building_yields_and_loads_match_the_installed_rules() {
     use c6_sim::modifier::{Operation::Add, RecipientCondition::*, RecipientKind, Rule, Value::*};
 
