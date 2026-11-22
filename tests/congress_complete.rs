@@ -1,16 +1,24 @@
 //! Independent approximate public-profile Congress lifecycle tests; no native parity claim.
 use c6_sim::{
+    action_space,
     congress::{self as c, *},
     content::stock_ruleset,
+    engine::{Command as EngineCommand, Simulator},
     ids::*,
     model::*,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
+    systems::SystemCommand,
 };
+use std::sync::Arc;
 fn fixture() -> (c6_sim::rules::Ruleset, Game) {
+    fixture_with_speed(GameSpeed::Standard)
+}
+fn fixture_with_speed(game_speed: GameSpeed) -> (c6_sim::rules::Ruleset, Game) {
     let rules = stock_ruleset();
     let mut game = new_game(
         &rules,
         GameConfig {
+            game_speed,
             major_players: 3,
             city_states: 0,
             barbarians: false,
@@ -109,6 +117,73 @@ fn special_ballots_spend_actual_favor_and_expose_every_integer_count() {
         serde_json::to_string(&game).unwrap(),
         serde_json::to_string(&replay).unwrap()
     );
+}
+#[test]
+fn special_ballot_price_bounds_and_refunds_follow_saved_speed() {
+    let sponsor = PlayerId(0);
+    let actor = PlayerId(1);
+    let other = PlayerId(2);
+    for (speed, cost) in [(GameSpeed::Quick, 6), (GameSpeed::Marathon, 30)] {
+        let (rules, mut game) = fixture_with_speed(speed);
+        c::disaster(&mut game, sponsor);
+        command(
+            &rules,
+            &mut game,
+            0,
+            EmergencyCommand::Propose { opportunity: 0 },
+        );
+        assert_eq!(game.players.get(sponsor).unwrap().diplomatic_favor, 970);
+        game.active_player = actor;
+        game.players.get_mut(actor).unwrap().diplomatic_favor = cost;
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let ballot = |approve, votes| {
+            EngineCommand::System(SystemCommand::Congress(Command::Emergency(
+                EmergencyCommand::Vote {
+                    competition: 0,
+                    approve,
+                    votes,
+                },
+            )))
+        };
+        let frame = sim.decision_frame().unwrap();
+        let json = serde_json::to_string(frame.observation()).unwrap();
+        let observation: c6_sim::visibility::Observation = serde_json::from_str(&json).unwrap();
+        let options = &observation.domains.congress.as_ref().unwrap().invitations[0];
+        assert_eq!(options.max_votes, 2);
+        assert_eq!(options.price.cost(2), i64::from(cost));
+        let space = action_space::from_observation(&sim.rules, &observation);
+        for (count, accepted) in [(0, false), (1, true), (2, true), (3, false)] {
+            assert_eq!(space.contains(&ballot(false, count)), accepted);
+            assert_eq!(sim.validate(actor, &ballot(false, count)).is_ok(), accepted);
+        }
+        assert!(sim.execute(actor, ballot(false, 3)).is_err());
+        assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, cost);
+        sim.execute(actor, ballot(false, 2)).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, 0);
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let mut invalid = replay.game.clone();
+        let saved_ballot = invalid.systems.congress.competitions[0]
+            .ballots
+            .get_mut(&actor)
+            .unwrap();
+        assert_eq!((saved_ballot.cost, saved_ballot.favor_before), (cost, cost));
+        saved_ballot.cost -= 1;
+        assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
+        for state in [&mut sim, &mut replay] {
+            state.game.active_player = other;
+            state.execute(other, ballot(true, 3)).unwrap();
+            assert!(state.game.systems.congress.competitions[0].started);
+            assert_eq!(
+                state.game.players.get(actor).unwrap().diplomatic_favor,
+                cost
+            );
+        }
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+    }
 }
 #[test]
 fn full_aid_domain_conserves_gold_for_unsampled_fixed_point_contribution() {

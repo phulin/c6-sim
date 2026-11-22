@@ -272,6 +272,7 @@ impl ActionSpace {
                     },
                     favor,
                     abstain: true,
+                    price: ballot.price,
                 }),
                 Availability::Known,
                 vec![Obligation::Congress],

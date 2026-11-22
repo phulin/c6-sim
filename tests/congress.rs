@@ -1,19 +1,24 @@
 use c6_sim::{
+    action_space,
     congress::{self as c, *},
     content::stock_ruleset,
     engine::{Command as EngineCommand, Simulator},
     ids::*,
     model::*,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
 };
 use std::{collections::BTreeMap, sync::Arc};
 fn fixture() -> (Ruleset, Game) {
+    fixture_with_speed(GameSpeed::Standard)
+}
+fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     let r = stock_ruleset();
     let mut g = new_game(
         &r,
         GameConfig {
+            game_speed,
             major_players: 3,
             city_states: 0,
             barbarians: false,
@@ -106,12 +111,116 @@ fn explicit_ballots_increasing_cost_refunds_and_outcome_target_tally() {
     );
 }
 #[test]
+fn regular_ballot_price_survives_observation_and_snapshot_round_trips() {
+    let actor = PlayerId(0);
+    for (speed, cost) in [
+        (GameSpeed::Online, 50),
+        (GameSpeed::Quick, 67),
+        (GameSpeed::Epic, 150),
+        (GameSpeed::Marathon, 300),
+    ] {
+        let (r, mut g) = fixture_with_speed(speed);
+        g.turn = 1;
+        g.players.get_mut(actor).unwrap().diplomatic_favor = cost;
+        session(&mut g, Resolution::DiplomaticVictory);
+        let mut sim = Simulator::new(Arc::new(r), g).unwrap();
+        let ballot = |votes| {
+            EngineCommand::System(SystemCommand::Congress(Command::Vote {
+                agenda: 0,
+                side: Side::A,
+                target: Target::Player(actor),
+                votes,
+            }))
+        };
+        let frame = sim.decision_frame().unwrap();
+        let json = serde_json::to_string(frame.observation()).unwrap();
+        let observation: c6_sim::visibility::Observation = serde_json::from_str(&json).unwrap();
+        let options = &observation.domains.congress.as_ref().unwrap().ballots[0];
+        assert_eq!(options.max_votes, 5);
+        assert_eq!(options.price.cost(1), 0);
+        assert_eq!(options.price.cost(5), i64::from(cost));
+        let space = action_space::from_observation(&sim.rules, &observation);
+        for (count, accepted) in [(0, false), (1, true), (5, true), (6, false)] {
+            assert_eq!(space.contains(&ballot(count)), accepted);
+            assert_eq!(sim.validate(actor, &ballot(count)).is_ok(), accepted);
+        }
+        assert!(sim.execute(actor, ballot(6)).is_err());
+        assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, cost);
+        sim.execute(actor, ballot(5)).unwrap();
+        assert_eq!(sim.game.players.get(actor).unwrap().diplomatic_favor, 0);
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let mut invalid = replay.game.clone();
+        let saved_ballot = invalid.systems.congress.session.as_mut().unwrap().agenda[0]
+            .ballots
+            .get_mut(&actor)
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        assert_eq!((saved_ballot.cost, saved_ballot.favor_before), (cost, cost));
+        saved_ballot.cost -= 1;
+        assert!(Simulator::new(sim.rules.clone(), invalid).is_err());
+        for state in [&mut sim, &mut replay] {
+            vote(
+                &state.rules,
+                &mut state.game,
+                1,
+                Side::A,
+                Target::Player(PlayerId(1)),
+                6,
+            );
+            vote(
+                &state.rules,
+                &mut state.game,
+                2,
+                Side::B,
+                Target::Player(PlayerId(2)),
+                2,
+            );
+            assert_eq!(
+                state.game.players.get(actor).unwrap().diplomatic_favor,
+                cost / 2
+            );
+            assert_eq!(
+                state
+                    .game
+                    .players
+                    .get(PlayerId(2))
+                    .unwrap()
+                    .diplomatic_favor,
+                1000
+            );
+        }
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+    }
+}
+#[test]
+fn very_fast_custom_game_speed_keeps_paid_ballots_positive() {
+    let (_, mut g) = fixture();
+    g.systems.environment.speed_percent = 1;
+    let price = VotePrice::for_game(&g);
+    assert_eq!(price.cost(2), 1);
+    assert_eq!(price.max_votes(0), 1);
+    let max = price.max_votes(i32::MAX);
+    assert!(price.affordable_cost(max, i32::MAX).is_some());
+    assert!(price.affordable_cost(max + 1, i32::MAX).is_none());
+    g.systems.environment.speed_percent = 0;
+    assert_eq!(VotePrice::for_game(&g), VotePrice::default());
+}
+#[test]
 fn deterministic_ties_expiry_and_pure_legal_space() {
     let (r, mut g) = fixture();
     session(&mut g, Resolution::MilitaryAdvisory);
     let before = g.rng.gameplay.state;
     let o = ballot_options(&r, &g, PlayerId(0));
     assert!(o[0].max_votes > 10);
+    let standard = serde_json::to_value(&o[0]).unwrap();
+    assert!(standard.get("price").is_none());
+    let imported: c::BallotOptions = serde_json::from_value(standard).unwrap();
+    assert_eq!(imported.price.cost(4), vote_cost(4));
     assert!(!c::legal_commands(&r, &g, PlayerId(0)).is_empty());
     assert_eq!(before, g.rng.gameplay.state);
     g.players.get_mut(PlayerId(0)).unwrap().diplomatic_favor = 100;

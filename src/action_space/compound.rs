@@ -1,5 +1,6 @@
 use super::{Knowledge, NameConstraint, pick};
 use crate::{
+    congress::VotePrice,
     diplomacy::{AllianceKind, CasusBelli, Terms, WorkTransfer},
     ids::*,
     rng::Rng,
@@ -137,6 +138,8 @@ pub struct BallotOptions {
     pub votes: Quantity,
     pub favor: i32,
     pub abstain: bool,
+    #[serde(default, skip_serializing_if = "VotePrice::is_standard")]
+    pub price: VotePrice,
 }
 impl BallotOptions {
     pub fn contains(&self, c: &crate::congress::Command) -> bool {
@@ -150,8 +153,10 @@ impl BallotOptions {
                 *agenda == self.agenda
                     && self.targets.contains(target)
                     && self.votes.contains(*votes)
-                    && *votes > 0
-                    && crate::congress::vote_cost(*votes) <= i64::from(self.favor)
+                    && self
+                        .price
+                        .affordable_cost(*votes, self.favor.max(0))
+                        .is_some()
             }
             crate::congress::Command::Abstain { agenda } => self.abstain && *agenda == self.agenda,
             _ => false,

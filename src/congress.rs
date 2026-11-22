@@ -89,11 +89,61 @@ pub struct BallotOptions {
     pub resolution: Resolution,
     pub targets: Vec<Target>,
     pub max_votes: u32,
+    #[serde(default, skip_serializing_if = "VotePrice::is_standard")]
+    pub price: VotePrice,
 }
+/// The complete Diplomatic Favor price of a ballot at the saved game speed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct VotePrice(u32);
+
+impl Default for VotePrice {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl VotePrice {
+    pub fn for_game(game: &Game) -> Self {
+        Self(crate::environment::speed_percent(game))
+    }
+
+    pub(crate) fn is_standard(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn cost(self, votes: u32) -> i64 {
+        if votes <= 1 {
+            return 0;
+        }
+        let standard = 5 * u128::from(votes) * u128::from(votes - 1);
+        let scaled = standard * u128::from(self.0.max(1)) / 100;
+        i64::try_from(scaled.max(1)).unwrap_or(i64::MAX)
+    }
+
+    pub fn affordable_cost(self, votes: u32, favor: i32) -> Option<i32> {
+        let cost = i32::try_from(self.cost(votes)).ok()?;
+        (votes > 0 && cost <= favor).then_some(cost)
+    }
+
+    pub fn max_votes(self, favor: i32) -> u32 {
+        let favor = favor.max(0);
+        let (mut low, mut high) = (0, u32::MAX);
+        while low < high {
+            let middle = high - (high - low) / 2;
+            if self.affordable_cost(middle, favor).is_some() {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        low
+    }
+}
+
+/// Standard-speed compatibility quote. Use `VotePrice::for_game` for a match.
 pub fn vote_cost(votes: u32) -> i64 {
-    i64::from(votes)
-        .saturating_mul(i64::from(votes.saturating_sub(1)))
-        .saturating_mul(5)
+    VotePrice::default().cost(votes)
 }
 fn majors(game: &Game) -> Vec<PlayerId> {
     game.players
@@ -109,14 +159,9 @@ pub fn ballot_options(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Ball
     if !s.participants.contains(&actor) {
         return vec![];
     }
-    let favor = game
-        .players
-        .get(actor)
-        .map_or(0, |p| p.diplomatic_favor.max(0));
-    let mut max = 1;
-    while vote_cost(max + 1) <= i64::from(favor) {
-        max += 1;
-    }
+    let favor = game.players.get(actor).map_or(0, |p| p.diplomatic_favor);
+    let price = VotePrice::for_game(game);
+    let max_votes = price.max_votes(favor);
     s.agenda
         .iter()
         .enumerate()
@@ -125,7 +170,8 @@ pub fn ballot_options(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Ball
             agenda: i,
             resolution: a.resolution,
             targets: targets(rules, game, a.resolution),
-            max_votes: max,
+            max_votes,
+            price,
         })
         .collect()
 }
@@ -189,9 +235,12 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             target,
             votes,
         } => {
+            let price = VotePrice::for_game(game);
             let p = game.players.get_mut(actor).unwrap();
-            let before = p.diplomatic_favor;
-            let cost = vote_cost(votes) as i32;
+            let before = p.diplomatic_favor.max(0);
+            let cost = price
+                .affordable_cost(votes, before)
+                .expect("validated Congress vote is affordable");
             p.diplomatic_favor -= cost;
             (
                 agenda,
@@ -518,6 +567,7 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     out
 }
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
+    let price = VotePrice::for_game(game);
     if let Some(s) = &game.systems.congress.session {
         if s.opened > game.turn
             || s.agenda.is_empty()
@@ -545,9 +595,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     return Err("Congress ballot by nonparticipant".into());
                 }
                 if let Some(b) = b
-                    && (b.votes == 0
-                        || vote_cost(b.votes) != i64::from(b.cost)
-                        || b.cost > b.favor_before
+                    && (price.affordable_cost(b.votes, b.favor_before) != Some(b.cost)
                         || !stored_target_valid(rules, game, a.resolution, &b.target))
                 {
                     return Err("invalid persisted Congress ballot".into());

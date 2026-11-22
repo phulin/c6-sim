@@ -1,5 +1,6 @@
 //! Complete scalar decision domains copied into an actor's observation.
 //! No sampler or hidden Game reference belongs in this transport.
+use super::VotePrice;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,8 +19,10 @@ impl AidOptions {
 pub struct InvitationOptions {
     pub competition: usize,
     /// Both approval outcomes are available, with each integer vote count in
-    /// 1..=max_votes and the shared Congress vote_cost schedule.
+    /// 1..=max_votes.
     pub max_votes: u32,
+    #[serde(default, skip_serializing_if = "VotePrice::is_standard")]
+    pub price: VotePrice,
 }
 impl InvitationOptions {
     pub fn contains_votes(&self, votes: u32) -> bool {
@@ -43,6 +46,7 @@ mod tests {
         let invitation = InvitationOptions {
             competition: 0,
             max_votes: 18,
+            price: VotePrice::default(),
         };
         assert!(invitation.contains_votes(13));
         assert!(!invitation.contains_votes(0));
@@ -113,14 +117,8 @@ pub fn observe(
         ballots: super::ballot_options(rules, game, actor),
         ..observe_movement(game, actor)
     };
-    let favor = game
-        .players
-        .get(actor)
-        .map_or(0, |p| p.diplomatic_favor.max(0));
-    let mut max_votes = 1;
-    while super::vote_cost(max_votes + 1) <= i64::from(favor) {
-        max_votes += 1;
-    }
+    let price = VotePrice::for_game(game);
+    let mut max_votes = None;
     for (competition, c) in game.systems.congress.competitions.iter().enumerate() {
         if super::validate_emergency(
             game,
@@ -132,9 +130,14 @@ pub fn observe(
         )
         .is_ok()
         {
+            let max_votes = *max_votes.get_or_insert_with(|| {
+                let favor = game.players.get(actor).map_or(0, |p| p.diplomatic_favor);
+                price.max_votes(favor)
+            });
             view.invitations.push(InvitationOptions {
                 competition,
                 max_votes,
+                price,
             });
         }
         if !c.kind.aid() {

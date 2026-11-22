@@ -52,6 +52,7 @@ fn ballot_all_sides_targets_and_affordable_vote_counts() {
         votes: Quantity { min: 1, max: 101 },
         favor: 50_500,
         abstain: true,
+        price: Default::default(),
     };
     assert!(options.contains(&C::Vote {
         agenda: 3,
@@ -576,6 +577,7 @@ fn parameterized_congress_emergencies_and_unicode_band_names_are_complete() {
     let invitation = ActionFamily::CongressInvitation(c6_sim::congress::InvitationOptions {
         competition: 4,
         max_votes: 100,
+        price: Default::default(),
     });
     assert!(
         invitation.contains(&Command::System(S::Congress(C::Emergency(E::Vote {

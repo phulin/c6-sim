@@ -435,13 +435,13 @@ pub(super) fn validate_emergency(
                     join: false,
                 },
             )?;
-            if votes == 0
-                || vote_cost(votes)
-                    > i64::from(
-                        game.players
-                            .get(actor)
-                            .map_or(0, |p| p.diplomatic_favor.max(0)),
-                    )
+            let favor = game
+                .players
+                .get(actor)
+                .map_or(0, |p| p.diplomatic_favor.max(0));
+            if VotePrice::for_game(game)
+                .affordable_cost(votes, favor)
+                .is_none()
             {
                 return Err("invalid or unaffordable emergency votes".into());
             }
@@ -561,9 +561,12 @@ pub(super) fn apply_emergency(
     events
 }
 fn vote_emergency(game: &mut Game, actor: PlayerId, index: usize, approve: bool, votes: u32) {
+    let price = VotePrice::for_game(game);
     let p = game.players.get_mut(actor).unwrap();
-    let favor_before = p.diplomatic_favor;
-    let cost = vote_cost(votes) as i32;
+    let favor_before = p.diplomatic_favor.max(0);
+    let cost = price
+        .affordable_cost(votes, favor_before)
+        .expect("validated Special Session vote is affordable");
     p.diplomatic_favor -= cost;
     let c = &mut game.systems.congress.competitions[index];
     c.responses.insert(actor, approve);
@@ -995,6 +998,7 @@ pub(super) fn legal_emergency(game: &Game, actor: PlayerId) -> Vec<EmergencyComm
     commands
 }
 pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
+    let price = VotePrice::for_game(game);
     for opportunity in &game.systems.congress.opportunities {
         if !game.players.contains(opportunity.kind.victim())
             || opportunity
@@ -1016,9 +1020,7 @@ pub(super) fn validate_emergency_state(game: &Game) -> Result<(), String> {
             })
             || c.ballots.iter().any(|(id, b)| {
                 c.responses.get(id) != Some(&b.approve)
-                    || b.votes == 0
-                    || vote_cost(b.votes) != i64::from(b.cost)
-                    || b.cost > b.favor_before
+                    || price.affordable_cost(b.votes, b.favor_before) != Some(b.cost)
             })
             || c.started && c.deadline == 0
         {
