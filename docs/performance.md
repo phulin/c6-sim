@@ -544,6 +544,58 @@ median was 22.356 seconds (22.350–22.584). Both builds produced matching CLI
 summaries and byte-identical final in-memory snapshots for those games and a
 900-action 48×32 Renaissance start. The snapshots include all RNG streams.
 
+## Infrastructure lookup during observation
+
+```sh
+cargo build --locked --release --bin c6-sim --example query_bench
+taskset -c 1 target/release/examples/query_bench 120
+taskset -c 1 target/release/examples/query_bench 120 --construction
+taskset -c 1 target/release/c6-sim --seed 1 --turns 50 --width 24 --height 16 --players 2 --city-states 2 --barbarians true --benchmark --json
+taskset -c 1 target/release/c6-sim --seed 1 --turns 212 --width 32 --height 20 --players 3 --city-states 1 --barbarians false --start-era renaissance --benchmark --json
+```
+
+CPU-clock samples of the release baseline at `ac8476e` put movement facts on
+less than 2% of recorded stacks in the stock Ancient and Renaissance runs.
+Construction facts appeared on 259 of 2,220 recorded stacks in the Ancient run
+and 121 of 950 in the Renaissance run. Construction observation checks
+infrastructure building restrictions across the installed catalog. Each check
+now walks the building's declared replacement ancestry once and selects the
+earliest matching profile in table order.
+
+On 2026-11-22, the baseline and updated default release builds ran three
+interleaved trials on vCPU 1 of the AMD EPYC 7642 guest with rustc 1.98.1.
+A temporary probe reused the three fixtures from `query_bench --construction`
+and timed 200 calls each to `construction::observe_facts` and
+`visibility::observe_with_rules` after three warmup calls. Full observation
+and ordered construction-family checksums matched, and the RNG assertions
+passed.
+
+| Owned cities | Research | Baseline construction facts (ms) | Updated construction facts (ms) | Baseline full observation (ms) | Updated full observation (ms) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Starting | 0.743 (0.737–0.758) | 0.692 (0.690–0.897) | 2.470 (2.461–2.527) | 2.438 (2.376–2.620) |
+| 4 | Starting | 2.766 (2.690–2.767) | 2.591 (2.435–2.723) | 7.493 (7.476–7.611) | 8.126 (8.089–8.517) |
+| 4 | All | 3.123 (3.066–3.161) | 2.736 (2.656–2.780) | 6.353 (6.335–6.640) | 6.147 (5.924–6.465) |
+
+Median construction facts time fell by 6–12%. In this batch, full observation
+for the four-city starting fixture took 8% longer at the median. Four pairs
+of isolated trials alternated build order and timed 500 full observations of
+that fixture per trial. The baseline median was 7.683 ms (7.542–7.830) and the
+updated median was 7.359 ms (7.125–7.473), a 4.2% reduction. The isolated
+checksums matched the first batch. The existing query benchmark reported
+overlapping decision timings on all six fixtures and matching legal-command
+and known-tile counts. The existing construction benchmark's ordered
+checksums matched and its timings overlapped.
+
+| Stock self-play | Actions | Baseline seconds, median (range) | Updated seconds, median (range) |
+| --- | --- | --- | --- |
+| Ancient, seed 1 | 5,353 | 11.338 (11.260–11.642) | 11.278 (11.114–11.347) |
+| Renaissance, seed 1 | 1,207 | 3.291 (3.238–3.410) | 3.140 (3.137–3.148) |
+
+Each timed CLI run included the final save to memory. Gameplay summaries
+and byte-for-byte final snapshots matched within each fixture, including all
+three RNG streams. Renaissance self-play took 4.6% less time at the median.
+The Ancient timing ranges overlapped.
+
 ## Review and next measurements
 
 - Legal-command enumeration constructs and validates production, placement,

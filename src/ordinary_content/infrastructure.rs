@@ -300,15 +300,15 @@ pub(super) fn install(rules: &mut Ruleset) {
         );
     }
 }
-/// Family traversal is bounded by the installed registry, including malformed cycles.
-fn plaza_family_matches<'a>(
+/// Check names in the declared family, bounding traversal even for malformed cycles.
+fn any_replacement_ancestor<'a>(
     rules: &'a Ruleset,
     kind: crate::civilization::ContentKind,
     mut actual: &'a str,
-    base: &str,
+    mut matches: impl FnMut(&str) -> bool,
 ) -> bool {
     for _ in 0..=rules.unique_content.len() {
-        if actual == base {
+        if matches(actual) {
             return true;
         }
         let Some(next) = rules
@@ -325,11 +325,11 @@ fn plaza_family_matches<'a>(
 }
 /// One Plaza family predicate serves physical uniqueness, loss and derived capacity.
 pub fn government_plaza_district(rules: &Ruleset, key: &str) -> bool {
-    plaza_family_matches(
+    any_replacement_ancestor(
         rules,
         crate::civilization::ContentKind::District,
         key,
-        "government_plaza",
+        |ancestor| ancestor == "government_plaza",
     )
 }
 /// A bounded known infrastructure profile, including multistep replacements.
@@ -337,14 +337,23 @@ pub fn installed_infrastructure_rule(
     rules: &Ruleset,
     key: &str,
 ) -> Option<&'static InfrastructureRule> {
-    INFRASTRUCTURE.iter().find(|d| {
-        plaza_family_matches(
-            rules,
-            crate::civilization::ContentKind::Building,
-            key,
-            d.key,
-        )
-    })
+    // If several ancestors have profiles, the first in the table wins.
+    let mut first = INFRASTRUCTURE.len();
+    any_replacement_ancestor(
+        rules,
+        crate::civilization::ContentKind::Building,
+        key,
+        |ancestor| {
+            if let Some(index) = INFRASTRUCTURE[..first]
+                .iter()
+                .position(|d| d.key == ancestor)
+            {
+                first = index;
+            }
+            first == 0
+        },
+    );
+    INFRASTRUCTURE.get(first)
 }
 pub fn government_tier(rules: &Ruleset, key: &str) -> u8 {
     rules.governments.get(key).map_or(0, |d| d.tier)
@@ -742,4 +751,56 @@ pub fn spy_capture_science(game: &Game, captor: PlayerId, rank: u8) -> i32 {
         .max()
         .unwrap_or(0)
         .saturating_mul(i32::from(rank) + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::civilization::{ContentKind, UniqueContent};
+
+    #[test]
+    fn installed_profile_preserves_declaration_precedence_and_bounded_ancestry() {
+        let mut rules = Ruleset::stock();
+        for (key, kind, parent) in [
+            ("plaza_alias", ContentKind::Building, "plaza_parent"),
+            ("plaza_parent", ContentKind::Building, "foreign_ministry"),
+            (
+                "foreign_ministry",
+                ContentKind::Building,
+                "queens_bibliotheque",
+            ),
+            (
+                "queens_bibliotheque",
+                ContentKind::Building,
+                "foreign_ministry",
+            ),
+            ("wrong_kind", ContentKind::District, "queens_bibliotheque"),
+            ("cyclic_alias", ContentKind::Building, "cyclic_alias"),
+        ] {
+            rules.unique_content.insert(
+                key.into(),
+                UniqueContent {
+                    constructible: true,
+                    kind,
+                    civilization: None,
+                    leader: None,
+                    replaces: Some(parent.into()),
+                },
+            );
+        }
+        for (key, expected) in [
+            ("plaza_alias", Some("queens_bibliotheque")),
+            ("foreign_ministry", Some("queens_bibliotheque")),
+            ("wrong_kind", None),
+            ("cyclic_alias", None),
+            ("missing", None),
+            ("monument", None),
+        ] {
+            assert_eq!(
+                installed_infrastructure_rule(&rules, key).map(|profile| profile.key),
+                expected,
+                "{key}",
+            );
+        }
+    }
 }
