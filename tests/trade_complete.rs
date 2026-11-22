@@ -1513,6 +1513,194 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
 }
 
 #[test]
+fn follower_trade_modifiers_use_authored_rates_and_fall_back_by_channel() {
+    use c6_sim::modifier::Rule;
+    use c6_sim::ordinary_content::CityCondition;
+
+    let (mut rules, mut game, origin, domestic, trader) = fixture(8);
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let foreign = city(&mut game, neighbor, PlotId(4));
+    let foreign_tile = game.board.get(PlotId(4)).unwrap().clone();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(PlotId(4), foreign_tile);
+    for (city, plot) in [(origin, PlotId(1)), (foreign, PlotId(5))] {
+        let owner = game.cities.get(city).unwrap().owner;
+        let site = game.districts.insert(District {
+            city,
+            kind: "holy_site".into(),
+            plot,
+            buildings: ["shrine".into(), "temple".into()].into(),
+            ..Default::default()
+        });
+        let city = game.cities.get_mut(city).unwrap();
+        city.districts.push(site);
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.district = Some(site);
+        tile.owner = Some(owner);
+    }
+    let mut authored = rules.beliefs["religious_community"].modifier_rules.clone();
+    assert_eq!(authored.len(), 2);
+    for rule in &mut authored {
+        let rate = match rule.recipient {
+            RecipientKind::TradeRouteOriginPerOperatingDistrict => 125,
+            RecipientKind::TradeRouteOriginPerOperatingBuilding => 75,
+            _ => panic!("unexpected Religious Community recipient"),
+        };
+        rule.operations = vec![Operation::Add(Value::Gold(rate))];
+        rule.conditions.reverse();
+    }
+    rules
+        .beliefs
+        .get_mut("choral_music")
+        .unwrap()
+        .modifier_rules = authored;
+    let legacy_rule = Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::City(CityCondition::Building(
+            "shrine".into(),
+        ))],
+        operations: vec![Operation::Add(Value::Food(50))],
+    };
+    let definition = rules.beliefs.get_mut("religious_community").unwrap();
+    // An older definition can contain city rules without overriding the route channel.
+    definition.modifier_rules = vec![legacy_rule];
+    *definition = serde_json::from_value(serde_json::to_value(&*definition).unwrap()).unwrap();
+
+    let quoted_gold = |rules: &Ruleset, game: &Game, destination| {
+        trade::preview(rules, game, actor, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    let international_base = quoted_gold(&rules, &game, foreign);
+    let domestic_base = quoted_gold(&rules, &game, domestic);
+    let religion = game.world.religions.insert(Religion {
+        founder: neighbor,
+        beliefs: ["religious_community".into()].into(),
+        ..Default::default()
+    });
+    game.players.get_mut(neighbor).unwrap().religion = Some(religion);
+    game.cities
+        .get_mut(foreign)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+    assert_eq!(quoted_gold(&rules, &game, foreign), international_base);
+    game.cities
+        .get_mut(origin)
+        .unwrap()
+        .religion_followers
+        .insert(religion, 1);
+    assert_eq!(
+        quoted_gold(&rules, &game, foreign),
+        international_base + 600
+    );
+    let mut missing = rules.clone();
+    missing.beliefs.remove("religious_community");
+    assert_eq!(quoted_gold(&missing, &game, foreign), international_base);
+    assert_eq!(quoted_gold(&rules, &game, domestic), domestic_base);
+
+    game.world.religions.get_mut(religion).unwrap().beliefs = ["choral_music".into()].into();
+    let preview = quoted_gold(&rules, &game, foreign);
+    assert_eq!(preview, international_base + 275);
+    assert_eq!(quoted_gold(&rules, &game, domestic), domestic_base);
+    assert_eq!(c6_sim::religion::city_yields(&rules, &game, origin).gold, 0);
+
+    let route = start(&rules, &mut game, trader, foreign);
+    assert_eq!(
+        trade::route_yields(&rules, &game, game.trade_routes.get(route).unwrap()).gold,
+        preview
+    );
+
+    let activate = |rules, mut game: Game| {
+        let player = game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        let opening_gold = player.gold;
+        let mut sim = Simulator {
+            rules: Arc::new(rules),
+            game,
+        };
+        for city in [origin, domestic] {
+            sim.execute(
+                actor,
+                EngineCommand::SetProduction {
+                    city,
+                    production: Production::Unit("warrior".into()),
+                },
+            )
+            .unwrap();
+        }
+        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        sim.game.players.get(actor).unwrap().gold - opening_gold
+    };
+    let with_modifier = activate(rules.clone(), game.clone());
+    rules
+        .beliefs
+        .get_mut("choral_music")
+        .unwrap()
+        .modifier_rules
+        .clear();
+    assert_eq!(with_modifier - activate(rules, game), 275);
+}
+
+#[test]
+fn follower_trade_modifier_validation_requires_a_supported_recipient() {
+    use RecipientCondition::{TradeRoute, TradeRouteDistrictFamily};
+    use TradeRouteCondition::{DestinationIsSourceCity, Domestic, International};
+
+    let mut rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let rule = rules.beliefs["religious_community"].modifier_rules[0].clone();
+    for (index, invalid) in [
+        (0, TradeRoute(DestinationIsSourceCity)),
+        (1, TradeRoute(Domestic)),
+        (2, TradeRouteDistrictFamily("missing".into())),
+    ] {
+        let mut invalid_rule = rule.clone();
+        invalid_rule.conditions[index] = invalid;
+        rules
+            .beliefs
+            .get_mut("religious_community")
+            .unwrap()
+            .modifier_rules = vec![invalid_rule];
+        let error = c6_sim::validation::validate_game(&rules, &game).unwrap_err();
+        assert!(
+            error.contains("follower belief Trade Route modifier"),
+            "{error}"
+        );
+    }
+    let mut invalid_rule = rule.clone();
+    invalid_rule.operations = vec![Operation::Add(Value::Food(200))];
+    rules
+        .beliefs
+        .get_mut("religious_community")
+        .unwrap()
+        .modifier_rules = vec![invalid_rule];
+    assert!(c6_sim::validation::validate_game(&rules, &game).is_err());
+
+    let mut valid_rule = rule;
+    valid_rule.conditions.rotate_left(1);
+    assert!(valid_rule.conditions.contains(&TradeRoute(International)));
+    rules
+        .beliefs
+        .get_mut("choral_music")
+        .unwrap()
+        .modifier_rules = vec![valid_rule];
+    rules
+        .beliefs
+        .get_mut("religious_community")
+        .unwrap()
+        .modifier_rules
+        .clear();
+    c6_sim::validation::validate_game(&rules, &game).unwrap();
+}
+
+#[test]
 fn great_zimbabwe_counts_live_bonus_resources_within_three_hexes_of_its_origin() {
     let (rules, mut game, origin, destination, trader) = fixture(10);
     let (owner, recipient) = (PlayerId(0), PlayerId(1));

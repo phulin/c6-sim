@@ -245,9 +245,9 @@ pub(super) fn route_yields_for_viewer(
     out += shared_policy_yields(rules, game, a.owner, b.owner, false);
     if foreign {
         out.gold += crate::geography::trade_gold_bonus(game, route.origin);
-        out.gold += crate::religion::religious_community_trade_gold(rules, game, a);
     }
     let route_context = TradeRouteContext::new(route.origin, route.destination, foreign);
+    crate::religion::add_follower_trade_yields(rules, game, a, route_context, &mut out);
     for effect in crate::ordinary_content::active_policy_effects(rules, game, route.owner) {
         match effect {
             PolicyEffect::TradeResourceGold(amount) => {

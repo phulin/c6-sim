@@ -821,7 +821,7 @@ fn validate_city_or_plot_condition(
             recipient == RecipientKind::City && *minimum > 0,
             "modifier territory terrain condition requires a city recipient and a positive minimum",
         ),
-        RecipientCondition::TradeRoute(_) => {
+        RecipientCondition::TradeRoute(_) | RecipientCondition::TradeRouteDistrictFamily(_) => {
             Err("modifier condition requires a Trade Route recipient".into())
         }
         RecipientCondition::OwnerSuzerainties { .. } => {
@@ -984,6 +984,25 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 }
 
 fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    use RecipientCondition::TradeRoute;
+    use TradeRouteCondition::{International, OriginIsSourceCity};
+
+    if rule.counts_trade_route_infrastructure() {
+        return require(
+            rule.conditions.len() == 3
+                && rule.conditions.contains(&TradeRoute(OriginIsSourceCity))
+                && rule.conditions.contains(&TradeRoute(International))
+                && rule
+                    .trade_route_district_family()
+                    .is_some_and(|family| rules.districts.contains_key(family))
+                && !rule.operations.is_empty()
+                && rule
+                    .operations
+                    .iter()
+                    .all(|operation| matches!(operation, Operation::Add(Value::Gold(_)))),
+            "follower belief Trade Route modifier requires an international origin source, one known district family and additive Gold",
+        );
+    }
     if let (RecipientKind::City, [RecipientCondition::CityPlacedSpecialtyDistricts(minimum)]) =
         (rule.recipient, rule.conditions.as_slice())
     {
@@ -1248,7 +1267,8 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
         !matches!(
             rule.recipient,
             RecipientKind::District | RecipientKind::TrainedUnit
-        ) && !rule.operations.is_empty(),
+        ) && !rule.counts_trade_route_infrastructure()
+            && !rule.operations.is_empty(),
         "wonder modifier requires a city or plot recipient and at least one operation",
     )?;
     if rule.recipient == RecipientKind::OwnedPlot {

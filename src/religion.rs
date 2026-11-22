@@ -13,7 +13,7 @@ use beliefs::definition;
 pub(crate) use beliefs::pantheon_adjacency_modifiers;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub(crate) use beliefs::{
-    great_person_points, housing_sources, religious_community_trade_gold, represented_religions,
+    add_follower_trade_yields, great_person_points, housing_sources, represented_religions,
 };
 pub use effects::*;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};

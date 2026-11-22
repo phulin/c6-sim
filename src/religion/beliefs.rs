@@ -7,7 +7,8 @@ use crate::culture::Class;
 use crate::modifier::{
     AdjacentPlotCondition, Adjustments, CityItemProductionModifier, DistrictAdjacencyRecipient,
     DistrictAdjacencyYieldModifier, ItemProductionModifier, ItemProductionSelector,
-    Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule, Value,
+    Operation, Recipient, RecipientCondition, RecipientFacts, RecipientKind, Rule,
+    TradeRouteCondition, TradeRouteContext, Value,
 };
 use crate::ordinary_content::CityCondition;
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
@@ -330,6 +331,28 @@ fn stock_city_belief_rules(key: &str) -> &'static [Rule] {
     }
 }
 
+fn stock_trade_route_belief_rules(key: &str) -> &'static [Rule] {
+    static RELIGIOUS_COMMUNITY: LazyLock<[Rule; 2]> = LazyLock::new(|| {
+        let rule = |recipient| Rule {
+            recipient,
+            conditions: vec![
+                RecipientCondition::TradeRoute(TradeRouteCondition::OriginIsSourceCity),
+                RecipientCondition::TradeRoute(TradeRouteCondition::International),
+                RecipientCondition::TradeRouteDistrictFamily("holy_site".into()),
+            ],
+            operations: vec![Operation::Add(Value::Gold(200))],
+        };
+        [
+            rule(RecipientKind::TradeRouteOriginPerOperatingDistrict),
+            rule(RecipientKind::TradeRouteOriginPerOperatingBuilding),
+        ]
+    });
+    match key {
+        "religious_community" => RELIGIOUS_COMMUNITY.as_slice(),
+        _ => &[],
+    }
+}
+
 pub(super) fn stock_pantheon_production_modifier(
     key: &str,
 ) -> Option<&'static CityItemProductionModifier> {
@@ -393,12 +416,14 @@ pub fn install_rules(rules: &mut Ruleset) {
             stock_pantheon_plot_rule(b.key)
                 .into_iter()
                 .chain(stock_city_belief_rules(b.key))
+                .chain(stock_trade_route_belief_rules(b.key))
                 .filter(|rule| {
                     rule.conditions.iter().all(|condition| match condition {
                         RecipientCondition::OperatingImprovement(kind) => {
                             rules.improvements.contains_key(kind)
                         }
-                        RecipientCondition::CityOperatingDistrictOnRiver(kind) => {
+                        RecipientCondition::CityOperatingDistrictOnRiver(kind)
+                        | RecipientCondition::TradeRouteDistrictFamily(kind) => {
                             rules.districts.contains_key(kind)
                         }
                         RecipientCondition::City(condition) => {
@@ -658,20 +683,31 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
     y
 }
 
-/// Religious Community Gold for one international Trade Route from this city.
-pub(crate) fn religious_community_trade_gold(rules: &Ruleset, game: &Game, origin: &City) -> i32 {
-    if !FollowerBenefits::new(rules, game, origin).includes("religious_community") {
-        return 0;
+pub(crate) fn add_follower_trade_yields(
+    rules: &Ruleset,
+    game: &Game,
+    origin: &City,
+    route: TradeRouteContext,
+    out: &mut Yields,
+) {
+    if !route.is_international() || origin.religion_followers.is_empty() {
+        return;
     }
-    origin
-        .districts
-        .iter()
-        .filter_map(|id| game.districts.get(*id))
-        .filter(|d| {
-            district_is(rules, &d.kind, "holy_site") && crate::production::district_operational(d)
-        })
-        .map(|d| 200 + 200 * d.operating_buildings().count() as i32)
-        .sum()
+    let benefits = FollowerBenefits::new(rules, game, origin);
+    for (key, belief) in benefits.active_definitions() {
+        let mut remaining = belief.modifier_rules.iter();
+        let first = remaining.find(|rule| rule.counts_trade_route_infrastructure());
+        // Older definitions omit the stock Trade Route channel, even if they have city rules.
+        if first.is_none() {
+            remaining = stock_trade_route_belief_rules(key).iter();
+        }
+        for rule in first
+            .into_iter()
+            .chain(remaining.filter(|rule| rule.counts_trade_route_infrastructure()))
+        {
+            route.add_counted_gold_rule(rules, game, rule, out);
+        }
+    }
 }
 
 /// Auxiliary contextual effects used by the shared yield/economy layer.
@@ -883,19 +919,22 @@ impl<'a> FollowerBenefits<'a> {
             && definition(key).is_some_and(|belief| belief.category == Category::Follower)
     }
 
-    fn modifier_rules(
-        &self,
-        selects: fn(Operation) -> bool,
-    ) -> impl Iterator<Item = (&'static str, &'a Rule)> {
-        let mut seen = std::collections::BTreeSet::new();
+    fn active_definitions(&self) -> impl Iterator<Item = (&'static str, &'a BeliefDef)> {
+        let mut seen = BTreeSet::new();
         self.active_religions()
             .flat_map(|religion| &religion.beliefs)
             .filter_map(|key| follower_catalog_key(key))
             .filter(move |&key| !self.dharma || seen.insert(key))
             .filter_map(|key| Some((key, self.rules.beliefs.get(key)?)))
-            .flat_map(move |(key, installed)| {
-                selected_city_rules(key, installed, selects).map(move |rule| (key, rule))
-            })
+    }
+
+    fn modifier_rules(
+        &self,
+        selects: fn(Operation) -> bool,
+    ) -> impl Iterator<Item = (&'static str, &'a Rule)> {
+        self.active_definitions().flat_map(move |(key, installed)| {
+            selected_city_rules(key, installed, selects).map(move |rule| (key, rule))
+        })
     }
 
     fn building_modifiers(

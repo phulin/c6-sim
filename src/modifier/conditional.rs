@@ -48,6 +48,10 @@ pub enum RecipientKind {
     TradeRoute(TradeRouteEndpoint),
     /// Trade Route Gold paid to the origin for each matching resource plot.
     TradeRouteOriginPerResource(TradeRouteResourceSelector),
+    /// Trade Route Gold paid to the origin for each matching operating district.
+    TradeRouteOriginPerOperatingDistrict,
+    /// Trade Route Gold paid to the origin for each operating building in matching districts.
+    TradeRouteOriginPerOperatingBuilding,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +192,8 @@ pub enum RecipientCondition {
         minimum: u32,
     },
     TradeRoute(TradeRouteCondition),
+    /// Matches a counted district or a counted building's district in the origin city.
+    TradeRouteDistrictFamily(Key),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,6 +545,26 @@ impl Rule {
                 }) if target == item && self.recipient == RecipientKind::City => Some(percent),
                 _ => None,
             })
+    }
+
+    pub(crate) fn counts_trade_route_infrastructure(&self) -> bool {
+        matches!(
+            self.recipient,
+            RecipientKind::TradeRouteOriginPerOperatingDistrict
+                | RecipientKind::TradeRouteOriginPerOperatingBuilding
+        )
+    }
+
+    pub(crate) fn trade_route_district_family(&self) -> Option<&str> {
+        let mut families = self
+            .conditions
+            .iter()
+            .filter_map(|condition| match condition {
+                RecipientCondition::TradeRouteDistrictFamily(key) => Some(key.as_str()),
+                _ => None,
+            });
+        let family = families.next()?;
+        families.next().is_none().then_some(family)
     }
 
     /// A follower rule's operating building family is also its Housing attribution.
@@ -918,6 +944,10 @@ impl TradeRouteContext {
         }
     }
 
+    pub(crate) fn is_international(self) -> bool {
+        self.foreign
+    }
+
     fn matches(self, source_city: CityId, condition: &RecipientCondition) -> bool {
         match condition {
             RecipientCondition::TradeRoute(TradeRouteCondition::OriginIsSourceCity) => {
@@ -1017,7 +1047,7 @@ impl TradeRouteContext {
                 }
                 _ => continue,
             };
-            self.add_counted_gold(rules, game, selector, [amount], out);
+            Self::add_counted_gold(selector.count(rules, game, self), [amount], out);
         }
         for rule in &wonder.modifier_rules {
             self.add_counted_gold_rule(rules, game, rule, out);
@@ -1032,13 +1062,9 @@ impl TradeRouteContext {
         out: &mut Yields,
     ) {
         if self.foreign {
-            self.add_counted_gold(
-                rules,
-                game,
-                TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS,
-                [amount],
-                out,
-            );
+            let count = TradeRouteResourceSelector::CONNECTED_DESTINATION_LUXURIES_AND_STRATEGICS
+                .count(rules, game, self);
+            Self::add_counted_gold(count, [amount], out);
         }
     }
 
@@ -1049,16 +1075,36 @@ impl TradeRouteContext {
         rule: &Rule,
         out: &mut Yields,
     ) {
-        let RecipientKind::TradeRouteOriginPerResource(selector) = rule.recipient else {
-            return;
-        };
-        if !rule
-            .conditions
-            .iter()
-            .all(|condition| self.matches(self.origin, condition))
+        let counts_infrastructure = rule.counts_trade_route_infrastructure();
+        if !(counts_infrastructure
+            || matches!(
+                rule.recipient,
+                RecipientKind::TradeRouteOriginPerResource(_)
+            ))
+            || !rule.conditions.iter().all(|condition| {
+                (counts_infrastructure
+                    && matches!(condition, RecipientCondition::TradeRouteDistrictFamily(_)))
+                    || self.matches(self.origin, condition)
+            })
         {
             return;
         }
+        let count = match rule.recipient {
+            RecipientKind::TradeRouteOriginPerResource(selector) => {
+                selector.count(rules, game, self)
+            }
+            recipient => {
+                let Some(family) = rule.trade_route_district_family() else {
+                    return;
+                };
+                self.count_origin_infrastructure(
+                    rules,
+                    game,
+                    family,
+                    recipient == RecipientKind::TradeRouteOriginPerOperatingBuilding,
+                )
+            }
+        };
         let amounts = rule.operations.iter().filter_map(|operation| {
             if let Operation::Add(Value::Gold(amount)) = *operation {
                 Some(amount)
@@ -1066,18 +1112,43 @@ impl TradeRouteContext {
                 None
             }
         });
-        self.add_counted_gold(rules, game, selector, amounts, out);
+        Self::add_counted_gold(count, amounts, out);
     }
 
-    fn add_counted_gold(
+    fn count_origin_infrastructure(
         self,
         rules: &Ruleset,
         game: &Game,
-        selector: TradeRouteResourceSelector,
-        amounts: impl IntoIterator<Item = i32>,
-        out: &mut Yields,
-    ) {
-        let count = selector.count(rules, game, self);
+        family: &str,
+        count_buildings: bool,
+    ) -> i32 {
+        let count: usize = game
+            .cities
+            .get(self.origin)
+            .into_iter()
+            .flat_map(|city| &city.districts)
+            .filter_map(|&id| game.districts.get(id))
+            .filter(|district| {
+                crate::production::district_operational(district)
+                    && crate::civilization::is_kind(
+                        rules,
+                        ContentKind::District,
+                        &district.kind,
+                        family,
+                    )
+            })
+            .map(|district| {
+                if count_buildings {
+                    district.operating_buildings().count()
+                } else {
+                    1
+                }
+            })
+            .sum();
+        i32::try_from(count).unwrap_or(i32::MAX)
+    }
+
+    fn add_counted_gold(count: i32, amounts: impl IntoIterator<Item = i32>, out: &mut Yields) {
         for amount in amounts {
             out.gold = out.gold.saturating_add(amount.saturating_mul(count));
         }
