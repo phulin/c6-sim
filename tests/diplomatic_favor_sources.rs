@@ -1,3 +1,4 @@
+use crate::owner_activation::next_activation;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::CivilizationSelection,
@@ -90,6 +91,16 @@ fn prepare_completion(sim: &mut Simulator, city: CityId, production: Production)
         },
     )
     .unwrap();
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: production::QueueEdit::Append {
+                item: Production::Unit("scout".into()),
+            },
+        },
+    )
+    .unwrap();
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &production).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
 }
@@ -176,6 +187,10 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
         city,
         Production::Building("foreign_ministry".into()),
     );
+    let before = favor(&sim, OWNER);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER) - before, -1);
+    assert_eq!(sim.game.systems.congress.scored[0].scores[&OWNER], 0);
     assert_eq!(end_turn_favor(&mut sim, OWNER), 2);
     assert_eq!(sim.game.systems.congress.scored[0].scores[&OWNER], 2_000);
     sim.game.systems.environment.emissions.clear();
@@ -226,6 +241,9 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
         },
     );
     assert_eq!(upkeep_favor(&mut sim, OWNER), 0);
+    let before = favor(&sim, OWNER);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER), before);
     assert_eq!(end_turn_favor(&mut sim, OWNER), 1);
     let quarter = sim.game.board.get(plot).unwrap().district.unwrap();
 
@@ -332,6 +350,9 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
             layout: Default::default(),
         },
     );
+    let before = favor(&sim, OWNER);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER) - before, 3);
     assert_eq!(end_turn_favor(&mut sim, OWNER), 6);
     sim.game.players.get_mut(OWNER).unwrap().government = "classical_republic".into();
     sim.game.systems.congress.active[0].side = Side::B;

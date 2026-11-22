@@ -1,3 +1,4 @@
+use crate::owner_activation::next_activation;
 use c6_sim::{
     civilization::CivilizationSelection,
     culture::{self, CityBonusKind, Slot, Work, WorkKind},
@@ -213,6 +214,7 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
         rules: Arc::clone(&sim.rules),
         game: sim.game.clone(),
     };
+    alliance(&mut level_two.game).experience = 8_000;
     let level_two_income = recurring_culture(&level_two, A);
     assert_eq!(
         level_two_income,
@@ -232,8 +234,8 @@ fn both_partners_share_city_culture_through_the_normal_civic_settlement() {
         before_science
     );
     assert_eq!(query::city_yields(&sim.rules, &sim.game, a_city), a_local);
-    sim.execute(A, Command::EndTurn).unwrap();
-    level_two.execute(A, Command::EndTurn).unwrap();
+    next_activation(&mut sim, A);
+    next_activation(&mut level_two, A);
     let a = sim.game.players.get(A).unwrap();
     assert_eq!(a.civic_research.invested("code_of_laws"), expected);
     assert_eq!(

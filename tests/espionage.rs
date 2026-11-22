@@ -329,27 +329,27 @@ fn siphon_uses_settled_city_income_in_both_seat_orders() {
         let start = sim.game.turn;
         let (_, due) = start_siphon(&mut sim, city, district);
         let mut samples = Vec::new();
-        while (sim.game.turn, sim.game.active_player) != (due, actor) {
-            let owner = sim.game.active_player;
-            let turn = sim.game.turn;
-            let opening_gold = gold(&sim, owner);
+        // The first sample is the defender's next opening after the mission starts.
+        for turn in start..due {
+            assert_eq!((sim.game.turn, sim.game.active_player), (turn, actor));
+            let opening_gold = gold(&sim, defender);
             let gross = query::city_yields(&sim.rules, &sim.game, city).gold;
             end_activation(&mut sim);
-            if owner == defender {
-                assert_eq!(gold(&sim, defender) - opening_gold, gross);
-                samples.push((turn, gross));
-                if samples.len() == 1 {
-                    sim = resume(&sim);
-                    c6_sim::trade::cancel(&mut sim.game, route);
-                    assert!(gold(&sim, defender) > 0);
-                    sim.game
-                        .districts
-                        .get_mut(district)
-                        .unwrap()
-                        .buildings
-                        .install("market".into());
-                }
+            assert_eq!(sim.game.active_player, defender);
+            assert_eq!(gold(&sim, defender) - opening_gold, gross);
+            samples.push((sim.game.turn, gross));
+            if samples.len() == 1 {
+                sim = resume(&sim);
+                c6_sim::trade::cancel(&mut sim.game, route);
+                assert!(gold(&sim, defender) > 0);
+                sim.game
+                    .districts
+                    .get_mut(district)
+                    .unwrap()
+                    .buildings
+                    .install("market".into());
             }
+            end_activation(&mut sim);
         }
         let first = start + u32::from(defender < actor);
         assert_eq!(
@@ -358,15 +358,20 @@ fn siphon_uses_settled_city_income_in_both_seat_orders() {
         );
         assert!(samples.windows(2).any(|pair| pair[0].1 != pair[1].1));
         let expected_payout = samples.iter().map(|&(_, amount)| amount).sum::<i32>();
-        let ordinary_income = budget_income(&sim, actor);
         let before_payout = gold(&sim, actor);
         sim.game.players.get_mut(defender).unwrap().gold = 0;
+        let defender_income = budget_income(&sim, defender);
         resolve_siphon(&mut sim, true);
-        assert_eq!(gold(&sim, defender), 0);
-        assert_eq!(
-            gold(&sim, actor) - before_payout - ordinary_income,
-            expected_payout
-        );
+        // Resolving from the last seat also opens the first withholding round.
+        assert_eq!(sim.game.active_player, defender);
+        assert_eq!(sim.game.turn, due + u32::from(defender < actor));
+        let first_withholding = if sim.game.turn > due {
+            expected_payout.min(defender_income)
+        } else {
+            0
+        };
+        assert_eq!(gold(&sim, defender), defender_income - first_withholding);
+        assert_eq!(gold(&sim, actor) - before_payout, expected_payout);
         assert_eq!(
             sim.game.systems.research_boosts.players[&actor].counters[&Historical::SpySucceeded],
             1
@@ -377,36 +382,37 @@ fn siphon_uses_settled_city_income_in_both_seat_orders() {
                 .is_empty()
         );
 
+        if first_withholding > 0 {
+            sim = resume(&sim);
+        }
         sim.game
             .districts
             .get_mut(district)
             .unwrap()
             .buildings
             .pillage_all();
-        let mut remaining = expected_payout;
+        end_activation(&mut sim);
+        let mut remaining = expected_payout - first_withholding;
         while remaining > 0 {
             assert!(sim.game.turn <= due + 40, "withholding did not finish");
-            if sim.game.active_player != defender {
-                end_activation(&mut sim);
-                continue;
-            }
-            let turn = sim.game.turn;
+            assert_eq!(sim.game.active_player, actor);
             let income = budget_income(&sim, defender);
             let opening_gold = gold(&sim, defender);
             end_activation(&mut sim);
-            let withheld = if turn > due { remaining.min(income) } else { 0 };
+            assert_eq!(sim.game.active_player, defender);
+            assert!(sim.game.turn > due);
+            let withheld = remaining.min(income);
             assert_eq!(gold(&sim, defender) - opening_gold, income - withheld);
             if remaining == expected_payout && withheld > 0 {
                 sim = resume(&sim);
             }
             remaining -= withheld;
-        }
-        while sim.game.active_player != defender {
             end_activation(&mut sim);
         }
         let opening_gold = gold(&sim, defender);
         let income = budget_income(&sim, defender);
         end_activation(&mut sim);
+        assert_eq!(sim.game.active_player, defender);
         assert_eq!(gold(&sim, defender) - opening_gold, income);
     }
 }
@@ -417,28 +423,36 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
     let second = PlayerId(1);
     let defender = PlayerId(2);
     let (mut sim, city, district) = siphon_fixture(3, defender);
+    let start = sim.game.turn;
     let (_, due) = start_siphon(&mut sim, city, district);
     end_activation(&mut sim);
     assert_eq!(sim.game.active_player, second);
     let (second_spy, second_due) = start_siphon(&mut sim, city, district);
     assert_eq!(due, second_due);
-    end_activation(&mut sim);
 
     let opening_gold = gold(&sim, defender);
-    while sim.game.turn < due {
+    let mut payout = 0;
+    for turn in start..due {
+        assert_eq!((sim.game.turn, sim.game.active_player), (turn, second));
+        payout += query::city_yields(&sim.rules, &sim.game, city).gold;
         end_activation(&mut sim);
+        assert_eq!((sim.game.turn, sim.game.active_player), (turn, defender));
+        end_activation(&mut sim);
+        if sim.game.turn < due {
+            end_activation(&mut sim);
+        }
     }
-    let payout = gold(&sim, defender) - opening_gold;
     assert!(payout > 0);
+    assert_eq!(gold(&sim, defender) - opening_gold, payout);
+    let before = gold(&sim, defender);
+    let income = budget_income(&sim, defender);
     for actor in [first, second] {
         assert_eq!(sim.game.active_player, actor);
-        let closing = gold(&sim, actor) + budget_income(&sim, actor) + payout;
+        let closing = gold(&sim, actor) + payout;
         resolve_siphon(&mut sim, true);
         assert_eq!(gold(&sim, actor), closing);
     }
-    let before = gold(&sim, defender);
-    let income = budget_income(&sim, defender);
-    end_activation(&mut sim);
+    assert_eq!(sim.game.active_player, defender);
     assert_eq!(gold(&sim, defender), before + income);
     sim = resume(&sim);
     let mut changed_city = sim.game.clone();
@@ -449,6 +463,7 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
 
     // Recall after success leaves the already completed operation's loss in place.
     end_activation(&mut sim);
+    end_activation(&mut sim);
     sim.execute(
         second,
         EngineCommand::System(SystemCommand::Espionage(Command::Recall {
@@ -456,17 +471,18 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
         })),
     )
     .unwrap();
-    end_activation(&mut sim);
     let mut remaining = payout * 2;
     while remaining > 0 {
         assert!(
             sim.game.turn <= due + 20,
             "overlapping withholding did not finish"
         );
+        assert_eq!(sim.game.active_player, second);
         let income = budget_income(&sim, defender);
         let withheld = remaining.min(income);
         let before = gold(&sim, defender);
         end_activation(&mut sim);
+        assert_eq!(sim.game.active_player, defender);
         assert_eq!(gold(&sim, defender) - before, income - withheld);
         remaining -= withheld;
         end_activation(&mut sim);
@@ -475,6 +491,7 @@ fn simultaneous_siphons_each_pay_out_and_share_the_city_income_cap() {
     let income = budget_income(&sim, defender);
     let before = gold(&sim, defender);
     end_activation(&mut sim);
+    assert_eq!(sim.game.active_player, defender);
     assert_eq!(gold(&sim, defender), before + income);
 }
 
@@ -484,26 +501,29 @@ fn failed_and_recalled_siphons_leave_the_full_city_income() {
     let defender = PlayerId(1);
     for recall in [false, true] {
         let (mut sim, city, district) = siphon_fixture(2, defender);
+        let start = sim.game.turn;
         let (spy, due) = start_siphon(&mut sim, city, district);
-        end_activation(&mut sim);
-        end_activation(&mut sim);
-        if recall {
-            sim.execute(
-                actor,
-                EngineCommand::System(SystemCommand::Espionage(Command::Recall { spy })),
-            )
-            .unwrap();
-        }
-        while sim.game.turn <= due + 1 {
-            let owner = sim.game.active_player;
-            let income = budget_income(&sim, owner);
-            let before = gold(&sim, owner);
-            if owner == actor && sim.game.turn == due && !recall {
+        while (sim.game.turn, sim.game.active_player) != (due + 1, defender) {
+            let outgoing = sim.game.active_player;
+            if recall && (sim.game.turn, outgoing) == (start + 1, actor) {
+                sim.execute(
+                    actor,
+                    EngineCommand::System(SystemCommand::Espionage(Command::Recall { spy })),
+                )
+                .unwrap();
+            }
+            let incoming = if outgoing == actor { defender } else { actor };
+            let income = budget_income(&sim, incoming);
+            let before = gold(&sim, incoming);
+            let outgoing_gold = gold(&sim, outgoing);
+            if (sim.game.turn, outgoing) == (due, actor) && !recall {
                 resolve_siphon(&mut sim, false);
             } else {
                 end_activation(&mut sim);
             }
-            assert_eq!(gold(&sim, owner) - before, income);
+            assert_eq!(sim.game.active_player, incoming);
+            assert_eq!(gold(&sim, incoming) - before, income);
+            assert_eq!(gold(&sim, outgoing), outgoing_gold);
         }
         assert!(!matches!(
             sim.game.systems.espionage.spies[&spy].status,
@@ -519,12 +539,17 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
     let actor = PlayerId(0);
     let defender = PlayerId(1);
     let (mut sim, city, district) = siphon_fixture(2, defender);
+    let start = sim.game.turn;
     let (spy, due) = start_siphon(&mut sim, city, district);
     let mut payout = 0;
-    while (sim.game.turn, sim.game.active_player) != (due, actor) {
-        if sim.game.active_player == defender {
-            payout += query::city_yields(&sim.rules, &sim.game, city).gold;
-        }
+    for turn in start..due {
+        assert_eq!((sim.game.turn, sim.game.active_player), (turn, actor));
+        let gross = query::city_yields(&sim.rules, &sim.game, city).gold;
+        let before = gold(&sim, defender);
+        end_activation(&mut sim);
+        assert_eq!(sim.game.active_player, defender);
+        assert_eq!(gold(&sim, defender) - before, gross);
+        payout += gross;
         end_activation(&mut sim);
     }
     assert!(payout > 0);
@@ -535,10 +560,11 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
             rng.below(100).unwrap() < 5 && rng.below(100).unwrap() < 20
         })
         .unwrap();
-    let ordinary_income = budget_income(&sim, actor);
     let before_payout = gold(&sim, actor);
+    let opening_gold = gold(&sim, defender);
+    let income = budget_income(&sim, defender);
     end_activation(&mut sim);
-    assert_eq!(gold(&sim, actor) - before_payout, ordinary_income);
+    assert_eq!(gold(&sim, actor), before_payout);
     assert_eq!(
         sim.game.systems.espionage.spies[&spy].status,
         MissionState::EscapeChoice {
@@ -547,10 +573,8 @@ fn detected_siphon_waits_for_successful_escape_to_settle_gold() {
         }
     );
     assert_eq!(sim.game.active_player, defender);
-    let opening_gold = gold(&sim, defender);
-    let income = budget_income(&sim, defender);
-    end_activation(&mut sim);
     assert_eq!(gold(&sim, defender) - opening_gold, income);
+    end_activation(&mut sim);
     assert_eq!(sim.game.active_player, actor);
 
     for rolls in [0..80, 80..95, 95..100] {

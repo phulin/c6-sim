@@ -16,5 +16,7 @@ mod joint_war_action_contract;
 mod military_alliance;
 #[path = "../military_alliance_visibility.rs"]
 mod military_alliance_visibility;
+#[path = "../support/owner_activation.rs"]
+mod owner_activation;
 #[path = "../peace_border_access.rs"]
 mod peace_border_access;

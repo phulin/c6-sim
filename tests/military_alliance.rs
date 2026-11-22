@@ -1,3 +1,4 @@
+use crate::owner_activation::next_activation;
 use c6_sim::{
     diplomacy::{self, AllianceKind, CasusBelli, Command, Terms},
     engine::{Command as Action, Simulator},
@@ -136,7 +137,7 @@ fn assert_settled_production(sim: &Simulator, city: CityId, unit: &str, percent:
     );
 
     let before = production::progress(&sim.game, city);
-    sim.execute(ACTOR, Action::EndTurn).unwrap();
+    next_activation(&mut sim, ACTOR);
     assert_eq!(production::progress(&sim.game, city) - before, expected);
 }
 
