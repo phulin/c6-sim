@@ -19,6 +19,10 @@ use c6_sim::{
 use std::collections::BTreeSet;
 
 fn fixture() -> (Ruleset, Game, PlayerId, CityId, [PlotId; 3]) {
+    fixture_at(PlotId(65), false)
+}
+
+fn fixture_at(center: PlotId, wrap_x: bool) -> (Ruleset, Game, PlayerId, CityId, [PlotId; 3]) {
     let rules = Ruleset::stock();
     let mut game = new_game(
         &rules,
@@ -32,11 +36,12 @@ fn fixture() -> (Ruleset, Game, PlayerId, CityId, [PlotId; 3]) {
         },
     )
     .unwrap();
-    for (_, player) in game.players.iter_mut() { player.known_cliff_edges.clear(); }
-    game.board = Board::new(12, 12, false, Plot::default());
+    for (_, player) in game.players.iter_mut() {
+        player.known_cliff_edges.clear();
+    }
+    game.board = Board::new(12, 12, wrap_x, Plot::default());
     game.systems.geography.wonders.clear();
     let player = game.active_player;
-    let center = PlotId(65);
     let plots = game.board.neighbors(center);
     let [intact, pillaged, foreign] = [plots[0], plots[1], plots[2]];
     for (id, is_pillaged, owner) in [
@@ -185,20 +190,50 @@ fn explains_stacked_housing_and_recomputes_when_water_and_ownership_change() {
 }
 
 #[test]
-fn current_fractional_housing_drives_growth_accrual_at_the_stop_boundary() {
-    let (rules, mut game, _, city, [farm, _, _]) = fixture();
+fn unworked_third_ring_housing_drives_growth_across_the_map_seam() {
+    let center = PlotId(60);
+    let third_ring = PlotId(69);
+    let fourth_ring = PlotId(68);
+    let (rules, mut game, player, city, [near_farm, _, _]) = fixture_at(center, true);
+    assert_eq!(game.board.distance(center, third_ring), Some(3));
+    assert_eq!(game.board.distance(center, fourth_ring), Some(4));
+    game.board.get_mut(near_farm).unwrap().improvement = None;
     let c = game.cities.get_mut(city).unwrap();
     c.population = 7;
     c.amenities_bonus = 4;
+    for (id, improved) in [
+        (PlotId(71), false),
+        (PlotId(70), false),
+        (third_ring, true),
+        (fourth_ring, true),
+    ] {
+        c.territory.insert(id);
+        let plot = game.board.get_mut(id).unwrap();
+        plot.owner = Some(player);
+        plot.improvement = improved.then(|| Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+    }
+    assert!(!c.worked_plots.contains(&third_ring));
     assert_eq!(query::housing(&rules, &game, city), 2);
-    assert_eq!(breakdown(&rules, &game, city).hundredths, 250);
+    let evaluation = breakdown(&rules, &game, city);
+    assert_eq!(evaluation.hundredths, 250);
+    assert!(evaluation.contributions.contains(&HousingContribution {
+        source: HousingSource::Improvement(third_ring, "farm"),
+        hundredths: 50,
+    }));
+    assert_eq!(
+        economy::improvement_housing_hundredths(&rules, &game, city),
+        50
+    );
     assert_eq!(economy::growth_percent(&rules, &game, city), 25);
 
     economy::advance_growth(&rules, &mut game, city, 1800);
     assert_eq!(game.cities.get(city).unwrap().food, 100);
 
     game.board
-        .get_mut(farm)
+        .get_mut(third_ring)
         .unwrap()
         .improvement
         .as_mut()
@@ -209,6 +244,34 @@ fn current_fractional_housing_drives_growth_accrual_at_the_stop_boundary() {
     assert_eq!(economy::growth_percent(&rules, &game, city), 0);
     economy::advance_growth(&rules, &mut game, city, 1800);
     assert_eq!(game.cities.get(city).unwrap().food, 100);
+}
+
+#[test]
+fn fourth_ring_monastery_provides_colonialism_housing() {
+    let (rules, mut game, player, city, _) = fixture();
+    let fourth_ring = PlotId(69);
+    let c = game.cities.get_mut(city).unwrap();
+    assert_eq!(game.board.distance(c.plot, fourth_ring), Some(4));
+    c.territory.insert(fourth_ring);
+    let plot = game.board.get_mut(fourth_ring).unwrap();
+    plot.owner = Some(player);
+    plot.improvement = Some(Improvement {
+        kind: "monastery".into(),
+        pillaged: false,
+    });
+
+    assert_eq!(breakdown(&rules, &game, city).hundredths, 250);
+    game.players
+        .get_mut(player)
+        .unwrap()
+        .civics
+        .insert("colonialism".into());
+    let evaluation = breakdown(&rules, &game, city);
+    assert_eq!(evaluation.hundredths, 350);
+    assert!(evaluation.contributions.contains(&HousingContribution {
+        source: HousingSource::CityStateImprovement(fourth_ring, "monastery"),
+        hundredths: 100,
+    }));
 }
 
 #[test]
@@ -292,4 +355,16 @@ fn signed_custom_improvement_housing_preserves_legacy_remainder() {
         source: HousingSource::ImprovementRounding,
         hundredths: 100,
     }));
+}
+
+#[test]
+fn missing_city_center_preserves_legacy_fractional_housing() {
+    let (rules, mut game, _, city, _) = fixture();
+    game.cities.get_mut(city).unwrap().plot = PlotId(u32::MAX);
+    assert_eq!(query::housing(&rules, &game, city), 0);
+    assert_eq!(economy::housing_hundredths(&rules, &game, city), 50);
+    assert_eq!(
+        economy::improvement_housing_hundredths(&rules, &game, city),
+        50
+    );
 }

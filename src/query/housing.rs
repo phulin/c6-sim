@@ -4,7 +4,7 @@ use crate::{
     civilization::traits::Trait,
     diplomacy::{Promotion, SuzerainAbility},
     ids::*,
-    model::{City, District, Game, Plot, Terrain},
+    model::{City, District, Game, Terrain},
     modifier::{Context, Effect, Modifier, Target},
     ordinary_content::has_building,
     rules::Ruleset,
@@ -91,10 +91,7 @@ pub(crate) enum HousingEffect<'a> {
         building: &'static str,
     },
     Palace,
-    Improvement {
-        amount: i32,
-        plot: &'a Plot,
-    },
+    Improvement(i32),
     District {
         amount: i32,
         district: &'a District,
@@ -171,7 +168,7 @@ impl<'a> HousingEvaluator<'a, '_> {
                 amount
             }
             Palace if crate::capital::has_palace(self.game, self.city_id) => 1,
-            Improvement { amount, plot } if owns_intact_improvement(self.city, plot) => {
+            Improvement(amount) => {
                 self.improvements += i64::from(amount);
                 self.record(source, i64::from(amount));
                 return;
@@ -309,10 +306,10 @@ fn sources(evaluation: &mut HousingEvaluator<'_, '_>) {
     );
     evaluation.add(HousingSource::Palace(city_id), HousingEffect::Palace);
 
-    for (plot_id, plot, key, amount) in improvement_sources(rules, game, city) {
+    for (plot_id, key, amount) in improvement_sources(rules, game, city) {
         evaluation.add(
             HousingSource::Improvement(plot_id, key),
-            HousingEffect::Improvement { amount, plot },
+            HousingEffect::Improvement(amount),
         );
     }
     for &id in &city.districts {
@@ -373,22 +370,24 @@ fn improvement_sources<'a>(
     rules: &'a Ruleset,
     game: &'a Game,
     city: &'a City,
-) -> impl Iterator<Item = (PlotId, &'a Plot, &'a str, i32)> {
+) -> impl Iterator<Item = (PlotId, &'a str, i32)> {
+    // Preserve the legacy territory-only lookup for fixtures with no center plot.
+    let has_center = game.board.get(city.plot).is_some();
     city.territory.iter().filter_map(move |&id| {
         let plot = game.board.get(id)?;
         let improvement = plot.improvement.as_ref()?;
-        let definition = rules.improvements.get(&improvement.kind)?;
-        Some((
-            id,
-            plot,
-            improvement.kind.as_str(),
-            definition.housing_hundredths,
-        ))
+        if plot.owner != Some(city.owner) || improvement.pillaged {
+            return None;
+        }
+        let amount = rules
+            .improvements
+            .get(&improvement.kind)?
+            .housing_hundredths;
+        if amount == 0 || has_center && game.board.distance(city.plot, id).is_none_or(|d| d > 3) {
+            return None;
+        }
+        Some((id, improvement.kind.as_str(), amount))
     })
-}
-
-fn owns_intact_improvement(city: &City, plot: &Plot) -> bool {
-    plot.owner == Some(city.owner) && plot.improvement.as_ref().is_some_and(|i| !i.pillaged)
 }
 
 pub(crate) fn improvement_hundredths(rules: &Ruleset, game: &Game, city_id: CityId) -> i32 {
@@ -397,8 +396,7 @@ pub(crate) fn improvement_hundredths(rules: &Ruleset, game: &Game, city_id: City
     };
     clamp_i32(
         improvement_sources(rules, game, city)
-            .filter(|(_, plot, _, _)| owns_intact_improvement(city, plot))
-            .map(|(_, _, _, amount)| i64::from(amount))
+            .map(|(_, _, amount)| i64::from(amount))
             .sum(),
     )
 }
