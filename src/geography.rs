@@ -1291,99 +1291,98 @@ pub(crate) fn refresh_discoveries_with_passage(
     let players: Vec<_> = game.players.ids().collect();
     for actor in players {
         let p = game.players.get(actor).unwrap();
-        let mut visible = p.visible.clone();
-        if passage_players.contains(&actor) {
-            visible.extend(journey_sight.iter().copied());
+        let major = p.kind == PlayerKind::Major;
+        let journey = passage_players.contains(&actor).then_some(journey_sight);
+        let geography = &mut game.systems.geography;
+        let knowledge = geography.knowledge.entry(actor).or_default();
+        if knowledge.home_continent.is_none() {
+            let home_plot = p
+                .capital
+                .and_then(|c| game.cities.get(c))
+                .map(|c| c.plot)
+                .or_else(|| {
+                    game.units
+                        .iter()
+                        .find(|(_, u)| u.owner == actor)
+                        .map(|(_, u)| u.plot)
+                });
+            knowledge.home_continent =
+                home_plot.and_then(|plot| geography.continents.get(&plot).copied());
         }
-        let home = p
-            .capital
-            .and_then(|c| game.cities.get(c))
-            .map(|c| c.plot)
-            .or_else(|| {
-                game.units
-                    .iter()
-                    .find(|(_, u)| u.owner == actor)
-                    .map(|(_, u)| u.plot)
-            });
-        let home = home.and_then(|p| continent(game, p));
-        if game
-            .systems
-            .geography
-            .knowledge
-            .entry(actor)
-            .or_default()
-            .home_continent
-            .is_none()
-        {
-            game.systems
-                .geography
-                .knowledge
-                .entry(actor)
-                .or_default()
-                .home_continent = home;
-        }
-        let seen: BTreeSet<_> = visible.iter().filter_map(|p| continent(game, *p)).collect();
-        // Ocean starts may first see a continent without standing on land.
-        if game.systems.geography.knowledge[&actor]
-            .home_continent
-            .is_none()
-        {
-            game.systems
-                .geography
-                .knowledge
-                .entry(actor)
-                .or_default()
-                .home_continent = seen.first().copied();
-        }
-        let home = game.systems.geography.knowledge[&actor].home_continent;
-        for id in seen {
-            if game
-                .systems
-                .geography
-                .knowledge
-                .entry(actor)
-                .or_default()
-                .continents
-                .insert(id)
-            {
-                let foreign = home.is_some_and(|h| h != id);
-                if game
-                    .players
-                    .get(actor)
-                    .is_some_and(|p| p.kind == PlayerKind::Major)
-                {
-                    crate::environment::historic_moment(
-                        game,
-                        actor,
-                        crate::environment::HistoricMoment::Continent { id: id.0 },
-                    );
+        let needs_home = knowledge.home_continent.is_none();
+        let mut new_continents = BTreeSet::new();
+        // Valid geography names every mapped continent and every known continent.
+        let remaining = geography
+            .continent_names
+            .len()
+            .saturating_sub(knowledge.continents.len());
+        if needs_home || remaining > 0 {
+            let mut first_seen = None;
+            for plot in p.visible.iter().chain(journey.into_iter().flatten()) {
+                let Some(&id) = geography.continents.get(plot) else {
+                    continue;
+                };
+                if needs_home && first_seen.is_none_or(|first| id < first) {
+                    first_seen = Some(id);
                 }
-                game.systems
-                    .geography
-                    .discoveries
-                    .push(Discovery::Continent {
-                        player: actor,
-                        continent: id,
-                        foreign,
-                    });
-                if foreign {
-                    crate::research_boosts::record(
-                        game,
-                        actor,
-                        crate::research_boosts::Event::Occurred(
-                            crate::research_boosts::Historical::ContinentDiscovered,
-                        ),
-                    );
+                if !knowledge.continents.contains(&id) {
+                    new_continents.insert(id);
+                    if !needs_home && new_continents.len() == remaining {
+                        break;
+                    }
                 }
             }
+            // Ocean starts may first see a continent without standing on land.
+            knowledge.home_continent = knowledge.home_continent.or(first_seen);
         }
-        let seen: Vec<_> = game
-            .systems
-            .geography
+        let home = knowledge.home_continent;
+        for id in new_continents {
+            game.systems
+                .geography
+                .knowledge
+                .get_mut(&actor)
+                .unwrap()
+                .continents
+                .insert(id);
+            let foreign = home.is_some_and(|h| h != id);
+            if major {
+                crate::environment::historic_moment(
+                    game,
+                    actor,
+                    crate::environment::HistoricMoment::Continent { id: id.0 },
+                );
+            }
+            game.systems
+                .geography
+                .discoveries
+                .push(Discovery::Continent {
+                    player: actor,
+                    continent: id,
+                    foreign,
+                });
+            if foreign {
+                crate::research_boosts::record(
+                    game,
+                    actor,
+                    crate::research_boosts::Event::Occurred(
+                        crate::research_boosts::Historical::ContinentDiscovered,
+                    ),
+                );
+            }
+        }
+        let visible = &game.players.get(actor).unwrap().visible;
+        let geography = &game.systems.geography;
+        let known = &geography.knowledge[&actor].wonders;
+        let seen: Vec<_> = geography
             .wonders
             .iter()
-            .filter(|(_, w)| w.tiles.iter().any(|p| visible.contains(p)))
-            .map(|(id, _)| *id)
+            .filter(|(id, w)| {
+                !known.contains(id)
+                    && w.tiles.iter().any(|p| {
+                        visible.contains(p) || journey.is_some_and(|plots| plots.contains(p))
+                    })
+            })
+            .map(|(&id, _)| id)
             .collect();
         for id in seen {
             if !register_natural_wonder_discovery(rules, game, actor, id) {

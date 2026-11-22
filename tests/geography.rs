@@ -1123,6 +1123,36 @@ fn astrology_and_foreign_trade_require_real_discovery_and_ocean_start_learns_fir
     assert_eq!(g.rng, rng);
 }
 #[test]
+fn discovery_infers_missing_home_from_known_visible_continents() {
+    let (rules, mut game, player) = fixture();
+    let nearer = at(&game, 2, 3);
+    let farther = at(&game, 5, 3);
+    let home = ContinentId(5);
+    let other = ContinentId(11);
+    let geography = &mut game.systems.geography;
+    geography
+        .continents
+        .extend([(nearer, other), (farther, home)]);
+    geography
+        .continent_names
+        .extend([(home, "Home".into()), (other, "Other".into())]);
+    geography.knowledge.insert(
+        player,
+        serde_json::from_value(serde_json::json!({
+            "continents": [home, other],
+            "wonders": [],
+        }))
+        .unwrap(),
+    );
+    game.players.get_mut(player).unwrap().visible = [nearer, farther].into();
+
+    refresh_discoveries(&rules, &mut game);
+
+    let geography = &game.systems.geography;
+    assert_eq!(geography.knowledge[&player].home_continent, Some(home));
+    assert!(geography.discoveries.is_empty());
+}
+#[test]
 fn rapid_deployment_requires_actual_foreign_airfield_construction_and_preserves_history() {
     use c6_sim::engine::{GameEvent, ProductionSource};
     let (r, mut g, p) = fixture();
