@@ -1718,7 +1718,7 @@ pub(super) fn project_terms_budget(
         city_gold.saturating_add(i64::from(policy_gold)),
         difficulty.production_gold,
     );
-    // The treaty projection uses base unit and unpillaged building maintenance.
+    // The treaty projection uses base unit maintenance.
     let unit_upkeep: i64 = p
         .units
         .iter()
@@ -1726,14 +1726,9 @@ pub(super) fn project_terms_budget(
         .filter_map(|u| rules.units.get(&u.kind))
         .map(|u| i64::from(u.maintenance))
         .sum();
-    let building_upkeep: i64 = game
-        .districts
-        .iter()
-        .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
-        .flat_map(|(_, d)| d.buildings.unpillaged())
-        .filter_map(|k| rules.buildings.get(k))
-        .map(|b| i64::from(b.maintenance))
-        .sum();
+    let building_upkeep = crate::query::owner_building_gold_maintenance(rules, game, actor)
+        .map(i64::from)
+        .sum::<i64>();
     Some(TermsBudget {
         treasury: p.gold,
         net_income: income

@@ -386,6 +386,32 @@ pub(crate) fn owner_city_yields<'a>(
     owner_city_yield_facts(rules, game, owner, cities).map(|(id, facts)| (id, facts.yields))
 }
 
+pub(crate) fn owner_building_gold_maintenance<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    owner: PlayerId,
+) -> impl Iterator<Item = i32> + 'a {
+    game.districts
+        .iter()
+        .filter(move |(_, district)| {
+            game.cities
+                .get(district.city)
+                .is_some_and(|c| c.owner == owner)
+        })
+        .flat_map(move |(_, district)| {
+            district.buildings.unpillaged().filter_map(move |key| {
+                let base = rules.buildings.get(key)?.maintenance;
+                if key == "flood_barrier" {
+                    district.building_operational(key).then(|| {
+                        crate::environment::flood_barrier_maintenance(game, district.city, base)
+                    })
+                } else {
+                    Some(base)
+                }
+            })
+        })
+}
+
 pub(crate) fn owner_city_yield_facts<'a>(
     rules: &'a Ruleset,
     game: &'a Game,

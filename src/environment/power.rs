@@ -789,9 +789,15 @@ pub fn flood_barrier_maintenance_adjustment(game: &Game, city: CityId) -> i32 {
     if !buildings(game, city).any(|b| b == "flood_barrier") {
         return 0;
     }
-    let phase = game.systems.environment.climate_phase;
-    let half_meters = if phase == 0 { 0 } else { i32::from(phase) };
-    100 * (coastal_lowland_count(game, city) as i32) * (2 + half_meters) / 2 - 100
+    flood_barrier_maintenance(game, city, 100).saturating_sub(100)
+}
+
+/// Upkeep for an operational Flood Barrier, in hundredths of Gold.
+pub(crate) fn flood_barrier_maintenance(game: &Game, city: CityId, base: i32) -> i32 {
+    let lowlands = i64::from(coastal_lowland_count(game, city));
+    let half_meters = i64::from(game.systems.environment.climate_phase);
+    let scaled = i64::from(base).saturating_mul(lowlands * (2 + half_meters)) / 2;
+    scaled.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// Operational named installations and whether their tile can produce Tourism.
