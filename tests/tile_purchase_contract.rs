@@ -78,8 +78,10 @@ fn assert_quick_purchase(
     let player = sim.game.players.get(actor).unwrap();
     let center = sim.game.cities.get(city).unwrap().plot;
     let distance = sim.game.board.distance(center, plot).unwrap() as i32;
+    let tech_percent = (100 * player.technologies.len() / sim.rules.technologies.len()) as i32;
     let civic_percent = (100 * player.civics.len() / sim.rules.civics.len()) as i32;
-    let rounded_gold = 25 * distance * (100 + 4 * civic_percent) * 67 / 50_000 * 5;
+    let progress_percent = tech_percent.max(civic_percent);
+    let rounded_gold = 25 * distance * (100 + 4 * progress_percent) * 67 / 50_000 * 5;
     let cost = rounded_gold * (100 - discount);
     assert_eq!(
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
@@ -309,8 +311,7 @@ fn quick_plot_purchase_floors_research_before_rounding_the_gold() {
     let tile = sim.game.board.get(plot).unwrap().clone();
     let player = sim.game.players.get_mut(actor).unwrap();
     player.known_plots.insert(plot, tile);
-    player.civics.insert("early_empire".into());
-    configuration_fixture::repair(&mut sim, actor);
+    player.technologies.insert("pottery".into());
     assert_eq!(
         economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
         Some(3_000)
