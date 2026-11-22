@@ -145,6 +145,7 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
     let mut attack_targets = attack_discovery::Targets::new(o, s);
     let units = local_units::LocalUnits::new(&o.units);
     let mut nearby_ranks = Vec::new();
+    let speed_percent = o.game_speed_percent.unwrap_or(100);
     for (id, v) in &o.units {
         let Some(u) = v
             .owned
@@ -189,11 +190,12 @@ pub fn action_options(rules: &Ruleset, o: &crate::visibility::Observation) -> Ve
             continue;
         }
         if u.experience
-            >= experience_required(
+            >= experience_required_at_speed(
                 s.promotion_levels
                     .get(id)
                     .copied()
                     .unwrap_or(u.promotions.len() as u32) as usize,
+                speed_percent,
             )
             || s.free_promotions.get(id).copied().unwrap_or(0) > 0
         {

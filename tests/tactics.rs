@@ -5,10 +5,14 @@ use c6_sim::{
     ids::*,
     model::*,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     tactics::{self, Command, PillageTarget},
 };
 fn fixture() -> (Ruleset, Game) {
+    fixture_with_speed(GameSpeed::Standard)
+}
+
+fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
     let r = stock_ruleset();
     let mut g = new_game(
         &r,
@@ -16,6 +20,7 @@ fn fixture() -> (Ruleset, Game) {
             major_players: 2,
             city_states: 0,
             barbarians: false,
+            game_speed,
             ..Default::default()
         },
     )
@@ -388,6 +393,67 @@ fn class_promotions_are_explicit_and_conditional() {
         .is_err()
     );
 }
+#[test]
+fn game_speed_scales_observed_and_checked_military_promotions() {
+    use c6_sim::{
+        Simulator,
+        action_space::{ActionFamily, Availability},
+        engine::Command as EngineCommand,
+        systems::SystemCommand,
+    };
+
+    let actor = PlayerId(0);
+    for (speed, first, second) in [
+        (GameSpeed::Online, 7, 22),
+        (GameSpeed::Quick, 10, 30),
+        (GameSpeed::Standard, 15, 45),
+        (GameSpeed::Epic, 22, 67),
+        (GameSpeed::Marathon, 45, 135),
+    ] {
+        let (rules, mut game) = fixture_with_speed(speed);
+        let veteran = unit(&mut game, actor.0, "warrior", 0);
+        let mut sim = Simulator {
+            rules: rules.into(),
+            game,
+        };
+        for (level, promotion, threshold) in [(1, "battlecry", first), (2, "commando", second)] {
+            let tactic = Command::Promote {
+                unit: veteran,
+                promotion: promotion.into(),
+            };
+            let command = EngineCommand::System(SystemCommand::Tactics(tactic.clone()));
+            for (xp, ready) in [(threshold - 1, false), (threshold, true)] {
+                let unit = sim.game.units.get_mut(veteran).unwrap();
+                unit.movement = c6_sim::MovementPoints::ONE;
+                unit.experience = xp;
+
+                let frame = sim.decision_frame().unwrap();
+                assert_eq!(
+                    frame.observation().game_speed_percent,
+                    (speed != GameSpeed::Standard).then(|| speed.percent())
+                );
+                let offered = frame.action_space().families.iter().any(|family| {
+                    family.availability == Availability::Known
+                        && matches!(&family.choices, ActionFamily::Tactics(choices) if choices.contains(&tactic))
+                });
+                assert_eq!(offered, ready, "{speed:?} {promotion} at {xp} XP");
+                assert_eq!(sim.execute(actor, command.clone()).is_ok(), ready);
+            }
+            assert_eq!(tactics::promotion_level(&sim.game, veteran), level);
+            assert_eq!(sim.game.units.get(veteran).unwrap().experience, threshold);
+            if level == 1 {
+                // A formation can inherit abilities without gaining an earned level.
+                sim.game
+                    .units
+                    .get_mut(veteran)
+                    .unwrap()
+                    .promotions
+                    .insert("tortoise".into());
+            }
+        }
+    }
+}
+
 #[test]
 fn city_attack_visibility_rng_and_turn_reset() {
     let (r, mut g) = fixture();

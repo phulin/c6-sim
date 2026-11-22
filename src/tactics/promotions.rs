@@ -640,7 +640,9 @@ pub(super) fn prepare_for_player(
     }
     let level = promotion_level(game, unit);
     let credits = free_promotion_count(game, unit);
-    if credits == 0 && u.experience < experience_required(level as usize) {
+    let threshold =
+        experience_required_at_speed(level as usize, crate::environment::speed_percent(game));
+    if credits == 0 && u.experience < threshold {
         return None;
     }
     let promotion = promotion_choices(rules, u)

@@ -1430,10 +1430,18 @@ pub fn has_pending_decision(game: &Game, actor: PlayerId) -> bool {
         .any(|id| game.units.get(*id).is_some_and(|u| u.owner == actor))
 }
 
-/// Cumulative XP thresholds 15,45,90,150,... for successive choices.
+/// Standard speed cumulative XP thresholds for successive choices (15, 45, 90, 150, ...).
 pub fn experience_required(already_selected: usize) -> u32 {
     let n = (already_selected as u32).saturating_add(1);
     15u32.saturating_mul(n).saturating_mul(n.saturating_add(1)) / 2
+}
+
+// Scale each cumulative threshold and round down. The simulator applies this
+// rounding consistently at higher levels as well as the reported early levels.
+fn experience_required_at_speed(already_selected: usize, speed_percent: u32) -> u32 {
+    let standard = u64::from(experience_required(already_selected));
+    let scaled = standard * u64::from(speed_percent) / 100;
+    u32::try_from(scaled.max(1)).unwrap_or(u32::MAX)
 }
 
 /// Record trained ranged strength so city bombardment does not weaken when a unit is lost.

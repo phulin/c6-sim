@@ -6,13 +6,21 @@ use c6_sim::{
     ids::*,
     model::*,
     rules::Ruleset,
-    setup::{GameConfig, new_game},
+    setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
     tactics::{self, Experience},
 };
 use std::sync::Arc;
 
 fn fixture(caesar: bool, opponent: PlayerKind) -> (Ruleset, Game) {
+    fixture_with_speed(caesar, opponent, GameSpeed::Standard)
+}
+
+fn fixture_with_speed(
+    caesar: bool,
+    opponent: PlayerKind,
+    game_speed: GameSpeed,
+) -> (Ruleset, Game) {
     let mut r = stock_ruleset();
     air::install_rules(&mut r);
     let mut g = new_game(
@@ -21,6 +29,7 @@ fn fixture(caesar: bool, opponent: PlayerKind) -> (Ruleset, Game) {
             major_players: 2,
             city_states: 0,
             barbarians: false,
+            game_speed,
             ..Default::default()
         },
     )
@@ -165,8 +174,18 @@ fn first_promotion_boundary_distinguishes_barbarians_free_cities_and_major_playe
 }
 #[test]
 fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
-    for (starting_xp, free_credit, pending_xp) in [(14, false, 15), (24, false, 24), (0, true, 0)] {
-        let (r, mut g) = fixture(false, PlayerKind::Major);
+    use GameSpeed::{Marathon, Online, Standard};
+    use PlayerKind::{Barbarian, FreeCities, Major};
+
+    for (speed, opponent, starting_xp, free_credit, pending_xp) in [
+        (Standard, Major, 14, false, 15),
+        (Standard, Major, 24, false, 24),
+        (Standard, Major, 0, true, 0),
+        (Online, Barbarian, 5, false, 7),
+        (Marathon, Barbarian, 43, false, 45),
+        (Marathon, FreeCities, 43, false, 45),
+    ] {
+        let (r, mut g) = fixture_with_speed(false, opponent, speed);
         let actor = PlayerId(0);
         let to = g.board.neighbors(PlotId(0))[0];
         let attacker = unit(&mut g, 0, "archer", PlotId(0), 100);
@@ -193,7 +212,11 @@ fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
 
         for _ in 0..2 {
             sim.execute(actor, attack.clone()).unwrap();
-            assert_eq!(sim.game.units.get(attacker).unwrap().experience, pending_xp);
+            assert_eq!(
+                sim.game.units.get(attacker).unwrap().experience,
+                pending_xp,
+                "{speed:?} against {opponent:?} starting at {starting_xp} XP"
+            );
             let u = sim.game.units.get_mut(attacker).unwrap();
             u.attacks_remaining = 1;
             u.movement = c6_sim::MovementPoints::from_whole(2);
@@ -213,7 +236,12 @@ fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
         u.attacks_remaining = 1;
         u.movement = c6_sim::MovementPoints::from_whole(2);
         sim.execute(actor, attack).unwrap();
-        assert!(sim.game.units.get(attacker).unwrap().experience > pending_xp);
+        let xp = sim.game.units.get(attacker).unwrap().experience;
+        if matches!(opponent, Barbarian | FreeCities) {
+            assert_eq!(xp, pending_xp + 1, "{speed:?} against {opponent:?}");
+        } else {
+            assert!(xp > pending_xp);
+        }
     }
 }
 

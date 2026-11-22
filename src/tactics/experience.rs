@@ -22,7 +22,11 @@ fn experience_room(game: &Game, id: UnitId, current: u32) -> u32 {
     if free_promotion_count(game, id) > 0 {
         return 0;
     }
-    experience_required(promotion_level(game, id) as usize).saturating_sub(current)
+    experience_required_at_speed(
+        promotion_level(game, id) as usize,
+        crate::environment::speed_percent(game),
+    )
+    .saturating_sub(current)
 }
 
 /// Award ordinary XP up to the next promotion and return the amount earned.
@@ -89,7 +93,9 @@ fn experience_gain_inner(
             PlayerKind::FreeCities => true,
             PlayerKind::Major | PlayerKind::CityState => false,
         };
-        if limited && (u.experience >= 15 || promotion_level(game, id) > 0) {
+        let first_threshold =
+            experience_required_at_speed(0, crate::environment::speed_percent(game));
+        if limited && (u.experience >= first_threshold || promotion_level(game, id) > 0) {
             return 1;
         }
     }
