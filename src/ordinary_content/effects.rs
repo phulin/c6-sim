@@ -1011,28 +1011,23 @@ pub fn adjacency_conversion(
     }
     out
 }
-/// Trusted pure evaluator over caller-validated cards; no world eligibility is inferred.
-pub fn plot_purchase_discount_for_player(rules: &Ruleset, player: &Player) -> i32 {
-    player_policy_effects(rules, player)
-        .filter_map(|effect| {
-            if let PolicyEffect::PlotPurchaseDiscount(n) = effect {
-                Some(n)
-            } else {
-                None
-            }
+fn plot_purchase_discount_from_effects<'a>(effects: impl Iterator<Item = &'a PolicyEffect>) -> i32 {
+    effects
+        .filter_map(|effect| match *effect {
+            PolicyEffect::TilePurchaseCostModifier(modifier) => modifier.discount(),
+            PolicyEffect::PlotPurchaseDiscount(percent) => Some(percent),
+            _ => None,
         })
         .sum()
 }
+
+/// Trusted pure evaluator over caller-validated cards; no world eligibility is inferred.
+pub fn plot_purchase_discount_for_player(rules: &Ruleset, player: &Player) -> i32 {
+    plot_purchase_discount_from_effects(player_policy_effects(rules, player))
+}
+
 pub fn plot_purchase_discount(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    active_policy_effects(rules, game, actor)
-        .filter_map(|effect| {
-            if let PolicyEffect::PlotPurchaseDiscount(n) = effect {
-                Some(*n)
-            } else {
-                None
-            }
-        })
-        .sum()
+    plot_purchase_discount_from_effects(active_policy_effects(rules, game, actor))
 }
 /// Installed policy rate for a deposit of this type with an extracting improvement.
 pub fn resource_accumulation_bonus(

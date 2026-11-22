@@ -310,6 +310,8 @@ pub enum Value {
         channel: UpgradeCostChannel,
         percent: i32,
     },
+    /// Percentage points added to the Gold discount on a border tile purchase.
+    TilePurchaseGoldDiscount(i32),
     /// Whole units of a Strategic Resource produced per eligible deposit each turn.
     StrategicResourceIncome(i32),
     /// Whole effective ranks during a spy check, relative to the recipient's side.
@@ -448,6 +450,7 @@ impl WonderChannel {
                     | Value::UnitGoldMaintenanceSurcharge(_)
                     | Value::PillageReward { .. }
                     | Value::UpgradeCostDiscount { .. }
+                    | Value::TilePurchaseGoldDiscount(_)
                     | Value::StrategicResourceIncome(_)
                     | Value::SpyRank(_)
                     | Value::SpyMissionDuration(_)
@@ -830,6 +833,7 @@ impl Values {
             | Value::ItemProduction { .. }
             | Value::PillageReward { .. }
             | Value::UpgradeCostDiscount { .. }
+            | Value::TilePurchaseGoldDiscount(_)
             | Value::StrategicResourceIncome(_)
             | Value::SpyRank(_)
             | Value::SpyMissionDuration(_)

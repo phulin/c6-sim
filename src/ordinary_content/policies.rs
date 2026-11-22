@@ -6,8 +6,8 @@ use crate::{
         CityStateCount, CombatRecipientCondition, Condition, Effect, GreatPersonPointRecipient,
         ItemProductionModifier, ItemProductionSelector, Modifier, NationalYieldModifier, Operation,
         PillageRewardChannel, RecipientCondition, RecipientKind, Rule, SpyOperationRecipient,
-        StrategicResourceSource, Target, TourismPolicyModifier, TourismPolicyScope,
-        TradeRouteCondition, TradeRouteResourceSelector, UnitAcquisitionSource,
+        StrategicResourceSource, Target, TilePurchaseCostRecipient, TourismPolicyModifier,
+        TourismPolicyScope, TradeRouteCondition, TradeRouteResourceSelector, UnitAcquisitionSource,
         UpgradeCostChannel, UpgradeCostRecipient, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
@@ -61,6 +61,13 @@ fn upgrade_discount(channel: UpgradeCostChannel, percent: i32) -> PolicyEffect {
     UpgradeCostModifier(crate::modifier::UpgradeCostModifier {
         recipient: UpgradeCostRecipient::OwnedUnitUpgrade,
         operation: AddPercent(Value::UpgradeCostDiscount { channel, percent }),
+    })
+}
+
+fn tile_purchase_discount(percent: i32) -> PolicyEffect {
+    TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier {
+        recipient: TilePurchaseCostRecipient::OwnedCityBorderTilePurchase,
+        operation: AddPercent(Value::TilePurchaseGoldDiscount(percent)),
     })
 }
 
@@ -925,7 +932,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 unit_production(UnitSelector::Key("settler".into()), 50),
-                PlotPurchaseDiscount(20),
+                tile_purchase_discount(20),
             ],
         },
         PolicyRule {
@@ -1760,7 +1767,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["expropriation"],
-            effects: vec![PlotPurchaseDiscount(20)],
+            effects: vec![tile_purchase_discount(20)],
         },
         PolicyRule {
             key: "levee_en_masse",

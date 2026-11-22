@@ -1,8 +1,14 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
+
 use c6_sim::{
     Command, Simulator,
     action_space::{Availability, from_observation},
     city_economy::{self as economy, Command as Purchase},
     ids::*,
+    modifier::{Operation, TilePurchaseCostModifier, TilePurchaseCostRecipient, Value},
+    ordinary_content::{self as ordinary, PolicyEffect},
+    production_rules::{ProductionRuleSource, adapter::unit_production_breakdown},
     rules::Ruleset,
     setup::{GameConfig, GameSpeed, new_game},
     systems::SystemCommand,
@@ -53,6 +59,142 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId, PlotId) {
 }
 fn command(city: CityId, plot: PlotId) -> Command {
     Command::System(SystemCommand::CityEconomy(Purchase::BuyTile { city, plot }))
+}
+
+fn typed_discount(operation: Operation) -> PolicyEffect {
+    PolicyEffect::TilePurchaseCostModifier(TilePurchaseCostModifier {
+        recipient: TilePurchaseCostRecipient::OwnedCityBorderTilePurchase,
+        operation,
+    })
+}
+
+fn assert_quick_purchase(
+    sim: &mut Simulator,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+    discount: i32,
+) {
+    let player = sim.game.players.get(actor).unwrap();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let distance = sim.game.board.distance(center, plot).unwrap() as i32;
+    let progress = economy::research_progress_percent(&sim.rules, player);
+    let rounded_gold = (50 + 15 * (distance - 1)) * (100 + progress) / 500 * 5;
+    let cost = rounded_gold * (100 - discount) * 67 / 100;
+    assert_eq!(
+        economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
+        Some(cost)
+    );
+    sim.game.players.get_mut(actor).unwrap().gold = cost;
+    let obs = observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert_eq!(
+        obs.domains.tile_purchases.as_ref().unwrap()[&city][&plot].cost,
+        Some(cost)
+    );
+    assert!(from_observation(&sim.rules, &obs).contains(&command(city, plot)));
+    sim.execute(actor, command(city, plot)).unwrap();
+    assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    assert_eq!(sim.game.board.get(plot).unwrap().owner, Some(actor));
+}
+
+#[test]
+fn tile_purchase_cards_discount_only_while_eligible() {
+    let early = ["early_empire"];
+    let late = ["early_empire", "scorched_earth"];
+    for (civics, card, discount) in [
+        (&[][..], "land_surveyors", 0),
+        (&early[..], "land_surveyors", 20),
+        (&late[..], "land_surveyors", 0),
+        (&early[..], "expropriation", 0),
+        (&late[..], "expropriation", 20),
+    ] {
+        let (mut sim, actor, city, plot) = fixture(GameSpeed::Quick);
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player
+            .civics
+            .extend(civics.iter().map(|&civic| civic.into()));
+        player.policies.insert(card.into());
+        assert_eq!(
+            ordinary::plot_purchase_discount(&sim.rules, &sim.game, actor),
+            discount
+        );
+        assert!(
+            sim.rules.policies[card]
+                .effects
+                .contains(&typed_discount(Operation::AddPercent(
+                    Value::TilePurchaseGoldDiscount(20)
+                )))
+        );
+
+        let expropriation = ProductionRuleSource::Policy("expropriation".into());
+        let percent = |unit| {
+            unit_production_breakdown(&sim.rules, &sim.game, city, unit, 100)
+                .unwrap()
+                .contributions
+                .into_iter()
+                .filter(|entry| entry.source == expropriation)
+                .map(|entry| entry.percent)
+                .sum::<i32>()
+        };
+        assert_eq!(
+            percent("settler"),
+            if card == "expropriation" && discount == 20 {
+                50
+            } else {
+                0
+            }
+        );
+        assert_eq!(percent("warrior"), 0);
+        configuration_fixture::repair(&mut sim, actor);
+        assert_quick_purchase(&mut sim, actor, city, plot, discount);
+    }
+}
+
+#[test]
+fn authored_legacy_and_typed_tile_purchase_discounts_share_the_quote() {
+    let (sim, actor, city, plot) = fixture(GameSpeed::Quick);
+    for (effects, discount) in [
+        (vec![PolicyEffect::PlotPurchaseDiscount(20)], 20),
+        (
+            vec![
+                typed_discount(Operation::AddPercent(Value::TilePurchaseGoldDiscount(30))),
+                PolicyEffect::PlotPurchaseDiscount(5),
+            ],
+            35,
+        ),
+    ] {
+        let mut rules = (*sim.rules).clone();
+        rules.policies.get_mut("land_surveyors").unwrap().effects =
+            serde_json::from_value(serde_json::to_value(effects).unwrap()).unwrap();
+        let mut authored = Simulator::new(Arc::new(rules), sim.game.clone()).unwrap();
+        let player = authored.game.players.get_mut(actor).unwrap();
+        player.civics.insert("early_empire".into());
+        player.policies.insert("land_surveyors".into());
+        assert_eq!(
+            ordinary::plot_purchase_discount_for_player(&authored.rules, player),
+            discount
+        );
+        configuration_fixture::repair(&mut authored, actor);
+        assert_quick_purchase(&mut authored, actor, city, plot, discount);
+    }
+}
+
+#[test]
+fn typed_tile_purchase_discounts_require_percentage_gold_cost_terms() {
+    let (sim, _, _, _) = fixture(GameSpeed::Standard);
+    let mut rules = (*sim.rules).clone();
+    for operation in [
+        Operation::Add(Value::TilePurchaseGoldDiscount(20)),
+        Operation::AddPercent(Value::Gold(20)),
+        Operation::AddPercent(Value::TilePurchaseGoldDiscount(-1)),
+        Operation::AddPercent(Value::TilePurchaseGoldDiscount(101)),
+    ] {
+        rules.policies.get_mut("land_surveyors").unwrap().effects = vec![typed_discount(operation)];
+        assert_eq!(
+            c6_sim::validation::validate_game(&rules, &sim.game),
+            Err("invalid policy effect: land_surveyors".into())
+        );
+    }
 }
 
 #[test]

@@ -59,25 +59,28 @@ fn owned_city(game: &Game, actor: PlayerId, id: CityId) -> Result<&City, String>
         .filter(|c| c.owner == actor)
         .ok_or_else(|| "city is not owned by actor".into())
 }
+
+const TILE_PURCHASE_RADIUS: u32 = 3;
+
 pub fn eligible_border_tile(game: &Game, city: CityId, plot: PlotId, radius: u32) -> bool {
-    let Some(c) = game.cities.get(city) else {
-        return false;
-    };
-    unclaimed_border_lot(game, c.plot, plot, radius).is_some()
-        && game.board.neighbors(plot).iter().any(|n| {
-            c.territory.contains(n) && game.board.get(*n).is_some_and(|p| p.owner == Some(c.owner))
-        })
+    game.cities
+        .get(city)
+        .and_then(|c| eligible_border_distance(game, c, plot, radius))
+        .is_some()
 }
 
-fn unclaimed_border_lot(
-    game: &Game,
-    center: PlotId,
-    plot: PlotId,
-    radius: u32,
-) -> Option<(&Plot, u32)> {
-    let tile = unclaimed_border_plot(game, plot)?;
-    let distance = game.board.distance(center, plot)?;
-    (1..=radius).contains(&distance).then_some((tile, distance))
+fn eligible_border_distance(game: &Game, city: &City, plot: PlotId, radius: u32) -> Option<u32> {
+    unclaimed_border_plot(game, plot)?;
+    let distance = game.board.distance(city.plot, plot)?;
+    ((1..=radius).contains(&distance)
+        && game.board.neighbors(plot).iter().any(|n| {
+            city.territory.contains(n)
+                && game
+                    .board
+                    .get(*n)
+                    .is_some_and(|p| p.owner == Some(city.owner))
+        }))
+    .then_some(distance)
 }
 
 fn unclaimed_border_plot(game: &Game, plot: PlotId) -> Option<&Plot> {
@@ -92,20 +95,63 @@ fn unclaimed_border_plot(game: &Game, plot: PlotId) -> Option<&Plot> {
 /// Approximate tile purchase quote at the saved Game Speed, in hundredths of Gold.
 pub fn tile_purchase_cost(rules: &Ruleset, game: &Game, city: CityId, plot: PlotId) -> Option<i32> {
     let c = game.cities.get(city)?;
-    if !eligible_border_tile(game, city, plot, 3) {
-        return None;
+    Some(tile_purchase_quote(rules, game, city, c, plot)?.cost)
+}
+
+struct TilePurchaseOwnerFacts {
+    progress: i32,
+    discount: i32,
+    speed: u32,
+    gold: i32,
+}
+
+impl TilePurchaseOwnerFacts {
+    fn read(rules: &Ruleset, game: &Game, owner: PlayerId) -> Option<Self> {
+        let player = game.players.get(owner)?;
+        if player.kind == PlayerKind::CityState {
+            return None;
+        }
+        Some(Self {
+            progress: tile_purchase_research_percent(rules, player, game.world.start_era),
+            discount: crate::ordinary_content::plot_purchase_discount(rules, game, owner),
+            speed: crate::environment::speed_percent(game),
+            gold: player.gold,
+        })
     }
-    let p = game.players.get(c.owner)?;
-    if p.kind == PlayerKind::CityState {
-        return None;
+
+    fn quote(&self, distance: u32, bought: u32) -> TilePurchaseQuote {
+        TilePurchaseQuote {
+            cost: tile_cost_at_speed(self.progress, distance, bought, self.discount, self.speed),
+            gold: self.gold,
+        }
     }
-    Some(tile_cost_at_speed(
-        tile_purchase_research_percent(rules, p, game.world.start_era),
-        game.board.distance(c.plot, plot)?,
-        city_state(game, city).map_or(0, |s| s.purchased_tiles),
-        crate::ordinary_content::plot_purchase_discount(rules, game, c.owner),
-        crate::environment::speed_percent(game),
-    ))
+}
+
+struct TilePurchaseQuote {
+    cost: i32,
+    gold: i32,
+}
+
+impl TilePurchaseQuote {
+    fn affordable_cost(self) -> Option<i32> {
+        (self.gold >= self.cost).then_some(self.cost)
+    }
+}
+
+fn purchased_tiles(game: &Game, city: CityId) -> u32 {
+    city_state(game, city).map_or(0, |s| s.purchased_tiles)
+}
+
+fn tile_purchase_quote(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    c: &City,
+    plot: PlotId,
+) -> Option<TilePurchaseQuote> {
+    let distance = eligible_border_distance(game, c, plot, TILE_PURCHASE_RADIUS)?;
+    let owner = TilePurchaseOwnerFacts::read(rules, game, c.owner)?;
+    Some(owner.quote(distance, purchased_tiles(game, city)))
 }
 
 /// Standard-speed quote, including the five-Gold rounding before the discount.
@@ -135,13 +181,11 @@ fn prepare_purchase(
     city: CityId,
     plot: PlotId,
 ) -> Result<i32, String> {
-    owned_city(game, actor, city)?;
-    let cost = tile_purchase_cost(rules, game, city, plot)
-        .ok_or("tile must be unowned, connected to this city and within three tiles")?;
-    if game.players.get(actor).is_none_or(|p| p.gold < cost) {
-        return Err("insufficient gold".into());
-    }
-    Ok(cost)
+    let c = owned_city(game, actor, city)?;
+    tile_purchase_quote(rules, game, city, c, plot)
+        .ok_or("tile must be unowned, connected to this city and within three tiles")?
+        .affordable_cost()
+        .ok_or_else(|| "insufficient gold".into())
 }
 
 /// Bounded permissions for known lots adjacent to an owned city's territory.
@@ -151,14 +195,13 @@ pub(crate) fn purchase_permissions(
     game: &Game,
     observation: &crate::visibility::Observation,
 ) -> BTreeMap<CityId, BTreeMap<PlotId, PurchaseAssessment>> {
+    let actor = observation.player_id;
+    let mut owner = None;
     observation
         .cities
         .iter()
         .filter_map(|(city, view)| {
-            let c = view
-                .owned
-                .as_ref()
-                .filter(|c| c.owner == observation.player_id)?;
+            let c = view.owned.as_ref().filter(|c| c.owner == actor)?;
             let lots: BTreeSet<_> = c
                 .territory
                 .iter()
@@ -169,15 +212,27 @@ pub(crate) fn purchase_permissions(
                         && game
                             .board
                             .distance(c.plot, *p)
-                            .is_some_and(|d| d > 0 && d <= 3)
+                            .is_some_and(|d| (1..=TILE_PURCHASE_RADIUS).contains(&d))
                 })
                 .collect();
+            let authoritative_city = game.cities.get(*city).filter(|c| c.owner == actor);
+            let mut bought = None;
             Some((
                 *city,
                 lots.into_iter()
                     .map(|plot| {
-                        let cost =
-                            prepare_purchase(rules, game, observation.player_id, *city, plot).ok();
+                        let cost = authoritative_city.and_then(|c| {
+                            let distance =
+                                eligible_border_distance(game, c, plot, TILE_PURCHASE_RADIUS)?;
+                            let owner = owner
+                                .get_or_insert_with(|| {
+                                    TilePurchaseOwnerFacts::read(rules, game, actor)
+                                })
+                                .as_ref()?;
+                            let bought =
+                                *bought.get_or_insert_with(|| purchased_tiles(game, *city));
+                            owner.quote(distance, bought).affordable_cost()
+                        });
                         (plot, PurchaseAssessment { cost })
                     })
                     .collect(),

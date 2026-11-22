@@ -161,7 +161,9 @@ pub enum PolicyEffect {
     /// Legacy serialized discount on the strategic resource fee for an owned unit upgrade.
     UpgradeResourceDiscount(i32),
     UpgradeCostModifier(crate::modifier::UpgradeCostModifier),
+    /// Legacy serialized discount on the Gold fee for a border tile purchase.
     PlotPurchaseDiscount(i32),
+    TilePurchaseCostModifier(crate::modifier::TilePurchaseCostModifier),
     /// Legacy serialized build-charge bonus for Production and Purchase.
     BuilderCharges(u32),
     BuilderAcquisitionModifier(crate::modifier::Rule),
