@@ -1104,55 +1104,73 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     reconcile(game);
     promotions::refresh_pilgrims(rules, game);
     grant_pending_units(rules, game);
-    let sources: BTreeMap<_, _> = game
+    struct CityPressureFacts {
+        id: CityId,
+        plot: PlotId,
+        owner: PlayerId,
+        majority: Option<ReligionId>,
+    }
+    // Freeze sources in city ID order for nearby pressure and trade-route lookups.
+    let cities: Vec<_> = game
         .cities
         .iter()
-        .filter_map(|(id, c)| majority(c).map(|r| (id, (c.plot, r))))
+        .map(|(id, city)| CityPressureFacts {
+            id,
+            plot: city.plot,
+            owner: city.owner,
+            majority: majority(city),
+        })
         .collect();
-    let cities: Vec<_> = game.cities.ids().collect();
-    // Freeze all sources before applying pressure, avoiding iteration-order propagation.
+    let mut religion_modifiers = BTreeMap::new();
     let mut additions: BTreeMap<(CityId, ReligionId), i32> = BTreeMap::new();
-    for (&source, &(origin, religion)) in &sources {
-        let range = if has(game, religion, "itinerant_preachers") {
-            13
-        } else {
-            10
+    for source in &cities {
+        let Some(religion) = source.majority else {
+            continue;
         };
-        let founder = game.world.religions.get(religion).unwrap().founder;
-        let printing = game
-            .players
-            .get(founder)
-            .is_some_and(|p| p.technologies.contains("printing"));
-        let percent = if has(game, religion, "scripture") {
-            if printing { 150 } else { 125 }
-        } else {
-            100
-        };
-        let source_owner = game.cities.get(source).unwrap().owner;
-        let has_site = holy_site(rules, game, source);
+        let (range, percent, holy_city) =
+            *religion_modifiers.entry(religion).or_insert_with(|| {
+                let faith = game.world.religions.get(religion).unwrap();
+                let range = if faith.beliefs.contains("itinerant_preachers") {
+                    13
+                } else {
+                    10
+                };
+                let percent = if faith.beliefs.contains("scripture") {
+                    let printing = game
+                        .players
+                        .get(faith.founder)
+                        .is_some_and(|p| p.technologies.contains("printing"));
+                    if printing { 150 } else { 125 }
+                } else {
+                    100
+                };
+                (range, percent, faith.holy_city)
+            });
+        let has_site = holy_site(rules, game, source.id);
         let jerusalem = crate::diplomacy::has_suzerain_ability(
             game,
-            source_owner,
+            source.owner,
             crate::diplomacy::SuzerainAbility::Jerusalem,
         ) && game
             .players
-            .get(source_owner)
+            .get(source.owner)
             .is_some_and(|p| p.religion == Some(religion))
             && has_site;
-        let holy =
-            game.world.religions.get(religion).unwrap().holy_city == Some(source) || jerusalem;
+        let holy = holy_city == Some(source.id) || jerusalem;
         // Sample the selected order at round upkeep, after production settlement.
         let prayers =
-            has_site && district_projects::active(rules, game, source, "holy_site_prayers");
+            has_site && district_projects::active(rules, game, source.id, "holy_site_prayers");
         let base = 100
             * if holy { 4 } else { 1 }
             * if has_site { 2 } else { 1 }
             * if prayers { 2 } else { 1 };
-        let amount =
-            base * percent / 100 * crate::diplomacy::religious_pressure_percent(game, source) / 100;
-        for &city in &cities {
-            if city != source
-                && near(game, origin, game.cities.get(city).unwrap().plot, range)
+        let amount = base * percent / 100
+            * crate::diplomacy::religious_pressure_percent(game, source.id)
+            / 100;
+        for destination in &cities {
+            let city = destination.id;
+            if city != source.id
+                && near(game, source.plot, destination.plot, range)
                 && !crate::diplomacy::ignores_foreign_religious_pressure(game, city, religion)
                 && !crate::diplomacy::alliance_blocks_religious_pressure(game, city, religion)
             {
@@ -1160,7 +1178,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                     * (100
                         + crate::diplomacy::alliance_religious_pressure_percent(
                             game,
-                            source_owner,
+                            source.owner,
                             city,
                         ))
                     / 100;
@@ -1181,7 +1199,8 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             (route.origin, route.destination, 100),
             (route.destination, route.origin, 50),
         ] {
-            if let Some(&(_, r)) = sources.get(&source)
+            if let Ok(index) = cities.binary_search_by_key(&source, |city| city.id)
+                && let Some(r) = cities[index].majority
                 && !crate::diplomacy::alliance_blocks_religious_pressure(game, dest, r)
                 && !crate::diplomacy::ignores_foreign_religious_pressure(game, dest, r)
             {
@@ -1204,7 +1223,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             pressure(game, city, r, total / 100, 0);
         }
     }
-    for city in cities {
+    for CityPressureFacts { id: city, .. } in cities {
         let pop = game.cities.get(city).unwrap().population;
         let old = game
             .systems
