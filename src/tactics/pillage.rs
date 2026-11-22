@@ -427,6 +427,88 @@ fn direct_pillage_allowed(
         && !defended(rules, game, actor, unit.plot)
 }
 
+fn bomber_reconnaissance_range(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+) -> Option<u32> {
+    let definition = rules.units.get(unit.kind.as_str())?;
+    (definition.class == UnitClass::AirBomber
+        && game.systems.air.aircraft.contains_key(&id)
+        && unit.attacks_remaining > 0)
+        .then(|| definition.range + crate::tactics::range_bonus(rules, game, id))
+}
+
+fn pillage_buildings_on<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    plot: PlotId,
+) -> Option<(DistrictId, &'a BuildingInventory)> {
+    let tile = game.board.get(plot)?;
+    if !hostile_tile(tile, |owner| crate::systems::is_at_war(game, actor, owner)) {
+        return None;
+    }
+    let id = tile.district?;
+    let district = game.districts.get(id)?;
+    district_reward(
+        rules,
+        &district.kind,
+        district.construction,
+        district.pillaged,
+    )
+    .map(|_| (id, &district.buildings))
+}
+
+/// The same local reconnaissance that discloses an inventory in an observation,
+/// addressed by one ready bomber and one currently visible plot.
+pub(crate) fn bombing_buildings<'a>(
+    rules: &Ruleset,
+    game: &'a Game,
+    actor: PlayerId,
+    player: &Player,
+    bomber: UnitId,
+    plot: PlotId,
+) -> Option<(DistrictId, &'a BuildingInventory)> {
+    if !player.visible.contains(&plot) {
+        return None;
+    }
+    let buildings = pillage_buildings_on(rules, game, actor, plot)?;
+    let bomber_reaches = |id: UnitId, unit: &Unit| {
+        bomber_reconnaissance_range(rules, game, id, unit).is_some_and(|range| {
+            game.board
+                .distance(unit.plot, plot)
+                .is_some_and(|distance| distance <= range)
+        })
+    };
+    if game
+        .units
+        .get(bomber)
+        .is_some_and(|unit| bomber_reaches(bomber, unit))
+    {
+        return Some(buildings);
+    }
+    // An effective strike range bonus can reach beyond bomber reconnaissance.
+    // Another local unit can still have disclosed that target's inventory.
+    player
+        .units
+        .iter()
+        .any(|&id| {
+            game.units.get(id).is_some_and(|unit| {
+                unit.owner == actor
+                    && unit.hp > 0
+                    && !unit.movement.is_empty()
+                    && (bomber_reaches(id, unit)
+                        || unit.plot == plot && direct_pillager(rules, unit)
+                        || crate::civilization::complete::can_coastal_raid(rules, game, id)
+                            && game.board.get(plot).is_some_and(coastal::land_target)
+                            && game.board.neighbors(unit.plot).contains(&plot))
+            })
+        })
+        .then_some(buildings)
+}
+
 pub(super) fn observe_buildings(
     rules: &Ruleset,
     game: &Game,
@@ -439,15 +521,7 @@ pub(super) fn observe_buildings(
         .iter()
         .filter(|(_, unit)| unit.owner == actor && unit.hp > 0 && !unit.movement.is_empty())
     {
-        if rules
-            .units
-            .get(unit.kind.as_str())
-            .is_some_and(|d| d.class == UnitClass::AirBomber)
-            && game.systems.air.aircraft.contains_key(&id)
-            && unit.attacks_remaining > 0
-        {
-            let range = rules.units[unit.kind.as_str()].range
-                + crate::tactics::range_bonus(rules, game, id);
+        if let Some(range) = bomber_reconnaissance_range(rules, game, id, unit) {
             reachable.extend(player.visible.iter().copied().filter(|plot| {
                 game.board
                     .distance(unit.plot, *plot)
@@ -466,24 +540,11 @@ pub(super) fn observe_buildings(
             );
         }
     }
-    // Local and bomber reconnaissance discloses the physical inventory while at war.
-    // Damage and construction status are already visible. Guards and building
-    // prerequisites are assessed separately.
     reachable
         .intersection(&player.visible)
         .filter_map(|&plot| {
-            let tile = game.board.get(plot)?;
-            if !hostile_tile(tile, |owner| crate::systems::is_at_war(game, actor, owner)) {
-                return None;
-            }
-            let district = game.districts.get(tile.district?)?;
-            district_reward(
-                rules,
-                &district.kind,
-                district.construction,
-                district.pillaged,
-            )
-            .map(|_| (plot, district.buildings.unpillaged().cloned().collect()))
+            let (_, buildings) = pillage_buildings_on(rules, game, actor, plot)?;
+            Some((plot, buildings.unpillaged().cloned().collect()))
         })
         .collect()
 }

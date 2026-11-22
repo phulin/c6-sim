@@ -6,6 +6,7 @@ pub(crate) use airlift::{
     observe_restrictions as observe_airlift_restrictions, prepare as prepare_airlift,
 };
 mod combat;
+mod decision;
 mod pillage;
 pub use pillage::BombingTarget;
 pub(crate) use pillage::{
@@ -1127,6 +1128,17 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .retain(|_, until| *until > game.turn);
     reconcile(rules, game)
 }
+pub(crate) fn allows_bombing(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    published: bool,
+    unit: UnitId,
+    target: &BombingTarget,
+) -> bool {
+    decision::Facts::borrowed(game, actor, published)
+        .is_some_and(|facts| pillage::assess(rules, facts, unit, target).is_ok())
+}
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let Some(p) = game.players.get(actor) else {
         return vec![];
@@ -1169,9 +1181,9 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     }
     wmd::legal_candidates(game, actor, &mut out);
     out.retain(|c| validate(rules, game, actor, c).is_ok());
-    // Strategic targets use the same actor-known adapter as policy discovery.
-    if let Ok(o) = crate::visibility::observe_with_rules(rules, game, actor) {
-        out.extend(pillage::action_options(rules, &o));
+    let facts = decision::Facts::borrowed(game, actor, false).expect("known actor");
+    for &unit in &p.units {
+        out.extend(pillage::for_unit(rules, facts, unit));
     }
     out.extend(airlift::legal_commands(rules, game, actor));
     out

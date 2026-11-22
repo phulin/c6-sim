@@ -1,4 +1,5 @@
 //! Strategic bombing uses public physical targets and automatic air interception.
+use super::decision::Facts;
 use super::*;
 use crate::{tactics::PillageTarget, visibility::Observation};
 
@@ -19,149 +20,204 @@ impl BombingTarget {
         }
     }
 
-    fn plot(&self, o: &Observation) -> Option<PlotId> {
+    fn plot(&self, facts: Facts<'_>) -> Option<PlotId> {
         match self {
             Self::Improvement(plot) => Some(*plot),
-            Self::District(id) | Self::Building { district: id, .. } => o
-                .domains
-                .tactics
-                .as_ref()?
-                .visible_districts
-                .get(id)
-                .map(|d| d.plot),
+            Self::District(id) | Self::Building { district: id, .. } => {
+                facts.visible_district(*id).map(|district| district.plot)
+            }
         }
     }
 }
 
-fn occupied_known(rules: &Ruleset, o: &Observation, plot: PlotId) -> bool {
-    o.units.iter().any(|(_, u)| {
-        u.plot == plot
-            && rules
-                .units
-                .get(&u.kind)
-                .is_some_and(|d| d.domain == Domain::Land)
-    })
+enum Buildings<'a> {
+    Snapshot(&'a BTreeSet<Key>),
+    Borrowed(&'a BuildingInventory),
 }
 
-fn target_allowed(rules: &Ruleset, o: &Observation, target: &BombingTarget) -> bool {
-    let Some(plot) = target.plot(o) else {
-        return false;
-    };
-    let Some(tile) = o.known_tiles.get(&plot) else {
-        return false;
-    };
-    if !o.visible.contains(&plot)
-        || !tile
-            .owner
-            .is_some_and(|owner| o.known_players.get(&owner).is_some_and(|p| p.at_war))
-        || occupied_known(rules, o, plot)
-    {
-        return false;
-    }
-    match target {
-        BombingTarget::Improvement(_) => {
-            crate::tactics::pillage::improvement_target_allowed(rules, tile)
-        }
-        BombingTarget::District(id) | BombingTarget::Building { district: id, .. } => {
-            let Some(tactics) = &o.domains.tactics else {
-                return false;
-            };
-            let Some(district) = tactics.visible_districts.get(id) else {
-                return false;
-            };
-            let Some(buildings) = tactics.local_pillage_buildings.get(&plot) else {
-                return false;
-            };
-            tile.district == Some(*id)
-                && crate::tactics::pillage::district_target_allowed(
-                    rules,
-                    &district.kind,
-                    district.construction,
-                    district.pillaged,
-                    buildings.iter().map(String::as_str),
-                    &target.infrastructure(),
-                )
-        }
+impl Buildings<'_> {
+    fn keys(&self) -> impl Iterator<Item = &Key> {
+        let snapshot = match self {
+            Self::Snapshot(buildings) => Some(buildings.iter()),
+            Self::Borrowed(_) => None,
+        };
+        let borrowed = match self {
+            Self::Snapshot(_) => None,
+            Self::Borrowed(buildings) => Some(buildings.unpillaged()),
+        };
+        snapshot
+            .into_iter()
+            .flatten()
+            .chain(borrowed.into_iter().flatten())
     }
 }
 
-fn ready_observed<'a>(rules: &Ruleset, o: &'a Observation, id: UnitId) -> Option<&'a Unit> {
-    let unit = o
+struct TargetPlot<'a> {
+    tile: &'a Plot,
+    district: Option<(
+        DistrictId,
+        super::decision::VisibleDistrict<'a>,
+        Buildings<'a>,
+    )>,
+}
+
+impl<'a> TargetPlot<'a> {
+    fn new(rules: &Ruleset, facts: Facts<'a>, unit: UnitId, plot: PlotId) -> Option<Self> {
+        let tile = facts.visible_tile(plot)?;
+        if !tile.owner.is_some_and(|owner| facts.at_war(owner))
+            || facts.any_unit_at(rules, plot, |unit| is_land(rules, unit.kind))
+        {
+            return None;
+        }
+        let district = tile.district.and_then(|id| {
+            let district = facts
+                .visible_district(id)
+                .filter(|district| district.plot == plot)?;
+            let buildings = match facts {
+                Facts::Snapshot(o) => Buildings::Snapshot(
+                    o.domains
+                        .tactics
+                        .as_ref()?
+                        .local_pillage_buildings
+                        .get(&plot)?,
+                ),
+                Facts::Borrowed {
+                    game,
+                    actor,
+                    player,
+                    ..
+                } => {
+                    let (building_district, buildings) =
+                        crate::tactics::pillage::bombing_buildings(
+                            rules, game, actor, player, unit, plot,
+                        )?;
+                    if building_district != id {
+                        return None;
+                    }
+                    Buildings::Borrowed(buildings)
+                }
+            };
+            Some((id, district, buildings))
+        });
+        Some(Self { tile, district })
+    }
+
+    fn allows(&self, rules: &Ruleset, target: &BombingTarget) -> bool {
+        match target {
+            BombingTarget::Improvement(_) => {
+                crate::tactics::pillage::improvement_target_allowed(rules, self.tile)
+            }
+            BombingTarget::District(id) | BombingTarget::Building { district: id, .. } => self
+                .district
+                .as_ref()
+                .is_some_and(|(district_id, district, buildings)| {
+                    district_id == id
+                        && crate::tactics::pillage::district_target_allowed(
+                            rules,
+                            district.kind,
+                            district.construction,
+                            district.pillaged,
+                            buildings.keys().map(String::as_str),
+                            &target.infrastructure(),
+                        )
+                }),
+        }
+    }
+}
+
+fn is_land(rules: &Ruleset, kind: &str) -> bool {
+    rules
         .units
-        .iter()
-        .find(|(other, _)| *other == id)?
-        .1
-        .owned
-        .as_ref()?;
-    (o.player.alive
-        && unit.owner == o.player_id
-        && unit.hp > 0
-        && !unit.movement.is_empty()
-        && unit.attacks_remaining > 0
-        && rules
-            .units
-            .get(unit.kind.as_str())
-            .is_some_and(|d| d.class == UnitClass::AirBomber)
-        && o.air.aircraft.contains_key(&id))
-    .then_some(unit)
+        .get(kind)
+        .is_some_and(|d| d.domain == Domain::Land)
 }
 
-fn assess(
+struct Bomber {
+    from: PlotId,
+    range: u32,
+}
+
+impl Bomber {
+    fn ready(rules: &Ruleset, facts: Facts<'_>, id: UnitId) -> Option<Self> {
+        let unit = facts.owned_unit(id)?;
+        let definition = rules.units.get(unit.kind.as_str())?;
+        (facts.alive()
+            && unit.hp > 0
+            && !unit.movement.is_empty()
+            && unit.attacks_remaining > 0
+            && definition.class == UnitClass::AirBomber
+            && facts.aircraft(id).is_some())
+        .then(|| Self {
+            from: unit.plot,
+            range: facts.range(rules, id, definition.range),
+        })
+    }
+
+    fn reaches(&self, facts: Facts<'_>, plot: PlotId) -> bool {
+        facts
+            .distance(self.from, plot)
+            .is_some_and(|distance| distance <= self.range)
+    }
+}
+
+pub(super) fn assess(
     rules: &Ruleset,
-    o: &Observation,
+    facts: Facts<'_>,
     unit: UnitId,
     target: &BombingTarget,
-) -> Result<PlotId, String> {
-    let bomber =
-        ready_observed(rules, o, unit).ok_or("strategic bombing requires a ready based bomber")?;
-    let plot = target.plot(o).ok_or("unknown strategic bombing target")?;
-    let range = o
-        .owned_unit_stats
-        .get(&unit)
-        .map_or(rules.units[bomber.kind.as_str()].range, |s| s.range);
-    if !target_allowed(rules, o, target)
-        || !crate::action_space::distance(o, bomber.plot, plot).is_some_and(|n| n <= range)
+) -> Result<PlotId, &'static str> {
+    let bomber = Bomber::ready(rules, facts, unit)
+        .ok_or("strategic bombing requires a ready based bomber")?;
+    let plot = target
+        .plot(facts)
+        .ok_or("unknown strategic bombing target")?;
+    if !bomber.reaches(facts, plot)
+        || !TargetPlot::new(rules, facts, unit, plot).is_some_and(|site| site.allows(rules, target))
     {
-        return Err("strategic bombing requires exposed visible hostile infrastructure in range without a land occupant".into());
+        return Err(
+            "strategic bombing requires exposed visible hostile infrastructure in range without a land occupant",
+        );
     }
     Ok(plot)
 }
 
-pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
-    let mut targets = Vec::new();
-    for (&plot, tile) in &o.known_tiles {
-        targets.push(BombingTarget::Improvement(plot));
-        if let Some(district) = tile.district {
-            targets.push(BombingTarget::District(district));
-            if let Some(buildings) = o
-                .domains
-                .tactics
-                .as_ref()
-                .and_then(|t| t.local_pillage_buildings.get(&plot))
-            {
-                targets.extend(buildings.iter().map(|building| BombingTarget::Building {
-                    district,
-                    building: building.clone(),
-                }));
-            }
-        }
-    }
-    targets.retain(|target| target_allowed(rules, o, target));
+pub(super) fn for_unit(rules: &Ruleset, facts: Facts<'_>, unit: UnitId) -> Vec<Command> {
+    let Some(bomber) = Bomber::ready(rules, facts, unit) else {
+        return Vec::new();
+    };
     let mut commands = Vec::new();
-    for (unit, _) in &o.units {
-        if ready_observed(rules, o, *unit).is_none() {
+    for &plot in facts.visible_plots() {
+        if !bomber.reaches(facts, plot) {
             continue;
         }
-        for target in &targets {
-            if assess(rules, o, *unit, target).is_ok() {
-                commands.push(Command::Pillage {
-                    unit: *unit,
-                    target: target.clone(),
+        let Some(site) = TargetPlot::new(rules, facts, unit, plot) else {
+            continue;
+        };
+        let mut offer = |target| {
+            if site.allows(rules, &target) {
+                commands.push(Command::Pillage { unit, target });
+            }
+        };
+        offer(BombingTarget::Improvement(plot));
+        if let Some((district, _, buildings)) = &site.district {
+            offer(BombingTarget::District(*district));
+            for building in buildings.keys() {
+                offer(BombingTarget::Building {
+                    district: *district,
+                    building: building.clone(),
                 });
             }
         }
     }
     commands
+}
+
+pub(super) fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Command> {
+    o.air
+        .aircraft
+        .keys()
+        .flat_map(|&id| for_unit(rules, Facts::Snapshot(o), id))
+        .collect()
 }
 
 /// A single-use order admitted using the actor's observation. Hidden land
@@ -181,15 +237,12 @@ pub(crate) fn prepare(
     unit: UnitId,
     target: BombingTarget,
 ) -> Result<Plan, String> {
-    let o = crate::visibility::observe_with_rules(rules, game, actor)?;
-    let plot = assess(rules, &o, unit, &target)?;
-    let blocked = game.units.iter().any(|(_, u)| {
-        u.plot == plot
-            && rules
-                .units
-                .get(u.kind.as_str())
-                .is_some_and(|d| d.domain == Domain::Land)
-    });
+    let facts = Facts::borrowed(game, actor, false).ok_or("unknown player")?;
+    let plot = assess(rules, facts, unit, &target)?;
+    let blocked = game
+        .units
+        .iter()
+        .any(|(_, u)| u.plot == plot && is_land(rules, &u.kind));
     Ok(Plan {
         actor,
         unit,
