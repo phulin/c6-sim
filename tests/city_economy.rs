@@ -454,6 +454,7 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
     economy::apply(&rules, &mut game, actor, command);
     assert_eq!(economy::citizen_tiles(&rules, &game, city), vec![tile]);
     assert_eq!(economy::specialist_yields(&rules, &game, city).science, 200);
+    let with_specialist = query::city_yields(&rules, &game, city);
     let invalid = Command::AssignSpecialists {
         city,
         district,
@@ -472,8 +473,20 @@ fn tile_locks_survive_focus_change_and_specialists_consume_citizens() {
         count: 0,
     };
     economy::apply(&rules, &mut game, actor, command);
-    assert_eq!(economy::citizen_tiles(&rules, &game, city).len(), 2);
+    let tiles = economy::citizen_tiles(&rules, &game, city);
+    assert_eq!(tiles.len(), 2);
+    assert_eq!(tiles[0], tile);
     assert_eq!(economy::specialist_yields(&rules, &game, city).science, 0);
+    let extra_tile = query::worked_plot_yields(&rules, &game, city, tiles[1]);
+    let without_specialist = query::city_yields(&rules, &game, city);
+    assert_eq!(
+        without_specialist.food,
+        with_specialist.food + extra_tile.food
+    );
+    assert_eq!(
+        without_specialist.science,
+        with_specialist.science + extra_tile.science - 200
+    );
 }
 
 #[test]
@@ -515,7 +528,7 @@ fn legacy_citizen_assignment_matches_typed_tile_lock() {
 
 #[test]
 fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_id() {
-    let (rules, mut game, actor, city) = fixture();
+    let (mut rules, mut game, actor, city) = fixture();
     let center = game.cities.get(city).unwrap().plot;
     let mut neighbors = game.board.neighbors(center);
     neighbors.sort_unstable();
@@ -528,6 +541,13 @@ fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_
         tile.feature = None;
         tile.resource = None;
         tile.improvement = None;
+    }
+    // The locked tile saturates the total before the ranked tile reduces it.
+    rules.resources.get_mut("cattle").unwrap().yields.food = i32::MAX;
+    game.board.get_mut(locked).unwrap().resource = Some("cattle".into());
+    rules.resources.get_mut("wheat").unwrap().yields.food = -600;
+    for plot in [first, second] {
+        game.board.get_mut(plot).unwrap().resource = Some("wheat".into());
     }
     game.board.get_mut(nazca).unwrap().improvement = Some(Improvement {
         kind: "nazca_line".into(),
@@ -554,6 +574,7 @@ fn citizen_preview_and_assignment_keep_valid_locks_and_break_yield_ties_by_plot_
         economy::citizen_tiles(&rules, &game, city),
         vec![locked, first]
     );
+    assert_eq!(query::city_yields(&rules, &game, city).food, i32::MAX - 400);
     assert_eq!(serde_json::to_vec(&game).unwrap(), before);
 
     economy::assign_citizens(&rules, &mut game, city);

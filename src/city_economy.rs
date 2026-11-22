@@ -633,8 +633,43 @@ fn citizen_tiles_from_workable(
     city: CityId,
     workable: Vec<PlotId>,
 ) -> Vec<PlotId> {
+    let (mut chosen, ranked) = select_citizen_tiles(rules, game, city, workable, |_| ());
+    chosen.extend(ranked.into_iter().map(|tile| tile.plot));
+    chosen
+}
+
+pub(crate) fn add_citizen_tile_yields(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    total: &mut Yields,
+) {
+    let workable = crate::query::workable_plots_with_rules(rules, game, city);
+    let (locked, ranked) = select_citizen_tiles(rules, game, city, workable, |yields| yields);
+    // Yields saturate, so keep the order in which citizens work their tiles.
+    for plot in locked {
+        *total += crate::query::worked_plot_yields(rules, game, city, plot);
+    }
+    for tile in ranked {
+        *total += tile.yields;
+    }
+}
+
+struct RankedCitizenTile<T> {
+    score: i64,
+    plot: PlotId,
+    yields: T,
+}
+
+fn select_citizen_tiles<T>(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    workable: Vec<PlotId>,
+    retain_yields: impl Fn(Yields) -> T,
+) -> (Vec<PlotId>, Vec<RankedCitizenTile<T>>) {
     let Some(c) = game.cities.get(city) else {
-        return vec![];
+        return (Vec::new(), Vec::new());
     };
     let s = city_state(game, city);
     let specialists = s
@@ -646,31 +681,32 @@ fn citizen_tiles_from_workable(
         })
         .min(c.population);
     let capacity = c.population.saturating_sub(specialists) as usize;
-    let mut chosen: Vec<_> = s
+    let locked: Vec<_> = s
         .into_iter()
         .flat_map(|s| s.locked_tiles.iter())
         .copied()
         .filter(|p| *p != c.plot && workable.contains(p))
         .take(capacity)
         .collect();
-    let open_slots = capacity - chosen.len();
+    let open_slots = capacity - locked.len();
     if open_slots == 0 {
-        return chosen;
+        return (locked, Vec::new());
     }
     let mut remaining: Vec<_> = workable
         .into_iter()
-        .filter(|p| *p != c.plot && !chosen.contains(p))
+        .filter(|p| *p != c.plot && !locked.contains(p))
         .map(|plot| {
-            let score = focus_score(
-                c.focus,
-                crate::query::worked_plot_yields(rules, game, city, plot),
-            );
-            (std::cmp::Reverse(score), plot)
+            let yields = crate::query::worked_plot_yields(rules, game, city, plot);
+            RankedCitizenTile {
+                score: focus_score(c.focus, yields),
+                plot,
+                yields: retain_yields(yields),
+            }
         })
         .collect();
-    remaining.sort_unstable();
-    chosen.extend(remaining.into_iter().take(open_slots).map(|(_, plot)| plot));
-    chosen
+    remaining.sort_unstable_by_key(|tile| (std::cmp::Reverse(tile.score), tile.plot));
+    remaining.truncate(open_slots);
+    (locked, remaining)
 }
 pub fn assign_citizens(rules: &Ruleset, game: &mut Game, city: CityId) {
     let workable = crate::query::workable_plots_with_rules(rules, game, city);

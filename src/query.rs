@@ -488,9 +488,7 @@ fn city_yields_inner(
             ..Yields::ZERO
         };
     }
-    for p in crate::city_economy::citizen_tiles(rules, game, id) {
-        y += worked_plot_yields(rules, game, id, p);
-    }
+    crate::city_economy::add_citizen_tile_yields(rules, game, id, &mut y);
     y += crate::city_economy::specialist_yields(rules, game, id);
     y += crate::city_economy::population_yields(c.population);
     for id in &c.districts {
