@@ -194,7 +194,8 @@ pub fn set_inner(game: &mut Game, id: FortifiedSiteId, hp: i32) {
 /// One layered damage kernel. Caller owns RNG and city-only capture/trait effects.
 #[derive(Clone, Copy, Debug)]
 pub struct Damage {
-    pub amount: i32,
+    pub inner_amount: i32,
+    pub wall_amount: i32,
     pub wall_percent: i32,
     pub bypass: bool,
     pub full_inner: bool,
@@ -202,27 +203,33 @@ pub struct Damage {
 }
 pub fn damage(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId, hit: Damage) -> bool {
     let Damage {
-        amount,
+        inner_amount,
+        wall_amount,
         wall_percent,
         bypass,
         full_inner,
         melee,
     } = hit;
     let s = site(rules, game, id).expect("validated site");
-    let amount = amount.max(0);
-    let absorbed = if bypass {
+    let inner_amount = inner_amount.max(0);
+    let wall_amount = wall_amount.max(0);
+    let has_wall_layer = s.remaining > 0 && !bypass;
+    let inner = if has_wall_layer && !full_inner {
+        // Protection depends on the wall's integrity before this attack.
+        let missing = s.capacity - s.remaining;
+        ((i64::from(inner_amount) * i64::from(missing) / i64::from(s.capacity)) as i32)
+            .max(i32::from(inner_amount > 0))
+    } else {
+        inner_amount
+    };
+    let outer = if has_wall_layer {
+        (i64::from(wall_amount) * i64::from(wall_percent) / 100)
+            .max(i64::from(wall_amount > 0))
+            .min(i64::from(s.remaining)) as u32
+    } else {
         0
-    } else {
-        ((i64::from(amount) * i64::from(wall_percent) / 100).clamp(0, i64::from(i32::MAX)) as i32)
-            .max(i32::from(amount > 0))
-            .min(s.remaining.min(i32::MAX as u32) as i32)
     };
-    let inner = if s.remaining > 0 && !bypass && !full_inner {
-        ((i64::from(amount) * 15 / 100) as i32).max(i32::from(amount > 0))
-    } else {
-        amount
-    };
-    apply_layers(rules, game, id, absorbed as u32, inner, melee)
+    apply_layers(rules, game, id, outer, inner, melee)
 }
 pub fn apply_layers(
     rules: &Ruleset,

@@ -2069,19 +2069,27 @@ fn combat(
             let c = facts.city;
             let already_zero = facts.inner_hp <= 0;
             let bypass = crate::tactics::bypasses_site_walls(rules, game, id, site_id, method);
-            let wall_percent = crate::tactics::site_wall_multiplier(rules, game, id, site_id, method);
+            let wall_percent =
+                crate::tactics::site_wall_multiplier(rules, game, id, site_id, method);
             let full_damage = matches!(target, AttackTarget::City(_))
                 && method == crate::tactics::AttackMethod::Melee
                 && crate::civilization::complete::full_city_damage(rules, game, id, c);
             let can_finish = !ranged
                 && (matches!(target, AttackTarget::City(_))
                     || game.units.get(id).is_some_and(|u| u.hp > 0));
+            let wall_amount = if facts.remaining > 0 && !bypass {
+                let roll = 24 + game.rng.gameplay.below(13).unwrap();
+                crate::tactics::combat_damage(attack - defense, roll)
+            } else {
+                0
+            };
             let reduced_to_zero = crate::fortifications::damage(
                 rules,
                 game,
                 site_id,
                 crate::fortifications::Damage {
-                    amount: damage,
+                    inner_amount: damage,
+                    wall_amount,
                     wall_percent,
                     bypass,
                     full_inner: full_damage,

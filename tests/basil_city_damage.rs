@@ -131,15 +131,24 @@ fn copy(s: &Simulator) -> Simulator {
 }
 
 #[test]
-fn matching_land_cavalry_damage_reaches_walls_and_city_without_changing_rng() {
+fn matching_land_cavalry_rolls_full_damage_separately_against_city_and_walls() {
     for kind in ["horseman", "heavy_chariot", "tagma"] {
         let (mut full, a, c, _) = fixture(kind);
+        full.game.rng.gameplay = c6_sim::rng::Rng::new(1);
         // Pillaged fixture walls have no operational building strength bonus.
         let mut unwalled = copy(&full);
-        unwalled.game.cities.get_mut(c).unwrap().outer_defense
+        unwalled
+            .game
+            .cities
+            .get_mut(c)
+            .unwrap()
+            .outer_defense
             .damage = 100;
         let mut ordinary = copy(&full);
         ordinary.game.players.get_mut(PlayerId(0)).unwrap().leader = "theodora".into();
+        let mut wall_roll = copy(&unwalled);
+        wall_roll.game.rng.gameplay.below(13).unwrap();
+        wall_roll.game.rng.gameplay.below(13).unwrap();
         let before = full.snapshot_json().unwrap();
         let command = order(a, c);
         full.validate(PlayerId(0), &command).unwrap();
@@ -150,7 +159,7 @@ fn matching_land_cavalry_damage_reaches_walls_and_city_without_changing_rng() {
                 .contains(&command)
         );
         assert_eq!(before, full.snapshot_json().unwrap());
-        for s in [&mut full, &mut unwalled, &mut ordinary] {
+        for s in [&mut full, &mut unwalled, &mut ordinary, &mut wall_roll] {
             s.execute(PlayerId(0), command.clone()).unwrap();
         }
         let damage = 200 - unwalled.game.cities.get(c).unwrap().hp;
@@ -159,14 +168,22 @@ fn matching_land_cavalry_damage_reaches_walls_and_city_without_changing_rng() {
             "fixture damage {kind}: {damage}"
         );
         assert_eq!(full.game.cities.get(c).unwrap().hp, 200 - damage);
+        let wall_damage = 200 - wall_roll.game.cities.get(c).unwrap().hp;
+        assert_ne!(wall_damage, damage, "{kind}");
         assert_eq!(
-            c6_sim::fortifications::city_remaining(&full.rules, &full.game, c), 100 - damage);
-        let reduced = (damage * 15 / 100).max(1);
-        assert_eq!(ordinary.game.cities.get(c).unwrap().hp, 200 - reduced);
+            c6_sim::fortifications::city_remaining(&full.rules, &full.game, c),
+            100 - wall_damage
+        );
+        let reduced = (wall_damage * 15 / 100).max(1);
+        assert_eq!(ordinary.game.cities.get(c).unwrap().hp, 199);
         assert_eq!(
-            c6_sim::fortifications::city_remaining(&ordinary.rules, &ordinary.game, c), 100 - reduced);
+            c6_sim::fortifications::city_remaining(&ordinary.rules, &ordinary.game, c),
+            100 - reduced
+        );
         assert_eq!(full.game.rng, ordinary.game.rng);
-        assert_eq!(full.game.rng, unwalled.game.rng);
+        let mut expected = unwalled.game.rng.clone();
+        expected.gameplay.below(13).unwrap();
+        assert_eq!(full.game.rng, expected);
         assert_eq!(
             full.game.units.get(a).unwrap().hp,
             ordinary.game.units.get(a).unwrap().hp

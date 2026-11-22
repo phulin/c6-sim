@@ -737,6 +737,104 @@ fn independent_explicit_city_and_district_shots_use_real_origin() {
     assert_eq!(view(&s, S::District(d1)).shots_used, 0);
 }
 #[test]
+fn inner_damage_uses_each_sites_pre_attack_outer_defense_integrity() {
+    let (mut s, _, city, encampment, _) = fixture();
+    walls(&mut s.game, city, 1);
+    for site in [S::City(city), S::District(encampment)] {
+        let inner_max = view(&s, site).inner_max;
+        for (old_wall_damage, wall_percent, expected_wall, expected_inner) in [
+            (0, 15, 6, 1),
+            (0, 100, 40, 1),
+            (50, 50, 20, 37),
+            (99, 15, 1, 73),
+            (100, 15, 0, 74),
+        ] {
+            f::set_inner(&mut s.game, site, inner_max);
+            f::outer_mut(&mut s.game, site).unwrap().damage = old_wall_damage;
+            f::damage(
+                &s.rules,
+                &mut s.game,
+                site,
+                f::Damage {
+                    inner_amount: 74,
+                    wall_amount: 40,
+                    wall_percent,
+                    bypass: false,
+                    full_inner: false,
+                    melee: false,
+                },
+            );
+            let after = view(&s, site);
+            assert_eq!(after.damage, old_wall_damage + expected_wall, "{site:?}");
+            assert_eq!(after.inner_hp, inner_max - expected_inner, "{site:?}");
+        }
+    }
+
+    // The same damage represents a smaller breach after Steel grants Urban Defenses.
+    c6_sim::engine::grant_research(&s.rules, &mut s.game, PlayerId(1), "steel", false).unwrap();
+    let site = S::District(encampment);
+    f::set_inner(&mut s.game, site, 100);
+    f::outer_mut(&mut s.game, site).unwrap().damage = 100;
+    f::damage(
+        &s.rules,
+        &mut s.game,
+        site,
+        f::Damage {
+            inner_amount: 72,
+            wall_amount: 40,
+            wall_percent: 100,
+            bypass: false,
+            full_inner: false,
+            melee: false,
+        },
+    );
+    let after = view(&s, site);
+    assert_eq!(after.remaining, 260);
+    assert_eq!(after.inner_hp, 82);
+}
+
+#[test]
+fn siege_tower_bypass_spends_only_the_two_melee_combat_draws() {
+    let (mut s, _, city, encampment, _) = fixture();
+    walls(&mut s.game, city, 1);
+    let site = S::District(encampment);
+    let plot = view(&s, site).plot;
+    let from = s
+        .game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .find(|p| s.game.board.get(*p).unwrap().district.is_none())
+        .unwrap();
+    let actor = PlayerId(0);
+    let warrior = unit(&mut s, actor.0, "warrior", from);
+    let command = attack(
+        warrior,
+        AttackTarget::District(encampment),
+        AttackMode::Melee,
+    );
+    let mut no_tower = Simulator {
+        rules: s.rules.clone(),
+        game: s.game.clone(),
+    };
+    unit(&mut s, actor.0, "siege_tower", from);
+
+    let mut expected = s.game.rng.clone();
+    expected.gameplay.below(13).unwrap();
+    expected.gameplay.below(13).unwrap();
+    s.execute(actor, command.clone()).unwrap();
+    assert_eq!(s.game.rng, expected);
+    assert_eq!(view(&s, site).remaining, 100);
+    assert!(view(&s, site).inner_hp < 99);
+
+    expected.gameplay.below(13).unwrap();
+    no_tower.execute(actor, command).unwrap();
+    assert_eq!(no_tower.game.rng, expected);
+    assert!(view(&no_tower, site).remaining < 100);
+    assert_eq!(view(&no_tower, site).inner_hp, 99);
+}
+
+#[test]
 fn site_attack_modes_observation_parity_and_naval_terrain_gate() {
     for (kind, mode) in [
         ("warrior", AttackMode::Melee),
@@ -764,12 +862,17 @@ fn site_attack_modes_observation_parity_and_naval_terrain_gate() {
             c6_sim::action_space::from_observation(&s.rules, &o).contains(&cmd),
             "{kind}"
         );
-        let rng = s.game.rng.clone();
+        let mut expected = s.game.rng.clone();
+        expected.gameplay.below(13).unwrap();
+        expected.gameplay.below(13).unwrap();
+        if mode == AttackMode::Melee {
+            expected.gameplay.below(13).unwrap();
+        }
         s.execute(PlayerId(0), cmd).unwrap();
         assert_eq!(view(&s, S::City(c)).inner_hp, 200);
         assert!(view(&s, S::District(d)).remaining < 100);
-        assert_eq!(s.game.rng.map, rng.map);
-        assert_eq!(s.game.rng.policy, rng.policy);
+        assert_eq!(view(&s, S::District(d)).inner_hp, 99);
+        assert_eq!(s.game.rng, expected);
     }
     let (mut s, _, _, d, _) = fixture();
     let plot = s.game.districts.get(d).unwrap().plot;
