@@ -119,7 +119,7 @@ fn choose_required(sim: &mut Simulator, actor: PlayerId) {
 }
 
 #[test]
-fn automatic_jobs_follow_focus_and_locks_and_explicit_zero_survives_repair() {
+fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
     let (mut sim, actor, city) = fixture();
     let campus = district(&mut sim, city, "campus", &["library", "university"]);
     let district_plot = sim.game.districts.get(campus).unwrap().plot;
@@ -236,6 +236,38 @@ fn automatic_jobs_follow_focus_and_locks_and_explicit_zero_survives_repair() {
     assert_eq!(
         sim.game.cities.get(city).unwrap().food - food,
         explicit.food - 5 * 200
+    );
+
+    sim.game.districts.get_mut(campus).unwrap().pillaged = true;
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    let clear = Economy::ClearSpecialistAssignment {
+        city,
+        district: campus,
+    };
+    let command = Command::System(SystemCommand::CityEconomy(clear.clone()));
+    let observation = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    assert!(action_space::from_observation(&sim.rules, &observation)
+        .families
+        .iter()
+        .any(|f| matches!(&f.choices, ActionFamily::CityEconomy(commands) if commands.contains(&clear))));
+    assert!(economy::legal_commands(&sim.rules, &sim.game, actor).contains(&clear));
+    assert!(sim.decision().legal_commands.contains(&command));
+    sim.execute(actor, command.clone()).unwrap();
+    assert!(sim.validate(actor, &command).is_err());
+    assert!(
+        !sim.game.systems.city_economy.cities[&city]
+            .specialists
+            .contains_key(&campus)
+    );
+    assert_eq!(
+        economy::specialist_yields(&sim.rules, &sim.game, city),
+        Yields::ZERO
+    );
+    sim.game.districts.get_mut(campus).unwrap().pillaged = false;
+    economy::assign_citizens(&sim.rules, &mut sim.game, city);
+    assert_eq!(
+        c6_sim::query::city_yields(&sim.rules, &sim.game, city),
+        automatic
     );
 }
 

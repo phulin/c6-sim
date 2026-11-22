@@ -103,11 +103,17 @@ pub(super) fn add_city_economy(out: &mut ActionSpace, rules: &Ruleset, o: &Obser
                 );
                 continue;
             };
+            let old = state.and_then(|s| s.specialists.get(district)).copied();
+            if old.is_some() {
+                known.push(C::ClearSpecialistAssignment {
+                    city: *city,
+                    district: *district,
+                });
+            }
             let slots = crate::city_economy::specialist_slots_for_district(rules, d);
             if slots == 0 {
                 continue;
             }
-            let old = state.and_then(|s| s.specialists.get(district)).copied();
             let others = state.map_or(0, |s| {
                 s.locked_tiles.len() as u64
                     + s.specialists

@@ -45,6 +45,10 @@ pub enum Command {
         district: DistrictId,
         count: u32,
     },
+    ClearSpecialistAssignment {
+        city: CityId,
+        district: DistrictId,
+    },
 }
 fn city_state(game: &Game, city: CityId) -> Option<&CityState> {
     game.systems.city_economy.cities.get(&city)
@@ -328,9 +332,9 @@ enum Operation {
         plot: PlotId,
         locked: bool,
     },
-    AssignSpecialists {
+    SpecialistAssignment {
         district: DistrictId,
-        count: u32,
+        count: Option<u32>,
     },
 }
 
@@ -400,7 +404,31 @@ pub(crate) fn prepare(
             if others + u64::from(count) > u64::from(c.population) {
                 return Err("not enough citizens".into());
             }
-            (city, Operation::AssignSpecialists { district, count })
+            (
+                city,
+                Operation::SpecialistAssignment {
+                    district,
+                    count: Some(count),
+                },
+            )
+        }
+        Command::ClearSpecialistAssignment { city, district } => {
+            let c = owned_city(game, actor, city)?;
+            if !c.districts.contains(&district)
+                || game.districts.get(district).is_none_or(|d| d.city != city)
+            {
+                return Err("invalid district specialist assignment".into());
+            }
+            if city_state(game, city).is_none_or(|s| !s.specialists.contains_key(&district)) {
+                return Err("specialists already assigned by city focus".into());
+            }
+            (
+                city,
+                Operation::SpecialistAssignment {
+                    district,
+                    count: None,
+                },
+            )
         }
     };
     Ok(Plan { city, operation })
@@ -442,9 +470,13 @@ impl Plan {
                     s.locked_tiles.remove(&plot);
                 }
             }
-            Operation::AssignSpecialists { district, count } => {
+            Operation::SpecialistAssignment { district, count } => {
                 let s = game.systems.city_economy.cities.entry(city).or_default();
-                s.specialists.insert(district, count);
+                if let Some(count) = count {
+                    s.specialists.insert(district, count);
+                } else {
+                    s.specialists.remove(&district);
+                }
             }
         }
         assign_citizens(rules, game, city);
@@ -506,11 +538,19 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
                 out.push(command);
             }
         }
-        for district in &c.districts {
-            for count in 0..=specialist_slots(rules, game, *district).min(c.population) {
+        for &district in &c.districts {
+            let clear = Command::ClearSpecialistAssignment { city, district };
+            if validate(rules, game, actor, &clear).is_ok() {
+                out.push(clear);
+            }
+            let slots = specialist_slots(rules, game, district);
+            if slots == 0 {
+                continue;
+            }
+            for count in 0..=slots.min(c.population) {
                 let command = Command::AssignSpecialists {
                     city,
-                    district: *district,
+                    district,
                     count,
                 };
                 if validate(rules, game, actor, &command).is_ok() {
