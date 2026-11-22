@@ -113,6 +113,9 @@ pub struct Observation {
     pub embark_facilities: BTreeSet<PlotId>,
     #[serde(default)]
     pub movement_cost_profiles: BTreeMap<UnitId, crate::query::movement::MovementCostProfile>,
+    /// Zone of Control facts of currently visible foreign units.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub zone_of_control_facts: BTreeMap<UnitId, crate::query::movement::ZoneOfControlFact>,
     #[serde(default)]
     pub owned_unit_stats: BTreeMap<UnitId, crate::query::UnitStats>,
     #[serde(default)]
@@ -1024,6 +1027,7 @@ fn observe_base(
         unit_movement: BTreeMap::new(),
         embark_facilities: BTreeSet::new(),
         movement_cost_profiles: BTreeMap::new(),
+        zone_of_control_facts: BTreeMap::new(),
         owned_unit_stats: BTreeMap::new(),
         upgrade_facts: BTreeMap::new(),
         worker: None,
@@ -1101,6 +1105,17 @@ fn populate_movement_facts(
 ) {
     let archaeology_access =
         crate::ordinary_content::archaeologist_open_borders(rules, game, actor);
+    let own_religions = view
+        .player
+        .units
+        .iter()
+        .filter_map(|&id| {
+            let unit = game.units.get(id)?;
+            (rules.units.get(&unit.kind)?.class == crate::rules::UnitClass::Religious)
+                .then_some(unit.religion)
+                .flatten()
+        })
+        .collect();
     for (id, unit) in game.units.iter() {
         if !unit_visible_in(rules, game, actor, (id, unit), &view.visible, None) {
             continue;
@@ -1131,6 +1146,10 @@ fn populate_movement_facts(
                 view.upgrade_facts
                     .insert(id, crate::unit_economy::adapter::upgrade_facts(game, id));
             }
+        } else if let Some(fact) = rules.units.get(&unit.kind).and_then(|definition| {
+            crate::query::movement::ZoneOfControlFact::from_unit(definition, unit, &own_religions)
+        }) {
+            view.zone_of_control_facts.insert(id, fact);
         }
     }
     let mut visible_owners: BTreeSet<_> = view

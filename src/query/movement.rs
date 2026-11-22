@@ -1,16 +1,17 @@
 //! Movement costs from owned unit abilities and the facts of a single step.
 use super::{Entry, Landing};
 use crate::{
-    MovementPoints,
+    MovementPoints, RouteTier,
     geography::NaturalWonder,
     hex::HexGeometry,
-    ids::{PlotId, UnitId},
+    ids::{PlayerId, PlotId, ReligionId, UnitId},
     model::{Feature, Game, Plot, Unit},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
     tactics,
     visibility::Observation,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 mod transit;
 pub(crate) use transit::{
@@ -59,7 +60,6 @@ pub fn cost_profile(rules: &Ruleset, game: &Game, id: UnitId) -> Option<Movement
                     | UnitClass::HeavyCavalry
                     | UnitClass::Civilian
                     | UnitClass::Support
-                    | UnitClass::Religious
                     | UnitClass::NavalRaider
             ),
         ignores_terrain: crate::religion::movement_ignores_terrain(game, unit),
@@ -112,22 +112,150 @@ pub(crate) fn wonder_surcharge(wonder: Option<NaturalWonder>) -> i32 {
     ))
 }
 
-pub(super) fn projects_zone_of_control(definition: &UnitDef, water: bool) -> bool {
-    definition.melee > 0
-        && definition.domain == if water { Domain::Sea } else { Domain::Land }
-        && (definition.exerts_zone_of_control
-            || !matches!(
-                definition.class,
-                UnitClass::Ranged | UnitClass::Siege | UnitClass::NavalRanged
-            ))
+/// The movement-relevant ability or religious hostility of a visible foreign unit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ZoneOfControlFact {
+    Suppression,
+    OpposesReligions(BTreeSet<ReligionId>),
+}
+
+impl ZoneOfControlFact {
+    pub(crate) fn from_unit(
+        definition: &UnitDef,
+        unit: &Unit,
+        own_religions: &BTreeSet<ReligionId>,
+    ) -> Option<Self> {
+        if definition.class == UnitClass::Religious {
+            if definition.domain != Domain::Land || unit.embarked {
+                return None;
+            }
+            let opposed: BTreeSet<_> = own_religions
+                .iter()
+                .copied()
+                .filter(|&religion| religious_hostility(unit.religion, religion))
+                .collect();
+            (!opposed.is_empty()).then_some(Self::OpposesReligions(opposed))
+        } else {
+            unit.promotions
+                .contains("suppression")
+                .then_some(Self::Suppression)
+        }
+    }
+}
+
+fn religious_hostility(projector: Option<ReligionId>, target: ReligionId) -> bool {
+    projector.is_some_and(|religion| religion != target)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ZoneOfControlTarget {
+    Military(Domain),
+    Religious(ReligionId),
+}
+
+impl ZoneOfControlTarget {
+    fn target(definition: &UnitDef, unit: &Unit, to_water: bool) -> Option<Self> {
+        let domain = if to_water {
+            Domain::Sea
+        } else {
+            definition.domain
+        };
+        match definition.class {
+            UnitClass::Religious if domain == Domain::Land => unit.religion.map(Self::Religious),
+            UnitClass::Religious => None,
+            _ => Some(Self::Military(domain)),
+        }
+    }
+
+    fn source_projects(
+        self,
+        definition: &UnitDef,
+        suppression: bool,
+        embarked: bool,
+        at_war: impl FnOnce() -> bool,
+        religious_hostility: impl FnOnce(ReligionId) -> bool,
+    ) -> bool {
+        match self {
+            Self::Religious(religion) => {
+                definition.class == UnitClass::Religious
+                    && definition.domain == Domain::Land
+                    && !embarked
+                    && religious_hostility(religion)
+            }
+            Self::Military(domain) => {
+                definition.melee > 0
+                    && definition.domain == domain
+                    && definition.class != UnitClass::Religious
+                    && (definition.exerts_zone_of_control
+                        || suppression
+                        || !matches!(
+                            definition.class,
+                            UnitClass::Ranged | UnitClass::Siege | UnitClass::NavalRanged
+                        ))
+                    && at_war()
+            }
+        }
+    }
+
+    fn crosses_edge(
+        self,
+        river: impl FnOnce() -> bool,
+        land_edge: impl FnOnce() -> bool,
+        naval_edge: impl FnOnce() -> bool,
+    ) -> bool {
+        match self {
+            Self::Military(Domain::Sea) => naval_edge(),
+            Self::Military(Domain::Land) | Self::Religious(_) => !river() && land_edge(),
+            Self::Military(Domain::Air) => false,
+        }
+    }
+}
+
+pub(super) fn truth_zone_of_control(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    to: PlotId,
+    target: ZoneOfControlTarget,
+    include: impl Fn(UnitId) -> bool,
+) -> bool {
+    game.units.iter().any(|(id, unit)| {
+        unit.owner != owner
+            && unit.hp > 0
+            && game.board.distance(unit.plot, to) == Some(1)
+            && rules.units.get(&unit.kind).is_some_and(|definition| {
+                target.source_projects(
+                    definition,
+                    unit.promotions.contains("suppression"),
+                    unit.embarked,
+                    || super::at_war(game, owner, unit.owner),
+                    |religion| religious_hostility(unit.religion, religion),
+                )
+            })
+            && target.crosses_edge(
+                || game.board.is_river_crossing(unit.plot, to),
+                || {
+                    !(crate::bridges::deck(rules, game, unit.plot)
+                        || crate::bridges::deck(rules, game, to))
+                        || crate::bridges::land_edge(rules, game, unit.plot, to)
+                },
+                || crate::canals::naval_edge(rules, game, unit.plot, to),
+            )
+            && include(id)
+    })
 }
 
 pub(crate) fn route_edge_cost(from: &Plot, to: &Plot, river: bool) -> Option<MovementPoints> {
     if super::is_water(from) || super::is_water(to) {
         return None;
     }
-    from.operational_route()
-        .edge_cost(to.operational_route(), river)
+    let from = from.operational_route();
+    let to = to.operational_route();
+    // Both land routes must support a bridge to bypass the crossing and terrain costs.
+    if river && from.min(to) < RouteTier::Classical {
+        return None;
+    }
+    from.edge_cost(to, river)
 }
 
 #[derive(Clone, Copy)]
@@ -538,17 +666,12 @@ fn member_cost_for(
     let step = truth_step_terrain(rules, game, unit, to, definition.domain)?;
     // Zone of control affects the actual remainder, never affordability.
     let zone_of_control = profile.affected_by_zone_of_control
-        && super::zone_of_control_for_domain(
-            rules,
-            game,
-            unit.owner,
-            to,
-            if game.board.get(to).is_some_and(super::is_water) && !step.deck_edge {
-                Domain::Sea
-            } else {
-                definition.domain
-            },
-        );
+        && ZoneOfControlTarget::target(
+            definition,
+            unit,
+            super::is_water(step.to) && !step.deck_edge,
+        )
+        .is_some_and(|target| truth_zone_of_control(rules, game, unit.owner, to, target, |_| true));
     Ok((
         {
             let ordinary = step_cost(unit, profile, &step, zone_of_control);
@@ -651,30 +774,62 @@ pub(crate) fn observed_zone_of_control(
     to: PlotId,
     naval_target: bool,
 ) -> bool {
-    observation.units.iter().any(|(_, view)| {
-        view.owner != observation.player_id
-            && observation
-                .known_players
-                .get(&view.owner)
-                .is_some_and(|player| player.at_war)
-            && observation.visible.contains(&view.plot)
-            && geometry.distance(view.plot, to) == Some(1)
-            && (naval_target
-                || !observation
-                    .known_river_edges
-                    .contains(&(view.plot.min(to), view.plot.max(to))))
-            && (naval_target
-                || !(crate::bridges::observed_deck(rules, observation, view.plot)
-                    || crate::bridges::observed_deck(rules, observation, to))
-                || crate::bridges::observed_land_edge(rules, observation, view.plot, to))
-            && rules.units.get(&view.kind).is_some_and(|definition| {
-                observation.known_tiles.get(&to).is_some_and(|_tile| {
-                    projects_zone_of_control(definition, naval_target)
-                        && (!naval_target
-                            || crate::canals::observed_naval_edge(observation, view.plot, to))
+    let domain = if naval_target {
+        Domain::Sea
+    } else {
+        Domain::Land
+    };
+    observed_zone_of_control_for(
+        rules,
+        observation,
+        geometry,
+        to,
+        ZoneOfControlTarget::Military(domain),
+    )
+}
+
+fn observed_zone_of_control_for(
+    rules: &Ruleset,
+    observation: &Observation,
+    geometry: HexGeometry,
+    to: PlotId,
+    target: ZoneOfControlTarget,
+) -> bool {
+    observation.known_tiles.contains_key(&to)
+        && observation.units.iter().any(|(id, view)| {
+            view.owner != observation.player_id
+                && view.hp > 0
+                && observation.visible.contains(&view.plot)
+                && geometry.distance(view.plot, to) == Some(1)
+                && rules.units.get(&view.kind).is_some_and(|definition| {
+                    let fact = observation.zone_of_control_facts.get(id);
+                    target.source_projects(
+                        definition,
+                        fact == Some(&ZoneOfControlFact::Suppression),
+                        view.embarked,
+                        || {
+                            observation
+                                .known_players
+                                .get(&view.owner)
+                                .is_some_and(|player| player.at_war)
+                        },
+                        |religion| matches!(fact, Some(ZoneOfControlFact::OpposesReligions(opposed)) if opposed.contains(&religion)),
+                    )
                 })
-            })
-    })
+                && target.crosses_edge(
+                    || {
+                        observation
+                            .known_river_edges
+                            .contains(&(view.plot.min(to), view.plot.max(to)))
+                    },
+                    || {
+                        !(crate::bridges::observed_deck(rules, observation, view.plot)
+                            || crate::bridges::observed_deck(rules, observation, to))
+                            || crate::bridges::observed_land_edge(rules, observation, view.plot, to)
+                    },
+                    || crate::canals::observed_naval_edge(observation, view.plot, to),
+                )
+        })
 }
 
 /// Missing destination facts keep the order conditional. Each member of an

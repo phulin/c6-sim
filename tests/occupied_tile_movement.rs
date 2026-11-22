@@ -1,7 +1,7 @@
 use c6_sim::{
     Command, MovementPoints as Mp, RouteTier, Simulator,
     ids::{PlayerId, PlotId, UnitId},
-    model::{Production, StandingOrder, Terrain, Unit},
+    model::{Production, Religion, StandingOrder, Terrain, Unit},
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -269,6 +269,128 @@ fn zone_of_control_and_exhausting_embarkation_make_a_stack_impassable() {
         assert_eq!(mover.movement, Mp::from_whole(2));
         assert!(mover.needs_orders());
     }
+}
+
+#[test]
+fn religious_zone_of_control_at_peace_uses_unit_religion_and_visible_projection() {
+    let (mut sim, line) = fixture();
+    let unit = add(&mut sim, ACTOR, "missionary", line[0]);
+    let projection = sim
+        .game
+        .board
+        .neighbors(line[1])
+        .into_iter()
+        .find(|p| !line.contains(p))
+        .unwrap();
+    let enemy = add(&mut sim, RIVAL, "guru", projection);
+    let faith = sim.game.world.religions.insert(Religion {
+        founder: ACTOR,
+        ..Default::default()
+    });
+    let other = sim.game.world.religions.insert(Religion {
+        founder: RIVAL,
+        ..Default::default()
+    });
+    sim.game.units.get_mut(unit).unwrap().religion = Some(faith);
+    let step = Command::MoveUnit { unit, to: line[1] };
+
+    for (religion, river, remaining) in [
+        (Some(other), false, Mp::ZERO),
+        (Some(faith), false, Mp::from_whole(3)),
+        (None, false, Mp::from_whole(3)),
+        (Some(other), true, Mp::from_whole(3)),
+    ] {
+        sim.game.units.get_mut(enemy).unwrap().religion = religion;
+        sim.game.board.set_river(projection, line[1], river);
+        let mut trial = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        reveal(&mut trial, &line);
+        let movement = trial
+            .execute(ACTOR, step.clone())
+            .unwrap()
+            .movement
+            .unwrap();
+        assert_eq!(movement.remaining, Some(remaining));
+    }
+
+    sim.game.board.set_river(projection, line[1], false);
+    let blocker = add(&mut sim, ACTOR, "apostle", line[1]);
+    sim.game.units.get_mut(blocker).unwrap().religion = Some(faith);
+    for visible in [false, true] {
+        reveal(&mut sim, &line);
+        sim.game
+            .players
+            .get_mut(ACTOR)
+            .unwrap()
+            .visible
+            .insert(projection);
+        if !visible {
+            sim.game
+                .players
+                .get_mut(ACTOR)
+                .unwrap()
+                .visible
+                .remove(&projection);
+        }
+        let o = sim.decision_frame().unwrap();
+        assert_eq!(
+            o.observation().zone_of_control_facts.contains_key(&enemy),
+            visible
+        );
+        assert_eq!(
+            c6_sim::unit_orders::plan_move_to(&sim.rules, o.observation(), unit, line[2]),
+            (!visible).then_some(line[1..=2].to_vec())
+        );
+    }
+    move_to(&mut sim, unit, line[2]);
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
+
+    sim.game.units.get_mut(enemy).unwrap().religion = Some(faith);
+    move_to(&mut sim, unit, line[2]);
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[2]);
+}
+
+#[test]
+fn suppression_blocks_a_route_through_an_occupied_hex_at_war() {
+    let (mut sim, line) = fixture();
+    let unit = add(&mut sim, ACTOR, "warrior", line[0]);
+    add(&mut sim, ACTOR, "warrior", line[1]);
+    let projection = sim
+        .game
+        .board
+        .neighbors(line[1])
+        .into_iter()
+        .find(|p| !line.contains(p))
+        .unwrap();
+    let enemy = add(&mut sim, RIVAL, "archer", projection);
+    for (at_war, suppression, river, blocked) in [
+        (true, false, false, false),
+        (false, true, false, false),
+        (true, true, true, false),
+        (true, true, false, true),
+    ] {
+        sim.game.diplomacy.relation_mut(ACTOR, RIVAL).at_war = at_war;
+        if suppression {
+            sim.game
+                .units
+                .get_mut(enemy)
+                .unwrap()
+                .promotions
+                .insert("suppression".into());
+        }
+        sim.game.board.set_river(projection, line[1], river);
+        reveal(&mut sim, &line);
+        let o = sim.decision_frame().unwrap();
+        assert_eq!(
+            query::zone_of_control(&sim.rules, &sim.game, ACTOR, line[1]),
+            blocked
+        );
+        assert_eq!(
+            c6_sim::unit_orders::plan_move_to(&sim.rules, o.observation(), unit, line[2]),
+            (!blocked).then_some(line[1..=2].to_vec())
+        );
+    }
+    move_to(&mut sim, unit, line[2]);
+    assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
 }
 
 #[test]

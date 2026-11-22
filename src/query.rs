@@ -283,21 +283,14 @@ pub(crate) fn zone_of_control_with(
     domain: Domain,
     include: impl Fn(UnitId) -> bool,
 ) -> bool {
-    game.units.iter().any(|(id, u)| {
-        at_war(game, owner, u.owner)
-            && game.board.distance(u.plot, plot) == Some(1)
-            && (domain == Domain::Sea || !game.board.is_river_crossing(u.plot, plot))
-            && (domain != Domain::Sea || crate::canals::naval_edge(rules, game, u.plot, plot))
-            && (domain != Domain::Land
-                || !(crate::bridges::deck(rules, game, u.plot)
-                    || crate::bridges::deck(rules, game, plot))
-                || crate::bridges::land_edge(rules, game, u.plot, plot))
-            && rules
-                .units
-                .get(&u.kind)
-                .is_some_and(|def| movement::projects_zone_of_control(def, domain == Domain::Sea))
-            && include(id)
-    })
+    movement::truth_zone_of_control(
+        rules,
+        game,
+        owner,
+        plot,
+        movement::ZoneOfControlTarget::Military(domain),
+        include,
+    )
 }
 pub fn at_war(game: &Game, a: PlayerId, b: PlayerId) -> bool {
     a != b

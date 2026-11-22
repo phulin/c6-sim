@@ -95,6 +95,31 @@ fn land_zone_of_control_cannot_close_a_gap_across_a_river() {
 }
 
 #[test]
+fn suppression_can_close_a_siege_gap_but_religious_units_cannot() {
+    let (mut s, _, _, _, _) = fixture();
+    let site = S::City(siege_city(&s));
+    let ring = s.game.board.neighbors(view(&s, site).plot);
+    let ranged = unit(&mut s, 0, "archer", ring[0]);
+    unit(&mut s, 0, "warrior", ring[3]);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+
+    let religious = unit(&mut s, 0, "apostle", ring[0]);
+    s.game.units.get_mut(religious).unwrap().religion = Some(ReligionId(0));
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+
+    s.game
+        .units
+        .get_mut(ranged)
+        .unwrap()
+        .promotions
+        .insert("suppression".into());
+    assert!(f::under_siege(&s.rules, &s.game, site));
+
+    s.game.board.set_river(ring[0], ring[1], true);
+    assert!(!f::under_siege(&s.rules, &s.game, site));
+}
+
+#[test]
 fn a_coastal_ring_uses_terrain_domain_and_blocks_impassable_wonders() {
     use c6_sim::{geography, model::Terrain};
     let (mut s, _, _, _, _) = fixture();

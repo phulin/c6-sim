@@ -90,7 +90,7 @@ fn route_edges_use_exact_quarters_and_ancient_roads_do_not_bridge() {
         assert_eq!(
             cost(&sim, id, TO),
             Mp::from_quarters(if tier == RouteTier::Ancient {
-                12
+                20
             } else {
                 quarters
             })
@@ -104,6 +104,32 @@ fn route_edges_use_exact_quarters_and_ancient_roads_do_not_bridge() {
     sim.game.board.get_mut(FROM).unwrap().route_pillaged = false;
     route(&mut sim, RouteTier::None, RouteTier::Railroad);
     assert_eq!(cost(&sim, id, TO), Mp::from_whole(3));
+}
+
+#[test]
+fn a_mixed_road_without_two_bridge_ends_uses_the_full_river_and_terrain_cost() {
+    for (from, to) in [
+        (RouteTier::Ancient, RouteTier::Railroad),
+        (RouteTier::Industrial, RouteTier::Ancient),
+    ] {
+        let mut sim = fixture();
+        let unit = unit(&mut sim, "warrior", FROM, ACTOR, Mp::from_whole(6));
+        let destination = sim.game.board.get_mut(TO).unwrap();
+        destination.hills = true;
+        destination.feature = Some(Feature::Woods);
+        route(&mut sim, from, to);
+        sim.game.board.set_river(FROM, TO, true);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert_eq!(cost(&sim, unit, TO), Mp::from_whole(5));
+        sim.game.units.get_mut(unit).unwrap().movement = Mp::from_whole(4);
+        let command = Command::MoveUnit { unit, to: TO };
+        let observation = visibility::observe_with_rules(&sim.rules, &sim.game, ACTOR).unwrap();
+        assert!(!action_space::from_observation(&sim.rules, &observation).contains(&command));
+        assert!(sim.validate(ACTOR, &command).is_err());
+        sim.game.units.get_mut(unit).unwrap().movement = Mp::from_whole(6);
+        let movement = sim.execute(ACTOR, command).unwrap().movement.unwrap();
+        assert_eq!(movement.remaining, Some(Mp::ONE));
+    }
 }
 
 #[test]

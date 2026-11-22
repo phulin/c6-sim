@@ -1,8 +1,8 @@
 //! Quote an occupied-tile passage without putting a unit on a transit plot.
 use super::{
-    Entry, Landing, MemberStep, RouteEdge, StepCost, StepPlan, cost_profile, member_affordability,
-    member_cost_for, observed_movement_delta, observed_step_cost_with_profile,
-    observed_zone_of_control,
+    Entry, Landing, MemberStep, RouteEdge, StepCost, StepPlan, ZoneOfControlTarget, cost_profile,
+    member_affordability, member_cost_for, observed_movement_delta,
+    observed_step_cost_with_profile, observed_zone_of_control_for,
 };
 use crate::{
     MovementPoints, geography,
@@ -111,7 +111,9 @@ pub(crate) fn observed_transit_edge(
                 && !unit.embarked
                 && crate::bridges::observed_land_edge(rules, o, unit.plot, to);
             let in_water = super::super::is_water(destination) && !deck_edge;
-            cost.stop = observed_zone_of_control(rules, o, geometry, to, in_water);
+            let definition = rules.units.get(&unit.kind)?;
+            cost.stop = ZoneOfControlTarget::target(definition, unit, in_water)
+                .is_some_and(|target| observed_zone_of_control_for(rules, o, geometry, to, target));
         }
         Some(cost)
     });
