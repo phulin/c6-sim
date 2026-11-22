@@ -63,7 +63,8 @@ impl DecisionSession<'_> {
     /// Borrow the current actor's knowledge at this decision boundary.
     pub fn player_view(&self) -> Result<crate::player_view::PlayerView<'_>, Error> {
         Ok(crate::player_view::PlayerView::new(self.rules, self.game)?
-            .with_research(&self.research))
+            .with_research(&self.research)
+            .with_decision_rules(&self.compiled_rules))
     }
 
     pub(crate) fn self_play_inputs(&self) -> Result<(Observation, ActionSpace), Error> {
@@ -686,7 +687,11 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v343\0".iter().copied().chain(bytes) {
+    for b in b"c6-sim/rules/mechanics/v343\0"
+        .iter()
+        .copied()
+        .chain(bytes)
+    {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }

@@ -266,7 +266,7 @@ fn unit_gate(
     game: &Game,
     city: CityId,
     kind: &str,
-    air_training: &OnceCell<Result<(), &'static str>>,
+    air_training: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<(), RecruitmentDenial> {
     let deny = RecruitmentDenial::from_static;
     let c = game.cities.get(city).ok_or_else(|| deny("unknown city"))?;
@@ -310,9 +310,7 @@ fn unit_gate(
         .get(kind)
         .is_some_and(|d| d.domain == Domain::Air)
     {
-        air_training
-            .get_or_init(|| crate::air::check_training(rules, game, city))
-            .map_err(deny)?;
+        air_training().map_err(deny)?;
     }
     Ok(())
 }
@@ -333,12 +331,13 @@ fn building_gate(
     city: CityId,
     kind: &str,
     wall_upgrade: &OnceCell<Result<(), &'static str>>,
+    has_lowlands: impl FnOnce() -> bool,
 ) -> Result<(), String> {
     if crate::fortifications::wall_family(rules, kind) {
         (*wall_upgrade.get_or_init(|| wall_upgrade_gate(rules, game, city)))?;
     }
     crate::ordinary_content::building_allowed(rules, game, city, kind)?;
-    if kind == "flood_barrier" && crate::environment::coastal_lowland_count(game, city) == 0 {
+    if kind == "flood_barrier" && !has_lowlands() {
         return Err("flood barrier requires unsubmerged coastal lowland territory".into());
     }
     if !crate::religion::worship_building_allowed(rules, game, city, kind) {
@@ -417,8 +416,18 @@ fn city_facts<'a>(
         city,
         city_quotes.as_ref(),
         items,
+        catalog,
         QuoteCurrencies::Both,
+        OrderChecks {
+            air_training: || crate::air::check_training(quotes.rules, quotes.game, city),
+            has_lowlands: || crate::environment::coastal_lowland_count(quotes.game, city) > 0,
+        },
     ))
+}
+
+struct OrderChecks<A, L> {
+    air_training: A,
+    has_lowlands: L,
 }
 
 fn city_order_facts<'a>(
@@ -426,7 +435,9 @@ fn city_order_facts<'a>(
     city: CityId,
     city_quotes: Option<&super::CityPurchaseQuotes<'_, '_>>,
     items: impl IntoIterator<Item = &'a Production>,
+    catalog: Option<&ConstructionCatalog<'_, '_>>,
     currencies: QuoteCurrencies,
+    checks: OrderChecks<impl Fn() -> Result<(), &'static str>, impl Fn() -> bool>,
 ) -> CityConstructionFacts {
     let (rules, game) = (quotes.rules, quotes.game);
     let gold_requested = currencies.includes(Currency::Gold);
@@ -453,7 +464,12 @@ fn city_order_facts<'a>(
                     _ => {
                         unit_terms = None;
                         &last_unit_gate
-                            .insert((kind, unit_gate(rules, game, city, kind, &air_training)))
+                            .insert((
+                                kind,
+                                unit_gate(rules, game, city, kind, || {
+                                    *air_training.get_or_init(&checks.air_training)
+                                }),
+                            ))
                             .1
                     }
                 };
@@ -500,7 +516,7 @@ fn city_order_facts<'a>(
             Production::Building(k) => {
                 building_restrictions.push((
                     k.clone(),
-                    building_gate(rules, game, city, k, &wall_upgrade),
+                    building_gate(rules, game, city, k, &wall_upgrade, &checks.has_lowlands),
                 ));
                 if gold_requested || faith_requested {
                     prices.push((
@@ -2944,21 +2960,23 @@ struct DeploymentOccupant {
     plot: PlotId,
     layer: Option<OccupancyLayer>,
     covert: bool,
+    blocks_airbase: bool,
     bridge_surface: Option<bool>,
 }
 
 fn deployment_occupants<'a>(
     rules: &Ruleset,
-    units: impl Iterator<Item = (PlayerId, PlotId, &'a str, bool)>,
+    units: impl Iterator<Item = (PlayerId, PlotId, &'a str, bool, i32)>,
     people: impl Iterator<Item = GreatPersonOccupant>,
     bridge_deck: impl Fn(PlotId) -> bool,
 ) -> Vec<DeploymentOccupant> {
     units
-        .map(|(owner, plot, kind, embarked)| DeploymentOccupant {
+        .map(|(owner, plot, kind, embarked, hp)| DeploymentOccupant {
             owner,
             plot,
             layer: OccupancyLayer::for_unit(rules, kind, embarked),
             covert: kind == "spy",
+            blocks_airbase: hp > 0 && !embarked && crate::air::blocking_surface_unit(rules, kind),
             bridge_surface: bridge_deck(plot)
                 .then(|| crate::bridges::deck_unit(rules, kind, embarked)),
         })
@@ -2967,6 +2985,7 @@ fn deployment_occupants<'a>(
             plot: p.plot,
             layer: Some(OccupancyLayer::Civilian),
             covert: false,
+            blocks_airbase: false,
             bridge_surface: bridge_deck(p.plot).then_some(p.land_surface),
         }))
         .collect()
@@ -2977,7 +2996,7 @@ fn truth_deployment_occupants(rules: &Ruleset, game: &Game) -> Vec<DeploymentOcc
         rules,
         game.units
             .iter()
-            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked)),
+            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp)),
         great_person_occupants(game, |_| true),
         |plot| crate::bridges::deck(rules, game, plot),
     )
@@ -2988,7 +3007,7 @@ fn observed_deployment_occupants(rules: &Ruleset, o: &Observation) -> Vec<Deploy
         rules,
         o.units
             .iter()
-            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked)),
+            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp)),
         o.great_person_occupants.iter().copied(),
         |plot| crate::bridges::observed_deck(rules, o, plot),
     )
@@ -3986,7 +4005,6 @@ mod tests {
         setup::{GameConfig, StartEra, new_game},
     };
     use std::sync::Arc;
-
 
     #[test]
     fn managed_building_construction_matches_named_and_foreign_inventories() {

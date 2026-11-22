@@ -1,16 +1,21 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 use crate::{
     MovementPoints,
-    action_space::{ActionSpace, FoundCityOptions, NameConstraint, from_observation},
+    action_space::{ActionSpace, Availability, FoundCityOptions, NameConstraint, from_observation},
     engine::{Command, Error, Obligation, observed_obligations},
     ids::{CityId, PlayerId, PlotId, UnitId},
-    model::{City, Game, Phase, Player, PlayerKind, Plot, Unit},
+    model::{City, Game, Phase, Player, PlayerKind, Plot, Production, Unit},
+    query::construction::player::ConstructionView,
     query::movement::{Navigation, StepAssessment},
     research::{ResearchKind, planning::Compiled, policy::Choices as ResearchChoices},
     rules::Ruleset,
     visibility::{Observation, observe_with_rules},
 };
 use std::sync::OnceLock;
+
+pub use crate::query::construction::player::{
+    ConstructionCategory, ConstructionChoice, ConstructionMethod,
+};
 
 /// The active player's own state and observations. A view can be held until the
 /// simulator next needs mutable access. Export an `Observation` to keep a snapshot.
@@ -21,6 +26,7 @@ pub struct PlayerView<'g> {
     actor: PlayerId,
     obligations: OnceLock<Vec<Obligation>>,
     research: Option<&'g Compiled>,
+    decision_rules: Option<&'g crate::rules::DecisionRules<'g>>,
 }
 
 impl<'g> PlayerView<'g> {
@@ -40,12 +46,26 @@ impl<'g> PlayerView<'g> {
             actor,
             obligations: OnceLock::new(),
             research: None,
+            decision_rules: None,
         })
     }
 
     pub(crate) fn with_research(mut self, research: &'g Compiled) -> Self {
         self.research = Some(research);
         self
+    }
+
+    pub(crate) fn with_decision_rules(
+        mut self,
+        compiled: &'g crate::rules::DecisionRules<'g>,
+    ) -> Self {
+        self.decision_rules = Some(compiled);
+        self
+    }
+
+    fn construction(&self) -> ConstructionView<'g, 'g> {
+        ConstructionView::new(self.rules, self.game, self.actor, self.decision_rules)
+            .expect("known player")
     }
 
     pub fn player(&self) -> PlayerId {
@@ -140,6 +160,21 @@ impl<'g> PlayerView<'g> {
             | Command::CancelResearchDestination { .. } => {
                 Ok(self.is_alive() && self.research_choices().contains(command) == Some(true))
             }
+            Command::SetProduction { city, production } => Ok(construction_selectable(
+                self.assess_construction(*city, production, ConstructionMethod::Select),
+            )),
+            Command::Purchase {
+                city,
+                item,
+                currency,
+            } => Ok(construction_selectable(self.assess_construction(
+                *city,
+                item,
+                ConstructionMethod::Purchase(*currency),
+            ))),
+            Command::EditProductionQueue { city, edit } => Ok(construction_selectable(
+                self.assess_production_queue(*city, edit),
+            )),
             _ => Ok(self.action_space()?.contains(command)),
         }
     }
@@ -204,6 +239,35 @@ impl<'g> PlayerView<'g> {
         Navigation::new(self.rules, self.game, self.actor, unit).ok()
     }
 
+    /// Assess an order in an owned city. A denied order returns its disclosed reason.
+    pub fn assess_construction(
+        &self,
+        city: CityId,
+        item: &Production,
+        method: ConstructionMethod,
+    ) -> Result<ConstructionChoice, String> {
+        self.construction().assess(city, item, method)
+    }
+
+    /// Discover one method and category of orders for an owned city.
+    pub fn construction_candidates(
+        &self,
+        city: CityId,
+        category: ConstructionCategory,
+        method: ConstructionMethod,
+    ) -> Result<Vec<(Production, ConstructionChoice)>, String> {
+        self.construction().candidates(city, category, method)
+    }
+
+    /// Assess a modification of an owned city's production queue.
+    pub fn assess_production_queue(
+        &self,
+        city: CityId,
+        edit: &crate::production::QueueEdit,
+    ) -> Result<ConstructionChoice, String> {
+        self.construction().assess_queue_edit(city, edit)
+    }
+
     /// End Turn can be offered when the actor has resolved all obligations.
     pub fn can_end_turn(&self) -> bool {
         self.is_alive() && self.obligations().is_empty()
@@ -259,6 +323,10 @@ impl<'g> PlayerView<'g> {
             && crate::founding::assess(self.rules, self.game, self.actor, settler)
                 .is_some_and(|fact| fact.allowed_at(unit.plot))
     }
+}
+
+fn construction_selectable(result: Result<ConstructionChoice, String>) -> bool {
+    result.is_ok_and(|choice| !matches!(choice.availability, Availability::Unconfirmed { .. }))
 }
 
 fn city_name_constraint() -> NameConstraint {

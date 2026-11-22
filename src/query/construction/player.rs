@@ -31,7 +31,7 @@ pub struct ConstructionChoice {
 pub(crate) struct ConstructionView<'a, 'r> {
     quotes: PurchaseQuotes<'r>,
     actor: &'r Player,
-    catalog: Option<&'a ConstructionCatalog<'a, 'r>>,
+    catalog: Option<ConstructionCatalog<'a, 'r>>,
     luxury_player: OnceCell<Player>,
     trader_capacity: OnceCell<bool>,
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
@@ -49,12 +49,12 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         rules: &'r Ruleset,
         game: &'r Game,
         actor: PlayerId,
-        catalog: Option<&'a ConstructionCatalog<'a, 'r>>,
+        compiled: Option<&'a crate::rules::DecisionRules<'r>>,
     ) -> Option<Self> {
         Some(Self {
             quotes: PurchaseQuotes::new(rules, game, actor),
             actor: game.players.get(actor)?,
-            catalog,
+            catalog: compiled.map(ConstructionCatalog::new),
             luxury_player: OnceCell::new(),
             trader_capacity: OnceCell::new(),
             district_pricing: OnceCell::new(),
@@ -183,7 +183,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             return Ok(Vec::new());
         }
         Ok(
-            non_spatial_catalog(rules, Some(&content), self.catalog, Some(category))
+            non_spatial_catalog(rules, Some(&content), self.catalog.as_ref(), Some(category))
                 .filter_map(|(item, _)| {
                     let assessment = local.assess(&content, &item, method).ok()?;
                     Some((item, assessment))
@@ -202,7 +202,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             .get(id)
             .filter(|city| city.owner == self.quotes.actor)
             .ok_or("city is not owned by this player")?;
-        let districts = self.catalog.map(ConstructionCatalog::districts);
+        let districts = self.catalog.as_ref().map(ConstructionCatalog::districts);
         let city_id = id;
         let own_districts: BTreeMap<_, _> = city
             .districts
@@ -229,6 +229,8 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             id,
             city,
             quotes: CityPurchaseQuotes::new(&self.quotes, id, city),
+            air_training: OnceCell::new(),
+            flood_barrier_lowlands: OnceCell::new(),
             map: PlacementMap {
                 geometry: game.board.geometry(),
                 tiles: Tiles::Known {
@@ -298,7 +300,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 .is_some_and(|def| self.luxury_requirement(&def.requirements)),
             Production::Project(key) => rules
                 .projects
-                .get(key)
+                .get(key.as_str())
                 .is_some_and(|def| self.luxury_requirement(&def.requirements)),
             Production::District { kind, .. } => rules
                 .districts
@@ -431,7 +433,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 .chain(foreign)
                 .filter_map(|id| {
                     let u = game.units.get(id).filter(|u| u.plot == plot)?;
-                    Some((u.owner, u.plot, u.kind.as_str(), u.embarked))
+                    Some((u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp))
                 }),
             people.get(&plot).into_iter().flatten().copied(),
             |plot| {
@@ -517,6 +519,8 @@ struct CityConstruction<'v, 'a, 'r> {
     city: &'r City,
     quotes: CityPurchaseQuotes<'v, 'r>,
     map: PlacementMap<'r>,
+    air_training: OnceCell<Result<Check, &'static str>>,
+    flood_barrier_lowlands: OnceCell<Check>,
 }
 
 impl CityConstruction<'_, '_, '_> {
@@ -587,13 +591,50 @@ impl CityConstruction<'_, '_, '_> {
         };
         let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
         let orders = || std::iter::once(item).chain(&successor_items);
-        let order_facts = city_order_facts(
+        let mut order_facts = city_order_facts(
             &self.view.quotes,
             self.id,
             Some(&self.quotes),
             orders(),
+            self.view.catalog.as_ref(),
             currency.map_or(QuoteCurrencies::Neither, QuoteCurrencies::Only),
+            OrderChecks {
+                air_training: || self.air_training().map(|_| ()),
+                has_lowlands: || self.flood_barrier_lowlands() != Check::No,
+            },
         );
+        let mut disclosed_uncertainty = None;
+        if self.air_training.get() == Some(&Ok(Check::Unknown)) {
+            for unit in orders().filter_map(|item| match item {
+                Production::Unit(order)
+                    if rules
+                        .units
+                        .get(order.as_str())
+                        .is_some_and(|def| def.domain == Domain::Air) =>
+                {
+                    Some(order)
+                }
+                _ => None,
+            }) {
+                if order_facts
+                    .unit_recruitment
+                    .get(unit)
+                    .is_some_and(Result::is_ok)
+                {
+                    order_facts.unit_recruitment.remove(unit);
+                    if matches!(item, Production::Unit(selected) if unit == selected) {
+                        disclosed_uncertainty =
+                            Some("Aerodrome training conditions are not currently visible".into());
+                    }
+                }
+            }
+        }
+        if matches!(item, Production::Building(kind) if kind == "flood_barrier")
+            && self.flood_barrier_lowlands.get() == Some(&Check::Unknown)
+        {
+            disclosed_uncertainty =
+                Some("Coastal Lowland territory is not currently visible".into());
+        }
         let mut facts = ConstructionFacts::default();
         if orders().any(|item| matches!(item, Production::Unit(order) if rules.units.get(order.as_str()).is_some_and(|u| u.can_trade))) {
             let actor = self.view.quotes.actor;
@@ -601,7 +642,6 @@ impl CityConstruction<'_, '_, '_> {
                 owned_trader_count(rules, game, actor) < trade_capacity(rules, game, actor)
             }));
         }
-        let mut order_facts = order_facts;
         let spatial_map = spatial_site(item)
             .map(|plot| self.spatial_facts(item, plot, currency, &mut facts, &mut order_facts));
         let context = ConstructionContext {
@@ -616,7 +656,10 @@ impl CityConstruction<'_, '_, '_> {
             fundable_successors: Some(&successors),
             district_discovery: None,
         };
-        let assessment = eligibility(&context, item, method, None)?;
+        let mut assessment = eligibility(&context, item, method, None)?;
+        if disclosed_uncertainty.is_some() {
+            assessment.uncertain = disclosed_uncertainty;
+        }
         self.finish_assessment(item, currency, &context, assessment)
     }
 
@@ -668,25 +711,103 @@ impl CityConstruction<'_, '_, '_> {
         })
     }
 
+    fn air_training(&self) -> Result<Check, &'static str> {
+        *self.air_training.get_or_init(|| {
+            let (base, plot, capacity) = self
+                .aerodrome()
+                .ok_or("aircraft training requires an operational Aerodrome in this city")?;
+            if self.map.tile(plot).is_none() {
+                return Ok(Check::Unknown);
+            }
+            if self.view.fallout(plot) {
+                return Err("the Aerodrome is contaminated by fallout");
+            }
+            if self.enemy_controls_airbase(plot) {
+                return Err("the Aerodrome is occupied by an enemy combat unit");
+            }
+            if self.owned_aircraft_at(base) >= capacity {
+                return Err("the Aerodrome has no free aircraft slots");
+            }
+            Ok(Check::Yes)
+        })
+    }
+
+    fn aerodrome(&self) -> Option<(crate::air::Base, PlotId, usize)> {
+        let game = self.view.quotes.game;
+        let id = self.city.districts.iter().copied().find(|id| {
+            self.map.districts.get(id).is_some_and(|d| {
+                d.kind == "aerodrome" && d.construction == ConstructionStatus::Complete
+            })
+        })?;
+        let base = crate::air::Base::Aerodrome(id);
+        let (_, plot, capacity) = crate::air::base_info(self.view.quotes.rules, game, base)?;
+        Some((base, plot, capacity))
+    }
+
+    fn owned_aircraft_at(&self, base: crate::air::Base) -> usize {
+        let aircraft = &self.view.quotes.game.systems.air.aircraft;
+        self.view
+            .actor
+            .units
+            .iter()
+            .filter(|id| aircraft.get(id).is_some_and(|state| state.base == base))
+            .count()
+    }
+
+    fn enemy_controls_airbase(&self, plot: PlotId) -> bool {
+        self.view.with_occupants_at(plot, |occupants| {
+            occupants.iter().any(|occupant| {
+                occupant.blocks_airbase
+                    && crate::systems::is_at_war(
+                        self.view.quotes.game,
+                        self.city.owner,
+                        occupant.owner,
+                    )
+            })
+        })
+    }
+
+    fn flood_barrier_lowlands(&self) -> Check {
+        *self.flood_barrier_lowlands.get_or_init(|| {
+            let hazards = &self.view.quotes.game.systems.environment.hazards;
+            self.map.any(self.city.territory.iter().copied(), |plot| {
+                if self.map.tile(plot).is_none() {
+                    Check::Unknown
+                } else {
+                    Check::from(
+                        hazards
+                            .get(&plot)
+                            .is_some_and(|h| h.lowland.is_some() && !h.submerged),
+                    )
+                }
+            })
+        })
+    }
+
     fn deployment(&self, key: &str, map: &PlacementMap<'_>) -> Check {
-        let (rules, game) = (self.view.quotes.rules, self.view.quotes.game);
+        let rules = self.view.quotes.rules;
         if rules
             .units
             .get(key)
             .is_some_and(|def| def.domain == Domain::Air)
         {
-            let placements = crate::air::recruitment_slots(
-                rules,
-                game,
-                self.id,
-                |base| crate::air::occupancy(game, base),
-                None,
+            let Some(aerodrome) = self.aerodrome() else {
+                return Check::No;
+            };
+            let city_center = (crate::air::Base::City(self.id), self.city.plot, 1);
+            return [aerodrome, city_center].into_iter().fold(
+                Check::No,
+                |available, (base, plot, capacity)| {
+                    if self.owned_aircraft_at(base) >= capacity
+                        || self.view.fallout(plot) && base == aerodrome.0
+                    {
+                        return available;
+                    }
+                    available.or(self.view.with_occupants_at(plot, |occupants| {
+                        air_deployment_slot(self.city.owner, plot, map.tile(plot), occupants)
+                    }))
+                },
             );
-            return map.any(placements.map(|(_, plot)| plot), |plot| {
-                self.view.with_occupants_at(plot, |occupants| {
-                    air_deployment_slot(self.city.owner, plot, map.tile(plot), occupants)
-                })
-            });
         }
         map.any(
             deployment_candidates(rules, self.city, key, map, true),
@@ -1032,5 +1153,293 @@ impl CityConstruction<'_, '_, '_> {
             _ => unreachable!("nonspatial construction category"),
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        action_space::ActionSpace,
+        engine::Simulator,
+        setup::{GameConfig, new_game},
+    };
+
+    fn add_city(game: &mut Game, owner: PlayerId, plot: PlotId, site: PlotId) -> CityId {
+        let city = game.cities.insert(City {
+            owner,
+            founder: owner,
+            plot,
+            population: 3,
+            name: format!("City {}", plot.0),
+            territory: [plot, site].into_iter().collect(),
+            ..City::default()
+        });
+        let district = game.districts.insert(District {
+            city,
+            plot,
+            kind: "city_center".into(),
+            construction: ConstructionStatus::Complete,
+            ..District::default()
+        });
+        game.cities.get_mut(city).unwrap().districts.push(district);
+        let player = game.players.get_mut(owner).unwrap();
+        player.cities.push(city);
+        player.gold = 100_000;
+        player.technologies.insert("writing".into());
+        for (at, city, district) in [(plot, Some(city), Some(district)), (site, None, None)] {
+            let tile = Plot {
+                owner: Some(owner),
+                city,
+                district,
+                terrain: TileTerrain::Grassland,
+                ..Plot::default()
+            };
+            *game.board.get_mut(at).unwrap() = tile.clone();
+            player.discovered.insert(at);
+            player.visible.insert(at);
+            player.known_plots.insert(at, tile);
+        }
+        city
+    }
+
+    fn fixture() -> (Simulator, [CityId; 2], CityId) {
+        let rules = Arc::new(Ruleset::stock());
+        let mut game = new_game(
+            &rules,
+            GameConfig {
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let actor = game.active_player;
+        let other = game.players.iter().find(|(id, _)| *id != actor).unwrap().0;
+        let city_a = add_city(&mut game, actor, PlotId(11), PlotId(12));
+        let city_b = add_city(&mut game, actor, PlotId(24), PlotId(25));
+        let city_c = add_city(&mut game, other, PlotId(33), PlotId(34));
+        game.cities.get_mut(city_a).unwrap().production = Some(Production::Unit("scout".into()));
+        (Simulator { rules, game }, [city_a, city_b], city_c)
+    }
+
+    fn category(item: &Production) -> ConstructionCategory {
+        match item {
+            Production::Unit(_) => ConstructionCategory::Units,
+            Production::Building(_) => ConstructionCategory::Buildings,
+            Production::Project(_) => ConstructionCategory::Projects,
+            Production::District { .. } => ConstructionCategory::Districts,
+            Production::Wonder { .. } => ConstructionCategory::Wonders,
+            Production::Repair(_) => ConstructionCategory::Repairs,
+        }
+    }
+
+    #[test]
+    fn borrowed_construction_matches_owned_exports_in_city_and_category_order() {
+        let (mut sim, cities, _) = fixture();
+        let rules = Arc::clone(&sim.rules);
+        let session = sim.decision_session();
+        let view = session.player_view().unwrap();
+        let observation = view.export().unwrap();
+        let families = observed_production_options(&rules, &observation);
+        let space = ActionSpace {
+            families,
+            ..ActionSpace::default()
+        };
+        for city in cities {
+            for category in [
+                ConstructionCategory::Units,
+                ConstructionCategory::Buildings,
+                ConstructionCategory::Projects,
+                ConstructionCategory::Districts,
+                ConstructionCategory::Wonders,
+                ConstructionCategory::Repairs,
+            ] {
+                for method in [
+                    ConstructionMethod::Select,
+                    ConstructionMethod::Purchase(Currency::Gold),
+                    ConstructionMethod::Purchase(Currency::Faith),
+                ] {
+                    let expected = space
+                        .families
+                        .iter()
+                        .flat_map(|family| {
+                            let ActionFamily::Base(commands) = &family.choices else {
+                                unreachable!()
+                            };
+                            commands.iter().filter_map(|command| {
+                                let item = match command {
+                                    Command::SetProduction {
+                                        city: owner,
+                                        production,
+                                    } if *owner == city && method == ConstructionMethod::Select => {
+                                        production
+                                    }
+                                    Command::Purchase {
+                                        city: owner,
+                                        item,
+                                        currency,
+                                    } if *owner == city
+                                        && method == ConstructionMethod::Purchase(*currency) =>
+                                    {
+                                        item
+                                    }
+                                    _ => return None,
+                                };
+                                (self::category(item) == category)
+                                    .then_some((item.clone(), family.availability.clone()))
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let actual = view
+                        .construction_candidates(city, category, method)
+                        .unwrap();
+                    assert_eq!(
+                        expected,
+                        actual
+                            .iter()
+                            .map(|(item, choice)| (item.clone(), choice.availability.clone()))
+                            .collect::<Vec<_>>(),
+                        "{city:?} {category:?} {method:?}"
+                    );
+                    for (item, choice) in actual {
+                        assert_eq!(view.assess_construction(city, &item, method), Ok(choice));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn borrowed_dam_assessment_ignores_uncharted_tributaries() {
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        let site = PlotId(12);
+        let hex = sim.game.board.geometry().hex(site).unwrap();
+        let neighbor = |side| sim.game.board.geometry().id_at(hex.neighbor(side)).unwrap();
+        let left = neighbor(3);
+        let right = neighbor(4);
+        let tributary = neighbor(5);
+        let edge = |a: PlotId, b: PlotId| (a.min(b), a.max(b));
+        sim.game.board.river_edges = [edge(site, left), edge(site, right)].into_iter().collect();
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.technologies.insert("buttress".into());
+        for plot in [site, left, right] {
+            let tile = Plot {
+                owner: Some(actor),
+                terrain: TileTerrain::Grassland,
+                feature: Some(Feature::Floodplains),
+                river: true,
+                ..Plot::default()
+            };
+            player.known_plots.insert(plot, tile);
+            player.discovered.insert(plot);
+            player.visible.insert(plot);
+        }
+        player.known_plots.remove(&tributary);
+        player.discovered.remove(&tributary);
+        player.visible.remove(&tributary);
+        let item = Production::District {
+            kind: "dam".into(),
+            plot: site,
+            layout: DistrictLayout::SinglePlot,
+        };
+        let rules = &sim.rules;
+        let assessment = |game: &Game| {
+            let view = ConstructionView::new(rules, game, actor, None).unwrap();
+            let actual = view
+                .assess(city, &item, ConstructionMethod::Select)
+                .unwrap()
+                .availability;
+            let o = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
+            let command = Command::SetProduction {
+                city,
+                production: item.clone(),
+            };
+            let expected = observed_production_options(rules, &o).into_iter().find_map(|family| {
+                matches!(family.choices, ActionFamily::Base(commands) if commands.contains(&command))
+                    .then_some(family.availability)
+            }).unwrap();
+            assert_eq!(actual, expected);
+            actual
+        };
+        assert!(matches!(
+            assessment(&sim.game),
+            Availability::Conditional { .. }
+        ));
+        sim.game.board.river_edges.insert(edge(site, tributary));
+        assert!(matches!(
+            assessment(&sim.game),
+            Availability::Conditional { .. }
+        ));
+    }
+
+    #[test]
+    fn borrowed_construction_distinguishes_ownership_denial_and_fog() {
+        let (mut sim, [city, _], foreign) = fixture();
+        let rules = Arc::clone(&sim.rules);
+        let actor = sim.game.active_player;
+        let site = PlotId(12);
+        let item = Production::District {
+            kind: "campus".into(),
+            plot: site,
+            layout: DistrictLayout::SinglePlot,
+        };
+        let method = ConstructionMethod::Select;
+        let before = ConstructionView::new(&rules, &sim.game, actor, None).unwrap();
+        assert_eq!(
+            before.assess(city, &item, method).unwrap().availability,
+            Availability::Known
+        );
+        assert_eq!(
+            before.assess(foreign, &item, method),
+            before.assess(CityId(u32::MAX), &item, method)
+        );
+        assert!(
+            before
+                .assess(
+                    city,
+                    &Production::Building("invented_building".into()),
+                    method
+                )
+                .is_err()
+        );
+        let purchase = before
+            .assess(
+                city,
+                &Production::Building("monument".into()),
+                ConstructionMethod::Purchase(Currency::Gold),
+            )
+            .unwrap();
+        assert_eq!(
+            purchase.purchase_cost,
+            purchase_cost(
+                &rules,
+                &sim.game,
+                actor,
+                city,
+                &Production::Building("monument".into()),
+                false
+            )
+        );
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .visible
+            .remove(&site);
+        let hidden = |game: &Game| {
+            ConstructionView::new(&rules, game, actor, None)
+                .unwrap()
+                .assess(city, &item, method)
+        };
+        let expected = hidden(&sim.game).unwrap();
+        assert!(matches!(
+            expected.availability,
+            Availability::Unconfirmed { .. }
+        ));
+        sim.game.board.get_mut(site).unwrap().terrain = TileTerrain::Mountain;
+        assert_eq!(hidden(&sim.game), Ok(expected));
     }
 }
