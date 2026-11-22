@@ -952,6 +952,186 @@ fn boosts_randomness_uses_gameplay_only_and_science_adjacency_counts_actual_tile
     assert_eq!(g.players.get(PlayerId(0)).unwrap().research.overflow, 50000);
 }
 #[test]
+fn alfred_nobel_scales_lifetime_recruitment_credit_at_activation() {
+    use c6_sim::{
+        Simulator,
+        culture::{EmpireBonusKind, Payment},
+        setup::{GameSpeed, StartEra},
+    };
+
+    let rules: std::sync::Arc<_> = stock_ruleset().into();
+    for (speed, credit) in [
+        (GameSpeed::Online, 5_000),
+        (GameSpeed::Quick, 6_700),
+        (GameSpeed::Standard, 10_000),
+        (GameSpeed::Epic, 15_000),
+        (GameSpeed::Marathon, 30_000),
+    ] {
+        let game = new_game(
+            &rules,
+            GameConfig {
+                start_era: StartEra::Modern,
+                game_speed: speed,
+                major_players: 2,
+                city_states: 0,
+                barbarians: false,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap();
+        let mut sim = Simulator::new(rules.clone(), game).unwrap();
+        let actor = sim.game.active_player;
+        assert_eq!(actor, PlayerId(0));
+        sim.execute(
+            actor,
+            c6_sim::Command::SetPolicies {
+                policies: vec!["native_conquest".into(), "rationalism".into()],
+            },
+        )
+        .unwrap();
+        let settler = sim
+            .game
+            .units
+            .iter()
+            .find_map(|(id, unit)| (unit.opening_settler_for == Some(actor)).then_some(id))
+            .unwrap();
+        sim.execute(
+            actor,
+            c6_sim::Command::FoundCity {
+                settler,
+                name: "Nobel's city".into(),
+            },
+        )
+        .unwrap();
+        let city = sim.game.players.get(actor).unwrap().capital.unwrap();
+        let plot = sim
+            .game
+            .cities
+            .get(city)
+            .unwrap()
+            .territory
+            .iter()
+            .copied()
+            .find(|&plot| {
+                let tile = sim.game.board.get(plot).unwrap();
+                c6_sim::query::is_passable_land(tile)
+                    && tile.district.is_none()
+                    && sim.game.units.iter().all(|(_, unit)| unit.plot != plot)
+            })
+            .unwrap();
+        let campus = sim.game.districts.insert(District {
+            city,
+            kind: "campus".into(),
+            plot,
+            ..District::default()
+        });
+        sim.game.board.get_mut(plot).unwrap().district = Some(campus);
+        sim.game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .districts
+            .push(campus);
+        let index = person(&mut sim.game, "alfred_nobel", plot);
+        sim.game
+            .systems
+            .culture
+            .claimed
+            .insert("alfred_nobel".into());
+        let activate = stacking_command(Command::Activate {
+            person: index,
+            target: Target::District(campus),
+        });
+        let class = Class::Merchant;
+        let current = culture::candidate(&sim.game, class).unwrap();
+        let original_cost = culture::recruitment_cost(&sim.game, actor, current);
+        let boosted_before = sim.game.players.get(actor).unwrap().boosted_techs.clone();
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+
+        sim.execute(actor, activate.clone()).unwrap();
+        let boosted = &sim.game.players.get(actor).unwrap().boosted_techs;
+        let new_boosts: Vec<_> = boosted.difference(&boosted_before).collect();
+        assert_eq!(new_boosts.len(), 1);
+        assert!(matches!(
+            rules.technologies[new_boosts[0]].era,
+            Era::Modern | Era::Atomic
+        ));
+        assert!(sim.execute(actor, activate.clone()).is_err());
+        assert_eq!(
+            culture::empire_bonus(&sim.game, actor, EmpireBonusKind::FreePeoplePoints),
+            credit
+        );
+        assert_eq!(culture::candidate(&sim.game, class).unwrap().id, current.id);
+        let point_cost = original_cost - credit;
+        assert_eq!(
+            culture::recruitment_cost(&sim.game, actor, current),
+            point_cost
+        );
+        sim.game.systems.culture.skipped.extend(
+            culture::roster()
+                .iter()
+                .filter(|person| {
+                    person.class == class && person.era == Era::Modern && person.id != current.id
+                })
+                .map(|person| person.id.clone()),
+        );
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player
+            .great_people_points
+            .insert(class.key().into(), point_cost);
+        sim.execute(
+            actor,
+            stacking_command(Command::Recruit {
+                class,
+                payment: Payment::Points,
+            }),
+        )
+        .unwrap();
+
+        let next = culture::candidate(&sim.game, class).unwrap();
+        assert_eq!(next.era, Era::Atomic);
+        let appearance_cost = culture::recruitment_cost(&sim.game, PlayerId(1), next);
+        // The Atomic candidate appeared early and keeps its Modern-era surcharge.
+        sim.game.world.era = Era::Atomic;
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut restored = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+        assert!(restored.execute(actor, activate).is_err());
+        assert_eq!(
+            culture::candidate(&restored.game, class).unwrap().id,
+            next.id
+        );
+        let shortfall = appearance_cost - credit;
+        assert_eq!(
+            culture::recruitment_cost(&restored.game, actor, next),
+            shortfall
+        );
+        let (gold, faith) = (20_000 + 15 * shortfall, 15_000 + 10 * shortfall);
+        assert_eq!(culture::patronage_cost(&restored.game, actor, next), gold);
+        assert_eq!(
+            culture::faith_patronage_cost(&rules, &restored.game, actor, next),
+            faith
+        );
+        for (payment, funds, remaining) in [
+            (Payment::Gold, (gold, faith - 1), (0, faith - 1)),
+            (Payment::Faith, (gold - 1, faith), (gold - 1, 0)),
+        ] {
+            let mut sim = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
+            let player = sim.game.players.get_mut(actor).unwrap();
+            (player.gold, player.faith) = (gold - 1, faith - 1);
+            let command = stacking_command(Command::Recruit { class, payment });
+            assert!(sim.execute(actor, command.clone()).is_err());
+            let player = sim.game.players.get_mut(actor).unwrap();
+            (player.gold, player.faith) = funds;
+            sim.execute(actor, command).unwrap();
+            let player = sim.game.players.get(actor).unwrap();
+            assert_eq!((player.gold, player.faith), remaining);
+            assert!(sim.game.systems.culture.claimed.contains(&next.id));
+        }
+    }
+}
+
+#[test]
 fn race_rng_cost_snapshot_pass_discount_and_patronage_consumption() {
     let (r, mut g, _) = fixture();
     culture::initialize_people_races(&mut g);

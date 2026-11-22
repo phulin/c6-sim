@@ -740,22 +740,24 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Recruit { class, payment } => {
             let d = candidate(game, class).unwrap();
             let plot = people::recruitment_destination(rules, game, actor, class).unwrap();
-            let cost = patronage_cost(game, actor, d);
             let recruitment_points = recruitment_cost(game, actor, d);
+            let cost = match payment {
+                Payment::Points => recruitment_points,
+                Payment::Gold => patronage_cost(game, actor, d),
+                Payment::Faith => faith_patronage_cost(rules, game, actor, d),
+            };
             people::advance_race(game, class);
-            let faith_cost = faith_patronage_cost(rules, game, actor, d);
             let p = game.players.get_mut(actor).unwrap();
             match payment {
                 Payment::Points => {
-                    *p.great_people_points.entry(class.key().into()).or_default() -=
-                        recruitment_points
+                    *p.great_people_points.entry(class.key().into()).or_default() -= cost
                 }
                 Payment::Gold => {
                     p.gold -= cost;
                     p.great_people_points.insert(class.key().into(), 0);
                 }
                 Payment::Faith => {
-                    p.faith -= faith_cost;
+                    p.faith -= cost;
                     p.great_people_points.insert(class.key().into(), 0);
                 }
             };

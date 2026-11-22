@@ -123,6 +123,7 @@ pub enum PersonEffect {
     TradeCapacity(u32),
     Reveal(String),
     Relic,
+    /// Standard-speed recruitment credit in hundredths of a point.
     FreePeoplePoints(i32),
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -1434,8 +1435,10 @@ pub(super) fn activate(
                     );
                     game.systems.culture.works.last_mut().unwrap().location = location.into();
                 }
-                PersonEffect::FreePeoplePoints(n) => {
-                    add_empire(game, actor, EmpireBonusKind::FreePeoplePoints, n)
+                PersonEffect::FreePeoplePoints(points) => {
+                    let speed = i64::from(crate::environment::speed_percent(game));
+                    let credit = (i64::from(points) * speed / 100) as i32;
+                    add_empire(game, actor, EmpireBonusKind::FreePeoplePoints, credit);
                 }
             }
         }
