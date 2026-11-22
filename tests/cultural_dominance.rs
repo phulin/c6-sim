@@ -94,7 +94,8 @@ const B: PlayerId = PlayerId(1);
 fn dominate(g: &mut Game, a: PlayerId, b: PlayerId) {
     let n = culture::tourist_threshold(g);
     if culture::domestic_tourists(g, b) == 0 {
-        culture::record_culture(g, b, 10000);
+        let culture_per_tourist = c6_sim::environment::speed_percent(g) as i32 * 100;
+        culture::record_culture(g, b, culture_per_tourist);
     }
     culture::accrue_tourism(g, a, b, n);
 }
@@ -198,6 +199,8 @@ fn spy_start_estimates_speed_linguist_policy_and_frozen_clocks() {
                     matches!(g.systems.espionage.spies[&spy].status,MissionState::Active{due: d,..} if d==due)
                 );
                 g.systems.culture.tourism_by_target.clear();
+                culture::settle_dominance(&mut g);
+                assert!(!culture::culturally_dominates(&g, A, B));
                 let encoded = serde_json::to_string(&g).unwrap();
                 let loaded: Game = serde_json::from_str(&encoded).unwrap();
                 assert!(
