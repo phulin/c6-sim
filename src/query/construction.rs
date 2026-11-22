@@ -253,20 +253,6 @@ pub struct ConstructionFacts {
     pub original_capital_continent: Option<ContinentId>,
 }
 
-pub(crate) fn missing_unit_local_building<'a>(
-    rules: &'a Ruleset,
-    game: &Game,
-    city: CityId,
-    kind: &str,
-) -> Option<&'a str> {
-    rules
-        .units
-        .get(kind)?
-        .required_local_building
-        .as_deref()
-        .filter(|required| !crate::ordinary_content::has_building(rules, game, city, required))
-}
-
 fn unit_gate(
     rules: &Ruleset,
     game: &Game,
@@ -275,12 +261,25 @@ fn unit_gate(
     air_training: &OnceCell<Result<(), &'static str>>,
 ) -> Result<(), RecruitmentDenial> {
     let deny = RecruitmentDenial::from_static;
-    let owner = game
-        .cities
-        .get(city)
-        .ok_or_else(|| deny("unknown city"))?
-        .owner;
-    if let Some(required) = missing_unit_local_building(rules, game, city, kind) {
+    let c = game.cities.get(city).ok_or_else(|| deny("unknown city"))?;
+    let owner = c.owner;
+    let required = rules
+        .units
+        .get(kind)
+        .and_then(|d| d.required_local_building.as_deref());
+    if kind == "military_engineer" && required == Some("armory") {
+        // The stock prerequisite reads the Armory's own pillage state.
+        let intact = c
+            .districts
+            .iter()
+            .filter_map(|&id| game.districts.get(id))
+            .any(|district| district.buildings.is_unpillaged("armory"));
+        if !intact {
+            return Err(deny("unit requires an intact Armory in this city"));
+        }
+    } else if let Some(required) = required
+        .filter(|required| !crate::ordinary_content::has_building(rules, game, city, required))
+    {
         let name = rules
             .buildings
             .get(required)

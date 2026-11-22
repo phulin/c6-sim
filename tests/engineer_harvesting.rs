@@ -14,6 +14,9 @@ use c6_sim::{
 };
 use std::sync::Arc;
 
+#[path = "support/owner_activation.rs"]
+mod owner_activation;
+
 fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let rules = Arc::new(Ruleset::stock());
     let game = new_game(
@@ -418,7 +421,7 @@ fn credit_remaining(sim: &mut Simulator, city: CityId, item: &Production) {
 }
 
 #[test]
-fn recruitment_choices_and_commands_require_a_local_operating_armory() {
+fn recruitment_choices_and_commands_require_an_intact_local_armory() {
     let (mut sim, actor, city, district) = recruitment_fixture();
     let engineer = Production::Unit("military_engineer".into());
     let purchase = Command::Purchase {
@@ -437,6 +440,12 @@ fn recruitment_choices_and_commands_require_a_local_operating_armory() {
     let check = |sim: &mut Simulator, error: Option<&str>| {
         let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
         let choices = action_space::from_observation(&sim.rules, &view);
+        for result in [
+            query::can_produce(&sim.rules, &sim.game, city, &engineer),
+            query::can_purchase(&sim.rules, &sim.game, city, &engineer, false),
+        ] {
+            assert_eq!(result.is_ok(), error.is_none(), "{result:?}");
+        }
         for command in &commands {
             assert_eq!(choices.contains(command), error.is_none(), "{command:?}");
             if let Some(reason) = error {
@@ -452,13 +461,13 @@ fn recruitment_choices_and_commands_require_a_local_operating_armory() {
             }
         }
     };
-    check(&mut sim, Some("operating Armory in this city"));
+    check(&mut sim, Some("intact Armory in this city"));
     assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
     set_armory_pillaged(&mut sim, district, true);
-    check(&mut sim, Some("operating Armory in this city"));
+    check(&mut sim, Some("intact Armory in this city"));
     set_armory_pillaged(&mut sim, district, false);
     sim.game.districts.get_mut(district).unwrap().pillaged = true;
-    check(&mut sim, Some("operating Armory in this city"));
+    check(&mut sim, None);
     sim.game.districts.get_mut(district).unwrap().pillaged = false;
 
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -500,23 +509,28 @@ fn recruitment_choices_and_commands_require_a_local_operating_armory() {
     let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
     buildings.remove("armory");
     buildings.install("test_armory".into());
+    check(&mut sim, Some("intact Armory in this city"));
+    let buildings = &mut sim.game.districts.get_mut(district).unwrap().buildings;
+    buildings.remove("test_armory");
+    buildings.install("armory".into());
     check(&mut sim, None);
+    let existing = sim.game.players.get(actor).unwrap().units.clone();
     let gold = sim.game.players.get(actor).unwrap().gold;
     let price = query::purchase_cost(&sim.rules, &sim.game, actor, city, &engineer, false).unwrap();
     sim.execute(actor, purchase).unwrap();
     assert_eq!(sim.game.players.get(actor).unwrap().gold, gold - price);
-    assert_eq!(
-        sim.game
-            .units
-            .iter()
-            .filter(|(_, unit)| unit.owner == actor && unit.kind == "military_engineer")
-            .count(),
-        2
-    );
+    let recruits: Vec<_> = sim
+        .game
+        .units
+        .iter()
+        .filter(|(id, unit)| !existing.contains(id) && unit.owner == actor)
+        .map(|(_, unit)| (unit.kind.as_str(), unit.charges))
+        .collect();
+    assert_eq!(recruits, [("military_engineer", 2)]);
 }
 
 #[test]
-fn queued_engineer_waits_for_armory_repair_and_selected_work_survives_damage() {
+fn queued_engineer_is_dropped_when_the_armory_is_pillaged() {
     let (mut sim, actor, city, district) = recruitment_fixture();
     let scout = Production::Unit("scout".into());
     let engineer = Production::Unit("military_engineer".into());
@@ -528,6 +542,9 @@ fn queued_engineer_waits_for_armory_repair_and_selected_work_survives_damage() {
         complete_city_production(&sim.rules, &mut sim.game, city, &mut Vec::new())
     };
     assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
+    sim.execute(actor, select(city, &engineer)).unwrap();
+    let invested = 1_000;
+    production::add(&sim.rules, &mut sim.game, city, invested).unwrap();
     sim.execute(actor, select(city, &scout)).unwrap();
     sim.execute(actor, append(city, &engineer)).unwrap();
     set_armory_pillaged(&mut sim, district, true);
@@ -535,11 +552,8 @@ fn queued_engineer_waits_for_armory_repair_and_selected_work_survives_damage() {
     assert!(complete(&mut sim));
     let c = sim.game.cities.get(city).unwrap();
     assert!(c.production.is_none());
-    assert_eq!(
-        c.production_bank.queue.as_slice(),
-        std::slice::from_ref(&engineer)
-    );
-    assert!(c.production_bank.investment(&engineer).is_none());
+    assert!(c.production_bank.queue.is_empty());
+    assert_eq!(c.production_bank.invested(&engineer), invested);
     let retry = Command::EditProductionQueue {
         city,
         edit: QueueEdit::Retry,
@@ -550,50 +564,80 @@ fn queued_engineer_waits_for_armory_repair_and_selected_work_survives_damage() {
     sim.execute(actor, select(city, &repair)).unwrap();
     credit_remaining(&mut sim, city, &repair);
     assert!(complete(&mut sim));
-    assert_eq!(
-        sim.game.cities.get(city).unwrap().production.as_ref(),
-        Some(&engineer)
-    );
-    assert!(
-        sim.game
-            .cities
-            .get(city)
-            .unwrap()
-            .production_bank
-            .queue
-            .is_empty()
-    );
-
-    set_armory_pillaged(&mut sim, district, true);
-    credit_remaining(&mut sim, city, &engineer);
-    let invested = production::progress(&sim.game, city);
-    assert!(invested > 0);
-    assert!(!complete(&mut sim));
-    assert_eq!(production::progress(&sim.game, city), invested);
-
-    let mut upkeep = Simulator {
-        rules: sim.rules.clone(),
-        game: sim.game.clone(),
-    };
-    upkeep.execute(actor, Command::EndTurn).unwrap();
-    assert_eq!(
-        upkeep.game.cities.get(city).unwrap().production.as_ref(),
-        Some(&engineer)
-    );
-    assert!(production::progress(&upkeep.game, city) > invested);
-
-    sim.execute(actor, select(city, &repair)).unwrap();
-    credit_remaining(&mut sim, city, &repair);
-    assert!(complete(&mut sim));
+    assert!(sim.game.cities.get(city).unwrap().production.is_none());
     sim.execute(actor, select(city, &engineer)).unwrap();
     assert_eq!(production::progress(&sim.game, city), invested);
-    assert!(complete(&mut sim));
-    assert_eq!(
-        sim.game
-            .units
-            .iter()
-            .filter(|(_, unit)| unit.owner == actor && unit.kind == "military_engineer")
-            .count(),
-        2
-    );
+}
+
+#[test]
+fn selected_engineer_work_is_banked_when_the_armory_becomes_unavailable() {
+    let complete = |sim: &mut Simulator, city| {
+        complete_city_production(&sim.rules, &mut sim.game, city, &mut Vec::new())
+    };
+    for armory_removed in [false, true] {
+        let (mut sim, actor, city, district) = recruitment_fixture();
+        let engineer = Production::Unit("military_engineer".into());
+        assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
+        sim.execute(actor, select(city, &engineer)).unwrap();
+
+        // A separately pillaged Encampment does not prevent training work.
+        sim.game.districts.get_mut(district).unwrap().pillaged = true;
+        let invested = 1_000;
+        production::add(&sim.rules, &mut sim.game, city, invested).unwrap();
+        assert_eq!(production::progress(&sim.game, city), invested);
+        sim.game.districts.get_mut(district).unwrap().pillaged = false;
+        if armory_removed {
+            sim.game
+                .districts
+                .get_mut(district)
+                .unwrap()
+                .buildings
+                .remove("armory");
+        } else {
+            set_armory_pillaged(&mut sim, district, true);
+        }
+
+        let assert_suspended = |sim: &Simulator| {
+            let c = sim.game.cities.get(city).unwrap();
+            assert!(c.production.is_none());
+            assert!(c.production_bank.queue.is_empty());
+            assert_eq!(c.production_bank.invested(&engineer), invested);
+        };
+        let mut upkeep = Simulator {
+            rules: sim.rules.clone(),
+            game: sim.game.clone(),
+        };
+        owner_activation::next_activation(&mut upkeep, actor);
+        assert_suspended(&upkeep);
+
+        credit_remaining(&mut sim, city, &engineer);
+        assert_suspended(&sim);
+        assert!(!complete(&mut sim, city));
+
+        if armory_removed {
+            assert!(grant_building(&sim.rules, &mut sim.game, city, "armory").unwrap());
+        } else {
+            let repair = Production::Repair(RepairTarget::Building {
+                district,
+                building: "armory".into(),
+            });
+            sim.execute(actor, select(city, &repair)).unwrap();
+            credit_remaining(&mut sim, city, &repair);
+            assert!(complete(&mut sim, city));
+        }
+        assert_suspended(&sim);
+        sim.execute(actor, select(city, &engineer)).unwrap();
+        assert_eq!(production::progress(&sim.game, city), invested);
+        credit_remaining(&mut sim, city, &engineer);
+        assert!(complete(&mut sim, city));
+        assert_eq!(
+            sim.game
+                .units
+                .iter()
+                .filter(|(_, unit)| unit.owner == actor && unit.kind == "military_engineer")
+                .map(|(_, unit)| unit.charges)
+                .collect::<Vec<_>>(),
+            [2, 2]
+        );
+    }
 }
