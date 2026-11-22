@@ -141,33 +141,31 @@ fn fighter_on_patrol(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> b
             .is_some_and(|a| a.patrol.is_some())
 }
 
-fn adjacent_support<'a>(
+fn adjacent_support(
     game: &Game,
     defender: UnitId,
     target: PlotId,
-    units: impl Iterator<Item = (UnitId, &'a Unit)>,
+    can_support: impl Fn(UnitId, &Unit) -> bool,
 ) -> i32 {
     let owner = game.units.get(defender).unwrap().owner;
-    5 * units
+    5 * game
+        .units
+        .iter()
         .filter(|(id, u)| {
             *id != defender
                 && u.owner == owner
                 && u.hp > 0
                 && game.board.distance(u.plot, target) == Some(1)
+                && can_support(*id, u)
         })
         .count() as i32
 }
 
 /// Embarked AA contributes without intercepting.
 fn aa_support(rules: &Ruleset, game: &Game, defender: UnitId, target: PlotId) -> i32 {
-    adjacent_support(
-        game,
-        defender,
-        target,
-        game.units
-            .iter()
-            .filter(|(_, unit)| aa_strength(rules, unit) > 0),
-    )
+    adjacent_support(game, defender, target, |_, unit| {
+        aa_strength(rules, unit) > 0
+    })
 }
 
 pub(super) fn missile_defense(
@@ -404,9 +402,7 @@ pub(super) fn dogfight(
             game,
             defender,
             game.units.get(defender).unwrap().plot,
-            game.units
-                .iter()
-                .filter(|(id, unit)| fighter_on_patrol(rules, game, *id, unit)),
+            |id, unit| fighter_on_patrol(rules, game, id, unit),
         );
     encounter(
         rules,
