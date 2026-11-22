@@ -121,18 +121,10 @@ pub(super) fn add_environment(out: &mut ActionSpace, rules: &Ruleset, o: &Observ
         {
             out.obligations.push(crate::engine::Obligation::Dedication);
         }
-        let choices = environment
-            .available_dedications
-            .iter()
-            .filter(|d| !era.dedications.contains(d))
-            .map(|d| crate::environment::Command::ChooseDedication { dedication: *d })
-            .collect::<Vec<_>>();
-        if !choices.is_empty() {
-            out.push(
-                ActionFamily::Environment(choices),
-                Availability::Known,
-                vec![crate::engine::Obligation::Dedication],
-            );
+        if let Some(family) =
+            crate::environment::dedication_family(era, &environment.available_dedications)
+        {
+            out.families.push(family);
         }
     }
     if let Some((_, capital)) = o

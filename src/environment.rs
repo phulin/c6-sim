@@ -703,7 +703,44 @@ fn living_major(game: &Game, actor: PlayerId) -> Result<&Player, String> {
         .ok_or_else(|| "living major required".into())
 }
 
-fn validate_dedication(game: &Game, actor: PlayerId, dedication: Dedication) -> Result<(), String> {
+pub(crate) fn dedication_family(
+    era: &PlayerEra,
+    available: &[Dedication],
+) -> Option<crate::action_space::Family> {
+    use crate::{
+        action_space::{ActionFamily, Availability, Family},
+        engine::Obligation,
+    };
+    if !era.pending_dedication {
+        return None;
+    }
+    let choices: Vec<_> = available
+        .iter()
+        .filter(|d| !era.dedications.contains(d))
+        .map(|&dedication| Command::ChooseDedication { dedication })
+        .collect();
+    (!choices.is_empty()).then_some(Family {
+        availability: Availability::Known,
+        resolves: vec![Obligation::Dedication],
+        choices: ActionFamily::Environment(choices),
+    })
+}
+
+pub(crate) fn player_dedication_family(
+    game: &Game,
+    actor: PlayerId,
+) -> Option<crate::action_space::Family> {
+    dedication_family(
+        game.systems.environment.eras.get(&actor)?,
+        ages::dedication_choices(game.world.era),
+    )
+}
+
+pub(crate) fn validate_dedication(
+    game: &Game,
+    actor: PlayerId,
+    dedication: Dedication,
+) -> Result<(), String> {
     let era = game
         .systems
         .environment

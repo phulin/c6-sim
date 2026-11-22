@@ -131,17 +131,20 @@ impl RandomPolicy {
         self.choose_remaining(space)
     }
 
-    fn choose_borrowed_priority(&mut self, view: &PlayerView<'_>) -> ControlFlow<Option<Command>> {
+    fn choose_borrowed_priority(
+        &mut self,
+        view: &PlayerView<'_>,
+    ) -> Result<ControlFlow<Option<Command>>, Error> {
         self.activation.begin(view.turn(), view.player());
         if !view.obligations().is_empty() {
-            if let Some(command) = self.choose_required(view) {
-                self.activation.record(&command);
-                return ControlFlow::Break(Some(command));
+            let required = self.choose_required(view)?;
+            if let ControlFlow::Break(Some(command)) = &required {
+                self.activation.record(command);
             }
-            return ControlFlow::Continue(());
+            return Ok(required);
         }
         if self.activation.count >= self.activation.budget {
-            return ControlFlow::Break(view.end_turn_option());
+            return Ok(ControlFlow::Break(view.end_turn_option()));
         }
         let founders = view.eligible_founders();
         if let Ok(count) = u32::try_from(founders.len())
@@ -153,9 +156,9 @@ impl RandomPolicy {
                 name: view.founding_option(settler).suggested_name,
             };
             self.activation.record(&command);
-            return ControlFlow::Break(Some(command));
+            return Ok(ControlFlow::Break(Some(command)));
         }
-        ControlFlow::Continue(())
+        Ok(ControlFlow::Continue(()))
     }
 
     fn choose_remaining(&mut self, space: &ActionSpace) -> Option<Command> {

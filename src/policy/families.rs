@@ -40,7 +40,7 @@ impl RandomPolicy {
         view: &PlayerView<'_>,
         legacy_actions: impl FnOnce() -> Result<ActionSpace, Error>,
     ) -> Result<Option<Command>, Error> {
-        if let ControlFlow::Break(command) = self.choose_borrowed_priority(view) {
+        if let ControlFlow::Break(command) = self.choose_borrowed_priority(view)? {
             return Ok(command);
         }
         if !view.obligations().is_empty() {

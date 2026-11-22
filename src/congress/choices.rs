@@ -1,6 +1,13 @@
 //! Complete scalar decision domains copied into an actor's observation.
 //! No sampler or hidden Game reference belongs in this transport.
-use super::VotePrice;
+use super::{Command, EmergencyCommand, VotePrice};
+use crate::{
+    action_space::{ActionFamily, ActionSpace, Availability, Family},
+    engine::Obligation,
+    ids::PlayerId,
+    model::Game,
+    rules::Ruleset,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,81 +124,157 @@ pub fn observe(
         ballots: super::ballot_options(rules, game, actor),
         ..observe_movement(game, actor)
     };
-    let price = VotePrice::for_game(game);
-    let mut max_votes = None;
-    for (competition, c) in game.systems.congress.competitions.iter().enumerate() {
-        if super::validate_emergency(
-            game,
-            actor,
-            &super::EmergencyCommand::Respond {
-                competition,
-                join: false,
-            },
-        )
-        .is_ok()
-        {
-            let max_votes = *max_votes.get_or_insert_with(|| {
-                let favor = game.players.get(actor).map_or(0, |p| p.diplomatic_favor);
-                price.max_votes(favor)
-            });
-            view.invitations.push(InvitationOptions {
-                competition,
-                max_votes,
-                price,
-            });
-        }
-        // Recipient treasury is private. Advertise the actor's entire affordable
-        // domain and let a conditional execution check reject integer overflow.
-        let max_gold = game.players.get(actor).map_or(0, |p| p.gold);
-        if max_gold > 0 && c.aid_contribution_open(game, actor) {
-            view.aid.push(AidOptions {
-                competition,
-                min_gold: 1,
-                max_gold,
-            });
-        }
-    }
-    view.commands = super::legal_emergency(game, actor)
-        .into_iter()
-        .filter(|c| !matches!(c, super::EmergencyCommand::SendAid { .. }))
-        .map(super::Command::Emergency)
+    view.invitations = invitation_options(game, actor);
+    view.aid = aid_options(game, actor).collect();
+    view.commands = proposal_options(game, actor)
+        .chain(invitation_responses(&view.invitations))
         .collect();
     view
 }
 
-pub fn action_options_from_view(view: &PublicView, favor: i32) -> Vec<crate::action_space::Family> {
-    use crate::action_space::{ActionFamily, ActionSpace, Availability};
-    use crate::engine::Obligation;
+fn invitation_options(game: &Game, actor: PlayerId) -> Vec<InvitationOptions> {
+    let price = VotePrice::for_game(game);
+    let mut max_votes = None;
+    (0..game.systems.congress.competitions.len())
+        .filter(|&competition| {
+            super::validate_emergency(
+                game,
+                actor,
+                &EmergencyCommand::Respond {
+                    competition,
+                    join: false,
+                },
+            )
+            .is_ok()
+        })
+        .map(|competition| InvitationOptions {
+            competition,
+            max_votes: *max_votes.get_or_insert_with(|| price.max_votes(favor(game, actor))),
+            price,
+        })
+        .collect()
+}
+
+fn favor(game: &Game, actor: PlayerId) -> i32 {
+    game.players.get(actor).map_or(0, |p| p.diplomatic_favor)
+}
+
+fn aid_option(game: &Game, actor: PlayerId, competition: usize) -> Option<AidOptions> {
+    let max_gold = game.players.get(actor)?.gold;
+    let contest = game.systems.congress.competitions.get(competition)?;
+    // Recipient treasury capacity is private and is rechecked on execution.
+    (max_gold > 0 && contest.aid_contribution_open(game, actor)).then_some(AidOptions {
+        competition,
+        min_gold: 1,
+        max_gold,
+    })
+}
+
+fn aid_options(game: &Game, actor: PlayerId) -> impl Iterator<Item = AidOptions> {
+    (0..game.systems.congress.competitions.len())
+        .filter_map(move |competition| aid_option(game, actor, competition))
+}
+
+fn proposal_options(game: &Game, actor: PlayerId) -> impl Iterator<Item = Command> {
+    (0..game.systems.congress.opportunities.len())
+        .map(|opportunity| EmergencyCommand::Propose { opportunity })
+        .filter(move |command| super::validate_emergency(game, actor, command).is_ok())
+        .map(Command::Emergency)
+}
+
+fn invitation_responses(invitations: &[InvitationOptions]) -> impl Iterator<Item = Command> {
+    invitations.iter().flat_map(|options| {
+        [false, true].map(|join| {
+            Command::Emergency(EmergencyCommand::Respond {
+                competition: options.competition,
+                join,
+            })
+        })
+    })
+}
+
+fn decision_families(
+    ballots: &[super::BallotOptions],
+    invitations: &[InvitationOptions],
+    aid: impl IntoIterator<Item = AidOptions>,
+    commands: impl IntoIterator<Item = Command>,
+    favor: i32,
+) -> Vec<Family> {
     let mut space = ActionSpace::default();
-    space.extend_ballots(&view.ballots, favor);
-    for options in &view.invitations {
+    space.extend_ballots(ballots, favor);
+    for options in invitations {
         space.push(
             ActionFamily::CongressInvitation(options.clone()),
             Availability::Known,
             vec![Obligation::Congress],
         );
     }
-    for options in &view.aid {
+    for options in aid {
         space.push(
-            ActionFamily::CongressAid(options.clone()),
+            ActionFamily::CongressAid(options),
             Availability::Conditional {
                 reason: "Recipient treasury capacity is private".into(),
             },
             vec![],
         );
     }
-    for command in &view.commands {
+    for command in commands {
+        let resolves = if super::is_required(&command) {
+            vec![Obligation::Congress]
+        } else {
+            vec![]
+        };
         space.push(
-            ActionFamily::Congress(vec![command.clone()]),
+            ActionFamily::Congress(vec![command]),
             Availability::Known,
-            if super::is_required(command) {
-                vec![Obligation::Congress]
-            } else {
-                vec![]
-            },
+            resolves,
         );
     }
     space.families
+}
+
+pub(crate) fn borrowed_decision_families(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    required_only: bool,
+) -> Vec<Family> {
+    let ballots = super::ballot_options(rules, game, actor);
+    let invitations = invitation_options(game, actor);
+    let responses = invitation_responses(&invitations);
+    let favor = favor(game, actor);
+    if required_only {
+        return decision_families(&ballots, &invitations, [], responses, favor);
+    }
+    decision_families(
+        &ballots,
+        &invitations,
+        aid_options(game, actor),
+        proposal_options(game, actor).chain(responses),
+        favor,
+    )
+}
+
+pub(crate) fn allows_order(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    command: &Command,
+) -> bool {
+    if let Command::Emergency(EmergencyCommand::SendAid { competition, gold }) = *command {
+        return aid_option(game, actor, competition).is_some_and(|options| options.contains(gold));
+    }
+    super::validate(rules, game, actor, command).is_ok()
+}
+
+pub fn action_options_from_view(view: &PublicView, favor: i32) -> Vec<Family> {
+    decision_families(
+        &view.ballots,
+        &view.invitations,
+        view.aid.iter().cloned(),
+        view.commands.iter().cloned(),
+        favor,
+    )
 }
 
 pub fn action_options(

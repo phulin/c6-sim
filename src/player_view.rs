@@ -1,5 +1,6 @@
 //! Read-only knowledge borrowed at the active player's decision boundary.
 mod espionage;
+mod required_systems;
 use crate::{
     MovementPoints,
     action_space::{
@@ -357,6 +358,16 @@ impl<'g> PlayerView<'g> {
             Command::System(SystemCommand::Trade(order)) => Ok(self.is_alive()
                 && self.can_offer_unit_orders()
                 && trade::allows_order(self.rules, self.game, self.actor, order)),
+            Command::System(SystemCommand::ResolveCapturedCity { city, disposition }) => {
+                Ok(self.allows_capture(*city, *disposition))
+            }
+            Command::System(SystemCommand::Congress(order)) => Ok(self.allows_congress(order)),
+            Command::System(SystemCommand::Environment(
+                crate::environment::Command::ChooseDedication { dedication },
+            )) => Ok(self.allows_dedication(*dedication)),
+            Command::System(SystemCommand::Diplomacy(
+                crate::diplomacy::Command::RespondDefection { city, accept },
+            )) => Ok(self.allows_defection(*city, *accept)),
             _ => Ok(self.action_space()?.contains(command)),
         }
     }
@@ -646,36 +657,6 @@ impl<'g> PlayerView<'g> {
     /// The End Turn order, when the actor can select it.
     pub fn end_turn_option(&self) -> Option<Command> {
         self.can_end_turn().then_some(Command::EndTurn)
-    }
-
-    pub(crate) fn captured_city_options(&self) -> Option<Vec<Command>> {
-        use crate::{engine::capture, systems::SystemCommand};
-
-        let mut captures = self
-            .obligations()
-            .iter()
-            .filter_map(|obligation| match obligation {
-                Obligation::CapturedCity(city) => Some(*city),
-                _ => None,
-            })
-            .peekable();
-        captures.peek()?;
-        Some(
-            captures
-                .flat_map(|city| {
-                    capture::DISPOSITIONS
-                        .into_iter()
-                        .filter_map(move |disposition| {
-                            capture::prepare(self.rules, self.game, self.actor, city, disposition)
-                                .ok()?;
-                            Some(Command::System(SystemCommand::ResolveCapturedCity {
-                                city,
-                                disposition,
-                            }))
-                        })
-                })
-                .collect(),
-        )
     }
 
     /// Selectable Found City families in ascending unit ID order. As in the

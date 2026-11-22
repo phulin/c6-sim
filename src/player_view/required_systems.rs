@@ -1,0 +1,104 @@
+//! On-demand decisions owned by the active player or exposed by World Congress.
+use super::PlayerView;
+use crate::{
+    action_space::Family,
+    congress, diplomacy,
+    engine::{Command, Obligation, capture},
+    environment,
+    ids::CityId,
+    model::PlayerKind,
+    systems::{CaptureDisposition, SystemCommand},
+};
+
+impl PlayerView<'_> {
+    /// Selectable dispositions for one pending captured city.
+    pub fn captured_city_dispositions(
+        &self,
+        city: CityId,
+    ) -> impl Iterator<Item = CaptureDisposition> + '_ {
+        capture::DISPOSITIONS
+            .into_iter()
+            .filter(move |&disposition| self.allows_capture(city, disposition))
+    }
+
+    pub(super) fn allows_capture(&self, city: CityId, disposition: CaptureDisposition) -> bool {
+        capture::prepare(self.rules, self.game, self.actor, city, disposition).is_ok()
+    }
+
+    pub(crate) fn captured_city_options(&self) -> Option<Vec<Command>> {
+        let mut captured_cities = self
+            .obligations()
+            .iter()
+            .filter_map(|need| match need {
+                Obligation::CapturedCity(city) => Some(*city),
+                _ => None,
+            })
+            .peekable();
+        captured_cities.peek()?;
+        Some(
+            captured_cities
+                .flat_map(|city| {
+                    self.captured_city_dispositions(city)
+                        .map(move |disposition| {
+                            Command::System(SystemCommand::ResolveCapturedCity {
+                                city,
+                                disposition,
+                            })
+                        })
+                })
+                .collect(),
+        )
+    }
+
+    /// Selectable World Congress ballots, emergency decisions and aid contributions.
+    pub fn congress_options(&self) -> Vec<Family> {
+        self.congress_families(false)
+    }
+
+    pub(crate) fn required_congress_options(&self) -> Vec<Family> {
+        self.congress_families(true)
+    }
+
+    fn congress_families(&self, required_only: bool) -> Vec<Family> {
+        if !self.can_offer_major_decisions() {
+            return Vec::new();
+        }
+        congress::borrowed_decision_families(self.rules, self.game, self.actor, required_only)
+    }
+
+    pub(super) fn allows_congress(&self, order: &congress::Command) -> bool {
+        self.can_offer_major_decisions()
+            && congress::allows_order(self.rules, self.game, self.actor, order)
+    }
+
+    /// Selectable Dedications for the active player's pending era decision.
+    pub fn dedication_options(&self) -> Option<Family> {
+        if !self.can_offer_major_decisions() {
+            return None;
+        }
+        environment::player_dedication_family(self.game, self.actor)
+    }
+
+    pub(super) fn allows_dedication(&self, dedication: environment::Dedication) -> bool {
+        self.can_offer_major_decisions()
+            && environment::validate_dedication(self.game, self.actor, dedication).is_ok()
+    }
+
+    /// Selectable responses to one pending Loyalty accession.
+    pub fn defection_options(&self, city: CityId) -> Option<Family> {
+        self.allows_defection(city, true)
+            .then(|| diplomacy::defection_family(city, self.allows_defection(city, false)))
+    }
+
+    pub(super) fn allows_defection(&self, city: CityId, accept: bool) -> bool {
+        self.can_offer_major_decisions()
+            && diplomacy::prepare_defection_response(
+                self.rules, self.game, self.actor, city, accept,
+            )
+            .is_ok()
+    }
+
+    fn can_offer_major_decisions(&self) -> bool {
+        self.is_alive() && self.kind() == PlayerKind::Major && self.can_offer_unit_orders()
+    }
+}

@@ -315,6 +315,19 @@ fn war_locked(
             .iter()
             .any(|cs| cs.player == target && cs.known_suzerain == Some(o.player_id))
 }
+pub(crate) fn defection_family(city: CityId, can_refuse: bool) -> Family {
+    let choices = [false, true]
+        .into_iter()
+        .filter(|accept| *accept || can_refuse)
+        .map(|accept| Command::RespondDefection { city, accept })
+        .collect();
+    Family {
+        availability: Availability::Known,
+        resolves: vec![Obligation::Defection(city)],
+        choices: ActionFamily::Diplomacy(choices),
+    }
+}
+
 /// No reconstructed Game, RNG, validation probes or private counterpart inventory.
 pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
     let mut out = vec![];
@@ -379,16 +392,10 @@ pub fn action_options(rules: &Ruleset, o: &PlayerObservation) -> Vec<Family> {
         }
     }
     for &city in &view.eligibility.defections {
-        let choices = [false, true]
-            .into_iter()
-            .filter(|accept| *accept || view.eligibility.refusable_defections.contains(&city))
-            .map(|accept| Command::RespondDefection { city, accept })
-            .collect();
-        out.push(Family {
-            availability: Availability::Known,
-            resolves: vec![Obligation::Defection(city)],
-            choices: ActionFamily::Diplomacy(choices),
-        });
+        out.push(defection_family(
+            city,
+            view.eligibility.refusable_defections.contains(&city),
+        ));
     }
     governor_options(o, &mut out);
     let can_propose = proposed_offer_expiry(o.turn).is_ok();
