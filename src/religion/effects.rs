@@ -148,6 +148,17 @@ fn nearby_operating_holy_sites<'a>(
         })
 }
 
+/// Adjacency and raw operating building Faith, in hundredths.
+fn holy_site_faith(rules: &Ruleset, game: &Game, district: &District) -> i32 {
+    let adjacency =
+        crate::query::district_adjacency(rules, game, district.plot, &district.kind).faith;
+    district
+        .operating_buildings()
+        .filter_map(|key| rules.buildings.get(key))
+        .map(|building| building.yields.faith)
+        .fold(adjacency, i32::saturating_add)
+}
+
 pub fn healing_bonus(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
     let holy_sites = || nearby_operating_holy_sites(rules, game, unit.plot);
     let god = game
@@ -455,7 +466,8 @@ pub(super) fn tactical_strength(
         .religion
         .map_or(0, |r| crate::congress::religious_combat_modifier(game, r));
     if defending {
-        n += crate::tactics::fortification_bonus(rules, game, id) + holy_ground_strength(game, u);
+        n += crate::tactics::fortification_bonus(rules, game, id)
+            + holy_ground_strength(rules, game, u);
     }
     let adjacent = game
         .units
@@ -482,33 +494,40 @@ pub(super) fn tactical_strength(
     n
 }
 
-fn holy_ground_strength(game: &Game, unit: &Unit) -> i32 {
+fn holy_ground_strength(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
     let Some(religion) = unit.religion else {
         return 0;
     };
-    let Some((id, city)) = game
-        .cities
-        .iter()
-        .find(|(_, city)| city.plot == unit.plot || city.territory.contains(&unit.plot))
-    else {
-        return 0;
-    };
-    if majority(city) != Some(religion) {
-        return 0;
-    }
-
-    // The Civilopedia also names Holy Site proximity. Its independent value
-    // and stacking with city territory bonuses are unverified.
-    if game
+    let holy_city = game
         .world
         .religions
         .get(religion)
-        .is_some_and(|faith| faith.holy_city == Some(id))
-    {
-        15
-    } else {
-        5
-    }
+        .and_then(|faith| faith.holy_city);
+    let territory = game
+        .cities
+        .iter()
+        .find(|(_, city)| city.plot == unit.plot || city.territory.contains(&unit.plot))
+        .filter(|(_, city)| majority(city) == Some(religion))
+        .map_or(0, |(id, _)| if Some(id) == holy_city { 15 } else { 5 });
+
+    // The stock combat lookup selects the Lavra. The strongest qualifying site
+    // on or adjacent to the defender contributes once.
+    let holy_site = nearby_operating_holy_sites(rules, game, unit.plot)
+        .filter(|site| {
+            site.kind == "lavra" && game.cities.get(site.city).and_then(majority) == Some(religion)
+        })
+        .map(|site| {
+            let base = rules
+                .districts
+                .get(&site.kind)
+                .map_or(0, |def| def.base_yields.faith);
+            base.saturating_add(holy_site_faith(rules, game, site))
+                .max(0)
+        })
+        .max()
+        .unwrap_or_default()
+        / 100;
+    territory + holy_site
 }
 
 pub fn on_unit_moved(rules: &Ruleset, game: &mut Game) {
@@ -833,13 +852,6 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
         nearby_operating_holy_sites(rules, game, plot)
             .filter(|d| game.cities.get(d.city).is_some_and(|c| c.owner == owner))
             .map(|d| {
-                let adjacency =
-                    crate::query::district_adjacency(rules, game, d.plot, &d.kind).faith;
-                let buildings: i32 = d
-                    .operating_buildings()
-                    .filter_map(|k| rules.buildings.get(k))
-                    .map(|b| b.yields.faith)
-                    .sum();
                 let age = if d.building_operational("dar_e_mehr") {
                     game.systems
                         .religion
@@ -849,7 +861,11 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
                 } else {
                     0
                 };
-                ((adjacency + buildings + age).max(0) * 3 / 100).max(0)
+                holy_site_faith(rules, game, d)
+                    .saturating_add(age)
+                    .max(0)
+                    .saturating_mul(3)
+                    / 100
             })
             .max()
             .unwrap_or(0)

@@ -1542,34 +1542,44 @@ fn religious_strength_and_moksha_pressure_have_executable_consumers() {
     );
 }
 
+fn assert_theological_damage(
+    rules: &c6_sim::rules::Ruleset,
+    game: &Game,
+    attacker: UnitId,
+    defender: UnitId,
+    delta: i32,
+) {
+    let mut sim = c6_sim::Simulator {
+        rules: std::sync::Arc::new(rules.clone()),
+        game: game.clone(),
+    };
+    let mut rng = game.rng.gameplay.clone();
+    let attack_roll = 24 + rng.below(13).unwrap();
+    let defense_roll = 24 + rng.below(13).unwrap();
+    let command = c6_sim::Command::System(systems::SystemCommand::Religion(
+        Command::TheologicalCombat { attacker, defender },
+    ));
+    sim.execute(game.units.get(attacker).unwrap().owner, command)
+        .unwrap();
+    assert_eq!(
+        sim.game.units.get(defender).unwrap().hp,
+        100 - c6_sim::tactics::combat_damage(delta, attack_roll),
+    );
+    assert_eq!(
+        sim.game.units.get(attacker).unwrap().hp,
+        100 - c6_sim::tactics::combat_damage(-delta, defense_roll),
+    );
+}
+
 #[test]
 fn theological_holy_ground_uses_the_defenders_territory_and_live_majority() {
     let (rules, mut game, attacker, defender) = theological_combat_fixture();
-    let actor = PlayerId(0);
     let foreign = game.players.get(PlayerId(1)).unwrap().cities[0];
     let attack_faith = game.units.get(attacker).unwrap().religion.unwrap();
     let defend_faith = game.units.get(defender).unwrap().religion.unwrap();
 
     let check_damage = |game: &Game, delta| {
-        let mut sim = c6_sim::Simulator {
-            rules: std::sync::Arc::new(rules.clone()),
-            game: game.clone(),
-        };
-        let mut rng = game.rng.gameplay.clone();
-        let attack_roll = 24 + rng.below(13).unwrap();
-        let defense_roll = 24 + rng.below(13).unwrap();
-        let command = c6_sim::Command::System(systems::SystemCommand::Religion(
-            Command::TheologicalCombat { attacker, defender },
-        ));
-        sim.execute(actor, command).unwrap();
-        assert_eq!(
-            sim.game.units.get(defender).unwrap().hp,
-            100 - c6_sim::tactics::combat_damage(delta, attack_roll),
-        );
-        assert_eq!(
-            sim.game.units.get(attacker).unwrap().hp,
-            100 - c6_sim::tactics::combat_damage(-delta, defense_roll),
-        );
+        assert_theological_damage(&rules, game, attacker, defender, delta);
     };
 
     // The attacker's Holy City does not add attacking strength.
@@ -1583,5 +1593,113 @@ fn theological_holy_ground_uses_the_defenders_territory_and_live_majority() {
         .holy_city = Some(foreign);
     check_damage(&game, -15);
     religion::force_majority(&mut game, foreign, attack_faith);
+    check_damage(&game, 0);
+}
+
+#[test]
+fn theological_lavras_use_the_strongest_matching_faith_output() {
+    let (mut rules, mut game, attacker, defender) = theological_combat_fixture();
+    let home = game.players.get(PlayerId(0)).unwrap().cities[0];
+    let foreign = game.players.get(PlayerId(1)).unwrap().cities[0];
+    let attack_faith = game.units.get(attacker).unwrap().religion.unwrap();
+    let defend_faith = game.units.get(defender).unwrap().religion.unwrap();
+    game.board = c6_sim::hex::Board::new(
+        12,
+        8,
+        false,
+        Plot {
+            terrain: Terrain::Grassland,
+            ..Plot::default()
+        },
+    );
+    game.systems.geography.wonders.clear();
+    let (from, to, weaker, mountain) = (PlotId(41), PlotId(42), PlotId(43), PlotId(30));
+    let nearby = game.board.neighbors(to);
+    assert!(nearby.contains(&from) && nearby.contains(&weaker) && nearby.contains(&mountain));
+    assert!(!game.board.neighbors(weaker).contains(&mountain));
+    game.board.get_mut(mountain).unwrap().terrain = Terrain::Mountain;
+    game.units.get_mut(attacker).unwrap().plot = from;
+    game.units.get_mut(defender).unwrap().plot = to;
+    game.players
+        .get_mut(PlayerId(0))
+        .unwrap()
+        .visible
+        .extend([from, to]);
+
+    let city = game.cities.get_mut(foreign).unwrap();
+    city.territory.insert(to);
+    let strongest = city.districts[0];
+    let district = game.districts.get_mut(strongest).unwrap();
+    district.plot = to;
+    game.board.get_mut(to).unwrap().district = Some(strongest);
+    game.board.get_mut(to).unwrap().owner = Some(PlayerId(1));
+
+    let hostile = game.cities.get(home).unwrap().districts[0];
+    let district = game.districts.get_mut(hostile).unwrap();
+    district.plot = from;
+    district.buildings.install("synagogue".into());
+    game.board.get_mut(from).unwrap().district = Some(hostile);
+    game.board.get_mut(from).unwrap().owner = Some(PlayerId(0));
+    let second = game.cities.insert(City {
+        owner: PlayerId(0),
+        plot: PlotId(55),
+        population: 4,
+        territory: [weaker].into(),
+        ..City::default()
+    });
+    let second_site = game.districts.insert(District {
+        city: second,
+        plot: weaker,
+        kind: "holy_site".into(),
+        buildings: ["shrine".into()].into(),
+        ..District::default()
+    });
+    game.cities
+        .get_mut(second)
+        .unwrap()
+        .districts
+        .push(second_site);
+    game.board.get_mut(weaker).unwrap().district = Some(second_site);
+    game.board.get_mut(weaker).unwrap().owner = Some(PlayerId(0));
+    for kind in ["holy_site", "lavra"] {
+        rules
+            .districts
+            .get_mut(kind)
+            .unwrap()
+            .adjacency_rules
+            .retain(|rule| rule.source == c6_sim::rules::DistrictAdjacencySource::Mountain);
+    }
+
+    religion::force_majority(&mut game, foreign, defend_faith);
+    religion::force_majority(&mut game, second, defend_faith);
+    game.world
+        .religions
+        .get_mut(defend_faith)
+        .unwrap()
+        .holy_city = Some(foreign);
+    let check_damage = |game: &Game, delta| {
+        assert_theological_damage(&rules, game, attacker, defender, delta);
+    };
+
+    // Ordinary Holy Sites leave the defender's territorial +15.
+    check_damage(&game, -15);
+    for id in [strongest, hostile, second_site] {
+        game.districts.get_mut(id).unwrap().kind = "lavra".into();
+    }
+    // The on-tile Lavra adds 1 adjacency, 2 Shrine, and 4 Temple Faith to +15.
+    check_damage(&game, -22);
+    game.districts
+        .get_mut(strongest)
+        .unwrap()
+        .buildings
+        .set_pillaged("temple", true);
+    check_damage(&game, -18);
+    game.districts.get_mut(strongest).unwrap().pillaged = true;
+    // When the stronger site is pillaged, the defender still gets the foreign site's +2.
+    check_damage(&game, -17);
+    game.districts.get_mut(strongest).unwrap().pillaged = false;
+    religion::force_majority(&mut game, foreign, attack_faith);
+    check_damage(&game, -2);
+    religion::force_majority(&mut game, second, attack_faith);
     check_damage(&game, 0);
 }
