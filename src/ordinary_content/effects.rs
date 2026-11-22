@@ -897,12 +897,13 @@ pub fn influence_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> Option<
         active_policy_effects(rules, game, actor)
             .filter_map(|e| {
                 if let PolicyEffect::Influence(n) = e {
-                    Some(n)
+                    Some(i64::from(*n))
                 } else {
                     None
                 }
             })
-            .sum(),
+            .sum::<i64>()
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
     )
 }
 pub fn loyalty_immune(rules: &Ruleset, game: &Game, city: CityId) -> bool {

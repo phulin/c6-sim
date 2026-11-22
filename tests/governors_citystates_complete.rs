@@ -596,14 +596,228 @@ fn building_dependent_envoy_tiers() {
 fn influence_uses_government_and_preserves_remainder() {
     let (r, mut g, _) = fixture();
     let p = PlayerId(0);
+    let player = g.players.get_mut(p).unwrap();
+    player.government = "merchant_republic".into();
+    player.unassigned_envoys = 0;
+    g.systems.diplomacy.envoy_influence.insert(p, 14900);
+    assert_eq!(
+        d::observe_governors_citystates(&r, &g, p)
+            .envoy_influence_progress
+            .unwrap()
+            .threshold,
+        15000
+    );
     g.players.get_mut(p).unwrap().government = "classical_republic".into();
-    g.players.get_mut(p).unwrap().government_history = c6_sim::government::initial_history(&g.players.get_mut(p).unwrap().government);
-    g.players.get_mut(p).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&r, &g.players.get_mut(p).unwrap().government);
-    g.players.get_mut(p).unwrap().unassigned_envoys = 0;
-    g.systems.diplomacy.envoy_influence.insert(p, 9900);
+    assert_eq!(g.systems.diplomacy.envoy_influence[&p], 14900);
     d::advance_envoy_influence(&r, &mut g);
     assert_eq!(g.players.get(p).unwrap().unassigned_envoys, 1);
-    assert_eq!(g.systems.diplomacy.envoy_influence[&p], 200);
+    assert_eq!(g.systems.diplomacy.envoy_influence[&p], 5200);
+}
+
+#[test]
+fn influence_quote_and_settlement_cover_all_government_tiers_and_speeds() {
+    let (rules, game, _) = fixture();
+    let actor = PlayerId(0);
+    for (government, gain, standard_threshold, envoys) in [
+        ("chiefdom", 100, 100, 1),
+        ("classical_republic", 300, 100, 1),
+        ("merchant_republic", 500, 150, 2),
+        ("democracy", 700, 200, 3),
+        ("digital_democracy", 900, 250, 4),
+    ] {
+        for (saved_speed, percent) in [(50, 50), (67, 67), (0, 100), (150, 150), (300, 300)] {
+            let mut game = game.clone();
+            game.systems.environment.speed_percent = saved_speed;
+            let player = game.players.get_mut(actor).unwrap();
+            player.government = government.into();
+            player.unassigned_envoys = 0;
+            let threshold = standard_threshold * percent;
+            let bank = threshold - gain as i32 - 1;
+            game.systems.diplomacy.envoy_influence.insert(actor, bank);
+            let view = d::observe_governors_citystates(&rules, &game, actor);
+            assert_eq!(view.influence, bank);
+            assert_eq!(
+                view.envoy_influence_progress,
+                Some(d::EnvoyInfluenceProgress {
+                    bank,
+                    gain_per_round: gain,
+                    threshold,
+                    envoys_per_award: envoys,
+                }),
+                "{government}, {percent}%"
+            );
+            d::advance_envoy_influence(&rules, &mut game);
+            assert_eq!(game.players.get(actor).unwrap().unassigned_envoys, 0);
+            assert_eq!(
+                game.systems.diplomacy.envoy_influence[&actor],
+                threshold - 1
+            );
+            d::advance_envoy_influence(&rules, &mut game);
+            assert_eq!(game.players.get(actor).unwrap().unassigned_envoys, envoys);
+            assert_eq!(
+                game.systems.diplomacy.envoy_influence[&actor],
+                gain as i32 - 1
+            );
+        }
+    }
+}
+
+#[test]
+fn influence_round_checkpoint_and_private_observation_work_without_city_states() {
+    let rules = std::sync::Arc::new(stock_ruleset());
+    let mut game = new_game(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            ..GameConfig::default()
+        },
+    )
+    .unwrap();
+    let (actor, rival) = (PlayerId(0), PlayerId(1));
+    game.players.get_mut(actor).unwrap().met.insert(rival);
+    game.players.get_mut(rival).unwrap().met.insert(actor);
+    for (_, player) in game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    let mut sim = Simulator::new(rules, game).unwrap();
+    sim.game
+        .systems
+        .diplomacy
+        .envoy_influence
+        .insert(actor, 9900);
+    let view = c6_sim::visibility::observe_with_rules(&sim.rules, &sim.game, actor)
+        .unwrap()
+        .domains
+        .diplomacy
+        .unwrap()
+        .governors_citystates;
+    assert!(view.city_states.is_empty());
+    assert_eq!(view.envoy_influence_progress.unwrap().bank, 9900);
+
+    let mut legacy = serde_json::to_value(&view).unwrap();
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("envoy_influence_progress");
+    let legacy: d::GovernorCitystateObservation = serde_json::from_value(legacy).unwrap();
+    assert_eq!(legacy.influence, 9900);
+    assert!(legacy.envoy_influence_progress.is_none());
+
+    let rival_view = d::observe_governors_citystates(&sim.rules, &sim.game, rival);
+    let rival_view = serde_json::to_value(rival_view).unwrap();
+    let mut different = sim.game.clone();
+    different.players.get_mut(actor).unwrap().government = "democracy".into();
+    different
+        .systems
+        .diplomacy
+        .envoy_influence
+        .insert(actor, 388);
+    assert_eq!(
+        serde_json::to_value(d::observe_governors_citystates(
+            &sim.rules, &different, rival
+        ))
+        .unwrap(),
+        rival_view,
+    );
+    assert_eq!(
+        d::observe_governors_citystates(&sim.rules, &sim.game, PlayerId(u32::MAX))
+            .envoy_influence_progress,
+        None,
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let round = sim.game.turn;
+    sim.execute(actor, engine::Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, round);
+    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 9900);
+    assert_eq!(sim.game.players.get(actor).unwrap().unassigned_envoys, 0);
+    sim.execute(rival, engine::Command::EndTurn).unwrap();
+    assert_eq!(sim.game.turn, round + 1);
+    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&actor], 0);
+    assert_eq!(sim.game.systems.diplomacy.envoy_influence[&rival], 100);
+    assert_eq!(sim.game.players.get(actor).unwrap().unassigned_envoys, 1);
+    assert!(sim.game.systems.diplomacy.city_states.is_empty());
+}
+
+#[test]
+fn influence_rate_keeps_operational_sources_and_current_anarchy_behavior() {
+    let (rules, mut game, city) = fixture();
+    let (actor, ally, city_state) = (PlayerId(0), PlayerId(1), PlayerId(2));
+    let player = game.players.get_mut(actor).unwrap();
+    player.government = "monarchy".into();
+    player.civics.insert("political_philosophy".into());
+    player.policies.insert("charismatic_leader".into());
+    let quarter = game.districts.insert(District {
+        city,
+        kind: "diplomatic_quarter".into(),
+        buildings: ["consulate".into(), "chancery".into()].into(),
+        ..District::default()
+    });
+    game.cities.get_mut(city).unwrap().districts.push(quarter);
+    game.players
+        .get_mut(ally)
+        .unwrap()
+        .envoys
+        .insert(city_state, 3);
+    game.systems.diplomacy.alliances.insert(
+        Diplomacy::key(actor, ally),
+        d::Alliance {
+            a: actor,
+            b: ally,
+            kind: d::AllianceKind::Economic,
+            experience: 8000,
+            until: game.turn + 10,
+            boost_elapsed: 0,
+        },
+    );
+    assert!(
+        d::observe_governors_citystates(&rules, &game, city_state)
+            .envoy_influence_progress
+            .is_none()
+    );
+    let gain = |game: &Game| {
+        d::observe_governors_citystates(&rules, game, actor)
+            .envoy_influence_progress
+            .unwrap()
+            .gain_per_round
+    };
+    assert_eq!(gain(&game), 1950);
+    d::advance_envoy_influence(&rules, &mut game);
+    assert_eq!(game.systems.diplomacy.envoy_influence[&actor], 1950);
+
+    game.players.get_mut(actor).unwrap().government_phase =
+        c6_sim::government::GovernmentPhase::Anarchy {
+            remaining_owner_settlements: 1,
+        };
+    assert_eq!(gain(&game), 600);
+    game.districts.get_mut(quarter).unwrap().pillaged = true;
+    assert_eq!(gain(&game), 100);
+    d::advance_envoy_influence(&rules, &mut game);
+    assert_eq!(game.systems.diplomacy.envoy_influence[&actor], 2050);
+}
+
+#[test]
+fn influence_settlement_keeps_wide_credit_until_awards_and_remainder_split() {
+    let (mut rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .abilities
+        .influence_percent = i32::MAX;
+    game.players.get_mut(actor).unwrap().unassigned_envoys = u32::MAX - 1;
+    game.systems
+        .diplomacy
+        .envoy_influence
+        .insert(actor, i32::MAX);
+    d::advance_envoy_influence(&rules, &mut game);
+    assert_eq!(game.players.get(actor).unwrap().unassigned_envoys, u32::MAX);
+    assert_eq!(game.systems.diplomacy.envoy_influence[&actor], 7394);
 }
 #[test]
 fn promoted_queries_require_establishment_and_actual_context() {

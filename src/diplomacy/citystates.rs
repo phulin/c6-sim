@@ -1066,60 +1066,92 @@ pub fn envoy_city_yield_amount(rules: &Ruleset, game: &Game, city: CityId, cs: P
             100
         }
 }
+/// The owner's current passive Envoy terms. Influence values are in hundredths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvoyInfluenceProgress {
+    pub bank: i32,
+    pub gain_per_round: i64,
+    pub threshold: i32,
+    pub envoys_per_award: u32,
+}
+
+fn banked_envoy_influence(game: &Game, actor: PlayerId) -> i32 {
+    game.systems
+        .diplomacy
+        .envoy_influence
+        .get(&actor)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn envoy_influence_progress(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+) -> Option<EnvoyInfluenceProgress> {
+    if !player.alive || player.kind != PlayerKind::Major {
+        return None;
+    }
+    let policy = crate::ordinary_content::influence_bonus(rules, game, actor)?;
+    let (base, standard_threshold, envoys_per_award) =
+        match rules.governments.get(&player.government)?.tier {
+            0 => (1, 100, 1),
+            1 => (3, 100, 1),
+            2 => (5, 150, 2),
+            3 => (7, 200, 3),
+            4 => (9, 250, 4),
+            _ => return None, // Invalid definitions reject at the snapshot boundary.
+        };
+    let buildings: i64 = player
+        .cities
+        .iter()
+        .filter_map(|&id| game.cities.get(id))
+        .flat_map(|c| &c.districts)
+        .filter_map(|&id| game.districts.get(id))
+        .map(|d| {
+            2 * i64::from(d.building_operational("consulate"))
+                + 3 * i64::from(d.building_operational("chancery"))
+        })
+        .sum();
+    let base = if player.in_anarchy() { 0 } else { base };
+    let rate = (base + buildings + i64::from(alliance_envoy_points(game, actor))) * 100
+        + i64::from(policy);
+    let percent = 100
+        + i64::from(
+            crate::government::abilities(rules, game, actor).map_or(0, |a| a.influence_percent),
+        );
+    let threshold = standard_threshold * i64::from(crate::environment::speed_percent(game));
+    Some(EnvoyInfluenceProgress {
+        bank: banked_envoy_influence(game, actor),
+        gain_per_round: (rate.saturating_mul(percent) / 100).max(0),
+        threshold: threshold.min(i64::from(i32::MAX)) as i32,
+        envoys_per_award,
+    })
+}
+
 pub fn advance_envoy_influence(rules: &Ruleset, game: &mut Game) {
     let updates: Vec<_> = game
         .players
         .iter()
-        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-        .filter_map(|(id, p)| {
-            let policy = crate::ordinary_content::influence_bonus(rules, game, id)?;
-            let (base, threshold, envoys) = match rules.governments.get(&p.government)?.tier {
-                0 => (0, 100, 1),
-                1 => (3, 100, 1),
-                2 => (5, 150, 2),
-                3 => (7, 200, 3),
-                4 => (9, 250, 4),
-                _ => return None, // Invalid definitions reject at the snapshot boundary.
-            };
-            let buildings: i32 = p
-                .cities
-                .iter()
-                .filter_map(|&id| game.cities.get(id))
-                .flat_map(|c| &c.districts)
-                .filter_map(|&d| game.districts.get(d))
-                .filter(|d| !d.pillaged)
-                .map(|d| {
-                    2 * i32::from(d.building_operational("consulate"))
-                        + 3 * i32::from(d.building_operational("chancery"))
-                })
-                .sum();
-            let base = if p.in_anarchy() { 0 } else { base };
-            let mut rate = (base + buildings + alliance_envoy_points(game, id)) * 100 + policy;
-            rate = rate
-                * (100
-                    + crate::government::abilities(rules, game, id)
-                        .map_or(0, |a| a.influence_percent))
-                / 100;
-            Some((id, rate, threshold * 100, envoys))
+        .filter_map(|(id, player)| {
+            envoy_influence_progress(rules, game, id, player).map(|q| (id, q))
         })
         .collect();
-    for (id, rate, threshold, envoys) in updates {
-        let points = game
-            .systems
+    for (id, progress) in updates {
+        let points = i64::from(progress.bank) + progress.gain_per_round;
+        let threshold = i64::from(progress.threshold);
+        game.systems
             .diplomacy
             .envoy_influence
-            .entry(id)
-            .or_default();
-        *points = points.saturating_add(rate);
-        let earned = *points / threshold;
-        *points %= threshold;
-        if earned > 0 {
-            game.players.get_mut(id).unwrap().unassigned_envoys = game
-                .players
-                .get(id)
-                .unwrap()
-                .unassigned_envoys
-                .saturating_add((earned * envoys) as u32);
+            .insert(id, (points % threshold) as i32);
+        let awards = points / threshold;
+        if awards > 0 {
+            let envoys = u32::try_from(awards)
+                .unwrap_or(u32::MAX)
+                .saturating_mul(progress.envoys_per_award);
+            let player = game.players.get_mut(id).unwrap();
+            player.unassigned_envoys = player.unassigned_envoys.saturating_add(envoys);
         }
     }
 }
@@ -2479,7 +2511,10 @@ pub struct GovernorCitystateObservation {
     pub city_states: Vec<CityStatePublicView>,
     pub loyalty: BTreeMap<CityId, LoyaltyBreakdown>,
     pub levies: Vec<ArmyLevy>,
+    /// The owner's banked Influence in hundredths.
     pub influence: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envoy_influence_progress: Option<EnvoyInfluenceProgress>,
 }
 pub fn observe_governors_citystates(
     rules: &Ruleset,
@@ -2534,13 +2569,8 @@ pub fn observe_governors_citystates(
             .filter(|l| l.controller == actor)
             .cloned()
             .collect(),
-        influence: game
-            .systems
-            .diplomacy
-            .envoy_influence
-            .get(&actor)
-            .copied()
-            .unwrap_or(0),
+        influence: banked_envoy_influence(game, actor),
+        envoy_influence_progress: envoy_influence_progress(rules, game, actor, p),
     }
 }
 pub fn citystate_building_faith_discount(game: &Game, actor: PlayerId, key: &str) -> i32 {
