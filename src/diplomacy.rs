@@ -346,7 +346,14 @@ fn eligible_quest_kind(
         Quest::ConvertReligion => game
             .players
             .get(*target)
-            .is_some_and(|p| p.religion.is_some()),
+            .and_then(|p| p.religion)
+            .is_some_and(|faith| {
+                game.world
+                    .religions
+                    .get(faith)
+                    .is_some_and(|religion| religion.founder == *target)
+                    && crate::religion::empire_majority(game, actor) != Some(faith)
+            }),
         Quest::Research(k) => {
             rules.technologies.contains_key(k)
                 && game

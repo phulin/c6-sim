@@ -35,6 +35,8 @@ pub enum GameEvent {
         actor: Option<PlayerId>,
         source: crate::religion::ConversionSource,
         city: CityId,
+        /// City owner at the conversion, before any later ownership change.
+        city_owner: PlayerId,
         religion: ReligionId,
     },
     PantheonFounded {

@@ -1183,6 +1183,7 @@ fn foreign_founded_majority_capture_credits_actual_converter_fez_once() {
             actor: Some(A),
             source: religion::ConversionSource::MilitaryCapture { during_war: true },
             city: c[2],
+            city_owner: A,
             religion: faith_id,
         },
     );

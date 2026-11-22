@@ -2308,14 +2308,26 @@ fn complete_event_quests(
             .cities
             .get(*destination)
             .map(|city| (*actor, Quest::TradeRoute, Some(city.owner))),
-        GameEvent::ReligionConverted { religion, city, .. } => {
-            game.cities.get(*city).and_then(|city| {
+        GameEvent::ReligionConverted {
+            religion,
+            city,
+            city_owner,
+            ..
+        } => game
+            .cities
+            .get(*city)
+            .filter(|city| {
+                city.owner == *city_owner
+                    && game.systems.diplomacy.city_states.contains_key(city_owner)
+                    && crate::religion::majority(city) == Some(*religion)
+                    && crate::religion::empire_majority(game, *city_owner) == Some(*religion)
+            })
+            .and_then(|_| {
                 game.world
                     .religions
                     .get(*religion)
-                    .map(|r| (r.founder, Quest::ConvertReligion, Some(city.owner)))
-            })
-        }
+                    .map(|r| (r.founder, Quest::ConvertReligion, Some(*city_owner)))
+            }),
         _ => None,
     };
     let Some((actor, achieved, issuer)) = condition else {

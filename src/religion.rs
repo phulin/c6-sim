@@ -596,19 +596,24 @@ fn notify_majority_changed_by(
     converter: Option<PlayerId>,
     source: ConversionSource,
 ) {
-    let Some(religion) = game.cities.get(city).and_then(majority) else {
+    let Some(state) = game.cities.get(city) else {
+        return;
+    };
+    let Some(religion) = majority(state) else {
         return;
     };
     // Unchanged-majority calls are not conversions and must not consume histories.
     if before == Some(religion) {
         return;
     }
+    let city_owner = state.owner;
     crate::engine::emit_game_event(
         game,
         crate::engine::GameEvent::ReligionConverted {
             actor: converter,
             source,
             city,
+            city_owner,
             religion,
         },
     );

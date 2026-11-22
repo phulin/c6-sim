@@ -47,6 +47,21 @@ route capacity still allow issuance for these objectives.
 [City-state quests](https://civilization.fandom.com/wiki/City-state_%28Civ6%29#City-state_quests) ·
 [Gathering Storm Civilopedia — Trade Routes](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_1/)
 
+Convert the City-State to Your Religion is available to a living major with a
+founded religion when the issuer follows another faith or has no religious
+majority. For an issuer with one city, that city follows a religion when more than
+half its citizens follow it. For a multi-city issuer, the simulator uses its
+existing empire majority rule and requires more than half of the currently owned
+cities to follow the religion. [City-state quests](https://civilization.fandom.com/wiki/City-state_%28Civ6%29#City-state_quests) ·
+[Gathering Storm Civilopedia — Religious Units and Pressure](https://www.civilopedia.net/en-US/gathering-storm/concepts/faith_6/) ·
+[Gathering Storm Civilopedia — Religious Victory](https://www.civilopedia.net/en-US/gathering-storm/concepts/victory_5/)
+
+A qualifying conversion credits the religion's founder, including conversions
+through passive pressure or another player's action. When the conversion event
+resolves, the converted city must still belong to the issuer recorded at
+conversion, and both the city and the issuer must follow the converted faith.
+A majority gained through city transfer alone leaves a pending quest open.
+
 An actual new war cancels the involved city-state/major request before subsequent
 war effects, in either declaration direction and for suzerain-aligned wars.
 Unrelated requests and peaceful suzerain changes survive. War also inserts the

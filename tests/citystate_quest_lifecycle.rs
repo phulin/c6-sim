@@ -7,8 +7,9 @@ use c6_sim::{
     culture::{self, Class, Payment},
     diplomacy::{self as d, Quest},
     engine::{self, GameEvent},
-    ids::{CityId, PlayerId, PlotId},
+    ids::{CityId, PlayerId, PlotId, ReligionId},
     model::{Era, PlayerKind, Production, Religion, Terrain, Unit},
+    religion,
     research::{self, ResearchKind},
     setup::{GameConfig, new_game},
     systems::SystemCommand,
@@ -111,6 +112,92 @@ fn offers_quest(s: &Simulator, actor: PlayerId, quest: &Quest) -> bool {
         .quest_offers
         .get(&actor)
         .is_some_and(|offers| offers.contains(quest))
+}
+
+fn founded_religion(s: &mut Simulator, founder: PlayerId) -> ReligionId {
+    let faith = s.game.world.religions.insert(Religion {
+        founder,
+        name: format!("Faith {}", founder.0),
+        ..Default::default()
+    });
+    s.game.players.get_mut(founder).unwrap().religion = Some(faith);
+    faith
+}
+
+#[test]
+fn conversion_quests_require_a_live_majority_and_reward_the_religion_founder() {
+    let mut s = fixture();
+    let [faith, rival] = [A, B].map(|founder| founded_religion(&mut s, founder));
+    for actor in [A, B] {
+        found_capital(&mut s, actor);
+    }
+    let [first, second, third] = [CS, B, A].map(|id| s.game.players.get(id).unwrap().cities[0]);
+    engine::transfer_city(&s.rules, &mut s.game, second, CS).unwrap();
+    for actor in [A, B] {
+        issue(&mut s, actor, Quest::ConvertReligion);
+    }
+
+    religion::force_majority_by(&mut s.game, B, first, faith);
+    let first_conversion = s.game.flow.pending_events.pop_front().unwrap();
+    event(&mut s, first_conversion);
+    assert_eq!(religion::empire_majority(&s.game, CS), None);
+    assert_eq!(pending(&s, A), Some(&Quest::ConvertReligion));
+    assert_eq!(envoys(&s, A), 0);
+
+    engine::transfer_city(&s.rules, &mut s.game, third, CS).unwrap();
+    religion::force_majority(&mut s.game, second, faith);
+    religion::force_majority(&mut s.game, second, rival);
+    religion::force_majority(&mut s.game, third, faith);
+    assert_eq!(religion::empire_majority(&s.game, CS), Some(faith));
+
+    let stale_conversion = s.game.flow.pending_events.pop_front().unwrap();
+    event(&mut s, stale_conversion);
+    assert_eq!(pending(&s, A), Some(&Quest::ConvertReligion));
+    assert_eq!(envoys(&s, A), 0);
+
+    let rival_conversion = s.game.flow.pending_events.pop_front().unwrap();
+    event(&mut s, rival_conversion);
+    let decisive_conversion = s.game.flow.pending_events.pop_front().unwrap();
+    event(&mut s, decisive_conversion.clone());
+    event(&mut s, decisive_conversion);
+    assert!(pending(&s, A).is_none());
+    assert!(resolution(&s, A, true));
+    assert_eq!(envoys(&s, A), 1);
+    assert_eq!(pending(&s, B), Some(&Quest::ConvertReligion));
+    assert_eq!(envoys(&s, B), 0);
+}
+
+#[test]
+fn conversion_before_transfer_into_the_issuer_cannot_complete_the_quest() {
+    let mut s = fixture();
+    let faith = founded_religion(&mut s, A);
+    for actor in [A, B] {
+        found_capital(&mut s, actor);
+    }
+    let [first, second, incoming] = [CS, B, A].map(|id| s.game.players.get(id).unwrap().cities[0]);
+    engine::transfer_city(&s.rules, &mut s.game, second, CS).unwrap();
+    issue(&mut s, A, Quest::ConvertReligion);
+    religion::force_majority(&mut s.game, first, faith);
+    let local_conversion = s.game.flow.pending_events.pop_front().unwrap();
+    event(&mut s, local_conversion);
+    assert_eq!(pending(&s, A), Some(&Quest::ConvertReligion));
+
+    religion::force_majority(&mut s.game, incoming, faith);
+    engine::transfer_city(&s.rules, &mut s.game, incoming, CS).unwrap();
+    assert_eq!(religion::empire_majority(&s.game, CS), Some(faith));
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    for s in [&mut s, &mut restored] {
+        let foreign_conversion = s.game.flow.pending_events.pop_front().unwrap();
+        event(s, foreign_conversion);
+        assert_eq!(pending(s, A), Some(&Quest::ConvertReligion));
+        assert_eq!(envoys(s, A), 0);
+        assert!(!resolution(s, A, true));
+    }
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
 }
 
 fn district_order(s: &mut Simulator, actor: PlayerId, kind: &str) -> (CityId, Production, PlotId) {

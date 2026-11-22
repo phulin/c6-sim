@@ -4,7 +4,8 @@ use c6_sim::{
     content::stock_ruleset,
     diplomacy::{self as d, Quest},
     ids::PlayerId,
-    model::Era,
+    model::{Era, Religion},
+    religion,
     setup::{GameConfig, new_game},
     systems::SystemCommand,
     visibility,
@@ -91,6 +92,44 @@ fn normal_city_state_frame_advertises_only_executable_owned_quest_offers() {
     sim.execute(ISSUER, command).unwrap();
     assert!(!offers(&sim).iter().any(|command| matches!(command,
         Command::System(SystemCommand::Diplomacy(d::Command::IssueQuest { target, .. })) if *target == MAJOR)));
+}
+
+#[test]
+fn conversion_offers_exclude_the_city_states_current_religion() {
+    let mut sim = fixture();
+    let [faith, _] = [MAJOR, OTHER].map(|founder| {
+        let faith = sim.game.world.religions.insert(Religion {
+            founder,
+            name: format!("Faith {}", founder.0),
+            ..Default::default()
+        });
+        sim.game.players.get_mut(founder).unwrap().religion = Some(faith);
+        faith
+    });
+    let satisfied = issue(MAJOR, Quest::ConvertReligion);
+    let replacement = issue(OTHER, Quest::ConvertReligion);
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&satisfied)
+    );
+
+    let city = sim.game.players.get(ISSUER).unwrap().cities[0];
+    religion::force_majority(&mut sim.game, city, faith);
+    let frame = sim.decision_frame().unwrap();
+    assert!(!frame.action_space().contains(&satisfied));
+    assert!(frame.action_space().contains(&replacement));
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(ISSUER, satisfied).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.execute(ISSUER, replacement).unwrap();
+    assert_eq!(
+        sim.game.systems.diplomacy.city_states[&ISSUER]
+            .quests
+            .get(&OTHER),
+        Some(&Quest::ConvertReligion)
+    );
 }
 
 #[test]
