@@ -5,6 +5,7 @@ use c6_sim::{
     religion::{self, Command},
     setup::{GameConfig, new_game},
     systems,
+    yields::Yields,
 };
 fn fixture() -> (c6_sim::rules::Ruleset, Game, CityId, CityId) {
     let mut r = stock_ruleset();
@@ -930,25 +931,282 @@ fn invalid_command_is_atomic_and_enumeration_is_pure() {
     assert_eq!(before, serde_json::to_string(&g).unwrap());
 }
 #[test]
-fn pantheon_plot_effects_and_selectable_monk_gates_are_explicit() {
-    let (r, mut g, a, _) = fixture();
+fn god_of_craftsmen_requires_revealed_operating_extraction() {
+    use c6_sim::{
+        rules::ResourceDef,
+        tactics::{self, Command as Tactical, PillageTarget},
+    };
+
+    let (mut r, mut g, a, _) = fixture();
+    let owner = PlayerId(0);
+    let rival = PlayerId(1);
+    let plot = PlotId(12);
     religion::apply(
         &r,
         &mut g,
-        PlayerId(0),
+        owner,
         Command::SelectPantheon {
             belief: "god_of_craftsmen".into(),
         },
     );
-    let p = g.board.get_mut(PlotId(10)).unwrap();
-    p.resource = Some("iron".into());
-    p.improvement = Some(Improvement {
-        kind: "mine".into(),
-        pillaged: false,
-    });
-    let y = religion::plot_yields(&r, &g, PlayerId(0), PlotId(10));
-    assert_eq!(y.faith, 100);
-    assert_eq!(y.production, 100);
+    *g.board.get_mut(plot).unwrap() = Plot {
+        owner: Some(owner),
+        terrain: Terrain::Grassland,
+        hills: true,
+        resource: Some("iron".into()),
+        improvement: Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        }),
+        ..Default::default()
+    };
+    let yields = |rules: &_, game: &_| religion::plot_yields(rules, game, owner, plot);
+    let expected = Yields {
+        production: 100,
+        faith: 100,
+        ..Yields::ZERO
+    };
+    assert_eq!(yields(&r, &g), Yields::ZERO);
+    g.players
+        .get_mut(owner)
+        .unwrap()
+        .technologies
+        .insert("bronze_working".into());
+    assert_eq!(yields(&r, &g), expected);
+
+    g.diplomacy.relation_mut(owner, rival).at_war = true;
+    let raider = add_unit(&mut g, rival, plot, "warrior", None, 0);
+    let pillage = Tactical::Pillage {
+        unit: raider,
+        target: PillageTarget::Improvement,
+    };
+    tactics::validate(&r, &g, rival, &pillage).unwrap();
+    tactics::apply(&r, &mut g, rival, pillage);
+    assert_eq!(yields(&r, &g), Yields::ZERO);
+
+    let builder = add_unit(&mut g, owner, plot, "builder", None, 3);
+    let repair = Tactical::Repair {
+        unit: builder,
+        target: PillageTarget::Improvement,
+    };
+    tactics::validate(&r, &g, owner, &repair).unwrap();
+    tactics::apply(&r, &mut g, owner, repair);
+    assert_eq!(yields(&r, &g), expected);
+
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.improvement.as_mut().unwrap().kind = "farm".into();
+    assert_eq!(yields(&r, &g), Yields::ZERO);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.improvement.as_mut().unwrap().kind = "mine".into();
+    tile.city = Some(a);
+    assert_eq!(yields(&r, &g), Yields::ZERO);
+
+    r.resources.insert(
+        "test_ore".into(),
+        ResourceDef {
+            name: "Test Ore".into(),
+            reveal_technology: Some("mining".into()),
+            ..r.resources["iron"].clone()
+        },
+    );
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.city = None;
+    tile.resource = Some("test_ore".into());
+    assert_eq!(yields(&r, &g), Yields::ZERO);
+    g.systems
+        .culture
+        .people_effects
+        .revealed_resources
+        .entry(owner)
+        .or_default()
+        .insert("test_ore".into());
+    assert_eq!(yields(&r, &g), expected);
+}
+#[test]
+fn pantheon_plot_yields_use_the_selected_owner_and_installed_rules() {
+    use c6_sim::{
+        modifier::{Operation::Add, RecipientCondition::OperatingImprovement, Value},
+        query,
+        rules::BeliefDef,
+    };
+    let (mut r, mut g, _, _) = fixture();
+    let owner = PlayerId(0);
+    let rival = PlayerId(1);
+    let plot = PlotId(12);
+    *g.board.get_mut(plot).unwrap() = Plot {
+        owner: Some(owner),
+        terrain: Terrain::Coast,
+        resource: Some("fish".into()),
+        improvement: Some(Improvement {
+            kind: "fishing_boats".into(),
+            pillaged: false,
+        }),
+        ..Default::default()
+    };
+    let before = query::tile_yields(&r, &g, plot);
+    for (player, key) in [(owner, "god_of_the_sea"), (rival, "god_of_the_open_sky")] {
+        religion::apply(
+            &r,
+            &mut g,
+            player,
+            Command::SelectPantheon { belief: key.into() },
+        );
+    }
+    let yield_bonus = Yields {
+        production: 100,
+        ..Yields::ZERO
+    };
+    assert_eq!(query::tile_yields(&r, &g, plot), before + yield_bonus);
+    assert_eq!(religion::plot_yields(&r, &g, rival, plot), Yields::ZERO);
+
+    let mut legacy = r.clone();
+    legacy.beliefs.insert(
+        "god_of_the_sea".into(),
+        serde_json::from_str::<BeliefDef>(r#"{"name":"God of the Sea","modifiers":[]}"#).unwrap(),
+    );
+    assert_eq!(religion::plot_yields(&legacy, &g, owner, plot), yield_bonus);
+
+    r.beliefs.get_mut("god_of_the_sea").unwrap().modifier_rules[0].operations =
+        vec![Add(Value::Gold(175))];
+    assert_eq!(
+        query::tile_yields(&r, &g, plot),
+        before
+            + Yields {
+                gold: 175,
+                ..Yields::ZERO
+            }
+    );
+    let rival_rule = &mut r
+        .beliefs
+        .get_mut("god_of_the_open_sky")
+        .unwrap()
+        .modifier_rules[0];
+    rival_rule.conditions = vec![OperatingImprovement("fishing_boats".into())];
+    g.board.get_mut(plot).unwrap().owner = Some(rival);
+    assert_eq!(religion::plot_yields(&r, &g, owner, plot), Yields::ZERO);
+    assert_eq!(religion::plot_yields(&r, &g, rival, plot).culture, 100);
+}
+#[test]
+fn pantheon_plot_alternatives_apply_a_single_grant() {
+    let (r, mut g, _, _) = fixture();
+    let owner = PlayerId(0);
+    let plot = PlotId(12);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.owner = Some(owner);
+    tile.feature = Some(Feature::Geothermal);
+    g.players.get_mut(owner).unwrap().pantheon = Some("fire_goddess".into());
+    let yields = |game: &_| religion::plot_yields(&r, game, owner, plot);
+    assert_eq!(yields(&g).faith, 200);
+    g.systems
+        .environment
+        .hazards
+        .entry(plot)
+        .or_default()
+        .volcanic_soil = true;
+    assert_eq!(yields(&g).faith, 200);
+    g.board.get_mut(plot).unwrap().feature = None;
+    assert_eq!(yields(&g).faith, 200);
+
+    g.players.get_mut(owner).unwrap().pantheon = Some("lady_of_the_reeds_and_marshes".into());
+    for (terrain, feature, production) in [
+        (Terrain::Desert, Some(Feature::Oasis), 200),
+        (Terrain::Grassland, Some(Feature::Marsh), 200),
+        (Terrain::Desert, Some(Feature::Floodplains), 200),
+        (Terrain::Plains, Some(Feature::Floodplains), 0),
+        (Terrain::Desert, None, 0),
+    ] {
+        let tile = g.board.get_mut(plot).unwrap();
+        tile.terrain = terrain;
+        tile.feature = feature;
+        assert_eq!(yields(&g).production, production);
+    }
+}
+#[test]
+fn pantheon_plot_rules_distinguish_resource_classes_and_live_appeal() {
+    let (r, mut g, _, _) = fixture();
+    let owner = PlayerId(0);
+    let plot = PlotId(12);
+    *g.board.get_mut(plot).unwrap() = Plot {
+        owner: Some(owner),
+        terrain: Terrain::Grassland,
+        hills: true,
+        improvement: Some(Improvement {
+            kind: "mine".into(),
+            pillaged: false,
+        }),
+        ..Default::default()
+    };
+    g.players.get_mut(owner).unwrap().pantheon = Some("religious_idols".into());
+    let yields = |game: &_| religion::plot_yields(&r, game, owner, plot);
+    for (resource, faith) in [
+        (Some("copper"), 200),
+        (Some("diamonds"), 200),
+        (Some("iron"), 0),
+        (None, 0),
+    ] {
+        g.board.get_mut(plot).unwrap().resource = resource.map(str::to_owned);
+        assert_eq!(yields(&g).faith, faith);
+    }
+
+    g.players.get_mut(owner).unwrap().pantheon = Some("earth_goddess".into());
+    let current = c6_sim::geography::appeal_value(&g, plot);
+    g.board.get_mut(plot).unwrap().appeal = 3 - current;
+    assert_eq!(yields(&g).faith, 0);
+    g.board.get_mut(plot).unwrap().appeal += 1;
+    assert_eq!(yields(&g).faith, 100);
+}
+#[test]
+fn pantheon_plot_validation_rejects_unsupported_declarations() {
+    use c6_sim::{
+        modifier::{Operation, RecipientCondition, RecipientKind, Value},
+        validation::validate_game,
+    };
+    let rules = stock_ruleset();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    validate_game(&rules, &game).unwrap();
+    for invalid in [
+        Operation::AddPercent(Value::Production(50)),
+        Operation::Add(Value::Housing(2)),
+    ] {
+        let mut rules = rules.clone();
+        rules
+            .beliefs
+            .get_mut("god_of_the_sea")
+            .unwrap()
+            .modifier_rules[0]
+            .operations = vec![invalid];
+        assert!(
+            validate_game(&rules, &game)
+                .unwrap_err()
+                .contains("owned plot and additive yields")
+        );
+    }
+    let mut rules = rules;
+    let definition = rules.beliefs.get_mut("god_of_the_sea").unwrap();
+    definition.modifier_rules[0]
+        .conditions
+        .push(RecipientCondition::AnyOf(vec![vec![]]));
+    assert!(
+        validate_game(&rules, &game)
+            .unwrap_err()
+            .contains("alternatives must contain")
+    );
+    let rule = &mut rules
+        .beliefs
+        .get_mut("god_of_the_sea")
+        .unwrap()
+        .modifier_rules[0];
+    rule.conditions.pop();
+    rule.recipient = RecipientKind::City;
+    assert!(
+        validate_game(&rules, &game)
+            .unwrap_err()
+            .contains("owned plot and additive yields")
+    );
+}
+#[test]
+fn warrior_monks_purchase_gates_are_explicit() {
+    let (r, mut g, a, _) = fixture();
     assert!(religion::beliefs().iter().any(|b| b.key == "warrior_monks"));
     let faith = found(&r, &mut g, a);
     g.world

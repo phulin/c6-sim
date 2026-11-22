@@ -150,7 +150,12 @@ pub enum RecipientCondition {
     NoImprovement,
     Freshwater,
     ResourceClass(ResourceClass),
-    /// The district plot's current Appeal.
+    /// A revealed deposit worked by an operating extracting improvement.
+    ExtractingResourceClass(ResourceClass),
+    VolcanicSoil,
+    /// Each alternative is a conjunction. The rule applies once if any alternative matches.
+    AnyOf(Vec<Vec<RecipientCondition>>),
+    /// Current Appeal of the district or Pantheon plot.
     AppealAtLeast(i16),
     /// The recipient city's current Loyalty, including the city assigned to a plot.
     LoyaltyAtLeast(i32),
@@ -1223,6 +1228,71 @@ impl RecipientLocation {
             _ => return None,
         })
     }
+
+    fn matches_pantheon_plot_condition(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        tile: &Plot,
+        condition: &RecipientCondition,
+    ) -> bool {
+        match condition {
+            RecipientCondition::ExtractingResourceClass(class) => {
+                crate::resources::owned_revealed_deposit(rules, game, self.owner, self.plot, *class)
+                    .is_some_and(|deposit| deposit.extracting_improvement)
+            }
+            RecipientCondition::VolcanicSoil => game
+                .systems
+                .environment
+                .hazards
+                .get(&self.plot)
+                .is_some_and(|hazard| hazard.volcanic_soil),
+            RecipientCondition::AnyOf(alternatives) => alternatives.iter().any(|conditions| {
+                conditions.iter().all(|condition| {
+                    self.matches_pantheon_plot_condition(rules, game, tile, condition)
+                })
+            }),
+            RecipientCondition::AppealAtLeast(minimum) => {
+                crate::geography::appeal_value(game, self.plot) >= *minimum
+            }
+            _ => {
+                self.matches_plot_condition(Some(rules), game, Some(tile), condition) == Some(true)
+            }
+        }
+    }
+}
+
+pub(crate) fn pantheon_plot_yields(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    plot: PlotId,
+    modifiers: &[Rule],
+) -> Yields {
+    let Some(tile) = game
+        .board
+        .get(plot)
+        .filter(|tile| tile.owner == Some(owner))
+    else {
+        return Yields::ZERO;
+    };
+    let recipient = RecipientLocation { owner, plot };
+    let mut total = Values::default();
+    for rule in modifiers.iter().filter(|rule| {
+        rule.recipient == RecipientKind::OwnedPlot
+            && rule.conditions.iter().all(|condition| {
+                recipient.matches_pantheon_plot_condition(rules, game, tile, condition)
+            })
+    }) {
+        for &operation in &rule.operations {
+            if let Operation::Add(value) = operation
+                && value.is_yield()
+            {
+                total.add(value);
+            }
+        }
+    }
+    total.yields
 }
 
 #[derive(Clone)]

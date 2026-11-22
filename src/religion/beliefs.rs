@@ -9,6 +9,7 @@ use crate::modifier::{
 };
 use crate::ordinary_content::CityCondition;
 use crate::rules::{BeliefDef, BuildingDef, UnitClass, UnitDef};
+use std::{collections::BTreeMap, sync::LazyLock};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Category {
     Pantheon,
@@ -131,6 +132,90 @@ pub(super) fn definition(key: &str) -> Option<Belief> {
     definitions().find(|belief| belief.key == key)
 }
 
+fn stock_pantheon_plot_rule(key: &str) -> Option<&'static Rule> {
+    use crate::{modifier::Condition, rules::ResourceClass::*};
+    use RecipientCondition::{
+        AnyOf, AppealAtLeast, ExtractingResourceClass, Fact, HasFeature, OperatingImprovement,
+        ResourceClass, VolcanicSoil,
+    };
+    use Value::{Culture, Faith, Food, Production};
+
+    static RULES: LazyLock<BTreeMap<&str, Rule>> = LazyLock::new(|| {
+        let rule = |conditions, yields: &[Value]| Rule {
+            recipient: RecipientKind::OwnedPlot,
+            conditions,
+            operations: yields.iter().copied().map(Operation::Add).collect(),
+        };
+        let improvement_yields =
+            |kind: &str, yields: &[Value]| rule(vec![OperatingImprovement(kind.into())], yields);
+        BTreeMap::from([
+            (
+                "god_of_the_sea",
+                improvement_yields("fishing_boats", &[Production(100)]),
+            ),
+            (
+                "god_of_the_open_sky",
+                improvement_yields("pasture", &[Culture(100)]),
+            ),
+            (
+                "goddess_of_the_hunt",
+                improvement_yields("camp", &[Food(100), Production(100)]),
+            ),
+            ("stone_circles", improvement_yields("quarry", &[Faith(200)])),
+            (
+                "goddess_of_festivals",
+                improvement_yields("plantation", &[Culture(100)]),
+            ),
+            (
+                "religious_idols",
+                rule(
+                    vec![
+                        OperatingImprovement("mine".into()),
+                        AnyOf(vec![
+                            vec![ResourceClass(Bonus)],
+                            vec![ResourceClass(Luxury)],
+                        ]),
+                    ],
+                    &[Faith(200)],
+                ),
+            ),
+            (
+                "god_of_craftsmen",
+                rule(
+                    vec![ExtractingResourceClass(Strategic)],
+                    &[Production(100), Faith(100)],
+                ),
+            ),
+            ("earth_goddess", rule(vec![AppealAtLeast(4)], &[Faith(100)])),
+            (
+                "fire_goddess",
+                rule(
+                    vec![AnyOf(vec![
+                        vec![HasFeature(Feature::Geothermal)],
+                        vec![VolcanicSoil],
+                    ])],
+                    &[Faith(200)],
+                ),
+            ),
+            (
+                "lady_of_the_reeds_and_marshes",
+                rule(
+                    vec![AnyOf(vec![
+                        vec![HasFeature(Feature::Marsh)],
+                        vec![HasFeature(Feature::Oasis)],
+                        vec![
+                            HasFeature(Feature::Floodplains),
+                            Fact(Condition::Terrain(Terrain::Desert)),
+                        ],
+                    ])],
+                    &[Production(200)],
+                ),
+            ),
+        ])
+    });
+    RULES.get(key)
+}
+
 pub fn install_rules(rules: &mut Ruleset) {
     // Remove legacy placeholder effects for choices this implementation rejects.
     for belief in unsupported_beliefs() {
@@ -162,7 +247,18 @@ pub fn install_rules(rules: &mut Ruleset) {
                 })
                 .collect()
         } else {
-            Vec::new()
+            stock_pantheon_plot_rule(b.key)
+                .filter(|rule| {
+                    rule.conditions.iter().all(|condition| match condition {
+                        RecipientCondition::OperatingImprovement(kind) => {
+                            rules.improvements.contains_key(kind)
+                        }
+                        _ => true,
+                    })
+                })
+                .cloned()
+                .into_iter()
+                .collect()
         };
         rules.beliefs.insert(
             b.key.into(),
@@ -261,79 +357,26 @@ fn pantheon(game: &Game, owner: PlayerId, key: &str) -> bool {
         .is_some_and(|p| p.pantheon.as_deref() == Some(key))
 }
 pub(super) fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Yields {
-    let mut y = Yields::ZERO;
-    let Some(p) = game.board.get(plot) else {
-        return y;
+    let Some(key) = game
+        .players
+        .get(owner)
+        .and_then(|player| player.pantheon.as_deref())
+    else {
+        return Yields::ZERO;
     };
-    let improvement = p
-        .improvement
-        .as_ref()
-        .filter(|i| !i.pillaged)
-        .map(|i| i.kind.as_str());
-    if pantheon(game, owner, "god_of_the_sea") && improvement == Some("fishing_boats") {
-        y.production += 100;
-    }
-    if pantheon(game, owner, "god_of_the_open_sky") && improvement == Some("pasture") {
-        y.culture += 100;
-    }
-    if pantheon(game, owner, "goddess_of_the_hunt") && improvement == Some("camp") {
-        y.food += 100;
-        y.production += 100;
-    }
-    if pantheon(game, owner, "stone_circles") && improvement == Some("quarry") {
-        y.faith += 200;
-    }
-    if pantheon(game, owner, "religious_idols")
-        && improvement == Some("mine")
-        && p.resource
-            .as_ref()
-            .and_then(|key| rules.resources.get(key))
-            .is_some_and(|r| {
-                matches!(
-                    r.class,
-                    crate::rules::ResourceClass::Bonus | crate::rules::ResourceClass::Luxury
-                )
-            })
-    {
-        y.faith += 200;
-    }
-    if pantheon(game, owner, "earth_goddess") && crate::geography::appeal(rules, game, plot) >= 4 {
-        y.faith += 100;
-    }
-    if pantheon(game, owner, "fire_goddess")
-        && (p.feature == Some(Feature::Geothermal)
-            || game
-                .systems
-                .environment
-                .hazards
-                .get(&plot)
-                .is_some_and(|h| h.volcanic_soil))
-    {
-        y.faith += 200;
-    }
-    if pantheon(game, owner, "god_of_craftsmen")
-        && improvement.is_some()
-        && p.resource.as_deref().is_some_and(|r| {
-            matches!(
-                r,
-                "horses" | "iron" | "niter" | "coal" | "oil" | "aluminum" | "uranium"
-            )
-        })
-    {
-        y.production += 100;
-        y.faith += 100;
-    }
-    if pantheon(game, owner, "goddess_of_festivals") && improvement == Some("plantation") {
-        y.culture += 100;
-    }
-    if pantheon(game, owner, "lady_of_the_reeds_and_marshes")
-        && (p.feature == Some(Feature::Marsh)
-            || p.feature == Some(Feature::Oasis)
-            || (p.feature == Some(Feature::Floodplains) && p.terrain == Terrain::Desert))
-    {
-        y.production += 200;
-    }
-    y
+    let Some(belief) = rules.beliefs.get(key) else {
+        return Yields::ZERO;
+    };
+    let modifiers = if belief.modifier_rules.is_empty() {
+        // Older rulesets omit typed rules for the stock plot-yield Pantheons.
+        let Some(rule) = stock_pantheon_plot_rule(key) else {
+            return Yields::ZERO;
+        };
+        std::slice::from_ref(rule)
+    } else {
+        &belief.modifier_rules
+    };
+    crate::modifier::pantheon_plot_yields(rules, game, owner, plot, modifiers)
 }
 pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let mut y = Yields::ZERO;

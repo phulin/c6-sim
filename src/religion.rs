@@ -1254,8 +1254,8 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
 pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     beliefs::city_yields(rules, game, city)
 }
-pub fn plot_yields(_rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Yields {
-    beliefs::plot_yields(_rules, game, owner, plot)
+pub fn plot_yields(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> Yields {
+    beliefs::plot_yields(rules, game, owner, plot)
 }
 pub(crate) fn pagoda_favor(rules: &Ruleset, game: &Game, actor: PlayerId) -> i64 {
     game.cities

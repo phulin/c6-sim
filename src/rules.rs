@@ -806,8 +806,9 @@ pub struct ProjectDef {
 pub struct BeliefDef {
     pub name: String,
     pub modifiers: Vec<Modifier>,
-    /// Local flat yields and Housing from operating building families in a city
-    /// receiving this catalog Follower Belief. An empty list grants no such effects.
+    /// Flat yields from owned plots for a catalog Pantheon, or local flat yields and
+    /// Housing from operating building families for a catalog Follower Belief.
+    /// Older empty stock Pantheon definitions use their stock plot rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifier_rules: Vec<Rule>,
 }

@@ -784,6 +784,11 @@ fn validate_city_or_plot_condition(
             recipient == RecipientKind::District,
             "modifier Appeal threshold requires a district recipient",
         ),
+        RecipientCondition::ExtractingResourceClass(_)
+        | RecipientCondition::VolcanicSoil
+        | RecipientCondition::AnyOf(_) => {
+            Err("modifier condition requires a Pantheon plot rule".into())
+        }
         RecipientCondition::SourceCityPowered => {
             Err("source city Power condition requires a supported building modifier".into())
         }
@@ -983,6 +988,55 @@ fn validate_follower_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
             }),
         "follower belief modifier requires additive yields or Housing",
     )
+}
+
+fn validate_pantheon_plot_condition(
+    rules: &Ruleset,
+    condition: &RecipientCondition,
+) -> Result<(), String> {
+    use RecipientCondition::*;
+    match condition {
+        AnyOf(alternatives) => {
+            require(
+                !alternatives.is_empty() && alternatives.iter().all(|branch| !branch.is_empty()),
+                "Pantheon plot alternatives must contain at least one condition each",
+            )?;
+            alternatives
+                .iter()
+                .flatten()
+                .try_for_each(|condition| validate_pantheon_plot_condition(rules, condition))
+        }
+        OperatingImprovement(kind) => require(
+            rules.improvements.contains_key(kind),
+            "unknown modifier improvement",
+        ),
+        HasFeature(_)
+        | ExcludesFeature(_)
+        | Lake
+        | NoImprovement
+        | Freshwater
+        | ResourceClass(_)
+        | ExtractingResourceClass(_)
+        | VolcanicSoil
+        | AppealAtLeast(_)
+        | Fact(Condition::Terrain(_)) => Ok(()),
+        _ => Err("unsupported Pantheon plot condition".into()),
+    }
+}
+
+fn validate_pantheon_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    require(
+        rule.recipient == RecipientKind::OwnedPlot
+            && !rule.operations.is_empty()
+            && rule
+                .operations
+                .iter()
+                .all(|operation| matches!(operation, Operation::Add(value) if value.is_yield())),
+        "Pantheon modifier requires an owned plot and additive yields",
+    )?;
+    rule.conditions
+        .iter()
+        .try_for_each(|condition| validate_pantheon_plot_condition(rules, condition))
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
@@ -1584,17 +1638,25 @@ fn validate_rules(rules: &Ruleset) -> Result<(), String> {
         }
         validate_requirements(rules, &d.requirements)?;
     }
+    let catalog_beliefs = crate::religion::beliefs();
     for (key, d) in &rules.beliefs {
         validate_modifiers(rules, &d.modifiers, format_args!("belief {key:?}"))?;
         if !d.modifier_rules.is_empty() {
-            require(
-                crate::religion::beliefs().iter().any(|belief| {
-                    belief.key == key && belief.category == crate::religion::Category::Follower
-                }),
-                format!("belief {key:?} city modifier rules require a catalog Follower Belief"),
-            )?;
+            let category = catalog_beliefs
+                .iter()
+                .find(|belief| belief.key == key)
+                .map(|belief| belief.category);
+            let validate_modifier = match category {
+                Some(crate::religion::Category::Follower) => validate_follower_modifier,
+                Some(crate::religion::Category::Pantheon) => validate_pantheon_modifier,
+                _ => {
+                    return Err(format!(
+                        "belief {key:?} modifier rules require a catalog Follower Belief or Pantheon"
+                    ));
+                }
+            };
             for (index, rule) in d.modifier_rules.iter().enumerate() {
-                validate_follower_modifier(rules, rule)
+                validate_modifier(rules, rule)
                     .map_err(|error| format!("belief {key:?} modifier rule [{index}]: {error}"))?;
             }
         }
