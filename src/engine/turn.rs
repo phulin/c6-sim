@@ -152,6 +152,8 @@ fn begin_activation(
     if game.players.get(actor).is_none_or(|player| !player.alive) {
         return false;
     }
+    events.extend(crate::espionage::settle_opening_siphons(rules, game, actor));
+    settle_semantic_effects(rules, game, events);
     ready_player(rules, game, actor);
     true
 }
@@ -268,9 +270,8 @@ fn settle_cities_and_income(
     let research_income = query::RecurringResearchIncome::new(rules, game, actor, policy);
     let science = research_income.with_city_total(ResearchKind::Technology, city_science);
     let culture = research_income.with_city_total(ResearchKind::Civic, city_culture);
-    let siphon_assignments = crate::espionage::SiphonAssignments::for_owner(game, actor);
     let mut total = Yields::ZERO;
-    let mut siphon_losses = 0u32;
+    let mut siphon_losses = 0i64;
     for CitySettlement {
         id,
         yields,
@@ -282,8 +283,9 @@ fn settle_cities_and_income(
             continue;
         }
         total += yields;
-        siphon_losses = siphon_losses.saturating_add(siphon_assignments.settle_city_gold(
+        siphon_losses = siphon_losses.saturating_add(crate::espionage::settle_siphoned_city_gold(
             game,
+            actor,
             id,
             yields.gold,
         ));
@@ -359,9 +361,12 @@ fn settle_cities_and_income(
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
     let p = game.players.get_mut(actor).unwrap();
     use crate::setup::game_difficulty::add_recurring_income;
-    p.gold = add_recurring_income(p.gold, total.gold, policy.gold, difficulty.production_gold)
-        .saturating_sub(maintenance)
-        .saturating_sub_unsigned(siphon_losses);
+    let treasury =
+        add_recurring_income(p.gold, total.gold, policy.gold, difficulty.production_gold)
+            .saturating_sub(maintenance);
+    p.gold = i64::from(treasury)
+        .saturating_sub(siphon_losses)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     p.faith = add_recurring_income(
         p.faith,
         total.faith,

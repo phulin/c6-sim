@@ -2,12 +2,26 @@ use super::*;
 /// Run both owner system hooks for standalone callers.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let mut events = settle_recurring_economy(rules, game, actor);
-    events.extend(settle_end_turn(rules, game, actor));
+    events.extend(settle_closing_systems(
+        rules,
+        game,
+        actor,
+        crate::espionage::on_player_turn,
+    ));
     events
 }
 
 /// Recurring systems settled when the owner ends their activation.
 pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    settle_closing_systems(rules, game, actor, crate::espionage::settle_closing_spies)
+}
+
+fn settle_closing_systems(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    advance_spies: fn(&Ruleset, &mut Game, PlayerId) -> Vec<String>,
+) -> Vec<String> {
     let Some(p) = game.players.get(actor) else {
         return vec![];
     };
@@ -23,7 +37,7 @@ pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId)
     let mut events = crate::culture::on_player_turn(rules, game, actor);
     crate::religion::settle_end_turn(rules, game);
     events.extend(crate::air::settle_end_turn(rules, game, actor));
-    events.extend(crate::espionage::on_player_turn(rules, game, actor));
+    events.extend(advance_spies(rules, game, actor));
     events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
     events
 }

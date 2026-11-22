@@ -50,18 +50,27 @@ impl Operation {
         let rank = spy.level;
         let actor = spy.owner;
         if self.district.is_some_and(|district| {
-            game.districts
-                .get(district)
-                .is_none_or(|d| d.city != self.city || !crate::production::district_operational(d))
+            game.districts.get(district).is_none_or(|d| {
+                d.city != self.city
+                    || if self.mission == Mission::SiphonFunds {
+                        !completed_commercial_hub(rules, d)
+                    } else {
+                        !crate::production::district_operational(d)
+                    }
+            })
         }) {
             return None;
         }
         let applied = match self.mission {
             Mission::SiphonFunds => {
-                let income = game.systems.espionage.siphon_income.get(&id).copied()?;
-                let treasury = game.players.get(actor).unwrap().gold;
-                let gold = income.min(i64::from(i32::MAX) - i64::from(treasury));
-                return (gold > 0).then_some(OperationEffect::Loot(Loot::Gold(gold)));
+                let gold = game
+                    .systems
+                    .espionage
+                    .siphon_estimates
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_default();
+                return Some(OperationEffect::Loot(Loot::Gold(gold)));
             }
             Mission::StealTechBoost => {
                 return choose_stolen_eureka(rules, game, actor, self.owner)
@@ -102,23 +111,19 @@ impl Operation {
 }
 
 fn deliver_gold(game: &mut Game, actor: PlayerId, city: CityId, owner: PlayerId, gold: i64) {
-    let treasury = &mut game.players.get_mut(actor).unwrap().gold;
-    let gold = gold.min(i64::from(i32::MAX) - i64::from(*treasury));
-    if gold <= 0 {
+    if gold == 0 {
         return;
     }
-    *treasury = (i64::from(*treasury) + gold) as i32;
-    let losses = game
+    let treasury = &mut game.players.get_mut(actor).unwrap().gold;
+    let credited = gold.saturating_mul(100);
+    *treasury = (i64::from(*treasury).saturating_add(credited)).min(i64::from(i32::MAX)) as i32;
+    let debt = game
         .systems
         .espionage
-        .siphon_losses
+        .siphon_debt
         .entry(city)
-        .or_insert_with(|| SiphonLosses {
-            owner,
-            by_completion_turn: BTreeMap::new(),
-        });
-    let amount = losses.by_completion_turn.entry(game.turn).or_default();
-    *amount = amount.saturating_add(gold);
+        .or_insert(SiphonDebt { owner, gold: 0 });
+    debt.gold = debt.gold.saturating_add(gold);
 }
 
 pub(super) fn choose_stolen_eureka(

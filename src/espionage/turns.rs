@@ -10,18 +10,17 @@ pub(crate) fn unit_removed(game: &mut Game, id: UnitId) {
         .espionage
         .pursuit
         .retain(|&spy, pursuit| spy != id && pursuit.retain_counterspy(|guard| guard != id));
-    game.systems.espionage.siphon_income.remove(&id);
+    game.systems.espionage.siphon_estimates.remove(&id);
 }
 
-fn siphon_target(spy: &Spy) -> Option<(CityId, PlayerId)> {
+fn siphon_target(spy: &Spy) -> Option<PlayerId> {
     match spy.status {
         MissionState::Active {
-            city,
             owner,
             mission: Mission::SiphonFunds,
             district: Some(_),
             ..
-        } if owner != spy.owner => Some((city, owner)),
+        } if owner != spy.owner => Some(owner),
         _ => None,
     }
 }
@@ -30,79 +29,53 @@ fn siphon_owner_valid(player: &Player) -> bool {
     player.alive && player.kind == PlayerKind::Major
 }
 
-pub(crate) struct SiphonAssignments {
-    owner: PlayerId,
-    spies_by_city: BTreeMap<CityId, Vec<UnitId>>,
-}
-
-impl SiphonAssignments {
-    pub(crate) fn for_owner(game: &Game, owner: PlayerId) -> Self {
-        let mut spies_by_city = BTreeMap::<_, Vec<_>>::new();
-        for (&id, spy) in &game.systems.espionage.spies {
-            if let Some((city, host)) = siphon_target(spy)
-                && host == owner
-            {
-                spies_by_city.entry(city).or_default().push(id);
-            }
-        }
-        Self {
-            owner,
-            spies_by_city,
-        }
-    }
-
-    /// Record the frozen city Gold entering the owner's economy. Return the share
-    /// withheld for completed missions. Spies still working see the gross yield.
-    pub(crate) fn settle_city_gold(&self, game: &mut Game, city: CityId, gold: i32) -> u32 {
-        let state = &mut game.systems.espionage;
-        if gold <= 0 || (self.spies_by_city.is_empty() && state.siphon_losses.is_empty()) {
-            return 0;
-        }
-        if let Some(spies) = self.spies_by_city.get(&city) {
-            for &id in spies {
-                let amount = state.siphon_income.entry(id).or_default();
-                *amount = amount.saturating_add(i64::from(gold));
-            }
-        }
-        withhold_city_gold(state, self.owner, city, game.turn, gold)
-    }
-}
-
-fn withhold_city_gold(
-    state: &mut State,
+/// Return this activation's Siphon Funds deduction in treasury hundredths.
+pub(crate) fn settle_siphoned_city_gold(
+    game: &mut Game,
     owner: PlayerId,
     city: CityId,
-    turn: u32,
     gold: i32,
-) -> u32 {
-    let std::collections::btree_map::Entry::Occupied(mut entry) = state.siphon_losses.entry(city)
+) -> i64 {
+    let whole_gold = gold.div_euclid(100);
+    if whole_gold == 0 {
+        return 0;
+    }
+    let state = &mut game.systems.espionage;
+    let std::collections::btree_map::Entry::Occupied(mut entry) = state.siphon_debt.entry(city)
     else {
         return 0;
     };
-    let losses = entry.get_mut();
-    if losses.owner != owner {
+    let debt = entry.get_mut();
+    if debt.owner != owner {
         return 0;
     }
-    let mut available = gold;
-    while available > 0 {
-        let Some(mut oldest) = losses.by_completion_turn.first_entry() else {
-            break;
-        };
-        // Start on the following numbered round for either activation order.
-        if *oldest.key() >= turn {
-            break;
-        }
-        let withheld = (*oldest.get()).min(i64::from(available)) as i32;
-        available -= withheld;
-        *oldest.get_mut() -= i64::from(withheld);
-        if *oldest.get() == 0 {
-            oldest.remove();
-        }
-    }
-    if losses.by_completion_turn.is_empty() {
+    // Stock takes the signed minimum even when a custom rule yields negative Gold.
+    let withheld = debt.gold.min(i64::from(whole_gold));
+    debt.gold = debt.gold.saturating_sub(withheld);
+    if debt.gold == 0 {
         entry.remove();
     }
-    (gold - available) as u32
+    withheld * 100
+}
+
+fn sample_siphon(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    owner: PlayerId,
+    district: DistrictId,
+) {
+    let Some(target) = game.districts.get(district) else {
+        return;
+    };
+    let spy = &game.systems.espionage.spies[&id];
+    let turns = mission_duration(rules, game, spy, Mission::SiphonFunds, owner);
+    let gold = crate::query::city_yields(rules, game, target.city).gold;
+    let estimates = &mut game.systems.espionage.siphon_estimates;
+    let prior = estimates.get(&id).copied().unwrap_or_default();
+    if let Some(estimate) = updated_siphon_estimate(gold, turns, prior) {
+        estimates.insert(id, estimate);
+    }
 }
 
 /// Reconcile obsolete references without selecting missions, promotions or escape routes.
@@ -185,16 +158,13 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) {
             && pursuit.retain_counterspy(|guard| state.spies.contains_key(&guard))
     });
     state
-        .siphon_income
+        .siphon_estimates
         .retain(|spy, _| state.spies.get(spy).and_then(siphon_target).is_some());
-    state.siphon_losses.retain(|city, losses| {
+    state.siphon_debt.retain(|city, debt| {
         game.cities
             .get(*city)
-            .is_some_and(|c| c.owner == losses.owner)
-            && game
-                .players
-                .get(losses.owner)
-                .is_some_and(siphon_owner_valid)
+            .is_some_and(|c| c.owner == debt.owner)
+            && game.players.get(debt.owner).is_some_and(siphon_owner_valid)
     });
     let valid: BTreeSet<_> = game.districts.ids().collect();
     for s in state.spies.values_mut() {
@@ -220,12 +190,20 @@ fn refresh(rules: &Ruleset, game: &mut Game, id: UnitId, city: CityId) {
             })
         })
     });
+    let escaping = matches!(
+        game.systems.espionage.spies[&id].status,
+        MissionState::EscapeChoice { .. }
+    );
     let intel = game
         .districts
         .iter()
-        .filter(|(_, d)| d.city == city && crate::production::district_operational(d))
+        .filter(|(_, d)| d.city == city)
         .filter_map(|(district, d)| {
-            let kind = if neighborhood(d) {
+            let kind = if !escaping && completed_commercial_hub(rules, d) {
+                "commercial_hub"
+            } else if !crate::production::district_operational(d) {
+                return None;
+            } else if neighborhood(d) {
                 if neighborhood_pillaged {
                     return None;
                 }
@@ -296,7 +274,7 @@ fn resolve_offense(
     // Choose any loot now, so resolving the chase cannot reroll the reward.
     let effect = passed.then(|| op.effect(rules, game, id)).flatten();
     let succeeded = effect.is_some();
-    game.systems.espionage.siphon_income.remove(&id);
+    game.systems.espionage.siphon_estimates.remove(&id);
     let counterspy = strongest.map(|(guard, _)| guard);
     let pursuit = match effect {
         Some(OperationEffect::Loot(reward)) if detected => {
@@ -330,7 +308,9 @@ fn resolve_offense(
                 crate::research_boosts::Historical::SpySucceeded,
             ),
         );
-        award_experience(game, id);
+        if op.mission != Mission::SiphonFunds || !detected {
+            award_experience(game, id);
+        }
     }
     if detected {
         if let Some(pursuit) = pursuit {
@@ -370,6 +350,41 @@ fn resolve_offense(
 }
 
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
+    advance_spies(rules, game, actor, |_| true)
+}
+
+pub(crate) fn settle_opening_siphons(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) -> Vec<String> {
+    let active_siphon = |spy: &Spy| siphon_target(spy).is_some();
+    if !game
+        .systems
+        .espionage
+        .spies
+        .values()
+        .any(|spy| spy.owner == actor && active_siphon(spy))
+    {
+        return vec![];
+    }
+    advance_spies(rules, game, actor, active_siphon)
+}
+
+pub(crate) fn settle_closing_spies(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+) -> Vec<String> {
+    advance_spies(rules, game, actor, |spy| siphon_target(spy).is_none())
+}
+
+fn advance_spies(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    include: impl Fn(&Spy) -> bool,
+) -> Vec<String> {
     reconcile(rules, game);
     let units: Vec<_> = game
         .units
@@ -380,8 +395,11 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     let mut events = vec![];
     for id in units {
         initialize(game, id, actor);
-        let status = game.systems.espionage.spies[&id].status.clone();
-        match status {
+        let spy = &game.systems.espionage.spies[&id];
+        if !include(spy) {
+            continue;
+        }
+        match spy.status.clone() {
             MissionState::Traveling {
                 city, owner, due, ..
             }
@@ -453,7 +471,20 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
                 }
                 refresh(rules, game, id, city);
             }
-            MissionState::Active { city, .. } => refresh(rules, game, id, city),
+            MissionState::Active {
+                city,
+                owner,
+                mission,
+                district,
+                ..
+            } => {
+                if mission == Mission::SiphonFunds
+                    && let Some(district) = district
+                {
+                    sample_siphon(rules, game, id, owner, district);
+                }
+                refresh(rules, game, id, city);
+            }
             _ => {}
         }
     }
@@ -561,7 +592,7 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
         }
         if let Pursuit::Loot { reward, .. } = pursuit {
             let valid = match reward {
-                Loot::Gold(gold) => (1..=i64::from(u32::MAX)).contains(gold),
+                Loot::Gold(gold) => *gold >= 0,
                 Loot::Eureka(key) => rules.technologies.contains_key(key),
             };
             if !valid {
@@ -569,33 +600,23 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             }
         }
     }
-    for (&spy, &income) in &state.siphon_income {
-        if income <= 0
+    for (&spy, &estimate) in &state.siphon_estimates {
+        if estimate < 2
             || state
                 .spies
                 .get(&spy)
                 .and_then(siphon_target)
-                .is_none_or(|(_, owner)| !game.players.get(owner).is_some_and(siphon_owner_valid))
+                .is_none_or(|owner| !game.players.get(owner).is_some_and(siphon_owner_valid))
         {
-            return Err("invalid accumulated Siphon Funds income".into());
+            return Err("invalid Siphon Funds estimate".into());
         }
     }
-    for (&city, losses) in &state.siphon_losses {
-        if game
-            .cities
-            .get(city)
-            .is_none_or(|c| c.owner != losses.owner)
-            || !game
-                .players
-                .get(losses.owner)
-                .is_some_and(siphon_owner_valid)
-            || losses.by_completion_turn.is_empty()
-            || losses
-                .by_completion_turn
-                .iter()
-                .any(|(&turn, &loss)| turn > game.turn || loss <= 0)
+    for (&city, debt) in &state.siphon_debt {
+        if game.cities.get(city).is_none_or(|c| c.owner != debt.owner)
+            || !game.players.get(debt.owner).is_some_and(siphon_owner_valid)
+            || debt.gold <= 0
         {
-            return Err("invalid pending Siphon Funds loss".into());
+            return Err("invalid Siphon Funds debt".into());
         }
     }
     Ok(())

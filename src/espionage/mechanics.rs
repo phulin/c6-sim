@@ -150,6 +150,12 @@ pub(super) fn duration(base: u32, speed: u32) -> u32 {
         .clamp(1, u64::from(u32::MAX)) as u32
 }
 
+/// Replace the saved estimate only for an increase of at least 2 whole Gold.
+pub(super) fn updated_siphon_estimate(city_gold: i32, turns: u32, stored: i64) -> Option<i64> {
+    let candidate = (i64::from(city_gold.div_euclid(100)) + 1) * i64::from(turns);
+    (candidate.saturating_sub(stored) >= 2).then_some(candidate)
+}
+
 impl EscapeRoute {
     pub(super) fn district(self) -> Option<&'static str> {
         match self {
@@ -217,6 +223,16 @@ mod tests {
             OutcomeTable::from_needed_roll(100).0,
             [181, 15, 10, 6, 3, 1]
         );
+    }
+
+    #[test]
+    fn siphon_estimate_uses_whole_city_gold_and_requires_a_two_gold_increase() {
+        assert_eq!(updated_siphon_estimate(375, 4, 0), Some(16));
+        assert_eq!(updated_siphon_estimate(375, 4, 14), Some(16));
+        assert_eq!(updated_siphon_estimate(375, 4, 15), None);
+        assert_eq!(updated_siphon_estimate(375, 4, 17), None);
+        assert_eq!(updated_siphon_estimate(0, 1, 0), None);
+        assert_eq!(updated_siphon_estimate(0, 2, 0), Some(2));
     }
 
     #[test]

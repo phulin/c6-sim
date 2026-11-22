@@ -17,18 +17,21 @@ pub use options::action_options;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use travel::{Journey, TravelMode, TravelQuote};
-pub(crate) use turns::{SiphonAssignments, unit_removed};
 pub use turns::{on_player_turn, on_round, reconcile, success_probability, validate_state};
+pub(crate) use turns::{
+    settle_closing_spies, settle_opening_siphons, settle_siphoned_city_gold, unit_removed,
+};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
     pub spies: BTreeMap<UnitId, Spy>,
     sources: BTreeMap<PlayerId, BTreeMap<CityId, Sources>>,
     pursuit: BTreeMap<UnitId, Pursuit>,
+    // Both Siphon Funds stores use whole Gold.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    siphon_income: BTreeMap<UnitId, i64>,
+    siphon_estimates: BTreeMap<UnitId, i64>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    siphon_losses: BTreeMap<CityId, SiphonLosses>,
+    siphon_debt: BTreeMap<CityId, SiphonDebt>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -60,9 +63,9 @@ impl Pursuit {
     }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct SiphonLosses {
+struct SiphonDebt {
     owner: PlayerId,
-    by_completion_turn: BTreeMap<u32, i64>,
+    gold: i64,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Sources {
@@ -364,6 +367,16 @@ pub fn is_covert_unit(game: &Game, unit: UnitId) -> bool {
 pub fn is_deployed(game: &Game, unit: UnitId) -> bool {
     is_covert_unit(game, unit)
 }
+fn completed_commercial_hub(rules: &Ruleset, district: &District) -> bool {
+    crate::production::district_completed(district)
+        && crate::civilization::is_kind(
+            rules,
+            crate::civilization::ContentKind::District,
+            &district.kind,
+            "commercial_hub",
+        )
+}
+
 fn own_spy(game: &Game, actor: PlayerId, id: UnitId) -> bool {
     game.units
         .get(id)
@@ -462,6 +475,15 @@ pub(crate) fn prepare(
         } => {
             let (city, owner) =
                 assessment::Assessment::truth(game, actor, id).start(*mission, *district)?;
+            if *mission == Mission::SiphonFunds {
+                let target = district
+                    .and_then(|id| game.districts.get(id))
+                    .filter(|d| d.city == city && completed_commercial_hub(rules, d))
+                    .ok_or("completed Commercial Hub required")?;
+                if crate::air::fallout_at(game, target.plot) {
+                    return Err("Siphon Funds target has Fallout".into());
+                }
+            }
             let duration = mission_duration(rules, game, s.unwrap(), *mission, owner);
             return Ok(Plan::Start {
                 spy: id,
@@ -525,7 +547,7 @@ pub(crate) fn return_home(game: &mut Game, spy: UnitId) {
     s.intel.clear();
     s.sources_until = 0;
     game.systems.espionage.pursuit.remove(&spy);
-    game.systems.espionage.siphon_income.remove(&spy);
+    game.systems.espionage.siphon_estimates.remove(&spy);
 }
 
 /// Prepared against the current game and consumed immediately by the engine.
@@ -627,7 +649,11 @@ fn apply_decision(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Comman
                 if let Some(Pursuit::Loot { reward, .. }) =
                     game.systems.espionage.pursuit.remove(&spy)
                 {
+                    let promoted = matches!(reward, Loot::Gold(gold) if gold > 0);
                     reward.deliver(rules, game, actor, city, captor);
+                    if promoted {
+                        award_experience(game, spy);
+                    }
                 }
                 let city = game.players.get(actor).unwrap().capital;
                 let due = game.turn.saturating_add(duration(
