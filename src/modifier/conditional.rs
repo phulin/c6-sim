@@ -3,9 +3,10 @@ use super::{Condition, Context};
 use crate::{
     civilization::{ContentKind, infrastructure},
     culture::Class,
+    diplomacy::{CityStateCategory, suzerain},
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, District, Feature, Game, Key, Plot, Terrain},
+    model::{City, District, Feature, Game, Key, PlayerKind, Plot, Terrain},
     ordinary_content::{
         BuildingEffect, CityCondition, POWERED_AMENITY_BUILDINGS, PolicyEffect, TourismSource,
         WonderEffect, active_policy_definitions, city_condition, operating_building_definitions,
@@ -93,6 +94,11 @@ pub enum RecipientCondition {
     LoyaltyAtLeast(i32),
     /// The recipient city differs from its current owner's original capital continent.
     ForeignContinentFromOriginalCapital,
+    /// The recipient owner is Suzerain of at least this many living City-States of the category.
+    OwnerSuzerainties {
+        category: CityStateCategory,
+        minimum: u32,
+    },
     Fact(Condition),
     /// A condition on the recipient city itself, including its operating infrastructure.
     City(CityCondition),
@@ -153,6 +159,11 @@ impl LandTraining {
 pub enum Value {
     Food(i32),
     Production(i32),
+    /// Percentage points applied to eligible orders at the item production stage.
+    ItemProduction {
+        target: ItemProductionTarget,
+        percent: i32,
+    },
     Gold(i32),
     Science(i32),
     Culture(i32),
@@ -196,6 +207,59 @@ pub enum Value {
     },
     /// Percentage points applied to renewable Power generation.
     RenewablePower(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemProductionTarget {
+    Units,
+    /// Buildings, districts, and wonders.
+    Infrastructure,
+}
+
+pub(crate) struct LiveSuzerainties<'a> {
+    game: &'a Game,
+    owner: PlayerId,
+    counts: [OnceCell<u32>; 6],
+}
+
+impl<'a> LiveSuzerainties<'a> {
+    pub(crate) fn new(game: &'a Game, owner: PlayerId) -> Self {
+        Self {
+            game,
+            owner,
+            counts: Default::default(),
+        }
+    }
+
+    pub(crate) fn count(&self, category: CityStateCategory) -> u32 {
+        let index = match category {
+            CityStateCategory::Scientific => 0,
+            CityStateCategory::Cultural => 1,
+            CityStateCategory::Religious => 2,
+            CityStateCategory::Militaristic => 3,
+            CityStateCategory::Industrial => 4,
+            CityStateCategory::Trade => 5,
+        };
+        *self.counts[index].get_or_init(|| {
+            self.game
+                .systems
+                .diplomacy
+                .city_states
+                .iter()
+                .filter(|&(id, state)| {
+                    state.category == category
+                        && self
+                            .game
+                            .players
+                            .get(*id)
+                            .is_some_and(|p| p.alive && p.kind == PlayerKind::CityState)
+                        && suzerain(self.game, *id) == Some(self.owner)
+                })
+                .count()
+                .try_into()
+                .unwrap_or(u32::MAX)
+        })
+    }
 }
 
 impl Value {
@@ -242,6 +306,7 @@ pub(crate) enum WonderChannel {
     Yields,
     FlatYields,
     YieldPercent,
+    SuzeraintyYieldPercent,
     Amenities,
     Housing,
     GrowthPercent,
@@ -261,10 +326,13 @@ impl WonderChannel {
                     | Value::Experience(_)
                     | Value::Tourism { .. }
                     | Value::RenewablePower(_)
+                    | Value::ItemProduction { .. }
             ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
-            Self::YieldPercent => matches!(operation, Operation::AddPercent(_)) && value.is_yield(),
+            Self::YieldPercent | Self::SuzeraintyYieldPercent => {
+                matches!(operation, Operation::AddPercent(_)) && value.is_yield()
+            }
             Self::Amenities => matches!(value, Value::Amenities(_)),
             Self::Housing => matches!(operation, Operation::Add(Value::Housing(_))),
             Self::GrowthPercent => matches!(operation, Operation::AddPercent(Value::Growth(_))),
@@ -285,6 +353,76 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// Match this rule after the caller has established ownership of the source.
+    pub(crate) fn matches_owner_scope(
+        &self,
+        same_city: bool,
+        suzerainties: impl Fn(CityStateCategory) -> u32,
+    ) -> bool {
+        use RecipientCondition::{OwnerSuzerainties, SameCity, SameOwner};
+        let conditions = match (self.recipient, self.conditions.as_slice()) {
+            (RecipientKind::City | RecipientKind::Player, [SameOwner, conditions @ ..]) => {
+                conditions
+            }
+            (RecipientKind::City, [SameCity, conditions @ ..]) if same_city => conditions,
+            _ => return false,
+        };
+        conditions.iter().all(|condition| match condition {
+            OwnerSuzerainties { category, minimum } => {
+                *minimum > 0 && suzerainties(*category) >= *minimum
+            }
+            _ => false,
+        })
+    }
+
+    pub(crate) fn has_suzerainty_condition(&self) -> bool {
+        self.conditions
+            .iter()
+            .any(|condition| matches!(condition, RecipientCondition::OwnerSuzerainties { .. }))
+    }
+
+    pub(crate) fn sum_owner_scoped_percents(
+        &self,
+        percents: impl Iterator<Item = i32>,
+        same_city: bool,
+        suzerainties: impl Fn(CityStateCategory) -> u32,
+    ) -> i64 {
+        let percent = percents.map(i64::from).sum();
+        if percent != 0 && self.matches_owner_scope(same_city, suzerainties) {
+            percent
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn owner_science_percents(&self) -> impl Iterator<Item = i32> + '_ {
+        self.operations
+            .iter()
+            .filter_map(|operation| match operation {
+                Operation::AddPercent(Value::Science(percent))
+                    if self.recipient == RecipientKind::Player =>
+                {
+                    Some(*percent)
+                }
+                _ => None,
+            })
+    }
+
+    pub(crate) fn item_production_percents(
+        &self,
+        target: ItemProductionTarget,
+    ) -> impl Iterator<Item = i32> + '_ {
+        self.operations
+            .iter()
+            .filter_map(move |operation| match *operation {
+                Operation::AddPercent(Value::ItemProduction {
+                    target: item,
+                    percent,
+                }) if target == item && self.recipient == RecipientKind::City => Some(percent),
+                _ => None,
+            })
+    }
+
     /// A follower rule's operating building family is also its Housing attribution.
     pub(crate) fn follower_building(&self) -> Option<&str> {
         match (self.recipient, self.conditions.as_slice()) {
@@ -520,6 +658,7 @@ impl Values {
             | Value::BuildCharges(_)
             | Value::Experience(_)
             | Value::RenewablePower(_)
+            | Value::ItemProduction { .. }
             | Value::Tourism { .. } => return,
         };
         *total = total.saturating_add(amount);
@@ -1025,15 +1164,26 @@ impl<'a> RecipientFacts<'a> {
     fn wonder_rule_applies(
         &self,
         game: &'a Game,
-        source_city: CityId,
-        source_owner: PlayerId,
+        source: WonderSource<'a>,
         source_plot: impl Fn() -> Option<PlotId>,
         rule: &Rule,
         channel: WonderChannel,
+        suzerainties: &LiveSuzerainties<'_>,
     ) -> bool {
-        self.selects_recipient(rule.recipient)
-            && rule.operations.iter().any(|&op| channel.selects(op))
-            && self.rule_applies(game, Some(source_city), source_owner, source_plot, 0, rule)
+        if !self.selects_recipient(rule.recipient)
+            || !rule.operations.iter().any(|&op| channel.selects(op))
+        {
+            return false;
+        }
+        if rule.has_suzerainty_condition() {
+            self.location.same_owner(source.owner)
+                && rule.matches_owner_scope(source.city == self.city_id, |category| {
+                    suzerainties.count(category)
+                })
+        } else {
+            channel != WonderChannel::SuzeraintyYieldPercent
+                && self.rule_applies(game, Some(source.city), source.owner, source_plot, 0, rule)
+        }
     }
 
     fn assess_with_range_bonus(
@@ -1338,6 +1488,7 @@ impl<'a> WonderSource<'a> {
         channel: WonderChannel,
     ) -> impl Iterator<Item = (usize, &'a Rule)> + 'a {
         let source_plot = OnceCell::new();
+        let suzerainties = LiveSuzerainties::new(game, self.owner);
         self.definition
             .modifier_rules
             .iter()
@@ -1346,8 +1497,7 @@ impl<'a> WonderSource<'a> {
                 facts.as_ref().is_some_and(|facts| {
                     facts.wonder_rule_applies(
                         game,
-                        self.city,
-                        self.owner,
+                        self,
                         || {
                             *source_plot.get_or_init(|| {
                                 crate::ordinary_content::wonder_plot(game, self.city, self.key)
@@ -1355,6 +1505,7 @@ impl<'a> WonderSource<'a> {
                         },
                         rule,
                         channel,
+                        &suzerainties,
                     )
                 })
             })
@@ -2333,11 +2484,16 @@ mod tests {
         ] {
             assert!(!facts.wonder_rule_applies(
                 &game,
-                city,
-                owner,
+                WonderSource {
+                    key,
+                    city,
+                    owner,
+                    definition: &rules.wonders[key],
+                },
                 || panic!("an unrelated rule resolved the wonder site"),
                 &rules.wonders[key].modifier_rules[index],
                 channel,
+                &LiveSuzerainties::new(&game, owner),
             ));
         }
 

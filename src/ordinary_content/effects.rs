@@ -1,8 +1,12 @@
 //! Pure consumers of immutable ordinary rules. All values retain hundredths.
 use super::*;
-use crate::modifier::{
-    CityPolicyEffect, RecipientKind, RecipientLocation, WonderChannel, city_modifiers,
-    city_policy_effects, plot_modifiers, plot_policy_modifiers, wonder_plot_amenities,
+use crate::{
+    diplomacy::CityStateCategory,
+    modifier::{
+        CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, RecipientKind, RecipientLocation,
+        WonderChannel, city_modifiers, city_policy_effects, plot_modifiers, plot_policy_modifiers,
+        wonder_plot_amenities,
+    },
 };
 pub fn wonder_effects<'a>(
     rules: &'a Ruleset,
@@ -361,7 +365,7 @@ pub(crate) fn city_yield_percent_without_wonder_modifiers(
             _ => {}
         }
     }
-    out + kilwa_city_yield_percent(rules, game, city)
+    out + legacy_suzerain_city_yield_percent(rules, game, city)
 }
 pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
     use crate::query::housing::{HousingEffect, HousingSource};
@@ -590,7 +594,7 @@ pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Pro
         };
     }
     n + infrastructure_production_percent(rules, game, city, item)
-        + kilwa_production_percent(rules, game, city, item)
+        + wonder_infrastructure_production_percent(rules, game, city, item)
 }
 fn non_unit_production_matches(
     rules: &Ruleset,
@@ -1234,103 +1238,116 @@ pub fn blocks_foreign_rock_bands(rules: &Ruleset, game: &Game, actor: PlayerId) 
 pub fn all_rock_band_promotions(rules: &Ruleset, game: &Game, actor: PlayerId) -> bool {
     active_policy_effects(rules, game, actor).any(|e| e == &PolicyEffect::AllRockBandPromotions)
 }
-/// Kilwa stacks its local +15 with the empire +15 when two city states share a type.
+/// Local and same-owner yield percentages from installed suzerainty effects.
 pub fn kilwa_city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
+    legacy_suzerain_city_yield_percent(rules, game, city)
+        + city_modifiers(rules, game, city, WonderChannel::SuzeraintyYieldPercent)
+            .percent
+            .yields
+}
+
+fn legacy_suzerain_city_yield_percent(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     let Some(c) = game.cities.get(city) else {
         return Yields::ZERO;
     };
-    let mut counts: Vec<(crate::diplomacy::CityStateCategory, u32)> = Vec::new();
-    for (&id, state) in &game.systems.diplomacy.city_states {
-        if crate::diplomacy::suzerain(game, id) == Some(c.owner)
-            && let Some(def) = crate::diplomacy::city_state_definition(state.identity.key())
-        {
-            if let Some((_, count)) = counts.iter_mut().find(|(k, _)| *k == def.category) {
-                *count += 1
-            } else {
-                counts.push((def.category, 1))
-            }
-        }
+    let (local, empire) = legacy_suzerainty_percents(rules, game, c.owner, Some(city));
+    if local == 0 && empire == 0 {
+        return Yields::ZERO;
     }
-    let mut out = Yields::ZERO;
-    for (kind, count) in counts {
-        let n = wonder_effects(rules, game, c.owner)
-            .filter_map(|(_, source, effect)| match *effect {
-                WonderEffect::SuzerainYieldPercent(percent) => {
-                    Some(i64::from(percent) * (i64::from(source == city) + i64::from(count >= 2)))
-                }
-                _ => None,
-            })
-            .sum::<i64>()
-            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        use crate::diplomacy::CityStateCategory;
-        match kind {
-            CityStateCategory::Scientific => {
-                // Its local contribution remains a city modifier. The empire
-                // contribution composes with recurring empire Science instead.
-                out.science += wonder_effects(rules, game, c.owner)
-                    .filter_map(|(_, source, effect)| match *effect {
-                        WonderEffect::SuzerainYieldPercent(percent) if source == city => {
-                            Some(i64::from(percent))
-                        }
-                        _ => None,
-                    })
-                    .sum::<i64>()
-                    .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
-                    as i32;
-            }
-            CityStateCategory::Cultural => out.culture += n,
-            CityStateCategory::Religious => out.faith += n,
-            CityStateCategory::Trade => out.gold += n,
-            CityStateCategory::Industrial | CityStateCategory::Militaristic => {}
-        }
+    let percent = |category| {
+        let count = legacy_suzerain_count(game, c.owner, category);
+        let empire_active = category != CityStateCategory::Scientific && count >= 2;
+        clamp_percent(local * i64::from(count >= 1) + empire * i64::from(empire_active))
+    };
+    Yields {
+        science: percent(CityStateCategory::Scientific),
+        culture: percent(CityStateCategory::Cultural),
+        faith: percent(CityStateCategory::Religious),
+        gold: percent(CityStateCategory::Trade),
+        ..Yields::ZERO
     }
-    out
 }
 
-/// The Science portion of installed Kilwa effects that applies empire-wide.
+/// Installed wonder Science percentages applied to the owner's recurring total.
 pub fn kilwa_empire_science_percent(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    if kilwa_suzerain_count(game, actor, crate::diplomacy::CityStateCategory::Scientific) < 2 {
+    let (_, legacy) = legacy_suzerainty_percents(rules, game, actor, None);
+    let legacy_active =
+        legacy != 0 && legacy_suzerain_count(game, actor, CityStateCategory::Scientific) >= 2;
+    let suzerainties = LiveSuzerainties::new(game, actor);
+    let mut percent = legacy * i64::from(legacy_active);
+    for (_, _, wonder) in owned_wonder_definitions(rules, game, actor) {
+        for rule in &wonder.modifier_rules {
+            percent +=
+                rule.sum_owner_scoped_percents(rule.owner_science_percents(), false, |category| {
+                    suzerainties.count(category)
+                });
+        }
+    }
+    clamp_percent(percent)
+}
+
+fn wonder_infrastructure_production_percent(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    item: &Production,
+) -> i32 {
+    if !matches!(
+        item,
+        Production::Building(_) | Production::District { .. } | Production::Wonder { .. }
+    ) {
         return 0;
     }
-    wonder_effects(rules, game, actor)
-        .filter_map(|(_, _, effect)| match *effect {
-            WonderEffect::SuzerainYieldPercent(percent) => Some(i64::from(percent)),
-            _ => None,
-        })
-        .sum::<i64>()
-        .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-}
-
-fn kilwa_production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Production) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let category = match item {
-        Production::Building(_) | Production::District { .. } | Production::Wonder { .. } => {
-            crate::diplomacy::CityStateCategory::Industrial
-        }
-        _ => return 0,
-    };
-    let count = kilwa_suzerain_count(game, c.owner, category);
-    if count == 0 {
-        0
-    } else {
-        wonder_effects(rules, game, c.owner)
-            .filter_map(|(_, source, effect)| match *effect {
-                WonderEffect::SuzerainYieldPercent(percent) => {
-                    Some(percent * (i32::from(source == city) + i32::from(count >= 2)))
-                }
-                _ => None,
-            })
-            .sum()
+    let (local, empire) = legacy_suzerainty_percents(rules, game, c.owner, Some(city));
+    let mut percent = 0;
+    if local != 0 || empire != 0 {
+        let count = legacy_suzerain_count(game, c.owner, CityStateCategory::Industrial);
+        percent += local * i64::from(count >= 1) + empire * i64::from(count >= 2);
     }
+    let suzerainties = LiveSuzerainties::new(game, c.owner);
+    for (_, source, wonder) in owned_wonder_definitions(rules, game, c.owner) {
+        for rule in &wonder.modifier_rules {
+            percent += rule.sum_owner_scoped_percents(
+                rule.item_production_percents(ItemProductionTarget::Infrastructure),
+                source == city,
+                |category| suzerainties.count(category),
+            );
+        }
+    }
+    clamp_percent(percent)
 }
 
-/// Counts current suzerainties in a category up to Kilwa's second threshold.
-pub(crate) fn kilwa_suzerain_count(
+fn clamp_percent(percent: i64) -> i32 {
+    percent.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// Legacy definitions use the catalog category and their original two thresholds.
+fn legacy_suzerainty_percents(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    recipient: Option<CityId>,
+) -> (i64, i64) {
+    let mut local = 0;
+    let mut empire = 0;
+    for (_, source, effect) in wonder_effects(rules, game, owner) {
+        if let WonderEffect::SuzerainYieldPercent(percent) = *effect {
+            empire += i64::from(percent);
+            if recipient == Some(source) {
+                local += i64::from(percent);
+            }
+        }
+    }
+    (local, empire)
+}
+
+pub(crate) fn legacy_suzerain_count(
     game: &Game,
     actor: PlayerId,
-    category: crate::diplomacy::CityStateCategory,
+    category: CityStateCategory,
 ) -> usize {
     game.systems
         .diplomacy

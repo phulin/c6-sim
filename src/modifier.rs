@@ -11,13 +11,13 @@ pub use combat::{
     CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
 };
 pub use conditional::{
-    Adjustments, BuildingModifier, LandTraining, Operation, PolicyModifier, Recipient,
-    RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint, Value,
-    Values, WonderModifier, city_building_modifiers, city_policy_modifiers, plot_policy_modifiers,
-    wonder_modifiers,
+    Adjustments, BuildingModifier, ItemProductionTarget, LandTraining, Operation, PolicyModifier,
+    Recipient, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint,
+    Value, Values, WonderModifier, city_building_modifiers, city_policy_modifiers,
+    plot_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
-    CityPolicyEffect, CityPolicyLoyaltyFacts, PlotBuildingEffect, RecipientFacts,
+    CityPolicyEffect, CityPolicyLoyaltyFacts, LiveSuzerainties, PlotBuildingEffect, RecipientFacts,
     RecipientLocation, TradeRouteContext, WonderChannel, building_training_experience_percent,
     city_modifiers, city_policy_defense_strength, city_policy_effects,
     city_policy_effects_with_loyalty_facts, city_policy_ranged_strike_strength,

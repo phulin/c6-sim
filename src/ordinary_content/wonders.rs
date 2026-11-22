@@ -2,8 +2,9 @@
 use super::*;
 use crate::{
     culture::Class,
+    diplomacy::CityStateCategory,
     modifier::{
-        Condition, Operation,
+        Condition, ItemProductionTarget, Operation,
         Operation::{Add, AddPercent},
         RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteEndpoint, Value,
     },
@@ -32,6 +33,51 @@ fn local_city_modifier(operations: Vec<Operation>) -> Rule {
         operations,
     }
 }
+
+fn kilwa_modifiers() -> Vec<Rule> {
+    use CityStateCategory::{Cultural, Industrial, Militaristic, Religious, Scientific, Trade};
+    use RecipientCondition::{OwnerSuzerainties, SameCity, SameOwner};
+    [
+        (Scientific, Value::Science(15)),
+        (Cultural, Value::Culture(15)),
+        (Religious, Value::Faith(15)),
+        (Trade, Value::Gold(15)),
+        (
+            Industrial,
+            Value::ItemProduction {
+                target: ItemProductionTarget::Infrastructure,
+                percent: 15,
+            },
+        ),
+        (
+            Militaristic,
+            Value::ItemProduction {
+                target: ItemProductionTarget::Units,
+                percent: 15,
+            },
+        ),
+    ]
+    .into_iter()
+    .flat_map(|(category, value)| {
+        let rule = |recipient, scope, minimum| Rule {
+            recipient,
+            conditions: vec![scope, OwnerSuzerainties { category, minimum }],
+            operations: vec![AddPercent(value)],
+        };
+        // National Science is applied at the recurring research stage.
+        let empire_recipient = if category == Scientific {
+            RecipientKind::Player
+        } else {
+            RecipientKind::City
+        };
+        [
+            rule(RecipientKind::City, SameCity, 1),
+            rule(empire_recipient, SameOwner, 2),
+        ]
+    })
+    .collect()
+}
+
 fn local_great_person_points(points: &[(Class, i32)]) -> Rule {
     Rule {
         recipient: RecipientKind::City,
@@ -669,8 +715,8 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Land, Flat, AdjacentCoast],
             amenities: 0,
-            effects: vec![SuzerainYieldPercent(15)],
-            modifier_rules: Vec::new(),
+            effects: vec![],
+            modifier_rules: kilwa_modifiers(),
             grants: vec![Envoys(3)],
         },
         WonderRule {

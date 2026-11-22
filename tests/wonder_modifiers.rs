@@ -2330,6 +2330,150 @@ fn stock_local_percent_rules_keep_scope_and_source_attribution() {
 }
 
 #[test]
+fn kilwa_yield_modifiers_follow_live_suzerainty_and_wonder_ownership() {
+    use c6_sim::{
+        diplomacy::{CityState, CityStateCategory, CityStateIdentity},
+        model::{Player, PlayerKind},
+    };
+    let (rules, mut game) = fixture();
+    let host = city(&mut game, OWNER, 9, 4);
+    let friendly = city(&mut game, OWNER, 4, 4);
+    let rival = city(&mut game, RIVAL, 11, 0);
+    let key = "kilwa_kisiwani";
+    assert_eq!(rules.wonders[key].grants, [WonderGrant::Envoys(3)]);
+    assert!(rules.wonders[key].effects.is_empty());
+    let mut legacy = rules.clone();
+    let wonder = legacy.wonders.get_mut(key).unwrap();
+    wonder.modifier_rules.clear();
+    wonder.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
+
+    let mut add_state = |identity| {
+        let id = game.players.insert(Player {
+            kind: PlayerKind::CityState,
+            alive: true,
+            ..Default::default()
+        });
+        game.systems.diplomacy.city_states.insert(
+            id,
+            CityState {
+                identity,
+                category: CityStateCategory::Cultural,
+                quests: Default::default(),
+            },
+        );
+        id
+    };
+    let kumasi = add_state(CityStateIdentity::Kumasi);
+    let antananarivo = add_state(CityStateIdentity::Antananarivo);
+    let custom = add_state(CityStateIdentity::Other("custom_cultural".into()));
+    let set_envoys = |game: &mut Game, owner, state, count| {
+        game.players
+            .get_mut(owner)
+            .unwrap()
+            .envoys
+            .insert(state, count);
+    };
+    let culture = |rules: &Ruleset, game: &Game| {
+        [host, friendly, rival]
+            .map(|city| ordinary_content::city_yield_percent(rules, game, city).culture)
+    };
+    let compare = |game: &Game, expected| {
+        assert_eq!(culture(&rules, game), expected);
+        assert_eq!(culture(&legacy, game), expected);
+    };
+
+    set_envoys(&mut game, OWNER, kumasi, 3);
+    compare(&game, [0, 0, 0]);
+    game.world.wonders.insert(key.into(), host);
+    compare(&game, [15, 0, 0]);
+    set_envoys(&mut game, OWNER, antananarivo, 3);
+    compare(&game, [30, 15, 0]);
+    let grants: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(host)).collect();
+    assert_eq!(grants.len(), 2);
+    assert!(grants.iter().all(|grant| {
+        grant.wonder == key
+            && grant.city == host
+            && grant.rule_index.is_some()
+            && grant.adjustments.percent.yields
+                == (Yields {
+                    culture: 15,
+                    ..Yields::ZERO
+                })
+    }));
+
+    set_envoys(&mut game, RIVAL, antananarivo, 3);
+    compare(&game, [15, 0, 0]);
+    set_envoys(&mut game, OWNER, custom, 3);
+    assert_eq!(culture(&rules, &game), [30, 15, 0]);
+    assert_eq!(culture(&legacy, &game), [15, 0, 0]);
+    game.players.get_mut(custom).unwrap().alive = false;
+    compare(&game, [15, 0, 0]);
+
+    set_envoys(&mut game, RIVAL, kumasi, 4);
+    set_envoys(&mut game, RIVAL, antananarivo, 4);
+    compare(&game, [0, 0, 0]);
+    game.cities.get_mut(host).unwrap().owner = RIVAL;
+    compare(&game, [30, 0, 15]);
+    game.world.wonders.remove(key);
+    compare(&game, [0, 0, 0]);
+}
+
+#[test]
+fn kilwa_scoped_modifier_definitions_roundtrip_and_validate() {
+    use c6_sim::{diplomacy::CityStateCategory, modifier::ItemProductionTarget};
+    let mut rules = Ruleset::stock();
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let wonder = &rules.wonders["kilwa_kisiwani"];
+    let encoded = serde_json::to_value(wonder).unwrap();
+    let decoded: c6_sim::rules::WonderDef = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded.modifier_rules, wonder.modifier_rules);
+    assert_eq!(decoded.grants, wonder.grants);
+    rules.wonders.insert("kilwa_kisiwani".into(), decoded);
+    assert!(validate_game(&rules, &game).is_ok());
+
+    for (recipient, conditions, operation, message) in [
+        (
+            RecipientKind::City,
+            vec![
+                RecipientCondition::SameCity,
+                RecipientCondition::OwnerSuzerainties {
+                    category: CityStateCategory::Cultural,
+                    minimum: 0,
+                },
+            ],
+            Operation::AddPercent(Value::Culture(15)),
+            "positive minimums",
+        ),
+        (
+            RecipientKind::Player,
+            vec![RecipientCondition::SameCity],
+            Operation::AddPercent(Value::Science(15)),
+            "recurring Science modifier requires SameOwner",
+        ),
+        (
+            RecipientKind::Plot,
+            vec![RecipientCondition::SameOwner],
+            Operation::AddPercent(Value::ItemProduction {
+                target: ItemProductionTarget::Infrastructure,
+                percent: 15,
+            }),
+            "item Production modifier requires a scoped city",
+        ),
+    ] {
+        rules
+            .wonders
+            .get_mut("kilwa_kisiwani")
+            .unwrap()
+            .modifier_rules = vec![Rule {
+            recipient,
+            conditions,
+            operations: vec![operation],
+        }];
+        assert!(validate_game(&rules, &game).unwrap_err().contains(message));
+    }
+}
+
+#[test]
 fn stock_local_percent_rules_stack_before_rounding_and_preserve_legacy_pipeline() {
     let (mut rules, mut game) = fixture();
     city(&mut game, OWNER, 4, 4);

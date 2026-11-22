@@ -3,9 +3,12 @@
 //! The evaluator borrows domain state and explicit facts; it does not inspect a world,
 //! execute policies, or consult stock content tables. The adapter resolves world facts.
 use crate::{
+    diplomacy::CityStateCategory,
     ids::PlotId,
     model::{City, Era, Key, Player},
-    modifier::{Condition, Context, Effect, Modifier, Operation, Target, Value},
+    modifier::{
+        Condition, Context, Effect, ItemProductionTarget, Modifier, Operation, Target, Value,
+    },
     ordinary_content::{PolicyEffect, ProductionSelector},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
 };
@@ -135,6 +138,7 @@ pub enum ProductionFactKind {
     PersistentNavalRaiderProductionGrant,
     MilitaristicSuzerains,
     MultipleMilitaristicSuzerains,
+    LiveSuzerainties(CityStateCategory),
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ProductionFact {
@@ -419,6 +423,24 @@ fn total_percent(
             if percent != 0 {
                 total.add(percent, || {
                     (format!("wonder:{key}:{index}"), activated.source.clone())
+                });
+            }
+        }
+        for (index, rule) in wonder.modifier_rules.iter().enumerate() {
+            let percent = rule.sum_owner_scoped_percents(
+                rule.item_production_percents(ItemProductionTarget::Units),
+                activated.city_plot == context.city.plot,
+                |category| fact(ProductionFactKind::LiveSuzerainties(category)).max(0) as u32,
+            );
+            let percent = percent
+                .saturating_mul(i64::from(activated.quantity))
+                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            if percent != 0 {
+                total.add(percent, || {
+                    (
+                        format!("wonder:{key}:modifier:{index}"),
+                        activated.source.clone(),
+                    )
                 });
             }
         }

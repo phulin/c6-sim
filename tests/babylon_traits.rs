@@ -688,7 +688,7 @@ fn scientific_city_state(s: &mut Simulator, name: &str) -> PlayerId {
 }
 #[test]
 fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
-    use c6_sim::ordinary_content::{self, PolicyEffect};
+    use c6_sim::ordinary_content::{self, PolicyEffect, WonderEffect};
     let (mut s, city) = fixture();
     let a = PlayerId(0);
     scientific_city_state(&mut s, "bologna");
@@ -721,6 +721,17 @@ fn kilwa_splits_local_and_empire_science_and_respects_installed_effects() {
         .unwrap()
         .policies
         .insert("test_science".into());
+    assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -18);
+    let wonder = Arc::make_mut(&mut s.rules)
+        .wonders
+        .get_mut("kilwa_kisiwani")
+        .unwrap();
+    wonder.modifier_rules.clear();
+    wonder.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
+    assert_eq!(
+        ordinary_content::kilwa_city_yield_percent(&s.rules, &s.game, city).science,
+        15
+    );
     assert_eq!(query::recurring_science_percent(&s.rules, &s.game, a), -18);
     Arc::make_mut(&mut s.rules)
         .wonders

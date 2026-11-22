@@ -296,14 +296,19 @@ fn unit_production_total(
     };
     // Rank envoys only if an eligible effect asks for one of these thresholds.
     let militaristic_suzerains = OnceCell::new();
+    let live_suzerainties = crate::modifier::LiveSuzerainties::new(game, c.owner);
     let fact = |kind| {
         let threshold = match kind {
             Fact::MilitaristicSuzerains => 1,
             Fact::MultipleMilitaristicSuzerains => 2,
+            Fact::LiveSuzerainties(category) => {
+                let count = live_suzerainties.count(category);
+                return i32::try_from(count).unwrap_or(i32::MAX);
+            }
             _ => return context.fact(kind),
         };
         let count = militaristic_suzerains.get_or_init(|| {
-            crate::ordinary_content::kilwa_suzerain_count(
+            crate::ordinary_content::legacy_suzerain_count(
                 game,
                 c.owner,
                 CityStateCategory::Militaristic,

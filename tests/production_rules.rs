@@ -905,18 +905,28 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         game.players.get_mut(owner).unwrap().envoys.insert(state, 3);
         state
     };
-    let check_rates = |game: &mut Game, city, unit, building| {
+    let check_rates = |rules: &Ruleset, game: &mut Game, city, unit, infrastructure| {
         for (order, expected) in [
             (Production::Unit("builder".into()), unit),
             (
                 Production::Unit(UnitOrder::new("warrior", UnitFormation::CorpsOrFleet)),
                 unit,
             ),
-            (Production::Building("monument".into()), building),
+            (Production::Building("monument".into()), infrastructure),
+            (
+                Production::District {
+                    kind: "campus".into(),
+                    plot,
+                    layout: DistrictLayout::SinglePlot,
+                },
+                infrastructure,
+            ),
+            (wonder_order("pyramids", plot), infrastructure),
+            (Production::Project("campus_research_grants".into()), 103),
         ] {
             game.cities.get_mut(city).unwrap().production = Some(order.clone());
             assert_eq!(
-                query::production_yield(&rules, game, city, 103),
+                query::production_yield(rules, game, city, 103),
                 expected,
                 "{order:?} in {city:?}"
             );
@@ -925,7 +935,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
 
     add_suzerainty(
         &mut game,
-        CityStateIdentity::Brussels,
+        CityStateIdentity::Other("auckland".into()),
         CityStateCategory::Industrial,
     );
     let kabul = add_suzerainty(
@@ -933,7 +943,7 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
         CityStateIdentity::Kabul,
         CityStateCategory::Militaristic,
     );
-    check_rates(&mut game, host, 103, 103);
+    check_rates(&rules, &mut game, host, 103, 103);
     let mut custom_rules = rules.clone();
     let fact = Fact::MilitaristicSuzerains;
     let mut custom_rule = declaration("custom_suzerainty", Source::Mechanic(fact), 20);
@@ -947,34 +957,59 @@ fn kilwa_unit_production_tracks_current_militaristic_suzerainty() {
     let base = query::city_yields(&rules, &game, host).production;
     game.world.wonders.insert("kilwa_kisiwani".into(), host);
     assert_eq!(query::city_yields(&rules, &game, host).production, base);
-    check_rates(&mut game, host, 118, 118);
-    check_rates(&mut game, other_city, 103, 103);
+    check_rates(&rules, &mut game, host, 118, 118);
+    check_rates(&rules, &mut game, other_city, 103, 103);
 
     let valletta = add_suzerainty(
         &mut game,
         CityStateIdentity::Other("valletta".into()),
         CityStateCategory::Militaristic,
     );
-    check_rates(&mut game, host, 133, 118);
-    check_rates(&mut game, other_city, 118, 103);
+    let mut legacy_rules = rules.clone();
+    let legacy = legacy_rules.wonders.get_mut("kilwa_kisiwani").unwrap();
+    legacy.modifier_rules.clear();
+    legacy.effects = vec![WonderEffect::SuzerainYieldPercent(15)];
+    for definition in [&rules, &legacy_rules] {
+        check_rates(definition, &mut game, host, 133, 118);
+        check_rates(definition, &mut game, other_city, 118, 103);
+    }
     let rate =
         production_rules::adapter::unit_production_breakdown(&rules, &game, host, "builder", 103)
             .unwrap();
     assert_eq!(
         rate.contributions,
-        [production_rules::ProductionContribution {
-            rule: "wonder:kilwa_kisiwani:0".into(),
+        [10, 11].map(|index| production_rules::ProductionContribution {
+            rule: format!("wonder:kilwa_kisiwani:modifier:{index}"),
             source: Source::Wonder("kilwa_kisiwani".into()),
-            percent: 30,
-        }]
+            percent: 15,
+        })
     );
 
     let rival_envoys = &mut game.players.get_mut(rival).unwrap().envoys;
     rival_envoys.insert(valletta, 3);
-    check_rates(&mut game, host, 118, 118);
-    check_rates(&mut game, other_city, 103, 103);
+    for definition in [&rules, &legacy_rules] {
+        check_rates(definition, &mut game, host, 118, 118);
+        check_rates(definition, &mut game, other_city, 103, 103);
+    }
     game.players.get_mut(rival).unwrap().envoys.insert(kabul, 4);
-    check_rates(&mut game, host, 103, 118);
+    for definition in [&rules, &legacy_rules] {
+        check_rates(definition, &mut game, host, 103, 118);
+    }
+
+    add_suzerainty(
+        &mut game,
+        CityStateIdentity::Other("cardiff".into()),
+        CityStateCategory::Industrial,
+    );
+    for definition in [&rules, &legacy_rules] {
+        check_rates(definition, &mut game, host, 103, 133);
+        check_rates(definition, &mut game, other_city, 103, 118);
+    }
+
+    game.cities.get_mut(host).unwrap().owner = rival;
+    for definition in [&rules, &legacy_rules] {
+        check_rates(definition, &mut game, host, 118, 103);
+    }
 }
 
 fn wonder_order(kind: &str, plot: PlotId) -> Production {

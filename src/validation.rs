@@ -809,6 +809,9 @@ fn validate_city_or_plot_condition(
         RecipientCondition::TradeRoute(_) => {
             Err("modifier condition requires a Trade Route recipient".into())
         }
+        RecipientCondition::OwnerSuzerainties { .. } => {
+            Err("Suzerainty modifier conditions require a scoped wonder rule".into())
+        }
         _ => Ok(()),
     }
 }
@@ -1005,6 +1008,35 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
     if rule.operations.iter().any(|operation| {
         matches!(
             operation,
+            Operation::Add(Value::ItemProduction { .. })
+                | Operation::AddPercent(Value::ItemProduction { .. })
+        )
+    }) {
+        return require(
+            rule.recipient == RecipientKind::City
+                && rule.matches_owner_scope(true, |_| u32::MAX)
+                && rule.operations.iter().all(|operation| {
+                    matches!(
+                        operation,
+                        Operation::AddPercent(Value::ItemProduction { .. })
+                    )
+                }),
+            "wonder item Production modifier requires a scoped city and percentage ItemProduction operations",
+        );
+    }
+    if rule.has_suzerainty_condition() && rule.recipient == RecipientKind::City {
+        return require(
+            rule.matches_owner_scope(true, |_| u32::MAX)
+                && !rule.operations.is_empty()
+                && rule.operations.iter().all(|operation| {
+                    matches!(operation, Operation::AddPercent(value) if value.is_yield())
+                }),
+            "wonder suzerainty modifier requires a scoped city, positive minimums and percentage yields",
+        );
+    }
+    if rule.operations.iter().any(|operation| {
+        matches!(
+            operation,
             Operation::Add(Value::RenewablePower(_))
                 | Operation::AddPercent(Value::RenewablePower(_))
         )
@@ -1026,6 +1058,13 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
         );
     }
     if rule.recipient == RecipientKind::Player {
+        if rule.owner_science_percents().next().is_some() {
+            return require(
+                rule.matches_owner_scope(false, |_| u32::MAX)
+                    && rule.owner_science_percents().count() == rule.operations.len(),
+                "wonder recurring Science modifier requires SameOwner and percentage Science",
+            );
+        }
         return require(
             !rule.operations.is_empty()
                 && rule.owner_trade_capacity().count() == rule.operations.len(),
