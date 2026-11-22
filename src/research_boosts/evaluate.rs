@@ -41,6 +41,12 @@ struct ImprovedPlot<'a> {
     resource: Option<&'a str>,
 }
 
+struct OwnedUnit<'a> {
+    id: UnitId,
+    unit: &'a Unit,
+    base_kind: &'a str,
+}
+
 /// Board candidates gathered on first use and shared within one ResearchTriggers pass.
 #[derive(Default)]
 pub(crate) struct ImprovementSources {
@@ -76,7 +82,7 @@ pub(super) struct Evaluation<'a> {
     history: Option<&'a History>,
     cities: OnceCell<Vec<(CityId, &'a City)>>,
     districts: OnceCell<Vec<&'a District>>,
-    units: OnceCell<Vec<(UnitId, &'a Unit)>>,
+    units: OnceCell<Vec<OwnedUnit<'a>>>,
     improvement_sources: Option<&'a ImprovementSources>,
     improvements: OnceCell<Vec<ImprovedPlot<'a>>>,
 }
@@ -135,7 +141,7 @@ impl<'a> Evaluation<'a> {
         })
     }
 
-    fn units(&self) -> &[(UnitId, &'a Unit)] {
+    fn units(&self) -> &[OwnedUnit<'a>] {
         self.units.get_or_init(|| {
             self.player
                 .units
@@ -145,7 +151,11 @@ impl<'a> Evaluation<'a> {
                         .units
                         .get(id)
                         .filter(|unit| unit.owner == self.actor)
-                        .map(|unit| (id, unit))
+                        .map(|unit| OwnedUnit {
+                            id,
+                            unit,
+                            base_kind: base(self.rules, &unit.kind),
+                        })
                 })
                 .collect()
         })
@@ -239,7 +249,7 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         Units(key) => evaluation
             .units()
             .iter()
-            .filter(|(_, u)| base(rules, &u.kind) == *key)
+            .filter(|unit| unit.base_kind == *key)
             .count() as u32,
         Buildings(key) => evaluation
             .districts()
@@ -278,8 +288,8 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         LandCombatUnits => evaluation
             .units()
             .iter()
-            .filter(|(_, u)| {
-                rules.units.get(&u.kind).is_some_and(|d| {
+            .filter(|unit| {
+                rules.units.get(&unit.unit.kind).is_some_and(|d| {
                     d.domain == Domain::Land
                         && !matches!(
                             d.class,
@@ -341,8 +351,9 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         Corps | Armies => evaluation
             .units()
             .iter()
-            .filter(|(id, _)| {
-                crate::tactics::formation(game, *id) == if matches!(metric, Corps) { 2 } else { 3 }
+            .filter(|unit| {
+                crate::tactics::formation(game, unit.id)
+                    == if matches!(metric, Corps) { 2 } else { 3 }
             })
             .count() as u32,
         GreatPeople => game
@@ -420,7 +431,12 @@ fn count(evaluation: &Evaluation<'_>, metric: &Metric) -> u32 {
         ClassUnits(class) => evaluation
             .units()
             .iter()
-            .filter(|(_, u)| rules.units.get(&u.kind).is_some_and(|d| d.class == *class))
+            .filter(|unit| {
+                rules
+                    .units
+                    .get(&unit.unit.kind)
+                    .is_some_and(|d| d.class == *class)
+            })
             .count() as u32,
     }
 }

@@ -226,6 +226,36 @@ fn captured_unique_replacements_count_in_completed_operating_districts() {
 }
 
 #[test]
+fn captured_unique_units_count_as_their_base_kind() {
+    let (rules, mut game, actor, _) = fixture();
+    let rival = PlayerId(1);
+    let galley = game.units.insert(Unit {
+        owner: actor,
+        kind: "galley".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    let longship = game.units.insert(Unit {
+        owner: rival,
+        kind: "viking_longship".into(),
+        hp: 100,
+        ..Unit::default()
+    });
+    game.players.get_mut(actor).unwrap().units.push(galley);
+    game.players.get_mut(rival).unwrap().units.push(longship);
+    assert!(!has(&rules, &game, actor, "shipbuilding", false));
+
+    game.players
+        .get_mut(rival)
+        .unwrap()
+        .units
+        .retain(|&id| id != longship);
+    game.units.get_mut(longship).unwrap().owner = actor;
+    game.players.get_mut(actor).unwrap().units.push(longship);
+    assert!(has(&rules, &game, actor, "shipbuilding", false));
+}
+
+#[test]
 fn current_assets_follow_ownership_and_district_back_references() {
     let (rules, mut game, actor, city) = fixture();
     let rival = PlayerId(1);
