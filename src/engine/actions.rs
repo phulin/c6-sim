@@ -131,6 +131,7 @@ pub(super) enum PreparedAction<'r, C> {
     LevyArmy(crate::diplomacy::LevyPlan),
     CongressBallot(crate::congress::BallotPlan),
     CongressEmergency(crate::congress::EmergencyPlan),
+    Environment(crate::environment::Plan<'r>),
     CityEconomy(city_economy::Plan),
     RockBand(rock_bands::Plan),
     Configuration {
@@ -191,9 +192,8 @@ pub(super) fn validate(
     cmd: &Command,
 ) -> Result<(), String> {
     if let Command::System(
-        system @ crate::systems::SystemCommand::Diplomacy(crate::diplomacy::Command::Respond {
-            ..
-        }),
+        system @ (SystemCommand::Diplomacy(crate::diplomacy::Command::Respond { .. })
+        | SystemCommand::Environment(_)),
     ) = cmd
     {
         validate_action_actor(rules, game, actor, cmd)?;
@@ -709,6 +709,11 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return crate::congress::prepare_emergency(game, actor, cmd)
                 .map(PreparedAction::CongressEmergency);
         }
+        Command::System(SystemCommand::Environment(cmd)) => {
+            require(p.alive, "player eliminated")?;
+            return crate::environment::prepare(rules, game, actor, cmd)
+                .map(PreparedAction::Environment);
+        }
         Command::System(SystemCommand::CityEconomy(cmd)) => {
             require(p.alive, "player eliminated")?;
             return city_economy::prepare(rules, game, actor, cmd).map(PreparedAction::CityEconomy);
@@ -1148,6 +1153,9 @@ pub(super) fn apply(
         PreparedAction::CongressEmergency(plan) => {
             events.extend(plan.apply(rules, game));
         }
+        PreparedAction::Environment(plan) => {
+            events.extend(plan.apply(rules, game));
+        }
         PreparedAction::CityEconomy(plan) => {
             events.extend(plan.apply(rules, game));
         }
@@ -1359,6 +1367,9 @@ fn apply_legacy(
         }
         Command::SetGovernment { .. } | Command::SetPolicies { .. } => {
             unreachable!("configuration has a prepared action")
+        }
+        Command::System(SystemCommand::Environment(_)) => {
+            unreachable!("environment decisions carry a prepared action")
         }
         Command::System(command) => {
             events.extend(crate::systems::apply(rules, game, actor, command))

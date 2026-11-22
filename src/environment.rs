@@ -589,101 +589,141 @@ pub fn plot_yield_adjustment(game: &Game, plot: PlotId) -> Yields {
     }
     y
 }
-pub fn validate(
-    _rules: &Ruleset,
-    game: &Game,
+pub(crate) struct Plan<'r> {
     actor: PlayerId,
-    cmd: &Command,
-) -> Result<(), String> {
-    if !game
-        .players
+    decision: Decision<'r>,
+}
+
+enum Decision<'r> {
+    Dedication {
+        dedication: Dedication,
+        baseline: Vec<String>,
+    },
+    Reward(ages::UnitRewardClaim<'r>),
+}
+
+fn living_major(game: &Game, actor: PlayerId) -> Result<&Player, String> {
+    game.players
         .get(actor)
-        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-    {
-        return Err("living major required".into());
-    }
-    if let Command::ClaimUnitReward { kind, plot } = cmd {
-        if !game
-            .systems
-            .environment
-            .pending_unit_rewards
-            .get(&actor)
-            .is_some_and(|rewards| rewards.contains(kind))
-        {
-            return Err("unit reward is not pending".into());
-        }
-        if !unit_reward_plots(_rules, game, actor, kind).contains(plot) {
-            return Err("reward placement is not available".into());
-        }
-        return Ok(());
-    }
-    if !game
+        .filter(|p| p.alive && p.kind == PlayerKind::Major)
+        .ok_or_else(|| "living major required".into())
+}
+
+fn validate_dedication(game: &Game, actor: PlayerId, dedication: Dedication) -> Result<(), String> {
+    let era = game
         .systems
         .environment
         .eras
         .get(&actor)
-        .is_some_and(|e| e.pending_dedication)
-    {
-        return Err("no pending dedication".into());
-    }
-    let Command::ChooseDedication { dedication } = cmd else {
-        unreachable!("reward branch handled above")
-    };
-    if !available_dedications(game.world.era).contains(dedication) {
+        .filter(|era| era.pending_dedication)
+        .ok_or("no pending dedication")?;
+    if !ages::dedication_choices(game.world.era).contains(&dedication) {
         return Err("dedication unavailable in this world era".into());
     }
-    if game
-        .systems
-        .environment
-        .eras
-        .get(&actor)
-        .is_some_and(|e| e.dedications.contains(dedication))
-    {
+    if era.dedications.contains(&dedication) {
         return Err("dedication already chosen".into());
     }
     Ok(())
 }
-pub fn apply(_rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
-    if let Command::ClaimUnitReward { kind, plot } = cmd {
-        return claim_unit_reward(_rules, game, actor, &kind, plot);
+
+pub fn validate(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<(), String> {
+    living_major(game, actor)?;
+    match cmd {
+        Command::ChooseDedication { dedication } => validate_dedication(game, actor, *dedication),
+        Command::ClaimUnitReward { kind, plot } => {
+            ages::UnitRewardClaim::prepare(rules, game, actor, kind, *plot).map(|_| ())
+        }
     }
-    let Command::ChooseDedication { dedication } = cmd else {
-        unreachable!("reward branch handled above")
-    };
-    let mut baseline = Vec::new();
-    if let Some(p) = game.players.get(actor) {
-        for t in &p.boosted_techs {
-            baseline.push(format!("eureka:{t}"));
-        }
-        for t in &p.boosted_civics {
-            baseline.push(format!("inspiration:{t}"));
-        }
-        for (id, d) in game
-            .districts
-            .iter()
-            .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
-        {
-            baseline.push(format!("dedication-district:{}", id.0));
-            for b in d.buildings.unpillaged() {
-                baseline.push(format!("science-building:{}:{b}", id.0));
-                baseline.push(format!("greatwork-building:{}:{b}", id.0));
-                baseline.push(format!("industrial-building:{}:{b}", id.0));
-                baseline.push(format!("aerodrome-building:{}:{b}", id.0));
+}
+
+pub(crate) fn prepare<'r>(
+    rules: &'r Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    cmd: &Command,
+) -> Result<Plan<'r>, String> {
+    let player = living_major(game, actor)?;
+    let decision = match *cmd {
+        Command::ChooseDedication { dedication } => {
+            validate_dedication(game, actor, dedication)?;
+            Decision::Dedication {
+                dedication,
+                baseline: dedication_baseline(game, actor, player),
             }
         }
+        Command::ClaimUnitReward { ref kind, plot } => Decision::Reward(
+            ages::UnitRewardClaim::prepare(rules, game, actor, kind, plot)?,
+        ),
+    };
+    Ok(Plan { actor, decision })
+}
+
+fn dedication_baseline(game: &Game, actor: PlayerId, player: &Player) -> Vec<String> {
+    let mut baseline = Vec::new();
+    for t in &player.boosted_techs {
+        baseline.push(format!("eureka:{t}"));
     }
-    let e = game.systems.environment.eras.entry(actor).or_default();
-    e.milestones.extend(baseline);
-    e.dedication = Some(dedication);
-    e.dedications.insert(dedication);
-    e.remaining_dedications = e.remaining_dedications.saturating_sub(1);
-    e.pending_dedication = e.remaining_dedications > 0;
-    dedication_chosen(_rules, game, actor, dedication);
-    vec!["dedication chosen".into()]
+    for t in &player.boosted_civics {
+        baseline.push(format!("inspiration:{t}"));
+    }
+    for (id, d) in game
+        .districts
+        .iter()
+        .filter(|(_, d)| game.cities.get(d.city).is_some_and(|c| c.owner == actor))
+    {
+        baseline.push(format!("dedication-district:{}", id.0));
+        for b in d.buildings.unpillaged() {
+            baseline.push(format!("science-building:{}:{b}", id.0));
+            baseline.push(format!("greatwork-building:{}:{b}", id.0));
+            baseline.push(format!("industrial-building:{}:{b}", id.0));
+            baseline.push(format!("aerodrome-building:{}:{b}", id.0));
+        }
+    }
+    baseline
+}
+
+impl Plan<'_> {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self { actor, decision } = self;
+        match decision {
+            Decision::Dedication {
+                dedication,
+                baseline,
+            } => {
+                let era = game
+                    .systems
+                    .environment
+                    .eras
+                    .get_mut(&actor)
+                    .expect("prepared dedication must have a player era");
+                era.milestones.extend(baseline);
+                era.dedication = Some(dedication);
+                era.dedications.insert(dedication);
+                era.remaining_dedications = era.remaining_dedications.saturating_sub(1);
+                era.pending_dedication = era.remaining_dedications > 0;
+                dedication_chosen(rules, game, actor, dedication);
+                vec!["dedication chosen".into()]
+            }
+            Decision::Reward(reward) => reward.apply(game, actor),
+        }
+    }
+}
+
+pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
+    match prepare(rules, game, actor, &cmd) {
+        Ok(plan) => plan.apply(rules, game),
+        Err(error) => vec![format!("rejected environment command: {error}")],
+    }
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let mut commands: Vec<_> = available_dedications(game.world.era)
-        .into_iter()
+    let mut commands: Vec<_> = ages::dedication_choices(game.world.era)
+        .iter()
+        .copied()
         .map(|dedication| Command::ChooseDedication { dedication })
         .filter(|c| validate(rules, game, actor, c).is_ok())
         .collect();

@@ -990,6 +990,103 @@ fn automaton_reward_remains_pending_until_an_external_legal_placement() {
     assert_eq!(g.units.len(), units + 1);
     assert!(validate(&r, &g, p, &command).is_err());
 }
+
+#[test]
+fn denied_environment_commands_preserve_pending_choices_and_rewards() {
+    use c6_sim::{Command as EngineCommand, Simulator, engine::Error, systems::SystemCommand};
+    use std::sync::Arc;
+
+    let rules = Arc::new(Ruleset::stock());
+    let game = new_game(&rules, GameConfig::default()).unwrap();
+    let mut sim = Simulator::new(rules.clone(), game).unwrap();
+    let actor = sim.game.active_player;
+    let found = sim
+        .decision()
+        .legal_commands
+        .into_iter()
+        .find(|command| matches!(command, EngineCommand::FoundCity { .. }))
+        .unwrap();
+    sim.execute(actor, found).unwrap();
+
+    sim.game.world.era = Era::Information;
+    let era = sim.game.systems.environment.eras.get_mut(&actor).unwrap();
+    era.age = Age::Heroic;
+    era.pending_dedication = true;
+    era.remaining_dedications = 3;
+    let choose = Command::ChooseDedication {
+        dedication: Dedication::AutomatonWarfare,
+    };
+    let missing = PlayerId(u32::MAX);
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    assert_eq!(
+        apply(&rules, &mut sim.game, missing, choose.clone()),
+        ["rejected environment command: living major required"]
+    );
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+
+    let report = sim
+        .execute(
+            actor,
+            EngineCommand::System(SystemCommand::Environment(choose)),
+        )
+        .unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "dedication chosen")
+    );
+    let era = &sim.game.systems.environment.eras[&actor];
+    assert_eq!(era.remaining_dedications, 2);
+    assert!(era.pending_dedication);
+    assert!(era.dedications.contains(&Dedication::AutomatonWarfare));
+
+    let claim = Command::ClaimUnitReward {
+        kind: "giant_death_robot".into(),
+        plot: PlotId(u32::MAX),
+    };
+    let command = EngineCommand::System(SystemCommand::Environment(claim.clone()));
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    let error = "reward placement is not available";
+    assert_eq!(
+        sim.validate(actor, &command),
+        Err(Error::Invalid(error.into()))
+    );
+    assert_eq!(
+        sim.execute(actor, command).unwrap_err(),
+        Error::Invalid(error.into())
+    );
+    assert_eq!(
+        apply(&rules, &mut sim.game, actor, claim),
+        [format!("rejected environment command: {error}")]
+    );
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+
+    let claim = legal_commands(&rules, &sim.game, actor)
+        .into_iter()
+        .find(|command| matches!(command, Command::ClaimUnitReward { .. }))
+        .unwrap();
+    let Command::ClaimUnitReward { plot, .. } = claim else {
+        unreachable!()
+    };
+    let report = sim
+        .execute(
+            actor,
+            EngineCommand::System(SystemCommand::Environment(claim)),
+        )
+        .unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "claimed giant_death_robot reward")
+    );
+    assert!(sim.game.systems.environment.pending_unit_rewards[&actor].is_empty());
+    assert!(sim.game.units.iter().any(|(_, unit)| {
+        unit.owner == actor && unit.plot == plot && unit.kind == "giant_death_robot"
+    }));
+}
+
 #[test]
 fn barrier_cost_follows_lowland_count_and_completed_barrier_reclaims_land() {
     let (_, mut g, _, c, d) = fixture();

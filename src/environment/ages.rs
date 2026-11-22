@@ -2,16 +2,20 @@ use super::*;
 use crate::rules::Domain;
 
 pub fn available_dedications(era: Era) -> Vec<Dedication> {
+    dedication_choices(era).to_vec()
+}
+
+pub(super) fn dedication_choices(era: Era) -> &'static [Dedication] {
     use Dedication::*;
     match era {
-        Era::Ancient => vec![],
-        Era::Classical | Era::Medieval => vec![FreeInquiry, PenBrushVoice, Monumentality, Exodus],
-        Era::Renaissance => vec![Monumentality, Exodus, HicSuntDracones, ReformTheCoinage],
+        Era::Ancient => &[],
+        Era::Classical | Era::Medieval => &[FreeInquiry, PenBrushVoice, Monumentality, Exodus],
+        Era::Renaissance => &[Monumentality, Exodus, HicSuntDracones, ReformTheCoinage],
         Era::Industrial | Era::Modern => {
-            vec![HicSuntDracones, ReformTheCoinage, HeartbeatOfSteam, ToArms]
+            &[HicSuntDracones, ReformTheCoinage, HeartbeatOfSteam, ToArms]
         }
-        Era::Atomic => vec![HeartbeatOfSteam, ToArms, BodyguardOfLies, WishYouWereHere],
-        Era::Information | Era::Future => vec![
+        Era::Atomic => &[HeartbeatOfSteam, ToArms, BodyguardOfLies, WishYouWereHere],
+        Era::Information | Era::Future => &[
             BodyguardOfLies,
             WishYouWereHere,
             SkyAndStars,
@@ -1404,27 +1408,27 @@ pub(super) fn building_era(rules: &Ruleset, key: &str) -> Era {
         .map_or(Era::Ancient, |d| d.era)
 }
 
-pub fn unit_reward_plots(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> Vec<PlotId> {
-    if kind != "giant_death_robot" || !rules.units.contains_key(kind) {
-        return vec![];
+fn unit_reward_definition<'r>(rules: &'r Ruleset, kind: &str) -> Option<&'r crate::rules::UnitDef> {
+    if kind != "giant_death_robot" {
+        return None;
     }
-    let Some(c) = game
-        .players
+    rules.units.get(kind)
+}
+
+fn reward_capital(game: &Game, actor: PlayerId) -> Option<PlotId> {
+    game.players
         .get(actor)
         .and_then(|p| p.capital)
         .and_then(|id| game.cities.get(id))
-    else {
-        return vec![];
-    };
-    let mut plots = vec![c.plot];
-    plots.extend(game.board.neighbors(c.plot));
-    plots.retain(|id| {
-        game.board.get(*id).is_some_and(|p| {
-            !crate::query::is_water(p)
-                && p.terrain != Terrain::Mountain
-                && p.owner.is_none_or(|p| p == actor)
-        }) && !game.units.iter().any(|(_, u)| {
-            u.plot == *id
+        .map(|city| city.plot)
+}
+
+fn reward_plot_available(rules: &Ruleset, game: &Game, actor: PlayerId, plot: PlotId) -> bool {
+    game.board
+        .get(plot)
+        .is_some_and(|p| query::is_passable_land(p) && p.owner.is_none_or(|owner| owner == actor))
+        && !game.units.iter().any(|(_, u)| {
+            u.plot == plot
                 && (u.owner != actor
                     || rules.units.get(&u.kind).is_some_and(|d| {
                         !matches!(
@@ -1435,40 +1439,89 @@ pub fn unit_reward_plots(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &s
                         )
                     }))
         })
-    });
-    plots
 }
-pub(super) fn claim_unit_reward(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    kind: &str,
+
+pub fn unit_reward_plots(rules: &Ruleset, game: &Game, actor: PlayerId, kind: &str) -> Vec<PlotId> {
+    if unit_reward_definition(rules, kind).is_none() {
+        return vec![];
+    }
+    let Some(capital) = reward_capital(game, actor) else {
+        return vec![];
+    };
+    let mut neighbors = [PlotId(0); 6];
+    std::iter::once(capital)
+        .chain(
+            game.board
+                .neighbors_into(capital, &mut neighbors)
+                .iter()
+                .copied(),
+        )
+        .filter(|&plot| reward_plot_available(rules, game, actor, plot))
+        .collect()
+}
+
+pub(super) struct UnitRewardClaim<'r> {
+    index: usize,
     plot: PlotId,
-) -> Vec<String> {
-    let Some(rewards) = game
-        .systems
-        .environment
-        .pending_unit_rewards
-        .get_mut(&actor)
-    else {
-        return vec![];
-    };
-    let Some(index) = rewards.iter().position(|reward| reward == kind) else {
-        return vec![];
-    };
-    rewards.remove(index);
-    let d = &rules.units[kind];
-    crate::lifecycle::insert_unit(
-        game,
-        Unit {
-            owner: actor,
-            kind: kind.into(),
+    definition: &'r crate::rules::UnitDef,
+}
+
+impl<'r> UnitRewardClaim<'r> {
+    pub(super) fn prepare(
+        rules: &'r Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        kind: &str,
+        plot: PlotId,
+    ) -> Result<Self, String> {
+        let index = game
+            .systems
+            .environment
+            .pending_unit_rewards
+            .get(&actor)
+            .and_then(|rewards| rewards.iter().position(|reward| reward == kind))
+            .ok_or("unit reward is not pending")?;
+        let definition =
+            unit_reward_definition(rules, kind).ok_or("reward placement is not available")?;
+        let capital = reward_capital(game, actor).ok_or("reward placement is not available")?;
+        let mut neighbors = [PlotId(0); 6];
+        if (plot != capital
+            && !game
+                .board
+                .neighbors_into(capital, &mut neighbors)
+                .contains(&plot))
+            || !reward_plot_available(rules, game, actor, plot)
+        {
+            return Err("reward placement is not available".into());
+        }
+        Ok(Self {
+            index,
             plot,
-            hp: 100,
-            movement: crate::MovementPoints::from_whole(d.movement),
-            attacks_remaining: 1,
-            ..Default::default()
-        },
-    );
-    vec![format!("claimed {kind} reward")]
+            definition,
+        })
+    }
+
+    pub(super) fn apply(self, game: &mut Game, actor: PlayerId) -> Vec<String> {
+        let kind = game
+            .systems
+            .environment
+            .pending_unit_rewards
+            .get_mut(&actor)
+            .expect("prepared unit reward must be pending")
+            .remove(self.index);
+        let event = format!("claimed {kind} reward");
+        crate::lifecycle::insert_unit(
+            game,
+            Unit {
+                owner: actor,
+                kind,
+                plot: self.plot,
+                hp: 100,
+                movement: crate::MovementPoints::from_whole(self.definition.movement),
+                attacks_remaining: 1,
+                ..Default::default()
+            },
+        );
+        vec![event]
+    }
 }
