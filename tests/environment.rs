@@ -340,6 +340,7 @@ fn disasters_damage_and_fertilize_and_rng_roundtrips() {
     );
     assert_eq!(g.cities.get(c).unwrap().population, 3);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 100);
+    g.turn += 1;
     let mut copy: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
     let rng = g.rng.clone();
     on_round(&rules, &mut g);

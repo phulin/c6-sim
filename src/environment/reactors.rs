@@ -9,39 +9,33 @@ pub(super) fn reactor_at(game: &Game, plot: PlotId) -> Option<(DistrictId, &Dist
     })
 }
 
-pub(super) fn advance_reactors(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let reactors: Vec<_> = game
-        .districts
-        .iter()
-        .filter(|(_, d)| {
-            d.building_operational(NUCLEAR_PLANT)
-                && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-        })
-        .map(|(id, d)| (id, d.plot))
-        .collect();
-    for (id, plot) in reactors {
-        // An adjacent accident earlier in this activation may have disabled this reactor.
-        if !game
-            .districts
-            .get(id)
-            .unwrap()
-            .building_operational(NUCLEAR_PLANT)
-        {
-            continue;
-        }
-        let age = game.systems.environment.reactor_age.entry(id).or_default();
-        *age = age.saturating_add(1);
-        let severity = match *age {
-            0..=9 => continue,
-            10..=19 => 1,
-            20..=29 => 2,
-            _ => 3,
-        };
-        // Each age band uses the simulator's corresponding percentage.
-        if game.rng.gameplay.below(100).unwrap() < severity {
-            resolve_accident(rules, game, plot, severity);
+pub(super) fn advance_reactors(game: &mut Game) {
+    for (id, district) in game.districts.iter() {
+        if district.buildings.is_installed(NUCLEAR_PLANT) {
+            let age = game.systems.environment.reactor_age.entry(id).or_default();
+            *age = age.saturating_add(1);
         }
     }
+}
+
+pub(super) fn accident_weight(game: &Game, id: DistrictId, severity: u32) -> Option<u64> {
+    let age = game
+        .systems
+        .environment
+        .reactor_age
+        .get(&id)
+        .copied()
+        .unwrap_or(0);
+    let minimum = severity * 10 * speed_percent(game) / 100;
+    if age < minimum {
+        return None;
+    }
+    let occurrences = if game.systems.environment.disaster_intensity == DisasterIntensity::Minimal {
+        2
+    } else {
+        1
+    };
+    Some(u64::from(age) * occurrences - u64::from(minimum))
 }
 
 #[derive(Clone, Copy)]
@@ -81,7 +75,7 @@ impl Impact {
 pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: PlotId, severity: u32) {
     let mut victims = BTreeSet::new();
     let reactor = if let Some((id, district)) = reactor_at(game, epicenter) {
-        if !district.building_operational(NUCLEAR_PLANT) {
+        if !district.buildings.is_unpillaged(NUCLEAR_PLANT) {
             return;
         }
         if let Some(city) = game.cities.get(district.city) {
@@ -145,11 +139,7 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
         });
         if !infrastructure_immune {
             let tile = game.board.get_mut(plot).unwrap();
-            if impact.pillage_improvement
-                && let Some(improvement) = tile.improvement.as_mut()
-                && !improvement.pillaged
-            {
-                improvement.pillaged = true;
+            if impact.pillage_improvement && damage_improvement(tile, false) {
                 victims.extend(tile.owner);
             }
             if let Some(id) = district
@@ -162,19 +152,7 @@ pub(super) fn resolve_accident(rules: &Ruleset, game: &mut Game, epicenter: Plot
                     crate::religion::on_natural_disaster_district_pillaged(game, id);
                 }
                 let d = game.districts.get_mut(id).unwrap();
-                let mut buildings_pillaged = false;
-                if impact.pillage_buildings {
-                    let damaged: Vec<_> = d
-                        .buildings
-                        .unpillaged()
-                        .filter(|key| key.as_str() != "dar_e_mehr")
-                        .cloned()
-                        .collect();
-                    buildings_pillaged = !damaged.is_empty();
-                    for key in damaged {
-                        d.buildings.set_pillaged(&key, true);
-                    }
-                }
+                let buildings_pillaged = impact.pillage_buildings && pillage_buildings(d);
                 if (buildings_pillaged || impact.pillage_district && !d.pillaged)
                     && let Some(city) = game.cities.get(d.city)
                 {

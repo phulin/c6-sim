@@ -1311,6 +1311,9 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &crate::engine::GameEve
                     .find(|(_, d)| d.city == *city && d.buildings.is_installed(key))
                     .map(|(id, _)| id);
                 if let Some(id) = id {
+                    if key == super::reactors::NUCLEAR_PLANT {
+                        game.systems.environment.reactor_age.entry(id).or_default();
+                    }
                     if rules
                         .buildings
                         .get(key)

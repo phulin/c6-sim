@@ -118,25 +118,26 @@ fn cavalry(game: &Game, kind: &str) -> Vec<(UnitId, PlotId)> {
 }
 
 #[test]
-fn ordinary_dispatch_uses_the_existing_lottery_and_site_eligibility() {
+fn ordinary_dispatch_uses_the_world_lottery_and_site_eligibility() {
     let mut sim = fixture();
     for tile in &mut sim.game.board.plots {
         tile.terrain = Terrain::Mountain;
     }
     sim.game.board.get_mut(SITE).unwrap().terrain = Terrain::Tundra;
-    let candidates = environment::disaster_candidates(&sim.game);
-    let index = candidates.iter().position(|pair| *pair == (KIND, SITE));
-    let seed = (0..)
+    sim.game.turn += 1;
+    sim.game.world.turn_limit = 21;
+    sim.game.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
+    let seed = (0..1_000)
         .find(|&seed| {
-            let mut rng = Rng::new(seed);
-            (2..16).contains(&rng.below(100).unwrap())
-                && rng.below(candidates.len() as u32).map(|i| i as usize) == index
+            let mut game = sim.game.clone();
+            game.rng.gameplay = Rng::new(seed);
+            environment::on_round(&sim.rules, &mut game);
+            environment::has_meteor_site(&game, SITE)
         })
         .unwrap();
     sim.game.rng.gameplay = Rng::new(seed);
-    sim.game.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
     let mut enabled = sim.game.clone();
-    enabled.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
+    sim.game.board.get_mut(SITE).unwrap().owner = Some(ACTOR);
     environment::on_round(&sim.rules, &mut sim.game);
     assert!(!environment::has_meteor_site(&sim.game, SITE));
     environment::on_round(&sim.rules, &mut enabled);

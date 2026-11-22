@@ -252,6 +252,38 @@ pub(super) struct StormImpact {
     pub(super) production: i32,
 }
 
+/// Apply disaster damage to a tile improvement, honoring built-in protections.
+pub(super) fn damage_improvement(tile: &mut Plot, destroy: bool) -> bool {
+    let Some(improvement) = tile.improvement.as_mut() else {
+        return false;
+    };
+    match improvement.kind.as_str() {
+        "mountain_tunnel" | "qhapaq_nan" | "ski_resort" => false,
+        kind if destroy && !matches!(kind, "great_wall" | "rock_hewn_church") => {
+            tile.improvement = None;
+            true
+        }
+        _ => {
+            let changed = !improvement.pillaged;
+            improvement.pillaged = true;
+            changed
+        }
+    }
+}
+
+pub(super) fn pillage_buildings(district: &mut District) -> bool {
+    let damaged: Vec<_> = district
+        .buildings
+        .unpillaged()
+        .filter(|&kind| kind != "dar_e_mehr")
+        .cloned()
+        .collect();
+    for kind in &damaged {
+        district.buildings.set_pillaged(kind, true);
+    }
+    !damaged.is_empty()
+}
+
 pub(super) fn credit_desertifiable_fertility(
     hazard: &mut HazardMetadata,
     food: i32,
@@ -304,9 +336,163 @@ fn drought_terrain(plot: &Plot) -> bool {
     matches!(plot.terrain, Terrain::Grassland | Terrain::Plains)
 }
 
-fn drought_bare_flat(plot: &Plot) -> bool {
-    drought_terrain(plot) && !plot.hills && plot.feature.is_none()
+fn near_large_water_body(game: &Game, plot: PlotId) -> bool {
+    let passable_water = |plot| game.board.get(plot).is_some_and(query::is_navigable_water);
+    let mut seen = BTreeSet::new();
+    for neighbor in game
+        .board
+        .neighbors(plot)
+        .into_iter()
+        .filter(|&id| passable_water(id))
+    {
+        if !seen.insert(neighbor) {
+            continue;
+        }
+        let mut size = 1;
+        let mut pending = vec![neighbor];
+        while let Some(water) = pending.pop() {
+            for adjacent in game
+                .board
+                .neighbors(water)
+                .into_iter()
+                .filter(|&id| passable_water(id))
+            {
+                if seen.insert(adjacent) {
+                    size += 1;
+                    if size >= 10 {
+                        return true;
+                    }
+                    pending.push(adjacent);
+                }
+            }
+        }
+    }
+    false
 }
+
+fn drought_dry_land(game: &Game, id: PlotId) -> bool {
+    game.board.get(id).is_some_and(|tile| {
+        drought_terrain(tile)
+            && tile.feature.is_none()
+            && !tile.river
+            && !has_river_edge(&game.board, id)
+            && !near_large_water_body(game, id)
+    })
+}
+
+#[derive(Default)]
+pub(super) struct DroughtHistory {
+    origins: BTreeSet<PlotId>,
+    storm_tiles: BTreeSet<PlotId>,
+}
+
+impl DroughtHistory {
+    pub(super) fn new(game: &Game) -> Self {
+        let mut history = Self::default();
+        for event in &game.systems.environment.events {
+            if let Event::Disaster {
+                kind,
+                epicenter,
+                affected,
+                ..
+            } = event
+            {
+                if *kind == DisasterKind::Drought {
+                    history.origins.insert(*epicenter);
+                } else if *kind == DisasterKind::Storm || kind.storm_profile(2).is_some() {
+                    history.storm_tiles.extend(affected.iter().copied());
+                }
+            }
+        }
+        history
+    }
+
+    pub(super) fn eligible(&self, game: &Game, center: PlotId) -> bool {
+        let neighbors = game.board.neighbors(center);
+        neighbors.len() == 6
+            && std::iter::once(center)
+                .chain(neighbors)
+                .all(|id| !self.storm_tiles.contains(&id) && drought_dry_land(game, id))
+    }
+
+    pub(super) fn weight(&self, game: &Game, center: PlotId) -> u32 {
+        let distance = self
+            .origins
+            .iter()
+            .filter_map(|&origin| game.board.distance(center, origin))
+            .min()
+            .unwrap_or(15);
+        1 + distance.min(15)
+    }
+}
+
+pub(super) fn drought_footprint(game: &Game, epicenter: PlotId) -> Vec<PlotId> {
+    let eligible = |id| game.board.get(id).is_some_and(drought_terrain);
+    if !eligible(epicenter) {
+        return Vec::new();
+    }
+    let mut affected = BTreeSet::from([epicenter]);
+    let neighbors = game.board.neighbors(epicenter);
+    affected.extend(neighbors.iter().copied().filter(|&id| eligible(id)));
+    affected.into_iter().collect()
+}
+
+pub(super) fn resolve_drought(game: &mut Game, epicenter: PlotId, severity: u32, scheduled: bool) {
+    const DESTRUCTION_SALT: u64 = 0x6982_d37e_16f9_749c;
+    let affected = drought_footprint(game, epicenter);
+    let speed = speed_percent(game);
+    let turns = if severity == 3 { 10 } else { 5 };
+    let end = game.turn.saturating_add((turns * speed / 100).max(1));
+    let seed = storm_step_seed(game, epicenter) ^ DESTRUCTION_SALT;
+    let phase = game.systems.environment.climate_phase;
+    let desertification = (phase >= 5).then(|| Desertification::new(game, epicenter, phase));
+    let mut victims = BTreeSet::new();
+    for &plot in &affected {
+        let tile = game.board.get(plot).unwrap();
+        let owner = tile.owner;
+        let city = game.cities.iter().find_map(|(id, city)| {
+            (city.territory.contains(&plot) && (!scheduled || Some(city.owner) == owner))
+                .then_some(id)
+        });
+        let can_damage = (!scheduled || city.is_some())
+            && !city.is_some_and(|id| crate::diplomacy::environmental_damage_immune(game, id))
+            && tile
+                .improvement
+                .as_ref()
+                .is_some_and(|i| drought_affects_improvement(&i.kind));
+        if can_damage {
+            let destroy = severity == 3
+                && if scheduled {
+                    game.rng.gameplay.below(100).unwrap() < 30
+                } else {
+                    mix_u64(seed ^ u64::from(plot.0)) % 100 < 30
+                };
+            if scheduled && !destroy {
+                // The pillage row still rolls when its chance is 100 percent.
+                game.rng.gameplay.below(100);
+            }
+            if damage_improvement(game.board.get_mut(plot).unwrap(), destroy) {
+                victims.extend(owner);
+            }
+        }
+        let hazard = game.systems.environment.hazards.entry(plot).or_default();
+        hazard.drought_until = hazard.drought_until.max(end);
+        if let Some(desertification) = desertification {
+            desertification.apply(hazard, plot);
+        }
+    }
+    for victim in victims {
+        crate::congress::disaster(game, victim);
+    }
+    game.systems.environment.events.push(Event::Disaster {
+        turn: game.turn,
+        kind: DisasterKind::Drought,
+        epicenter,
+        severity,
+        affected,
+    });
+}
+
 pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
     let Some(p) = game.board.get(id) else {
         return false;
@@ -315,24 +501,7 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         DisasterKind::Flood => {
             floodplain(p) || (p.river && floodable_land(p) && !has_river_edge(&game.board, id))
         }
-        DisasterKind::Drought => {
-            if !drought_bare_flat(p) || p.river {
-                return false;
-            }
-            let mut dry_neighbors = 0;
-            for neighbor in game
-                .board
-                .neighbors(id)
-                .into_iter()
-                .filter_map(|id| game.board.get(id))
-            {
-                if neighbor.river || query::is_water(neighbor) {
-                    return false;
-                }
-                dry_neighbors += usize::from(drought_bare_flat(neighbor));
-            }
-            dry_neighbors >= 4
-        }
+        DisasterKind::Drought => DroughtHistory::new(game).eligible(game, id),
         DisasterKind::Storm => query::is_water(p),
         DisasterKind::Hurricane => p.terrain == Terrain::Ocean,
         DisasterKind::Volcano => super::volcanoes::natural_eruption_eligible(game, id),
@@ -340,20 +509,15 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         DisasterKind::Blizzard => matches!(p.terrain, Terrain::Tundra | Terrain::Snow),
         DisasterKind::Sandstorm => p.terrain == Terrain::Desert,
         DisasterKind::Tornado => matches!(p.terrain, Terrain::Grassland | Terrain::Plains),
-        DisasterKind::NuclearAccident => reactors::reactor_at(game, id)
-            .is_some_and(|(_, d)| d.building_operational(reactors::NUCLEAR_PLANT)),
+        DisasterKind::NuclearAccident => reactors::reactor_at(game, id).is_some_and(|(id, d)| {
+            d.buildings.is_unpillaged(reactors::NUCLEAR_PLANT)
+                && reactors::accident_weight(game, id, 1).is_some()
+        }),
         DisasterKind::MeteorShower => meteors::impact_eligible(game, id, p),
     }
 }
 pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
-    candidates(game, true)
-}
-
-pub(super) fn weather_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {
-    candidates(game, false)
-}
-
-fn candidates(game: &Game, include_volcanoes: bool) -> Vec<(DisasterKind, PlotId)> {
+    let drought = DroughtHistory::new(game);
     let mut result = Vec::new();
     for id in game.board.ids() {
         for kind in [
@@ -367,15 +531,23 @@ fn candidates(game: &Game, include_volcanoes: bool) -> Vec<(DisasterKind, PlotId
             DisasterKind::Tornado,
             DisasterKind::MeteorShower,
         ] {
-            if (include_volcanoes || kind != DisasterKind::Volcano)
-                && disaster_eligible(game, kind, id)
-            {
+            let eligible = match kind {
+                DisasterKind::Drought => drought.eligible(game, id),
+                _ => disaster_eligible(game, kind, id),
+            };
+            if eligible {
                 result.push((kind, id));
             }
         }
     }
+    result.extend(game.districts.iter().filter_map(|(id, district)| {
+        (district.buildings.is_unpillaged(reactors::NUCLEAR_PLANT)
+            && reactors::accident_weight(game, id, 1).is_some())
+        .then_some((DisasterKind::NuclearAccident, district.plot))
+    }));
     result
 }
+
 /// Initial footprint at ordinary severity. Active fires and moving weather
 /// resolve their later spread separately.
 pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) -> Vec<PlotId> {
@@ -385,8 +557,8 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
     if kind == DisasterKind::Volcano {
         return volcanic_footprint(game, epicenter, 2);
     }
-    if kind == DisasterKind::Drought && !game.board.get(epicenter).is_some_and(drought_terrain) {
-        return Vec::new();
+    if kind == DisasterKind::Drought {
+        return drought_footprint(game, epicenter);
     }
     if let Some(storm) = kind.storm_profile(2) {
         return storm.footprint(game, epicenter);
@@ -400,12 +572,7 @@ pub fn disaster_footprint(game: &Game, kind: DisasterKind, epicenter: PlotId) ->
     let mut ids = BTreeSet::from([epicenter]);
     ids.extend(game.board.neighbors(epicenter));
     ids.into_iter()
-        .filter(|id| {
-            game.board.get(*id).is_some_and(|p| match kind {
-                DisasterKind::Drought => drought_terrain(p),
-                _ => true,
-            })
-        })
+        .filter(|&id| game.board.get(id).is_some())
         .collect()
 }
 pub(super) fn advance_weather(rules: &Ruleset, game: &mut Game) {
@@ -565,15 +732,7 @@ pub(crate) fn known_drought_at(view: &crate::visibility::Observation, plot: Plot
 pub(crate) fn drought_affects_improvement(kind: &str) -> bool {
     matches!(
         kind,
-        "farm"
-            | "camp"
-            | "plantation"
-            | "pasture"
-            | "mekewap"
-            | "outback_station"
-            | "cahokia_mounds"
-            | "terrace_farm"
-            | "hacienda"
+        "farm" | "camp" | "plantation" | "pasture" | "cahokia_mounds" | "terrace_farm"
     )
 }
 
@@ -746,7 +905,7 @@ fn legacy_river_eligible(board: &Board, plot: PlotId) -> bool {
         && !has_river_edge(board, plot)
 }
 
-fn legacy_river_corridor(board: &Board, start: PlotId) -> BTreeSet<PlotId> {
+pub(super) fn legacy_river_corridor(board: &Board, start: PlotId) -> BTreeSet<PlotId> {
     if !legacy_river_eligible(board, start) {
         return BTreeSet::new();
     }

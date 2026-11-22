@@ -1,4 +1,4 @@
-use super::{DisasterKind, Event};
+use super::{DisasterKind, Event, damage_improvement};
 use crate::{
     civilization::ContentAccess,
     ids::{PlayerId, PlotId, UnitId},
@@ -42,7 +42,7 @@ pub(super) fn resolve(game: &mut Game, plot: PlotId, severity: u32) {
     {
         return;
     }
-    game.board.get_mut(plot).unwrap().improvement = None;
+    damage_improvement(game.board.get_mut(plot).unwrap(), true);
     game.systems
         .environment
         .hazards

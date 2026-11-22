@@ -1304,8 +1304,10 @@ fn hydro_and_recommission_have_real_state_effects() {
     assert_eq!(reactor_age(&g, c), Some(0));
     let rng = g.rng.clone();
     on_player_turn(&r, &mut g, p);
-    assert_eq!(reactor_age(&g, c), Some(1));
+    assert_eq!(reactor_age(&g, c), Some(0));
     assert_eq!(rng, g.rng);
+    on_round(&r, &mut g);
+    assert_eq!(reactor_age(&g, c), Some(1));
     g.world.co2 = 100_000;
     project_completed(&mut g, p, c, "carbon_recapture");
     assert_eq!(g.world.co2, 50_000);
@@ -1385,6 +1387,9 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
             .unwrap()
             .buildings
             .install("nuclear_power_plant".into());
+        if kind == DisasterKind::NuclearAccident {
+            g.systems.environment.reactor_age.insert(d, 11);
+        }
         if kind == DisasterKind::Volcano {
             assert!(!disaster_eligible(&g, kind, plot));
         } else if kind != DisasterKind::Drought {
@@ -1404,8 +1409,7 @@ fn every_disaster_family_has_eligibility_and_deterministic_affected_state() {
                     .unwrap()
                     .improvement
                     .as_ref()
-                    .unwrap()
-                    .pillaged
+                    .is_none_or(|improvement| improvement.pillaged)
             );
             assert!(!g.districts.get(d).unwrap().pillaged);
         } else if kind == DisasterKind::ForestFire {
@@ -1470,6 +1474,67 @@ fn forest_fire_duration_and_snapshot_rng_are_stable() {
     assert_eq!(g.systems.environment.hazards[&plot].fertility.food, 100);
     assert_eq!(g.systems.environment.hazards[&plot].fertility.production, 0);
 }
+#[test]
+fn carbon_recapture_credit_survives_zero_and_offsets_later_emissions() {
+    let (rules, mut game, actor, city, _) = fixture();
+    game.world.co2 = 10_000;
+    let favor = game.players.get(actor).unwrap().diplomatic_favor;
+    for _ in 0..2 {
+        project_completed(&mut game, actor, city, "carbon_recapture");
+    }
+    assert_eq!(game.world.co2, -90_000);
+    assert_eq!(game.systems.environment.emissions[&actor], -100_000);
+    assert_eq!(
+        game.players.get(actor).unwrap().diplomatic_favor,
+        favor + 60
+    );
+    assert_eq!(climate_phase_for_emissions(&game), 0);
+    let mut loaded: Game = serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+    loaded
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("coal".into(), 20);
+    on_player_turn(&rules, &mut loaded, actor);
+    let emitted = loaded.world.co2 + 90_000;
+    assert!(emitted > 0);
+    assert_eq!(
+        loaded.systems.environment.emissions[&actor],
+        -100_000 + emitted
+    );
+    assert_eq!(climate_phase_for_emissions(&loaded), 0);
+}
+
+#[test]
+fn higher_climate_phase_is_published_before_active_weather_damage() {
+    let (rules, mut game, _, _, _) = fixture();
+    game.systems.environment.co2_per_point = 250_000;
+    game.world.co2 = 20_000_000;
+    game.systems.environment.weather.push(ActiveWeather {
+        kind: DisasterKind::Tornado,
+        plot: PlotId(game.board.width * 3 + 3),
+        severity: 1,
+        remaining: 1,
+        direction: 0,
+    });
+    let before = game.systems.environment.events.len();
+    on_round(&rules, &mut game);
+    let events = &game.systems.environment.events[before..];
+    assert!(matches!(events[0], Event::SeaRise { phase: 1, .. }));
+    let Event::Disaster {
+        kind: DisasterKind::Tornado,
+        affected,
+        ..
+    } = &events[7]
+    else {
+        panic!("active weather should resolve after all sea-rise events");
+    };
+    assert!(affected.iter().all(|plot| {
+        game.systems.environment.hazards[plot].desertifiable_fertility == Yields::ZERO
+    }));
+}
+
 #[test]
 fn public_climate_threshold_table_and_irreversible_sea_levels() {
     let (r, mut g, _, c, _) = fixture();
@@ -2078,12 +2143,16 @@ fn great_bath_protects_connected_river_and_adds_city_faith() {
 }
 
 #[test]
-fn drought_centers_need_flat_bare_grassland_or_plains_and_four_dry_neighbors() {
+fn natural_drought_centers_require_a_complete_ring_of_dry_grassland_or_plains() {
     let (_, mut game, _, _, _) = fixture();
     let center = PlotId(game.board.width + 3);
     let neighbors = game.board.neighbors(center);
     assert_eq!(neighbors.len(), 6);
     let kind = DisasterKind::Drought;
+    game.board.river_edges.clear();
+    for tile in &mut game.board.plots {
+        tile.terrain = Terrain::Grassland;
+    }
     for id in std::iter::once(center).chain(neighbors.iter().copied()) {
         *game.board.get_mut(id).unwrap() = Plot {
             terrain: Terrain::Plains,
@@ -2098,12 +2167,13 @@ fn drought_centers_need_flat_bare_grassland_or_plains_and_four_dry_neighbors() {
     }
     game.board.get_mut(center).unwrap().terrain = Terrain::Grassland;
     game.board.get_mut(center).unwrap().hills = true;
-    assert!(!disaster_eligible(&game, kind, center));
-    game.board.get_mut(center).unwrap().hills = false;
+    assert!(disaster_eligible(&game, kind, center));
     game.board.get_mut(center).unwrap().feature = Some(Feature::Marsh);
     assert!(!disaster_eligible(&game, kind, center));
     game.board.get_mut(center).unwrap().feature = None;
     game.board.get_mut(neighbors[0]).unwrap().feature = Some(Feature::Woods);
+    assert!(!disaster_eligible(&game, kind, center));
+    game.board.get_mut(neighbors[0]).unwrap().feature = None;
     game.board.get_mut(neighbors[1]).unwrap().hills = true;
     assert!(disaster_eligible(&game, kind, center));
     game.board.get_mut(neighbors[2]).unwrap().terrain = Terrain::Desert;

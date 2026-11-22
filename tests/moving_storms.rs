@@ -58,9 +58,8 @@ fn last_disaster(game: &Game) -> (DisasterKind, PlotId, u32, &[PlotId]) {
 }
 
 fn no_new_storm(game: &mut Game) {
-    // This gameplay roll is well above the round chance at every intensity and climate phase.
+    game.world.turn_limit = 100_001;
     game.rng.gameplay = Rng::new(0);
-    assert!(game.rng.gameplay.clone().below(100).unwrap() >= 32);
 }
 
 #[test]
@@ -160,14 +159,26 @@ fn a_scheduled_storm_records_its_direction_and_has_two_movement_rounds() {
     let mut game = fixture(&rules, Terrain::Mountain, true);
     let origin = plot(7, 7);
     game.board.get_mut(origin).unwrap().terrain = Terrain::Ocean;
-    let seed = (0..)
-        .find(|&seed| Rng::new(seed).below(100).unwrap() < 8)
+    game.turn += 1;
+    game.world.turn_limit = 21;
+    game.systems.geography.wonders.clear();
+    let (seed, severity) = (0..1_000)
+        .find_map(|seed| {
+            let mut trial = game.clone();
+            trial.rng.gameplay = Rng::new(seed);
+            environment::on_round(&rules, &mut trial);
+            trial
+                .systems
+                .environment
+                .weather
+                .first()
+                .map(|storm| (seed, storm.severity))
+        })
         .unwrap();
     game.rng.gameplay = Rng::new(seed);
     let mut expected_rng = game.rng.clone();
-    expected_rng.gameplay.below(100);
+    expected_rng.gameplay.below(200);
     expected_rng.gameplay.below(1);
-    let severity = expected_rng.gameplay.below(3).unwrap() + 1;
     environment::on_round(&rules, &mut game);
     let (kind, center, level, _) = last_disaster(&game);
     assert_eq!(
@@ -255,8 +266,7 @@ fn hurricane_sweeps_intermediate_water_and_land_once_across_wrap() {
     let ship = add_unit("galley", origin);
     let land = add_unit("warrior", between);
     no_new_storm(&mut game);
-    let mut expected_rng = game.rng.clone();
-    expected_rng.gameplay.below(100);
+    let expected_rng = game.rng.clone();
     environment::on_round(&rules, &mut game);
     let (kind, center, level, affected) = last_disaster(&game);
     assert_eq!(
@@ -435,6 +445,38 @@ fn droughts_and_tornadoes_use_phase_thresholds_at_both_severities() {
                     assert_eq!(resolved.rng, game.rng);
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn volcanic_destruction_preserves_mountain_improvements_and_only_pillages_the_great_wall() {
+    let rules = Ruleset::stock();
+    let center = plot(7, 7);
+    for kind in [
+        "mountain_tunnel",
+        "qhapaq_nan",
+        "ski_resort",
+        "great_wall",
+        "farm",
+    ] {
+        let mut game = fixture(&rules, Terrain::Grassland, false);
+        let tile = game.board.get_mut(center).unwrap();
+        if matches!(kind, "mountain_tunnel" | "qhapaq_nan" | "ski_resort") {
+            tile.terrain = Terrain::Mountain;
+        }
+        tile.improvement = Some(Improvement {
+            kind: kind.into(),
+            pillaged: false,
+        });
+        environment::resolve_disaster(&rules, &mut game, DisasterKind::Volcano, center, 3);
+        let improvement = game.board.get(center).unwrap().improvement.as_ref();
+        if kind == "farm" {
+            assert!(improvement.is_none());
+        } else {
+            let improvement = improvement.unwrap();
+            assert_eq!(improvement.kind, kind);
+            assert_eq!(improvement.pillaged, kind == "great_wall");
         }
     }
 }

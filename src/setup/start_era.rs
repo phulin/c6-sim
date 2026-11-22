@@ -68,7 +68,7 @@ impl StartEra {
         *self == Self::Ancient
     }
 
-    pub(super) fn opening_turn(self, speed: GameSpeed) -> u32 {
+    pub(crate) fn opening_turn(self, speed: GameSpeed) -> u32 {
         1 + (self.profile().standard_turn - 1) * speed.percent() / 100
     }
 

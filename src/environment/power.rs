@@ -717,8 +717,9 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
     }
     if project == "carbon_recapture" {
         let amount = 50_000;
-        *game.systems.environment.emissions.entry(actor).or_default() -= amount;
-        game.world.co2 = game.world.co2.saturating_sub(amount).max(0);
+        let personal = game.systems.environment.emissions.entry(actor).or_default();
+        *personal = personal.saturating_sub(amount);
+        game.world.co2 = game.world.co2.saturating_sub(amount);
         crate::congress::add_favor(game, actor, 30);
     }
     if let Some(plant) = crate::congress::decommissioned_plant(project) {

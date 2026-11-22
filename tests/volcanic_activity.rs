@@ -102,7 +102,7 @@ fn ordinary_site_warns_before_erupting_and_returns_to_dormant() {
             .copied();
         let prior_rng = game.rng.clone();
         let mut gameplay = prior_rng.gameplay.clone();
-        gameplay.below(100).unwrap();
+        gameplay.below(4_990).unwrap();
         for state in [&mut game, &mut hot] {
             state.turn += 1;
             environment::on_round(&rules, state);

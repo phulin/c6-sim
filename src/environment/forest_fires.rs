@@ -1,5 +1,5 @@
 //! Forest Fire onset, one-ring spread, damage and regrowth.
-use super::{DisasterKind, Event, HazardMetadata, credit_fertility, flood_at};
+use super::{DisasterKind, Event, HazardMetadata, credit_fertility, damage_improvement, flood_at};
 use crate::{
     ids::{CityId, PlayerId, PlotId},
     model::{Feature, Game, Plot},
@@ -83,17 +83,11 @@ fn ignite(rules: &Ruleset, game: &mut Game, plot: PlotId) {
         Some(Feature::Rainforest) => Some(Feature::BurningRainforest),
         _ => unreachable!("checked fire vegetation"),
     };
-    let mut damaged = tile.improvement.as_ref().is_some_and(|i| !i.pillaged);
-    if tile
+    let destroy = tile
         .improvement
         .as_ref()
-        .is_some_and(|i| i.kind == "lumber_mill")
-    {
-        tile.improvement = None;
-        damaged = true;
-    } else if let Some(improvement) = tile.improvement.as_mut() {
-        improvement.pillaged = true;
-    }
+        .is_some_and(|i| i.kind == "lumber_mill");
+    let mut damaged = damage_improvement(tile, destroy);
     if let Some(district) = tile.district
         && game
             .districts

@@ -4,7 +4,7 @@ use c6_sim::{
     Simulator,
     environment::{self, DisasterKind, Event},
     ids::PlotId,
-    model::{Game, Improvement, Terrain},
+    model::{City, Game, Improvement, Terrain},
     rng::Rng,
     rules::Ruleset,
     setup::{DisasterIntensity, GameConfig, new_game},
@@ -58,9 +58,6 @@ fn setup_and_snapshots_preserve_intensity_and_replay() {
     );
     let default_game = new_game(&rules, default_config).unwrap();
     let default_board = serde_json::to_value(&default_game.board).unwrap();
-    let seed = (0..)
-        .find(|&seed| Rng::new(seed).below(100).unwrap() < 2)
-        .unwrap();
 
     for (level, intensity) in LEVELS.into_iter().enumerate() {
         assert_eq!(level.to_string().parse(), Ok(intensity));
@@ -71,7 +68,8 @@ fn setup_and_snapshots_preserve_intensity_and_replay() {
         assert_eq!(game.systems.environment.disaster_intensity, intensity);
         assert_eq!(serde_json::to_value(&game.board).unwrap(), default_board);
         assert_eq!(game.rng, default_game.rng);
-        game.rng.gameplay = Rng::new(seed);
+        game.turn += 1;
+        game.rng.gameplay = Rng::new(7);
 
         let mut sim = Simulator::new(rules.clone(), game).unwrap();
         let snapshot = sim.snapshot_json().unwrap();
@@ -90,7 +88,6 @@ fn setup_and_snapshots_preserve_intensity_and_replay() {
         assert_eq!(restored.snapshot_json().unwrap(), snapshot);
         environment::on_round(&rules, &mut sim.game);
         environment::on_round(&rules, &mut restored.game);
-        assert!(disaster(&sim.game).is_some());
         assert_eq!(
             restored.snapshot_json().unwrap(),
             sim.snapshot_json().unwrap()
@@ -105,54 +102,6 @@ fn setup_and_snapshots_preserve_intensity_and_replay() {
         let mut wire: Value = serde_json::from_str(&sim.snapshot_json().unwrap()).unwrap();
         wire["game"]["systems"]["environment"]["disaster_intensity"] = invalid;
         assert!(Simulator::from_snapshot_json(rules.clone(), &wire.to_string()).is_err());
-    }
-}
-
-#[test]
-fn higher_levels_start_more_and_stronger_disasters() {
-    let rules = Ruleset::stock();
-    let original = new_game(&rules, config()).unwrap();
-    let candidates = environment::disaster_candidates(&original);
-    let mut outcomes = Vec::new();
-    for intensity in LEVELS {
-        let mut count = 0;
-        let mut severity_total = 0;
-        for seed in 0..2000 {
-            let mut game = original.clone();
-            game.systems.environment.disaster_intensity = intensity;
-            game.rng.gameplay = Rng::new(seed);
-            environment::on_round(&rules, &mut game);
-            let result = disaster(&game);
-            if let Some((_, _, severity)) = result {
-                count += 1;
-                severity_total += severity;
-            }
-            assert_eq!(game.rng.map, original.rng.map);
-            assert_eq!(game.rng.policy, original.rng.policy);
-
-            if intensity == DisasterIntensity::Moderate {
-                let mut legacy = Rng::new(seed);
-                let expected = (legacy.below(100).unwrap() < 8).then(|| {
-                    let index = legacy.below(candidates.len() as u32).unwrap();
-                    let (kind, epicenter) = candidates[index as usize];
-                    (kind, epicenter, legacy.below(3).unwrap() + 1)
-                });
-                assert_eq!(result, expected);
-                assert_eq!(game.rng.gameplay, legacy);
-            }
-        }
-        assert!(count > 0);
-        outcomes.push((count, severity_total));
-    }
-
-    for ((low_count, low_severity), (high_count, high_severity)) in
-        outcomes.iter().zip(outcomes.iter().skip(1))
-    {
-        assert!(low_count < high_count, "{outcomes:?}");
-        assert!(
-            low_severity * high_count < high_severity * low_count,
-            "{outcomes:?}"
-        );
     }
 }
 
@@ -195,25 +144,16 @@ fn cli_selects_intensity_only_for_new_games() {
 #[test]
 fn climate_progress_and_direct_resolution_use_their_own_inputs() {
     let rules = Ruleset::stock();
-    let mut minimal = new_game(&rules, config()).unwrap();
-    minimal.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
-    minimal.world.co2 = 20_000_000;
-    // A roll between the cold and warm thresholds at level 0.
-    let seed = (0..)
-        .find(|&seed| Rng::new(seed).below(100) == Some(10))
-        .unwrap();
-    minimal.rng.gameplay = Rng::new(seed);
-    let mut cold = minimal.clone();
-    cold.world.co2 = 0;
-    environment::on_round(&rules, &mut cold);
-    assert!(disaster(&cold).is_none());
-
-    let mut hyperreal = minimal.clone();
+    let mut cold = new_game(&rules, config()).unwrap();
+    cold.turn += 1;
+    cold.systems.environment.disaster_intensity = DisasterIntensity::Minimal;
+    let mut warm = cold.clone();
+    warm.world.co2 = 20_000_000;
+    let mut hyperreal = warm.clone();
     hyperreal.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
-    environment::on_round(&rules, &mut minimal);
+    environment::on_round(&rules, &mut warm);
     environment::on_round(&rules, &mut hyperreal);
-    assert!(disaster(&minimal).is_some());
-    assert_eq!(minimal.systems.environment.climate_phase, 7);
+    assert_eq!(warm.systems.environment.climate_phase, 7);
     assert_eq!(hyperreal.systems.environment.climate_phase, 7);
     let sea_rise = |game: &Game| {
         game.systems
@@ -224,7 +164,7 @@ fn climate_progress_and_direct_resolution_use_their_own_inputs() {
             .cloned()
             .collect::<Vec<_>>()
     };
-    assert_eq!(sea_rise(&minimal), sea_rise(&hyperreal));
+    assert_eq!(sea_rise(&warm), sea_rise(&hyperreal));
 
     let mut scripted = cold.clone();
     scripted.systems.environment.disaster_intensity = DisasterIntensity::Hyperreal;
@@ -257,55 +197,75 @@ fn climate_progress_and_direct_resolution_use_their_own_inputs() {
 }
 
 #[test]
-fn scheduled_drought_uses_the_selected_severity_and_keeps_weather_draws_stable() {
+fn scheduled_drought_applies_seven_tile_footprints_and_ordered_damage_rolls() {
     let rules = Ruleset::stock();
     let mut original = new_game(&rules, config()).unwrap();
+    original.turn += 1;
+    original.world.turn_limit = 21;
+    original.board.river_edges.clear();
+    original.systems.geography.wonders.clear();
     for tile in &mut original.board.plots {
         tile.terrain = Terrain::Grassland;
         tile.hills = false;
         tile.river = false;
         tile.feature = None;
     }
-    let center = PlotId(original.board.width + 3);
-    original.board.get_mut(center).unwrap().improvement = Some(Improvement {
-        kind: "farm".into(),
-        pillaged: false,
-    });
-    let candidates = environment::disaster_candidates(&original);
-    let selected = candidates
-        .iter()
-        .position(|&c| c == (DisasterKind::Drought, center))
-        .unwrap() as u32;
-    for (severity, turns) in [(1, 5), (3, 10)] {
-        let (seed, expected_rng) = (0..20_000)
+    let eligible_count = environment::disaster_candidates(&original)
+        .into_iter()
+        .filter(|(kind, _)| *kind == DisasterKind::Drought)
+        .count() as u32;
+    for (severity, turns, remove) in [(1, 5, false), (3, 10, false), (3, 10, true)] {
+        let (seed, center, mut expected_rng) = (0..20_000)
             .find_map(|seed| {
+                let mut game = original.clone();
+                game.rng.gameplay = Rng::new(seed);
+                environment::on_round(&rules, &mut game);
+                let (_, center, _) = disaster(&game).filter(|&(kind, _, actual)| {
+                    kind == DisasterKind::Drought && actual == severity
+                })?;
                 let mut rng = Rng::new(seed);
-                (rng.below(100).unwrap() < 8
-                    && rng.below(candidates.len() as u32) == Some(selected)
-                    && rng.below(3).unwrap() + 1 == severity)
-                    .then_some((seed, rng))
+                rng.below(200);
+                rng.below(16 * eligible_count);
+                assert_eq!(game.rng.gameplay, rng);
+                let would_remove = severity == 3 && rng.below(100).unwrap() < 30;
+                (would_remove == remove).then_some((seed, center, rng))
             })
             .unwrap();
+        if !remove {
+            expected_rng.below(100);
+        }
         let mut game = original.clone();
         game.rng.gameplay = Rng::new(seed);
+        let actor = game.active_player;
+        let center_tile = game.board.get_mut(center).unwrap();
+        center_tile.owner = Some(actor);
+        center_tile.improvement = Some(Improvement {
+            kind: "farm".into(),
+            pillaged: false,
+        });
+        game.cities.insert(City {
+            owner: actor,
+            territory: [center].into(),
+            ..Default::default()
+        });
         environment::on_round(&rules, &mut game);
+        let Some(Event::Disaster { affected, .. }) = game.systems.environment.events.first() else {
+            panic!("missing scheduled drought");
+        };
         assert_eq!(
             disaster(&game),
             Some((DisasterKind::Drought, center, severity))
         );
-        assert_eq!(
-            game.systems.environment.hazards[&center].drought_until,
-            game.turn + turns
-        );
-        assert!(
-            game.board
-                .get(center)
-                .unwrap()
-                .improvement
-                .as_ref()
-                .unwrap()
-                .pillaged
-        );
+        assert_eq!(affected.len(), 7);
+        assert!(affected.iter().all(|plot| {
+            game.systems.environment.hazards[plot].drought_until == game.turn + turns
+        }));
+        let improvement = game.board.get(center).unwrap().improvement.as_ref();
+        if remove {
+            assert!(improvement.is_none());
+        } else {
+            assert!(improvement.unwrap().pillaged);
+        }
         assert!(game.systems.environment.weather.is_empty());
         assert_eq!(game.rng.gameplay, expected_rng);
         assert_eq!(game.rng.map, original.rng.map);

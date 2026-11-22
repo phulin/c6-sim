@@ -129,6 +129,7 @@ fn reactor_accident_severities_apply_distinct_damage_and_fallout_without_rng() {
         .unwrap()
         .buildings
         .install(NUCLEAR.into());
+    sim.game.systems.environment.reactor_age.insert(reactor, 11);
     let center = sim.game.cities.get(city).unwrap().plot;
     let improvement_plot = sim
         .game
@@ -257,20 +258,40 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
         .buildings
         .install(NUCLEAR.into());
     sim.game.systems.environment.reactor_age.insert(reactor, 9);
-    let trigger_seed = (0..)
-        .find(|&seed| Rng::new(seed).below(100) == Some(0))
+    sim.game.world.turn_limit = 21;
+    let opening_rng = sim.game.rng.clone();
+    environment::on_player_turn(&sim.rules, &mut sim.game, actor);
+    assert_eq!(sim.game.rng, opening_rng);
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(9));
+    assert!(environment::effective_power(&sim.rules, &sim.game, city).supplied > 0);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 4);
+
+    sim.game.turn += 1;
+    environment::on_round(&sim.rules, &mut sim.game);
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(10));
+    assert!(!air::fallout_at(&sim.game, plot));
+    sim.game.turn += 1;
+    let trigger_seed = (0..1_000)
+        .find(|&seed| {
+            let mut game = sim.game.clone();
+            game.rng.gameplay = Rng::new(seed);
+            environment::on_round(&sim.rules, &mut game);
+            game.systems.environment.events.iter().any(|event| matches!(event,
+            Event::Disaster { kind: DisasterKind::NuclearAccident, epicenter, severity: 1, .. }
+                if *epicenter == plot
+        ))
+        })
         .unwrap();
     sim.game.rng.gameplay = Rng::new(trigger_seed);
     let mut expected_rng = sim.game.rng.clone();
-    assert_eq!(expected_rng.gameplay.below(100), Some(0));
-    environment::on_player_turn(&sim.rules, &mut sim.game, actor);
+    expected_rng.gameplay.below(200);
+    environment::on_round(&sim.rules, &mut sim.game);
     assert_eq!(sim.game.rng, expected_rng);
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(10));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(11));
     assert_eq!(
         environment::effective_power(&sim.rules, &sim.game, city).supplied,
         0
     );
-    assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 5);
     assert!(
         sim.game
             .districts
@@ -279,11 +300,10 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
             .buildings
             .is_pillaged(NUCLEAR)
     );
-
-    sim.game.turn += 1;
     environment::on_player_turn(&sim.rules, &mut sim.game, actor);
     assert_eq!(sim.game.rng, expected_rng);
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(10));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(11));
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["uranium"], 4);
     let worker = add_unit(&mut sim, actor, "builder", plot);
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let order = Production::Project(RECOMMISSION.into());
@@ -301,7 +321,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
             .unwrap()
             .power[&city]
             .reactor_age,
-        Some(10)
+        Some(11)
     );
     assert!(!dirty.action_space().contains(&command));
     assert!(
@@ -323,7 +343,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     let district = sim.game.districts.get(reactor).unwrap();
     assert!(district.building_operational(NUCLEAR));
     assert!(district.buildings.is_pillaged("workshop"));
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(1));
     let restored_view = sim.decision_frame().unwrap();
     assert_eq!(
         restored_view
@@ -334,7 +354,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
             .unwrap()
             .power[&city]
             .reactor_age,
-        Some(0)
+        Some(1)
     );
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -355,7 +375,7 @@ fn direct_construction_and_conversion_start_at_zero_and_ordinary_repairs_keep_ag
     let (mut sim, actor, city, reactor, _) = fixture();
     assert_eq!(environment::reactor_age(&sim.game, city), None);
     funded_order(&mut sim, actor, city, Production::Building(NUCLEAR.into()));
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(1));
 
     sim.game.systems.environment.reactor_age.insert(reactor, 7);
     let district = sim.game.districts.get_mut(reactor).unwrap();
@@ -368,7 +388,7 @@ fn direct_construction_and_conversion_start_at_zero_and_ordinary_repairs_keep_ag
         city,
         Production::Repair(RepairTarget::District(reactor)),
     );
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(7));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(8));
     assert!(
         sim.game
             .districts
@@ -386,7 +406,7 @@ fn direct_construction_and_conversion_start_at_zero_and_ordinary_repairs_keep_ag
             building: NUCLEAR.into(),
         }),
     );
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(7));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(9));
     assert!(
         sim.game
             .districts
@@ -415,7 +435,7 @@ fn direct_construction_and_conversion_start_at_zero_and_ordinary_repairs_keep_ag
         city,
         Production::Project("convert_to_nuclear_power".into()),
     );
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(1));
     let district = sim.game.districts.get(reactor).unwrap();
     assert!(district.building_operational(NUCLEAR));
     assert!(!district.buildings.is_installed("oil_power_plant"));
