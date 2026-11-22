@@ -1611,6 +1611,12 @@ fn device_projects_reserve_shared_stock_and_spend_at_first_update() {
                 .is_err()
         );
         assert!(sim.execute(actor, order.clone()).is_err());
+        let replace = Core::SetProduction {
+            city: first,
+            production: thermonuclear.clone(),
+        };
+        assert!(!sim.decision().action_space.contains(&replace));
+        assert!(sim.execute(actor, replace).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
 
         sim.game

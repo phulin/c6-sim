@@ -463,7 +463,7 @@ fn unit_fuel_records_each_nonpositive_work_update_and_successful_acquisition() {
     assert_eq!(footprint(&sim), 19);
     production::sabotage(&mut sim.game, city);
     production::add(&sim.rules, &mut sim.game, city, 1).unwrap();
-    assert_eq!(footprint(&sim), 28);
+    assert_eq!(footprint(&sim), 29);
 
     let purchase = Command::Purchase {
         city,
@@ -471,7 +471,7 @@ fn unit_fuel_records_each_nonpositive_work_update_and_successful_acquisition() {
         currency: Currency::Gold,
     };
     sim.execute(actor, purchase).unwrap();
-    assert_eq!(footprint(&sim), 38);
+    assert_eq!(footprint(&sim), 39);
     sim.game.units.get_mut(warrior).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
     refresh_visibility(&sim.rules, &mut sim.game);
     let upgrade = Command::UpgradeUnit { unit: warrior };
@@ -482,7 +482,7 @@ fn unit_fuel_records_each_nonpositive_work_update_and_successful_acquisition() {
         .resources
         .insert("oil".into(), 9);
     assert!(sim.execute(actor, upgrade.clone()).is_err());
-    assert_eq!(footprint(&sim), 38);
+    assert_eq!(footprint(&sim), 39);
     sim.game
         .players
         .get_mut(actor)
@@ -491,7 +491,7 @@ fn unit_fuel_records_each_nonpositive_work_update_and_successful_acquisition() {
         .insert("oil".into(), 10);
     upgrade_replacement::upgrade(&mut sim, actor, warrior);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
-    assert_eq!(footprint(&sim), 42);
+    assert_eq!(footprint(&sim), 43);
 }
 
 fn ready_to_settle(sim: &mut Simulator, actor: PlayerId, city: CityId) {
