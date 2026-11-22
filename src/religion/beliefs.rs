@@ -362,32 +362,25 @@ pub(super) fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields 
             }
         }
     }
-    if benefits.includes("religious_community") {
-        let per_route: i32 = c
-            .districts
-            .iter()
-            .filter_map(|id| game.districts.get(*id))
-            .filter(|d| {
-                district_is(rules, &d.kind, "holy_site")
-                    && crate::production::district_operational(d)
-            })
-            .map(|d| 200 + 200 * d.operating_buildings().count() as i32)
-            .sum();
-        let international = game
-            .trade_routes
-            .iter()
-            .filter(|(_, route)| {
-                route.origin == city
-                    && game
-                        .cities
-                        .get(route.destination)
-                        .is_some_and(|other| other.owner != c.owner)
-            })
-            .count() as i32;
-        y.gold += per_route * international;
-    }
     y
 }
+
+/// Religious Community Gold for one international Trade Route from this city.
+pub(crate) fn religious_community_trade_gold(rules: &Ruleset, game: &Game, origin: &City) -> i32 {
+    if !FollowerBenefits::new(rules, game, origin).includes("religious_community") {
+        return 0;
+    }
+    origin
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .filter(|d| {
+            district_is(rules, &d.kind, "holy_site") && crate::production::district_operational(d)
+        })
+        .map(|d| 200 + 200 * d.operating_buildings().count() as i32)
+        .sum()
+}
+
 /// Auxiliary contextual effects used by the shared yield/economy layer.
 pub(crate) fn housing_sources(evaluation: &mut crate::query::housing::HousingEvaluator<'_, '_>) {
     use crate::query::housing::{HousingEffect, HousingSource};

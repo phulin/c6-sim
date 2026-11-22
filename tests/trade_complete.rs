@@ -949,6 +949,92 @@ fn city_economy_collects_current_route_income_once() {
 }
 
 #[test]
+fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
+    let (rules, mut game, origin, domestic, trader) = fixture(8);
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let foreign_plot = PlotId(4);
+    let foreign = city(&mut game, neighbor, foreign_plot);
+    let remembered = game.board.get(foreign_plot).unwrap().clone();
+    let player = game.players.get_mut(actor).unwrap();
+    player.known_plots.insert(foreign_plot, remembered);
+    player.civilization = "norway".into();
+    player.leader = "harald_hardrada".into();
+    let site_plot = PlotId(1);
+    let site = game.districts.insert(District {
+        city: origin,
+        kind: "holy_site".into(),
+        plot: site_plot,
+        buildings: ["shrine".into(), "stave_church".into()].into(),
+        ..Default::default()
+    });
+    let origin_city = game.cities.get_mut(origin).unwrap();
+    origin_city.districts.push(site);
+    origin_city.territory.insert(site_plot);
+    let plot = game.board.get_mut(site_plot).unwrap();
+    plot.district = Some(site);
+    plot.owner = Some(actor);
+    game.board.get_mut(PlotId(2)).unwrap().road = c6_sim::RouteTier::Railroad;
+
+    let quote_gold = |game: &Game, destination| {
+        trade::preview(&rules, game, actor, trader, destination)
+            .unwrap()
+            .yields
+            .gold
+    };
+    let international_base = quote_gold(&game, foreign);
+    let domestic_gold = quote_gold(&game, domestic);
+    assert_eq!(international_base, 450);
+
+    let faith = game.world.religions.insert(Religion {
+        founder: neighbor,
+        beliefs: ["religious_community".into()].into(),
+        ..Default::default()
+    });
+    game.players.get_mut(neighbor).unwrap().religion = Some(faith);
+    let missionary = add_unit(&mut game, neighbor, "missionary", site_plot);
+    let unit = game.units.get_mut(missionary).unwrap();
+    unit.religion = Some(faith);
+    unit.charges = 1;
+    unit.religious_strength = 100;
+    let spread = c6_sim::religion::Command::Spread {
+        unit: missionary,
+        city: origin,
+    };
+    c6_sim::religion::validate(&rules, &game, neighbor, &spread).unwrap();
+    c6_sim::religion::apply(&rules, &mut game, neighbor, spread);
+    assert_eq!(
+        c6_sim::religion::majority(game.cities.get(origin).unwrap()),
+        Some(faith)
+    );
+    assert_eq!(quote_gold(&game, domestic), domestic_gold);
+    assert_eq!(quote_gold(&game, foreign), international_base + 600);
+
+    let city_gold = |game: &Game| c6_sim::query::city_yields(&rules, game, origin).gold;
+    let before = city_gold(&game);
+    let route = start(&rules, &mut game, trader, foreign);
+    let route_gold =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap()).gold;
+    assert_eq!(route_gold(&game), international_base + 600);
+    assert_eq!(city_gold(&game), before + route_gold(&game));
+    assert_eq!(c6_sim::religion::city_yields(&rules, &game, origin).gold, 0);
+
+    let district = game.districts.get_mut(site).unwrap();
+    district.buildings.set_pillaged("stave_church", true);
+    assert_eq!(route_gold(&game), international_base + 400);
+    assert_eq!(city_gold(&game), before + route_gold(&game));
+
+    game.districts.get_mut(site).unwrap().pillaged = true;
+    assert_eq!(route_gold(&game), international_base);
+    assert_eq!(city_gold(&game), before + route_gold(&game));
+
+    let district = game.districts.get_mut(site).unwrap();
+    district.pillaged = false;
+    district.buildings.set_pillaged("stave_church", false);
+    assert_eq!(route_gold(&game), international_base + 600);
+    assert_eq!(city_gold(&game), before + route_gold(&game));
+}
+
+#[test]
 fn great_zimbabwe_counts_live_bonus_resources_within_three_hexes_of_its_origin() {
     let (rules, mut game, origin, destination, trader) = fixture(10);
     let (owner, recipient) = (PlayerId(0), PlayerId(1));

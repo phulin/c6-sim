@@ -1088,8 +1088,8 @@ fn current_worship_upkeep_applies_without_a_founded_religion_and_age_survives_ca
     let _ = a;
 }
 #[test]
-fn religious_community_routes_replace_historical_housing() {
-    let (r, mut g, a, b) = fixture();
+fn religious_community_grants_no_housing() {
+    let (r, mut g, a, _) = fixture();
     let faith = found(&r, &mut g, a);
     g.world
         .religions
@@ -1098,22 +1098,6 @@ fn religious_community_routes_replace_historical_housing() {
         .beliefs
         .insert("religious_community".into());
     assert_eq!(religion::housing(&r, &g, a), 0);
-    let trader = add_unit(&mut g, PlayerId(0), PlotId(10), "trader", None, 0);
-    g.trade_routes.insert(TradeRoute {
-        path_domains: Vec::new(),
-        owner: PlayerId(0),
-        origin: a,
-        destination: b,
-        trader,
-        path: vec![PlotId(10), PlotId(11)],
-        path_index: 0,
-        returning: false,
-        elapsed_turns: 0,
-    });
-    assert_eq!(religion::city_yields(&r, &g, a).gold, 600);
-    let route = g.trade_routes.ids().next().unwrap();
-    g.trade_routes.remove(route);
-    assert_eq!(religion::city_yields(&r, &g, a).gold, 0);
 }
 #[test]
 fn pantheon_rewards_are_atomic_and_growth_hooks_are_bonuses() {

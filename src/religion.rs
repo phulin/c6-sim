@@ -9,7 +9,7 @@ use crate::lifecycle::remove_unit;
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use beliefs::definition;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
-pub(crate) use beliefs::{housing_sources, represented_religions};
+pub(crate) use beliefs::{housing_sources, religious_community_trade_gold, represented_religions};
 pub use effects::*;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
 pub(crate) use promotions::{CondemnPlan, prepare_condemn};
@@ -1378,7 +1378,8 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
     out.retain(|cmd| validate(rules, game, actor, cmd).is_ok());
     out
 }
-/// Local follower and pantheon effects; founder income is credited separately each turn.
+/// Direct city yields from local religious effects.
+/// Religious Community Gold is reported by Trade Route yield queries.
 pub fn city_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     beliefs::city_yields(rules, game, city)
 }
