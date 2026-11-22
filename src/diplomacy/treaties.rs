@@ -237,15 +237,30 @@ fn affordable(rules: &Ruleset, game: &Game, who: PlayerId, t: &Terms, gold_cost:
                     .get(k)
                     .is_some_and(|r| r.class == crate::rules::ResourceClass::Luxury)
         })
-        && t.resources.iter().all(|(k, &n)| {
-            n > 0
-                && p.resources.get(k).copied().unwrap_or(0) >= n
-                && rules
-                    .resources
-                    .get(k)
-                    .is_some_and(|r| r.class == crate::rules::ResourceClass::Strategic)
-        })
 }
+fn strategic_offer_funded(rules: &Ruleset, game: &Game, seller: PlayerId, terms: &Terms) -> bool {
+    if terms.resources.is_empty() {
+        return true;
+    }
+    let player = game.players.get(seller).unwrap();
+    let cap = crate::ordinary_content::resource_stockpile_capacity(rules, game, seller);
+    terms.resources.iter().all(|(key, &amount)| {
+        amount <= crate::unit_economy::strategic_offer_limit(player, key, cap)
+    })
+}
+
+fn strategic_receipt_open(rules: &Ruleset, game: &Game, buyer: PlayerId, terms: &Terms) -> bool {
+    if terms.resources.is_empty() {
+        return true;
+    }
+    let player = game.players.get(buyer).unwrap();
+    let cap = crate::ordinary_content::resource_stockpile_capacity(rules, game, buyer);
+    terms
+        .resources
+        .keys()
+        .all(|key| player.available_resource(key) < cap)
+}
+
 pub(super) fn validate_proposal(
     rules: &Ruleset,
     game: &Game,
@@ -283,7 +298,11 @@ fn assess_offer(
         )
         || give.is_empty() && receive.is_empty()
         || !affordable(rules, game, actor, give, gold_costs[0])
-        || !proposal && !affordable(rules, game, target, receive, gold_costs[1])
+        || proposal && !strategic_offer_funded(rules, game, actor, give)
+        || !proposal
+            && (!affordable(rules, game, target, receive, gold_costs[1])
+                || !strategic_receipt_open(rules, game, target, give)
+                || !strategic_receipt_open(rules, game, actor, receive))
     {
         return Err("invalid or unaffordable diplomatic terms".into());
     }
@@ -625,7 +644,7 @@ pub(super) fn accept_offer(
         p.gold -= gold_cost;
         p.diplomatic_favor -= terms.diplomatic_favor;
         for (k, n) in &terms.resources {
-            *p.resources.entry(k.clone()).or_default() -= n;
+            p.resources.deduct_clamped(k, *n);
         }
         crate::congress::add_favor(game, to, terms.diplomatic_favor);
         let p = game.players.get_mut(to).unwrap();

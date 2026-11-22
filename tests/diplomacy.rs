@@ -143,7 +143,7 @@ fn offers_require_acceptance_and_gold_outlasts_shorter_directional_access() {
     assert_eq!(sim.game.players.get(a).unwrap().gold, 6000);
 }
 #[test]
-fn acceptance_rechecks_resource_and_cash_affordability() {
+fn acceptance_closes_an_offer_when_the_recipient_has_no_stockpile_room() {
     let (rules, mut game) = fixture();
     let a = PlayerId(0);
     let b = PlayerId(1);
@@ -167,11 +167,12 @@ fn acceptance_rechecks_resource_and_cash_affordability() {
             duration: 30,
         },
     );
+    let cap = c6_sim::ordinary_content::resource_stockpile_capacity(&rules, &game, b);
     game.players
-        .get_mut(a)
+        .get_mut(b)
         .unwrap()
         .resources
-        .insert("iron".into(), 0);
+        .insert("iron".into(), cap);
     let mut expected = game.clone();
     expected.systems.diplomacy.offers[0].resolved = true;
     expected.systems.diplomacy.offers[0].outcome = Some(d::OfferOutcome::Unavailable);
@@ -190,6 +191,84 @@ fn acceptance_rechecks_resource_and_cash_affordability() {
     );
     assert_eq!(game.players.get(a).unwrap().gold, 10000);
 }
+
+#[test]
+fn strategic_trade_uses_available_offer_stock_and_settles_the_accepted_quote() {
+    use c6_sim::action_space::{ActionFamily, Knowledge};
+    let (rules, mut game) = fixture();
+    let a = PlayerId(0);
+    let b = PlayerId(1);
+    let seller = game.players.get_mut(a).unwrap();
+    seller.resources.insert("iron".into(), 15);
+    seller.reserved_resources.insert("iron".into(), 6);
+    let offer_options = |game: &Game, actor, target| {
+        let observation = c6_sim::visibility::observe_with_rules(&rules, game, actor).unwrap();
+        d::action_options(&rules, &observation)
+            .into_iter()
+            .find_map(|family| match family.choices {
+                ActionFamily::NegotiatedDeal(options) if options.target == target => Some(options),
+                _ => None,
+            })
+            .expect("negotiated deal options")
+    };
+    let cap = c6_sim::ordinary_content::resource_stockpile_capacity(&rules, &game, b);
+    let recipient = game.players.get_mut(b).unwrap();
+    recipient.resources.insert("iron".into(), cap);
+    recipient.reserved_resources.insert("iron".into(), 1);
+    assert!(matches!(offer_options(&game, b, a).receive.resources["iron"].maximum, Knowledge::Known(1)));
+    let proposal = Command::Propose {
+        target: b,
+        give: Terms {
+            resources: [("iron".into(), 10)].into(),
+            ..Terms::default()
+        },
+        receive: Terms::default(),
+        duration: 30,
+    };
+    assert!(d::validate(&rules, &game, a, &proposal).is_err());
+    assert!(!offer_options(&game, a, b).contains(&proposal));
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 16);
+    assert!(offer_options(&game, a, b).contains(&proposal));
+    act(&rules, &mut game, a, proposal);
+
+    // The recipient has room for one. The accepted quantity still settles in full.
+    game.players
+        .get_mut(a)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 2);
+    act(
+        &rules,
+        &mut game,
+        b,
+        Command::Respond {
+            offer: 0,
+            accept: true,
+        },
+    );
+    let seller = game.players.get(a).unwrap();
+    assert_eq!(
+        (seller.resources["iron"], seller.reserved_resources["iron"]),
+        (0, 6)
+    );
+    let recipient = game.players.get(b).unwrap();
+    assert_eq!(
+        (
+            recipient.resources["iron"],
+            recipient.reserved_resources["iron"]
+        ),
+        (cap + 10, 1)
+    );
+    assert_eq!(
+        game.systems.diplomacy.offers[0].outcome,
+        Some(d::OfferOutcome::Accepted)
+    );
+}
+
 #[test]
 fn governors_establish_promote_and_lose_effects_when_reassigned() {
     let (rules, mut game) = fixture();

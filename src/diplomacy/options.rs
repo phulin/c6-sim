@@ -52,6 +52,9 @@ pub struct DiplomacyEligibility {
     pub budget: Knowledge<TermsBudget>,
     /// Only this actor's uncommitted domestic copies; imports cannot be re-exported.
     pub luxury_exports: BTreeMap<String, i32>,
+    /// Capacity of the observer's own strategic resource stockpile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategic_stockpile_capacity: Option<i32>,
 }
 pub(super) fn observe_eligibility(
     rules: &Ruleset,
@@ -184,6 +187,9 @@ pub(super) fn observe_eligibility(
             .collect(),
         budget: Knowledge::Unknown,
         luxury_exports: crate::resources::luxury_export_capacity(rules, game, actor),
+        strategic_stockpile_capacity: Some(crate::ordinary_content::resource_stockpile_capacity(
+            rules, game, actor,
+        )),
     }
 }
 /// Rules-aware projection publishes the observer's economy and payable levy quotes.
@@ -806,16 +812,19 @@ fn deal_options(
         };
     }
     for (key, resource) in &rules.resources {
-        let own = o.player.resources.get(key).copied().unwrap_or(0).max(0);
         match resource.class {
             crate::rules::ResourceClass::Strategic => {
+                let cap = v.eligibility.strategic_stockpile_capacity;
+                let own =
+                    crate::unit_economy::strategic_offer_limit(&o.player, key, cap.unwrap_or(0));
                 give.resources.insert(key.clone(), amount(own));
-                receive.resources.insert(
-                    key.clone(),
+                let incoming = cap.map_or(
                     Amount {
                         maximum: Knowledge::Unknown,
                     },
+                    |cap| amount(cap.saturating_sub(o.player.available_resource(key))),
                 );
+                receive.resources.insert(key.clone(), incoming);
             }
             crate::rules::ResourceClass::Luxury => {
                 give.luxuries.insert(

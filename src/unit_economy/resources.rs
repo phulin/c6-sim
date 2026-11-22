@@ -1,7 +1,7 @@
 //! Recurring strategic income from connected deposits and active sources.
 use crate::{
     ids::PlayerId,
-    model::{Game, Key},
+    model::{Game, Key, Player},
     modifier::strategic_resource_policy_income,
     ordinary_content::{self, BuildingEffect, WonderEffect},
     resources::owned_revealed_deposit,
@@ -176,5 +176,15 @@ pub(crate) fn trim_stockpile(rules: &Ruleset, game: &mut Game, actor: PlayerId) 
                 }
             }
         }
+    }
+}
+
+/// The owner can offer no more than available stock or a positive configured capacity.
+pub(crate) fn strategic_offer_limit(player: &Player, key: &str, cap: i32) -> i32 {
+    let available = player.available_resource(key).max(0);
+    if cap > 0 {
+        available.min(cap)
+    } else {
+        available
     }
 }
