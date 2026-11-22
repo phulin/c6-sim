@@ -1,10 +1,12 @@
 use c6_sim::{
+    capital::CapitalIdentity,
     city_economy,
     civilization::CivilizationSelection,
     diplomacy,
     engine::{self, GameEvent},
     environment,
     espionage::{self, Mission, MissionState, Spy},
+    geography::ContinentId,
     hex::{Board, Hex},
     ids::{CityId, PlayerId, PlotId},
     model::{
@@ -107,6 +109,220 @@ fn select_wonder(rules: &Ruleset, game: &mut Game, city: CityId, kind: &str, plo
     };
     production::select(rules, game, city, wonder).unwrap();
     production::add(rules, game, city, rules.wonders[kind].cost).unwrap();
+}
+
+#[test]
+fn casa_de_contratacion_follows_the_current_owner_and_original_capital() {
+    let (rules, mut game) = fixture();
+    let key = "casa_de_contratacion";
+    let home = city(&mut game, OWNER, 4, 4);
+    let host = city(&mut game, OWNER, 9, 4);
+    let foreign = city(&mut game, OWNER, 15, 4);
+    let rival_home = city(&mut game, RIVAL, 12, 1);
+    let rival_foreign = city(&mut game, RIVAL, 16, 1);
+    for (city, continent) in [
+        (home, 0),
+        (host, 0),
+        (foreign, 1),
+        (rival_home, 1),
+        (rival_foreign, 0),
+    ] {
+        game.systems
+            .geography
+            .continents
+            .insert(game.cities.get(city).unwrap().plot, ContinentId(continent));
+    }
+    let player = game.players.get_mut(OWNER).unwrap();
+    player.capital = Some(foreign);
+    player.capital_identity = Some(CapitalIdentity {
+        first_founded_plot: game.cities.get(home).unwrap().plot,
+        domination_city: home,
+    });
+    player.technologies.insert("cartography".into());
+    for (owner, city, kind) in [
+        (OWNER, home, diplomacy::GovernorKind::Victor),
+        (OWNER, foreign, diplomacy::GovernorKind::Reyna),
+        (RIVAL, rival_foreign, diplomacy::GovernorKind::Victor),
+    ] {
+        game.players.get_mut(owner).unwrap().governor_titles += 1;
+        let command = diplomacy::Command::AppointGovernor { kind, city };
+        diplomacy::validate(&rules, &game, owner, &command).unwrap();
+        diplomacy::apply(&rules, &mut game, owner, command);
+        assert!(diplomacy::established_governor(&game, city).is_none());
+        game.cities.get_mut(city).unwrap().modifiers.push(Modifier {
+            target: Target::City,
+            condition: Condition::Always,
+            effect: Effect::FlatYields(Yields {
+                gold: 137,
+                faith: 137,
+                ..Yields::ZERO
+            }),
+        });
+    }
+    let bonus = Yields {
+        gold: 15,
+        production: 15,
+        faith: 15,
+        ..Yields::ZERO
+    };
+    let mut legacy = rules.clone();
+    let definition = legacy.wonders.get_mut(key).unwrap();
+    definition.modifier_rules.clear();
+    definition
+        .effects
+        .push(WonderEffect::GovernorForeignContinentPercent(bonus));
+    let check_yields = |game: &Game, expected| {
+        for (city, percent) in [home, foreign, rival_foreign].into_iter().zip(expected) {
+            assert_eq!(
+                ordinary_content::city_yield_percent(&rules, game, city),
+                percent
+            );
+            assert_eq!(
+                query::city_yields(&rules, game, city),
+                query::city_yields(&legacy, game, city)
+            );
+        }
+    };
+
+    let plaza = plot(&game, 10, 4);
+    district(&mut game, host, plaza, "government_plaza", &[]);
+    let site = plot(&game, 11, 4);
+    claim(&mut game, host, site);
+    select_wonder(&rules, &mut game, host, key, site);
+    check_yields(&game, [Yields::ZERO; 3]);
+    let title_totals =
+        |game: &Game| [OWNER, RIVAL].map(|id| game.players.get(id).unwrap().governor_titles);
+    let [owner_titles, rival_titles] = title_totals(&game);
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+    let completion = game.flow.pending_events.pop_back().unwrap();
+    ordinary_content::on_event(&rules, &mut game, &completion);
+    ordinary_content::on_event(&rules, &mut game, &completion);
+    assert_eq!(title_totals(&game), [owner_titles + 3, rival_titles]);
+    assert!(diplomacy::established_governor(&game, foreign).is_none());
+    check_yields(&game, [Yields::ZERO, bonus, Yields::ZERO]);
+    let grant = wonder_modifiers(&rules, &game, Recipient::City(foreign))
+        .next()
+        .unwrap();
+    assert_eq!(
+        (grant.wonder, grant.city, grant.rule_index),
+        (key, host, Some(0))
+    );
+    game.turn += diplomacy::GovernorKind::Reyna.establishment();
+    assert!(diplomacy::established_governor(&game, foreign).is_some());
+    check_yields(&game, [Yields::ZERO, bonus, Yields::ZERO]);
+
+    engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();
+    check_yields(&game, [Yields::ZERO, Yields::ZERO, bonus]);
+    assert_eq!(
+        ordinary_content::city_yield_percent(&rules, &game, host),
+        Yields::ZERO
+    );
+    assert_eq!(title_totals(&game), [owner_titles + 3, rival_titles]);
+}
+
+#[test]
+fn amundsen_scott_counts_snow_in_each_recipient_citys_nearby_territory() {
+    let (rules, mut game) = fixture();
+    let key = "amundsen_scott_research_station";
+    let host = city(&mut game, OWNER, 5, 4);
+    let target = city(&mut game, OWNER, 13, 4);
+    let rival = city(&mut game, RIVAL, 17, 1);
+    let lab = plot(&game, 6, 4);
+    district(&mut game, host, lab, "campus", &["research_lab"]);
+    let site = plot(&game, 7, 4);
+    claim(&mut game, host, site).terrain = Terrain::Snow;
+    game.players
+        .get_mut(OWNER)
+        .unwrap()
+        .civics
+        .insert("rapid_deployment".into());
+    select_wonder(&rules, &mut game, host, key, site);
+    assert_eq!(
+        ordinary_content::city_yield_percent(&rules, &game, target),
+        Yields::ZERO
+    );
+    assert!(engine::complete_city_production(
+        &rules,
+        &mut game,
+        host,
+        &mut Vec::new()
+    ));
+
+    for (q, r) in [(12, 4), (13, 3), (13, 5), (16, 4), (17, 4)] {
+        let tile = plot(&game, q, r);
+        claim(&mut game, target, tile).terrain = Terrain::Snow;
+    }
+    let unassigned = plot(&game, 14, 4);
+    game.board.get_mut(unassigned).unwrap().terrain = Terrain::Snow;
+    let base = Yields {
+        science: 20,
+        production: 10,
+        ..Yields::ZERO
+    };
+    let mut legacy = rules.clone();
+    let definition = legacy.wonders.get_mut(key).unwrap();
+    definition.modifier_rules.clear();
+    definition.effects.push(WonderEffect::SnowScienceProduction);
+    let check_yields = |game: &Game, target_percent| {
+        for (city, percent) in [
+            (host, base),
+            (target, target_percent),
+            (rival, Yields::ZERO),
+        ] {
+            assert_eq!(
+                ordinary_content::city_yield_percent(&rules, game, city),
+                percent
+            );
+            assert_eq!(
+                query::city_yields(&rules, game, city),
+                query::city_yields(&legacy, game, city)
+            );
+        }
+    };
+
+    check_yields(&game, base);
+    claim(&mut game, target, unassigned);
+    check_yields(&game, base + base);
+    let grants: Vec<_> = wonder_modifiers(&rules, &game, Recipient::City(target)).collect();
+    assert_eq!(grants.len(), 2);
+    for (index, grant) in grants.iter().enumerate() {
+        assert_eq!(
+            (grant.wonder, grant.city, grant.rule_index),
+            (key, host, Some(index))
+        );
+        assert_eq!(grant.adjustments.percent.yields, base);
+    }
+    game.board.get_mut(unassigned).unwrap().terrain = Terrain::Tundra;
+    check_yields(&game, base);
+}
+
+#[test]
+fn territory_terrain_conditions_require_a_city_and_positive_minimum() {
+    let (mut rules, game) = fixture();
+    for (recipient, minimum) in [(RecipientKind::Plot, 5), (RecipientKind::City, 0)] {
+        let definition = rules
+            .wonders
+            .get_mut("amundsen_scott_research_station")
+            .unwrap();
+        definition.modifier_rules = vec![Rule {
+            recipient,
+            conditions: vec![RecipientCondition::CityTerritoryTerrain {
+                terrain: Terrain::Snow,
+                radius: 3,
+                minimum,
+            }],
+            operations: vec![Operation::AddPercent(Value::Science(20))],
+        }];
+        assert_eq!(
+            c6_sim::validation::validate_game(&rules, &game),
+            Err("modifier territory terrain condition requires a city recipient and a positive minimum".into())
+        );
+    }
 }
 
 fn select_statue_of_liberty(rules: &Ruleset, game: &mut Game, host: CityId) -> PlotId {

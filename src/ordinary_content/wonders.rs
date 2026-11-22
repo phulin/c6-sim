@@ -92,14 +92,35 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             ],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                SnowScienceProduction,
-                GreatPeople {
-                    class: crate::culture::Class::Scientist,
-                    points: 500,
+            effects: vec![GreatPeople {
+                class: crate::culture::Class::Scientist,
+                points: 500,
+            }],
+            modifier_rules: vec![
+                Rule {
+                    recipient: RecipientKind::City,
+                    conditions: vec![RecipientCondition::SameOwner],
+                    operations: vec![
+                        AddPercent(Value::Science(20)),
+                        AddPercent(Value::Production(10)),
+                    ],
+                },
+                Rule {
+                    recipient: RecipientKind::City,
+                    conditions: vec![
+                        RecipientCondition::SameOwner,
+                        RecipientCondition::CityTerritoryTerrain {
+                            terrain: crate::model::Terrain::Snow,
+                            radius: 3,
+                            minimum: 5,
+                        },
+                    ],
+                    operations: vec![
+                        AddPercent(Value::Science(20)),
+                        AddPercent(Value::Production(10)),
+                    ],
                 },
             ],
-            modifier_rules: Vec::new(),
             grants: vec![],
         },
         WonderRule {
@@ -237,14 +258,23 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, AdjacentDistrict("government_plaza".into())],
             housing: 0,
             amenities: 0,
-            effects: vec![
-                GovernorForeignContinentPercent(y(0, 15, 15, 0, 0, 15)),
-                GreatPeople {
-                    class: crate::culture::Class::Merchant,
-                    points: 300,
-                },
-            ],
-            modifier_rules: Vec::new(),
+            effects: vec![GreatPeople {
+                class: crate::culture::Class::Merchant,
+                points: 300,
+            }],
+            modifier_rules: vec![Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![
+                    RecipientCondition::SameOwner,
+                    RecipientCondition::City(CityCondition::Governor),
+                    RecipientCondition::ForeignContinentFromOriginalCapital,
+                ],
+                operations: vec![
+                    AddPercent(Value::Gold(15)),
+                    AddPercent(Value::Production(15)),
+                    AddPercent(Value::Faith(15)),
+                ],
+            }],
             grants: vec![GovernorTitles(3)],
         },
         WonderRule {

@@ -4,7 +4,7 @@ use crate::{
     civilization::{ContentKind, infrastructure},
     hex::Board,
     ids::{CityId, DistrictId, PlayerId, PlotId},
-    model::{City, Feature, Game, Key, Plot},
+    model::{City, Feature, Game, Key, Plot, Terrain},
     ordinary_content::{
         BuildingEffect, CityCondition, PolicyEffect, active_policy_definitions, city_condition,
         operating_building_definitions,
@@ -54,6 +54,12 @@ pub enum RecipientCondition {
     Fact(Condition),
     /// A condition on the recipient city itself, including its operating infrastructure.
     City(CityCondition),
+    /// Counts terrain in the recipient city's territory within radius of its center.
+    CityTerritoryTerrain {
+        terrain: Terrain,
+        radius: u32,
+        minimum: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -385,6 +391,27 @@ impl<'a> RecipientFacts<'a> {
                     .is_some_and(|(city, home)| city != home)
             }
             RecipientCondition::City(condition) => self.matches_city(game, condition),
+            RecipientCondition::CityTerritoryTerrain {
+                terrain,
+                radius,
+                minimum,
+            } => {
+                self.kind == RecipientKind::City
+                    && self
+                        .city
+                        .territory
+                        .iter()
+                        .filter(|&&plot| {
+                            game.board.get(plot).is_some_and(|p| p.terrain == *terrain)
+                                && game
+                                    .board
+                                    .distance(self.city.plot, plot)
+                                    .is_some_and(|distance| distance <= *radius)
+                        })
+                        .take(*minimum as usize)
+                        .count()
+                        == *minimum as usize
+            }
             RecipientCondition::Fact(Condition::Terrain(terrain)) => {
                 self.plot.is_some_and(|plot| plot.terrain == *terrain)
             }

@@ -785,6 +785,10 @@ fn validate_city_or_plot_condition(
                 && crate::ordinary_content::city_condition_references_valid(rules, condition),
             "modifier condition requires a city recipient and known district and building keys",
         ),
+        RecipientCondition::CityTerritoryTerrain { minimum, .. } => require(
+            recipient == RecipientKind::City && *minimum > 0,
+            "modifier territory terrain condition requires a city recipient and a positive minimum",
+        ),
         _ => Ok(()),
     }
 }
