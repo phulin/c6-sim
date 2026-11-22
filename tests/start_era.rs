@@ -278,17 +278,6 @@ fn custom_score_limit_counts_from_the_opening_turn() {
         },
     )
     .unwrap();
-    let session = sim.game.systems.congress.session.as_ref().unwrap();
-    assert_eq!(session.opened, 196);
-    for agenda in 0..session.agenda.len() {
-        sim.execute(
-            ACTOR,
-            Command::System(c6_sim::systems::SystemCommand::Congress(
-                c6_sim::congress::Command::Abstain { agenda },
-            )),
-        )
-        .unwrap();
-    }
     sim.execute(ACTOR, Command::EndTurn).unwrap();
     assert_eq!(sim.game.turn, 197);
     assert_eq!(sim.game.world.era, StartEra::Renaissance.era());
@@ -518,4 +507,38 @@ fn later_starts_count_completed_research_in_plot_prices_and_block_past_wonders()
         city_economy::tile_purchase_cost(&sim.rules, &sim.game, city, plot),
         Some(gold * 100)
     );
+}
+
+#[test]
+fn renaissance_start_waits_for_the_first_regular_congress_at_each_game_speed() {
+    let rules = Ruleset::stock();
+    for (speed, interval) in [
+        (GameSpeed::Online, 20),
+        (GameSpeed::Quick, 25),
+        (GameSpeed::Standard, 30),
+        (GameSpeed::Epic, 40),
+        (GameSpeed::Marathon, 60),
+    ] {
+        let mut game = fixture(
+            &rules,
+            GameConfig {
+                start_era: StartEra::Renaissance,
+                game_speed: speed,
+                ..GameConfig::default()
+            },
+            ("rome", "trajan"),
+        )
+        .unwrap();
+        assert!(game.systems.congress.session.is_none(), "{speed:?}");
+        let first_due = game.turn + interval - 1;
+        game.turn = first_due - 1;
+        c6_sim::congress::on_round(&rules, &mut game);
+        assert!(game.systems.congress.session.is_none(), "{speed:?}");
+        game.turn = first_due;
+        c6_sim::congress::on_round(&rules, &mut game);
+        assert_eq!(
+            game.systems.congress.session.as_ref().unwrap().opened,
+            first_due
+        );
+    }
 }

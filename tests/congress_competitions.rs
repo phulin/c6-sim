@@ -32,7 +32,7 @@ fn fixture_with_speed(game_speed: GameSpeed) -> (Ruleset, Game) {
         },
     )
     .unwrap();
-    game.turn = 20;
+    game.turn = 30;
     game.world.era = Era::Information;
     for actor in [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)] {
         let plot = game
@@ -260,7 +260,7 @@ fn every_ordinary_category_schedules_and_waits_for_external_ballots() {
 
 #[test]
 fn competition_awards_on_the_round_before_the_next_regular_session() {
-    for (speed, interval, ballot_delay) in [(GameSpeed::Standard, 30, 0), (GameSpeed::Quick, 21, 2)]
+    for (speed, interval, ballot_delay) in [(GameSpeed::Standard, 30, 0), (GameSpeed::Quick, 25, 2)]
     {
         let (rules, mut game) = fixture_with_speed(speed);
         let actor = PlayerId(0);

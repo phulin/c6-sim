@@ -313,9 +313,29 @@ fn session_complete(game: &Game) -> bool {
             .all(|p| s.agenda.iter().all(|a| a.ballots.contains_key(p)))
     })
 }
+fn regular_session_interval(game: &Game) -> u32 {
+    match crate::environment::speed_percent(game) {
+        50 => 20,
+        67 => 25,
+        100 => 30,
+        150 => 40,
+        300 => 60,
+        _ => scaled_turns(game, 30),
+    }
+}
+
+fn first_regular_session_turn(game: &Game) -> u32 {
+    let opening = game
+        .world
+        .start_era
+        .opening_turn_at_speed_percent(crate::environment::speed_percent(game));
+    // The opening round counts as the first pass of the Congress clock.
+    opening.saturating_add(regular_session_interval(game).saturating_sub(1))
+}
+
 fn next_regular_session_turn(game: &Game) -> Option<u32> {
     let opened = game.systems.congress.last_session;
-    (opened != 0).then(|| opened.saturating_add(scaled_turns(game, 30)))
+    (opened != 0).then(|| opened.saturating_add(regular_session_interval(game)))
 }
 
 fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
@@ -329,7 +349,7 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         })
         .collect();
     let s = game.systems.congress.session.take().unwrap();
-    // Without a recorded regular opening, Congress is already due.
+    // A scored competition needs the next session date from a real opening.
     let scored_deadline = next_regular_session_turn(game)
         .map(|next| next.saturating_sub(1))
         .filter(|deadline| *deadline > game.turn);
@@ -604,7 +624,8 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     if session_complete(game) {
         events.extend(resolve(rules, game));
     }
-    let due = next_regular_session_turn(game).is_none_or(|next| game.turn >= next);
+    let due = game.turn
+        >= next_regular_session_turn(game).unwrap_or_else(|| first_regular_session_turn(game));
     if game.systems.congress.session.is_none() && due && game.world.era >= Era::Medieval {
         let agenda = regular_agenda(rules, game);
         if !agenda.is_empty() {

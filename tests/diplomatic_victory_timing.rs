@@ -290,14 +290,15 @@ fn a_due_competition_pays_its_prizes_before_the_incoming_majors_victory_check() 
     {
         let mut sim = fixture(enabled);
         sim.game.world.era = Era::Industrial;
+        sim.game.turn = 29;
         set_points(&mut sim, A, starting_points);
         sim.game.systems.congress.scored.push(ScoredCompetition {
             kind: ScoredKind::ClimateAccords,
-            opened: 1,
-            deadline: 2,
+            opened: 29,
+            deadline: 30,
             members: vec![A, B, C],
             scores: [(A, 1_000), (B, 500), (C, 0)].into(),
-            last_scored_turn: 1,
+            last_scored_turn: 29,
             resolved: false,
         });
         end_first_turn(&mut sim, A);
@@ -317,7 +318,7 @@ fn a_due_competition_pays_its_prizes_before_the_incoming_majors_victory_check() 
             rival_favor + 50
         );
         let new_session = sim.game.systems.congress.session.as_ref().unwrap();
-        assert_eq!(new_session.opened, 2);
+        assert_eq!(new_session.opened, 30);
         assert!(
             new_session
                 .agenda

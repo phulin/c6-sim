@@ -69,7 +69,11 @@ impl StartEra {
     }
 
     pub(crate) fn opening_turn(self, speed: GameSpeed) -> u32 {
-        1 + (self.profile().standard_turn - 1) * speed.percent() / 100
+        self.opening_turn_at_speed_percent(speed.percent())
+    }
+
+    pub(crate) fn opening_turn_at_speed_percent(self, speed_percent: u32) -> u32 {
+        1 + (self.profile().standard_turn - 1).saturating_mul(speed_percent) / 100
     }
 
     pub(crate) fn city(self, capital: bool) -> FoundingProfile {
