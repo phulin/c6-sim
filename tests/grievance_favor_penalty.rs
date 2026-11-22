@@ -130,7 +130,7 @@ fn grievance_deduction_composes_with_favor_income_and_nobel_scoring() {
     systems::on_player_turn(&rules, &mut game, OWNER);
 
     game.turn += 1;
-    add_grievances(&mut game, FIRST, OWNER, 50, "further transgression");
+    add_grievances(&mut game, FIRST, OWNER, 100, "further transgression");
     assert_eq!(settle_favor(&rules, &mut game), 0);
 
     game.turn += 1;

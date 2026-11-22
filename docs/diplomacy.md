@@ -44,7 +44,7 @@ Spies travel, establish networks, conduct offensive missions and counterspy. Ins
 
 ## World Congress
 
-Recurring Diplomatic Favor falls by one point at 250 net Grievances owed to other living major civilizations, then by one more per 50, up to ten points. Grievances a player holds against any of those civilizations offset the total.
+Recurring Diplomatic Favor falls by one point at 250 net Grievances owed to other living major civilizations, then by one more per 50, up to ten points. Grievances a player holds against any of those civilizations offset the total. The round also deducts one Diplomatic Favor per three whole CO₂ a civilization emitted above the average, up to twenty Favor. The average uses the signed change in cumulative CO₂ across all living major civilizations, including Carbon Recapture credits.
 
 Ordinary sessions start in the Medieval World Era, with a speed-scaled cadence. External policies pick sides, targets, vote counts or abstention. The first vote is free and additional votes cost Diplomatic Favor. An unanswered required ballot blocks ending the player's turn. Sessions can span activations. Active resolutions alter real rules until expiry, including costs, yields, policy slots, pressure, diplomatic effects and eligibility. Matching a winning outcome and target can award a Diplomatic Victory Point. Modern sessions can vote to add or remove victory points. [World Congress reference](https://civilization.fandom.com/wiki/World_Congress_(Civ6))
 

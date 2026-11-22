@@ -596,6 +596,7 @@ fn award_round_favor(rules: &Ruleset, game: &mut Game) -> bool {
 }
 
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    crate::environment::sample_carbon_round(game);
     let mut events = emergency_round(rules, game);
     let new_favor_round = award_round_favor(rules, game);
     let previous_slots: Vec<_> = majors(game)
@@ -651,38 +652,21 @@ pub fn on_player_turn(_rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec
     }
     vec![]
 }
-/// Public post-May-2020 profile: one favor per three displayed pollution units
-/// above the mean of living major civilizations, capped at twenty.
+/// One Diplomatic Favor per three whole CO₂ above this round's average, capped at twenty.
 pub fn pollution_favor_penalty(game: &Game, actor: PlayerId) -> i32 {
-    let players = majors(game);
-    if players.is_empty() {
-        return 0;
-    }
-    let total: i64 = players
-        .iter()
-        .map(|id| {
-            i64::from(
-                game.systems
-                    .environment
-                    .emissions
-                    .get(id)
-                    .copied()
-                    .unwrap_or(0),
-            )
+    (round_carbon_excess(game, actor).max(0) / 3).min(20) as i32
+}
+
+fn round_carbon_excess(game: &Game, actor: PlayerId) -> i64 {
+    crate::environment::carbon_round_sample(game)
+        .filter(|sample| sample.turn == game.turn)
+        .and_then(|sample| {
+            sample
+                .changes
+                .get(&actor)
+                .map(|change| change.saturating_sub(sample.mean))
         })
-        .sum();
-    let mean = total / players.len() as i64;
-    ((i64::from(
-        game.systems
-            .environment
-            .emissions
-            .get(&actor)
-            .copied()
-            .unwrap_or(0),
-    ) - mean)
-        .max(0)
-        / 3000)
-        .min(20) as i32
+        .unwrap_or_default()
 }
 pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
     let mut out = vec![];
