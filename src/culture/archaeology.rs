@@ -171,9 +171,9 @@ pub fn site_revealed(game: &Game, actor: PlayerId, plot: PlotId) -> bool {
 }
 
 pub(super) fn site_kind_for_plot(plot: &Plot) -> Option<SiteKind> {
-    if crate::query::is_water(plot) {
+    if crate::query::is_navigable_water(plot) {
         Some(SiteKind::Shipwreck)
-    } else if plot.terrain != Terrain::Mountain {
+    } else if crate::query::is_passable_land(plot) {
         Some(SiteKind::Antiquity)
     } else {
         None

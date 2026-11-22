@@ -425,8 +425,11 @@ fn activation(
             }
             true
         }
-        PersonEffect::Spawn{unit,..}=>rules.units.get(unit).zip(o.known_tiles.get(&plot)).is_some_and(|(u,t)|u.domain==if crate::query::is_water(t){Domain::Sea}else{Domain::Land}),
-        PersonEffect::NavalMelee=>o.known_tiles.get(&plot).is_some_and(crate::query::is_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
+        PersonEffect::Spawn { unit, .. } => o.known_tiles.get(&plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
+            tile.feature != Some(Feature::Ice)
+                && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
+        }),
+        PersonEffect::NavalMelee=>o.known_tiles.get(&plot).is_some_and(query::is_navigable_water)&&rules.units.values().any(|u|u.class==UnitClass::NavalMelee),
         PersonEffect::Relic=>matches!(t,Target::Slot(s) if view.slots.contains(s)&&accepts(s,WorkKind::Relic)&&free_slot(view,s)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city.and_then(|c|city(o,c)).is_some(),
         PersonEffect::DistrictBonus{..}=>district(rules,o,t,"").is_some(),
@@ -622,6 +625,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             }
             let water = crate::query::is_water(t) && !deck_edge;
             if t.terrain == Terrain::Mountain
+                || t.feature == Some(Feature::Ice)
                 || water
                     && d.class != Class::Admiral
                     && !o.player.technologies.contains("shipbuilding")

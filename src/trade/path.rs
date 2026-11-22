@@ -33,7 +33,13 @@ fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
         })
 }
 fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> &'static [bool] {
-    if crate::bridges::deck(rules, game, plot) {
+    if game
+        .board
+        .get(plot)
+        .is_some_and(|p| p.feature == Some(Feature::Ice))
+    {
+        &[]
+    } else if crate::bridges::deck(rules, game, plot) {
         &[false, true]
     } else if water(game, plot) {
         &[true]

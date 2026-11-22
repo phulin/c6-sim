@@ -624,6 +624,7 @@ pub fn can_move(rules: &Ruleset, game: &Game, actor: PlayerId, person: u32, to: 
             .is_some_and(|a| a.visible.contains(&to))
         && game.board.get(to).is_some_and(|t| {
             t.terrain != Terrain::Mountain
+                && t.feature != Some(Feature::Ice)
                 && (deck_edge || person_terrain_access(game, p, t))
                 && (!admiral
                     || crate::query::is_water(t)
@@ -933,8 +934,11 @@ pub(super) fn can_activate(
             }
             true
         }
-        PersonEffect::Spawn{unit,..}=>rules.units.contains_key(unit)&&game.board.get(plot).is_some_and(|t|rules.units[unit].domain==if crate::query::is_water(t){Domain::Sea}else{Domain::Land}),
-        PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(crate::query::is_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
+        PersonEffect::Spawn { unit, .. } => game.board.get(plot).zip(rules.units.get(unit)).is_some_and(|(tile, definition)| {
+            tile.feature != Some(Feature::Ice)
+                && definition.domain == if query::is_water(tile) { Domain::Sea } else { Domain::Land }
+        }),
+        PersonEffect::NavalMelee=>game.board.get(plot).is_some_and(query::is_navigable_water)&&naval_melee_gift(rules, game.players.get(actor).unwrap()).is_some(),
         PersonEffect::Relic=>game.systems.culture.works.iter().filter(|w|w.kind==WorkKind::Relic).count()<24&&matches!(target,Target::Slot(s) if slot_valid(game,actor,s,WorkKind::Relic)&&free(game,s)),
         PersonEffect::Housing(_)|PersonEffect::Amenities(_)|PersonEffect::ExtraDistrict|PersonEffect::CityBonus{..}=>target_city(game,target).is_some_and(|c|owned(game,actor,c)),
         PersonEffect::DistrictBonus{..}=>target_district(rules,game,target,"").is_some_and(|i|game.districts.get(i).is_some_and(|d|owned(game,actor,d.city))),

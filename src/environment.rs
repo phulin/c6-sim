@@ -205,6 +205,9 @@ pub struct State {
     pub eras: BTreeMap<PlayerId, PlayerEra>,
     pub events: Vec<Event>,
     pub climate_phase: u8,
+    /// Future thaw dates for temporary Ice. Permanent Ice has no entry.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ice_melt_phases: BTreeMap<PlotId, u8>,
     pub world_era_started: u32,
     /// The round at which the current World Era's announced countdown ends.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1128,6 +1131,58 @@ fn resolve_disaster_footprint(
         affected,
     });
 }
+fn plan_ice_melt(game: &mut Game) {
+    const ICE_MELT_SALT: u64 = 0xc07a_441d_c41e_28db;
+    const CUMULATIVE_MELT_PERCENT: [usize; 7] = [10, 20, 30, 40, 55, 70, 85];
+    let seed = game.map_seed.unwrap_or(game.seed);
+    let ice = |plot| game.board.get(plot).unwrap().feature == Some(Feature::Ice);
+    let mut ranked: Vec<_> = game
+        .board
+        .ids()
+        .filter(|&plot| ice(plot))
+        .map(|plot| {
+            let neighbors = game
+                .board
+                .neighbors(plot)
+                .into_iter()
+                .filter(|&p| ice(p))
+                .count();
+            (
+                neighbors,
+                mix_u64(hazard_hash(seed, plot) ^ ICE_MELT_SALT),
+                plot,
+            )
+        })
+        .collect();
+    // Start with the exposed edges of the ice field, breaking ties by map seed.
+    ranked.sort_unstable();
+    let mut start = 0;
+    let melt_phases = &mut game.systems.environment.ice_melt_phases;
+    for (i, percent) in CUMULATIVE_MELT_PERCENT.into_iter().enumerate() {
+        let end = ranked.len() * percent / 100;
+        melt_phases.extend(
+            ranked[start..end]
+                .iter()
+                .map(|&(_, _, plot)| (plot, i as u8 + 1)),
+        );
+        start = end;
+    }
+}
+
+fn melt_ice(game: &mut Game, phase: u8) {
+    game.systems
+        .environment
+        .ice_melt_phases
+        .retain(|&plot, &mut melt_phase| {
+            if melt_phase <= phase {
+                game.board.get_mut(plot).unwrap().feature = None;
+                false
+            } else {
+                true
+            }
+        });
+}
+
 fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
     let mut affected = Vec::new();
     let ids: Vec<_> = game
@@ -1280,6 +1335,10 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     advance_weather(rules, game);
     let phase = climate_phase_for_emissions(game);
     if phase > game.systems.environment.climate_phase {
+        if game.systems.environment.climate_phase == 0 {
+            plan_ice_melt(game);
+        }
+        melt_ice(game, phase);
         for level in game.systems.environment.climate_phase + 1..=phase {
             sea_rise(rules, game, level);
         }
@@ -1411,8 +1470,19 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     }) {
         return Err("invalid pending environment reward".into());
     }
-    if game.systems.environment.climate_phase > 7 {
+    if state.climate_phase > 7 {
         return Err("invalid climate phase".into());
+    }
+    if state.ice_melt_phases.iter().any(|(&plot, &phase)| {
+        state.climate_phase == 0
+            || phase <= state.climate_phase
+            || phase > 7
+            || game
+                .board
+                .get(plot)
+                .is_none_or(|tile| tile.feature != Some(Feature::Ice))
+    }) {
+        return Err("invalid sea ice melt phase".into());
     }
     if let Some(turn) = state.world_era_transition_turn {
         let (window, warning) = world_era_timing(game);

@@ -1244,6 +1244,7 @@ fn district_placement<'a>(
                 && p.district.is_none()
                 && p.wonder.is_none()
                 && p.terrain != TileTerrain::Mountain
+                && p.feature != Some(Feature::Ice)
                 && !map.natural_wonders.contains(&plot)
                 && p.resource.as_ref().is_none_or(|key| {
                     rules.resources.get(key).is_none_or(|resource| {
@@ -1543,6 +1544,7 @@ fn wonder_placement(
                 && p.district.is_none()
                 && p.wonder.is_none()
                 && (p.terrain != TileTerrain::Mountain || mountain)
+                && p.feature != Some(Feature::Ice)
                 && !map.natural_wonders.contains(&plot)
         }),
         "invalid wonder placement",
@@ -2364,10 +2366,10 @@ fn deployment_slot(
             && match d.domain {
                 Domain::Land => land_deployment_terrain(p),
                 Domain::Sea => {
-                    super::is_water(p)
+                    super::is_navigable_water(p)
                         || p.city.is_some()
                             && map.any(map.geometry.neighbors(plot), |id| {
-                                map.check(id, super::is_water)
+                                map.check(id, super::is_navigable_water)
                             }) == Check::Yes
                 }
                 Domain::Air => unreachable!("aircraft use base slots"),
@@ -2428,20 +2430,21 @@ impl<'a> GreatPersonPlacement<'a> {
         adjacent.sort_unstable();
         if admiral {
             let mut harbors: Vec<_> = deployment_district_plots(rules, city, &self.map, "harbor")
-                .map(|plot| (plot, self.map.check(plot, super::is_water)))
+                .map(|plot| (plot, self.map.check(plot, super::is_navigable_water)))
                 .collect();
             harbors.sort_unstable_by_key(|(plot, _)| *plot);
             choices.extend(harbors);
             let coast = self.map.any(adjacent.iter().copied(), |plot| {
-                self.map.check(plot, super::is_water)
+                self.map.check(plot, super::is_navigable_water)
             });
             choices.push((city.plot, coast));
             if recruitment {
                 choices.extend(adjacent.into_iter().map(|plot| {
                     (
                         plot,
-                        self.map
-                            .check(plot, |tile| tile.terrain == TileTerrain::Coast),
+                        self.map.check(plot, |tile| {
+                            tile.terrain == TileTerrain::Coast && super::is_navigable_water(tile)
+                        }),
                     )
                 }));
             }

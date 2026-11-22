@@ -162,6 +162,19 @@ fn validate_board(rules: &Ruleset, game: &Game) -> Result<(), String> {
     )
 }
 fn validate_plot_keys(rules: &Ruleset, plot: &Plot) -> Result<(), String> {
+    if plot.feature == Some(Feature::Ice) {
+        require(
+            crate::query::is_water(plot)
+                && !plot.hills
+                && plot.resource.is_none()
+                && plot.city.is_none()
+                && plot.district.is_none()
+                && plot.improvement.is_none()
+                && plot.wonder.is_none()
+                && !plot.road.exists(),
+            "Ice requires water without resources or infrastructure",
+        )?;
+    }
     if let Some(kind) = &plot.wonder {
         require(
             rules.wonders.contains_key(kind),
@@ -381,6 +394,10 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             require(
                 plot != c.plot
                     && c.territory.contains(&plot)
+                    && game
+                        .board
+                        .get(plot)
+                        .is_some_and(|p| p.feature != Some(Feature::Ice))
                     && game.board.distance(c.plot, plot).is_some_and(|d| d <= 3),
                 "invalid worked plot assignment",
             )?;
@@ -480,10 +497,23 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             )?;
         }
     }
+    for person in &game.systems.culture.people {
+        if let Some((plot, _)) = person.on_map() {
+            require(
+                game.board
+                    .get(plot)
+                    .is_some_and(|p| p.feature != Some(Feature::Ice)),
+                "invalid Great Person plot",
+            )?;
+        }
+    }
     for (_, u) in game.units.iter() {
         require(
             game.players.contains(u.owner)
-                && game.board.get(u.plot).is_some()
+                && game
+                    .board
+                    .get(u.plot)
+                    .is_some_and(|p| p.feature != Some(Feature::Ice))
                 && rules.units.contains_key(&u.kind),
             "invalid unit owner, plot or kind",
         )?;
@@ -617,7 +647,12 @@ fn validate_world(rules: &Ruleset, game: &Game) -> Result<(), String> {
                     .get(r.origin)
                     .is_some_and(|c| c.owner == r.owner)
                 && game.cities.contains(r.destination)
-                && r.origin != r.destination,
+                && r.origin != r.destination
+                && r.path.iter().all(|&plot| {
+                    game.board
+                        .get(plot)
+                        .is_some_and(|p| p.feature != Some(Feature::Ice))
+                }),
             "invalid trade route references",
         )?;
     }

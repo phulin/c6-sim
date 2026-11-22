@@ -76,7 +76,7 @@ fn classify(game: &Game, plot: PlotId) -> CampKind {
     if game.board.neighbors(plot).iter().any(|p| {
         game.board
             .get(*p)
-            .is_some_and(|t| t.terrain == Terrain::Coast)
+            .is_some_and(|t| t.terrain == Terrain::Coast && crate::query::is_navigable_water(t))
     }) {
         CampKind::Naval
     } else if nearby_horses(game, plot) {
@@ -238,7 +238,9 @@ fn spawn(
                     && crate::geography::natural_wonder_at(game, *p).is_none()
                     && match domain {
                         Domain::Land => crate::query::is_passable_land(t),
-                        Domain::Sea => t.terrain == Terrain::Coast,
+                        Domain::Sea => {
+                            t.terrain == Terrain::Coast && crate::query::is_navigable_water(t)
+                        }
                         Domain::Air => false,
                     }
             }) && !game.units.iter().any(|(_, u)| u.plot == *p)

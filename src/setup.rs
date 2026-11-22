@@ -235,7 +235,7 @@ fn place_ocean_starts(
         for n in board.neighbors(p) {
             if steps[n.0 as usize] == u32::MAX
                 && !board.has_cliff(p, n)
-                && crate::query::is_water(board.get(n).unwrap())
+                && crate::query::is_navigable_water(board.get(n).unwrap())
                 && open(n)
             {
                 steps[n.0 as usize] = steps[p.0 as usize] + 1;

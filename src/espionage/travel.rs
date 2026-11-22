@@ -166,7 +166,7 @@ impl<'a> Map<'a> {
                 .geometry
                 .neighbors(plot)
                 .into_iter()
-                .filter(|&p| self.tile(p).is_some_and(crate::query::is_water))
+                .filter(|&p| self.tile(p).is_some_and(crate::query::is_navigable_water))
                 .collect(),
         }
     }
@@ -176,7 +176,11 @@ impl<'a> Map<'a> {
         let mut seen = BTreeSet::new();
         let mut pending = vec![start];
         while let Some(plot) = pending.pop() {
-            match self.tile(plot).map(|t| t.terrain) {
+            match self
+                .tile(plot)
+                .filter(|t| crate::query::is_navigable_water(t))
+                .map(|t| t.terrain)
+            {
                 Some(Terrain::Ocean) => return true,
                 Some(Terrain::Coast) if seen.insert(plot) => {
                     if seen.len() > LAKE_LIMIT {
@@ -227,7 +231,7 @@ impl<'a> Map<'a> {
         let sea = self.reachable(
             origin.water.iter().copied().filter(|&p| self.open_water(p)),
             SEA_REACH - 2,
-            crate::query::is_water,
+            crate::query::is_navigable_water,
         );
         Routes { origin, roads, sea }
     }

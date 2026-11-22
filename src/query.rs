@@ -22,6 +22,10 @@ pub use recurring_research::{
 pub fn is_water(plot: &Plot) -> bool {
     matches!(plot.terrain, Terrain::Coast | Terrain::Ocean)
 }
+/// Surface water open to vessels before technology and border checks.
+pub(crate) fn is_navigable_water(plot: &Plot) -> bool {
+    is_water(plot) && plot.feature != Some(Feature::Ice)
+}
 pub fn is_passable_land(plot: &Plot) -> bool {
     !is_water(plot) && plot.terrain != Terrain::Mountain
 }
@@ -63,6 +67,7 @@ fn workable_plots_inner(
 }
 pub fn workable_plot_from_facts(owner: PlayerId, plot: &Plot, can_work_mountains: bool) -> bool {
     plot.owner == Some(owner)
+        && plot.feature != Some(Feature::Ice)
         && (can_work_mountains || plot.terrain != Terrain::Mountain)
         && plot.district.is_none()
         && plot.wonder.is_none()
@@ -80,6 +85,7 @@ pub fn workable_plot_from_facts_with_rules(
     can_work_mountains: bool,
 ) -> bool {
     plot.owner == Some(owner)
+        && plot.feature != Some(Feature::Ice)
         && (can_work_mountains || plot.terrain != Terrain::Mountain)
         && plot.district.is_none()
         && plot.wonder.is_none()
@@ -273,6 +279,9 @@ fn tile_yields_inner(rules: &Ruleset, game: &Game, plot: PlotId, flight: bool) -
     let Some(p) = game.board.get(plot) else {
         return Yields::ZERO;
     };
+    if p.feature == Some(Feature::Ice) {
+        return Yields::ZERO;
+    }
     let mut y = match p.terrain {
         Terrain::Grassland => Yields {
             food: 200,
@@ -1001,11 +1010,13 @@ pub fn terrain_entry_allowed_with_passage(
     }
     match capabilities.domain {
         Domain::Sea => {
-            (is_water(plot) || plot.city.is_some() || passage)
+            plot.feature != Some(Feature::Ice)
+                && (is_water(plot) || plot.city.is_some() || passage)
                 && (plot.terrain != Terrain::Ocean || capabilities.can_enter_ocean)
         }
         Domain::Land if is_water(plot) => {
-            capabilities.can_embark
+            is_navigable_water(plot)
+                && capabilities.can_embark
                 && (plot.terrain != Terrain::Ocean || capabilities.can_enter_ocean)
         }
         _ => true,

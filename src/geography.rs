@@ -4,6 +4,7 @@ use crate::{
     hex::{Board, Hex, HexGeometry},
     ids::*,
     model::*,
+    query,
     rules::{Domain, Ruleset},
     yields::Yields,
 };
@@ -119,8 +120,8 @@ pub fn place_wonder(
             Habitat::Land => !water(t.terrain),
             Habitat::Desert => t.terrain == Terrain::Desert,
             Habitat::Tundra => matches!(t.terrain, Terrain::Tundra | Terrain::Snow),
-            Habitat::Coast => t.terrain == Terrain::Coast,
-            Habitat::Ocean => t.terrain == Terrain::Ocean,
+            Habitat::Coast => t.terrain == Terrain::Coast && query::is_navigable_water(t),
+            Habitat::Ocean => t.terrain == Terrain::Ocean && query::is_navigable_water(t),
             Habitat::CoastalLand => {
                 !water(t.terrain)
                     && game
@@ -1384,7 +1385,12 @@ pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
             return Err("invalid natural wonder instance".into());
         }
         for p in &w.tiles {
-            if game.board.get(*p).is_none() || !plots.insert(*p) {
+            if game
+                .board
+                .get(*p)
+                .is_none_or(|tile| tile.feature == Some(Feature::Ice))
+                || !plots.insert(*p)
+            {
                 return Err("overlapping/outside natural wonder".into());
             }
         }

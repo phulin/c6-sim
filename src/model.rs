@@ -89,6 +89,7 @@ pub enum Feature {
     BurningRainforest,
     BurntWoods,
     BurntRainforest,
+    Ice,
 }
 impl Feature {
     pub(crate) fn is_fire_affected(self) -> bool {

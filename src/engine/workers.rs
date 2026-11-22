@@ -376,7 +376,7 @@ fn assess_core(rules: &Ruleset, input: Input<'_>, command: &Command) -> Result<P
             }
             if tile
                 .feature
-                .is_some_and(|f| d.forbidden_features.contains(&f))
+                .is_some_and(|f| f == Feature::Ice || d.forbidden_features.contains(&f))
             {
                 return Err("improvement forbids this feature".into());
             }
