@@ -189,17 +189,15 @@ pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Comm
         if u.kind == "archaeologist"
             && site_revealed(game, actor, u.plot)
             && let Some(site) = game.systems.culture.sites.get(&u.plot)
+            && let Some(&home) = game.systems.culture.archaeologist_museum.get(&unit)
         {
             for &origin in &site.civilizations {
-                for to in allslots
-                    .iter()
-                    .filter(|to| archaeologist_destination(game, unit, to))
-                {
+                for to in museum_slots(home) {
                     out.push(Command::Excavate {
                         unit,
                         site: u.plot,
                         origin,
-                        to: to.clone(),
+                        to,
                     });
                 }
             }

@@ -1,6 +1,9 @@
 //! Home collections for ordinary GS-style museums; exceptional loss is simulator policy.
 use super::*;
 
+const MUSEUM: &str = "archaeological_museum";
+const MUSEUM_SLOT_COUNT: u8 = 3;
+
 const MAX_CATALOG_ERA: Era = Era::Industrial;
 const CATALOG_VARIANT_COUNT: u8 = 5;
 
@@ -154,9 +157,20 @@ fn choose_catalog_variant(game: &mut Game, era: Era) -> u8 {
     candidates[selected as usize]
 }
 
-/// Stock Gathering Storm museums have three slots while operational.
-fn museum_capacity(game: &Game, city: CityId) -> Option<u32> {
-    building(game, city, "archaeological_museum").then_some(3)
+/// Stock Gathering Storm museums hold three artifacts, including through damage.
+fn museum_capacity(game: &Game, city: CityId, include_pillaged: bool) -> Option<u32> {
+    game.cities
+        .get(city)?
+        .districts
+        .iter()
+        .filter_map(|id| game.districts.get(*id))
+        .any(|district| {
+            crate::production::district_completed(district)
+                && district.buildings.status(MUSEUM).is_some_and(|status| {
+                    include_pillaged || status == crate::model::BuildingStatus::Intact
+                })
+        })
+        .then_some(u32::from(MUSEUM_SLOT_COUNT))
 }
 
 /// Shared occupancy semantics for bulk reconciliation and city-local admission.
@@ -170,16 +184,22 @@ fn occupied_museum_slots(game: &Game) -> impl Iterator<Item = &Slot> {
         .filter_map(|(id, work)| {
             let slot = work.location.slot()?;
             (!game.systems.culture.destroyed_works.contains(&(id as u32))
-                && slot.building == "archaeological_museum" && slot.index < 3).then_some(slot)
+                && slot.building == MUSEUM
+                && slot.index < MUSEUM_SLOT_COUNT)
+                .then_some(slot)
         })
 }
 
-/// Operational museum vacancies, computed without a slot/work cross product.
+/// Unpillaged museum vacancies, computed without a slot/work cross product.
 pub fn museum_vacancies(game: &Game) -> BTreeMap<CityId, u32> {
+    count_museum_vacancies(game, false)
+}
+
+pub(super) fn count_museum_vacancies(game: &Game, include_pillaged: bool) -> BTreeMap<CityId, u32> {
     let mut result: BTreeMap<_, _> = game
         .cities
         .iter()
-        .filter_map(|(id, _)| museum_capacity(game, id).map(|capacity| (id, capacity)))
+        .filter_map(|(id, _)| museum_capacity(game, id, include_pillaged).map(|n| (id, n)))
         .collect();
     let occupied: BTreeSet<_> = occupied_museum_slots(game).collect();
     for location in occupied {
@@ -190,10 +210,37 @@ pub fn museum_vacancies(game: &Game) -> BTreeMap<CityId, u32> {
     result
 }
 
+pub(super) fn museum_slots(city: CityId) -> impl Iterator<Item = Slot> {
+    (0..MUSEUM_SLOT_COUNT).map(move |index| Slot {
+        city,
+        building: MUSEUM.into(),
+        index,
+    })
+}
+
 /// One-city acquisition preflight. Ordinary cities and already reserved museums
 /// return before scanning works; callers may carry the capacity into insertion.
-pub(crate) fn archaeologist_recruitment_capacity(game: &Game, city: CityId) -> Option<u32> {
-    let capacity = museum_capacity(game, city)?;
+pub(crate) fn archaeologist_recruitment_capacity(
+    game: &Game,
+    city: CityId,
+) -> Result<u32, &'static str> {
+    let capacity = museum_capacity(game, city, false)
+        .ok_or("Archaeologist requires an unpillaged Archaeological Museum in this city")?;
+    unassigned_museum_vacancies(game, city, capacity)
+}
+
+/// A ready deployment can bind to an installed Museum while it is pillaged.
+pub(crate) fn archaeologist_home_capacity(game: &Game, city: CityId) -> Result<u32, &'static str> {
+    let capacity = museum_capacity(game, city, true)
+        .ok_or("Archaeologist requires an installed Archaeological Museum in this city")?;
+    unassigned_museum_vacancies(game, city, capacity)
+}
+
+fn unassigned_museum_vacancies(
+    game: &Game,
+    city: CityId,
+    capacity: u32,
+) -> Result<u32, &'static str> {
     if game
         .systems
         .culture
@@ -207,32 +254,34 @@ pub(crate) fn archaeologist_recruitment_capacity(game: &Game, city: CityId) -> O
                     .is_some_and(|u| u.kind == "archaeologist")
         })
     {
-        return None;
+        return Err("this city's Archaeological Museum already supports an Archaeologist");
     }
     let occupied: BTreeSet<_> = occupied_museum_slots(game)
         .filter(|location| location.city == city)
         .collect();
     let vacancies = capacity.saturating_sub(occupied.len() as u32);
-    (vacancies > 0).then_some(vacancies)
+    (vacancies > 0)
+        .then_some(vacancies)
+        .ok_or("this city's Archaeological Museum has no free Artifact slots")
 }
 
 pub fn archaeologist_available(game: &Game, city: CityId) -> bool {
-    archaeologist_recruitment_capacity(game, city).is_some()
+    archaeologist_recruitment_capacity(game, city).is_ok()
 }
 
 pub fn archaeologist_destination(game: &Game, unit: UnitId, to: &Slot) -> bool {
     game.systems.culture.archaeologist_museum.get(&unit) == Some(&to.city)
-        && to.building == "archaeological_museum"
-        && to.index < 3
+        && to.building == MUSEUM
+        && to.index < MUSEUM_SLOT_COUNT
 }
 
 /// Called after authoritative mutations and before publishing a decision.
-/// Full, lost, pillaged, missing or cross-owner homes retire their deployment.
+/// Full, lost, missing or cross-owner homes retire their deployment.
 pub fn reconcile_archaeologists(rules: &Ruleset, game: &mut Game) {
     if game.systems.culture.archaeologist_museum.is_empty() {
         return;
     }
-    let vacancies = museum_vacancies(game);
+    let vacancies = count_museum_vacancies(game, true);
     let bindings = game.systems.culture.archaeologist_museum.clone();
     let mut used = BTreeSet::new();
     for (id, city) in bindings {
@@ -273,7 +322,7 @@ pub(crate) fn retire_city_archaeologists(rules: &Ruleset, game: &mut Game, city:
 }
 
 pub(super) fn validate_archaeologists(game: &Game) -> Vec<String> {
-    let vacancies = museum_vacancies(game);
+    let vacancies = count_museum_vacancies(game, true);
     let mut errors = Vec::new();
     let mut used = BTreeSet::new();
     for (id, unit) in game.units.iter().filter(|(_, u)| u.kind == "archaeologist") {
@@ -291,8 +340,7 @@ pub(super) fn validate_archaeologists(game: &Game) -> Vec<String> {
             });
         if !valid {
             errors.push(
-                "archaeologist requires a unique operational owned home museum and vacancy charges"
-                    .into(),
+                "archaeologist requires a unique owned home museum and vacancy charges".into(),
             );
         }
     }
@@ -374,7 +422,8 @@ impl Excavation {
                     && u.plot == plot
             })
             || !archaeologist_destination(game, unit, destination)
-            || !slot_valid(game, actor, destination, WorkKind::Artifact)
+            || !owned(game, actor, destination.city)
+            || museum_capacity(game, destination.city, true).is_none()
             || !free(game, destination)
         {
             return Err(COMMAND_PREREQUISITES.into());

@@ -229,6 +229,14 @@ fn resolve_city_production(
         return ProductionResolution::NotReady;
     }
     let placement = if let Production::Unit(key) = &item {
+        // Direct completion can encounter a ready order after a museum changes.
+        // Check that the simulator can record a home before spending its investment.
+        if key.as_str() == "archaeologist"
+            && let Err(reason) = crate::culture::archaeologist_home_capacity(game, city)
+        {
+            trace.push(format!("City {} production blocked: {reason}", city.0));
+            return ProductionResolution::Unavailable;
+        }
         // Training checks run when work arrives. A ready front still tries to deploy.
         let deployment =
             crate::query::construction::truth_unit_recruitment(rules, game, city, key.as_str());

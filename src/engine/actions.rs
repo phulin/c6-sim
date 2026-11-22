@@ -1758,7 +1758,7 @@ pub(super) fn spawn_unit_with_origin(
         let city = home
             .filter(|city| game.cities.get(*city).is_some_and(|c| c.owner == actor))
             .expect("archaeologist creation requires an owned explicit source museum");
-        let capacity = crate::culture::archaeologist_recruitment_capacity(game, city)
+        let capacity = crate::culture::archaeologist_home_capacity(game, city)
             .expect("archaeologist creation requires an eligible source museum");
         Some((city, capacity))
     } else {

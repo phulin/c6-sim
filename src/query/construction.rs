@@ -219,7 +219,9 @@ fn unit_gate(
     if kind == "nihang" && !crate::diplomacy::citystate_unit_available(game, owner, kind) {
         return Err("unit requires its city-state recruitment ability".into());
     }
-    if !crate::culture::unit_available(game, city, kind) {
+    if kind == "archaeologist" {
+        crate::culture::archaeologist_recruitment_capacity(game, city)?;
+    } else if !crate::culture::unit_available(game, city, kind) {
         return Err("unit requires its domain recruitment or building".into());
     }
     if rules

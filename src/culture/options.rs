@@ -17,7 +17,7 @@ pub struct RecruitmentTerms {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CultureActionFacts {
-    /// Only owned units and their owned, operational home slots.
+    /// Only owned units and their owned home slots, including pillaged museums.
     pub archaeologist_homes: BTreeMap<UnitId, Vec<Slot>>,
     pub recruitment: Vec<RecruitmentTerms>,
     pub naturalist_price: i32,
@@ -76,22 +76,11 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
             if homes.is_empty() {
                 BTreeMap::new()
             } else {
-                let vacancies = museum_vacancies(game);
+                let vacancies = count_museum_vacancies(game, true);
                 homes
                     .into_iter()
                     .filter(|(_, city)| vacancies.get(city).is_some_and(|n| *n > 0))
-                    .map(|(id, city)| {
-                        (
-                            id,
-                            (0..3)
-                                .map(|index| Slot {
-                                    city,
-                                    building: "archaeological_museum".into(),
-                                    index,
-                                })
-                                .collect(),
-                        )
-                    })
+                    .map(|(id, city)| (id, museum_slots(city).collect()))
                     .collect()
             }
         },
@@ -837,7 +826,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         {
             for &origin in &site.civilizations {
                 for to in facts.archaeologist_homes.get(&id).into_iter().flatten() {
-                    if view.slots.contains(to) && free_slot(view, to) {
+                    if free_slot(view, to) {
                         known.push(Command::Excavate {
                             unit: id,
                             site: u.plot,
