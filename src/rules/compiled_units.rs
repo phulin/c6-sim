@@ -303,6 +303,7 @@ mod tests {
         civilization::ContentAccess,
         model::{Unit, UnitStore},
         research::membership::Domains,
+        resources::ResourceTypeNames,
         rules::{DecisionRules, compiled_construction::ConstructionCatalog},
     };
     use std::collections::HashSet;
@@ -357,7 +358,11 @@ mod tests {
         let compiled = CompiledUnits::with_names(
             &second,
             second_names,
-            &CompiledConstruction::new(&second, Domains::new(&second)),
+            &CompiledConstruction::new(
+                &second,
+                Domains::new(&second),
+                ResourceTypeNames::new(&second),
+            ),
         );
         assert!(std::ptr::eq(
             compiled.definition_for(&bound).unwrap(),
@@ -534,7 +539,12 @@ mod tests {
                 },
             ),
         ]);
-        let compiled = DecisionRules::new(&rules, UnitTypeNames::new(&rules), Domains::new(&rules));
+        let compiled = DecisionRules::new(
+            &rules,
+            UnitTypeNames::new(&rules),
+            Domains::new(&rules),
+            ResourceTypeNames::new(&rules),
+        );
         let units = &compiled.units;
         assert_eq!(units.resolve("unknown"), None);
         for (index, key) in rules.units.keys().enumerate() {

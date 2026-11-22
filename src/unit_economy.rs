@@ -7,10 +7,11 @@ use crate::{
     model::{Key, Player, Unit, UnitOrder},
     modifier::UpgradeCostChannel,
     ordinary_content::PolicyEffect,
+    resources::ResourceBalances,
     rules::{ResourceClass, Ruleset, UnitClass, UnitDef},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub mod adapter;
 mod observation;
@@ -493,7 +494,7 @@ pub fn plan_upgrade_at_speed<'r>(
     Ok(UpgradePlan { target, quote })
 }
 
-pub fn can_pay(stock: &BTreeMap<Key, i32>, payment: Option<&ResourcePayment>) -> bool {
+pub fn can_pay(stock: &ResourceBalances, payment: Option<&ResourcePayment>) -> bool {
     payment.is_none_or(|payment| {
         payment.amount >= 0 && stock.get(&payment.resource).copied().unwrap_or(0) >= payment.amount
     })
@@ -501,7 +502,7 @@ pub fn can_pay(stock: &BTreeMap<Key, i32>, payment: Option<&ResourcePayment>) ->
 
 /// Failed validation leaves the stockpile intact, including absent stock keys.
 pub fn pay_resource(
-    stock: &mut BTreeMap<Key, i32>,
+    stock: &mut ResourceBalances,
     payment: Option<&ResourcePayment>,
 ) -> Result<(), String> {
     if !can_pay(stock, payment) {
@@ -515,7 +516,7 @@ pub fn pay_resource(
     Ok(())
 }
 
-pub fn can_afford_upgrade(gold: i32, stock: &BTreeMap<Key, i32>, quote: &UpgradeQuote) -> bool {
+pub fn can_afford_upgrade(gold: i32, stock: &ResourceBalances, quote: &UpgradeQuote) -> bool {
     quote.gold >= 0
         && (quote.gold == 0 || gold >= quote.gold)
         && can_pay(stock, quote.resource.as_ref())
@@ -524,7 +525,7 @@ pub fn can_afford_upgrade(gold: i32, stock: &BTreeMap<Key, i32>, quote: &Upgrade
 /// Both balances are checked before either balance changes.
 pub fn pay_upgrade(
     gold: &mut i32,
-    stock: &mut BTreeMap<Key, i32>,
+    stock: &mut ResourceBalances,
     quote: &UpgradeQuote,
 ) -> Result<(), String> {
     if !can_afford_upgrade(*gold, stock, quote) {

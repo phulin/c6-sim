@@ -517,6 +517,7 @@ impl Simulator {
         }
         crate::validation::validate_game(&rules, &game).map_err(Error::Snapshot)?;
         game.bind_unit_types(&rules);
+        game.bind_resource_types(&rules);
         crate::environment::initialize_river_flood_history(&mut game);
         crate::culture::initialize_visiting_tourists(&mut game);
         crate::culture::settle_dominance(&mut game);
@@ -581,10 +582,16 @@ impl Simulator {
         let research = Compiled::new(&self.rules, &self.game);
         research.bind_membership(&mut self.game);
         let unit_names = self.game.bind_unit_types(&self.rules);
+        let resource_names = self.game.bind_resource_types(&self.rules);
         DecisionSession {
             rules: &self.rules,
             game: &mut self.game,
-            compiled_rules: DecisionRules::new(&self.rules, unit_names, research.domains()),
+            compiled_rules: DecisionRules::new(
+                &self.rules,
+                unit_names,
+                research.domains(),
+                resource_names,
+            ),
             publication: events::PublicationState::managed(!force_full),
             verify: std::env::var_os("C6_VERIFY_PUBLICATION").is_some_and(|value| value == "1"),
             research,

@@ -5,6 +5,7 @@ use crate::{
         Modifier, Rule,
     },
     research::membership::Domains,
+    resources::ResourceTypeNames,
     yields::Yields,
 };
 use serde::{Deserialize, Serialize};
@@ -25,9 +26,10 @@ impl<'r> DecisionRules<'r> {
         rules: &'r Ruleset,
         unit_names: std::sync::Arc<compiled_units::UnitTypeNames>,
         research_domains: Domains,
+        resource_names: std::sync::Arc<ResourceTypeNames>,
     ) -> Self {
         let construction =
-            compiled_construction::CompiledConstruction::new(rules, research_domains);
+            compiled_construction::CompiledConstruction::new(rules, research_domains, resource_names);
         Self {
             installed: rules,
             units: compiled_units::CompiledUnits::with_names(rules, unit_names, &construction),

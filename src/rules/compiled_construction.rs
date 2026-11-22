@@ -4,13 +4,10 @@ use crate::{
     model::{Player, UnitKind},
     query,
     research::membership::{CivicId, Domain, Domains, MembershipLookup, TechnologyId},
+    resources::{ResourceTypeId, ResourceTypeNames},
     unit_economy,
 };
-use std::cell::OnceCell;
-
-/// An ordinal in the installed resource catalog's lexical key order.
-#[derive(Clone, Copy)]
-struct ResourceTypeId(usize);
+use std::{cell::OnceCell, sync::Arc};
 
 enum ResourceRequirement<'r> {
     Installed(ResourceTypeId),
@@ -81,16 +78,20 @@ struct NonUnitPrerequisites<'r> {
 
 pub(super) struct CompiledConstruction<'r> {
     research: Domains,
-    resource_keys: Vec<&'r str>,
+    resource_names: Arc<ResourceTypeNames>,
     buildings: Vec<NonUnitPrerequisites<'r>>,
     projects: Vec<NonUnitPrerequisites<'r>>,
 }
 
 impl<'r> CompiledConstruction<'r> {
-    pub(super) fn new(rules: &'r Ruleset, research: Domains) -> Self {
+    pub(super) fn new(
+        rules: &'r Ruleset,
+        research: Domains,
+        resource_names: Arc<ResourceTypeNames>,
+    ) -> Self {
         let mut compiled = Self {
             research,
-            resource_keys: rules.resources.keys().map(String::as_str).collect(),
+            resource_names,
             buildings: Vec::new(),
             projects: Vec::new(),
         };
@@ -120,7 +121,7 @@ impl<'r> CompiledConstruction<'r> {
                 requirements.civic.as_deref(),
             ),
             resource: requirements.resource.as_deref().map(|key| {
-                self.resolve_resource(key).map_or(
+                self.resource_names.resolve(key).map_or(
                     ResourceRequirement::Named(key),
                     ResourceRequirement::Installed,
                 )
@@ -140,13 +141,6 @@ impl<'r> CompiledConstruction<'r> {
         }
     }
 
-    fn resolve_resource(&self, key: &str) -> Option<ResourceTypeId> {
-        self.resource_keys
-            .binary_search(&key)
-            .ok()
-            .map(ResourceTypeId)
-    }
-
     fn research_completions<'a>(&self, player: &'a Player) -> ResearchCompletions<'a> {
         ResearchCompletions {
             technologies: player.technologies.lookup(&self.research.technologies),
@@ -159,7 +153,6 @@ impl<'r> CompiledConstruction<'r> {
 /// for one decision. The observed owner includes connected luxury availability.
 pub(crate) struct ConstructionCatalog<'a, 'r> {
     rules: &'a DecisionRules<'r>,
-    available_resources: OnceCell<Vec<bool>>,
     eligible_units: OnceCell<Vec<super::compiled_units::UnitTypeId>>,
 }
 
@@ -167,24 +160,8 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
     pub(crate) fn new(rules: &'a DecisionRules<'r>) -> Self {
         Self {
             rules,
-            available_resources: OnceCell::new(),
             eligible_units: OnceCell::new(),
         }
-    }
-
-    fn available_resources(&self, player: &Player) -> &[bool] {
-        self.available_resources.get_or_init(|| {
-            let construction = &self.rules.construction;
-            let mut available = vec![false; construction.resource_keys.len()];
-            for (key, amount) in &player.resources {
-                if *amount > 0
-                    && let Some(id) = construction.resolve_resource(key)
-                {
-                    available[id.0] = true;
-                }
-            }
-            available
-        })
     }
 
     fn meets_resource_requirement(
@@ -193,7 +170,10 @@ impl<'a, 'r> ConstructionCatalog<'a, 'r> {
         requirement: Option<&ResourceRequirement<'_>>,
     ) -> bool {
         match requirement {
-            Some(ResourceRequirement::Installed(id)) => self.available_resources(player)[id.0],
+            Some(ResourceRequirement::Installed(id)) => player
+                .resources
+                .get_installed(&self.rules.construction.resource_names, *id)
+                .is_some_and(|amount| *amount > 0),
             Some(ResourceRequirement::Named(key)) => query::has_resource(player, key),
             None => true,
         }
@@ -313,8 +293,12 @@ mod tests {
         let mut game = new_game(&Ruleset::stock(), GameConfig::default()).unwrap();
         let actor = game.active_player;
         let research = Compiled::new(&rules, &game);
-        let decision_rules =
-            DecisionRules::new(&rules, UnitTypeNames::new(&rules), research.domains());
+        let decision_rules = DecisionRules::new(
+            &rules,
+            UnitTypeNames::new(&rules),
+            research.domains(),
+            ResourceTypeNames::new(&rules),
+        );
         let check = |player: &Player, eligible: (bool, bool)| {
             let catalog = ConstructionCatalog::new(&decision_rules);
             assert_eq!(

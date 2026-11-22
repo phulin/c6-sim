@@ -3931,14 +3931,19 @@ mod tests {
         rules.units.get_mut("scout").unwrap().requirements.resource = Some("silk".into());
         rules.units.get_mut("warrior").unwrap().upgrades_to = Some("scout".into());
 
+        let resource_names = sim.game.bind_resource_types(rules);
         let compare = |game: &Game| {
             let full = crate::visibility::observe_with_rules(rules, game, actor).unwrap();
             assert!(full.player.resources["silk"] > 0);
             let options = observed_production_options(rules, &full);
             let mut selective = full;
             let air_access = crate::air::BaseAccessIndex::new(rules, game, actor);
-            let compiled =
-                DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
+            let compiled = DecisionRules::new(
+                rules,
+                UnitTypeNames::new(rules),
+                Domains::new(rules),
+                Arc::clone(&resource_names),
+            );
             let catalog = ConstructionCatalog::new(&compiled);
             selective.construction = Some(observe_decision_facts(
                 rules,
@@ -4058,7 +4063,13 @@ mod tests {
                 ..crate::rules::ProjectDef::default()
             },
         );
-        let compiled = DecisionRules::new(rules, UnitTypeNames::new(rules), Domains::new(rules));
+        let resource_names = sim.game.bind_resource_types(rules);
+        let compiled = DecisionRules::new(
+            rules,
+            UnitTypeNames::new(rules),
+            Domains::new(rules),
+            resource_names,
+        );
         for (connected_silk, iron, custom_stock) in [
             (true, Some(1), Some(2)),
             (false, Some(0), Some(-1)),

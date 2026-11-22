@@ -7,6 +7,10 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+mod balances;
+pub use balances::ResourceBalances;
+pub(crate) use balances::{ResourceTypeId, ResourceTypeNames};
+
 pub(crate) fn resource_revealed(rules: &Ruleset, game: &Game, actor: PlayerId, key: &str) -> bool {
     rules.resources.get(key).is_some_and(|def| {
         def.reveal_technology.as_ref().is_none_or(|tech| {
@@ -185,7 +189,7 @@ pub fn domestic_luxuries(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTree
     let Some(player) = game.players.get(actor).filter(|p| p.alive) else {
         return result;
     };
-    for (key, &amount) in &player.resources {
+    for (key, &amount) in player.resources.iter() {
         if rules
             .resources
             .get(key)

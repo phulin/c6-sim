@@ -4,6 +4,7 @@ use crate::{
     hex::Board,
     ids::*,
     modifier::Modifier,
+    resources::{ResourceBalances, ResourceTypeNames},
     rng::RngStreams,
     rules::{Ruleset, compiled_units::UnitTypeNames},
     store::Store,
@@ -232,7 +233,7 @@ pub struct Player {
     pub discovered: BTreeSet<PlotId>,
     pub visible: BTreeSet<PlotId>,
     pub met: BTreeSet<PlayerId>,
-    pub resources: BTreeMap<Key, i32>,
+    pub resources: ResourceBalances,
     pub envoys: BTreeMap<PlayerId, u32>,
     pub unassigned_envoys: u32,
     /// Traders still available from this player's opening Settler grants.
@@ -1118,6 +1119,19 @@ impl Game {
             for entry in &mut city.production_bank.investments {
                 entry.item.bind_unit_kind(&self.units);
             }
+        }
+        names
+    }
+
+    pub(crate) fn bind_resource_types(&mut self, rules: &Ruleset) -> Arc<ResourceTypeNames> {
+        let names = self
+            .players
+            .iter()
+            .find_map(|(_, player)| player.resources.names())
+            .filter(|names| names.matches(rules))
+            .map_or_else(|| ResourceTypeNames::new(rules), Arc::clone);
+        for (_, player) in self.players.iter_mut() {
+            player.resources.bind(&names);
         }
         names
     }

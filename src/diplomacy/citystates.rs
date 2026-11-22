@@ -2002,7 +2002,7 @@ pub fn amenity_resource_keys(
         resources.extend(["cinnamon".into(), "cloves".into()]);
     }
     if has_suzerain_ability(game, actor, SuzerainAbility::BuenosAires) {
-        for (key, &amount) in &p.resources {
+        for (key, &amount) in p.resources.iter() {
             if amount > 0
                 && rules
                     .resources

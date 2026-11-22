@@ -1,0 +1,368 @@
+use crate::{model::Key, rules::Ruleset};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::SerializeMap};
+use std::{borrow::Borrow, collections::BTreeMap, fmt, ops::Index, sync::Arc};
+
+/// An ordinal in an installed resource catalog's lexical key order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResourceTypeId(usize);
+
+#[derive(Debug)]
+pub(crate) struct ResourceTypeNames {
+    keys: Box<[Key]>,
+}
+
+impl ResourceTypeNames {
+    pub(crate) fn new(rules: &Ruleset) -> Arc<Self> {
+        Arc::new(Self {
+            keys: rules.resources.keys().cloned().collect(),
+        })
+    }
+
+    pub(crate) fn matches(&self, rules: &Ruleset) -> bool {
+        self.keys.len() == rules.resources.len() && self.keys.iter().eq(rules.resources.keys())
+    }
+
+    pub(crate) fn resolve<Q: Ord + ?Sized>(&self, key: &Q) -> Option<ResourceTypeId>
+    where
+        Key: Borrow<Q>,
+    {
+        self.keys
+            .binary_search_by(|probe| probe.borrow().cmp(key))
+            .ok()
+            .map(ResourceTypeId)
+    }
+}
+
+/// Authoritative player balances, serialized as a lexical map of resource keys.
+#[derive(Clone, Default)]
+pub struct ResourceBalances {
+    bound: Option<BoundBalances>,
+    /// All balances before binding, or keys outside the installed catalog.
+    named: BTreeMap<Key, i32>,
+}
+
+#[derive(Clone)]
+struct BoundBalances {
+    names: Arc<ResourceTypeNames>,
+    slots: Box<[Option<i32>]>,
+}
+
+impl ResourceBalances {
+    pub(crate) fn names(&self) -> Option<&Arc<ResourceTypeNames>> {
+        self.bound.as_ref().map(|bound| &bound.names)
+    }
+
+    pub(crate) fn bind(&mut self, names: &Arc<ResourceTypeNames>) {
+        if self
+            .names()
+            .is_some_and(|current| Arc::ptr_eq(current, names))
+        {
+            return;
+        }
+        if let Some(previous) = self.bound.take() {
+            self.named.extend(
+                previous
+                    .names
+                    .keys
+                    .iter()
+                    .zip(previous.slots)
+                    .filter_map(|(key, slot)| slot.map(|amount| (key.clone(), amount))),
+            );
+        }
+        let mut slots = vec![None; names.keys.len()].into_boxed_slice();
+        self.named.retain(|key, amount| {
+            let Some(id) = names.resolve(key) else {
+                return true;
+            };
+            slots[id.0] = Some(*amount);
+            false
+        });
+        self.bound = Some(BoundBalances {
+            names: Arc::clone(names),
+            slots,
+        });
+    }
+
+    pub(crate) fn get_installed(
+        &self,
+        names: &Arc<ResourceTypeNames>,
+        id: ResourceTypeId,
+    ) -> Option<&i32> {
+        match &self.bound {
+            Some(bound) if Arc::ptr_eq(&bound.names, names) => {
+                bound.slots.get(id.0).and_then(Option::as_ref)
+            }
+            _ => self.get(names.keys.get(id.0)?),
+        }
+    }
+
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&i32>
+    where
+        Key: Borrow<Q>,
+    {
+        if let Some(bound) = &self.bound
+            && let Some(id) = bound.names.resolve(key)
+        {
+            return bound.slots[id.0].as_ref();
+        }
+        self.named.get(key)
+    }
+
+    pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut i32>
+    where
+        Key: Borrow<Q>,
+    {
+        if let Some(bound) = &mut self.bound
+            && let Some(id) = bound.names.resolve(key)
+        {
+            return bound.slots[id.0].as_mut();
+        }
+        self.named.get_mut(key)
+    }
+
+    pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    where
+        Key: Borrow<Q>,
+    {
+        self.get(key).is_some()
+    }
+
+    pub fn insert(&mut self, key: Key, amount: i32) -> Option<i32> {
+        if let Some(bound) = &mut self.bound
+            && let Some(id) = bound.names.resolve(&key)
+        {
+            return bound.slots[id.0].replace(amount);
+        }
+        self.named.insert(key, amount)
+    }
+
+    pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<i32>
+    where
+        Key: Borrow<Q>,
+    {
+        if let Some(bound) = &mut self.bound
+            && let Some(id) = bound.names.resolve(key)
+        {
+            return bound.slots[id.0].take();
+        }
+        self.named.remove(key)
+    }
+
+    pub fn entry(&mut self, key: Key) -> ResourceBalanceEntry<'_> {
+        ResourceBalanceEntry {
+            balances: self,
+            key,
+        }
+    }
+
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Key, &mut i32) -> bool) {
+        if let Some(bound) = &mut self.bound {
+            for (key, slot) in bound.names.keys.iter().zip(bound.slots.iter_mut()) {
+                if slot.as_mut().is_some_and(|amount| !keep(key, amount)) {
+                    *slot = None;
+                }
+            }
+        }
+        self.named.retain(keep);
+    }
+
+    pub fn clear(&mut self) {
+        if let Some(bound) = &mut self.bound {
+            bound.slots.fill(None);
+        }
+        self.named.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&Key, &i32)> {
+        let mut dense = self
+            .bound
+            .iter()
+            .flat_map(|bound| {
+                bound
+                    .names
+                    .keys
+                    .iter()
+                    .zip(bound.slots.iter())
+                    .filter_map(|(key, slot)| slot.as_ref().map(|amount| (key, amount)))
+            })
+            .peekable();
+        let mut named = self.named.iter().peekable();
+        std::iter::from_fn(move || match (dense.peek(), named.peek()) {
+            (Some((key, _)), Some((extra, _))) if extra < key => named.next(),
+            (Some(_), _) => dense.next(),
+            (None, _) => named.next(),
+        })
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.iter().map(|(key, _)| key)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &i32> {
+        self.iter().map(|(_, amount)| amount)
+    }
+}
+
+pub struct ResourceBalanceEntry<'a> {
+    balances: &'a mut ResourceBalances,
+    key: Key,
+}
+
+impl<'a> ResourceBalanceEntry<'a> {
+    pub fn or_default(self) -> &'a mut i32 {
+        let Self { balances, key } = self;
+        if let Some(bound) = &mut balances.bound
+            && let Some(id) = bound.names.resolve(&key)
+        {
+            return bound.slots[id.0].get_or_insert(0);
+        }
+        balances.named.entry(key).or_default()
+    }
+}
+
+impl Extend<(Key, i32)> for ResourceBalances {
+    fn extend<T: IntoIterator<Item = (Key, i32)>>(&mut self, iter: T) {
+        for (key, amount) in iter {
+            self.insert(key, amount);
+        }
+    }
+}
+
+impl FromIterator<(Key, i32)> for ResourceBalances {
+    fn from_iter<T: IntoIterator<Item = (Key, i32)>>(iter: T) -> Self {
+        Self {
+            named: iter.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+}
+
+impl<Q: Ord + ?Sized> Index<&Q> for ResourceBalances
+where
+    Key: Borrow<Q>,
+{
+    type Output = i32;
+
+    fn index(&self, key: &Q) -> &Self::Output {
+        self.get(key).expect("no entry found for key")
+    }
+}
+
+impl fmt::Debug for ResourceBalances {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_map().entries(self.iter()).finish()
+    }
+}
+
+impl PartialEq for ResourceBalances {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for ResourceBalances {}
+
+impl Serialize for ResourceBalances {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let installed = self.bound.as_ref().map_or(0, |bound| {
+            bound.slots.iter().filter(|slot| slot.is_some()).count()
+        });
+        let mut map = serializer.serialize_map(Some(installed + self.named.len()))?;
+        for (key, amount) in self.iter() {
+            map.serialize_entry(key, amount)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for ResourceBalances {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self {
+            named: BTreeMap::deserialize(deserializer)?,
+            ..Self::default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::ResourceDef;
+
+    fn catalog(keys: &[&str]) -> Arc<ResourceTypeNames> {
+        let rules = Ruleset {
+            resources: keys
+                .iter()
+                .map(|&key| (key.into(), ResourceDef::default()))
+                .collect(),
+            ..Ruleset::default()
+        };
+        ResourceTypeNames::new(&rules)
+    }
+
+    #[test]
+    fn bound_resource_balances_preserve_canonical_map() {
+        let names = catalog(&["amber", "coal", "iron", "silk"]);
+        let wire = r#"{"amber":0,"custom":-17,"iron":3,"wool":1}"#;
+        let authored: ResourceBalances = serde_json::from_str(wire).unwrap();
+        assert_eq!(
+            authored.get_installed(&names, names.resolve("iron").unwrap()),
+            Some(&3)
+        );
+        let mut bound = authored.clone();
+        bound.bind(&names);
+        assert_eq!(bound, authored);
+        assert_eq!(serde_json::to_string(&bound).unwrap(), wire);
+        assert_eq!(
+            bound.get_installed(&names, names.resolve("coal").unwrap()),
+            None
+        );
+        assert_eq!(
+            bound.get_installed(&names, names.resolve("amber").unwrap()),
+            Some(&0)
+        );
+
+        assert_eq!(bound.remove("amber"), Some(0));
+        assert_eq!(bound.get("amber"), None);
+        *bound.entry("amber".into()).or_default() += 4;
+        assert_eq!(bound.insert("custom".into(), 5), Some(-17));
+        bound.retain(|key, _| key != "iron");
+        assert_eq!(
+            serde_json::to_string(&bound).unwrap(),
+            r#"{"amber":4,"custom":5,"wool":1}"#
+        );
+        bound.clear();
+        assert!(bound.is_empty());
+        assert_eq!(serde_json::to_string(&bound).unwrap(), "{}");
+    }
+
+    #[test]
+    fn custom_resource_balances_rebind_by_name() {
+        let original = catalog(&["amber", "coal", "custom", "iron"]);
+        let foreign = catalog(&["coal", "custom", "wool"]);
+        let mut balances: ResourceBalances = [
+            ("custom".into(), 12),
+            ("iron".into(), -4),
+            ("wool".into(), 0),
+        ]
+        .into_iter()
+        .collect();
+        balances.bind(&original);
+        let custom = foreign.resolve("custom").unwrap();
+        let wool = foreign.resolve("wool").unwrap();
+        assert_ne!(original.resolve("custom"), Some(custom));
+        assert_eq!(balances.get_installed(&foreign, custom), Some(&12));
+        assert_eq!(balances.get_installed(&foreign, wool), Some(&0));
+        let before = balances.clone();
+        balances.bind(&foreign);
+        assert_eq!(balances, before);
+        assert_eq!(balances.get_installed(&foreign, custom), Some(&12));
+        assert_eq!(balances.get_installed(&foreign, wool), Some(&0));
+        assert_eq!(balances.get("iron"), Some(&-4));
+        assert_eq!(balances.get("amber"), None);
+    }
+}
