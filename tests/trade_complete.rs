@@ -285,7 +285,7 @@ fn fallout_ends_trade_and_removes_live_unit_references_immediately() {
         [c6_sim::geography::Gift::WaterOfLife].into_iter().collect(),
     );
 
-    c6_sim::environment::on_round(&rules, &mut game);
+    c6_sim::air::on_player_turn(&rules, &mut game, PlayerId(0));
 
     assert!(!game.units.contains(trader));
     assert!(
