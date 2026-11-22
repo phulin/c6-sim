@@ -750,6 +750,18 @@ pub fn ordinary_building_allowed(
     city: CityId,
     key: &str,
 ) -> Result<(), String> {
+    ordinary_building_allowed_with_river(rules, game, city, key, |plot| {
+        game.board.get(plot).is_some_and(|p| p.river)
+    })
+}
+
+pub(crate) fn ordinary_building_allowed_with_river(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+    has_river: impl Fn(PlotId) -> bool,
+) -> Result<(), String> {
     let d = rules
         .buildings
         .get(key)
@@ -757,7 +769,7 @@ pub fn ordinary_building_allowed(
     let c = game.cities.get(city).ok_or("unknown building city")?;
     for e in &d.effects {
         match e {
-            RiverRequired if !game.board.get(c.plot).is_some_and(|p| p.river) => {
+            RiverRequired if !has_river(c.plot) => {
                 return Err("building requires a river city".into());
             }
             OnePerCity if super::effects::has_installed_building(rules, game, city, key) => {

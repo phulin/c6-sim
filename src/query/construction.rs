@@ -332,11 +332,12 @@ fn building_gate(
     kind: &str,
     wall_upgrade: &OnceCell<Result<(), &'static str>>,
     has_lowlands: impl FnOnce() -> bool,
+    has_river: impl Fn(PlotId) -> bool,
 ) -> Result<(), String> {
     if crate::fortifications::wall_family(rules, kind) {
         (*wall_upgrade.get_or_init(|| wall_upgrade_gate(rules, game, city)))?;
     }
-    crate::ordinary_content::building_allowed(rules, game, city, kind)?;
+    crate::ordinary_content::building_allowed_with_river(rules, game, city, kind, has_river)?;
     if kind == "flood_barrier" && !has_lowlands() {
         return Err("flood barrier requires unsubmerged coastal lowland territory".into());
     }
@@ -362,6 +363,7 @@ fn project_gate(
     city: CityId,
     kind: &str,
     definition: Option<&ProjectDef>,
+    power_project_available: impl FnOnce(&str) -> bool,
 ) -> Result<(), String> {
     if definition.is_some_and(|project| project.recovery.is_some()) {
         return crate::fortifications::recovery_gate(rules, game, city);
@@ -376,7 +378,7 @@ fn project_gate(
     if !crate::congress::competition_project_allowed(game, actor, kind) {
         return Err("project requires an active competition membership".into());
     }
-    if !crate::environment::project_allowed(game, city, kind) {
+    if !power_project_available(kind) {
         if kind == "recommission_nuclear_reactor" {
             return Err("Recommission Nuclear Reactor requires an installed Nuclear Power Plant in a completed, operational Industrial Zone with no fallout on its tile".into());
         }
@@ -421,13 +423,19 @@ fn city_facts<'a>(
         OrderChecks {
             air_training: || crate::air::check_training(quotes.rules, quotes.game, city),
             has_lowlands: || crate::environment::coastal_lowland_count(quotes.game, city) > 0,
+            has_river: |plot| quotes.game.board.get(plot).is_some_and(|p| p.river),
+            power_project_available: |key| {
+                crate::environment::project_allowed(quotes.game, city, key)
+            },
         },
     ))
 }
 
-struct OrderChecks<A, L> {
+struct OrderChecks<A, L, R, P> {
     air_training: A,
     has_lowlands: L,
+    has_river: R,
+    power_project_available: P,
 }
 
 fn city_order_facts<'a>(
@@ -437,7 +445,12 @@ fn city_order_facts<'a>(
     items: impl IntoIterator<Item = &'a Production>,
     catalog: Option<&ConstructionCatalog<'_, '_>>,
     currencies: QuoteCurrencies,
-    checks: OrderChecks<impl Fn() -> Result<(), &'static str>, impl Fn() -> bool>,
+    checks: OrderChecks<
+        impl Fn() -> Result<(), &'static str>,
+        impl Fn() -> bool,
+        impl Fn(PlotId) -> bool,
+        impl Fn(&str) -> bool,
+    >,
 ) -> CityConstructionFacts {
     let (rules, game) = (quotes.rules, quotes.game);
     let gold_requested = currencies.includes(Currency::Gold);
@@ -516,7 +529,15 @@ fn city_order_facts<'a>(
             Production::Building(k) => {
                 building_restrictions.push((
                     k.clone(),
-                    building_gate(rules, game, city, k, &wall_upgrade, &checks.has_lowlands),
+                    building_gate(
+                        rules,
+                        game,
+                        city,
+                        k,
+                        &wall_upgrade,
+                        &checks.has_lowlands,
+                        &checks.has_river,
+                    ),
                 ));
                 if gold_requested || faith_requested {
                     prices.push((
@@ -536,7 +557,14 @@ fn city_order_facts<'a>(
                 let definition = project_definition(rules, catalog, k);
                 project_restrictions.push((
                     k.clone(),
-                    project_gate(rules, game, city, k.as_str(), definition),
+                    project_gate(
+                        rules,
+                        game,
+                        city,
+                        k.as_str(),
+                        definition,
+                        &checks.power_project_available,
+                    ),
                 ));
             }
             _ => {}

@@ -372,7 +372,19 @@ pub fn building_allowed(
     city: CityId,
     key: &str,
 ) -> Result<(), String> {
-    super::ordinary_building_allowed(rules, game, city, key)?;
+    building_allowed_with_river(rules, game, city, key, |plot| {
+        game.board.get(plot).is_some_and(|p| p.river)
+    })
+}
+
+pub(crate) fn building_allowed_with_river(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    key: &str,
+    has_river: impl Fn(PlotId) -> bool,
+) -> Result<(), String> {
+    super::ordinary_building_allowed_with_river(rules, game, city, key, has_river)?;
     let Some(d) = installed_infrastructure_rule(rules, key) else {
         return Ok(());
     };

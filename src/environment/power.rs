@@ -724,9 +724,13 @@ pub fn reactor_age(game: &Game, city: CityId) -> Option<u32> {
 }
 
 fn can_recommission(game: &Game, district: &District) -> bool {
+    can_recommission_with_fallout(district, |plot| crate::air::fallout_at(game, plot))
+}
+
+fn can_recommission_with_fallout(district: &District, fallout: impl Fn(PlotId) -> bool) -> bool {
     crate::production::district_operational(district)
         && district.buildings.is_installed(NUCLEAR_PLANT)
-        && !crate::air::fallout_at(game, district.plot)
+        && !fallout(district.plot)
 }
 
 /// Completion hook for an externally selected, production-funded project.
@@ -797,30 +801,57 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
     }
 }
 pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
+    let districts = || {
+        game.districts
+            .iter()
+            .filter(move |(_, district)| district.city == city)
+            .map(|(_, district)| district)
+    };
+    project_allowed_in_districts(key, districts, |plot| crate::air::fallout_at(game, plot))
+}
+
+pub(crate) fn project_allowed_with_fallout(
+    game: &Game,
+    id: CityId,
+    key: &str,
+    fallout: impl Fn(PlotId) -> bool,
+) -> bool {
+    let districts = || {
+        game.cities
+            .get(id)
+            .into_iter()
+            .flat_map(|city| city_districts(game, id, city))
+    };
+    project_allowed_in_districts(key, districts, fallout)
+}
+
+fn project_allowed_in_districts<'a, I: Iterator<Item = &'a District>>(
+    key: &str,
+    districts: impl Fn() -> I,
+    fallout: impl Fn(PlotId) -> bool,
+) -> bool {
     match key {
-        key if let Some(plant) = crate::congress::decommissioned_plant(key) => game
-            .districts
-            .iter()
-            .any(|(_, district)| district.city == city && district.buildings.is_installed(plant)),
-        "recommission_nuclear_reactor" => game
-            .districts
-            .iter()
-            .any(|(_, district)| district.city == city && can_recommission(game, district)),
+        key if let Some(plant) = crate::congress::decommissioned_plant(key) => {
+            districts().any(|district| district.buildings.is_installed(plant))
+        }
+        "recommission_nuclear_reactor" => {
+            districts().any(|district| can_recommission_with_fallout(district, &fallout))
+        }
         "convert_to_coal_power" | "convert_to_oil_power" | "convert_to_nuclear_power" => {
             let target = match key {
                 "convert_to_coal_power" => "coal_power_plant",
                 "convert_to_oil_power" => "oil_power_plant",
                 _ => NUCLEAR_PLANT,
             };
-            !game
-                .districts
-                .iter()
-                .any(|(_, d)| d.city == city && d.buildings.is_installed(target))
-                && buildings(game, city).any(|building| {
-                    PowerPlant::ALL
-                        .iter()
-                        .any(|plant| building == plant.building())
-                })
+            !districts().any(|d| d.buildings.is_installed(target))
+                && districts()
+                    .filter(|d| crate::production::district_operational(d))
+                    .flat_map(District::operating_buildings)
+                    .any(|building| {
+                        PowerPlant::ALL
+                            .iter()
+                            .any(|plant| building == plant.building())
+                    })
         }
 
         _ => true,

@@ -1,7 +1,7 @@
 //! Borrowed construction queries over one player's disclosed facts.
 use super::*;
 use crate::production::{QueueEdit, can_swap_active, check_append, check_direct_selection};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConstructionMethod {
@@ -37,7 +37,6 @@ pub(crate) struct ConstructionView<'a, 'r> {
     district_pricing: OnceCell<Option<crate::district_pricing::Context>>,
     empire_districts: OnceCell<Vec<(DistrictId, DistrictFacts<'r>)>>,
     own_placed_wonders: OnceCell<BTreeMap<&'r str, CityId>>,
-    occupants_at: Option<&'a dyn Fn(PlotId) -> Vec<UnitId>>,
     own_units_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
     fallback_units_by_plot: OnceCell<BTreeMap<PlotId, Vec<UnitId>>>,
     people_by_plot: OnceCell<BTreeMap<PlotId, Vec<GreatPersonOccupant>>>,
@@ -60,22 +59,11 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             district_pricing: OnceCell::new(),
             empire_districts: OnceCell::new(),
             own_placed_wonders: OnceCell::new(),
-            occupants_at: None,
             own_units_by_plot: OnceCell::new(),
             fallback_units_by_plot: OnceCell::new(),
             people_by_plot: OnceCell::new(),
             occupants: RefCell::new(BTreeMap::new()),
         })
-    }
-
-    /// Current, disclosed foreign occupants supplied by a decision session's
-    /// plot index. Owned units are resolved from the actor's roster.
-    pub(crate) fn with_occupants(
-        mut self,
-        occupants_at: &'a dyn Fn(PlotId) -> Vec<UnitId>,
-    ) -> Self {
-        self.occupants_at = Some(occupants_at);
-        self
     }
 
     pub(crate) fn assess(
@@ -399,23 +387,36 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                     .filter(|id| game.units.get(*id).is_some_and(|u| u.owner == actor)),
             )
         });
-        let foreign = if !self.actor.visible.contains(&plot) {
-            Vec::new()
-        } else if let Some(at) = self.occupants_at {
-            at(plot)
-        } else {
-            self.fallback_units_by_plot
-                .get_or_init(|| {
-                    self.units_by_plot(game.units.iter().filter_map(|(id, unit)| {
-                        (unit.owner != actor
-                            && crate::visibility::unit_visible(rules, game, actor, id))
-                        .then_some(id)
-                    }))
-                })
-                .get(&plot)
-                .cloned()
-                .unwrap_or_default()
+        let knowledge = game.systems.entity_knowledge.for_player(actor);
+        let visible = self.actor.visible.contains(&plot);
+        let foreign = knowledge
+            .filter(|_| visible)
+            .into_iter()
+            .flat_map(|known| known.current_units_at(plot))
+            .map(|(_, u)| (u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp));
+        let from_unit = |id| {
+            let u = game.units.get(id).filter(|u| u.plot == plot)?;
+            Some((u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp))
         };
+        // Authored games can arrive here before their first publication.
+        let fallback = (knowledge.is_none() && visible)
+            .then(|| {
+                self.fallback_units_by_plot
+                    .get_or_init(|| {
+                        self.units_by_plot(game.units.iter().filter_map(|(id, unit)| {
+                            (unit.owner != actor
+                                && crate::visibility::unit_visible(rules, game, actor, id))
+                            .then_some(id)
+                        }))
+                    })
+                    .get(&plot)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter_map(from_unit)
+            })
+            .into_iter()
+            .flatten();
         let people = self.people_by_plot.get_or_init(|| {
             let mut by_plot = BTreeMap::<_, Vec<_>>::new();
             for person in great_person_occupants(game, |plot| self.actor.visible.contains(&plot)) {
@@ -430,11 +431,9 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 .into_iter()
                 .flatten()
                 .copied()
+                .filter_map(from_unit)
                 .chain(foreign)
-                .filter_map(|id| {
-                    let u = game.units.get(id).filter(|u| u.plot == plot)?;
-                    Some((u.owner, u.plot, u.kind.as_str(), u.embarked, u.hp))
-                }),
+                .chain(fallback),
             people.get(&plot).into_iter().flatten().copied(),
             |plot| {
                 self.disclosed_wonder_site(plot).is_some_and(|site| {
@@ -591,6 +590,8 @@ impl CityConstruction<'_, '_, '_> {
         };
         let successor_items: Vec<_> = successors.iter().cloned().map(Production::Unit).collect();
         let orders = || std::iter::once(item).chain(&successor_items);
+        let river_unconfirmed = Cell::new(false);
+        let fallout_unconfirmed = Cell::new(false);
         let mut order_facts = city_order_facts(
             &self.view.quotes,
             self.id,
@@ -601,9 +602,42 @@ impl CityConstruction<'_, '_, '_> {
             OrderChecks {
                 air_training: || self.air_training().map(|_| ()),
                 has_lowlands: || self.flood_barrier_lowlands() != Check::No,
+                has_river: |plot| {
+                    self.view.actor.known_plots.get(&plot).map_or_else(
+                        || {
+                            river_unconfirmed.set(true);
+                            true
+                        },
+                        |tile| tile.river,
+                    )
+                },
+                power_project_available: |key| {
+                    let known = crate::environment::project_allowed_with_fallout(
+                        game,
+                        self.id,
+                        key,
+                        |plot| {
+                            if self.map.tile(plot).is_none() {
+                                fallout_unconfirmed.set(true);
+                                return true;
+                            }
+                            self.view.fallout(plot)
+                        },
+                    );
+                    if known {
+                        fallout_unconfirmed.set(false);
+                    }
+                    known || fallout_unconfirmed.get()
+                },
             },
         );
-        let mut disclosed_uncertainty = None;
+        let mut disclosed_uncertainty = if river_unconfirmed.get() {
+            Some("City Center river information unavailable".into())
+        } else if fallout_unconfirmed.get() {
+            Some("reactor fallout conditions are not currently visible".into())
+        } else {
+            None
+        };
         if self.air_training.get() == Some(&Ok(Check::Unknown)) {
             for unit in orders().filter_map(|item| match item {
                 Production::Unit(order)
