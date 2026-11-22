@@ -60,6 +60,30 @@ pub struct DiplomacyEligibility {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub strategic_stockpile_capacity: Option<i32>,
 }
+impl Default for DiplomacyEligibility {
+    fn default() -> Self {
+        Self {
+            finished: false,
+            pending_offer_responses: BTreeSet::new(),
+            joint_war_commitments: Vec::new(),
+            peers: BTreeMap::new(),
+            incidents: Vec::new(),
+            defections: BTreeSet::new(),
+            defection_intents: BTreeMap::new(),
+            refusable_defections: BTreeSet::new(),
+            pending_dispositions: BTreeSet::new(),
+            issued_quests: BTreeMap::new(),
+            quest_completed: BTreeSet::new(),
+            wartime_envoy_targets: BTreeSet::new(),
+            quest_offers: BTreeMap::new(),
+            early_civics: Vec::new(),
+            budget: Knowledge::Unknown,
+            luxury_exports: BTreeMap::new(),
+            strategic_stockpile_capacity: None,
+        }
+    }
+}
+
 pub(super) fn observe_eligibility(
     rules: &Ruleset,
     game: &Game,
@@ -189,6 +213,70 @@ pub fn observe_with_rules(rules: &Ruleset, game: &Game, actor: PlayerId) -> Obse
     }
     view
 }
+/// The residual Paradrop adapter reads friendly territory at its own unit origins.
+pub(crate) fn observe_paradrop_territory(
+    rules: &Ruleset,
+    game: &Game,
+    player: &PlayerObservation,
+) -> Option<Observation> {
+    let actor = player.player_id;
+    if !player.player.alive {
+        return None;
+    }
+    let owners: BTreeSet<_> = player
+        .units
+        .iter()
+        .filter_map(|(_, view)| {
+            let unit = view.owned.as_ref()?;
+            if unit.hp <= 0
+                || unit.movement.is_empty()
+                || unit.embarked
+                || rules
+                    .units
+                    .get(unit.kind.as_str())
+                    .is_none_or(|def| !def.can_paradrop || def.domain != crate::rules::Domain::Land)
+            {
+                return None;
+            }
+            player.known_tiles.get(&unit.plot)?.owner
+        })
+        .filter(|&owner| owner != actor)
+        .collect();
+    let mut facts = Observation::default();
+    for owner in owners {
+        let Some(peer) = player
+            .known_players
+            .get(&owner)
+            .filter(|p| p.alive && !p.at_war)
+        else {
+            continue;
+        };
+        if let Some(alliance) = super::alliance(game, actor, owner) {
+            facts
+                .alliances
+                .insert(Diplomacy::key(actor, owner), alliance.clone());
+        }
+        if peer.kind == PlayerKind::CityState
+            && let Some(state) = game.systems.diplomacy.city_states.get(&owner)
+            && suzerain(game, owner) == Some(actor)
+        {
+            facts
+                .governors_citystates
+                .city_states
+                .push(super::citystates::observe_city_state(
+                    game,
+                    actor,
+                    &player.player,
+                    owner,
+                    state,
+                ));
+        }
+    }
+
+    (!facts.alliances.is_empty() || !facts.governors_citystates.city_states.is_empty())
+        .then_some(facts)
+}
+
 const CAUSES: [CasusBelli; 11] = [
     CasusBelli::Surprise,
     CasusBelli::Formal,

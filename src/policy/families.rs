@@ -1370,6 +1370,98 @@ mod tests {
     }
 
     #[test]
+    fn stock_optional_projection_keeps_paradrop_from_allied_and_suzerain_territory() {
+        use crate::{
+            diplomacy::{self, Alliance, AllianceKind},
+            ids::PlayerId,
+            model::{Diplomacy, PlayerKind},
+            policy::DecisionInputMode,
+        };
+
+        for city_state in [false, true] {
+            let mut sim = optional_sim(0, false);
+            let actor = sim.game.active_player;
+            let host = PlayerId(1);
+            let (unit, origin) = sim
+                .game
+                .units
+                .iter()
+                .find_map(|(id, unit)| {
+                    (unit.owner == actor && unit.kind == "warrior").then_some((id, unit.plot))
+                })
+                .unwrap();
+            let destination = sim
+                .game
+                .board
+                .neighbors(origin)
+                .into_iter()
+                .find(|&plot| sim.game.units.iter().all(|(_, unit)| unit.plot != plot))
+                .unwrap();
+            sim.game.units.get_mut(unit).unwrap().kind = "spec_ops".into();
+            sim.game.players.get_mut(actor).unwrap().met.insert(host);
+            if city_state {
+                sim.game.players.get_mut(host).unwrap().kind = PlayerKind::CityState;
+                diplomacy::ensure_city_states(&mut sim.game);
+                sim.game
+                    .players
+                    .get_mut(actor)
+                    .unwrap()
+                    .envoys
+                    .insert(host, 3);
+                assert_eq!(diplomacy::suzerain(&sim.game, host), Some(actor));
+            } else {
+                sim.game.diplomacy.relation_mut(actor, host).alliance = true;
+                sim.game.systems.diplomacy.alliances.insert(
+                    Diplomacy::key(actor, host),
+                    Alliance {
+                        a: actor,
+                        b: host,
+                        kind: AllianceKind::Military,
+                        experience: 0,
+                        until: sim.game.turn + 10,
+                        boost_elapsed: 0,
+                    },
+                );
+            }
+            *sim.game.board.get_mut(origin).unwrap() = Plot {
+                owner: Some(host),
+                terrain: Terrain::Grassland,
+                ..Default::default()
+            };
+            *sim.game.board.get_mut(destination).unwrap() = Plot {
+                terrain: Terrain::Grassland,
+                ..Default::default()
+            };
+            crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+            let order = tactical_order(TacticalCommand::Paradrop {
+                unit,
+                to: destination,
+            });
+            let session = sim.decision_session();
+            let (_, full) = session
+                .self_play_inputs(DecisionInputMode::Managed)
+                .unwrap();
+            let (facts, stock) = session
+                .self_play_inputs(DecisionInputMode::StockOptional)
+                .unwrap();
+            assert!(full.contains(&order), "city-state = {city_state}");
+            assert_eq!(stock.availability(&order), full.availability(&order));
+            let diplomacy = facts.domains.diplomacy.unwrap();
+            assert!(diplomacy.eligibility.peers.is_empty());
+            assert!(diplomacy.offers.is_empty());
+            assert_eq!(diplomacy.alliances.len(), usize::from(!city_state));
+            assert_eq!(
+                diplomacy.governors_citystates.city_states.len(),
+                usize::from(city_state)
+            );
+            assert!(stock.families.iter().all(|family| !matches!(
+                family.choices,
+                ActionFamily::Diplomacy(_) | ActionFamily::NegotiatedDeal(_)
+            )));
+        }
+    }
+
+    #[test]
     fn stock_optional_uses_borrowed_authored_pantheon_air_deployment() {
         use crate::policy::DecisionInputMode;
 

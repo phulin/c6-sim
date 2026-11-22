@@ -2631,6 +2631,39 @@ pub fn observe_governors_citystates(
     observe_governors_citystates_with(rules, game, actor, None)
 }
 
+pub(super) fn observe_city_state(
+    game: &Game,
+    actor: PlayerId,
+    p: &Player,
+    cs: PlayerId,
+    s: &CityState,
+) -> CityStatePublicView {
+    let counts: Vec<_> = game
+        .players
+        .iter()
+        .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
+        .map(|(id, _)| (id, effective_envoys(game, id, cs)))
+        .collect();
+    let highest = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
+    CityStatePublicView {
+        player: cs,
+        identity: s.identity.clone(),
+        category: s.category,
+        envoys: p.envoys.get(&cs).copied().unwrap_or(0),
+        effective_envoys: effective_envoys(game, actor, cs),
+        known_rival_envoys: counts
+            .iter()
+            .filter(|(id, _)| *id != actor && p.met.contains(id))
+            .map(|&(id, n)| (id, n))
+            .collect(),
+        highest_envoys: highest,
+        tied_leaders: counts.iter().filter(|(_, n)| *n == highest).count() as u32,
+        known_suzerain: suzerain(game, cs).filter(|&id| id == actor || p.met.contains(&id)),
+        quest: s.quests.get(&actor).cloned(),
+        levy_gold: None,
+    }
+}
+
 /// Optionally reuse the actor's city yield facts sampled for the same observation.
 pub(super) fn observe_governors_citystates_with(
     rules: &Ruleset,
@@ -2647,32 +2680,7 @@ pub(super) fn observe_governors_citystates_with(
         .city_states
         .iter()
         .filter(|(cs, _)| p.met.contains(cs))
-        .map(|(&cs, s)| {
-            let counts: Vec<_> = game
-                .players
-                .iter()
-                .filter(|(_, p)| p.alive && p.kind == PlayerKind::Major)
-                .map(|(id, _)| (id, effective_envoys(game, id, cs)))
-                .collect();
-            let highest = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
-            CityStatePublicView {
-                player: cs,
-                identity: s.identity.clone(),
-                category: s.category,
-                envoys: p.envoys.get(&cs).copied().unwrap_or(0),
-                effective_envoys: effective_envoys(game, actor, cs),
-                known_rival_envoys: counts
-                    .iter()
-                    .filter(|(id, _)| *id != actor && p.met.contains(id))
-                    .map(|&(id, n)| (id, n))
-                    .collect(),
-                highest_envoys: highest,
-                tied_leaders: counts.iter().filter(|(_, n)| *n == highest).count() as u32,
-                known_suzerain: suzerain(game, cs).filter(|&id| id == actor || p.met.contains(&id)),
-                quest: s.quests.get(&actor).cloned(),
-                levy_gold: None,
-            }
-        })
+        .map(|(&cs, s)| observe_city_state(game, actor, p, cs, s))
         .collect();
     GovernorCitystateObservation {
         governors: observed_governors(p),

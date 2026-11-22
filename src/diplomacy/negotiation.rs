@@ -860,7 +860,7 @@ pub(super) fn advance_negotiation(rules: &Ruleset, game: &mut Game) {
         record_promise_offense(game, offender, victim, PromiseKind::MoveTroops);
     }
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Observation {
     pub eligibility: DiplomacyEligibility,
     pub governors_citystates: GovernorCitystateObservation,
