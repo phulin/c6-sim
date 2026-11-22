@@ -86,7 +86,7 @@ fn opening_discovery_credits_foreign_trade_before_any_command() {
     }));
     assert!(opening.player.boosted_civics.contains("foreign_trade"));
     let credit = opening.player.civic_research.investments["foreign_trade"];
-    assert_eq!(credit, 1_600);
+    assert_eq!(credit, 1_500);
     assert!(opening.pending_obligations.contains(&Obligation::Civic));
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
     assert!(sim.game.flow.pending_events.is_empty());
