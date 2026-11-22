@@ -1,4 +1,5 @@
 use super::*;
+use reactors::NUCLEAR_PLANT;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PowerBreakdown {
@@ -10,6 +11,8 @@ pub struct PowerBreakdown {
     pub supplied: u32,
     pub powered_buildings: BTreeSet<String>,
     pub unpowered_buildings: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reactor_age: Option<u32>,
 }
 
 /// Fuel-burning plants ordered by technological advancement.
@@ -27,7 +30,7 @@ impl PowerPlant {
         match self {
             Self::Coal => "coal_power_plant",
             Self::Oil => "oil_power_plant",
-            Self::Nuclear => "nuclear_power_plant",
+            Self::Nuclear => NUCLEAR_PLANT,
         }
     }
 
@@ -454,8 +457,12 @@ pub fn power_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> PowerBreak
 }
 
 fn describe_power(rules: &Ruleset, game: &Game, city: CityId, power: Power) -> PowerBreakdown {
+    let reactor_age = reactor_age(game, city);
     if power.demand == 0 {
-        return PowerBreakdown::default();
+        return PowerBreakdown {
+            reactor_age,
+            ..Default::default()
+        };
     }
     let project_power = industrial_logistics_power(game, city, power.demand);
     let renewable = renewable_power(rules, game, city).min(power.supplied - project_power);
@@ -465,6 +472,7 @@ fn describe_power(rules: &Ruleset, game: &Game, city: CityId, power: Power) -> P
         renewable,
         project_power,
         fuel_power: power.supplied - renewable - project_power,
+        reactor_age,
         ..Default::default()
     };
     let powered = power.is_powered();
@@ -573,32 +581,50 @@ pub fn regional_yields(rules: &Ruleset, game: &Game, city: CityId) -> Yields {
     }
 }
 pub fn reactor_age(game: &Game, city: CityId) -> Option<u32> {
-    game.districts
+    game.cities
+        .get(city)?
+        .districts
         .iter()
-        .filter(|(_, d)| d.city == city && d.buildings.is_unpillaged("nuclear_power_plant"))
-        .map(|(id, _)| {
+        .filter(|&&id| {
+            game.districts
+                .get(id)
+                .is_some_and(|d| d.buildings.is_installed(NUCLEAR_PLANT))
+        })
+        .map(|id| {
             game.systems
                 .environment
                 .reactor_age
-                .get(&id)
+                .get(id)
                 .copied()
                 .unwrap_or(0)
         })
         .max()
 }
+
+fn can_recommission(game: &Game, district: &District) -> bool {
+    crate::production::district_operational(district)
+        && district.buildings.is_installed(NUCLEAR_PLANT)
+        && !crate::air::fallout_at(game, district.plot)
+}
+
 /// Completion hook for an externally selected, production-funded project.
 pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project: &str) {
     if !game.cities.get(city).is_some_and(|c| c.owner == actor) {
         return;
     }
     if project == "recommission_nuclear_reactor" {
-        let ids: Vec<_> = game
+        let reactors: Vec<_> = game
             .districts
             .iter()
-            .filter(|(_, d)| d.city == city && d.buildings.is_unpillaged("nuclear_power_plant"))
+            .filter(|(_, d)| d.city == city && can_recommission(game, d))
             .map(|(id, _)| id)
             .collect();
-        for id in ids {
+        for id in reactors {
+            game.districts
+                .get_mut(id)
+                .unwrap()
+                .buildings
+                .set_pillaged(NUCLEAR_PLANT, false);
             game.systems.environment.reactor_age.insert(id, 0);
         }
     }
@@ -633,26 +659,25 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
     let target = match project {
         "convert_to_coal_power" => Some("coal_power_plant"),
         "convert_to_oil_power" => Some("oil_power_plant"),
-        "convert_to_nuclear_power" => Some("nuclear_power_plant"),
+        "convert_to_nuclear_power" => Some(NUCLEAR_PLANT),
         _ => None,
     };
     if let Some(target) = target {
         for (id, d) in game.districts.iter_mut().filter(|(_, d)| {
             d.city == city
-                && d.operating_buildings().any(|key| {
-                    matches!(
-                        key.as_str(),
-                        "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant"
-                    )
-                })
+                && PowerPlant::ALL
+                    .iter()
+                    .any(|plant| d.building_operational(plant.building()))
         }) {
-            for k in ["coal_power_plant", "oil_power_plant", "nuclear_power_plant"] {
-                if d.building_operational(k) {
-                    d.buildings.remove(k);
-                }
+            for plant in PowerPlant::ALL {
+                d.buildings.remove(plant.building());
             }
             d.buildings.install(target.into());
-            game.systems.environment.reactor_age.insert(id, 0);
+            if target == NUCLEAR_PLANT {
+                game.systems.environment.reactor_age.insert(id, 0);
+            } else {
+                game.systems.environment.reactor_age.remove(&id);
+            }
         }
         if let Some(dispatch) = game.systems.environment.power_dispatch.get_mut(&actor) {
             for p in &mut dispatch.generation {
@@ -669,52 +694,28 @@ pub fn project_allowed(game: &Game, city: CityId, key: &str) -> bool {
             .districts
             .iter()
             .any(|(_, district)| district.city == city && district.buildings.is_installed(plant)),
-        "recommission_nuclear_reactor" => reactor_age(game, city).is_some(),
+        "recommission_nuclear_reactor" => game
+            .districts
+            .iter()
+            .any(|(_, district)| district.city == city && can_recommission(game, district)),
         "convert_to_coal_power" | "convert_to_oil_power" | "convert_to_nuclear_power" => {
             let target = match key {
                 "convert_to_coal_power" => "coal_power_plant",
                 "convert_to_oil_power" => "oil_power_plant",
-                _ => "nuclear_power_plant",
+                _ => NUCLEAR_PLANT,
             };
             !game
                 .districts
                 .iter()
                 .any(|(_, d)| d.city == city && d.buildings.is_installed(target))
-                && buildings(game, city).any(|b| {
-                    matches!(
-                        b,
-                        "coal_power_plant" | "oil_power_plant" | "nuclear_power_plant"
-                    )
+                && buildings(game, city).any(|building| {
+                    PowerPlant::ALL
+                        .iter()
+                        .any(|plant| building == plant.building())
                 })
         }
 
         _ => true,
-    }
-}
-pub(super) fn advance_reactors(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
-    let plants: Vec<_> = game
-        .districts
-        .iter()
-        .filter(|(_, d)| {
-            crate::production::district_operational(d)
-                && d.building_operational("nuclear_power_plant")
-                && game.cities.get(d.city).is_some_and(|c| c.owner == actor)
-        })
-        .map(|(id, d)| (id, d.plot))
-        .collect();
-    for (id, plot) in plants {
-        let age = game.systems.environment.reactor_age.entry(id).or_default();
-        *age = age.saturating_add(1);
-        // Explicit simulator risk bands, not an assertion about native odds.
-        let risk = match *age {
-            0..=9 => 0,
-            10..=19 => 1,
-            20..=29 => 2,
-            _ => 3,
-        };
-        if risk > 0 && game.rng.gameplay.below(100).unwrap() < risk {
-            resolve_disaster(rules, game, DisasterKind::NuclearAccident, plot, risk);
-        }
     }
 }
 /// Consumption emissions shared with rail construction and resource upkeep hooks.

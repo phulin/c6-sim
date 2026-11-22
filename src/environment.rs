@@ -10,6 +10,7 @@ mod disasters;
 pub use disasters::*;
 mod ages;
 mod power;
+mod reactors;
 pub use ages::*;
 pub use power::*;
 
@@ -669,7 +670,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     {
         return Vec::new();
     }
-    advance_reactors(rules, game, actor);
+    reactors::advance_reactors(rules, game, actor);
     if let Some(city) = settle_power(rules, game, actor) {
         historic_moment(game, actor, HistoricMoment::PowerConnected { city });
     }
@@ -774,6 +775,7 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
 }
 
 /// Deterministic damage once an event has been selected. This helper consumes no RNG.
+/// Scenarios can also place a scripted accident on a tile without a reactor.
 pub fn resolve_disaster(
     rules: &Ruleset,
     game: &mut Game,
@@ -785,6 +787,10 @@ pub fn resolve_disaster(
         return;
     }
     let severity = severity.clamp(1, 3);
+    if kind == DisasterKind::NuclearAccident {
+        reactors::resolve_accident(rules, game, epicenter, severity);
+        return;
+    }
     let (affected, flood_protection) = if kind == DisasterKind::Flood {
         river_flood(game, epicenter, severity)
     } else if let Some(storm) = kind.storm_profile(severity) {
@@ -980,9 +986,6 @@ fn resolve_disaster_footprint(
                 if !protected {
                     h.fire_until = game.turn.saturating_add(3);
                 }
-            }
-            DisasterKind::NuclearAccident => {
-                h.fallout_until = game.turn.saturating_add(10);
             }
             DisasterKind::Flood if climate_phase < 4 => {
                 let fertility = if dam_protected || bath_protected {

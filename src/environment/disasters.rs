@@ -350,10 +350,8 @@ pub fn disaster_eligible(game: &Game, kind: DisasterKind, id: PlotId) -> bool {
         DisasterKind::Blizzard => matches!(p.terrain, Terrain::Tundra | Terrain::Snow),
         DisasterKind::Sandstorm => p.terrain == Terrain::Desert,
         DisasterKind::Tornado => matches!(p.terrain, Terrain::Grassland | Terrain::Plains),
-        DisasterKind::NuclearAccident => game
-            .districts
-            .iter()
-            .any(|(_, d)| d.plot == id && d.buildings.is_unpillaged("nuclear_power_plant")),
+        DisasterKind::NuclearAccident => reactors::reactor_at(game, id)
+            .is_some_and(|(_, d)| d.building_operational(reactors::NUCLEAR_PLANT)),
     }
 }
 pub fn disaster_candidates(game: &Game) -> Vec<(DisasterKind, PlotId)> {

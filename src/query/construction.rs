@@ -267,6 +267,9 @@ fn project_gate(rules: &Ruleset, game: &Game, city: CityId, kind: &str) -> Resul
         return Err("project requires an active competition membership".into());
     }
     if !crate::environment::project_allowed(game, city, kind) {
+        if kind == "recommission_nuclear_reactor" {
+            return Err("Recommission Nuclear Reactor requires an installed Nuclear Power Plant in a completed, operational Industrial Zone with no fallout on its tile".into());
+        }
         return Err("project requires an operating power plant".into());
     }
     if kind == "create_product" && !crate::culture::product_project_available(game, city) {
