@@ -1,14 +1,39 @@
-# Diplomacy, governors, city-states and loyalty
+# Diplomacy and trade
 
-This is a standalone public-documentation-based simulator. It uses approximate rules and its own deterministic RNG; it has no original-engine dependency or native-parity claim.
+## Negotiated agreements
 
-Use `diplomacy::Command` through `SystemCommand::Diplomacy`, or `diplomacy::apply_checked` when integrating directly. Validation precedes mutation. Responses, governor choices, quests and defection decisions belong to external policies. An NPC decision must use the same explicit command boundary. Immutable observations and legal-action queries do not select responses or consume RNG.
+Policies submit typed offers and choose whether to accept, decline or withdraw. Terms can combine immediate transfers, Gold per turn, luxury leases, cities, Great Works, captive spies, missions, Open Borders, friendship, alliances, peace and Joint War. Submission checks public constraints and the proposer's assets. Acceptance checks both sides against current assets, applying the complete deal together or resolving it as unavailable. Offers expire and reserve no assets while pending.
 
-- [Treaties, wars and alliances](diplomacy-treaties.md): directional negotiated baskets, externally accepted missions and promises, eleven casus types, joint and ongoing wars, grievance histories, diplomatic visibility, gossip, war weariness, lease expiration and alliance benefits.
-- [Governors, city-states and loyalty](governors-citystates.md): governor identities and promotions, assignments and replacement, city-state abilities, envoy influence, levies, population pressure and pending defection choices.
-- [World Congress](congress.md): resolutions, votes and emergency decisions belong to the congress domain.
-- [API contract](api-contract.md): command dispatch, typed snapshots and policy observations.
+Luxury leases follow connected domestic supply. Imported copies cannot be exported again. Losing a promised source can remove the remaining terms of the affected agreement. Earlier accepted agreements have priority when reduced supply cannot fund all leases.
 
-`diplomacy::observe` exposes the caller's negotiations and agreements, authorized gossip, owned governor details, own city loyalty calculations and known city-state information. It omits other players' private proposals, promises, assignments and quests. Pending IDs and gameplay identities survive serialization.
+Open Borders grants are directional. A major civilization's borders close when it completes Early Empire. Alliances grant shared access and develop benefits by type and level. War cancels incompatible agreements and Trade Routes and affects Grievances. The simulator expels units whose presence becomes unauthorized where the applicable transition requires it, using the nearest legal destination and stable ties. Durations, grievance totals and some alliance effects use simulator rules. [Gathering Storm Open Borders](https://www.civilopedia.net/en-US/gathering-storm/concepts/diplo_9/) · [Civilization VI manual](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf)
 
-Representative legal actions do not enumerate every possible multi-item offer. Callers can construct custom baskets and validate them. Domain documents identify reduced formulas and remaining scope; a typed command or a passing synthetic test does not establish exact Civilization VI behavior or completion of the whole game.
+## Trade Routes
+
+An idle Trader can transfer to another owned city or establish a route to a known eligible destination. Trader acquisition and new routes each check capacity. Foreign Trade and operating Market or Lighthouse families supply ordinary capacity, with at most one ordinary building contribution per city. Other installed effects can add capacity. A capacity bonus can use a completed structure or require it to be operating, according to its effect. Existing routes survive capacity loss.
+
+The Trader follows a stored land and sea itinerary, builds roads on land, and returns at completion. Geography, technology, trading posts and current infrastructure constrain the path. A blocked segment or war with an endpoint can end the route early. Successful journeys establish trading posts. Renewal remains an external decision. The simulator uses deterministic routing and speed-scaled minimum durations. [Gathering Storm Trade Routes](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_1/) · [Trading Posts](https://www.civilopedia.net/en-US/gathering-storm/concepts/trade_4/)
+
+Yields depend on current destination districts, terrain, trading posts, alliances and other live effects. Military units can target hostile traveling Traders for plunder when eligible. Hidden escorts or other protections can make a visible plunder option conditional. Route selection uses current permissions without revealing hidden city records or itineraries.
+
+## City-states and governors
+
+Governments generate Influence toward Envoys. Sending Envoys unlocks category bonuses, with replacements qualifying for the corresponding building family. The unique leader with at least three Envoys becomes Suzerain, unlocking the city-state's installed benefit and eligible levies. A levy temporarily transfers control and returns surviving units at expiry or loss of eligible relations. Conquest and liberation settle envoy, quest and diplomatic effects. [Civilization VI manual](https://cdn.akamai.steamstatic.com/steam/apps/289070/manuals/CIV_VI_25TH_ONLINE_MANUAL_ENG.pdf)
+
+City-state quests respond to actual events, such as clearing a particular outpost, obtaining a boost, training a unit or establishing a Trade Route. Success awards an Envoy and removes the quest. War can cancel a quest. Eligible peaceful World Era changes can open a new request after the previous one resolves. Detection of impossible objectives is partial.
+
+A policy appoints, assigns and promotes governors. Assigned governors establish over time before their establishment-dependent abilities apply. Amani can serve in city-states and affects Envoys according to her promotions. Neutralization or reassignment changes the applicable effects. [Gathering Storm Governors](https://www.civilopedia.net/en-US/gathering-storm/concepts/governors_1/)
+
+### Loyalty
+
+Loyalty combines citizen pressure, age and capital weights, governors, occupation, Happiness, starvation, religion and active effects. City yields and growth decline as Loyalty falls. A city at zero can revolt and become a Free City. Pressure can produce a pending offer to join a major civilization, which that civilization's policy accepts or declines. The simulator sets pressure rounding, refusal and garrison rules. [Gathering Storm Loyalty](https://www.civilopedia.net/en-US/gathering-storm/concepts/loyalty_1/)
+
+## Espionage
+
+Spies travel, establish networks, conduct offensive missions and counterspy. Installed mission effects cover theft, sabotage, partisans, governor disruption and other ordinary operations. Results depend on mission type, security, promotions, timing and the gameplay RNG. Discovery can require the owner to choose an escape method. Capture can make the spy available in a negotiated exchange. Observations expose one's own agent status and visible or disclosed mission facts. Travel, success rates and rewards follow the simulator's profiles. [Espionage implementation](../src/espionage.rs)
+
+## World Congress
+
+Ordinary sessions start in the Medieval World Era, with a speed-scaled cadence. External policies pick sides, targets, vote counts or abstention. The first vote is free and additional votes cost Diplomatic Favor. An unanswered required ballot blocks ending the player's turn. Sessions can span activations. Active resolutions alter real rules until expiry, including costs, yields, policy slots, pressure, diplomatic effects and eligibility. Matching a winning outcome and target can award a Diplomatic Victory Point. Modern sessions can vote to add or remove victory points. [World Congress reference](https://civilization.fandom.com/wiki/World_Congress_(Civ6))
+
+Special sessions support emergency sponsorship, voting and enrollment. Military, religious, city-state, betrayal, nuclear and aid emergencies use explicit objectives, deadlines and results. Scored competitions track enrolled players' contributions and award prizes by result. Prizes can include Favor, victory points, unlocks and other persistent effects. The simulator sets its own tie-breaking, contribution magnitudes and some reward details. See [competitions and prizes](../src/congress/competitions.rs) and [Diplomatic Victory](victory.md#diplomatic).

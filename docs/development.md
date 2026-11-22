@@ -1,72 +1,51 @@
 # Development
 
-`c6-sim` is an independent approximate simulator. Develop from this repository, public documentation and explicitly documented design choices. Do not import original-engine code, reverse-engineering artifacts, or implementation from the separate exactness project. Production and CI depend only on this repository and its Cargo dependencies.
+Build with stable Rust. The repository uses Edition 2024 and builds with its Cargo dependencies.
 
-## Responsibilities
+## Find the owning code
 
-Read [design](design.md) for the model and [the API contract](api-contract.md) for type units. The source divides responsibilities as follows:
+| Area | Source |
+| --- | --- |
+| Authoritative entities, IDs and stores | [Model](../src/model.rs), [IDs](../src/ids.rs), [Store](../src/store.rs) |
+| Definition schema and assembled stock catalog | [Rules](../src/rules.rs), [content](../src/content.rs), [standard rules](../src/standard_rules.rs) |
+| Board geometry and new-game setup | [Hex geometry](../src/hex.rs), [setup](../src/setup.rs), [setup modules](../src/setup/) |
+| Derived values and effect evaluation | [Queries](../src/query.rs), [modifiers](../src/modifier.rs), [production rules](../src/production_rules.rs) |
+| Checked commands and activations | [Engine](../src/engine.rs), [engine modules](../src/engine/), [entity lifecycle](../src/lifecycle.rs) |
+| Advanced systems and victory | [Systems](../src/systems.rs), [system modules](../src/systems/) |
+| Policy input and self-play | [Visibility](../src/visibility.rs), [action space](../src/action_space.rs), [policies](../src/policy.rs) |
+| Rules and state admission | [Validation](../src/validation.rs) |
 
-| Source | Responsibility |
-|---|---|
-| `src/model.rs`, `src/ids.rs`, `src/store.rs` | Authoritative entities, stable typed IDs and deterministic dense storage |
-| `src/rules.rs`, `src/content.rs` | Declarative definition schemas and the stock approximate catalog |
-| `src/hex.rs`, `src/setup.rs`, `src/rng.rs` | Board geometry, generated starting worlds and explicit RNG streams |
-| `src/modifier.rs`, `src/yields.rs`, `src/query.rs` | Typed effects, fixed-point yield arithmetic and derived mechanics |
-| `src/engine.rs`, `src/engine/` | Simulator, checked commands, legal decisions, core actions and turn progression |
-| `src/lifecycle.rs` | Unit and city membership, territory changes and live references to removed entities |
-| `src/systems.rs`, `src/systems/` | Explicit advanced-system commands, upkeep and victory progression |
-| `src/visibility.rs` | Visibility, remembered tiles and policy-facing observations |
-| `src/policy.rs` | External policy interface, random major policy, NPC heuristics and self-play driver |
-| `src/validation.rs` | Structural validation at simulator construction and snapshot load |
-| `src/main.rs`, `examples/self_play.rs` | CLI batch runner and library integration example |
+The [architecture](design.md) describes the state and query boundaries. The [library API](api-contract.md) defines player-visible behavior and units.
 
-`Game` stores authoritative mutable facts, phase and RNG state; `Arc<Ruleset>` shares immutable definitions. Queries derive yields, movement and eligibility. Stable IDs are never recycled. Ordered traversal and explicit random streams support deterministic replay. Yield, money and progress values use hundredths; population, movement and health use whole values.
+## Implement a gameplay rule
 
-All major-player choices belong to external policies. Rule upkeep must not silently choose research, production, diplomatic responses or other decisions for them. Keep NPC heuristics explicit in policy code. Hosts have access to authoritative state; pass observations into untrusted or information-limited policies. Legal-command generation and validation must agree and must respect the intended information boundary.
+1. Identify the rule from public descriptions and choose an explicit simulator interpretation for ambiguous details. Use [AGENTS.md](../AGENTS.md) for repository conventions and the [subsystem guides](README.md#gameplay) for current behavior.
+2. Put durable facts on their owning entity or system. Use installed definitions for reusable capabilities, rates and conditions. Preserve stable keys, consistent units and deterministic traversal.
+3. Wire the rule through queries, checked command preparation, execution and upkeep as applicable. For a player choice, provide actor-safe observation facts and a matching action-space family. Keep decisions with the external policy.
+4. Validate the normal gameplay entry point and relevant failure paths. Consider rejected-command and query purity, replay, hidden information, capture or removal, and snapshot continuation. When changing persisted structure or rules behavior, account for the [snapshot format and mechanics fingerprint](api-contract.md#snapshots-and-replay).
+5. Document supported behavior and important limitations in the owning subsystem guide.
 
-Gameplay systems choose the effects of a spawn, capture, levy, conversion or raze. Use the entity lifecycle for store and roster edits. Air-base losses and other rules-aware reconciliation run at their gameplay checkpoints. Historical records keep stable entity IDs after removal.
-
-## Extend a rule end to end
-
-1. Identify the supported behavior and its approximation using public references. Read [coverage](coverage.md) and [rules](rules.md) to avoid implying unimplemented official behavior.
-2. Extend a definition or state type only when needed. Use stable definition keys and typed IDs; preserve units and deterministic iteration. Coordinate shared schemas with their active owner before editing.
-3. Implement derived queries, validation, command application and any affected upkeep together. Add legal command enumeration and an observation representation when the mechanic requires a player choice. A definition entry without its gameplay effect is not a finished feature.
-4. Route random draws through the intended stream. Map generation uses map RNG, gameplay outcomes use gameplay RNG, and policy sampling stays separate. Persist external policy history separately when continuing within an activation.
-5. Check representative gameplay, rejection before mutation, deterministic replay and snapshot continuation as appropriate. Update [coverage](coverage.md), [rules](rules.md), and [testing](testing.md) to state actual behavior and remaining limits.
-
-The JSON envelope records simulator format/version and ruleset identity, plus the owned `Game`. Update the schema deliberately when changing persisted structure. A matching ruleset ID is a caller-managed identity check, not a content hash or a guarantee that independently modified definitions are compatible. Never call this format a game save importer.
-
-## Checks and shared checkout discipline
-
-```sh
-cargo nextest run --locked --all-targets
-cargo test --locked --doc
-cargo clippy --locked --all-targets -- -D warnings
-cargo run --release --example self_play
-```
-
-Use focused tests while iterating, then these broader checks before delivery. Tests validate this simulator's rules, not equivalence with a proprietary game. See [testing](testing.md) for the concrete test suites.
-
-Follow [AGENTS.md](../AGENTS.md) for ownership and coordination. Check `git status` before edits and commits, preserve other owners' staged and untracked files, and commit only explicit owned paths:
-
-```sh
-rustfmt --edition 2024 --config skip_children=true src/owned_file.rs
-git commit --only -m "Describe the completed change" -- src/owned_file.rs
-```
-
-Do not run `cargo fmt` across the workspace. Work on `main`; the root coordinator owns publishing. Do not rewrite shared history or restore unrelated files.
-
-## Performance
-
-Measure complete representative runs before optimizing. The initial layout favors flat plots, dense entity stores, shared rules and pure derived queries. Avoid whole-game clones on each action, repeated full-world scans where local queries suffice, and derived caches without an explicit invalidation design. Resolve string keys to numeric registries or add caches only when profiling identifies a worthwhile cost.
-
-Build separately from timing:
+## Build and test
 
 ```sh
 cargo build --release
-./target/release/c6-sim --seed 42 --turns 50 --width 36 --height 24 --players 4 --city-states 3 --games 3 --benchmark --json
+cargo nextest run --locked --all-targets
+cargo test --locked --doc
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-The summary records total actions, turns, elapsed seconds and actions per second. Timing includes setup/load, policies, observations, legal-action queries, simulation and optional snapshot writing; it excludes compilation and final summary serialization/output. It is an arena throughput measurement, not isolated engine latency or evidence of full official-game coverage. `--games` advances seeds sequentially, and the elapsed timer covers the whole batch.
+Install [cargo-nextest](https://nexte.st/docs/installation/pre-built-binaries/) for the test command used by [CI](../.github/workflows/ci.yml). Cargo runs doctests separately. The test profile uses optimization level 1 and line-table debug information. Reuse the checkout's target directory for incremental builds and format individual files with `rustfmt --edition 2024 --config skip_children=true path/to/file.rs`.
 
-When reporting performance, retain the source commit, command, build profile, Rust version, machine/OS, actual summary and any changed content. Compare the same seeds/configuration and inspect completed games and action counts alongside throughput. Warm-up and repeated measurements can distinguish stable costs from startup and host noise. Do not present estimates as measured results.
+For focused work, pass `--test NAME` to nextest. [Invariants](../tests/invariants.rs) cover generated decisions, state consistency and rejection. [Scenarios](../tests/scenarios.rs) exercise progression, explicit command replay and seeded games. Domain test targets exercise their public command paths and can construct precise fixture state for lifecycle checks.
+
+## Benchmark
+
+Build before timing to exclude compilation:
+
+```sh
+cargo build --release
+./target/release/c6-sim --seed 42 --turns 50 --width 36 --height 24 \
+  --players 4 --city-states 3 --games 3 --benchmark --json
+```
+
+The runner measures setup or load, policy work, observations, action discovery, simulation and optional snapshot writing. This is end-to-end throughput. For isolated probes, use the [query](../examples/query_bench.rs), [construction](../examples/worker_query_bench.rs), [Power](../examples/late_power_bench.rs) or [expanded scenario](../examples/expansion_bench.rs) benchmark examples. Use the same build profile, seeds and parameters across runs and compare action counts and completion status with elapsed time. Record the tested commit, Rust version and host when publishing measurements.

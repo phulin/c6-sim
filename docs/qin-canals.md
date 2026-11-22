@@ -1,9 +1,0 @@
-# Qin: early Canals
-
-This independent approximate simulator adds the Gathering Storm Mandate of Heaven Canal unlock at Masonry, documented by the [public Qin Civilopedia](https://civ6pedia.x0.com/GS/?l=en_US&p=LEADER_QIN) and [Civilization Wiki](https://civilization.fandom.com/wiki/Qin_Shi_Huang_%28Civ6%29). The ordinary [Canal Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/districts/district_canal/) requires Steam Power. No original-engine evidence or native parity is claimed.
-
-The installed typed MandateHeaven ability adds Masonry as an alternative to an installed Steam Power requirement for the Canal district family. Actual District replacements recorded in unique_content inherit this exception. A custom naval-passage district outside that family does not. No leader-name check or mutable player-specific definition is used.
-
-Custom-definition precedence is deliberately narrow: a different installed technology, or no technology, retains its literal meaning. Every installed civic and resource requirement remains mandatory. The original Steam Power route also remains valid, including synthetic/imported states lacking Masonry. Removing the installed ability removes the early route. Normal content availability, placement/topology, production investment and completion checks remain authoritative.
-
-Truth and observed construction share the predicate, including menus, command admission, placement and paused production resumption. Focused tests cover early construction, invested-production snapshots, completion, actual naval movement, immutable definitions, atomic rejection, replacement/custom controls and query state/RNG purity. Construction is represented by the existing SetProduction command. This does not implement the remainder of official civilization rules or complete gameplay.

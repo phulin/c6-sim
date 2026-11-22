@@ -1,0 +1,27 @@
+# Research and government
+
+## Technology and Civics Trees
+
+Each player has a Science track for technologies and a Culture track for civics. An active selection receives new work. Switching selections keeps the work invested by item. Ordinary overflow from a completion or an unselected track remains available to the next selection. A scripted grant can discover an item directly and discards work in that item.
+
+Choose an immediate item or use `ChooseResearchDestination` to set a destination in its tree. A destination schedules its unfinished prerequisites and picks the lowest stable key when several steps are ready. Completion, boosts and direct grants can advance the plan. Canceling the destination keeps the current item. Choosing a different immediate item clears the plan. An available observation carries visible prerequisites, remaining prices and banked overflow. [Gathering Storm Technology Tree](https://www.civilopedia.net/en-US/gathering-storm/concepts/science_4/) · [Gathering Storm Civics Tree](https://www.civilopedia.net/en-US/gathering-storm/concepts/culture_4/)
+
+The current price combines the base cost, Game Speed and world-era multiplier. Earlier-era items use 80%, current-era items 100% and later-era items 120%. The simulator rounds down after scaling. Existing work remains recorded at its original value. Culture allocated to civic work and Inspiration credit also contribute to domestic Tourism. [June 2019 update](https://support.civilization.com/hc/en-us/articles/37662399287443-Patch-Notes-June-18-2019)
+
+## Eurekas and Inspirations
+
+One-time boosts apply to their named item even when it is paused. The ordinary amount is 40% of the current full price before civilization and dedication bonuses. A boost can finish an eligible item, and some explicit abilities can grant the full discovery. No excess boost credit becomes banked income. Conditions use current map and ownership facts or persistent events such as building, killing, meeting, founding and trading. Installed triggers include ordinary alliance, Casus Belli and Rock Band requirements. Use the [boost catalog](../src/research_boosts/catalog.rs) for the executable conditions. [Boost reference](https://civilization.fandom.com/wiki/Boost_(Civ6))
+
+## Future Era
+
+A seeded layout sets the ordinary Future Era nodes' prices and shared prerequisite graph at setup. The stock profile uses two cost layers, with earlier research as entry anchors. Offworld Mission follows the ordinary technology layers and unlocks Future Tech. The simulator samples prerequisites from eligible predecessor sets. Layer widths, sampling and entry rules are its own interpretation of the published randomized tree. [Gathering Storm manual](https://cdn.2kgames.com/manuals/civilization-vi/gathering_storm/2KGMKT_CIV6_Gathering_Storm_PC_Online_Manual_V7_US.pdf)
+
+Nodes reveal when their prerequisites are known or when a boost or grant reveals the item. A boosted node can still redact unknown predecessors. An observation exposes eligible immediate choices and destinations with disclosed unfinished steps. The layout itself is saved with the game. Future Tech and Future Civic repeat through new policy selections. Each Future Tech completion grants project Production and each Future Civic grants a Governor Title and Diplomatic Favor. Official Tech and Civic Shuffle is outside the profile. [Future Tech Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/technologies/tech_future_tech/) · [Future Civic Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_future_civic/)
+
+## Governments and policy cards
+
+Government adoption and policy configuration are separate choices. Governments determine Military, Economic, Diplomatic and Wildcard slots, Influence and active abilities. The stock catalog includes Chiefdom and all four ordinary tiers. Eligible cards depend on research, obsolescence, government, era, age and legacy unlocks. Live effects can change slot capacity. The acting policy chooses a complete maximum-feasible loadout from the current eligible cards and slots. The decision frame exposes separate government and policy quotes, including free changes and paid reconfiguration. A loadout invalidated by slot changes needs explicit repair.
+
+Returning to a previously adopted government enters Anarchy. The destination's identity remains selected, its benefits and slots are suppressed, and new Gold, Science, Culture and Faith generation pauses. Food, Production, ordinary costs and transfers continue under their own rules. The simulator uses at least three own settlements, increasing duration with prior adoptions and Game Speed. Government benefits and card choices return at the next owner activation after the last affected settlement. [Gathering Storm Anarchy](https://www.civilopedia.net/en-US/gathering-storm/concepts/govt_5/)
+
+Government Plaza buildings follow tier-specific requirements and the player's adoption history for legacy cards. The Plaza and its buildings are removed on city transfer. See [governors and city-states](diplomacy.md#city-states-and-governors) for appointments, Influence spending and Loyalty.
