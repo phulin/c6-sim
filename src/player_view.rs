@@ -74,7 +74,7 @@ impl<'g> PlayerView<'g> {
         self
     }
 
-    fn construction(&self) -> ConstructionView<'g, 'g> {
+    pub(crate) fn construction(&self) -> ConstructionView<'g, 'g> {
         ConstructionView::new(self.rules, self.game, self.actor, self.decision_rules)
             .expect("known player")
     }
@@ -351,7 +351,7 @@ impl<'g> PlayerView<'g> {
         category: ConstructionCategory,
         method: ConstructionMethod,
     ) -> Result<Vec<(Production, ConstructionChoice)>, String> {
-        self.construction().candidates(city, category, method)
+        Ok(self.construction().city(city)?.candidates(category, method))
     }
 
     /// Assess a modification of an owned city's production queue.

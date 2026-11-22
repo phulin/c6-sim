@@ -2,6 +2,7 @@
 //! NPC priorities are approximate strategies, not the original game's AI.
 mod families;
 mod frame;
+mod required;
 pub use frame::DecisionFrame;
 pub(crate) use frame::{DecisionIndexes, managed_decision_frame, self_play_inputs};
 
@@ -11,7 +12,6 @@ use crate::ids::PlayerId;
 use crate::model::{Phase, PlayerKind, Production};
 use crate::npc::ScoutRoutes;
 use crate::player_view::PlayerView;
-use crate::research::ResearchKind;
 use crate::rng::Rng;
 use crate::visibility::Observation;
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,12 @@ impl Activation {
 }
 /// Placeholder major-player AI. Mandatory decisions precede optional actions.
 ///
+/// With mandatory Production pending, the borrowed policy draws a city or
+/// research track, then a construction category for the chosen city. Within
+/// that category it draws an item, then chooses between its admitted ways to
+/// start production. Empty choices are skipped deterministically. This gives
+/// cities, tracks, and categories their own weights independent of item count.
+///
 /// For optional actions from a borrowed view, the policy draws an action kind,
 /// then an owned unit or a city and purchase group, then a selectable order.
 /// Empty choices are removed from subsequent draws for that decision. The
@@ -125,12 +131,7 @@ impl RandomPolicy {
     fn choose_borrowed_priority(&mut self, view: &PlayerView<'_>) -> ControlFlow<Option<Command>> {
         self.activation.begin(view.turn(), view.player());
         if !view.obligations().is_empty() {
-            if view
-                .obligations()
-                .iter()
-                .all(|need| matches!(need, Obligation::Research | Obligation::Civic))
-                && let Some(command) = self.choose_required_research(view)
-            {
+            if let Some(command) = self.choose_required(view) {
                 self.activation.record(&command);
                 return ControlFlow::Break(Some(command));
             }
@@ -152,27 +153,6 @@ impl RandomPolicy {
             return ControlFlow::Break(Some(command));
         }
         ControlFlow::Continue(())
-    }
-
-    fn choose_required_research(&mut self, view: &PlayerView<'_>) -> Option<Command> {
-        if !view.is_alive() {
-            return None;
-        }
-        let obligations = view.obligations();
-        // Each required track has a direct choice, which sets its family order
-        // in the compatibility export. Destination choices follow direct ones.
-        let mut required = [
-            (ResearchKind::Technology, Obligation::Research),
-            (ResearchKind::Civic, Obligation::Civic),
-        ]
-        .into_iter()
-        .filter(|(_, need)| obligations.contains(need));
-        let family = self.rng.below(required.clone().count() as u32)? as usize;
-        let (kind, need) = required.nth(family)?;
-        let mut commands = view.research_options(kind);
-        commands.retain(|command| need.resolves(command));
-        let member = self.rng.below(u32::try_from(commands.len()).ok()?)? as usize;
-        Some(commands.swap_remove(member))
     }
 
     fn choose_remaining(&mut self, space: &ActionSpace) -> Option<Command> {

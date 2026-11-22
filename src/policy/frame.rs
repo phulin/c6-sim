@@ -279,11 +279,22 @@ mod tests {
             }
             let (_, selective_policy) = policies.as_mut().unwrap();
             let view = session.player_view().unwrap();
+            let obligations = view.obligations();
+            let borrowed_production = obligations
+                .iter()
+                .any(|need| matches!(need, Obligation::Production(_)))
+                && obligations.iter().all(|need| {
+                    matches!(
+                        need,
+                        Obligation::Research | Obligation::Civic | Obligation::Production(_)
+                    )
+                });
             let expected = match selective_policy {
                 StockPolicy::Random(policy)
-                    if !view.obligations().is_empty()
-                        || !view.eligible_founders().is_empty()
-                        || policy.activation.count >= policy.activation.budget =>
+                    if !borrowed_production
+                        && (!obligations.is_empty()
+                            || !view.eligible_founders().is_empty()
+                            || policy.activation.count >= policy.activation.budget) =>
                 {
                     let mut legacy = super::super::RandomPolicy {
                         rng: policy.rng.clone(),

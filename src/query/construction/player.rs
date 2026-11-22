@@ -153,40 +153,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
         })
     }
 
-    pub(crate) fn candidates(
-        &self,
-        city: CityId,
-        category: ConstructionCategory,
-        method: ConstructionMethod,
-    ) -> Result<Vec<(Production, ConstructionChoice)>, String> {
-        let local = self.city(city)?;
-        let rules = self.quotes.rules;
-        let player = self.player_with_luxuries_if(self.category_needs_luxuries(category));
-        let content = ContentAccess::indexed(rules, player);
-        if matches!(
-            category,
-            ConstructionCategory::Districts
-                | ConstructionCategory::Wonders
-                | ConstructionCategory::Repairs
-        ) {
-            return Ok(local.spatial_candidates(&content, category, method));
-        }
-        if matches!(method, ConstructionMethod::Purchase(_))
-            && category == ConstructionCategory::Projects
-        {
-            return Ok(Vec::new());
-        }
-        Ok(
-            non_spatial_catalog(rules, Some(&content), self.catalog.as_ref(), Some(category))
-                .filter_map(|(item, _)| {
-                    let assessment = local.assess(&content, &item, method).ok()?;
-                    Some((item, assessment))
-                })
-                .collect(),
-        )
-    }
-
-    fn city(&self, id: CityId) -> Result<CityConstruction<'_, 'a, 'r>, String> {
+    pub(crate) fn city(&self, id: CityId) -> Result<CityConstruction<'_, 'a, 'r>, String> {
         if !self.actor.alive {
             return Err("player is not alive".into());
         }
@@ -518,7 +485,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
     }
 }
 
-struct CityConstruction<'v, 'a, 'r> {
+pub(crate) struct CityConstruction<'v, 'a, 'r> {
     view: &'v ConstructionView<'a, 'r>,
     id: CityId,
     city: &'r City,
@@ -529,6 +496,50 @@ struct CityConstruction<'v, 'a, 'r> {
 }
 
 impl CityConstruction<'_, '_, '_> {
+    pub(crate) fn candidates(
+        &self,
+        category: ConstructionCategory,
+        method: ConstructionMethod,
+    ) -> Vec<(Production, ConstructionChoice)> {
+        let rules = self.view.quotes.rules;
+        let player = self
+            .view
+            .player_with_luxuries_if(self.view.category_needs_luxuries(category));
+        let content = ContentAccess::indexed(rules, player);
+        if matches!(
+            category,
+            ConstructionCategory::Districts
+                | ConstructionCategory::Wonders
+                | ConstructionCategory::Repairs
+        ) {
+            return self.spatial_candidates(&content, category, method);
+        }
+        if matches!(method, ConstructionMethod::Purchase(_))
+            && category == ConstructionCategory::Projects
+        {
+            return Vec::new();
+        }
+        non_spatial_catalog(
+            rules,
+            Some(&content),
+            self.view.catalog.as_ref(),
+            Some(category),
+        )
+        .filter_map(|(item, _)| {
+            let assessment = self.assess(&content, &item, method).ok()?;
+            Some((item, assessment))
+        })
+        .collect()
+    }
+
+    /// An admitted Selection can also start as an Append if the queue admits it.
+    /// Both methods use the same acquisition checks when production and queue are empty.
+    pub(crate) fn selected_item_can_start_as_append(&self, item: &Production) -> bool {
+        self.city.production.is_none()
+            && self.city.production_bank.queue.is_empty()
+            && check_append(self.view.quotes.rules, self.city, item).is_ok()
+    }
+
     fn assess(
         &self,
         content: &ContentAccess<'_>,
