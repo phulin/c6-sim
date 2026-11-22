@@ -223,6 +223,8 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         MapProfile::Terra,
         MapProfile::InlandSea,
         MapProfile::Lakes,
+        MapProfile::SevenSeas,
+        MapProfile::SmallContinents,
     ] {
         let config = GameConfig {
             map_profile,
@@ -268,6 +270,192 @@ fn profiles_use_only_the_map_stream_and_generated_games_round_trip() {
         assert_eq!(initial, repeat);
         let restored = Simulator::from_snapshot_json(rules.clone(), &initial).unwrap();
         assert_eq!(restored.snapshot_json().unwrap(), initial);
+    }
+}
+
+#[test]
+fn seven_seas_has_several_navigable_saltwater_basins_with_a_connected_mainland() {
+    let rules = Ruleset::stock();
+    for (width, height, major_players, city_states) in
+        [(8, 8, 1, 0), (17, 8, 2, 0), (36, 24, 4, 3), (74, 46, 6, 9)]
+    {
+        for seed in [1, 9, 42] {
+            let game = new_game(
+                &rules,
+                GameConfig {
+                    map_profile: MapProfile::SevenSeas,
+                    width,
+                    height,
+                    major_players,
+                    city_states,
+                    seed,
+                    ..GameConfig::default()
+                },
+            )
+            .unwrap_or_else(|err| panic!("{width}x{height}, seed {seed}: {err}"));
+            let board = &game.board;
+            assert!(board.wrap_x);
+            let basins = connected_components(board, is_water);
+            assert!(basins.iter().flatten().all(|p| {
+                let row = p.0 / width;
+                row > 0 && row + 1 < height
+            }));
+            let seas: Vec<_> = basins.iter().filter(|basin| basin.len() > 9).collect();
+            assert!(seas.len() >= if width >= 36 { 4 } else { 2 });
+            for sea in &seas {
+                assert!(sea.iter().any(|&p| {
+                    board.get(p).unwrap().terrain == Terrain::Coast
+                        && !c6_sim::geography::has_freshwater(&game, p)
+                }));
+            }
+            if width >= 36 {
+                assert!(
+                    seas.iter()
+                        .filter(|sea| sea
+                            .iter()
+                            .any(|&p| { board.get(p).unwrap().terrain == Terrain::Ocean }))
+                        .count()
+                        >= 2
+                );
+            }
+            let land = land_components(board);
+            assert!(land[0] * 2 > board.plots.len());
+            assert!(land[0] * 100 >= land.iter().sum::<usize>() * 95);
+            assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
+        }
+    }
+}
+
+#[test]
+fn small_continents_has_playable_land_regions_and_smaller_offshore_islands() {
+    let rules = Ruleset::stock();
+    for (width, height, major_players, city_states) in
+        [(8, 8, 1, 0), (9, 17, 1, 1), (36, 24, 4, 3), (84, 54, 8, 12)]
+    {
+        for seed in [1, 9, 42] {
+            let create = |map_profile| {
+                new_game(
+                    &rules,
+                    GameConfig {
+                        map_profile,
+                        width,
+                        height,
+                        major_players,
+                        city_states,
+                        seed,
+                        ..GameConfig::default()
+                    },
+                )
+                .unwrap_or_else(|err| {
+                    panic!("{map_profile:?}, {width}x{height}, seed {seed}: {err}")
+                })
+            };
+            let game = create(MapProfile::SmallContinents);
+            let board = &game.board;
+            assert!(board.wrap_x);
+            let land = connected_landmasses(board);
+            assert!(land.len() >= 2);
+            let water = connected_components(board, is_water);
+            assert!(water[0].len() * 100 >= water.iter().map(Vec::len).sum::<usize>() * 95);
+            if width >= 36 {
+                let area = board.plots.len();
+                let (continents, islands): (Vec<_>, Vec<_>) =
+                    land.iter().partition(|mass| mass.len() * 18 >= area);
+                assert!(continents.len() >= 4 && islands.len() >= 3);
+                assert!(continents.iter().all(|mass| {
+                    mass.iter()
+                        .any(|&p| board.neighbors(p).iter().all(|n| mass.contains(n)))
+                }));
+                let starts: BTreeSet<_> = game
+                    .players
+                    .iter()
+                    .filter(|(_, player)| player.kind != PlayerKind::Barbarian)
+                    .map(|(_, player)| game.units.get(player.units[0]).unwrap().plot)
+                    .collect();
+                assert!(
+                    continents
+                        .iter()
+                        .filter(|mass| { mass.iter().any(|p| starts.contains(p)) })
+                        .count()
+                        >= 3
+                );
+                let total: usize = land.iter().map(Vec::len).sum();
+                assert!(land[0].len() * 3 <= total);
+                assert!(
+                    water[0]
+                        .iter()
+                        .any(|&p| board.get(p).unwrap().terrain == Terrain::Ocean)
+                );
+                if width == 36 {
+                    let continents_and_islands = create(MapProfile::ContinentsAndIslands);
+                    let island_plates = create(MapProfile::IslandPlates);
+                    assert!(land_components(&continents_and_islands.board)[0] > land[0].len());
+                    assert!(land_components(&island_plates.board)[0] < land[0].len());
+                }
+            }
+            assert_balanced_starts(&rules, &game, (major_players + city_states) as usize);
+        }
+    }
+}
+
+#[test]
+fn seven_seas_and_small_continents_adjust_the_same_shores_for_sea_level() {
+    let rules = Ruleset::stock();
+    for map_profile in [MapProfile::SevenSeas, MapProfile::SmallContinents] {
+        for seed in [1, 9, 42] {
+            let [low, standard, high] =
+                [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High].map(|sea_level| {
+                    let game = new_game(
+                        &rules,
+                        GameConfig {
+                            map_profile,
+                            sea_level,
+                            seed,
+                            natural_wonder_pool: Some(Vec::new()),
+                            ..GameConfig::default()
+                        },
+                    )
+                    .unwrap_or_else(|err| {
+                        panic!("{map_profile:?}, {sea_level:?}, seed {seed}: {err}")
+                    });
+                    assert_balanced_starts(&rules, &game, 7);
+                    game.board.plots.iter().map(is_water).collect::<Vec<_>>()
+                });
+            for (less_water, more_water) in [(&low, &standard), (&standard, &high)] {
+                assert!(less_water.iter().zip(more_water).all(|(a, b)| !a || *b));
+                assert_ne!(less_water, more_water);
+            }
+        }
+    }
+}
+
+#[test]
+fn seven_seas_and_small_continents_fit_minimum_boards_at_every_sea_level() {
+    let rules = Ruleset::stock();
+    for map_profile in [MapProfile::SevenSeas, MapProfile::SmallContinents] {
+        for sea_level in [SeaLevel::Low, SeaLevel::Standard, SeaLevel::High] {
+            for seed in [1, 9, 42] {
+                let game = new_game(
+                    &rules,
+                    GameConfig {
+                        map_profile,
+                        sea_level,
+                        seed,
+                        width: 8,
+                        height: 8,
+                        major_players: 1,
+                        city_states: 0,
+                        ..GameConfig::default()
+                    },
+                )
+                .unwrap_or_else(|err| panic!("{map_profile:?}, {sea_level:?}, seed {seed}: {err}"));
+                assert_balanced_starts(&rules, &game, 1);
+                if map_profile == MapProfile::SevenSeas {
+                    let water = connected_components(&game.board, is_water);
+                    assert!(water.iter().filter(|basin| basin.len() > 9).count() >= 2);
+                }
+            }
+        }
     }
 }
 
@@ -374,6 +562,8 @@ fn generated_coastal_lowlands_fill_a_map_wide_quota() {
         MapProfile::Continents,
         MapProfile::InlandSea,
         MapProfile::Lakes,
+        MapProfile::SevenSeas,
+        MapProfile::SmallContinents,
     ] {
         let game = new_game(
             &rules,
@@ -899,6 +1089,8 @@ fn older_config_uses_continents_and_unknown_profiles_are_rejected() {
         (MapProfile::Fractal, "fractal"),
         (MapProfile::SplinteredFractal, "splintered-fractal"),
         (MapProfile::Lakes, "lakes"),
+        (MapProfile::SevenSeas, "seven-seas"),
+        (MapProfile::SmallContinents, "small-continents"),
     ] {
         let config = GameConfig {
             map_profile,
@@ -921,6 +1113,8 @@ fn map_random_seed_reproduces_geography_independently_of_game_random_seed() {
         MapProfile::Fractal,
         MapProfile::SplinteredFractal,
         MapProfile::Lakes,
+        MapProfile::SevenSeas,
+        MapProfile::SmallContinents,
     ] {
         assert_map_random_seed_reproduces_geography(&rules, map_profile);
     }
@@ -1075,6 +1269,8 @@ fn terrain_options_compose_across_profiles_and_round_trip() {
         MapProfile::Terra,
         MapProfile::InlandSea,
         MapProfile::Lakes,
+        MapProfile::SevenSeas,
+        MapProfile::SmallContinents,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1225,6 +1421,8 @@ fn random_sea_level_reproduces_one_of_the_explicit_profiles() {
         MapProfile::SplinteredFractal,
         MapProfile::Terra,
         MapProfile::Lakes,
+        MapProfile::SevenSeas,
+        MapProfile::SmallContinents,
     ] {
         let defaults = GameConfig {
             map_profile,
@@ -1513,6 +1711,8 @@ fn cli_selects_profiles_for_new_games() {
         "terra",
         "inland-sea",
         "lakes",
+        "seven-seas",
+        "small-continents",
     ] {
         let result = run(&["--map-profile", profile, "--turns", "1", "--json"]);
         assert!(
@@ -1531,6 +1731,7 @@ fn cli_selects_profiles_for_new_games() {
     assert!(String::from_utf8_lossy(&help.stdout).contains("|fractal|splintered-fractal|"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|terra"));
     assert!(String::from_utf8_lossy(&help.stdout).contains("|inland-sea|lakes"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("|seven-seas|small-continents"));
     let incompatible = run(&["--map-profile", "inland-sea", "--sea-level", "high"]);
     assert!(!incompatible.status.success());
     assert!(

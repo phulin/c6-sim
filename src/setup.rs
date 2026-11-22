@@ -410,6 +410,7 @@ pub fn new_game_with_roster(
 ) -> Result<Game, String> {
     let inland_sea = config.map_profile == MapProfile::InlandSea;
     let lakes = config.map_profile == MapProfile::Lakes;
+    let seven_seas = config.map_profile == MapProfile::SevenSeas;
     if inland_sea && config.sea_level != SeaLevel::Standard {
         return Err("Inland Sea requires Standard Sea Level".into());
     }
@@ -838,7 +839,7 @@ pub fn new_game_with_roster(
     if !config.start_era.is_ancient() || difficulty.is_some() {
         wonder_reservations.extend(game.units.iter().map(|(_, u)| u.plot));
     }
-    if inland_sea || lakes {
+    if inland_sea || lakes || seven_seas {
         // Keep the land perimeter intact when placing natural lake wonders.
         let (width, height) = (game.board.width, game.board.height);
         wonder_reservations.extend(game.board.ids().filter(|p| {

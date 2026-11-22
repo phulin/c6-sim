@@ -16,6 +16,8 @@ pub enum MapProfile {
     Terra,
     InlandSea,
     Lakes,
+    SevenSeas,
+    SmallContinents,
 }
 
 impl FromStr for MapProfile {
@@ -32,8 +34,10 @@ impl FromStr for MapProfile {
             "terra" => Ok(Self::Terra),
             "inland-sea" => Ok(Self::InlandSea),
             "lakes" => Ok(Self::Lakes),
+            "seven-seas" => Ok(Self::SevenSeas),
+            "small-continents" => Ok(Self::SmallContinents),
             _ => Err(
-                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, inland-sea, or lakes",
+                "map profile must be continents, continents-and-islands, pangaea, island-plates, fractal, splintered-fractal, terra, inland-sea, lakes, seven-seas, or small-continents",
             ),
         }
     }
@@ -100,6 +104,8 @@ pub(super) fn generate_land_mask(
         MapProfile::Terra => terra(board, rng, adjustment),
         MapProfile::InlandSea => inland_sea(board, rng),
         MapProfile::Lakes => lakes(board, rng, adjustment),
+        MapProfile::SevenSeas => seven_seas(board, rng, adjustment),
+        MapProfile::SmallContinents => small_continents(board, rng, adjustment),
     }
 }
 
@@ -411,6 +417,143 @@ fn lakes(board: &Board, rng: &mut Rng, land_adjustment: i32) -> Vec<bool> {
         }
     }
     tiles.into_iter().map(|tile| tile != Tile::Inside).collect()
+}
+
+// Round off isolated specks and tips. Simultaneous, one-way changes preserve
+// nested Sea Level footprints and leave the continuous separators intact.
+fn smooth_shores(board: &Board, land: Vec<bool>, fill_with_land: bool) -> Vec<bool> {
+    let geometry = board.geometry();
+    let mut neighbors = [PlotId(0); 6];
+    board
+        .ids()
+        .map(|plot| {
+            let is_land = land[plot.0 as usize];
+            if is_land == fill_with_land {
+                return is_land;
+            }
+            let adjacent = geometry.neighbors_into(plot, &mut neighbors);
+            if adjacent.len() == 6
+                && adjacent
+                    .iter()
+                    .filter(|p| land[p.0 as usize] == fill_with_land)
+                    .count()
+                    >= 5
+            {
+                fill_with_land
+            } else {
+                is_land
+            }
+        })
+        .collect()
+}
+
+fn seven_seas(board: &Board, rng: &mut Rng, land_adjustment: i32) -> Vec<bool> {
+    let (width, height) = (board.width, board.height);
+    let columns = (width / 15 + 1).clamp(2, 4);
+    let bands = (height / 12).clamp(1, 2);
+    // On the shortest boards, leave a complete start ring on at least one
+    // side even if High Sea Level fills both available basin footprints.
+    let north_inset = if height == 8 {
+        1 + 2 * rng.below(2).unwrap()
+    } else {
+        2
+    };
+    let mut tiles = vec![Tile::Outside; board.plots.len()];
+    for rows in partition(height - 3, bands) {
+        // Land between bands, between sectors and at the poles connects the
+        // shores, even when a basin crosses the horizontal wrap seam.
+        let rows = rows.start + north_inset..rows.end + north_inset - 1;
+        let shift = rng.below(width).unwrap();
+        for mut cols in partition(width, columns) {
+            cols.end -= 1;
+            let (w, h) = (cols.end - cols.start, rows.end - rows.start);
+            let x = cols.start + w / 4 + rng.below(w - 2 * (w / 4)).unwrap();
+            let y = rows.start + h / 4 + rng.below(h - 2 * (h / 4)).unwrap();
+            let center = PlotId(y * width + (x + shift) % width);
+            let area = w * h;
+            // There are at least twelve eligible tiles per sector. Keep each
+            // sea above the nine-tile freshwater limit even at Low Sea Level.
+            let standard = (area * (42 + rng.below(13).unwrap()) / 100).max(11);
+            let step = (area / 10).max(1) as i32;
+            let targets = GrowthTargets {
+                standard,
+                selected: standard
+                    .saturating_add_signed(-step * land_adjustment)
+                    .max(10),
+            };
+            grow_region(board, &mut tiles, rng, &[center], targets, |p| {
+                rows.contains(&(p.0 / width))
+                    && cols.contains(&((p.0 % width + width - shift) % width))
+            });
+        }
+    }
+    let land = tiles.into_iter().map(|tile| tile != Tile::Inside).collect();
+    smooth_shores(board, land, false)
+}
+
+fn small_continents(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {
+    let (width, height) = (board.width, board.height);
+    let mut tiles = vec![Tile::Outside; board.plots.len()];
+    let bands = if height >= 20 && width >= 22 { 2 } else { 1 };
+    let regions_per_band = if bands == 2 {
+        (width / 16).clamp(2, 3)
+    } else {
+        (width / 11).clamp(2, 5)
+    };
+    let seaway = (height / 12).clamp(1, 3);
+    for mut rows in partition(height - 1, bands) {
+        rows.start += 1;
+        rows.end -= seaway - 1;
+        let shift = rng.below(width).unwrap();
+        let plot_at = |x, y| PlotId(y * width + (x + shift) % width);
+        let contains = |p: PlotId, cols: &Range<u32>| {
+            cols.contains(&((p.0 % width + width - shift) % width)) && rows.contains(&(p.0 / width))
+        };
+        for mut cols in partition(width, regions_per_band) {
+            // Leave an ocean channel between sectors. A separate water column
+            // divides each mainland and its offshore island when there is room.
+            cols.end -= ((cols.end - cols.start) / 7).clamp(1, 4);
+            let span = cols.end - cols.start;
+            let island = if span >= 9 {
+                let island_width = (span / 4).min(6);
+                if rng.below(2).unwrap() == 0 {
+                    let island = cols.start..cols.start + island_width;
+                    cols.start = island.end + 1;
+                    Some(island)
+                } else {
+                    let island = cols.end - island_width..cols.end;
+                    cols.end = island.start - 1;
+                    Some(island)
+                }
+            } else {
+                None
+            };
+            let h = rows.end - rows.start;
+            let w = cols.end - cols.start;
+            let x = cols.start + 1 + rng.below(w - 2).unwrap();
+            let y = rows.start + 1 + rng.below(h - 2).unwrap();
+            let targets = GrowthTargets::new(w * h, 74 + rng.below(13).unwrap(), adjustment);
+            grow_region(
+                board,
+                &mut tiles,
+                rng,
+                &interior_core(board, plot_at(x, y)),
+                targets,
+                |p| contains(p, &cols),
+            );
+            if let Some(cols) = island {
+                let w = cols.end - cols.start;
+                let x = cols.start + rng.below(w).unwrap();
+                let y = rows.start + rng.below(h).unwrap();
+                let targets = GrowthTargets::new(w * h, 25 + rng.below(21).unwrap(), adjustment);
+                grow_region(board, &mut tiles, rng, &[plot_at(x, y)], targets, |p| {
+                    contains(p, &cols)
+                });
+            }
+        }
+    }
+    let land = tiles.into_iter().map(|tile| tile == Tile::Inside).collect();
+    smooth_shores(board, land, true)
 }
 
 fn continents_and_islands(board: &Board, rng: &mut Rng, adjustment: i32) -> Vec<bool> {

@@ -17,7 +17,7 @@ Usage: c6-sim [--seed N] [--map-seed N] [--turns speed|N|none] [--width N] [--he
               [--difficulty-human ID]\n\
               [--start-era ancient|classical|medieval|renaissance|industrial|modern|atomic|information]\n\
               [--disaster-intensity 0|1|2|3|4]\n\
-              [--map-profile continents|continents-and-islands|pangaea|island-plates|fractal|splintered-fractal|terra|inland-sea|lakes]\n\
+              [--map-profile continents|continents-and-islands|pangaea|island-plates|fractal|splintered-fractal|terra|inland-sea|lakes|seven-seas|small-continents]\n\
               [--world-age new|standard|old|random] [--temperature cold|standard|hot|random]\n\
               [--rainfall arid|standard|wet|random] [--sea-level low|standard|high|random]\n\
               [--resources sparse|standard|abundant|random]\n\
