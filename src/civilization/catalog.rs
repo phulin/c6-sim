@@ -829,7 +829,7 @@ pub fn register(r: &mut Ruleset) {
         spain.unsupported.extend([
             "Spain uses shared approximate trade, combat, religion and turn kernels; native equivalence is unsupported".into(),
             "Conquistador nearby religious support uses a same-owner profile; allied/enemy eligibility is not established by the public sources".into(),
-            "Treasure Fleet capture Builder recurrence and Conquistador military-conversion promise/emergency boundaries use the explicit public-source profile in docs/spain-content.md".into(),
+            "Public descriptions leave the Treasure Fleet capture Builder's repeat eligibility and the diplomatic consequences of Conquistador military conversion uncertain".into(),
         ]);
     }
 }

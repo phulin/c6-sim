@@ -1,4 +1,4 @@
-//! Initial conditions for ordinary later-era starts. See docs/start-era.md.
+//! Initial conditions for later-era starts. See `docs/getting-started.md#start-era`.
 use super::GameSpeed;
 use crate::{
     civilization::{self, ContentKind},

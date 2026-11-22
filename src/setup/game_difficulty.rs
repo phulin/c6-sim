@@ -1,4 +1,4 @@
-//! Approximate ordinary Game Difficulty. See docs/game-difficulty.md.
+//! Game Difficulty configuration. See `docs/getting-started.md#game-difficulty`.
 use super::GameConfig;
 use crate::{
     civilization::{self, ContentKind},

@@ -1,4 +1,4 @@
-//! Approximate public-documentation bankruptcy; see docs/bankruptcy.md.
+//! Budget shortfalls and unit disbanding. See `docs/city-economy.md#amenities-and-bankruptcy`.
 use crate::{
     ids::PlayerId,
     model::Game,

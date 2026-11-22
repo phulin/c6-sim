@@ -43,7 +43,6 @@ pub fn trade_capacity_bonus(r: &Ruleset, g: &Game, actor: PlayerId) -> usize {
             })
             .map(|(_, d)| {
                 // Completion capacity persists while installed, including pillage.
-                // See docs/dido-capacity.md for this simulator lifecycle profile.
                 1 + d
                     .buildings
                     .installed()

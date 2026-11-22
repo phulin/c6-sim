@@ -1,7 +1,7 @@
 //! A broad, approximate, independently authored Civilization VI-inspired catalog.
 //!
 //! This is a playable representative ruleset, not an official game database or a
-//! claim of native parity. See `docs/rules.md` for scope and public references.
+//! claim of native parity. See `docs/rules.md` for the catalog and scope.
 
 // ID, display name, era ordinal, cost in whole science/culture, all prerequisites.
 type ResearchRow = (&'static str, &'static str, u8, i32, &'static [&'static str]);

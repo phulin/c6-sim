@@ -1,5 +1,5 @@
 //! Approximate city economy with explicit citizen policy and deterministic borders.
-//! Public-reference formulas and deliberate simplifications are in docs/city-economy.md.
+//! See `docs/city-economy.md` for city rules and approximations.
 pub(crate) mod specialists;
 
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};

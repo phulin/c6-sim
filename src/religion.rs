@@ -1,4 +1,4 @@
-//! Deterministic, approximate religion rules; see docs/religion.md for scope.
+//! Religion founding, beliefs, and conversion. See `docs/culture.md#religion`.
 mod beliefs;
 mod effects;
 mod promotions;

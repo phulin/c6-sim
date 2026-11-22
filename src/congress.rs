@@ -1,4 +1,5 @@
-//! Approximate Gathering Storm Congress. See docs/congress.md for public sources and limits.
+//! World Congress resolutions, emergencies, and scored competitions.
+//! See `docs/diplomacy.md#world-congress`.
 use crate::{ids::*, model::*, rules::Ruleset, yields::Yields};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

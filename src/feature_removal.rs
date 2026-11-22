@@ -1,4 +1,4 @@
-//! Independently authored approximate clearing profile; see docs/feature-removal.md.
+//! Feature clearing and related yields. See `docs/city-economy.md#workers-features-and-resources`.
 use crate::model::{Feature, Player, Plot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-//! Public Civilopedia Gathering Storm research facts; see docs/standard-rules.md.
+//! Stock Technology and Civics Tree definitions. See `docs/research.md`.
 use crate::{
     model::Era,
     rules::{ResearchDef, Ruleset},

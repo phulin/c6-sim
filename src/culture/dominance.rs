@@ -22,7 +22,7 @@ impl DominanceFacts {
     }
 }
 /// Strict total visiting tourists > target domestic tourists, for living major rivals.
-/// See docs/cultural-dominance.md for the public-source disagreement.
+/// See `docs/culture.md#tourism` for the public-source disagreement.
 pub fn culturally_dominates(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
     if actor == target || !living_major(game, target) {
         return false;

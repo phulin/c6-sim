@@ -38,8 +38,7 @@ pub fn add_favor(game: &mut Game, actor: PlayerId, amount: i32) {
     on_favor_gained(game, actor, actual);
 }
 /// Credit only favor awarded for successful emergency/competition completion.
-/// Includes prize tiers and a successful emergency defense; see docs/canada-rewards.md.
-/// Keep ordinary income, trades, spending and refunds on their existing paths.
+/// Includes prize tiers and successful emergency defenses.
 pub(super) fn award_completion_favor(
     rules: &Ruleset,
     game: &mut Game,

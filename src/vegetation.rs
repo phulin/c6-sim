@@ -1,4 +1,4 @@
-//! Durable vegetation history; independently authored approximation (docs/forestry.md).
+//! Original and planted vegetation. See `docs/environment.md#power-and-climate`.
 use crate::model::{Feature, Game, OriginalVegetation, Plot, VegetationKind};
 
 pub(crate) fn initial(feature: Option<Feature>) -> OriginalVegetation {
