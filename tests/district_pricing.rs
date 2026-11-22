@@ -1215,3 +1215,177 @@ fn cyclic_replacement_rules_and_direct_quotes_reject_instead_of_selecting_a_fami
         .to_string();
     assert!(error.contains("cyclic district replacement"), "{error}");
 }
+
+#[test]
+fn diplomatic_quarter_reservation_blocks_other_cities_and_production_awards_one_envoy() {
+    let (rules, mut game, actor, [host, other]) = fixture();
+    let kind = "diplomatic_quarter";
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("mathematics".into());
+    governor(&mut game, actor, other, false);
+    game.players.get_mut(actor).unwrap().gold = 100_000;
+    let quarter = item(&rules, &game, host, kind);
+    let other_quarter = item(&rules, &game, other, kind);
+    let select_quarter = Command::SetProduction {
+        city: host,
+        production: quarter.clone(),
+    };
+    let select_scout = |city| Command::SetProduction {
+        city,
+        production: Production::Unit("scout".into()),
+    };
+    let alternatives = [
+        Command::SetProduction {
+            city: other,
+            production: other_quarter.clone(),
+        },
+        Command::EditProductionQueue {
+            city: other,
+            edit: QueueEdit::Append {
+                item: other_quarter.clone(),
+            },
+        },
+        Command::Purchase {
+            city: other,
+            item: other_quarter,
+            currency: Currency::Gold,
+        },
+    ];
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let envoys = |sim: &Simulator| sim.game.players.get(actor).unwrap().unassigned_envoys;
+    let before = envoys(&sim);
+    sim.execute(actor, select_scout(other)).unwrap();
+    for command in &alternatives {
+        assert!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(command)
+        );
+    }
+    sim.execute(actor, select_quarter.clone()).unwrap();
+    sim.execute(actor, select_scout(host)).unwrap();
+    assert_eq!(envoys(&sim), before);
+    for command in alternatives {
+        assert!(
+            !sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&command)
+        );
+        assert_eq!(
+            sim.execute(actor, command).unwrap_err(),
+            c6_sim::engine::Error::Invalid("Diplomatic Quarter already present in empire".into())
+        );
+    }
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&select_quarter)
+    );
+    sim.execute(actor, select_quarter).unwrap();
+    let Production::District { plot, .. } = &quarter else {
+        unreachable!()
+    };
+    assert_eq!(
+        sim.game
+            .board
+            .geometry()
+            .distance(sim.game.cities.get(host).unwrap().plot, *plot),
+        Some(1)
+    );
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, host, &quarter).unwrap();
+    production::add(&sim.rules, &mut sim.game, host, cost).unwrap();
+    assert!(c6_sim::engine::complete_city_production(
+        &sim.rules,
+        &mut sim.game,
+        host,
+        &mut vec![]
+    ));
+    sim.execute(actor, select_scout(host)).unwrap();
+    assert_eq!(envoys(&sim), before + 1);
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    c6_sim::ordinary_content::on_event(
+        &restored.rules,
+        &mut restored.game,
+        &c6_sim::engine::GameEvent::ProductionCompleted {
+            actor,
+            city: host,
+            item: quarter,
+            source: c6_sim::engine::ProductionSource::Production,
+        },
+    );
+    assert_eq!(envoys(&restored), before + 1);
+}
+
+#[test]
+fn purchased_diplomatic_quarter_awards_envoy_only_beside_its_city_center() {
+    for adjacent in [true, false] {
+        let (rules, mut game, actor, [host, _]) = fixture();
+        let kind = "diplomatic_quarter";
+        let player = game.players.get_mut(actor).unwrap();
+        player.technologies.insert("mathematics".into());
+        player.gold = 100_000;
+        let before = player.unassigned_envoys;
+        governor(&mut game, actor, host, false);
+
+        let quarter = if adjacent {
+            item(&rules, &game, host, kind)
+        } else {
+            let center = game.cities.get(host).unwrap().plot;
+            let geometry = game.board.geometry();
+            let plot = geometry
+                .neighbors(center)
+                .into_iter()
+                .flat_map(|near| geometry.neighbors(near))
+                .find(|&plot| {
+                    geometry.distance(center, plot) == Some(2)
+                        && game.board.get(plot).unwrap().owner.is_none()
+                        && !game
+                            .systems
+                            .geography
+                            .wonders
+                            .values()
+                            .any(|w| w.tiles.contains(&plot))
+                })
+                .unwrap();
+            let tile = game.board.get_mut(plot).unwrap();
+            tile.owner = Some(actor);
+            tile.terrain = Terrain::Grassland;
+            tile.feature = None;
+            tile.original_vegetation = OriginalVegetation::Absent;
+            tile.resource = None;
+            game.cities.get_mut(host).unwrap().territory.insert(plot);
+            c6_sim::visibility::refresh_visibility(&rules, &mut game);
+            Production::District {
+                kind: kind.into(),
+                plot,
+                layout: Default::default(),
+            }
+        };
+
+        let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+        let purchase = Command::Purchase {
+            city: host,
+            item: quarter,
+            currency: Currency::Gold,
+        };
+        assert!(
+            sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&purchase)
+        );
+        sim.execute(actor, purchase).unwrap();
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().unassigned_envoys,
+            before + u32::from(adjacent)
+        );
+    }
+}

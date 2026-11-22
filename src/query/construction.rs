@@ -3,7 +3,9 @@ use super::*;
 use crate::action_space::{ActionFamily, Availability, Family};
 use crate::civilization::ContentAccess;
 use crate::engine::{Command, Currency, Obligation};
-use crate::environment::{RiverEdge, RiverNetwork, edges_sharing_river_vertex, floodplain};
+use crate::environment::{
+    HazardMetadata, RiverEdge, RiverNetwork, edges_sharing_river_vertex, flood_at, floodplain,
+};
 use crate::geography::ContinentId;
 use crate::hex::{Board, HexGeometry};
 use crate::model::Terrain as TileTerrain;
@@ -677,6 +679,10 @@ impl<'a> DistrictFacts<'a> {
         }
     }
 }
+enum CoastalFlood<'a> {
+    Game(&'a Game),
+    Observed(Option<&'a BTreeMap<PlotId, HazardMetadata>>),
+}
 struct PlacementMap<'a> {
     geometry: HexGeometry,
     tiles: Tiles<'a>,
@@ -684,6 +690,7 @@ struct PlacementMap<'a> {
     natural_wonders: BTreeSet<PlotId>,
     continents: &'a BTreeMap<PlotId, ContinentId>,
     contaminated: BTreeSet<PlotId>,
+    coastal_flood: CoastalFlood<'a>,
     river_edges: Cow<'a, BTreeSet<RiverEdge>>,
     rivers: OnceCell<RiverNetwork>,
 }
@@ -694,6 +701,17 @@ impl<'a> PlacementMap<'a> {
             Tiles::Known { plots, visible, .. } => {
                 visible.contains(&id).then(|| plots.get(&id)).flatten()
             }
+        }
+    }
+    fn coastal_flooded(&self, id: PlotId) -> Option<bool> {
+        self.tile(id)?;
+        match self.coastal_flood {
+            CoastalFlood::Game(game) => Some(flood_at(game, id)),
+            CoastalFlood::Observed(hazards) => Some(
+                hazards?
+                    .get(&id)
+                    .is_some_and(HazardMetadata::coastal_flooded),
+            ),
         }
     }
     fn continent(&self, id: PlotId) -> Option<&ContinentId> {
@@ -895,6 +913,7 @@ fn truth_map(game: &Game) -> PlacementMap<'_> {
             .collect(),
         continents: &game.systems.geography.continents,
         contaminated: active_fallout(game).collect(),
+        coastal_flood: CoastalFlood::Game(game),
         river_edges: Cow::Borrowed(&game.board.river_edges),
         rivers: OnceCell::new(),
     }
@@ -950,6 +969,9 @@ fn observed_map(o: &Observation) -> Option<PlacementMap<'_>> {
             .collect(),
         continents: &o.geography.continents,
         contaminated,
+        coastal_flood: CoastalFlood::Observed(
+            o.domains.environment.as_ref().map(|e| &e.known_hazards),
+        ),
         river_edges: Cow::Borrowed(&o.known_river_edges),
         rivers: OnceCell::new(),
     })
@@ -1001,6 +1023,23 @@ pub(crate) fn confirm_spatial_acquisition(
                 .or_insert_with(|| DistrictFacts::from_district(d, false));
         }
     }
+    if matches!(item, Production::District { kind, .. }
+        if crate::ordinary_content::diplomatic_quarter_district(rules, kind))
+    {
+        for id in player
+            .cities
+            .iter()
+            .filter(|&&other| other != city)
+            .filter_map(|&other| game.cities.get(other))
+            .flat_map(|other| other.districts.iter().copied())
+        {
+            if let Some(d) = game.districts.get(id)
+                && crate::ordinary_content::diplomatic_quarter_district(rules, &d.kind)
+            {
+                districts.insert(id, DistrictFacts::from_district(d, true));
+            }
+        }
+    }
     let confirming_dam = matches!(item, Production::District { kind, .. } if kind == "dam");
     let river_edges = if confirming_dam {
         for (id, d) in game.districts.iter().filter(|(_, d)| {
@@ -1047,6 +1086,7 @@ pub(crate) fn confirm_spatial_acquisition(
         contaminated: active_fallout(game)
             .filter(|p| *p == site && player.visible.contains(p))
             .collect(),
+        coastal_flood: CoastalFlood::Game(game),
         river_edges,
         rivers: OnceCell::new(),
     };
@@ -1366,6 +1406,14 @@ fn district_placement<'a>(
         })
     {
         return Err("Government Plaza already present in empire".into());
+    }
+    if crate::ordinary_content::diplomatic_quarter_district(rules, kind)
+        && map.districts.values().any(|d| {
+            player.cities.contains(&d.city)
+                && crate::ordinary_content::diplomatic_quarter_district(rules, d.kind)
+        })
+    {
+        return Err("Diplomatic Quarter already present in empire".into());
     }
     if facts.wonder_sites.contains_key(&plot) {
         return Err("wonder construction site reserves district plot".into());
@@ -1714,6 +1762,13 @@ fn wonder_placement(
     }
     if map.contaminated.contains(&plot) {
         return Err("wonder construction is contaminated by fallout".into());
+    }
+    match map.coastal_flooded(plot) {
+        Some(true) => return Err("wonder cannot be placed on flooded Coastal Lowlands".into()),
+        Some(false) => (),
+        None => {
+            uncertain.get_or_insert("Coastal Lowland flooding unconfirmed".into());
+        }
     }
     // Keep the existing wonder clearing-technology admission profile even for
     // the two explicitly vegetation-retaining wonders.

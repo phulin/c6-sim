@@ -761,3 +761,159 @@ fn completed_transport_capability_requires_retained_physical_layout() {
     // Older handcrafted ordinary-completion fixtures retain their bounded contract.
     production::validate_state(&rules, &sim.game).unwrap();
 }
+
+#[test]
+fn flooded_coastal_lowlands_block_new_wonder_sites_without_leaking_under_fog() {
+    use c6_sim::{action_space::Availability, production::QueueEdit};
+
+    let (rules, mut game, actor, city, plot) = fixture();
+    let order = wonder("pyramids", plot);
+    let command = Command::SetProduction {
+        city,
+        production: order.clone(),
+    };
+    let scout = Production::Unit("scout".into());
+    select(&rules, &mut game, city, scout);
+    let append = Command::EditProductionQueue {
+        city,
+        edit: QueueEdit::Append {
+            item: order.clone(),
+        },
+    };
+    let availability = |game: &Game| {
+        let o = visibility::observe_with_rules(&rules, game, actor).unwrap();
+        query::construction::observed_production_options(&rules, &o)
+            .into_iter()
+            .find(|family| family.choices.contains(&command))
+            .map(|family| family.availability)
+    };
+    let hazard = game.systems.environment.hazards.entry(plot).or_default();
+    hazard.lowland = Some(1);
+    hazard.river_floods = 1;
+    assert!(matches!(availability(&game), Some(Availability::Known)));
+    assert!(query::can_produce(&rules, &game, city, &order).is_ok());
+
+    game.players.get_mut(actor).unwrap().visible.remove(&plot);
+    let hidden_dry = availability(&game);
+    assert!(matches!(
+        &hidden_dry,
+        Some(Availability::Unconfirmed { .. })
+    ));
+    game.systems
+        .environment
+        .hazards
+        .get_mut(&plot)
+        .unwrap()
+        .flooded = true;
+    assert_eq!(availability(&game), hidden_dry);
+
+    game.players.get_mut(actor).unwrap().visible.insert(plot);
+    assert_eq!(availability(&game), None);
+    let reason = "wonder cannot be placed on flooded Coastal Lowlands";
+    assert_eq!(
+        query::can_produce(&rules, &game, city, &order).unwrap_err(),
+        reason
+    );
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    for command in [command.clone(), append] {
+        assert!(
+            !sim.decision_frame()
+                .unwrap()
+                .action_space()
+                .contains(&command)
+        );
+        assert_eq!(
+            sim.execute(actor, command).unwrap_err(),
+            c6_sim::engine::Error::Invalid(reason.into())
+        );
+    }
+    assert!(!sim.game.world.wonder_sites.contains_key(&plot));
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .remove(&plot);
+    assert_eq!(
+        sim.execute(actor, command).unwrap_err(),
+        c6_sim::engine::Error::Invalid(
+            "construction placement unconfirmed: Coastal Lowland flooding unconfirmed".into(),
+        )
+    );
+}
+
+#[test]
+fn existing_wonder_site_can_resume_when_coastal_lowlands_flood() {
+    let (rules, mut game, actor, city, plot) = fixture();
+    let order = wonder("pyramids", plot);
+    select(&rules, &mut game, city, order.clone());
+    select(&rules, &mut game, city, Production::Unit("scout".into()));
+    let hazard = game.systems.environment.hazards.entry(plot).or_default();
+    hazard.lowland = Some(1);
+    hazard.flooded = true;
+    assert!(query::can_produce(&rules, &game, city, &order).is_ok());
+
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let command = Command::SetProduction {
+        city,
+        production: order,
+    };
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&command)
+    );
+    sim.execute(actor, command).unwrap();
+    assert_eq!(
+        sim.game.world.wonder_sites[&plot].status,
+        ConstructionStatus::Placed
+    );
+}
+
+#[test]
+fn repaired_coastal_lowlands_and_submerged_coast_use_current_wonder_terrain() {
+    use c6_sim::{action_space::Availability, ordinary_content::WonderPlacement};
+
+    let (mut rules, mut game, actor, city, plot) = fixture();
+    let dry_wonder = wonder("pyramids", plot);
+    let hazard = game.systems.environment.hazards.entry(plot).or_default();
+    hazard.lowland = Some(1);
+    hazard.flooded = true;
+    let center = game.cities.get(city).unwrap().plot;
+    let city_center = game.board.get(center).unwrap().district.unwrap();
+    game.districts
+        .get_mut(city_center)
+        .unwrap()
+        .buildings
+        .install("flood_barrier".into());
+    let offered = |rules: &Ruleset, game: &Game| {
+        let observation = visibility::observe_with_rules(rules, game, actor).unwrap();
+        let command = Command::SetProduction {
+            city,
+            production: dry_wonder.clone(),
+        };
+        query::construction::observed_production_options(rules, &observation)
+            .into_iter()
+            .any(|family| {
+                family.availability == Availability::Known && family.choices.contains(&command)
+            })
+    };
+    assert!(offered(&rules, &game));
+    assert!(query::can_produce(&rules, &game, city, &dry_wonder).is_ok());
+
+    game.systems
+        .environment
+        .hazards
+        .get_mut(&plot)
+        .unwrap()
+        .submerged = true;
+    game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+    visibility::refresh_visibility(&rules, &mut game);
+    assert!(!offered(&rules, &game));
+    assert!(query::can_produce(&rules, &game, city, &dry_wonder).is_err());
+
+    rules.wonders.get_mut("pyramids").unwrap().placement = vec![WonderPlacement::Water];
+    assert!(offered(&rules, &game));
+    assert!(query::can_produce(&rules, &game, city, &dry_wonder).is_ok());
+}

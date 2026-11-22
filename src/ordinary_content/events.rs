@@ -375,6 +375,14 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             item: Production::District { kind, .. },
             ..
         } if government_plaza_district(rules, kind) => plaza_title(game, *actor, 0),
+        GameEvent::ProductionCompleted {
+            actor,
+            city,
+            item: Production::District { kind, plot, .. },
+            source: ProductionSource::Production | ProductionSource::Purchase,
+        } if diplomatic_quarter_district(rules, kind) => {
+            diplomatic_quarter_envoy(game, *actor, *city, *plot, kind);
+        }
 
         GameEvent::ProductionCompleted {
             actor,
@@ -546,6 +554,37 @@ pub fn wonder_previously_built(game: &Game, key: &str) -> bool {
             .ordinary_content
             .completed_wonder_grants
             .contains(key)
+}
+
+fn diplomatic_quarter_envoy(
+    game: &mut Game,
+    actor: PlayerId,
+    city: CityId,
+    plot: PlotId,
+    kind: &str,
+) {
+    let Some(host) = game.cities.get(city).filter(|host| host.owner == actor) else {
+        return;
+    };
+    if game.board.geometry().distance(host.plot, plot) != Some(1) {
+        return;
+    }
+    let Some(id) = game.board.get(plot).and_then(|tile| tile.district) else {
+        return;
+    };
+    if game.districts.get(id).is_some_and(|district| {
+        district.city == city
+            && district.kind == kind
+            && crate::production::district_completed(district)
+    }) && let Some(player) = game.players.get_mut(actor)
+        && game
+            .systems
+            .ordinary_content
+            .diplomatic_quarter_envoys
+            .insert(id)
+    {
+        player.unassigned_envoys = player.unassigned_envoys.saturating_add(1);
+    }
 }
 
 fn plaza_title(game: &mut Game, actor: PlayerId, slot: u8) {

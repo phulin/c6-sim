@@ -440,6 +440,9 @@ pub struct State {
     pub completed_wonder_grants: BTreeSet<Key>,
     /// Approximate lifetime title eligibility: slot 0 district, slots 1–3 buildings.
     pub government_plaza_titles: BTreeSet<(PlayerId, u8)>,
+    /// Physical Districts that already awarded their adjacent City Center Envoy.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub diplomatic_quarter_envoys: BTreeSet<DistrictId>,
     pub pending_units: Vec<PendingUnitGrant>,
     #[serde(default)]
     pub builder_charged_units: std::collections::BTreeMap<Key, BTreeSet<UnitId>>,

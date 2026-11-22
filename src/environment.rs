@@ -121,6 +121,10 @@ pub struct HazardMetadata {
     pub submerged: bool,
 }
 impl HazardMetadata {
+    pub(crate) fn coastal_flooded(&self) -> bool {
+        self.flooded && !self.submerged
+    }
+
     fn drought_active(&self, turn: u32) -> bool {
         self.drought_until > turn
     }

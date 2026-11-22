@@ -332,6 +332,14 @@ pub fn government_plaza_district(rules: &Ruleset, key: &str) -> bool {
         |ancestor| ancestor == "government_plaza",
     )
 }
+pub(crate) fn diplomatic_quarter_district(rules: &Ruleset, key: &str) -> bool {
+    any_replacement_ancestor(
+        rules,
+        crate::civilization::ContentKind::District,
+        key,
+        |ancestor| ancestor == "diplomatic_quarter",
+    )
+}
 /// A bounded known infrastructure profile, including multistep replacements.
 pub fn installed_infrastructure_rule(
     rules: &Ruleset,
