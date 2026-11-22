@@ -593,7 +593,7 @@ fn free_wonder_units_use_grant_origin_and_do_not_retrigger_training_rewards() {
     assert_eq!(builders.len(), 1);
     assert_eq!(
         builders[0].1.charges, 4,
-        "Pyramids applies to all builders; Serfdom applies to trained builders"
+        "The Pyramids grants its Builder one extra charge"
     );
     completion(&mut g, &r, c, "venetian_arsenal", PlotId(2));
     let sea = PlotId(64);

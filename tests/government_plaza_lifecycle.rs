@@ -721,6 +721,128 @@ fn found_extra(s: &mut Simulator, owner: PlayerId) -> CityId {
 }
 
 #[test]
+fn builder_charge_policies_cover_training_purchase_and_ancestral_hall() {
+    for (card, civic, legacy, trained_bonus, hall_bonus) in [
+        ("serfdom", "feudalism", false, 2, 2),
+        ("public_works", "civil_engineering", false, 2, 2),
+        ("serfdom", "feudalism", true, 4, 0),
+    ] {
+        let mut rules = Ruleset::stock();
+        if legacy {
+            rules.policies.get_mut(card).unwrap().effects =
+                vec![serde_json::from_str(r#"{"BuilderCharges":4}"#).unwrap()];
+        }
+        let (mut s, city, plot) = fixture(rules);
+        adopt(&mut s, "classical_republic");
+        plaza(&mut s, city, plot);
+        complete(&mut s, city, Production::Building("ancestral_hall".into()));
+        unlock(&mut s, civic);
+        configuration_fixture::select(&mut s, ACTOR, &[card]);
+
+        assert_eq!(
+            ordinary_content::trained_builder_charges(&s.rules, &s.game, ACTOR),
+            trained_bonus
+        );
+        let item = Production::Unit("builder".into());
+        complete(&mut s, city, item.clone());
+        s.execute(
+            ACTOR,
+            Command::Purchase {
+                city,
+                item,
+                currency: engine::Currency::Gold,
+            },
+        )
+        .unwrap();
+        let charges: Vec<_> = s
+            .game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == ACTOR && u.kind == "builder")
+            .map(|(_, u)| u.charges)
+            .collect();
+        assert_eq!(charges, [3 + trained_bonus, 3 + trained_bonus]);
+
+        let founded = found_extra(&mut s, ACTOR);
+        let center = s.game.cities.get(founded).unwrap().plot;
+        let granted: Vec<_> = s
+            .game
+            .units
+            .iter()
+            .filter(|(_, u)| u.owner == ACTOR && u.kind == "builder" && u.plot == center)
+            .map(|(_, u)| u.charges)
+            .collect();
+        assert_eq!(granted, [3 + hall_bonus]);
+        assert_roundtrip(&s);
+    }
+}
+
+#[test]
+fn deferred_ancestral_hall_builder_uses_current_policy_on_snapshot_replay() {
+    let (mut s, city, plot) = fixture(Ruleset::stock());
+    adopt(&mut s, "classical_republic");
+    plaza(&mut s, city, plot);
+    complete(&mut s, city, Production::Building("ancestral_hall".into()));
+    let territory = s.game.cities.get(city).unwrap().territory.clone();
+    let mut blockers = Vec::new();
+    for plot in territory {
+        let blocker = s.game.units.insert(Unit {
+            owner: ACTOR,
+            kind: "builder".into(),
+            plot,
+            hp: 100,
+            charges: 3,
+            movement: c6_sim::MovementPoints::from_whole(2),
+            ..Default::default()
+        });
+        s.game.players.get_mut(ACTOR).unwrap().units.push(blocker);
+        blockers.push(blocker);
+    }
+    ordinary_content::on_event(
+        &s.rules,
+        &mut s.game,
+        &engine::GameEvent::CityFounded { actor: ACTOR, city },
+    );
+    let pending = ordinary_content::pending_unit_grants(&s.game, ACTOR);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(
+        pending[0].source,
+        ordinary_content::UnitGrantSource::AncestralHall
+    );
+    let snapshot = s.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
+    let mut invalid = restored.game.clone();
+    invalid.systems.ordinary_content.pending_units[0].order = "spy".into();
+    assert!(matches!(
+        Simulator::new(s.rules.clone(), invalid),
+        Err(engine::Error::Snapshot(message)) if message.contains("pending Ancestral Hall Builder")
+    ));
+
+    for sim in [&mut s, &mut restored] {
+        unlock(sim, "feudalism");
+        configuration_fixture::select(sim, ACTOR, &["serfdom"]);
+        sim.execute(ACTOR, Command::DisbandUnit { unit: blockers[0] })
+            .unwrap();
+        sim.execute(ACTOR, Command::EndTurn).unwrap();
+        configuration_fixture::repair(sim, PlayerId(1));
+        sim.execute(PlayerId(1), Command::EndTurn).unwrap();
+        assert!(ordinary_content::pending_unit_grants(&sim.game, ACTOR).is_empty());
+        let charges: Vec<_> = sim
+            .game
+            .units
+            .iter()
+            .filter(|(id, u)| u.owner == ACTOR && u.kind == "builder" && !blockers.contains(id))
+            .map(|(_, u)| u.charges)
+            .collect();
+        assert_eq!(charges, [5]);
+    }
+    assert_eq!(
+        s.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+}
+
+#[test]
 fn agency_blocked_deployment_retries_and_imported_inventory_never_synthesizes_rewards() {
     let (mut s, city, plot) = fixture(Ruleset::stock());
     adopt(&mut s, "monarchy");

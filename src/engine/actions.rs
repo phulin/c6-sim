@@ -4,6 +4,7 @@ use crate::{
     city_economy, civilization,
     hex::Hex,
     model::Player,
+    modifier::UnitAcquisitionSource,
     query, religion,
     research_boosts::{self, Event as BoostEvent, Historical},
     rock_bands,
@@ -1701,8 +1702,28 @@ pub(super) fn spawn_unit(
     plot: PlotId,
 ) -> UnitId {
     let home = game.board.get(plot).and_then(|p| p.city);
-    spawn_unit_with_origin(rules, game, actor, key, plot, home, ProductionSource::Grant)
+    spawn_unit_with_origin(
+        rules,
+        game,
+        actor,
+        key,
+        plot,
+        home,
+        UnitAcquisitionSource::Grant,
+    )
 }
+
+impl From<ProductionSource> for UnitAcquisitionSource {
+    fn from(source: ProductionSource) -> Self {
+        match source {
+            ProductionSource::Production => Self::Production,
+            ProductionSource::Purchase => Self::Purchase,
+            ProductionSource::Grant => Self::Grant,
+            ProductionSource::DistrictGrant => Self::DistrictGrant,
+        }
+    }
+}
+
 pub(super) fn spawn_unit_with_origin(
     rules: &Ruleset,
     game: &mut Game,
@@ -1710,7 +1731,7 @@ pub(super) fn spawn_unit_with_origin(
     key: &str,
     plot: PlotId,
     home: Option<CityId>,
-    source: ProductionSource,
+    source: UnitAcquisitionSource,
 ) -> UnitId {
     let d = &rules.units[key];
     let unit = Unit {
@@ -1722,11 +1743,9 @@ pub(super) fn spawn_unit_with_origin(
         attacks_remaining: 1,
         training_movement_bonus: home
             .filter(|_| {
-                matches!(
-                    source,
-                    ProductionSource::Production | ProductionSource::Purchase
-                ) || (source == ProductionSource::DistrictGrant
-                    && d.domain == crate::rules::Domain::Sea)
+                source.is_trained()
+                    || (source == UnitAcquisitionSource::DistrictGrant
+                        && d.domain == crate::rules::Domain::Sea)
             })
             .map_or(0, |city| {
                 crate::tactics::training_movement_bonus(rules, game, city, key)
@@ -1763,45 +1782,43 @@ pub(super) fn spawn_unit_with_origin(
         crate::espionage::initialize(game, id, actor);
     }
     crate::tactics::on_unit_created(rules, game, id);
-    crate::civilization::complete::unit_created(rules, game, id, home, source);
-    if rules.units[key].can_improve {
-        let mut bonus = crate::ordinary_content::record_builder_wonder_charge(rules, game, id);
-        if matches!(
-            source,
-            ProductionSource::Production | ProductionSource::Purchase
-        ) {
-            bonus = bonus.saturating_add(crate::ordinary_content::trained_builder_charges(
-                rules, game, actor,
-            ));
+    let production_source = match source {
+        UnitAcquisitionSource::Production => ProductionSource::Production,
+        UnitAcquisitionSource::Purchase => ProductionSource::Purchase,
+        UnitAcquisitionSource::DistrictGrant => ProductionSource::DistrictGrant,
+        UnitAcquisitionSource::Grant | UnitAcquisitionSource::AncestralHall => {
+            ProductionSource::Grant
         }
+    };
+    crate::civilization::complete::unit_created(rules, game, id, home, production_source);
+    if d.can_improve {
+        let wonder = crate::ordinary_content::record_builder_wonder_charge(rules, game, id);
+        let policy = crate::ordinary_content::acquired_builder_charges(rules, game, actor, source);
+        let governor = home.map_or(0, |city| crate::diplomacy::builder_charges(game, city));
         let unit = game.units.get_mut(id).unwrap();
-        unit.charges = unit.charges.saturating_add(bonus);
+        unit.charges = unit
+            .charges
+            .saturating_add(wonder)
+            .saturating_add(policy)
+            .saturating_add(governor);
     }
-    if let Some(city) = home {
-        if rules.units[key].can_improve {
-            let bonus = crate::diplomacy::builder_charges(game, city);
-            let unit = game.units.get_mut(id).unwrap();
-            unit.charges = unit.charges.saturating_add(bonus);
+    if let Some(city) = home
+        && source.is_trained()
+    {
+        let training = crate::tactics::training_experience_percent(rules, game, city, key);
+        let unit = game.units.get_mut(id).unwrap();
+        unit.training_experience_percent =
+            unit.training_experience_percent.saturating_add(training);
+        let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
+            + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
+        if credits > 0
+            && !crate::tactics::promotion_choices(rules, game.units.get(id).unwrap()).is_empty()
+        {
+            crate::tactics::grant_free_promotion(rules, game, id, credits)
+                .expect("promotion eligibility checked");
         }
-        if matches!(
-            source,
-            ProductionSource::Production | ProductionSource::Purchase
-        ) {
-            let training = crate::tactics::training_experience_percent(rules, game, city, key);
-            let unit = game.units.get_mut(id).unwrap();
-            unit.training_experience_percent =
-                unit.training_experience_percent.saturating_add(training);
-            let credits = u32::from(crate::diplomacy::trained_unit_experience(game, city) > 0)
-                + u32::from(crate::diplomacy::alliance_free_promotion(game, actor));
-            if credits > 0
-                && !crate::tactics::promotion_choices(rules, game.units.get(id).unwrap()).is_empty()
-            {
-                crate::tactics::grant_free_promotion(rules, game, id, credits)
-                    .expect("promotion eligibility checked");
-            }
-            if d.domain == crate::rules::Domain::Sea && d.melee > 0 {
-                crate::geography::grant_lysefjord_training_promotions(rules, game, id, city);
-            }
+        if d.domain == crate::rules::Domain::Sea && d.melee > 0 {
+            crate::geography::grant_lysefjord_training_promotions(rules, game, id, city);
         }
     }
     if let Some(city) = home {
@@ -2355,7 +2372,7 @@ pub(super) fn complete_production(
                 k.as_str(),
                 deployment.plot,
                 Some(city),
-                source,
+                source.into(),
             );
             if let Some(base) = deployment.air_base {
                 game.systems

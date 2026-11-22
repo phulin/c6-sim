@@ -4,6 +4,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod builder_charges;
 mod building_yield;
 mod combat;
 mod conditional;
@@ -13,6 +14,7 @@ mod movement;
 mod national_yield;
 mod pillage_reward;
 mod strategic_resource_income;
+pub use builder_charges::UnitAcquisitionSource;
 pub(crate) use building_yield::building_yield_percents;
 pub use building_yield::{BuildingYieldCondition, BuildingYieldModifier};
 pub use combat::{

@@ -4,10 +4,10 @@ use crate::{
     diplomacy::CityStateCategory,
     modifier::{
         CityPolicyEffect, ItemProductionTarget, LiveSuzerainties, NationalYieldPercent,
-        RecipientKind, RecipientLocation, SpyOperationRecipient, WonderChannel, city_modifiers,
-        city_policy_effects, live_suzerain_count, national_policy_yield_percent,
-        national_policy_yields, plot_modifiers, plot_policy_modifiers, spy_policy_adjustment,
-        wonder_plot_amenities,
+        RecipientKind, RecipientLocation, SpyOperationRecipient, UnitAcquisitionSource,
+        WonderChannel, city_modifiers, city_policy_effects, live_suzerain_count,
+        national_policy_yield_percent, national_policy_yields, plot_modifiers,
+        plot_policy_modifiers, spy_policy_adjustment, wonder_plot_amenities,
     },
 };
 pub fn wonder_effects<'a>(
@@ -546,15 +546,24 @@ pub(crate) fn wonder_builder_charges(wonder: &WonderDef) -> Option<u32> {
 }
 
 pub fn trained_builder_charges(rules: &Ruleset, game: &Game, actor: PlayerId) -> u32 {
+    acquired_builder_charges(rules, game, actor, UnitAcquisitionSource::Production)
+}
+
+pub(crate) fn acquired_builder_charges(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    source: UnitAcquisitionSource,
+) -> u32 {
     active_policy_effects(rules, game, actor)
-        .filter_map(|e| {
-            if let PolicyEffect::BuilderCharges(n) = e {
-                Some(n)
-            } else {
-                None
-            }
+        .map(|effect| match effect {
+            PolicyEffect::BuilderCharges(amount) if source.is_trained() => *amount,
+            PolicyEffect::BuilderAcquisitionModifier(rule) => rule
+                .acquired_builder_charges(source)
+                .fold(0, u32::saturating_add),
+            _ => 0,
         })
-        .sum()
+        .fold(0, u32::saturating_add)
 }
 
 pub fn production_percent(rules: &Ruleset, game: &Game, city: CityId, item: &Production) -> i32 {

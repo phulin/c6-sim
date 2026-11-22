@@ -1,20 +1,34 @@
 //! One-time grants and authoritative ongoing state, driven by canonical game facts.
 use super::*;
 use crate::engine::{GameEvent, ProductionSource};
+use crate::modifier::UnitAcquisitionSource;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitGrantSource {
+    #[default]
+    Other,
+    AncestralHall,
+}
+
+impl UnitGrantSource {
+    fn is_other(&self) -> bool {
+        *self == Self::Other
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PendingUnitGrant {
     pub actor: PlayerId,
     pub city: CityId,
     pub order: crate::model::UnitOrder,
     pub remaining: u32,
+    #[serde(default, skip_serializing_if = "UnitGrantSource::is_other")]
+    pub source: UnitGrantSource,
 }
-fn grant_unit(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    city: CityId,
-    key: &crate::model::UnitOrder,
-) -> bool {
+fn grant_unit(rules: &Ruleset, game: &mut Game, grant: &PendingUnitGrant) -> bool {
+    let actor = grant.actor;
+    let city = grant.city;
+    let key = &grant.order;
     let Some(d) = rules.units.get(key.as_str()) else {
         return false;
     };
@@ -63,7 +77,19 @@ fn grant_unit(
         })
     };
     let Some(plot) = plot else { return false };
-    let id = crate::engine::create_unit_in_city(rules, game, actor, key.as_str(), plot, city);
+    let source = match grant.source {
+        UnitGrantSource::Other => UnitAcquisitionSource::Grant,
+        UnitGrantSource::AncestralHall => UnitAcquisitionSource::AncestralHall,
+    };
+    let id = crate::engine::create_unit_in_city_with_origin(
+        rules,
+        game,
+        actor,
+        key.as_str(),
+        plot,
+        city,
+        source,
+    );
     crate::formation_production::grant(rules, game, id, key);
     true
 }
@@ -75,28 +101,32 @@ pub(crate) fn grant_units(
     key: impl Into<crate::model::UnitOrder>,
     count: u32,
 ) {
-    let key = key.into();
-    let mut remaining = count;
-    while remaining > 0 && grant_unit(rules, game, actor, city, &key) {
-        remaining -= 1
+    deploy_grant(
+        rules,
+        game,
+        PendingUnitGrant {
+            actor,
+            city,
+            order: key.into(),
+            remaining: count,
+            source: UnitGrantSource::Other,
+        },
+    );
+}
+
+fn deploy_grant(rules: &Ruleset, game: &mut Game, mut grant: PendingUnitGrant) {
+    while grant.remaining > 0 && grant_unit(rules, game, &grant) {
+        grant.remaining -= 1;
     }
-    if remaining > 0 {
-        game.systems
-            .ordinary_content
-            .pending_units
-            .push(PendingUnitGrant {
-                actor,
-                city,
-                order: key,
-                remaining,
-            })
+    if grant.remaining > 0 {
+        game.systems.ordinary_content.pending_units.push(grant);
     }
 }
 fn retry_units(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let pending = std::mem::take(&mut game.systems.ordinary_content.pending_units);
     for g in pending {
         if g.actor == actor {
-            grant_units(rules, game, actor, g.city, &g.order, g.remaining)
+            deploy_grant(rules, game, g)
         } else {
             game.systems.ordinary_content.pending_units.push(g)
         }
@@ -366,7 +396,17 @@ pub fn on_event(rules: &Ruleset, game: &mut Game, event: &GameEvent) -> Vec<Stri
             if infrastructure_effects(rules, game, *actor)
                 .any(|(_, e)| e == InfrastructureEffect::NewCityBuilder)
             {
-                grant_units(rules, game, *actor, *city, "builder", 1)
+                deploy_grant(
+                    rules,
+                    game,
+                    PendingUnitGrant {
+                        actor: *actor,
+                        city: *city,
+                        order: "builder".into(),
+                        remaining: 1,
+                        source: UnitGrantSource::AncestralHall,
+                    },
+                );
             }
         }
         GameEvent::CityCaptured { actor, city, .. } => {

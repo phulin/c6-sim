@@ -23,6 +23,7 @@ mod turn;
 use crate::{
     ids::*,
     model::{City, District, Feature, Game, Improvement, Phase, PlayerKind, Unit},
+    modifier::UnitAcquisitionSource,
     rules::Ruleset,
 };
 pub use commands::*;
@@ -157,7 +158,7 @@ fn rules_digest(rules: &Ruleset) -> Result<String, Error> {
     let bytes = serde_json::to_vec(rules).map_err(|e| Error::Snapshot(e.to_string()))?;
     let mut hash = 0xcbf29ce484222325u64;
     // Bind snapshots to the mechanics revision as well as installed definitions.
-    for b in b"c6-sim/rules/mechanics/v244\0".iter().copied().chain(bytes) {
+    for b in b"c6-sim/rules/mechanics/v245\0".iter().copied().chain(bytes) {
         hash ^= u64::from(b);
         hash = hash.wrapping_mul(0x100000001b3);
     }
@@ -450,15 +451,27 @@ pub(crate) fn create_unit_in_city(
     plot: PlotId,
     city: CityId,
 ) -> UnitId {
-    actions::spawn_unit_with_origin(
+    create_unit_in_city_with_origin(
         rules,
         game,
         actor,
         key,
         plot,
-        Some(city),
-        ProductionSource::Grant,
+        city,
+        UnitAcquisitionSource::Grant,
     )
+}
+
+pub(crate) fn create_unit_in_city_with_origin(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    plot: PlotId,
+    city: CityId,
+    source: UnitAcquisitionSource,
+) -> UnitId {
+    actions::spawn_unit_with_origin(rules, game, actor, key, plot, Some(city), source)
 }
 
 /// A district completion grant acquires permanent movement instruction, without
@@ -471,13 +484,13 @@ pub(crate) fn create_district_granted_unit_in_city(
     plot: PlotId,
     city: CityId,
 ) -> UnitId {
-    actions::spawn_unit_with_origin(
+    create_unit_in_city_with_origin(
         rules,
         game,
         actor,
         key,
         plot,
-        Some(city),
-        ProductionSource::DistrictGrant,
+        city,
+        UnitAcquisitionSource::DistrictGrant,
     )
 }

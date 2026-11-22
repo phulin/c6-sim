@@ -1,5 +1,5 @@
 //! Definition-owned recurring adjustments and their live recipient assessment.
-use super::{Condition, Context, PillageRewardChannel};
+use super::{Condition, Context, PillageRewardChannel, UnitAcquisitionSource};
 use crate::{
     civilization::{ContentKind, infrastructure},
     culture::Class,
@@ -31,6 +31,8 @@ pub enum RecipientKind {
     Unit,
     /// A unit trained or purchased in the operating building's city.
     TrainedUnit,
+    /// A newly created unit, evaluated once at acquisition.
+    AcquiredUnit,
     /// A plot assessed using the selected city's owner for source eligibility.
     /// The plot need not belong to that city or be available to work.
     PlotInCityContext,
@@ -142,6 +144,7 @@ pub enum RecipientCondition {
     LandTraining(LandTraining),
     /// Matches units whose installed definition can build improvements.
     UnitCanImprove,
+    UnitAcquiredFrom(Vec<UnitAcquisitionSource>),
     ExcludesFeature(Feature),
     HasFeature(Feature),
     Lake,
@@ -533,10 +536,8 @@ impl Rule {
             );
         self.operations
             .iter()
-            .filter_map(move |operation| match operation {
-                Operation::Add(Value::BuildCharges(amount)) if targets_builders => Some(*amount),
-                _ => None,
-            })
+            .filter(move |_| targets_builders)
+            .filter_map(|operation| operation.build_charges())
     }
 
     /// The caller resolves the source's live owner before applying these slots.

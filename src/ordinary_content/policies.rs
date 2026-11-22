@@ -6,7 +6,8 @@ use crate::{
         CityStateCount, CombatRecipientCondition, Condition, Effect, GreatPersonPointRecipient,
         ItemProductionModifier, ItemProductionSelector, Modifier, NationalYieldModifier, Operation,
         PillageRewardChannel, RecipientCondition, RecipientKind, Rule, SpyOperationRecipient,
-        StrategicResourceSource, Target, TradeRouteCondition, TradeRouteResourceSelector, Value,
+        StrategicResourceSource, Target, TradeRouteCondition, TradeRouteResourceSelector,
+        UnitAcquisitionSource, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
@@ -62,6 +63,20 @@ fn great_person_points(class: Class, amount: i32, building_family: Option<&str>)
             None => GreatPersonPointRecipient::Player,
         },
         operation: Add(Value::GreatPersonPoints { class, amount }),
+    })
+}
+
+fn new_builder_charges(amount: u32) -> PolicyEffect {
+    use UnitAcquisitionSource::{AncestralHall, Production, Purchase};
+    BuilderAcquisitionModifier(Rule {
+        recipient: RecipientKind::AcquiredUnit,
+        conditions: vec![
+            RecipientCondition::SameOwner,
+            RecipientCondition::UnitCanImprove,
+            // Ancestral Hall Builders also receive the extra charges at creation.
+            RecipientCondition::UnitAcquiredFrom(vec![Production, Purchase, AncestralHall]),
+        ],
+        operations: vec![Add(Value::BuildCharges(amount))],
     })
 }
 
@@ -2511,7 +2526,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 unit_production(UnitSelector::Key("builder".into()), 30),
-                BuilderCharges(2),
+                new_builder_charges(2),
             ],
         },
         PolicyRule {
@@ -2823,7 +2838,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["public_works"],
-            effects: vec![BuilderCharges(2)],
+            effects: vec![new_builder_charges(2)],
         },
         PolicyRule {
             key: "simultaneum",

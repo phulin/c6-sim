@@ -157,7 +157,9 @@ pub enum PolicyEffect {
     UpgradeGoldDiscount(i32),
     UpgradeResourceDiscount(i32),
     PlotPurchaseDiscount(i32),
+    /// Legacy serialized build-charge bonus for Production and Purchase.
     BuilderCharges(u32),
+    BuilderAcquisitionModifier(crate::modifier::Rule),
     /// Legacy serialized combat predicate, including theological combat.
     Combat(CombatCondition, i32),
     /// Legacy serialized flat City Defense Strength.
@@ -476,12 +478,21 @@ pub(crate) use wonders::is_lake;
 
 /// Validate only durable Plaza reward facts and physical uniqueness.
 pub(crate) fn validate_plaza_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
-    for (actor, slot) in &game.systems.ordinary_content.government_plaza_titles {
+    let state = &game.systems.ordinary_content;
+    if state.pending_units.iter().any(|grant| {
+        grant.source == UnitGrantSource::AncestralHall
+            && (grant.order.as_str() != "builder"
+                || grant.order.formation != UnitFormation::Single
+                || grant.remaining != 1)
+    }) {
+        return Err("invalid pending Ancestral Hall Builder grant".into());
+    }
+    for (actor, slot) in &state.government_plaza_titles {
         if !game.players.contains(*actor) || *slot > 3 {
             return Err("invalid Plaza title eligibility".into());
         }
     }
-    for (actor, cards) in &game.systems.ordinary_content.legacy_cards {
+    for (actor, cards) in &state.legacy_cards {
         if !game.players.contains(*actor) {
             return Err("unknown legacy card owner".into());
         }
