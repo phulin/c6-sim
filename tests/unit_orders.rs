@@ -357,7 +357,8 @@ fn condemning_an_apostle_immediately_clears_its_religious_records_and_replays() 
     for run in [&mut sim, &mut replay] {
         // The checked domain command returns before the engine reconciliation pass.
         let events = religion::apply(&run.rules, &mut run.game, OWNER, command.clone());
-        assert!(!run.game.units.contains(apostle), "{events:?}");
+        assert_eq!(events, ["religion command completed"]);
+        assert!(!run.game.units.contains(apostle));
         let state = &run.game.systems.religion;
         assert!(!state.promotion_choices.contains_key(&apostle));
         assert!(!state.extra_promotions.contains_key(&apostle));
@@ -375,7 +376,11 @@ fn condemning_an_apostle_immediately_clears_its_religious_records_and_replays() 
 
 #[test]
 fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
-    use c6_sim::{action_space::Availability, religion::Command as ReligionCommand};
+    use c6_sim::{
+        action_space::Availability,
+        engine::Error,
+        religion::{self, Command as ReligionCommand},
+    };
 
     let (mut sim, line) = move_to_fixture();
     let rival = PlayerId(1);
@@ -384,10 +389,11 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
     sim.game.players.get_mut(OWNER).unwrap().met.insert(rival);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    let condemn = Command::System(SystemCommand::Religion(ReligionCommand::Condemn {
+    let command = ReligionCommand::Condemn {
         military,
         religious,
-    }));
+    };
+    let condemn = Command::System(SystemCommand::Religion(command.clone()));
     let step = Command::MoveUnit {
         unit: military,
         to: line[1],
@@ -402,7 +408,22 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
     );
     assert!(frame.action_space().availability(&condemn).is_none());
     assert!(frame.action_space().contains(&step));
-    assert!(sim.execute(OWNER, condemn.clone()).is_err());
+    assert!(!religion::legal_commands(&sim.rules, &sim.game, OWNER).contains(&command));
+    let before = sim.snapshot_json().unwrap();
+    let error = religion::validate(&sim.rules, &sim.game, OWNER, &command).unwrap_err();
+    assert_eq!(
+        sim.validate(OWNER, &condemn),
+        Err(Error::Invalid(error.clone()))
+    );
+    assert_eq!(
+        religion::apply(&sim.rules, &mut sim.game, OWNER, command.clone()),
+        [format!("rejected religion command: {error}")]
+    );
+    assert_eq!(
+        sim.execute(OWNER, condemn.clone()).unwrap_err(),
+        Error::Invalid(error)
+    );
+    assert_eq!(sim.snapshot_json().unwrap(), before);
 
     sim.execute(OWNER, step).unwrap();
     assert_eq!(sim.game.units.get(military).unwrap().plot, line[1]);
@@ -414,11 +435,17 @@ fn condemn_heretic_requires_an_explicit_action_on_the_same_tile() {
             .availability(&condemn),
         Some(Availability::Known)
     ));
-    sim.execute(OWNER, condemn).unwrap();
+    assert!(religion::legal_commands(&sim.rules, &sim.game, OWNER).contains(&command));
+    let rng = sim.game.rng.clone();
+    let report = sim.execute(OWNER, condemn).unwrap();
+    assert_eq!(report.events, ["religion command completed"]);
+    assert!(report.movement.is_none());
+    assert_eq!(sim.game.rng, rng);
     assert!(!sim.game.units.contains(religious));
     let attacker = sim.game.units.get(military).unwrap();
     assert!(attacker.movement.is_empty());
     assert_eq!(attacker.attacks_remaining, 0);
+    assert_eq!(attacker.activity, UnitActivity::Attacked);
 }
 
 #[test]

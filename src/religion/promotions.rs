@@ -190,15 +190,24 @@ pub(super) fn can_condemn_with(rules: &Ruleset, unit: &Unit) -> bool {
         })
 }
 
-pub(super) fn validate_condemn(
+pub(crate) struct CondemnPlan {
+    military: UnitId,
+    religious: UnitId,
+    actor: PlayerId,
+    target_plot: PlotId,
+    target_religion: Option<ReligionId>,
+}
+
+pub(crate) fn prepare_condemn(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    m: UnitId,
-    r: UnitId,
-) -> Result<(), String> {
-    let a = unit(game, actor, m, None)?;
-    let b = game.units.get(r).ok_or("unknown religious unit")?;
+    military: UnitId,
+    religious: UnitId,
+) -> Result<CondemnPlan, String> {
+    let p = living_major(game, actor)?;
+    let a = unit(game, actor, military, None)?;
+    let b = game.units.get(religious).ok_or("unknown religious unit")?;
     if !can_condemn_with(rules, a)
         || !religious_kind(&b.kind)
         || b.owner == actor
@@ -207,40 +216,54 @@ pub(super) fn validate_condemn(
             && !b.religion.is_some_and(|religion| {
                 crate::congress::can_condemn_at_peace(game, actor, religion)
             }))
-        || !game.players.get(actor).unwrap().visible.contains(&b.plot)
+        || !p.visible.contains(&b.plot)
     {
         return Err("visible foreign religious unit on the same tile, war or Congress authorization, and military action required".into());
     }
-    Ok(())
+    Ok(CondemnPlan {
+        military,
+        religious,
+        actor,
+        target_plot: b.plot,
+        target_religion: b.religion,
+    })
 }
-pub(super) fn condemn(rules: &Ruleset, game: &mut Game, m: UnitId, r: UnitId) {
-    let u = game.units.get(r).unwrap().clone();
-    if let Some(religion) = u.religion {
-        let actor = game.units.get(m).unwrap().owner;
-        crate::congress::on_condemn(game, actor, religion);
-        let cities: Vec<_> = game
-            .cities
-            .iter()
-            .filter(|(_, c)| near(game, c.plot, u.plot, 6))
-            .map(|(id, _)| id)
-            .collect();
-        for c in cities {
-            super::effects::initialize_population(game, c);
-            let secular = game.systems.religion.secular_pressure[&c];
-            let before = game.cities.get(c).and_then(majority);
-            let city = game.cities.get_mut(c).unwrap();
-            if let Some(p) = city.religious_pressure.get_mut(&religion) {
-                *p = (*p - 125).max(0);
+
+impl CondemnPlan {
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        if let Some(religion) = self.target_religion {
+            crate::congress::on_condemn(game, self.actor, religion);
+            let cities: Vec<_> = game
+                .cities
+                .iter()
+                .filter(|(_, c)| near(game, c.plot, self.target_plot, 6))
+                .map(|(id, _)| id)
+                .collect();
+            for c in cities {
+                super::effects::initialize_population(game, c);
+                let secular = game.systems.religion.secular_pressure[&c];
+                let before = game.cities.get(c).and_then(majority);
+                let city = game.cities.get_mut(c).unwrap();
+                if let Some(p) = city.religious_pressure.get_mut(&religion) {
+                    *p = (*p - 125).max(0);
+                }
+                recompute_with_secular(city, secular);
+                notify_majority_changed_by(
+                    game,
+                    c,
+                    before,
+                    Some(self.actor),
+                    ConversionSource::Condemn,
+                );
             }
-            recompute_with_secular(city, secular);
-            notify_majority_changed_by(game, c, before, Some(actor), ConversionSource::Condemn);
         }
+        remove_unit(rules, game, self.religious);
+        let a = game.units.get_mut(self.military).unwrap();
+        a.attacks_remaining -= 1;
+        a.mark_attack();
+        a.movement = crate::MovementPoints::ZERO;
+        vec!["religion command completed".into()]
     }
-    remove_unit(rules, game, r);
-    let a = game.units.get_mut(m).unwrap();
-    a.attacks_remaining -= 1;
-    a.mark_attack();
-    a.movement = crate::MovementPoints::ZERO;
 }
 /// Pilgrim is a one-time reward upon reaching a natural wonder; call after movement/upkeep.
 pub fn refresh_pilgrims(rules: &Ruleset, game: &mut Game) {

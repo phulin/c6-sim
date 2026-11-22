@@ -10,6 +10,7 @@ use beliefs::definition;
 pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs};
 pub(crate) use beliefs::{housing_sources, represented_religions};
 pub use effects::*;
+pub(crate) use promotions::{CondemnPlan, prepare_condemn};
 pub use promotions::{apostle_promotions, promotion_choices};
 use purchase::PurchaseKind;
 pub(crate) use purchase::{PurchasePlan, apply_purchase, prepare_purchase};
@@ -436,6 +437,13 @@ pub fn validate(
     if let Command::TheologicalCombat { attacker, defender } = *cmd {
         return prepare_theological_combat(rules, game, actor, attacker, defender).map(|_| ());
     }
+    if let Command::Condemn {
+        military,
+        religious,
+    } = *cmd
+    {
+        return prepare_condemn(rules, game, actor, military, religious).map(|_| ());
+    }
     let p = living_major(game, actor)?;
     match cmd {
         Command::Promote { apostle, promotion } => {
@@ -444,10 +452,7 @@ pub fn validate(
         Command::ConvertBarbarians { apostle } => {
             promotions::validate_conversion(rules, game, actor, *apostle)?
         }
-        Command::Condemn {
-            military,
-            religious,
-        } => promotions::validate_condemn(rules, game, actor, *military, *religious)?,
+        Command::Condemn { .. } => unreachable!("condemnation has a prepared action"),
         Command::SelectPantheon { belief } => {
             if matches!(belief.as_str(), "religious_settlements" | "fertility_rites") {
                 let kind = if belief == "religious_settlements" {
@@ -1015,6 +1020,16 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![format!("rejected religion command: {error}")],
         };
     }
+    if let Command::Condemn {
+        military,
+        religious,
+    } = cmd
+    {
+        return match prepare_condemn(rules, game, actor, military, religious) {
+            Ok(plan) => plan.apply(rules, game),
+            Err(error) => vec![format!("rejected religion command: {error}")],
+        };
+    }
     if let Err(error) = validate(rules, game, actor, &cmd) {
         return vec![format!("rejected religion command: {error}")];
     }
@@ -1025,10 +1040,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::ConvertBarbarians { apostle } => {
             promotions::convert_barbarians(rules, game, actor, apostle)
         }
-        Command::Condemn {
-            military,
-            religious,
-        } => promotions::condemn(rules, game, military, religious),
+        Command::Condemn { .. } => unreachable!("condemnation has a prepared action"),
         Command::SelectPantheon { belief } => {
             let cost = pantheon_faith_cost(crate::environment::speed_percent(game));
             if matches!(belief.as_str(), "religious_settlements" | "fertility_rites") {

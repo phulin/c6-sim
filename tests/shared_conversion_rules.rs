@@ -716,8 +716,16 @@ fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
     }
     assert_eq!(religion::majority(g.cities.get(c[0]).unwrap()), None);
     g.world.religions.get_mut(f[2]).unwrap().holy_city = Some(c[0]);
-    let military = unit(&mut g, A, "warrior", PlotId(13));
-    let religious = unit(&mut g, C, "missionary", PlotId(13));
+    faith(&mut g, c[1], f[2], 200);
+    let plot = PlotId(87);
+    for (city, distance) in [(c[0], 6), (c[1], 7)] {
+        assert_eq!(
+            g.board.distance(g.cities.get(city).unwrap().plot, plot),
+            Some(distance)
+        );
+    }
+    let military = unit(&mut g, A, "warrior", plot);
+    let religious = unit(&mut g, C, "missionary", plot);
     g.units.get_mut(religious).unwrap().religion = Some(f[2]);
     g.diplomacy.relation_mut(A, C).at_war = true;
     let mut s = Simulator {
@@ -743,6 +751,14 @@ fn condemnation_preserves_surviving_faith_rewards_without_fez_or_spread() {
         },
     );
     assert_same(&s, &restored);
+    assert_eq!(
+        s.game.cities.get(c[0]).unwrap().religious_pressure[&f[2]],
+        75
+    );
+    assert_eq!(
+        s.game.cities.get(c[1]).unwrap().religious_pressure[&f[2]],
+        200
+    );
     assert_eq!(
         religion::majority(s.game.cities.get(c[0]).unwrap()),
         Some(f[1])
