@@ -131,21 +131,31 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
 fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
     settle_semantic_effects(rules, game, events);
     let opening_gold = game.players.get(actor).unwrap().gold;
-    settle_economy(rules, game, actor, events);
-    // City accrual uses frozen yields. Its completion effects become visible to
-    // downstream systems, including Great Person upkeep, at this checkpoint.
+
+    // Power uses the stockpile after strategic resource income and unit upkeep.
+    crate::unit_economy::settle_resources(rules, game, actor);
+    events.extend(crate::environment::on_player_turn(rules, game, actor));
+    // Capture travel speed before production can launch or accelerate an expedition.
+    let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
+    settle_cities_and_income(rules, game, actor, events);
+    crate::space_race::settle_expedition(game, actor, expedition_speed);
+
+    // Apply production and research completion effects before recurring upkeep.
     settle_semantic_effects(rules, game, events);
     events.extend(crate::systems::on_player_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
-    // Include downstream recurring income and callbacks before economic losses.
+
+    // Bankruptcy sees the treasury after all recurring income and its effects.
     events.extend(crate::bankruptcy::settle(rules, game, actor, opening_gold));
     crate::government::finish_settlement(game, actor);
 }
 
-fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
-    crate::unit_economy::settle_resources(rules, game, actor);
-    events.extend(crate::environment::on_player_turn(rules, game, actor));
-    let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
+fn settle_cities_and_income(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) {
     crate::fortifications::recover_districts(rules, game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for &id in &cities {
@@ -233,7 +243,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
                 && crate::fortifications::recovery_gate(rules, game, id).is_err();
             if !paused {
                 crate::production::add(rules, game, id, production_yield.max(0))
-                .expect("valid production bank");
+                    .expect("valid production bank");
             }
         }
         match super::resolve_city_production(rules, game, id, events) {
@@ -253,6 +263,7 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         }
     }
     settle_fortification(rules, game, actor);
+    // Charge Gold maintenance against the units and buildings present after production.
     let mut maintenance = crate::unit_economy::total_gold_maintenance(rules, game, actor);
     if game.players.get(actor).unwrap().kind.uses_gold_budget() {
         maintenance = query::owner_building_gold_maintenance(rules, game, actor)
@@ -271,7 +282,6 @@ fn settle_economy(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mu
         difficulty.science_culture_faith,
     );
     crate::research::credit_yields(rules, game, actor, science, culture);
-    crate::space_race::settle_expedition(game, actor, expedition_speed);
 }
 
 fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {

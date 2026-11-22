@@ -341,6 +341,53 @@ fn downstream_tithe_income_precedes_bankruptcy() {
 }
 
 #[test]
+fn completed_building_maintenance_counts_toward_same_activation_bankruptcy() {
+    for (finish_monument, shortfall) in [(false, 900), (true, 1000)] {
+        let mut sim = fixture();
+        let city = city(&sim);
+        let plot = center(&sim);
+        let district = sim.game.board.get(plot).unwrap().district.unwrap();
+        let unit = add(&mut sim, OWNER, "warrior", plot);
+        let upkeep = income(&sim) + 900;
+        set_cost(&mut sim, "warrior", upkeep);
+        Arc::make_mut(&mut sim.rules)
+            .buildings
+            .get_mut("monument")
+            .unwrap()
+            .maintenance = 100;
+        sim.game.players.get_mut(OWNER).unwrap().gold = 0;
+
+        let monument = Production::Building("monument".into());
+        sim.execute(
+            OWNER,
+            Command::SetProduction {
+                city,
+                production: monument.clone(),
+            },
+        )
+        .unwrap();
+        if finish_monument {
+            let cost =
+                query::production_cost_in_city(&sim.rules, &sim.game, city, &monument).unwrap();
+            c6_sim::production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+        }
+
+        end(&mut sim);
+
+        assert_eq!(
+            c6_sim::culture::building_active(&sim.game, district, "monument"),
+            finish_monument
+        );
+        assert_eq!(sim.game.players.get(OWNER).unwrap().gold, -shortfall);
+        assert_eq!(
+            c6_sim::bankruptcy::amenity_penalty(&sim.game, OWNER),
+            i32::from(finish_monument)
+        );
+        assert_eq!(sim.game.units.contains(unit), !finish_monument);
+    }
+}
+
+#[test]
 fn forced_loss_handles_damaged_levied_carrier_cargo_and_escorts() {
     let mut sim = fixture();
     let plot = center(&sim);
