@@ -1,0 +1,459 @@
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
+use c6_sim::{
+    GameConfig, Simulator,
+    civilization::CivilizationSelection,
+    engine::{Command, Currency, complete_city_production},
+    ids::{CityId, DistrictId, PlayerId},
+    model::{District, Production, UnitFormation, UnitOrder},
+    ordinary_content::resource_stockpile_capacity,
+    production::{self, QueueEdit},
+    query,
+    rules::Ruleset,
+    setup::{GameSpeed, new_game_with_roster},
+    unit_economy::{self, UpgradeDiscount, UpgradeFacts},
+    visibility,
+};
+use std::sync::Arc;
+
+const PROFILES: [(GameSpeed, i32, i32, i32); 5] = [
+    (GameSpeed::Online, 10, 25, 5),
+    (GameSpeed::Quick, 13, 33, 6),
+    (GameSpeed::Standard, 20, 50, 10),
+    (GameSpeed::Epic, 30, 75, 15),
+    (GameSpeed::Marathon, 60, 150, 30),
+];
+
+fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
+    let mut rules = Ruleset::stock();
+    rules.units.get_mut("swordsman").unwrap().faith_cost = 20_000;
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            width: 20,
+            height: 14,
+            major_players: 2,
+            city_states: 0,
+            barbarians: false,
+            tribal_villages: false,
+            game_speed: speed,
+            ..Default::default()
+        },
+        &["america", "egypt"].map(|key| CivilizationSelection {
+            civilization: key.into(),
+            leader: rules.civilizations[key].default_leader.clone(),
+        }),
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let actor = sim.game.active_player;
+    let settler = sim
+        .game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .find(|id| sim.game.units.get(*id).unwrap().kind == "settler")
+        .unwrap();
+    sim.execute(
+        actor,
+        Command::FoundCity {
+            settler,
+            name: "Capital".into(),
+        },
+    )
+    .unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.gold = 1_000_000;
+    player.faith = 1_000_000;
+    let city = player.cities[0];
+    (sim, actor, city)
+}
+
+fn install_encampment(sim: &mut Simulator, city: CityId, buildings: &[&str]) -> DistrictId {
+    let city_view = sim.game.cities.get(city).unwrap();
+    let plot = city_view
+        .territory
+        .iter()
+        .copied()
+        .find(|plot| *plot != city_view.plot)
+        .unwrap();
+    let id = sim.game.districts.insert(District {
+        city,
+        kind: "encampment".into(),
+        plot,
+        buildings: buildings.iter().map(|&key| key.into()).collect(),
+        fortification: Some(Default::default()),
+        ..Default::default()
+    });
+    sim.game.cities.get_mut(city).unwrap().districts.push(id);
+    sim.game.board.get_mut(plot).unwrap().district = Some(id);
+    id
+}
+
+fn set_iron(sim: &mut Simulator, actor: PlayerId, amount: i32) {
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("iron".into(), amount);
+}
+
+fn iron(sim: &Simulator, actor: PlayerId) -> i32 {
+    sim.game.players.get(actor).unwrap().resources["iron"]
+}
+
+fn unlock_swordsman(sim: &mut Simulator, actor: PlayerId) {
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("iron_working".into());
+}
+
+fn unit(kind: &str) -> Production {
+    Production::Unit(kind.into())
+}
+
+fn train(city: CityId, production: Production) -> Command {
+    Command::SetProduction { city, production }
+}
+
+fn offered(sim: &Simulator, actor: PlayerId, command: &Command) -> bool {
+    let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    match command {
+        Command::UpgradeUnit { .. } => {
+            unit_economy::observed_upgrades(&sim.rules, &view).contains(command)
+        }
+        _ => query::construction::observed_production_options(&sim.rules, &view)
+            .iter()
+            .any(|family| family.choices.contains(command)),
+    }
+}
+
+fn rejected_without_payment(sim: &mut Simulator, actor: PlayerId, command: &Command) {
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(actor, command.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+}
+
+#[test]
+fn stockpile_rounds_each_effect_before_settlement_and_preserves_existing_reserves() {
+    for (speed, _, base, building) in PROFILES {
+        let (mut sim, actor, city) = fixture(speed);
+        let center = sim.game.cities.get(city).unwrap().plot;
+        for &plot in &sim.game.cities.get(city).unwrap().territory {
+            sim.game.board.get_mut(plot).unwrap().resource = None;
+        }
+        sim.game.board.get_mut(center).unwrap().resource = Some("iron".into());
+        let reveal = sim.rules.resources["iron"]
+            .reveal_technology
+            .clone()
+            .unwrap();
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert(reveal);
+        assert_eq!(
+            resource_stockpile_capacity(&sim.rules, &sim.game, actor),
+            base
+        );
+        let district = install_encampment(&mut sim, city, &["barracks", "armory"]);
+        let cap = base + 2 * building;
+        assert_eq!(
+            resource_stockpile_capacity(&sim.rules, &sim.game, actor),
+            cap
+        );
+        assert_eq!(
+            unit_economy::resource_income(&sim.rules, &sim.game, actor)["iron"],
+            2
+        );
+
+        set_iron(&mut sim, actor, cap - 1);
+        unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
+        assert_eq!(iron(&sim, actor), cap);
+        sim.game.districts.get_mut(district).unwrap().pillaged = true;
+        assert_eq!(
+            resource_stockpile_capacity(&sim.rules, &sim.game, actor),
+            base
+        );
+        unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
+        assert_eq!(iron(&sim, actor), cap);
+    }
+}
+
+#[test]
+fn train_purchase_and_successor_checks_use_the_same_formation_threshold() {
+    for (speed, material, _, _) in PROFILES {
+        let (mut sim, actor, city) = fixture(speed);
+        unlock_swordsman(&mut sim, actor);
+        install_encampment(&mut sim, city, &["barracks", "armory", "military_academy"]);
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .insert("nationalism".into());
+        configuration_fixture::repair(&mut sim, actor);
+        let rank = UnitFormation::CorpsOrFleet;
+        let swordsman = Production::Unit(UnitOrder::new("swordsman", rank));
+        let warrior = train(city, Production::Unit(UnitOrder::new("warrior", rank)));
+        let recruit = train(city, swordsman.clone());
+        let purchases = [Currency::Gold, Currency::Faith].map(|currency| Command::Purchase {
+            city,
+            currency,
+            item: swordsman.clone(),
+        });
+        let cost = material * 2;
+        set_iron(&mut sim, actor, cost - 1);
+        assert!(offered(&sim, actor, &warrior), "{speed:?}");
+        sim.validate(actor, &warrior).unwrap();
+        for command in std::iter::once(&recruit).chain(&purchases) {
+            assert!(!offered(&sim, actor, command), "{speed:?} {command:?}");
+            rejected_without_payment(&mut sim, actor, command);
+        }
+        set_iron(&mut sim, actor, cost);
+        assert!(!offered(&sim, actor, &warrior));
+        rejected_without_payment(&mut sim, actor, &warrior);
+        assert!(offered(&sim, actor, &recruit));
+        sim.execute(actor, recruit).unwrap();
+        assert_eq!(iron(&sim, actor), 0);
+        assert_eq!(
+            sim.game
+                .cities
+                .get(city)
+                .unwrap()
+                .production_bank
+                .investment(&swordsman)
+                .unwrap()
+                .upfront_resources["iron"],
+            cost
+        );
+        for command in purchases {
+            let mut purchase_sim = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+            set_iron(&mut purchase_sim, actor, cost);
+            assert!(
+                offered(&purchase_sim, actor, &command),
+                "{speed:?} {command:?}"
+            );
+            purchase_sim.execute(actor, command).unwrap();
+            assert_eq!(iron(&purchase_sim, actor), 0);
+            assert!(
+                purchase_sim
+                    .game
+                    .units
+                    .iter()
+                    .any(|(id, u)| u.kind == "swordsman"
+                        && c6_sim::tactics::formation(&purchase_sim.game, id) == 2)
+            );
+        }
+    }
+}
+
+#[test]
+fn queued_resume_preserves_current_and_legacy_receipts_after_reload() {
+    for authored_speed in [GameSpeed::Marathon, GameSpeed::Standard] {
+        let (mut sim, actor, city) = fixture(authored_speed);
+        unlock_swordsman(&mut sim, actor);
+        let cost = if authored_speed == GameSpeed::Standard {
+            20
+        } else {
+            60
+        };
+        let swordsman = unit("swordsman");
+        let scout = unit("scout");
+        set_iron(&mut sim, actor, cost);
+        sim.execute(actor, train(city, swordsman.clone())).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
+        sim.execute(actor, train(city, scout.clone())).unwrap();
+        sim.execute(
+            actor,
+            Command::EditProductionQueue {
+                city,
+                edit: QueueEdit::Append {
+                    item: swordsman.clone(),
+                },
+            },
+        )
+        .unwrap();
+        // Before speed-aware spending, a Marathon match could record a Standard payment.
+        sim.game.systems.environment.speed_percent = GameSpeed::Marathon.percent();
+        let snapshot = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        let scout_cost =
+            query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, scout_cost).unwrap();
+        assert!(complete_city_production(
+            &sim.rules,
+            &mut sim.game,
+            city,
+            &mut vec![]
+        ));
+        let current = sim.game.cities.get(city).unwrap();
+        assert_eq!(current.production.as_ref(), Some(&swordsman));
+        let investment = current.production_bank.investment(&swordsman).unwrap();
+        assert_eq!(investment.upfront_resources["iron"], cost);
+        assert_eq!(investment.invested, 123);
+        assert_eq!(iron(&sim, actor), 0);
+    }
+}
+
+#[test]
+fn production_refresh_pays_the_speed_adjusted_successor_and_records_it_once() {
+    for (speed, cost, _, _) in [PROFILES[1], PROFILES[4]] {
+        let (mut sim, actor, city) = fixture(speed);
+        let warrior = unit("warrior");
+        let swordsman = unit("swordsman");
+        sim.execute(actor, train(city, warrior.clone())).unwrap();
+        production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
+        unlock_swordsman(&mut sim, actor);
+        set_iron(&mut sim, actor, cost - 1);
+        assert!(!production::refresh_obsolete(&sim.rules, &mut sim.game, city).unwrap());
+        assert_eq!(sim.game.cities.get(city).unwrap().production, Some(warrior));
+        assert_eq!(iron(&sim, actor), cost - 1);
+        set_iron(&mut sim, actor, cost);
+        assert!(production::refresh_obsolete(&sim.rules, &mut sim.game, city).unwrap());
+        assert!(!production::refresh_obsolete(&sim.rules, &mut sim.game, city).unwrap());
+        let current = sim.game.cities.get(city).unwrap();
+        assert_eq!(current.production.as_ref(), Some(&swordsman));
+        let investment = current.production_bank.investment(&swordsman).unwrap();
+        assert_eq!(investment.upfront_resources["iron"], cost);
+        assert_eq!(investment.invested, 123);
+        assert_eq!(iron(&sim, actor), 0);
+    }
+}
+
+#[test]
+fn field_upgrade_discovery_and_execution_agree_on_the_strategic_threshold() {
+    for (speed, cost, _, _) in PROFILES {
+        let (mut sim, actor, city) = fixture(speed);
+        unlock_swordsman(&mut sim, actor);
+        let unit = sim
+            .game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .iter()
+            .copied()
+            .find(|id| sim.game.units.get(*id).unwrap().kind == "warrior")
+            .unwrap();
+        sim.game.units.get_mut(unit).unwrap().plot = sim.game.cities.get(city).unwrap().plot;
+        let formation = match speed {
+            GameSpeed::Quick => Some(c6_sim::tactics::Formation::CorpsOrFleet),
+            GameSpeed::Marathon => Some(c6_sim::tactics::Formation::ArmyOrArmada),
+            _ => None,
+        };
+        if let Some(formation) = formation {
+            c6_sim::tactics::grant_formation(&sim.rules, &mut sim.game, unit, formation).unwrap();
+        }
+        let formation_size = c6_sim::tactics::formation(&sim.game, unit);
+        let cost = cost * i32::from(formation_size);
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let command = Command::UpgradeUnit { unit };
+        let standard = unit_economy::upgrade_quote(
+            &sim.rules.units["warrior"],
+            &sim.rules.units["swordsman"],
+            UpgradeDiscount::default(),
+            UpgradeFacts {
+                formation_size,
+                ..Default::default()
+            },
+        );
+        sim.game.players.get_mut(actor).unwrap().gold = standard.gold;
+        set_iron(&mut sim, actor, cost - 1);
+        assert!(!offered(&sim, actor, &command));
+        rejected_without_payment(&mut sim, actor, &command);
+        set_iron(&mut sim, actor, cost);
+        let view = visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+        let view = serde_json::from_str(&serde_json::to_string(&view).unwrap()).unwrap();
+        assert!(unit_economy::observed_upgrades(&sim.rules, &view).contains(&command));
+        sim.execute(actor, command).unwrap();
+        assert_eq!(sim.game.units.get(unit).unwrap().kind, "swordsman");
+        assert_eq!(c6_sim::tactics::formation(&sim.game, unit), formation_size);
+        assert_eq!(iron(&sim, actor), 0);
+        assert_eq!(sim.game.players.get(actor).unwrap().gold, 0);
+    }
+}
+
+#[test]
+fn upfront_cost_scales_without_changing_recurring_fuel_or_discount_order() {
+    let rules = Ruleset::stock();
+    let tank = &rules.units["tank"];
+    for (speed, cost) in [
+        (GameSpeed::Online, 1),
+        (GameSpeed::Quick, 1),
+        (GameSpeed::Standard, 1),
+        (GameSpeed::Epic, 1),
+        (GameSpeed::Marathon, 3),
+    ] {
+        assert_eq!(
+            unit_economy::acquisition_cost_at_speed(tank, 100, speed.percent())
+                .unwrap()
+                .amount,
+            cost
+        );
+    }
+    assert!(unit_economy::acquisition_cost_at_speed(tank, 0, 300).is_none());
+    let warrior = &rules.units["warrior"];
+    let next = &rules.units["swordsman"];
+    let discount = UpgradeDiscount {
+        gold: 0,
+        resource: 50,
+    };
+    let mut facts = UpgradeFacts {
+        formation_size: 2,
+        ..Default::default()
+    };
+    let quote = unit_economy::upgrade_quote_at_speed(
+        warrior,
+        next,
+        discount,
+        facts,
+        GameSpeed::Quick.percent(),
+    );
+    assert_eq!(quote.resource.unwrap().amount, 13);
+    facts.resource_exempt = true;
+    assert!(
+        unit_economy::upgrade_quote_at_speed(
+            warrior,
+            next,
+            discount,
+            facts,
+            GameSpeed::Marathon.percent()
+        )
+        .resource
+        .is_none()
+    );
+    assert!(
+        unit_economy::upgrade_quote_at_speed(
+            next,
+            &rules.units["man_at_arms"],
+            discount,
+            UpgradeFacts::default(),
+            GameSpeed::Marathon.percent()
+        )
+        .resource
+        .is_none()
+    );
+
+    let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
+    let u = sim.game.players.get(actor).unwrap().units[0];
+    sim.game.units.get_mut(u).unwrap().kind = "tank".into();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    sim.game.units.get_mut(u).unwrap().plot = center;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .resources
+        .insert("oil".into(), 5);
+    unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
+    assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 4);
+}

@@ -17,6 +17,7 @@ mod resources;
 mod upkeep;
 pub use observation::observed_upgrades;
 pub use resources::resource_income;
+pub(crate) use resources::scale_standard_amount;
 pub use upkeep::{
     State, UpkeepFact, can_heal, gold_maintenance, settle_resources, shortage_strength,
     total_gold_maintenance, validate,
@@ -86,6 +87,7 @@ pub(crate) fn fundable_successors(
     content: &ContentAccess<'_>,
     order: &UnitOrder,
     retained: i32,
+    speed_percent: u32,
 ) -> Vec<UnitOrder> {
     let (rules, player) = (content.rules, content.player);
     let military = |def: &UnitDef| {
@@ -114,7 +116,12 @@ pub(crate) fn fundable_successors(
         current = &rules.units[next];
         if state.can_train() && current.domain == source.domain && military(current) {
             let successor = UnitOrder::new(next, order.formation);
-            let payment = crate::formation_production::resource_cost(current, &successor, retained);
+            let payment = crate::formation_production::resource_cost_at_speed(
+                current,
+                &successor,
+                retained,
+                speed_percent,
+            );
             if can_pay(&player.resources, payment.as_ref()) {
                 candidates.push(successor);
             }
@@ -238,12 +245,35 @@ fn resource_payment(cost: &UnitResourceCost, amount: i32) -> Option<ResourcePaym
     })
 }
 
+fn upfront_amount(cost: &UnitResourceCost, speed_percent: u32) -> i32 {
+    if cost.acquisition <= 0 {
+        return 0;
+    }
+    // Whole amounts round down (for example, 20 becomes 13 on Quick).
+    // A minimum of one for positive costs approximates small upfront fuel charges.
+    scale_standard_amount(cost.acquisition, speed_percent).max(1)
+}
+
 /// Quote the stock payment for a new training commitment or purchase.
 /// A resumed commitment already has its payment recorded with its investment.
 /// A grant bypasses this charge through its acquisition source.
 pub fn acquisition_cost(def: &UnitDef, resource_retained_percent: i32) -> Option<ResourcePayment> {
+    acquisition_cost_at_speed(def, resource_retained_percent, 100)
+}
+
+pub fn acquisition_cost_at_speed(
+    def: &UnitDef,
+    resource_retained_percent: i32,
+    speed_percent: u32,
+) -> Option<ResourcePayment> {
     let cost = def.resource_cost.as_ref()?;
-    resource_payment(cost, percent(cost.acquisition, resource_retained_percent))
+    resource_payment(
+        cost,
+        percent(
+            upfront_amount(cost, speed_percent),
+            resource_retained_percent,
+        ),
+    )
 }
 
 pub fn policy_upgrade_discount(rules: &Ruleset, policies: &BTreeSet<Key>) -> UpgradeDiscount {
@@ -274,6 +304,17 @@ pub fn upgrade_quote(
     discount: UpgradeDiscount,
     facts: UpgradeFacts,
 ) -> UpgradeQuote {
+    upgrade_quote_at_speed(old, next, discount, facts, 100)
+}
+
+/// Field upgrade quote with speed-aware strategic spending.
+pub fn upgrade_quote_at_speed(
+    old: &UnitDef,
+    next: &UnitDef,
+    discount: UpgradeDiscount,
+    facts: UpgradeFacts,
+    speed_percent: u32,
+) -> UpgradeQuote {
     let size = i32::from(facts.formation_size.clamp(1, 3));
     // Standard-speed approximation fitted to public Gathering Storm examples.
     // Formation upgrades multiply the individual's complete price.
@@ -293,7 +334,7 @@ pub fn upgrade_quote(
         {
             return None;
         }
-        let base = cost.acquisition.saturating_mul(size);
+        let base = upfront_amount(cost, speed_percent).saturating_mul(size);
         let amount = percent(
             percent(base, 100 - discount.resource.clamp(0, 100)),
             levy_retained,
@@ -356,6 +397,26 @@ pub fn plan_upgrade<'r>(
     eligible_policies: &BTreeSet<Key>,
     facts: UpgradeFacts,
 ) -> Result<UpgradePlan<'r>, String> {
+    plan_upgrade_at_speed(
+        rules,
+        unit,
+        player,
+        friendly_territory,
+        eligible_policies,
+        facts,
+        100,
+    )
+}
+
+pub fn plan_upgrade_at_speed<'r>(
+    rules: &'r Ruleset,
+    unit: &Unit,
+    player: &Player,
+    friendly_territory: bool,
+    eligible_policies: &BTreeSet<Key>,
+    facts: UpgradeFacts,
+    speed_percent: u32,
+) -> Result<UpgradePlan<'r>, String> {
     if unit.movement.is_empty() || !friendly_territory {
         return Err("upgrade requires movement and friendly territory".into());
     }
@@ -365,11 +426,12 @@ pub fn plan_upgrade<'r>(
         .ok_or("unknown unit definition")?;
     let target = upgrade_target(rules, player, &unit.kind)?;
     let next = &rules.units[target];
-    let quote = upgrade_quote(
+    let quote = upgrade_quote_at_speed(
         old,
         next,
         policy_upgrade_discount(rules, eligible_policies),
         facts,
+        speed_percent,
     );
     if !can_afford_upgrade(player.gold, &player.resources, &quote) {
         return Err("insufficient gold or strategic stock for upgrade".into());

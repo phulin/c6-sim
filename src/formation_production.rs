@@ -1,4 +1,4 @@
-//! Direct formation recruitment for this approximate simulator's Standard-speed rules.
+//! Direct formation recruitment for the approximate simulator.
 use crate::{
     ids::CityId,
     model::*,
@@ -81,7 +81,16 @@ pub fn purchase_cost(base: i32, order: &UnitOrder) -> i32 {
     base.saturating_mul(i32::from(order.formation.size()))
 }
 pub fn resource_cost(d: &UnitDef, order: &UnitOrder, retained: i32) -> Option<ResourcePayment> {
-    let mut payment = crate::unit_economy::acquisition_cost(d, retained)?;
+    resource_cost_at_speed(d, order, retained, 100)
+}
+
+pub fn resource_cost_at_speed(
+    d: &UnitDef,
+    order: &UnitOrder,
+    retained: i32,
+    speed_percent: u32,
+) -> Option<ResourcePayment> {
+    let mut payment = crate::unit_economy::acquisition_cost_at_speed(d, retained, speed_percent)?;
     // Stockpile acquisition follows unit count; recurring resource upkeep stays one unit.
     payment.amount = payment
         .amount

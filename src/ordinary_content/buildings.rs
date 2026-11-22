@@ -612,22 +612,18 @@ pub fn building_tourism(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
         .sum()
 }
 pub fn resource_stockpile_capacity(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
-    50 + game
-        .cities
+    let speed = crate::environment::speed_percent(game);
+    let scale = |amount| crate::unit_economy::scale_standard_amount(amount, speed);
+    // Each operating building adds its own rounded amount to the base stockpile.
+    game.cities
         .iter()
         .filter(|(_, c)| c.owner == actor)
-        .map(|(id, _)| {
-            building_effects(rules, game, id)
-                .filter_map(|e| {
-                    if let ResourceStockpileCapacity(n) = e {
-                        Some(n)
-                    } else {
-                        None
-                    }
-                })
-                .sum::<i32>()
+        .flat_map(|(id, _)| building_effects(rules, game, id))
+        .filter_map(|effect| match effect {
+            ResourceStockpileCapacity(amount) => Some(scale(amount)),
+            _ => None,
         })
-        .sum::<i32>()
+        .fold(scale(50), i32::saturating_add)
 }
 pub fn ordinary_building_allowed(
     rules: &Ruleset,

@@ -40,6 +40,7 @@ fn observation(kind: PlayerKind) -> Observation {
         turn: 1,
         victory_conditions: Default::default(),
         difficulty: None,
+        game_speed_percent: None,
         turn_limit: None,
         width: 12,
         height: 8,

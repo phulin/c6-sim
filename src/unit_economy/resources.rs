@@ -8,6 +8,12 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Scale one whole-resource amount from its Standard-speed value.
+pub(crate) fn scale_standard_amount(amount: i32, speed_percent: u32) -> i32 {
+    let scaled = i64::from(amount) * i64::from(speed_percent) / 100;
+    scaled.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
 fn add(income: &mut BTreeMap<Key, i32>, key: &str, amount: i32) {
     if amount > 0 {
         let total = income.entry(key.into()).or_default();

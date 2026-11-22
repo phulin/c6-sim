@@ -141,6 +141,9 @@ pub struct Observation {
     pub victory_conditions: VictoryConditions,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub difficulty: Option<crate::setup::DifficultySettings>,
+    /// Game Speed percentage if it differs from Standard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_speed_percent: Option<u32>,
     /// The resolved turn limit, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_limit: Option<u32>,
@@ -972,6 +975,8 @@ fn observe_base(
         turn: game.turn,
         victory_conditions: game.world.victory_conditions.clone(),
         difficulty: game.world.difficulty,
+        game_speed_percent: Some(crate::environment::speed_percent(game))
+            .filter(|&speed| speed != 100),
         turn_limit: game.world.finite_turn_limit().map(std::num::NonZeroU32::get),
         width: game.board.width,
         height: game.board.height,

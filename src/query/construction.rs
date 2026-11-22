@@ -1013,6 +1013,7 @@ pub(crate) fn confirm_spatial_acquisition(
         facts: &facts,
         map: &map,
         expedition_destination: expedition_destination(game),
+        speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
     };
     let method = currency.map_or(AcquisitionMethod::Selection, |currency| {
@@ -1036,6 +1037,7 @@ struct ConstructionContext<'a> {
     facts: &'a ConstructionFacts,
     map: &'a PlacementMap<'a>,
     expedition_destination: ExpeditionDestination,
+    speed_percent: u32,
     /// Admission only projects facts for the requested order and these candidates.
     fundable_successors: Option<&'a [UnitOrder]>,
 }
@@ -1829,7 +1831,12 @@ fn eligibility(
                 let successors = if let Some(projected) = context.fundable_successors {
                     projected
                 } else {
-                    derived = unit_economy::fundable_successors(content, k, retained);
+                    derived = unit_economy::fundable_successors(
+                        content,
+                        k,
+                        retained,
+                        context.speed_percent,
+                    );
                     &derived
                 };
                 if successors
@@ -1840,7 +1847,12 @@ fn eligibility(
                 }
                 if !matches!(method, AcquisitionMethod::Queue) {
                     assessment.resource_payment =
-                        crate::formation_production::resource_cost(d, k, retained);
+                        crate::formation_production::resource_cost_at_speed(
+                            d,
+                            k,
+                            retained,
+                            context.speed_percent,
+                        );
                     if !unit_economy::can_pay(
                         &player.resources,
                         assessment.resource_payment.as_ref(),
@@ -2488,11 +2500,12 @@ fn truth_acquisition_assessment(
     let c = game.cities.get(city).ok_or("unknown city")?;
     let player = game.players.get(c.owner).ok_or("unknown owner")?;
     let content = ContentAccess::new(rules, player);
+    let speed_percent = crate::environment::speed_percent(game);
     let successors = if let Production::Unit(order) = item
         && new_unit_commitment(c, item, method)
     {
         let retained = unit_economy::adapter::acquisition_retained_percent(game, city);
-        unit_economy::fundable_successors(&content, order, retained)
+        unit_economy::fundable_successors(&content, order, retained, speed_percent)
     } else {
         Vec::new()
     };
@@ -2552,6 +2565,7 @@ fn truth_acquisition_assessment(
         facts: &facts,
         map: &map,
         expedition_destination: expedition_destination(game),
+        speed_percent,
         fundable_successors: Some(&successors),
     };
     let assessment = eligibility(&context, item, method)?;
@@ -2604,6 +2618,7 @@ pub fn canal_wonder_plans(
         facts: &facts,
         map: &map,
         expedition_destination: expedition_destination(game),
+        speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
     };
     canal_plans(&context, plot).0
@@ -2633,6 +2648,7 @@ pub(crate) fn truth_wonder_placement(
         facts: &facts,
         map: &map,
         expedition_destination: expedition_destination(game),
+        speed_percent: crate::environment::speed_percent(game),
         fundable_successors: None,
     };
     let mut uncertain = None;
@@ -2901,6 +2917,7 @@ pub fn observed_production_options(rules: &Ruleset, o: &Observation) -> Vec<Fami
             facts,
             map: &map,
             expedition_destination,
+            speed_percent: o.game_speed_percent.unwrap_or(100),
             fundable_successors: None,
         };
         let mut items = Vec::new();

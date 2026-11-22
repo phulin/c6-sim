@@ -301,13 +301,14 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             let eligible_policies = crate::ordinary_content::active_policy_keys(rules, game, actor)
                 .cloned()
                 .collect();
-            return crate::unit_economy::plan_upgrade(
+            return crate::unit_economy::plan_upgrade_at_speed(
                 rules,
                 u,
                 p,
                 friendly,
                 &eligible_policies,
                 facts,
+                crate::environment::speed_percent(game),
             )
             .map(|plan| PreparedAction::Upgrade { unit: *unit, plan });
         }
