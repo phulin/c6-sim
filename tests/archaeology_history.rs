@@ -181,7 +181,8 @@ fn military_defeats_supply_independent_land_and_naval_artifact_provenance() {
 
     for next in [&mut sim, &mut replay] {
         next.game.world.era = Era::Modern;
-        grant_civic(next, "natural_history", PlotId(207));
+        // The losing attacker no longer provides visibility over the site.
+        grant_civic(next, "natural_history", land);
         let site = observed_site(next, ACTOR, land).unwrap();
         assert_eq!(site.kind, SiteKind::Antiquity);
         assert_eq!(site.era, Era::Classical);
