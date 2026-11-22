@@ -3274,7 +3274,8 @@ fn borrowed_religion_orders_match_export_for_owned_scopes_and_visible_contacts()
                     .any(|all| serde_json::to_value(all).unwrap() == encoded)
             );
         }
-        let availability = local.iter().find(|f| f.choices.contains(&order(expected)));
+        let expected = order(expected);
+        let availability = local.iter().find(|f| f.choices.contains(&expected));
         availability.map(|f| f.availability.clone())
     };
     assert!(matches!(
@@ -3313,11 +3314,8 @@ fn borrowed_religion_orders_match_export_for_owned_scopes_and_visible_contacts()
     }
     assert_admission(&sim, own_purchase.clone(), true);
     let choices = sim.player_view().unwrap().religion_city_options(home);
-    assert!(
-        choices
-            .iter()
-            .any(|f| f.choices.contains(&order(own_purchase)))
-    );
+    let own_purchase = order(own_purchase);
+    assert!(choices.iter().any(|f| f.choices.contains(&own_purchase)));
 
     sim.game.systems.pending_captures.insert(
         home,
