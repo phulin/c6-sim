@@ -2,7 +2,7 @@ use crate::owner_activation::next_activation;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     civilization::CivilizationSelection,
-    congress::{Enactment, Resolution, ScoredCompetition, ScoredKind, Side, Target},
+    congress::{self, Enactment, Resolution, ScoredCompetition, ScoredKind, Side, Target},
     diplomacy::{self, CasusBelli, Command as DiplomaticCommand, DiplomaticMission},
     engine,
     ids::*,
@@ -10,7 +10,6 @@ use c6_sim::{
     production, query,
     rules::Ruleset,
     setup::{GameConfig, new_game_with_roster},
-    systems,
     tactics::{self, PillageTarget, RepairTarget},
 };
 use std::sync::Arc;
@@ -109,16 +108,12 @@ fn favor(sim: &Simulator, actor: PlayerId) -> i32 {
     sim.game.players.get(actor).unwrap().diplomatic_favor
 }
 
-fn end_turn_favor(sim: &mut Simulator, actor: PlayerId) -> i32 {
+fn round_favor(sim: &Simulator, actor: PlayerId) -> i32 {
     let before = favor(sim, actor);
-    sim.execute(actor, Command::EndTurn).unwrap();
-    favor(sim, actor) - before
-}
-
-fn upkeep_favor(sim: &mut Simulator, actor: PlayerId) -> i32 {
-    let before = favor(sim, actor);
-    systems::on_player_turn(&sim.rules, &mut sim.game, actor);
-    favor(sim, actor) - before
+    let mut game = sim.game.clone();
+    game.turn += 1;
+    congress::on_round(&sim.rules, &mut game);
+    game.players.get(actor).unwrap().diplomatic_favor - before
 }
 
 fn diplomacy(sim: &mut Simulator, actor: PlayerId, command: DiplomaticCommand) {
@@ -170,7 +165,9 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     sim.game.cities.get_mut(city).unwrap().districts.push(plaza);
     sim.game.board.get_mut(plot).unwrap().district = Some(plaza);
     sim.game.players.get_mut(OWNER).unwrap().government = "monarchy".into();
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 2);
+    assert_eq!(round_favor(&sim, OWNER), 2);
+    next_activation(&mut sim, OWNER);
+    next_activation(&mut sim, OWNER);
 
     sim.game.systems.congress.scored.push(ScoredCompetition {
         kind: ScoredKind::NobelPeace,
@@ -191,8 +188,10 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
     next_activation(&mut sim, OWNER);
     assert_eq!(favor(&sim, OWNER) - before, -1);
     assert_eq!(sim.game.systems.congress.scored[0].scores[&OWNER], 0);
-    assert_eq!(end_turn_favor(&mut sim, OWNER), 2);
-    assert_eq!(sim.game.systems.congress.scored[0].scores[&OWNER], 2_000);
+    let before = favor(&sim, OWNER);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER) - before, 2);
+    assert_eq!(sim.game.systems.congress.scored[0].scores[&OWNER], 0);
     sim.game.systems.environment.emissions.clear();
 
     pillage(
@@ -200,19 +199,19 @@ fn foreign_ministry_completion_and_operation_feed_one_signed_payout() {
         plot,
         PillageTarget::Building("foreign_ministry".into()),
     );
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 2);
+    assert_eq!(round_favor(&sim, OWNER), 2);
     let repair = RepairTarget::Building {
         district: plaza,
         building: "foreign_ministry".into(),
     };
     tactics::validate_repair(&sim.rules, &sim.game, city, &repair).unwrap();
     tactics::complete_repair(&mut sim.game, repair);
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 5);
+    assert_eq!(round_favor(&sim, OWNER), 5);
 
     engine::transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
     assert!(!sim.game.districts.contains(plaza));
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 2);
-    assert_eq!(upkeep_favor(&mut sim, RIVAL), -5);
+    assert_eq!(round_favor(&sim, OWNER), 2);
+    assert_eq!(round_favor(&sim, RIVAL), -5);
 }
 
 #[test]
@@ -240,11 +239,12 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
             layout: Default::default(),
         },
     );
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 0);
+    assert_eq!(round_favor(&sim, OWNER), 0);
     let before = favor(&sim, OWNER);
     next_activation(&mut sim, OWNER);
     assert_eq!(favor(&sim, OWNER), before);
-    assert_eq!(end_turn_favor(&mut sim, OWNER), 1);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER), before + 1);
     let quarter = sim.game.board.get(plot).unwrap().district.unwrap();
 
     sim.game
@@ -254,7 +254,7 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
         .civics
         .insert("diplomatic_service".into());
     mission(&mut sim, PARTNER, OWNER, true, true);
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 1);
+    assert_eq!(round_favor(&sim, OWNER), 1);
     diplomacy(
         &mut sim,
         OWNER,
@@ -263,18 +263,18 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
             accept: true,
         },
     );
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 2);
+    assert_eq!(round_favor(&sim, OWNER), 2);
 
     let mut damaged = Simulator {
         rules: sim.rules.clone(),
         game: sim.game.clone(),
     };
     pillage(&mut damaged, plot, PillageTarget::District);
-    assert_eq!(upkeep_favor(&mut damaged, OWNER), 0);
+    assert_eq!(round_favor(&damaged, OWNER), 0);
     let repair = RepairTarget::District(quarter);
     tactics::validate_repair(&damaged.rules, &damaged.game, city, &repair).unwrap();
     tactics::complete_repair(&mut damaged.game, repair);
-    assert_eq!(upkeep_favor(&mut damaged, OWNER), 1);
+    assert_eq!(round_favor(&damaged, OWNER), 1);
 
     diplomacy(
         &mut sim,
@@ -294,7 +294,7 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
             embassy: true,
         },
     );
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 1);
+    assert_eq!(round_favor(&sim, OWNER), 1);
 
     diplomacy(
         &mut sim,
@@ -311,12 +311,12 @@ fn diplomatic_quarter_counts_live_incoming_partners_through_mission_and_city_cha
             embassy: false,
         },
     );
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 0);
+    assert_eq!(round_favor(&sim, OWNER), 0);
 
     mission(&mut sim, PARTNER, RIVAL, false, true);
     engine::transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 0);
-    assert_eq!(upkeep_favor(&mut sim, RIVAL), -4);
+    assert_eq!(round_favor(&sim, OWNER), 0);
+    assert_eq!(round_favor(&sim, RIVAL), -4);
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
         side: Side::A,
         expires: sim.game.turn + 10,
     });
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 3);
+    assert_eq!(round_favor(&sim, OWNER), 3);
 
     sim.game
         .players
@@ -353,12 +353,13 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
     let before = favor(&sim, OWNER);
     next_activation(&mut sim, OWNER);
     assert_eq!(favor(&sim, OWNER) - before, 3);
-    assert_eq!(end_turn_favor(&mut sim, OWNER), 6);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER) - before, 9);
     sim.game.players.get_mut(OWNER).unwrap().government = "classical_republic".into();
     sim.game.systems.congress.active[0].side = Side::B;
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 3);
+    assert_eq!(round_favor(&sim, OWNER), 3);
     sim.game.systems.congress.active[0].expires = sim.game.turn;
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 5);
+    assert_eq!(round_favor(&sim, OWNER), 5);
 
     let rival_envoys = diplomacy::effective_envoys(&sim.game, OWNER, matched) + 1;
     sim.game
@@ -368,8 +369,111 @@ fn orszaghaz_scales_current_suzerainty_after_treaty_organization() {
         .envoys
         .insert(matched, rival_envoys);
     assert_eq!(diplomacy::suzerain(&sim.game, matched), Some(RIVAL));
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 3);
+    assert_eq!(round_favor(&sim, OWNER), 3);
     engine::transfer_city(&sim.rules, &mut sim.game, city, RIVAL).unwrap();
-    assert_eq!(upkeep_favor(&mut sim, OWNER), 2);
-    assert_eq!(upkeep_favor(&mut sim, RIVAL), -3);
+    assert_eq!(round_favor(&sim, OWNER), 2);
+    assert_eq!(round_favor(&sim, RIVAL), -3);
+}
+
+#[test]
+fn begin_round_awards_every_living_major_before_the_first_decision() {
+    let mut rules = Ruleset::stock();
+    rules
+        .governments
+        .get_mut("chiefdom")
+        .unwrap()
+        .abilities
+        .favor_per_turn = 2;
+    let rome = CivilizationSelection {
+        civilization: "rome".into(),
+        leader: "trajan".into(),
+    };
+    let game = new_game_with_roster(
+        &rules,
+        GameConfig {
+            major_players: 2,
+            city_states: 1,
+            barbarians: false,
+            ..Default::default()
+        },
+        &[rome.clone(), rome],
+    )
+    .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    assert_eq!(sim.game.active_player, OWNER);
+    assert!(sim.game.systems.congress.session.is_none());
+    assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [2, 2, 0]);
+
+    for id in [OWNER, PARTNER] {
+        let player = sim.game.players.get_mut(id).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, PARTNER);
+    assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [2, 2, 0]);
+    sim.execute(PARTNER, Command::EndTurn).unwrap();
+    sim.execute(RIVAL, Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, OWNER);
+    assert_eq!([OWNER, PARTNER, RIVAL].map(|id| favor(&sim, id)), [4, 4, 0]);
+}
+
+#[test]
+fn grievance_decay_precedes_the_round_award() {
+    let (mut sim, _, _) = fixture();
+    diplomacy::add_grievances(&mut sim.game, PARTNER, OWNER, 250, "test transgression");
+    let before = favor(&sim, OWNER);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER), before);
+    assert_eq!(sim.game.systems.diplomacy.grievances[0].remaining, 240);
+
+    sim.game.diplomacy.relation_mut(OWNER, PARTNER).at_war = true;
+    diplomacy::add_grievances(&mut sim.game, PARTNER, OWNER, 10, "test transgression");
+    next_activation(&mut sim, OWNER);
+    assert_eq!(favor(&sim, OWNER), before - 1);
+}
+
+#[test]
+fn nobel_peace_scores_net_sampled_balance_with_a_round_lag_and_respects_the_deadline() {
+    let (mut sim, _, _) = fixture();
+    // Establish a baseline for every owner before enrolling the contestants.
+    next_activation(&mut sim, OWNER);
+    next_activation(&mut sim, OWNER);
+    let round = sim.game.turn;
+    sim.game.systems.congress.scored.push(ScoredCompetition {
+        kind: ScoredKind::NobelPeace,
+        opened: round,
+        deadline: round + 4,
+        members: vec![OWNER, PARTNER],
+        scores: [(OWNER, 0), (PARTNER, 0)].into(),
+        last_scored_turn: round,
+        resolved: false,
+    });
+    let scores = |s: &Simulator| {
+        let scores = &s.game.systems.congress.scored[0].scores;
+        [scores[&OWNER], scores[&PARTNER]]
+    };
+    congress::add_favor(&mut sim.game, OWNER, 30);
+    congress::add_favor(&mut sim.game, OWNER, -20);
+    congress::add_favor(&mut sim.game, RIVAL, 90);
+    assert_eq!(scores(&sim), [0, 0]);
+    next_activation(&mut sim, OWNER);
+    assert_eq!(scores(&sim), [0, 0]);
+    let save = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &save).unwrap();
+    for game in [&mut sim, &mut restored] {
+        congress::add_favor(&mut game.game, OWNER, -20);
+        next_activation(game, OWNER);
+        assert_eq!(scores(game), [10_000, 0]);
+        congress::add_favor(&mut game.game, OWNER, 40);
+        next_activation(game, OWNER);
+        assert_eq!(scores(game), [10_000, 0]);
+        next_activation(game, OWNER);
+        assert!(game.game.systems.congress.scored[0].resolved);
+        assert_eq!(scores(game), [10_000, 0]);
+    }
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
 }

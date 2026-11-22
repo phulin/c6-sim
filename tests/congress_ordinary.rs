@@ -521,7 +521,8 @@ fn treaty_favor_and_sovereignty_affect_real_upkeep_routes_and_unique_bonuses() {
         Side::A,
     );
     let after_vote = game.players.get(ACTOR).unwrap().diplomatic_favor;
-    c6_sim::systems::on_player_turn(&rules, &mut game, ACTOR);
+    game.turn += 1;
+    congress::on_round(&rules, &mut game);
     let boosted = game.players.get(ACTOR).unwrap().diplomatic_favor - after_vote;
     enact(
         &rules,
@@ -531,7 +532,8 @@ fn treaty_favor_and_sovereignty_affect_real_upkeep_routes_and_unique_bonuses() {
         Side::B,
     );
     let after_vote = game.players.get(ACTOR).unwrap().diplomatic_favor;
-    c6_sim::systems::on_player_turn(&rules, &mut game, ACTOR);
+    game.turn += 1;
+    congress::on_round(&rules, &mut game);
     assert_eq!(
         boosted - (game.players.get(ACTOR).unwrap().diplomatic_favor - after_vote),
         2

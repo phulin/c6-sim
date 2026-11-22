@@ -32,15 +32,60 @@ pub(super) fn start_scored(
     });
 }
 pub fn add_favor(game: &mut Game, actor: PlayerId, amount: i32) {
-    let actual = if let Some(p) = game.players.get_mut(actor) {
-        let before = p.diplomatic_favor;
-        p.diplomatic_favor = p.diplomatic_favor.saturating_add(amount).max(0);
-        p.diplomatic_favor.saturating_sub(before)
-    } else {
-        0
-    };
-    on_favor_gained(game, actor, actual);
+    if let Some(player) = game.players.get_mut(actor) {
+        player.diplomatic_favor = player.diplomatic_favor.saturating_add(amount).max(0);
+    }
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct FavorSnapshot {
+    balance: i32,
+    // Read at the next global round, before any owner records another balance.
+    pending_gain: i32,
+}
+
+pub(crate) fn sample_owner_favor(game: &mut Game, actor: PlayerId) {
+    let Some(player) = game.players.get(actor).filter(|p| is_living_major(p)) else {
+        return;
+    };
+    let snapshot = game
+        .systems
+        .congress
+        .favor_snapshots
+        .entry(actor)
+        .or_default();
+    snapshot.pending_gain = player
+        .diplomatic_favor
+        .saturating_sub(snapshot.balance)
+        .max(0);
+    snapshot.balance = player.diplomatic_favor;
+}
+
+pub(super) fn score_nobel_peace_round(game: &mut Game) {
+    let state = &mut game.systems.congress;
+    for (&actor, snapshot) in &mut state.favor_snapshots {
+        let gain = std::mem::take(&mut snapshot.pending_gain);
+        if gain == 0
+            || game
+                .players
+                .get(actor)
+                .is_none_or(|player| !is_living_major(player))
+        {
+            continue;
+        }
+        for competition in &mut state.scored {
+            if !competition.resolved
+                && competition.deadline > game.turn
+                && competition.kind == ScoredKind::NobelPeace
+                && competition.members.contains(&actor)
+            {
+                let score = competition.scores.entry(actor).or_default();
+                *score = score.saturating_add(i64::from(gain) * 1000);
+            }
+        }
+    }
+}
+
 /// Credit only favor awarded for successful emergency/competition completion.
 /// Includes prize tiers and successful emergency defenses.
 pub(super) fn award_completion_favor(
@@ -62,23 +107,7 @@ pub(super) fn award_completion_favor(
     } else {
         amount
     };
-    // The common credit boundary reports the actual capped gain to Nobel Peace once.
     add_favor(game, actor, reward);
-}
-pub fn on_favor_gained(game: &mut Game, actor: PlayerId, amount: i32) {
-    if amount <= 0 || game.players.get(actor).is_none_or(|player| !player.alive) {
-        return;
-    }
-    for c in &mut game.systems.congress.scored {
-        if !c.resolved
-            && c.deadline > game.turn
-            && c.kind == ScoredKind::NobelPeace
-            && c.members.contains(&actor)
-        {
-            let score = c.scores.entry(actor).or_default();
-            *score = score.saturating_add(i64::from(amount) * 1000);
-        }
-    }
 }
 pub fn on_gp_points(game: &mut Game, actor: PlayerId, class: crate::culture::Class, amount: i32) {
     if amount <= 0 || game.players.get(actor).is_none_or(|player| !player.alive) {
@@ -145,7 +174,10 @@ pub(super) fn scored_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             continue;
         }
         let mut scores = vec![];
-        if c.last_scored_turn < game.turn && game.turn <= c.deadline {
+        if c.kind != ScoredKind::NobelPeace
+            && c.last_scored_turn < game.turn
+            && game.turn <= c.deadline
+        {
             let highest = living
                 .iter()
                 .map(|p| {
@@ -449,6 +481,18 @@ pub fn install_rules(rules: &mut Ruleset) {
 }
 
 pub(super) fn validate_competition_state(game: &Game) -> Result<(), String> {
+    let state = &game.systems.congress;
+    if state.favor_snapshots.iter().any(|(&actor, snapshot)| {
+        snapshot.balance < 0
+            || snapshot.pending_gain < 0
+            || snapshot.pending_gain > snapshot.balance
+            || game
+                .players
+                .get(actor)
+                .is_none_or(|player| player.kind != PlayerKind::Major)
+    }) {
+        return Err("invalid persisted Diplomatic Favor round state".into());
+    }
     for competition in &game.systems.congress.scored {
         if competition.opened > game.turn
             || competition.deadline <= competition.opened

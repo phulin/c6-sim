@@ -210,10 +210,12 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
 pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     let mut trace = Vec::new();
     let actor = game.active_player;
-    if !finish_if_no_surviving_majors(game, &mut trace)
-        && !begin_activation(rules, game, actor, true, &mut trace, None)
-    {
-        advance_after_activation(rules, game, actor, &mut trace, None);
+    if !finish_if_no_surviving_majors(game, &mut trace) {
+        trace.extend(crate::systems::settle_round_start(rules, game, true));
+        settle_semantic_effects(rules, game, &mut trace);
+        if !begin_activation(rules, game, actor, true, &mut trace, None) {
+            advance_after_activation(rules, game, actor, &mut trace, None);
+        }
     }
     publish_decisions(rules, game, &mut trace);
 }
@@ -328,6 +330,7 @@ fn settle_owner_economy(
         opening_cities.opening.clear();
         opening_cities.queries.invalidate_amenities();
     }
+    crate::congress::sample_owner_favor(game, actor);
     settle_cities(rules, game, actor, events, opening_cities);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 
@@ -518,6 +521,7 @@ fn settle_owner_income(
         !bankruptcy.is_empty() || old_penalty != crate::bankruptcy::amenity_penalty(game, actor);
     events.extend(bankruptcy);
     if game.players.get(actor).unwrap().kind != PlayerKind::Barbarian {
+        events.extend(crate::diplomacy::expire_agreements(rules, game));
         crate::diplomacy::finish_installments(game, actor, events);
     }
     if !game.players.get(actor).unwrap().alive {

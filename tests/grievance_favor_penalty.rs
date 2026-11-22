@@ -46,7 +46,7 @@ fn fixture() -> (Ruleset, Game) {
 
 fn settle_favor(rules: &Ruleset, game: &mut Game) -> i32 {
     let before = game.players.get(OWNER).unwrap().diplomatic_favor;
-    systems::on_player_turn(rules, game, OWNER);
+    congress::on_round(rules, game);
     game.players.get(OWNER).unwrap().diplomatic_favor - before
 }
 
@@ -121,9 +121,13 @@ fn grievance_deduction_composes_with_favor_income_and_nobel_scoring() {
         resolved: false,
     });
 
+    game.players.get_mut(OWNER).unwrap().diplomatic_favor = 0;
+    systems::on_player_turn(&rules, &mut game, OWNER);
+
     add_grievances(&mut game, FIRST, OWNER, 250, "test transgression");
     assert_eq!(settle_favor(&rules, &mut game), 1);
-    assert_eq!(game.systems.congress.scored[0].scores[&OWNER], 1_000);
+    assert_eq!(game.systems.congress.scored[0].scores[&OWNER], 0);
+    systems::on_player_turn(&rules, &mut game, OWNER);
 
     game.turn += 1;
     add_grievances(&mut game, FIRST, OWNER, 50, "further transgression");

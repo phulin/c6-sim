@@ -1103,6 +1103,7 @@ fn future_civic_spends_one_cycle_per_selection() {
         .civics
         .extend(sim.game.research_layout.civics[key].prerequisites.clone());
     research::credit_income(&sim.rules, &mut sim.game, actor, Civic, 2 * price + 13).unwrap();
+    let favor = sim.game.players.get(actor).unwrap().diplomatic_favor;
     for cycle in 1..=2 {
         let report = sim
             .execute(actor, Command::ChooseCivic { civic: key.into() })
@@ -1111,10 +1112,8 @@ fn future_civic_spends_one_cycle_per_selection() {
         assert_eq!(Civic.repeatable_completions(player), cycle as u64);
         assert!(player.civic_research.selected.is_none());
         assert_eq!(player.civic_research.overflow, (2 - cycle) * price + 13);
-        assert_eq!(
-            sim.game.systems.congress.scored[0].scores[&actor],
-            i64::from(cycle) * 50_000,
-        );
+        assert_eq!(player.diplomatic_favor, favor + cycle * 50);
+        assert_eq!(sim.game.systems.congress.scored[0].scores[&actor], 0);
         assert_eq!(
             report
                 .events

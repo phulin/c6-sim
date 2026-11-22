@@ -313,7 +313,8 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     );
 
     sim.game.players.get_mut(ROME).unwrap().diplomatic_favor = 20;
-    c6_sim::systems::on_player_turn(&sim.rules, &mut sim.game, ROME);
+    sim.game.turn += 1;
+    c6_sim::congress::on_round(&sim.rules, &mut sim.game);
     // The razed former seat is no longer a foreign capital claim. Chiefdom
     // grants no tier Favor; system upkeep must leave this balance unchanged.
     assert_eq!(sim.game.players.get(ROME).unwrap().diplomatic_favor, 20);
@@ -349,7 +350,8 @@ fn relocation_completes_in_live_settlement_and_transfers_protection_and_palace()
     assert_eq!(sim.snapshot_json().unwrap(), captured_state);
     keep(&mut sim, ROME, next);
     sim.game.players.get_mut(ROME).unwrap().diplomatic_favor = 20;
-    c6_sim::systems::on_player_turn(&sim.rules, &mut sim.game, ROME);
+    sim.game.turn += 1;
+    c6_sim::congress::on_round(&sim.rules, &mut sim.game);
     // Keeping the relocated capital claim incurs exactly the existing -5
     // occupied-capital penalty, without the removed flat +1 upkeep grant.
     assert_eq!(sim.game.players.get(ROME).unwrap().diplomatic_favor, 15);

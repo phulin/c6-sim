@@ -1428,8 +1428,10 @@ fn current_worship_upkeep_applies_without_a_founded_religion_and_age_survives_ca
         .unwrap()
         .buildings
         .remove("pagoda");
-    systems::on_player_turn(&r, &mut g, actor);
-    systems::on_player_turn(&r, &mut without_pagoda, actor);
+    g.turn += 1;
+    without_pagoda.turn += 1;
+    c6_sim::congress::on_round(&r, &mut g);
+    c6_sim::congress::on_round(&r, &mut without_pagoda);
     assert_eq!(
         g.players.get(actor).unwrap().diplomatic_favor
             - without_pagoda.players.get(actor).unwrap().diplomatic_favor,

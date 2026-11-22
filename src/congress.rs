@@ -60,6 +60,8 @@ pub struct Enactment {
 pub struct State {
     pub last_any_session: u32,
     pub scored: Vec<ScoredCompetition>,
+    pub(crate) last_favor_round: Option<u32>,
+    pub(crate) favor_snapshots: BTreeMap<PlayerId, FavorSnapshot>,
     pub bonuses: BTreeMap<PlayerId, CompetitionBonuses>,
     pub prize_credits: BTreeMap<PlayerId, PrizeCredits>,
     pub emergency_results: Vec<ArmedResult>,
@@ -517,7 +519,65 @@ fn resolve(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     }
     events
 }
+fn settle_diplomatic_favor(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let suzerain_favor = game
+        .players
+        .iter()
+        .filter(|(id, p)| {
+            p.alive
+                && p.kind == PlayerKind::CityState
+                && crate::diplomacy::suzerain(game, *id) == Some(actor)
+        })
+        .map(|(id, _)| {
+            let base = 1;
+            let modifier = game
+                .systems
+                .diplomacy
+                .city_states
+                .get(&id)
+                .map_or(0, |state| suzerain_favor_delta(game, state.category, base));
+            i64::from(base) + i64::from(modifier)
+        })
+        .sum::<i64>();
+    // The wonder scales suzerainty after Treaty Organization sets the payout.
+    let suzerain_percent = 100
+        + i64::from(crate::ordinary_content::suzerain_favor_percent(
+            rules, game, actor,
+        ));
+    let suzerain_favor = suzerain_favor * suzerain_percent / 100;
+    let occupied_capitals = crate::capital::occupied_foreign_major_claims(game, actor);
+    let favor = crate::ordinary_content::government_and_policy_favor(rules, game, actor)
+        + crate::civilization::complete::recurring_favor(rules, game, actor)
+        + suzerain_favor
+        + crate::diplomacy::alliance_favor(game, actor)
+        + crate::religion::pagoda_favor(rules, game, actor)
+        + crate::ordinary_content::infrastructure_favor(rules, game, actor)
+        + i64::from(policy_favor(rules, game, actor))
+        - i64::from(pollution_favor_penalty(game, actor))
+        - i64::from(crate::diplomacy::recurring_grievance_favor_penalty(
+            game, actor,
+        ))
+        - 5 * i64::from(occupied_capitals);
+    add_favor(
+        game,
+        actor,
+        favor.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+    );
+}
+fn award_round_favor(rules: &Ruleset, game: &mut Game) -> bool {
+    if game.systems.congress.last_favor_round == Some(game.turn) {
+        return false;
+    }
+    game.systems.congress.last_favor_round = Some(game.turn);
+    for actor in majors(game) {
+        settle_diplomatic_favor(rules, game, actor);
+    }
+    true
+}
+
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let mut events = emergency_round(rules, game);
+    let new_favor_round = award_round_favor(rules, game);
     let previous_slots: Vec<_> = majors(game)
         .into_iter()
         .map(|actor| {
@@ -540,7 +600,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     for (actor, slots) in previous_slots {
         crate::government::slots_changed(rules, game, actor, slots);
     }
-    let mut events = emergency_round(rules, game);
     events.extend(scored_round(rules, game));
     if session_complete(game) {
         events.extend(resolve(rules, game));
@@ -558,6 +617,9 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             });
             events.push("World Congress session opened".into());
         }
+    }
+    if new_favor_round {
+        score_nobel_peace_round(game);
     }
     events
 }

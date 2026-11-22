@@ -1121,13 +1121,31 @@ fn sever_treaties(game: &mut Game, a: PlayerId, b: PlayerId) {
     r.friendship = false;
     r.alliance = false;
 }
-pub(super) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    let mut events = vec![];
-    let mut expired_access = BTreeSet::new();
+pub(super) fn expire_relations(game: &mut Game) {
     game.systems
         .diplomacy
         .denouncements
         .retain(|_, d| d.is_active(game.turn));
+    for (&key, relation) in &mut game.diplomacy.relations {
+        let active = || {
+            game.systems.diplomacy.treaties.iter().filter(|t| {
+                t.until > game.turn
+                    && Diplomacy::key(t.from, t.to) == key
+                    && [t.from, t.to]
+                        .into_iter()
+                        .all(|party| game.players.get(party).is_some_and(|p| p.alive))
+            })
+        };
+        relation.friendship = active().any(|t| t.terms.friendship);
+        relation.alliance = active().any(|t| t.terms.alliance.is_some());
+        // Directional grievance history is authoritative; legacy aggregate is empty.
+        relation.grievances = 0;
+    }
+}
+
+pub(crate) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let mut events = vec![];
+    let mut expired_access = BTreeSet::new();
     let treaties = std::mem::take(&mut game.systems.diplomacy.treaties);
     // Registered installments can outlast the other terms and still count
     // at the start of their expiration turn, before deal upkeep.
@@ -1143,14 +1161,14 @@ pub(super) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
     for treaty in treaties {
         let living_parties = game.players.get(treaty.from).is_some_and(|p| p.alive)
             && game.players.get(treaty.to).is_some_and(|p| p.alive);
-        let expires_this_round = treaty.until == game.turn
+        let due_for_access_cleanup = treaty.until == game.turn
             || treaty.until < game.turn
                 && !game
                     .systems
                     .diplomacy
                     .gold_installments
                     .contains_key(&treaty.agreement);
-        if living_parties && expires_this_round {
+        if living_parties && due_for_access_cleanup {
             if treaty.terms.open_borders || treaty.terms.alliance.is_some() {
                 expired_access.insert((treaty.from, treaty.to));
             }
@@ -1169,16 +1187,6 @@ pub(super) fn expire_agreements(rules: &Ruleset, game: &mut Game) -> Vec<String>
                 .remove(&treaty.agreement);
             events.push("Diplomatic agreement expired".into());
         }
-    }
-    for (&key, r) in &mut game.diplomacy.relations {
-        r.friendship = game.systems.diplomacy.treaties.iter().any(|t| {
-            t.until > game.turn && Diplomacy::key(t.from, t.to) == key && t.terms.friendship
-        });
-        r.alliance = game.systems.diplomacy.treaties.iter().any(|t| {
-            t.until > game.turn && Diplomacy::key(t.from, t.to) == key && t.terms.alliance.is_some()
-        });
-        // Directional grievance history is authoritative; legacy aggregate is empty.
-        r.grievances = 0;
     }
     super::border_expulsion::relocate(
         rules,
@@ -1200,7 +1208,7 @@ pub(crate) fn finish_installments(game: &mut Game, actor: PlayerId, events: &mut
         let live_non_gold = gold.enacted.saturating_add(offer.duration) > game.turn
             && (offer.give.has_continuing_non_gold_terms()
                 || offer.receive.has_continuing_non_gold_terms());
-        // Global upkeep removes a wholly expired deal. If other terms
+        // Owner upkeep removes a wholly expired deal. If other terms
         // remain, the first participant's upkeep removes its installments.
         if !live_non_gold {
             expired.insert(agreement);

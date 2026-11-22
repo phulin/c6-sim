@@ -1196,11 +1196,17 @@ pub fn on_player_turn(_rules: &Ruleset, _game: &mut Game, _actor: PlayerId) -> V
     vec![]
 }
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
+    let mut events = settle_round_relations(rules, game);
+    events.extend(expire_agreements(rules, game));
+    events
+}
+
+pub(crate) fn settle_round_relations(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     ensure_city_states(game);
     reconcile_great_person_quests(rules, game);
     let mut events = reconcile_luxury_leases(rules, game);
-    events.extend(expire_agreements(rules, game));
     advance_alliances(rules, game);
+    expire_relations(game);
     advance_negotiation(rules, game);
     advance_levies(rules, game);
     advance_envoy_influence(rules, game);

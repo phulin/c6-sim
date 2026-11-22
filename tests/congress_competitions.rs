@@ -623,6 +623,8 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
     game.systems.environment.emissions.insert(actor, 12_000);
     game.players.get_mut(actor).unwrap().diplomatic_favor = 0;
     c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 0);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
 
@@ -634,20 +636,24 @@ fn nobel_peace_counts_income_and_awards_existing_class_people() {
         .unwrap()
         .experience = 24_000;
     game.turn += 1;
-    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    c::on_round(&rules, &mut game);
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 1);
+    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
 
     game.players.get_mut(actor).unwrap().diplomatic_favor = i32::MAX;
     game.turn += 1;
-    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    c::on_round(&rules, &mut game);
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, i32::MAX);
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
 
     game.players.get_mut(actor).unwrap().diplomatic_favor = 1;
     c6_sim::environment::project_completed(&mut game, actor, city, "carbon_recapture");
     assert_eq!(game.players.get(actor).unwrap().diplomatic_favor, 31);
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 31_000);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 1_000);
     finish(&rules, &mut game);
     for class in [
         Class::Musician,
@@ -737,9 +743,12 @@ fn dead_members_receive_neither_event_scores_nor_prizes() {
     let actor = PlayerId(0);
     start(&rules, &mut game, ScoredKind::NobelPeace);
     c::add_favor(&mut game, actor, 100);
+    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
     game.players.get_mut(actor).unwrap().alive = false;
     c::add_favor(&mut game, actor, 100);
-    assert_eq!(game.systems.congress.scored[0].scores[&actor], 100_000);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
+    assert_eq!(game.systems.congress.scored[0].scores[&actor], 0);
     finish(&rules, &mut game);
     assert_eq!(
         game.players.get(actor).unwrap().diplomatic_victory_points,
@@ -786,10 +795,7 @@ fn only_explicit_liberation_grants_favor_for_city_states_and_major_cities() {
                 sim.game.players.get(actor).unwrap().diplomatic_favor,
                 favor + expected
             );
-            assert_eq!(
-                sim.game.systems.congress.scored[0].scores[&actor],
-                i64::from(expected) * 1000
-            );
+            assert_eq!(sim.game.systems.congress.scored[0].scores[&actor], 0);
             assert!(
                 systems::validate(
                     &sim.rules,
@@ -878,8 +884,12 @@ fn competition_clock_replays_and_prizes_do_not_score_the_closed_competition() {
     );
 
     let (rules, mut game) = fixture();
+    game.players.get_mut(actor).unwrap().diplomatic_favor = 0;
     start(&rules, &mut game, ScoredKind::NobelPeace);
     c::add_favor(&mut game, actor, 1);
+    c6_sim::systems::on_player_turn(&rules, &mut game, actor);
+    game.turn += 1;
+    c::on_round(&rules, &mut game);
     finish(&rules, &mut game);
     // Swedish favor from the four real prize recruitments cannot reenter this score.
     assert_eq!(game.systems.congress.scored[0].scores[&actor], 1000);

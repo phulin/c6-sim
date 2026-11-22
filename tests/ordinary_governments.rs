@@ -892,7 +892,7 @@ fn oligarchy_class_strength_installed_xp_and_real_attack() {
     );
 }
 #[test]
-fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
+fn round_favor_uses_legacy_and_anarchy_through_snapshot_restore() {
     let (mut s, c, p) = fixture(Ruleset::stock());
     neutral(&mut s);
     let walls = district(&mut s, c, p[0], "city_center");
@@ -907,7 +907,7 @@ fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
     end(&mut s);
     assert_eq!(
         s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
-        initial + 4
+        initial
     );
     end(&mut s);
     assert_eq!(
@@ -928,9 +928,13 @@ fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
     end(&mut s);
     assert_eq!(
         s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
-        prior + 5
+        prior
     );
     end(&mut s);
+    assert_eq!(
+        s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
+        prior + 5
+    );
     adopt(&mut s, "monarchy");
     assert!(s.game.players.get(PlayerId(0)).unwrap().in_anarchy());
     let before = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
@@ -950,6 +954,7 @@ fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
     );
     assert!(!s.game.players.get(PlayerId(0)).unwrap().in_anarchy());
     end(&mut s);
+    end(&mut s);
     assert_eq!(
         s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
         before + 4
@@ -964,7 +969,7 @@ fn owner_settlement_favor_legacy_and_anarchy_snapshot_restore() {
     assert!(Simulator::from_snapshot_json(Arc::new(changed), &json).is_err());
 }
 #[test]
-fn alliance_favor_uses_each_owners_settlement_and_the_active_term() {
+fn alliance_favor_uses_round_start_level_and_active_term() {
     use c6_sim::systems::SystemCommand;
 
     let (mut sim, _, _) = fixture(Ruleset::stock());
@@ -1008,24 +1013,24 @@ fn alliance_favor_uses_each_owners_settlement_and_the_active_term() {
     };
     assert_eq!(favor(&sim), [0, 0]);
     end(&mut sim);
-    assert_eq!(favor(&sim), [0, 1]);
+    assert_eq!(favor(&sim), [2, 2]);
     let alliance = diplomacy::alliance(&sim.game, first, second).unwrap();
     assert_eq!(alliance.level(), 2);
     let expiry = alliance.until;
 
     end(&mut sim);
-    assert_eq!(favor(&sim), [2, 1]);
+    assert_eq!(favor(&sim), [2, 2]);
     end(&mut sim);
-    assert_eq!(favor(&sim), [2, 3]);
+    assert_eq!(favor(&sim), [4, 4]);
     while sim.game.turn < expiry {
         end(&mut sim);
         end(&mut sim);
     }
     assert!(diplomacy::alliance(&sim.game, first, second).is_none());
-    assert_eq!(favor(&sim), [18, 19]);
+    assert_eq!(favor(&sim), [18, 18]);
     end(&mut sim);
     end(&mut sim);
-    assert_eq!(favor(&sim), [18, 19]);
+    assert_eq!(favor(&sim), [18, 18]);
 }
 #[test]
 fn installed_trade_alliance_influence_and_gpp_clauses_remove_without_fallback() {
@@ -1350,6 +1355,7 @@ fn tier_favor_replaces_flat_upkeep_placeholder_including_chiefdom_and_tier_four(
             adopt(&mut s, key);
         }
         let before = s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor;
+        end(&mut s);
         end(&mut s);
         assert_eq!(
             s.game.players.get(PlayerId(0)).unwrap().diplomatic_favor,
