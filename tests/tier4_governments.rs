@@ -727,14 +727,10 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
         s.game.players.get(PlayerId(0)).unwrap().resources["coal"],
         0
     );
-    assert_eq!(
-        s.game.systems.unit_economy.upkeep[&PlayerId(0)]["coal"].unfunded_units,
-        0
-    );
-    assert_eq!(
-        control.game.systems.unit_economy.upkeep[&PlayerId(0)]["coal"].unfunded_units,
-        1
-    );
+    let fact = &s.game.systems.unit_economy.upkeep[&PlayerId(0)]["coal"];
+    assert_eq!((fact.demand, fact.paid), (4, 4));
+    let fact = &control.game.systems.unit_economy.upkeep[&PlayerId(0)]["coal"];
+    assert_eq!((fact.demand, fact.paid), (4, 3));
 }
 
 #[test]

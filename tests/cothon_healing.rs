@@ -307,7 +307,13 @@ fn custom_installed_capability_works_without_identity_and_land_does_not_receive_
 
 #[test]
 fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
-    for (stock, upkeep, expected) in [(0, 0, 40), (1, 0, 100), (1, 1, 100), (2, 1, 100)] {
+    for (stock, acquisition, upkeep, expected) in [
+        (0, 1, 0, 40),
+        (1, 1, 0, 100),
+        (1, 1, 1, 100),
+        (2, 1, 1, 100),
+        (0, 0, 1, 100),
+    ] {
         let (mut sim, _, _, plot) = fixture();
         Arc::make_mut(&mut sim.rules)
             .units
@@ -315,7 +321,7 @@ fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
             .unwrap()
             .resource_cost = Some(UnitResourceCost {
             resource: "oil".into(),
-            acquisition: 0,
+            acquisition,
             upkeep,
         });
         sim.game
@@ -329,7 +335,7 @@ fn strategic_resource_recovery_uses_stock_before_next_upkeep() {
         assert_eq!(
             sim.game.units.get(ship).unwrap().hp,
             expected,
-            "stock {stock}, upkeep {upkeep}"
+            "stock {stock}, acquisition {acquisition}, upkeep {upkeep}"
         );
     }
 }

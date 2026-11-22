@@ -739,7 +739,7 @@ fn barbarian_camp_gold_budget_is_unmodeled_but_strategic_upkeep_still_pays() {
         );
         assert!(
             sim.game.systems.unit_economy.upkeep[&owner]["iron"]
-                .consumers
+                .units
                 .contains(&unit)
         );
         assert_eq!(

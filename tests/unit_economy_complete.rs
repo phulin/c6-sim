@@ -778,7 +778,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         .iter()
         .copied()
         .filter(|plot| *plot != center)
-        .take(5)
+        .take(6)
         .collect();
     add_district(
         &mut sim,
@@ -790,6 +790,7 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     add_district(&mut sim, city, sites[1], "campus", "research_lab");
     let first = add_unit(&mut sim, actor, "tank", sites[2]);
     let second = add_unit(&mut sim, actor, "tank", sites[3]);
+    let third = add_unit(&mut sim, actor, "tank", sites[4]);
     let p = sim.game.players.get_mut(actor).unwrap();
     p.gold = 100_000;
     p.resources.insert("oil".into(), 1);
@@ -802,35 +803,41 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
     c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &civic, true).unwrap();
     assert_eq!(
         unit_economy::total_gold_maintenance(&sim.rules, &sim.game, actor),
-        1000
+        1500
     );
     ready_to_settle(&mut sim, actor, city);
     next_activation(&mut sim, actor);
 
     let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
-    assert_eq!((fact.demand, fact.paid, fact.unfunded_units), (2, 1, 1));
-    assert!(fact.consumers.contains(&first) && fact.consumers.contains(&second));
+    assert_eq!((fact.demand, fact.paid), (3, 1));
+    assert_eq!(fact.units, [first, second, third].into());
     let power = c6_sim::environment::effective_power(&sim.rules, &sim.game, city);
     assert!(power.demand > 0);
     assert_eq!(power.supplied, 0);
     assert_eq!(sim.game.world.co2, 980);
     assert_eq!(sim.game.units.get(first).unwrap().hp, 65);
-    assert_eq!(
-        unit_economy::shortage_strength(&sim.rules, &sim.game, first),
-        -1
-    );
+    for tank in [first, second, third] {
+        assert_eq!(
+            unit_economy::shortage_strength(&sim.rules, &sim.game, tank),
+            -13
+        );
+    }
 
-    let fresh = add_unit(&mut sim, actor, "tank", sites[4]);
+    let fresh = add_unit(&mut sim, actor, "tank", sites[5]);
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, fresh),
         0
     );
     let p = sim.game.players.get_mut(actor).unwrap();
-    p.resources.insert("oil".into(), 3);
+    p.resources.insert("oil".into(), 4);
     p.technologies.insert("advanced_power_cells".into());
+    assert_eq!(
+        unit_economy::shortage_strength(&sim.rules, &sim.game, first),
+        -13
+    );
     ready_to_settle(&mut sim, actor, city);
     next_activation(&mut sim, actor);
-    assert_eq!(sim.game.world.co2, 980 + 3 * 490);
+    assert_eq!(sim.game.world.co2, 980 + 4 * 490);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
     assert_eq!(
         unit_economy::shortage_strength(&sim.rules, &sim.game, first),
@@ -844,6 +851,95 @@ fn fuel_is_paid_before_power_and_recovery_checks_closing_stock() {
         restored.game.systems.unit_economy.upkeep,
         sim.game.systems.unit_economy.upkeep
     );
+}
+
+#[test]
+fn shortage_quantizes_the_unpaid_fraction_before_scaling_combat_strength() {
+    let (mut sim, actor, city) = fixture();
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("tank")
+        .unwrap()
+        .resource_cost
+        .as_mut()
+        .unwrap()
+        .upkeep = 20;
+    let plot = sim.game.cities.get(city).unwrap().plot;
+    let tank = add_unit(&mut sim, actor, "tank", plot);
+    for (stock, penalty) in [(0, -20), (18, -1), (19, 0), (20, 0)] {
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .resources
+            .insert("oil".into(), stock);
+        unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
+        assert_eq!(
+            unit_economy::shortage_strength(&sim.rules, &sim.game, tank),
+            penalty,
+            "stock {stock}"
+        );
+    }
+}
+
+#[test]
+fn connected_oil_fuels_upkeep_without_allowing_recovery_at_zero_stock() {
+    use c6_sim::model::{Improvement, Terrain};
+
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let sites: Vec<_> = sim
+        .game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .filter(|&plot| plot != center)
+        .take(4)
+        .collect();
+    for tile in &mut sim.game.board.plots {
+        if tile.resource.as_deref() == Some("oil") {
+            tile.resource = None;
+        }
+    }
+    let tile = sim.game.board.get_mut(sites[0]).unwrap();
+    tile.terrain = Terrain::Plains;
+    tile.resource = Some("oil".into());
+    tile.improvement = Some(Improvement {
+        kind: "oil_well".into(),
+        pillaged: false,
+    });
+    let reveal = sim.rules.resources["oil"]
+        .reveal_technology
+        .clone()
+        .unwrap();
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, actor, &reveal, false).unwrap();
+    let tanks: Vec<_> = sites
+        .into_iter()
+        .map(|site| add_unit(&mut sim, actor, "tank", site))
+        .collect();
+    sim.game.players.get_mut(actor).unwrap().gold = 100_000;
+    assert_eq!(
+        unit_economy::resource_income(&sim.rules, &sim.game, actor)["oil"],
+        3
+    );
+
+    for _ in 0..2 {
+        ready_to_settle(&mut sim, actor, city);
+        next_activation(&mut sim, actor);
+        let fact = &sim.game.systems.unit_economy.upkeep[&actor]["oil"];
+        assert_eq!((fact.demand, fact.paid), (4, 3));
+        assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 0);
+        for &id in &tanks {
+            assert_eq!(
+                unit_economy::shortage_strength(&sim.rules, &sim.game, id),
+                -5
+            );
+            assert_eq!(sim.game.units.get(id).unwrap().hp, 50);
+        }
+    }
 }
 
 #[test]

@@ -323,15 +323,14 @@ fn reward_respects_unique_replacements_and_resource_exemption_is_per_unit() {
     let oil = &sim.game.systems.unit_economy.upkeep[&ACTOR]["oil"];
     assert_eq!(oil.demand, 1);
     assert_eq!(oil.paid, 0);
-    assert_eq!(
-        oil.consumers.iter().copied().collect::<Vec<_>>(),
-        [ordinary]
-    );
-    assert_eq!(
-        unit_economy::shortage_strength(&sim.rules, &sim.game, granted),
-        0
-    );
-    assert!(unit_economy::shortage_strength(&sim.rules, &sim.game, ordinary) < 0);
+    assert_eq!(oil.units, [granted, ordinary].into());
+    for tank in [granted, ordinary] {
+        assert_eq!(
+            unit_economy::shortage_strength(&sim.rules, &sim.game, tank),
+            -20
+        );
+        assert!(!unit_economy::can_heal(&sim.rules, &sim.game, tank));
+    }
 }
 
 #[test]
