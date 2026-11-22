@@ -645,7 +645,7 @@ fn gold_maintenance_policies_apply_once_per_eligible_unit_after_formation_scalin
 }
 
 #[test]
-fn strategic_income_connects_revealed_sites_and_applies_one_building_cap() {
+fn strategic_income_connects_revealed_sites_and_can_exceed_capacity_until_end_turn() {
     use c6_sim::model::{Improvement, Terrain};
     let (mut sim, actor, city) = fixture();
     let center = sim.game.cities.get(city).unwrap().plot;
@@ -718,7 +718,7 @@ fn strategic_income_connects_revealed_sites_and_applies_one_building_cap() {
     assert_eq!(income["iron"], 2);
     assert_eq!(income["oil"], 3);
     unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
-    assert_eq!(stock(&sim, actor), 60);
+    assert_eq!(stock(&sim, actor), 61);
     assert_eq!(sim.game.players.get(actor).unwrap().resources["oil"], 3);
 }
 

@@ -25,6 +25,7 @@ pub(super) fn end_turn(
     settle_fortification(rules, game, actor);
     events.extend(crate::systems::settle_end_turn(rules, game, actor));
     settle_semantic_effects(rules, game, events);
+    crate::unit_economy::trim_stockpile(rules, game, actor);
     advance_after_activation(rules, game, actor, events, compiled);
 }
 

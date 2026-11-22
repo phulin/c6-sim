@@ -144,7 +144,7 @@ fn rejected_without_payment(sim: &mut Simulator, actor: PlayerId, command: &Comm
 }
 
 #[test]
-fn stockpile_rounds_each_effect_before_settlement_and_preserves_existing_reserves() {
+fn stockpile_rounds_each_capacity_effect_and_trims_available_stock_at_end_turn() {
     for (speed, _, base, building) in PROFILES {
         let (mut sim, actor, city) = fixture(speed);
         let center = sim.game.cities.get(city).unwrap().plot;
@@ -177,16 +177,34 @@ fn stockpile_rounds_each_effect_before_settlement_and_preserves_existing_reserve
             2
         );
 
-        set_iron(&mut sim, actor, cap - 1);
+        let reserved = 7;
+        sim.game
+            .players
+            .get_mut(actor)
+            .unwrap()
+            .reserved_resources
+            .insert("iron".into(), reserved);
+        set_iron(&mut sim, actor, cap - 1 + reserved);
         unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
-        assert_eq!(iron(&sim, actor), cap);
+        assert_eq!(iron(&sim, actor), cap + 1 + reserved);
         sim.game.districts.get_mut(district).unwrap().pillaged = true;
         assert_eq!(
             resource_stockpile_capacity(&sim.rules, &sim.game, actor),
             base
         );
         unit_economy::settle_resources(&sim.rules, &mut sim.game, actor);
-        assert_eq!(iron(&sim, actor), cap);
+        assert_eq!(iron(&sim, actor), cap + 3 + reserved);
+        sim.execute(actor, train(city, unit("scout"))).unwrap();
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        configuration_fixture::repair(&mut sim, actor);
+        sim.execute(actor, Command::EndTurn).unwrap();
+        assert_eq!(iron(&sim, actor), base + reserved);
+        assert_eq!(
+            sim.game.players.get(actor).unwrap().reserved_resources["iron"],
+            reserved
+        );
     }
 }
 

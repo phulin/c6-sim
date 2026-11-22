@@ -156,14 +156,24 @@ pub fn resource_income(rules: &Ruleset, game: &Game, actor: PlayerId) -> BTreeMa
 
 pub(super) fn collect_resources(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let income = resource_income(rules, game, actor);
-    let cap = ordinary_content::resource_stockpile_capacity(rules, game, actor);
     if let Some(player) = game.players.get_mut(actor) {
         for (key, amount) in income {
             let stock = player.resources.entry(key).or_default();
-            // Above-cap stock can arise from existing one-off grants or capacity loss.
-            // Stop new gains until the balance falls below the current cap.
-            if *stock < cap {
-                *stock = stock.saturating_add(amount).min(cap);
+            *stock = stock.saturating_add(amount);
+        }
+    }
+}
+
+/// Apply the owner deactivation cap to available stock, preserving reservations.
+pub(crate) fn trim_stockpile(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let cap = ordinary_content::resource_stockpile_capacity(rules, game, actor);
+    if let Some(player) = game.players.get_mut(actor) {
+        for (key, definition) in &rules.resources {
+            if definition.class == ResourceClass::Strategic {
+                let excess = player.available_resource(key).saturating_sub(cap);
+                if excess > 0 {
+                    player.resources.deduct_clamped(key, excess);
+                }
             }
         }
     }
