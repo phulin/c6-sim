@@ -295,7 +295,14 @@ impl EntityKnowledge {
     }
 
     pub fn for_player(&self, actor: PlayerId) -> Option<&PlayerEntityKnowledge> {
-        self.0.get(&actor).map(|known| &**known)
+        self.shared_for_player(actor).map(|known| &**known)
+    }
+
+    pub(super) fn shared_for_player(
+        &self,
+        actor: PlayerId,
+    ) -> Option<&Shared<PlayerEntityKnowledge>> {
+        self.0.get(&actor)
     }
 
     pub(super) fn for_player_mut(&mut self, actor: PlayerId) -> &mut PlayerEntityKnowledge {

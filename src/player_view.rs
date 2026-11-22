@@ -810,6 +810,13 @@ mod tests {
             let view = sim.player_view().unwrap();
             let named = view.export().unwrap();
             let known = view.entity_knowledge().unwrap();
+            assert!(std::ptr::eq(
+                named.entity_knowledge.as_deref().unwrap(),
+                known
+            ));
+            let encoded = serde_json::to_vec(&named).unwrap();
+            let named: Observation = serde_json::from_slice(&encoded).unwrap();
+            assert_eq!(named.entity_knowledge.as_deref(), Some(known));
             assert_eq!(known.units.current_entries().count(), 1);
             let (id, public) = known.current_units_at(plot).next().unwrap();
             assert_eq!(id, unit);
@@ -866,8 +873,14 @@ mod tests {
             assert_eq!(contact.open_borders, player.open_borders);
             assert!(contact.open_borders);
             sim.game.active_player = rival;
-            let reverse = sim.player_view().unwrap().known_player(actor).unwrap();
-            assert!(!reverse.open_borders);
+            let reverse = sim.player_view().unwrap();
+            assert!(!reverse.known_player(actor).unwrap().open_borders);
+            let reverse_named = reverse.export().unwrap();
+            let reverse_known = reverse_named.entity_knowledge.as_deref().unwrap();
+            assert_eq!(Some(reverse_known), reverse.entity_knowledge());
+            assert!(reverse_known.units.last_seen(unit).is_none());
+            assert!(reverse_known.cities.last_seen(city).is_none());
+            assert!(reverse_known.districts.last_seen(district).is_none());
             sim.game.active_player = actor;
 
             sim.game.units.get_mut(watcher).unwrap().plot = PlotId(12);
@@ -881,6 +894,18 @@ mod tests {
 
             let view = sim.player_view().unwrap();
             let known = view.entity_knowledge().unwrap();
+            let mut encoded = serde_json::to_value(view.export().unwrap()).unwrap();
+            let decoded: Observation = serde_json::from_value(encoded.clone()).unwrap();
+            assert_eq!(decoded.entity_knowledge.as_deref(), Some(known));
+            assert!(
+                encoded
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("entity_knowledge")
+                    .is_some()
+            );
+            let older: Observation = serde_json::from_value(encoded).unwrap();
+            assert!(older.entity_knowledge.is_none());
             assert!(!view.is_visible(plot));
             assert!(!view.is_visible(hidden));
             assert!(known.current_units_at(plot).next().is_none());
@@ -904,18 +929,23 @@ mod tests {
             let rival = PlayerId(1);
             let plot = PlotId(4);
             let unit = add_unit(&mut sim.game, rival, plot, "warrior", 100);
+            let hidden = add_unit(&mut sim.game, rival, PlotId(5), "warrior", 100);
             let player = sim.game.players.get_mut(actor).unwrap();
             player.met.clear();
             player.visible.insert(plot);
 
             let view = sim.player_view().unwrap();
             assert!(view.entity_knowledge().is_none());
+            assert!(view.export().unwrap().entity_knowledge.is_none());
             assert!(view.known_player(rival).is_none());
 
             bootstrap(&sim.rules, &mut sim.game);
             let view = sim.player_view().unwrap();
             let known = view.entity_knowledge().unwrap();
+            let named = view.export().unwrap();
+            assert_eq!(named.entity_knowledge.as_deref(), Some(known));
             assert!(known.units.current(unit).is_some());
+            assert!(known.units.last_seen(hidden).is_none());
             assert_eq!(known.current_units_at(plot).next().unwrap().0, unit);
             assert!(view.known_player(rival).is_none());
             assert_eq!(view.known_players().count(), 0);

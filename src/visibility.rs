@@ -211,6 +211,10 @@ pub struct Observation {
     pub wrap_x: bool,
     pub known_tiles: Shared<BTreeMap<PlotId, Plot>>,
     pub visible: Shared<BTreeSet<PlotId>>,
+    /// Published foreign entity sightings for this player. Only current
+    /// sightings describe live occupants. Last-seen records can outlast sight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity_knowledge: Option<Shared<intelligence::PlayerEntityKnowledge>>,
     pub cities: Vec<(CityId, CityView)>,
     pub units: Vec<(UnitId, UnitView)>,
     /// Current civilian slots used by standalone Great People.
@@ -1324,6 +1328,14 @@ fn observe_base(
         player,
         expedition_speed: None,
         expedition_destination_hundredths,
+        entity_knowledge: if include_policy_facts && include_borrowed {
+            game.systems
+                .entity_knowledge
+                .shared_for_player(player_id)
+                .cloned()
+        } else {
+            None
+        },
         cities,
         units: Vec::new(),
         great_person_occupants,
@@ -2184,23 +2196,57 @@ mod tests {
             city,
             kind: "campus".into(),
             plot: district_plot,
+            construction: crate::production::ConstructionStatus::Placed,
             ..District::default()
         });
         game.cities.get_mut(city).unwrap().districts.push(district);
         game.board.get_mut(district_plot).unwrap().district = Some(district);
         refresh_visibility(&rules, &mut game);
-        let seen = game.systems.entity_knowledge.for_player(observer).unwrap();
+        let exported = |world: &Game| {
+            let observation = observe_with_rules(&rules, world, observer).unwrap();
+            serde_json::from_slice::<Observation>(&serde_json::to_vec(&observation).unwrap())
+                .unwrap()
+        };
+        let observation = exported(&game);
+        let seen = observation.entity_knowledge.unwrap();
         assert_eq!(seen.units.current(unit).unwrap().plot, plot);
         assert_eq!(seen.cities.current(city).unwrap().population, 3);
         assert_eq!(
-            seen.districts.current(district).unwrap().kind.as_str(),
-            "campus"
+            seen.districts.current(district).unwrap().construction,
+            crate::production::ConstructionStatus::Placed
+        );
+        assert_eq!(
+            observe(&rules, &game, observer).unwrap().entity_knowledge,
+            Some(seen)
+        );
+        assert!(
+            observe_movement(&rules, &game, observer)
+                .unwrap()
+                .entity_knowledge
+                .is_none()
+        );
+        assert!(
+            observe_decision(
+                &rules,
+                &game,
+                observer,
+                crate::policy::DecisionInputMode::StockOptional,
+                None,
+            )
+            .unwrap()
+            .entity_knowledge
+            .is_none()
         );
 
         game.units.get_mut(watcher).unwrap().plot = PlotId(12);
         refresh_visibility(&rules, &mut game);
+        let before_hidden_changes = exported(&game).entity_knowledge.unwrap();
         let encoded = serde_json::to_vec(&game).unwrap();
         let mut baseline = serde_json::from_slice::<Game>(&encoded).unwrap();
+        assert_eq!(
+            exported(&baseline).entity_knowledge.as_deref(),
+            Some(&*before_hidden_changes)
+        );
         crate::lifecycle::remove_unit(&rules, &mut game, unit);
         game.cities.remove(city);
         game.players.get_mut(rival).unwrap().cities.clear();
@@ -2210,42 +2256,47 @@ mod tests {
         game.board.get_mut(district_plot).unwrap().district = None;
         baseline.units.get_mut(unit).unwrap().hp = 9;
         baseline.cities.get_mut(city).unwrap().population = 7;
-        baseline.districts.get_mut(district).unwrap().pillaged = true;
+        let improved = baseline.districts.get_mut(district).unwrap();
+        improved.pillaged = true;
+        improved.construction = crate::production::ConstructionStatus::Complete;
         for world in [&mut game, &mut baseline] {
             refresh_visibility(&rules, world);
+            let observation = exported(world);
+            assert_eq!(
+                observation.entity_knowledge.as_deref(),
+                Some(&*before_hidden_changes)
+            );
+            assert!(!observation.units.iter().any(|(id, _)| *id == unit));
+            assert!(!observation.cities.iter().any(|(id, _)| *id == city));
         }
-        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
-        assert_eq!(
-            known,
-            baseline
-                .systems
-                .entity_knowledge
-                .for_player(observer)
-                .unwrap()
-        );
+        let known = before_hidden_changes;
         assert!(known.units.current(unit).is_none());
         assert!(known.cities.current(city).is_none());
         assert!(known.districts.current(district).is_none());
         assert_eq!(known.units.last_seen(unit).unwrap().hp, 100);
         assert_eq!(known.cities.last_seen(city).unwrap().population, 3);
         assert!(!known.districts.last_seen(district).unwrap().pillaged);
+        assert_eq!(
+            known.districts.last_seen(district).unwrap().construction,
+            crate::production::ConstructionStatus::Placed
+        );
 
         for world in [&mut game, &mut baseline] {
             world.units.get_mut(watcher).unwrap().plot = PlotId(2);
             refresh_visibility(&rules, world);
         }
-        let known = game.systems.entity_knowledge.for_player(observer).unwrap();
+        let known = exported(&game).entity_knowledge.unwrap();
         assert!(known.units.last_seen(unit).is_none());
         assert!(known.cities.last_seen(city).is_none());
         assert!(known.districts.last_seen(district).is_none());
-        let current = baseline
-            .systems
-            .entity_knowledge
-            .for_player(observer)
-            .unwrap();
+        let current = exported(&baseline).entity_knowledge.unwrap();
         assert_eq!(current.units.current(unit).unwrap().hp, 9);
         assert_eq!(current.cities.current(city).unwrap().population, 7);
         assert!(current.districts.current(district).unwrap().pillaged);
+        assert_eq!(
+            current.districts.current(district).unwrap().construction,
+            crate::production::ConstructionStatus::Complete
+        );
     }
 
     #[test]
@@ -2260,9 +2311,16 @@ mod tests {
         let full_attacks = crate::tactics::attacks_per_turn(&game, raider);
         game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks;
         refresh_visibility(&rules, &mut game);
-        let seen = game.systems.entity_knowledge.for_player(observer).unwrap();
+        let observation = observe_with_rules(&rules, &game, observer).unwrap();
+        let seen = observation.entity_knowledge.unwrap();
         assert!(seen.units.last_seen(raider).is_none());
         assert!(seen.units.last_seen(spy).is_none());
+        assert!(
+            observation
+                .units
+                .iter()
+                .all(|(id, _)| *id != raider && *id != spy)
+        );
         assert!(game.players.get(observer).unwrap().visible.contains(&plot));
 
         game.units.get_mut(raider).unwrap().attacks_remaining = full_attacks - 1;

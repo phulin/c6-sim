@@ -47,6 +47,7 @@ fn observation(kind: PlayerKind) -> Observation {
         wrap_x: true,
         known_tiles: Default::default(),
         visible: Default::default(),
+        entity_knowledge: None,
         cities: vec![],
         units: vec![],
         great_person_occupants: vec![],
