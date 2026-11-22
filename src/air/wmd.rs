@@ -288,6 +288,7 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             intercept(rules, game, actor, id, plot, None, &mut Vec::new());
             let intercepted = !game.units.get(id).is_some_and(|u| u.hp >= 50);
             if let Some(u) = game.units.get_mut(id) {
+                super::retain_legacy_recovery_after_activity(u);
                 u.mark_attack();
                 u.movement = crate::MovementPoints::ZERO;
                 u.attacks_remaining -= 1;

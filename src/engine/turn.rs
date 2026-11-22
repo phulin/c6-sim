@@ -166,7 +166,7 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     crate::tactics::on_player_turn(rules, game, actor);
     crate::culture::refresh_people_movement(rules, game, actor);
     let player = game.players.get(actor).unwrap();
-    let eligible = player.kind != PlayerKind::Barbarian;
+    let player_can_recover = player.kind != PlayerKind::Barbarian;
     let units = player.units.clone();
     let movement_bonuses = crate::unit_auras::start_movement_bonuses(rules, game, actor, &units);
     for id in units {
@@ -188,12 +188,14 @@ fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
         let movement = crate::readiness::movement_allowance(rules, game, id)
             .with_whole_bonus(i32::from(support));
         let attacks = crate::tactics::attacks_per_turn(game, id);
+        let recovery_eligible = player_can_recover
+            && (!crate::air::deployed(game, id) || crate::tactics::heals_after_attack(game, id));
         if game.turn > 1 {
             crate::religion::on_unit_turn(rules, game, id);
         }
         let unit = game.units.get_mut(id).unwrap();
         unit.activity = crate::model::UnitActivity::Idle;
-        unit.recovery_eligible = Some(eligible);
+        unit.recovery_eligible = Some(recovery_eligible);
         unit.reset_movement(movement);
         unit.attacks_remaining = attacks;
     }
@@ -596,17 +598,19 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
     let unit = game.units.get(id)?;
     let actor = unit.owner;
     let definition = rules.units.get(&unit.kind)?;
-    let idle = unit.activity == crate::model::UnitActivity::Idle;
+    let deployed = crate::air::deployed(game, id);
+    // Older snapshots could store an eligible flag for an ordinary deployed aircraft.
+    if deployed && !crate::tactics::heals_after_attack(game, id) {
+        return None;
+    }
     let eligible = unit.recovery_eligible.unwrap_or_else(|| {
+        let resting = unit.activity == crate::model::UnitActivity::Idle;
         game.players.get(actor).unwrap().kind != PlayerKind::Barbarian
-            && (idle || crate::tactics::heals_after_attack(game, id))
+            && (resting || crate::tactics::heals_after_attack(game, id))
     });
     if definition.class == UnitClass::Religious
         || (unit.kind == "trader" && crate::trade::is_active_trader(game, id))
         || !eligible
-        || (definition.domain == Domain::Air
-            && !idle
-            && !crate::tactics::heals_after_attack(game, id))
         || !crate::unit_economy::can_heal(rules, game, id)
     {
         return None;
@@ -622,7 +626,6 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
         return None;
     }
     let heal_base = match definition.domain {
-        Domain::Air => crate::air::recovery_base(rules, game, id)?,
         Domain::Sea if city_naval_full_heal(rules, game, actor, unit.plot) => return Some(100),
         Domain::Sea if friendly => 20,
         Domain::Sea => {

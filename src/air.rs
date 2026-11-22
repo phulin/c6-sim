@@ -165,52 +165,26 @@ fn accessible_base_plot(
     has_base_access(rules, game, actor, base, owner, plot).then_some(plot)
 }
 
-pub(crate) fn recovery_base(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
-    let unit = game.units.get(id)?;
-    if unit.hp >= 100 {
-        return None;
-    }
-    let &Aircraft { base, patrol } = game.systems.air.aircraft.get(&id)?;
-    let (owner, home, capacity) = base_info(rules, game, base)?;
-    if unit.plot != patrol.unwrap_or(home)
-        || !has_base_access(rules, game, unit.owner, base, owner, home)
-        || occupancy(game, base) > capacity
-    {
-        return None;
-    }
-    if let Some(plot) = patrol {
-        let definition = rules.units.get(&unit.kind)?;
-        if definition.class != UnitClass::AirFighter
-            || !unit.promotions.contains("ground_crews")
-            || !patrol_territory_allowed(game, unit.owner, plot)
-            || !game
-                .board
-                .distance(home, plot)
-                .is_some_and(|distance| distance <= definition.movement.max(0) as u32)
-        {
-            return None;
-        }
-    }
-    // Public descriptions establish the relative rates. The HP amounts are simulator choices.
-    Some(match base {
-        Base::Aerodrome(_) => 25,
-        Base::City(_) => 20,
-        Base::Airstrip(_) => 15,
-        Base::Carrier(_) => 10,
-    })
-}
-
-/// Defensive combat prevents patrol recovery without changing readiness or policy attention.
-pub(crate) fn mark_patrol_combat(game: &mut Game, id: UnitId) {
-    if game
-        .systems
+pub(crate) fn deployed(game: &Game, id: UnitId) -> bool {
+    game.systems
         .air
         .aircraft
         .get(&id)
         .is_some_and(|aircraft| aircraft.patrol.is_some())
-    {
+}
+
+/// Record combat activity while preserving the patrol's readiness and recovery eligibility.
+pub(crate) fn mark_patrol_combat(game: &mut Game, id: UnitId) {
+    if deployed(game, id) {
         game.units.get_mut(id).unwrap().activity = UnitActivity::Attacked;
     }
+}
+
+fn retain_legacy_recovery_after_activity(unit: &mut Unit) {
+    // These paths previously allowed further recovery for eligible bombers with Tactical Maintenance.
+    let eligible =
+        unit.recovery_eligible != Some(false) && unit.promotions.contains("tactical_maintenance");
+    unit.recovery_eligible = Some(eligible);
 }
 
 fn fixed_airfield(base: Base) -> bool {
@@ -565,7 +539,10 @@ pub(crate) fn prepare_flight(
 }
 
 pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -> Vec<String> {
+    let recovery_eligible =
+        plan.spend_movement && crate::tactics::heals_after_attack(game, plan.unit);
     let u = game.units.get_mut(plan.unit).unwrap();
+    u.recovery_eligible = Some(recovery_eligible);
     u.mark_activity();
     u.plot = plan.plot;
     if plan.spend_movement {
@@ -632,6 +609,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
     let fighter = class == UnitClass::AirFighter;
     let dogfight = matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].domain == Domain::Air);
     // Admission is complete: spend the initiating order even when intercepted or diverted.
+    crate::tactics::update_recovery_after_action(game, unit);
     let u = game.units.get_mut(unit).unwrap();
     u.attacks_remaining -= 1;
     u.mark_attack();
@@ -1040,6 +1018,7 @@ pub fn reconcile(rules: &Ruleset, game: &mut Game) -> Vec<String> {
                                 .is_some_and(|d| d <= rules.units[&u.kind].movement.max(0) as u32)
                 }) {
                     let u = game.units.get_mut(id).unwrap();
+                    u.recovery_eligible = Some(false);
                     u.mark_activity();
                     u.plot = p;
                     game.systems.air.aircraft.get_mut(&id).unwrap().patrol = None;
@@ -1716,6 +1695,7 @@ fn evacuate_base(
             .min();
         if let Some((_, destination, plot)) = destination {
             let u = game.units.get_mut(id).unwrap();
+            retain_legacy_recovery_after_activity(u);
             u.mark_activity();
             u.plot = plot;
             u.movement = crate::MovementPoints::ZERO;

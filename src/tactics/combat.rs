@@ -447,7 +447,9 @@ pub fn amphibious(game: &Game, id: UnitId) -> bool {
     has(game, id, "amphibious")
 }
 pub fn heals_after_attack(game: &Game, id: UnitId) -> bool {
-    has(game, id, "deck_crews") || has(game, id, "tactical_maintenance")
+    has(game, id, "deck_crews")
+        || has(game, id, "ground_crews")
+        || has(game, id, "tactical_maintenance")
 }
 
 /// Movement and offensive attacks capture the permission available at the time.

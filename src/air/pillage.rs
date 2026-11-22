@@ -208,6 +208,7 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
         blocked,
     } = plan;
     let bomber = game.units.get_mut(unit).expect("prepared bomber");
+    super::retain_legacy_recovery_after_activity(bomber);
     bomber.attacks_remaining -= 1;
     bomber.mark_attack();
     bomber.movement = crate::MovementPoints::ZERO;
