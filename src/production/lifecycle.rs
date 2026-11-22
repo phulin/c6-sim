@@ -1,9 +1,11 @@
 use super::*;
 use crate::{
+    civilization::{ContentKind, replacement_for},
     ids::{CityId, DistrictId},
-    model::{District, Game, UnitOrder},
-    rules::Ruleset,
+    model::{District, Game, Player, UnitOrder},
+    rules::{Ruleset, UnitClass, UnitDef},
 };
+use std::collections::BTreeSet;
 
 pub fn district_completed(district: &District) -> bool {
     district.construction == ConstructionStatus::Complete
@@ -498,23 +500,13 @@ fn migrate_successor(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<b
     let Some(Production::Unit(key)) = c.production.as_ref() else {
         return Ok(false);
     };
-    let Some(next) = rules
-        .units
-        .get(key.as_str())
-        .and_then(|d| d.upgrades_to.as_ref())
-    else {
-        return Ok(false);
-    };
     let player = game
         .players
         .get(c.owner)
         .ok_or("unknown production owner")?;
-    let next = crate::civilization::replacement_for(
-        rules,
-        player,
-        crate::civilization::ContentKind::Unit,
-        next,
-    );
+    let Some(next) = migration_target(rules, player, key.as_str()) else {
+        return Ok(false);
+    };
     let next_order = UnitOrder::new(next, key.formation);
     let target = Production::Unit(next_order.clone());
     if c.production_bank.investment(&target).is_some() {
@@ -567,6 +559,40 @@ fn migrate_successor(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<b
     c.production_bank.investments.push(investment);
     c.production = Some(target);
     Ok(true)
+}
+
+/// For selected military production, pass through unlocked hard-obsolete units.
+/// The first non-obsolete successor still needs the ordinary migration preflight.
+fn migration_target<'r>(rules: &'r Ruleset, player: &Player, source: &str) -> Option<&'r str> {
+    let source_def = rules.units.get(source)?;
+    let in_military_line = |def: &UnitDef| {
+        def.domain == source_def.domain
+            && !matches!(
+                def.class,
+                UnitClass::Civilian | UnitClass::Religious | UnitClass::Support
+            )
+    };
+    let mut current = source_def;
+    let mut skipped = BTreeSet::new();
+    while let Some(base) = current.upgrades_to.as_deref() {
+        let next = replacement_for(rules, player, ContentKind::Unit, base);
+        let available = crate::unit_economy::availability(rules, player, next)?;
+        let next_def = &rules.units[next];
+        if !available.hard_obsolete {
+            return (skipped.is_empty() || in_military_line(next_def)).then_some(next);
+        }
+        if !available.owned_identity
+            || !available.unlocked
+            || !in_military_line(source_def)
+            || !in_military_line(next_def)
+            || next == source
+            || !skipped.insert(next)
+        {
+            return None;
+        }
+        current = next_def;
+    }
+    None
 }
 
 /// Reconcile only newly unavailable orders here. Ordinary turn settlement owns

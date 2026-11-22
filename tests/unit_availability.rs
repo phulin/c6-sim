@@ -869,6 +869,107 @@ fn existing_migration_keeps_formation_work_and_historical_payment() {
 }
 
 #[test]
+fn end_turn_migrates_selected_corps_past_hard_obsolete_successor() {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Case {
+        Funded,
+        AlreadyBanked,
+        InsufficientStock,
+        MissingIntermediateUnlock,
+        Cycle,
+    }
+
+    for case in [
+        Case::Funded,
+        Case::AlreadyBanked,
+        Case::InsufficientStock,
+        Case::MissingIntermediateUnlock,
+        Case::Cycle,
+    ] {
+        let (mut s, actor, city, _) = fixture();
+        enable_land_formations(&mut s, actor, city);
+        unlock(&mut s, actor, "swordsman");
+        configuration_fixture::repair(&mut s, actor);
+        let corps = |kind| Production::Unit(UnitOrder::new(kind, UnitFormation::CorpsOrFleet));
+        let old = corps("swordsman");
+        let skipped = corps("man_at_arms");
+        let next = corps("musketman");
+        s.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: old.clone(),
+            },
+        )
+        .unwrap();
+        production::add(&s.rules, &mut s.game, city, 123).unwrap();
+
+        let player = s.game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        player
+            .technologies
+            .extend(["gunpowder".into(), "replaceable_parts".into()]);
+        if case != Case::MissingIntermediateUnlock {
+            player.technologies.insert("apprenticeship".into());
+        }
+        let niter = if case == Case::InsufficientStock {
+            39
+        } else {
+            40
+        };
+        player.resources.insert("niter".into(), niter);
+        let iron = player.resources["iron"];
+        if case == Case::Cycle {
+            Arc::make_mut(&mut s.rules)
+                .units
+                .get_mut("man_at_arms")
+                .unwrap()
+                .upgrades_to = Some("swordsman".into());
+        }
+        let bank = &mut s.game.cities.get_mut(city).unwrap().production_bank;
+        if case == Case::AlreadyBanked {
+            bank.investments.push(production::ProductionInvestment {
+                item: next.clone(),
+                invested: 77,
+                upfront_resources: [("niter".into(), 40)].into(),
+                started_turn: s.game.turn,
+            });
+        }
+        let started_turn = bank.investment(&old).unwrap().started_turn;
+        let before = serde_json::to_value(&bank.investments).unwrap();
+
+        s.execute(actor, Command::EndTurn).unwrap();
+
+        let c = s.game.cities.get(city).unwrap();
+        let bank = &c.production_bank;
+        let stock = &s.game.players.get(actor).unwrap().resources;
+        assert_eq!(stock["iron"], iron, "{case:?}");
+        assert!(bank.investment(&skipped).is_none(), "{case:?}");
+        if case == Case::Funded {
+            assert_eq!(c.production.as_ref(), Some(&next));
+            assert!(bank.investment(&old).is_none());
+            let investment = bank.investment(&next).unwrap();
+            assert!(investment.invested >= 123);
+            assert_eq!(investment.started_turn, started_turn);
+            assert_eq!(
+                investment.upfront_resources,
+                [("iron".into(), 40), ("niter".into(), 40)].into()
+            );
+            assert_eq!(stock["niter"], 0);
+        } else {
+            assert!(c.production.is_none(), "{case:?}");
+            assert_eq!(
+                serde_json::to_value(&bank.investments).unwrap(),
+                before,
+                "{case:?}"
+            );
+            assert_eq!(stock["niter"], niter, "{case:?}");
+        }
+    }
+}
+
+#[test]
 fn existing_obsolete_field_unit_survives_and_upgrades_normally() {
     let (mut s, actor, _, _) = fixture();
     unlock(&mut s, actor, "swordsman");
