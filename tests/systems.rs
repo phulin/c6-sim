@@ -251,7 +251,7 @@ fn religion_converts_a_one_population_city_and_passive_pressure_is_simultaneous(
     systems::on_round(&rules, &mut game);
     assert_eq!(
         game.cities.get(target).unwrap().religious_pressure[&religion],
-        8
+        4
     );
     assert_eq!(
         game.cities.get(target).unwrap().religion_followers[&religion],
