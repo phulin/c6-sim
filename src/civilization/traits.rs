@@ -286,7 +286,7 @@ pub fn install(r: &mut Ruleset) {
         ),
         (
             "wilfrid_laurier",
-            "Last Best West: tundra/snow placement exceptions and tile discounts unsupported",
+            "Last Best West: tundra/snow placement exceptions unsupported",
         ),
         (
             "teddy_roosevelt",
