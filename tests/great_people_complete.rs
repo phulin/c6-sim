@@ -252,7 +252,7 @@ fn routed_civilian_can_pass_through_a_great_person_without_stacking() {
 
 #[test]
 fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
-    use c6_sim::engine::Simulator;
+    use c6_sim::{action_space::Availability, engine::Simulator};
     let (rules, mut game, city) = fixture();
     let actor = PlayerId(0);
     let center = game.cities.get(city).unwrap().plot;
@@ -284,7 +284,26 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
     assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
     assert!(c6_sim::query::deployment_plot(&sim.rules, &sim.game, city, "builder").is_none());
 
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.visible.remove(&fallback);
+    assert!(matches!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .availability(&command),
+        Some(Availability::Conditional { .. })
+    ));
+    let before = serde_json::to_value(&sim.game).unwrap();
+    assert!(sim.execute(actor, command.clone()).is_err());
+    assert_eq!(serde_json::to_value(&sim.game).unwrap(), before);
+
     sim.game.board.get_mut(fallback).unwrap().terrain = Terrain::Grassland;
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .visible
+        .insert(fallback);
     remember_stacking_map(&mut sim.game, actor);
     assert_eq!(
         c6_sim::query::deployment_plot(&sim.rules, &sim.game, city, "builder"),
@@ -310,6 +329,47 @@ fn recruitment_keeps_the_candidate_and_payment_until_a_slot_opens() {
             .0,
         fallback
     );
+}
+
+#[test]
+fn free_great_person_grant_preserves_points_and_reports_frozen_cost() {
+    use c6_sim::engine::GameEvent;
+
+    let (rules, mut game, _) = fixture();
+    let actor = PlayerId(0);
+    let class = Class::Scientist;
+    game.world.era = Era::Industrial;
+    game.systems.culture.skipped.extend(
+        culture::roster()
+            .iter()
+            .filter(|d| d.class == class && d.era <= Era::Industrial)
+            .map(|d| d.id.clone()),
+    );
+    culture::initialize_people_races(&mut game);
+    let candidate = culture::candidate(&game, class).unwrap();
+    assert_eq!(candidate.era, Era::Modern);
+    game.world.era = Era::Modern;
+    let points_cost = culture::recruitment_cost(&game, actor, candidate);
+    let banked = 137;
+    assert!(banked < points_cost);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .great_people_points
+        .insert(class.key().into(), banked);
+
+    culture::grant_person(&rules, &mut game, actor, class).unwrap();
+
+    assert!(game.systems.culture.claimed.contains(&candidate.id));
+    assert_eq!(
+        game.players.get(actor).unwrap().great_people_points[class.key()],
+        banked
+    );
+    assert!(game.flow.pending_events.iter().any(|event| matches!(
+        event,
+        GameEvent::GreatPersonRecruited { actor: owner, person, class: Class::Scientist, points_cost: price }
+            if *owner == actor && person == &candidate.id && *price == points_cost
+    )));
 }
 
 fn add_stacking_city(game: &mut Game, owner: PlayerId, plot: PlotId) -> CityId {

@@ -82,6 +82,7 @@ pub(super) enum PreparedAction<'r, C> {
         plan: crate::tactics::ParadropPlan,
     },
     ReligiousPurchase(crate::religion::PurchasePlan),
+    RecruitGreatPerson(crate::culture::RecruitmentPlan),
     SelectProduction(crate::production::SelectionPlan),
     EditProductionQueue(crate::production::QueuePlan),
     Purchase {
@@ -536,6 +537,13 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::religion::prepare_purchase(rules, game, actor, *city, kind)
                 .map(PreparedAction::ReligiousPurchase);
         }
+        Command::System(crate::systems::SystemCommand::Culture(
+            crate::culture::Command::Recruit { class, payment },
+        )) => {
+            require(p.alive, "player eliminated")?;
+            return crate::culture::prepare_recruitment(rules, game, actor, *class, payment)
+                .map(PreparedAction::RecruitGreatPerson);
+        }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => {
             let round = super::turn::end_turn_may_reach_round(game, actor);
@@ -703,6 +711,9 @@ pub(super) fn apply(
         }
         PreparedAction::ReligiousPurchase(plan) => {
             events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
+        }
+        PreparedAction::RecruitGreatPerson(plan) => {
+            events.extend(plan.apply(rules, game));
         }
         PreparedAction::SelectProduction(plan) => {
             crate::production::apply_direct_selection(rules, game, plan);

@@ -216,6 +216,19 @@ pub enum Payment {
     Gold,
     Faith,
 }
+impl Payment {
+    fn balance(&self, player: &Player, class: Class) -> i32 {
+        match self {
+            Self::Points => player
+                .great_people_points
+                .get(class.key())
+                .copied()
+                .unwrap_or(0),
+            Self::Gold => player.gold,
+            Self::Faith => player.faith,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     City(CityId),
@@ -518,38 +531,63 @@ fn credit_person_points(
     }
 }
 
+struct RecruitmentQuote {
+    class: Class,
+    points: i32,
+    balance: i32,
+}
+
+impl RecruitmentQuote {
+    fn new(game: &Game, actor: PlayerId, definition: &PersonDef) -> Self {
+        Self {
+            class: definition.class,
+            points: recruitment_cost(game, actor, definition),
+            balance: game
+                .players
+                .get(actor)
+                .map_or(0, |p| Payment::Points.balance(p, definition.class)),
+        }
+    }
+
+    fn gold(&self, game: &Game, actor: PlayerId) -> i32 {
+        (self.points - self.balance)
+            .max(0)
+            .saturating_mul(15)
+            .saturating_add(20000)
+            * crate::civilization::complete::gp_patronage_percent(game, actor, self.class)
+            / 100
+    }
+
+    fn faith(&self, rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
+        let price = 15000 + (self.points - self.balance).max(0) * 10;
+        let discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
+            .filter_map(|(_, _, effect)| match effect {
+                crate::ordinary_content::WonderEffect::GreatPersonPatronageDiscount(percent) => {
+                    Some(*percent)
+                }
+                _ => None,
+            })
+            .sum();
+        price * (100 - discount).max(0) / 100
+    }
+
+    fn price(&self, rules: &Ruleset, game: &Game, actor: PlayerId, payment: &Payment) -> i32 {
+        match payment {
+            Payment::Points => self.points,
+            Payment::Gold => self.gold(game, actor),
+            Payment::Faith => self.faith(rules, game, actor),
+        }
+    }
+}
+
 pub fn patronage_cost(game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
-    let n = game
-        .players
-        .get(actor)
-        .and_then(|p| p.great_people_points.get(d.class.key()))
-        .copied()
-        .unwrap_or(0);
-    ((recruitment_cost(game, actor, d) - n)
-        .max(0)
-        .saturating_mul(15)
-        .saturating_add(20000))
-        * crate::civilization::complete::gp_patronage_percent(game, actor, d.class)
-        / 100
+    RecruitmentQuote::new(game, actor, d).gold(game, actor)
 }
 pub fn faith_patronage_cost(rules: &Ruleset, game: &Game, actor: PlayerId, d: &PersonDef) -> i32 {
-    let n = game
-        .players
-        .get(actor)
-        .and_then(|p| p.great_people_points.get(d.class.key()))
-        .copied()
-        .unwrap_or(0);
-    let price = 15000 + (recruitment_cost(game, actor, d) - n).max(0) * 10;
-    let discount: i32 = crate::ordinary_content::wonder_effects(rules, game, actor)
-        .filter_map(|(_, _, effect)| match effect {
-            crate::ordinary_content::WonderEffect::GreatPersonPatronageDiscount(percent) => {
-                Some(*percent)
-            }
-            _ => None,
-        })
-        .sum();
-    price * (100 - discount).max(0) / 100
+    RecruitmentQuote::new(game, actor, d).faith(rules, game, actor)
 }
+
+const COMMAND_PREREQUISITES: &str = "culture command prerequisites unmet or ability unsupported";
 
 pub fn validate(
     rules: &Ruleset,
@@ -584,37 +622,9 @@ pub fn validate(
                 && p.faith >= naturalist_cost(rules, game, actor)
                 && crate::query::deployment_plot(rules, game, *city, "naturalist").is_some()
         }
-        Command::Recruit { class, payment } => candidate(game, *class).is_some_and(|d| {
-            !p.cities.is_empty()
-                && eligible_to_earn_person(rules, game, actor, *class)
-                && (*class != Class::Prophet
-                    || !p.units.iter().any(|u| {
-                        game.units
-                            .get(*u)
-                            .is_some_and(|u| u.kind == "great_prophet")
-                    }))
-                && !game
-                    .systems
-                    .culture
-                    .passed
-                    .get(&actor)
-                    .is_some_and(|s| s.contains(&d.id))
-                && match payment {
-                    Payment::Points => {
-                        p.great_people_points.get(class.key()).copied().unwrap_or(0)
-                            >= recruitment_cost(game, actor, d)
-                    }
-                    Payment::Gold => {
-                        patronage_available(game, actor, d)
-                            && p.gold >= patronage_cost(game, actor, d)
-                    }
-                    Payment::Faith => {
-                        patronage_available(game, actor, d)
-                            && p.faith >= faith_patronage_cost(rules, game, actor, d)
-                    }
-                }
-                && people::recruitment_destination(rules, game, actor, *class).is_some()
-        }),
+        Command::Recruit { class, payment } => {
+            return prepare_recruitment(rules, game, actor, *class, payment).map(|_| ());
+        }
         Command::Pass { class } => candidate(game, *class).is_some_and(|d| {
             p.great_people_points.get(class.key()).copied().unwrap_or(0)
                 >= recruitment_cost(game, actor, d)
@@ -689,7 +699,7 @@ pub fn validate(
     if valid {
         Ok(())
     } else {
-        Err("culture command prerequisites unmet or ability unsupported".into())
+        Err(COMMAND_PREREQUISITES.into())
     }
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
@@ -738,87 +748,8 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
                 .or_default() += 1;
         }
         Command::Recruit { class, payment } => {
-            let d = candidate(game, class).unwrap();
-            let plot = people::recruitment_destination(rules, game, actor, class).unwrap();
-            let recruitment_points = recruitment_cost(game, actor, d);
-            let cost = match payment {
-                Payment::Points => recruitment_points,
-                Payment::Gold => patronage_cost(game, actor, d),
-                Payment::Faith => faith_patronage_cost(rules, game, actor, d),
-            };
-            people::advance_race(game, class);
-            let p = game.players.get_mut(actor).unwrap();
-            match payment {
-                Payment::Points => {
-                    *p.great_people_points.entry(class.key().into()).or_default() -= cost
-                }
-                Payment::Gold => {
-                    p.gold -= cost;
-                    p.great_people_points.insert(class.key().into(), 0);
-                }
-                Payment::Faith => {
-                    p.faith -= cost;
-                    p.great_people_points.insert(class.key().into(), 0);
-                }
-            };
-            let charges = match &d.ability {
-                Ability::Works(w) => w.len() as u32,
-                Ability::FoundReligion => 0,
-                _ => people::definition_charges(d),
-            } + crate::civilization::complete::gp_extra_charges(game, actor, class);
-            let mut linked_unit = None;
-            if class == Class::Prophet {
-                let def = &rules.units["great_prophet"];
-                let unit = crate::lifecycle::insert_unit(
-                    game,
-                    Unit {
-                        owner: actor,
-                        kind: "great_prophet".into(),
-                        plot,
-                        hp: 100,
-                        movement: crate::MovementPoints::from_whole(def.movement),
-                        charges: 1,
-                        ..Unit::default()
-                    },
-                );
-                linked_unit = Some(unit);
-            }
-            game.systems.culture.claimed.insert(d.id.clone());
-            let index = game.systems.culture.people.len() as u32;
-            game.systems.culture.people.push(Person {
-                definition: d.id.clone(),
-                owner: actor,
-                charges,
-                location: linked_unit.map(PersonLocation::Unit).unwrap_or_else(|| {
-                    PersonLocation::OnMap {
-                        embarked: false,
-                        plot,
-                        movement: crate::MovementPoints::ZERO,
-                    }
-                }),
-                activations: 0,
-                charge_grants: BTreeMap::new(),
-            });
-            refresh_people_charge_grants(rules, game, actor);
-            people::on_recruit(game, actor, d, recruitment_points);
-            if linked_unit.is_none() {
-                let allowances = people::person_movement_allowances(rules, game, actor);
-                people::reset_person_movement(
-                    &mut game.systems.culture,
-                    index,
-                    allowances[class as usize],
-                );
-            }
-            if class == Class::Prophet && remaining_prophets(game) == 1 {
-                let arabia = game
-                    .players
-                    .iter()
-                    .find(|(_, p)| p.alive && p.civilization == "arabia" && p.religion.is_none())
-                    .map(|(id, _)| id);
-                if let Some(arabia) = arabia {
-                    let _ = grant_person(rules, game, arabia, Class::Prophet);
-                }
-            }
+            return RecruitmentPlan::unchecked(rules, game, actor, class, payment)
+                .apply(rules, game);
         }
         Command::Pass { class } => {
             let d = candidate(game, class).unwrap();

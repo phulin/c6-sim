@@ -98,11 +98,13 @@ pub(super) fn action_facts(rules: &Ruleset, game: &Game, actor: PlayerId) -> Cul
         recruitment: Class::ALL
             .into_iter()
             .filter_map(|class| {
-                candidate(game, class).map(|d| RecruitmentTerms {
+                let d = candidate(game, class)?;
+                let quote = RecruitmentQuote::new(game, actor, d);
+                Some(RecruitmentTerms {
                     class,
-                    points: recruitment_cost(game, actor, d),
-                    gold: patronage_cost(game, actor, d),
-                    faith: faith_patronage_cost(rules, game, actor, d),
+                    points: quote.points,
+                    gold: quote.gold(game, actor),
+                    faith: quote.faith(rules, game, actor),
                     passed: game
                         .systems
                         .culture
@@ -460,12 +462,7 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
             .min()
     });
     for t in &facts.recruitment {
-        let points = o
-            .player
-            .great_people_points
-            .get(t.class.key())
-            .copied()
-            .unwrap_or(0);
+        let points = Payment::Points.balance(&o.player, t.class);
         if !t.passed && points >= t.points {
             known.push(Command::Pass { class: t.class });
         }
@@ -501,23 +498,17 @@ pub fn action_options(rules: &Ruleset, o: &Observation) -> Vec<Family> {
         } else {
             &mut known
         };
-        if points >= t.points {
-            into.push(Command::Recruit {
-                class: t.class,
-                payment: Payment::Points,
-            });
-        }
-        if !t.patronage_contested {
-            if o.player.gold >= t.gold {
+        for (payment, cost) in [
+            (Payment::Points, t.points),
+            (Payment::Gold, t.gold),
+            (Payment::Faith, t.faith),
+        ] {
+            if (payment == Payment::Points || !t.patronage_contested)
+                && payment.balance(&o.player, t.class) >= cost
+            {
                 into.push(Command::Recruit {
                     class: t.class,
-                    payment: Payment::Gold,
-                });
-            }
-            if o.player.faith >= t.faith {
-                into.push(Command::Recruit {
-                    class: t.class,
-                    payment: Payment::Faith,
+                    payment,
                 });
             }
         }

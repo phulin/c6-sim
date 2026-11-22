@@ -2327,6 +2327,196 @@ pub fn healing_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
     }
     bonus
 }
+fn recruitment_eligible(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    player: &Player,
+    class: Class,
+    definition: &PersonDef,
+) -> bool {
+    !player.cities.is_empty()
+        && eligible_to_earn_person(rules, game, actor, class)
+        && (class != Class::Prophet
+            || !player.units.iter().any(|id| {
+                game.units
+                    .get(*id)
+                    .is_some_and(|u| u.kind == "great_prophet")
+            }))
+        && !game
+            .systems
+            .culture
+            .passed
+            .get(&actor)
+            .is_some_and(|s| s.contains(&definition.id))
+}
+
+struct RecruitmentCharge {
+    payment: Payment,
+    cost: i32,
+}
+
+/// Resolved against the authoritative game before the current race is advanced.
+pub(crate) struct RecruitmentPlan {
+    actor: PlayerId,
+    class: Class,
+    definition: &'static PersonDef,
+    plot: PlotId,
+    charge: RecruitmentCharge,
+    points_cost: i32,
+}
+
+pub(crate) fn prepare_recruitment(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    class: Class,
+    payment: &Payment,
+) -> Result<RecruitmentPlan, String> {
+    let player = game.players.get(actor).ok_or("unknown culture actor")?;
+    if !player.alive || player.kind != PlayerKind::Major {
+        return Err("living major required".into());
+    }
+    let definition = candidate(game, class).ok_or(COMMAND_PREREQUISITES)?;
+    if !recruitment_eligible(rules, game, actor, player, class, definition)
+        || (*payment != Payment::Points && !patronage_available(game, actor, definition))
+    {
+        return Err(COMMAND_PREREQUISITES.into());
+    }
+    let quote = RecruitmentQuote::new(game, actor, definition);
+    let cost = quote.price(rules, game, actor, payment);
+    if payment.balance(player, class) < cost {
+        return Err(COMMAND_PREREQUISITES.into());
+    }
+    let charge = RecruitmentCharge {
+        payment: payment.clone(),
+        cost,
+    };
+    RecruitmentPlan::at_destination(rules, game, actor, class, definition, charge, quote.points)
+        .ok_or_else(|| COMMAND_PREREQUISITES.into())
+}
+
+impl RecruitmentPlan {
+    fn at_destination(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        class: Class,
+        definition: &'static PersonDef,
+        charge: RecruitmentCharge,
+        points_cost: i32,
+    ) -> Option<Self> {
+        Some(Self {
+            actor,
+            class,
+            definition,
+            plot: recruitment_destination(rules, game, actor, class)?,
+            charge,
+            points_cost,
+        })
+    }
+
+    pub(super) fn unchecked(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        class: Class,
+        payment: Payment,
+    ) -> Self {
+        // The low-level apply API retains its prevalidated-caller contract.
+        let definition = candidate(game, class).expect("recruitment candidate required");
+        let quote = RecruitmentQuote::new(game, actor, definition);
+        let cost = quote.price(rules, game, actor, &payment);
+        let charge = RecruitmentCharge { payment, cost };
+        Self::at_destination(rules, game, actor, class, definition, charge, quote.points)
+            .expect("recruitment destination required")
+    }
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let Self {
+            actor,
+            class,
+            definition,
+            plot,
+            charge: RecruitmentCharge { payment, cost },
+            points_cost,
+        } = self;
+        advance_race(game, class);
+        let player = game.players.get_mut(actor).unwrap();
+        match payment {
+            Payment::Points => {
+                *player
+                    .great_people_points
+                    .entry(class.key().into())
+                    .or_default() -= cost;
+            }
+            Payment::Gold => {
+                player.gold -= cost;
+                player.great_people_points.insert(class.key().into(), 0);
+            }
+            Payment::Faith => {
+                player.faith -= cost;
+                player.great_people_points.insert(class.key().into(), 0);
+            }
+        }
+        let charges = match &definition.ability {
+            Ability::Works(works) => works.len() as u32,
+            Ability::FoundReligion => 0,
+            _ => definition_charges(definition),
+        } + crate::civilization::complete::gp_extra_charges(game, actor, class);
+        let location = if class == Class::Prophet {
+            let def = &rules.units["great_prophet"];
+            let unit = crate::lifecycle::insert_unit(
+                game,
+                Unit {
+                    owner: actor,
+                    kind: "great_prophet".into(),
+                    plot,
+                    hp: 100,
+                    movement: MovementPoints::from_whole(def.movement),
+                    charges: 1,
+                    ..Unit::default()
+                },
+            );
+            PersonLocation::Unit(unit)
+        } else {
+            PersonLocation::OnMap {
+                embarked: false,
+                plot,
+                movement: MovementPoints::ZERO,
+            }
+        };
+        game.systems.culture.claimed.insert(definition.id.clone());
+        let index = game.systems.culture.people.len() as u32;
+        game.systems.culture.people.push(Person {
+            definition: definition.id.clone(),
+            owner: actor,
+            charges,
+            location,
+            activations: 0,
+            charge_grants: BTreeMap::new(),
+        });
+        refresh_people_charge_grants(rules, game, actor);
+        on_recruit(game, actor, definition, points_cost);
+        if class != Class::Prophet {
+            let allowances = person_movement_allowances(rules, game, actor);
+            reset_person_movement(&mut game.systems.culture, index, allowances[class as usize]);
+        }
+        if class == Class::Prophet && remaining_prophets(game) == 1 {
+            let arabia = game
+                .players
+                .iter()
+                .find(|(_, p)| p.alive && p.civilization == "arabia" && p.religion.is_none())
+                .map(|(id, _)| id);
+            if let Some(arabia) = arabia {
+                let _ = grant_person(rules, game, arabia, Class::Prophet);
+            }
+        }
+        reconcile_archaeologists(rules, game);
+        vec!["culture action completed".into()]
+    }
+}
+
 /// A free grant still goes through the recruitment transition and never chooses beliefs.
 pub fn grant_person(
     rules: &Ruleset,
@@ -2334,50 +2524,24 @@ pub fn grant_person(
     actor: PlayerId,
     class: Class,
 ) -> Result<(), String> {
-    let d = candidate(game, class).ok_or("no candidate")?;
-    let price = recruitment_cost(game, actor, d);
-    let old = game
-        .players
-        .get(actor)
-        .ok_or("unknown player")?
-        .great_people_points
-        .get(class.key())
-        .copied();
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .great_people_points
-        .insert(class.key().into(), old.unwrap_or(0).max(price));
-    let cmd = Command::Recruit {
-        class,
-        payment: Payment::Points,
-    };
-    if let Err(error) = validate(rules, game, actor, &cmd) {
-        let points = &mut game.players.get_mut(actor).unwrap().great_people_points;
-        if let Some(old) = old {
-            points.insert(class.key().into(), old);
-        } else {
-            points.remove(class.key());
-        }
-        return Err(error);
+    let definition = candidate(game, class).ok_or("no candidate")?;
+    let player = game.players.get(actor).ok_or("unknown player")?;
+    if !player.alive || player.kind != PlayerKind::Major {
+        return Err("living major required".into());
     }
-    apply(rules, game, actor, cmd);
-    let after = game
-        .players
-        .get(actor)
-        .unwrap()
-        .great_people_points
-        .get(class.key())
-        .copied()
-        .unwrap_or(0);
-    game.players
-        .get_mut(actor)
-        .unwrap()
-        .great_people_points
-        .insert(
-            class.key().into(),
-            after + price - (price - old.unwrap_or(0)).max(0),
-        );
+    if !recruitment_eligible(rules, game, actor, player, class, definition) {
+        return Err(COMMAND_PREREQUISITES.into());
+    }
+    // Keep the banked points while using the race's points cost for recruitment effects.
+    let points_cost = recruitment_cost(game, actor, definition);
+    let charge = RecruitmentCharge {
+        payment: Payment::Points,
+        cost: 0,
+    };
+    let plan =
+        RecruitmentPlan::at_destination(rules, game, actor, class, definition, charge, points_cost)
+            .ok_or(COMMAND_PREREQUISITES)?;
+    plan.apply(rules, game);
     Ok(())
 }
 pub(super) fn space_project(key: &str) -> bool {
@@ -2397,7 +2561,7 @@ pub(super) fn recruitment_cities(player: &Player) -> Vec<CityId> {
     cities
 }
 
-pub(super) fn recruitment_destination(
+fn recruitment_destination(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
