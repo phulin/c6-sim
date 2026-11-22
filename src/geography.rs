@@ -844,14 +844,10 @@ pub fn appeal_value(game: &Game, plot: PlotId) -> i16 {
     let mut marsh_appeal_sources = 0;
     if fixed.is_none() {
         score += i32::from(p.river);
-        if neighbors
-            .iter()
-            .any(|n| water(game.board.get(*n).unwrap().terrain))
-        {
-            score += 1
-        }
         for &n in neighbors {
             let t = game.board.get(n).unwrap();
+            // Coast terrain represents both Coast and Lake tiles.
+            score += i32::from(t.terrain == Terrain::Coast);
             let natural_wonder = natural_wonder_at(game, n);
             // Model Forestry Management as a property of the source tile, including across borders.
             score += i32::from(

@@ -395,6 +395,37 @@ fn appeal_is_pure_and_changes_after_adjacent_development() {
     assert!(appeal(&r, &g, at(&g, 2, 3)) >= 4);
     assert_eq!(appeal(&r, &g, at(&g, 3, 3)), 5);
 }
+
+#[test]
+fn appeal_counts_each_adjacent_saltwater_coast_and_excludes_ocean() {
+    let (rules, mut game, _) = fixture();
+    let plot = at(&game, 5, 5);
+    let ocean = at(&game, 6, 5);
+    game.board.get_mut(ocean).unwrap().terrain = Terrain::Ocean;
+    assert_eq!(appeal(&rules, &game, plot), 0);
+
+    for (q, r, expected) in [(6, 4, 1), (5, 4, 2), (4, 5, 3)] {
+        let coast = at(&game, q, r);
+        game.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
+        assert_eq!(appeal(&rules, &game, plot), expected);
+    }
+}
+
+#[test]
+fn appeal_counts_each_lake_tile_and_stacks_with_the_river_bonus() {
+    let (rules, mut game, _) = fixture();
+    let plot = at(&game, 5, 5);
+    for (q, r, expected) in [(4, 5, 1), (4, 6, 2)] {
+        let lake = at(&game, q, r);
+        game.board.get_mut(lake).unwrap().terrain = Terrain::Coast;
+        assert!(has_freshwater(&game, plot));
+        assert_eq!(appeal(&rules, &game, plot), expected);
+    }
+
+    game.board.get_mut(plot).unwrap().river = true;
+    assert_eq!(appeal(&rules, &game, plot), 3);
+}
+
 #[test]
 fn forestry_management_stacks_after_establishment_and_excludes_improved_sources() {
     use c6_sim::diplomacy::feature_appeal_bonus;
