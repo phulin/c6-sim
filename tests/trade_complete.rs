@@ -1328,6 +1328,12 @@ fn wonder_trade_route_modifiers_validate_only_supported_rule_shapes() {
     assert_eq!(selector.connection, TradeRouteResourceConnection::Physical);
     let counted = RecipientKind::TradeRouteOriginPerResource(selector);
     for (recipient, conditions, operation, valid) in [
+        (
+            RecipientKind::TradeRouteOriginPerDestinationSpecialtyDistrict,
+            Vec::new(),
+            add_gold,
+            false,
+        ),
         (route(Destination), vec![source.clone()], add_science, true),
         (
             route(Destination),
@@ -1510,6 +1516,156 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     district.buildings.set_pillaged("stave_church", false);
     assert_eq!(route_gold(&game), international_base + 600);
     assert_eq!(city_gold(&game), before + route_gold(&game));
+}
+
+#[test]
+fn reform_the_coinage_pays_live_gold_for_foreign_specialty_districts() {
+    use c6_sim::environment::{Age, Dedication, PlayerEra};
+    use c6_sim::production::ConstructionStatus::{Complete, Placed};
+
+    let (rules, mut game, origin, domestic, trader) = fixture(12);
+    let (actor, neighbor) = (PlayerId(0), PlayerId(1));
+    let foreign_plot = PlotId(6);
+    let foreign = city(&mut game, neighbor, foreign_plot);
+    let remembered = game.board.get(foreign_plot).unwrap().clone();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(foreign_plot, remembered);
+    let player = game.players.get_mut(neighbor).unwrap();
+    player.civilization = "russia".into();
+    player.leader = "peter".into();
+
+    game.board.get_mut(PlotId(2)).unwrap().road = c6_sim::RouteTier::Railroad;
+    for (city, owner, plot, kind, construction, pillaged) in [
+        (foreign, neighbor, 3, "encampment", Placed, false),
+        (foreign, neighbor, 5, "campus", Complete, false),
+        (foreign, neighbor, 7, "lavra", Complete, false),
+        (foreign, neighbor, 8, "theater_square", Complete, true),
+        (foreign, neighbor, 9, "aqueduct", Complete, false),
+        (domestic, actor, 10, "commercial_hub", Complete, false),
+    ] {
+        let plot = PlotId(plot);
+        let district = game.districts.insert(District {
+            city,
+            plot,
+            kind: kind.into(),
+            construction,
+            pillaged,
+            ..Default::default()
+        });
+        let city = game.cities.get_mut(city).unwrap();
+        city.districts.push(district);
+        city.territory.insert(plot);
+        let tile = game.board.get_mut(plot).unwrap();
+        tile.owner = Some(owner);
+        tile.district = Some(district);
+    }
+
+    let quote = |rules: &Ruleset, game: &Game, destination| {
+        trade::preview(rules, game, actor, trader, destination)
+            .unwrap()
+            .yields
+    };
+    let base_foreign = quote(&rules, &game, foreign);
+    let base_domestic = quote(&rules, &game, domestic);
+    assert!(base_foreign.gold > 300);
+
+    let dedication = Dedication::ReformTheCoinage;
+    let golden = PlayerEra {
+        age: Age::Golden,
+        dedication: Some(dedication),
+        dedications: [dedication].into(),
+        ..Default::default()
+    };
+    game.systems
+        .environment
+        .eras
+        .insert(neighbor, golden.clone());
+    assert_eq!(quote(&rules, &game, foreign), base_foreign);
+    game.systems.environment.eras.insert(actor, golden);
+    let expected = base_foreign
+        + Yields {
+            gold: 600,
+            ..Yields::ZERO
+        };
+    for (age, foreign_yields) in [
+        (Age::Normal, base_foreign),
+        (Age::Golden, expected),
+        (Age::Heroic, expected),
+    ] {
+        game.systems.environment.eras.get_mut(&actor).unwrap().age = age;
+        assert_eq!(quote(&rules, &game, domestic), base_domestic);
+        assert_eq!(quote(&rules, &game, foreign), foreign_yields);
+    }
+
+    let mut legacy_rules = rules.clone();
+    let mut legacy_game = game.clone();
+    configuration_fixture::neutral_government(
+        &mut legacy_rules,
+        &mut legacy_game,
+        actor,
+        [0, 1, 0, 0],
+    );
+    legacy_game.players.get_mut(actor).unwrap().policies = ["caravansaries".into()].into();
+    let legacy_domestic = quote(&legacy_rules, &legacy_game, domestic).gold;
+    let legacy_foreign = quote(&legacy_rules, &legacy_game, foreign).gold;
+    legacy_rules
+        .policies
+        .get_mut("caravansaries")
+        .unwrap()
+        .effects
+        .push(PolicyEffect::TradeDestinationDistrictGold(125));
+    assert_eq!(
+        quote(&legacy_rules, &legacy_game, domestic).gold,
+        legacy_domestic + 125
+    );
+    assert_eq!(
+        quote(&legacy_rules, &legacy_game, foreign).gold,
+        legacy_foreign + 250
+    );
+
+    let city_gold = |game: &Game| c6_sim::query::city_yields(&rules, game, origin).gold;
+    let before = city_gold(&game);
+    let route = start(&rules, &mut game, trader, foreign);
+    let route_yields =
+        |game: &Game| trade::route_yields(&rules, game, game.trade_routes.get(route).unwrap());
+    assert_eq!(route_yields(&game), expected);
+    assert_eq!(city_gold(&game) - before, expected.gold);
+    let lavra = game.board.get(PlotId(7)).unwrap().district.unwrap();
+    game.districts.get_mut(lavra).unwrap().pillaged = true;
+    assert_eq!(route_yields(&game).gold, expected.gold - 300);
+    game.districts.get_mut(lavra).unwrap().pillaged = false;
+    assert_eq!(route_yields(&game), expected);
+
+    let settle = |mut game: Game, age| {
+        game.systems.environment.eras.get_mut(&actor).unwrap().age = age;
+        let player = game.players.get_mut(actor).unwrap();
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+        let opening_gold = player.gold;
+        let mut sim = Simulator {
+            rules: Arc::new(rules.clone()),
+            game,
+        };
+        for city in [origin, domestic] {
+            sim.execute(
+                actor,
+                EngineCommand::SetProduction {
+                    city,
+                    production: Production::Unit("warrior".into()),
+                },
+            )
+            .unwrap();
+        }
+        sim.execute(actor, EngineCommand::EndTurn).unwrap();
+        sim.game.players.get(actor).unwrap().gold - opening_gold
+    };
+    assert_eq!(
+        settle(game.clone(), Age::Heroic) - settle(game, Age::Normal),
+        expected.gold - base_foreign.gold
+    );
 }
 
 #[test]

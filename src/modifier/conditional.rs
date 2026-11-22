@@ -52,6 +52,8 @@ pub enum RecipientKind {
     TradeRouteOriginPerOperatingDistrict,
     /// Trade Route Gold paid to the origin for each operating building in matching districts.
     TradeRouteOriginPerOperatingBuilding,
+    /// Trade Route Gold paid to the origin for each operating specialty district at the destination.
+    TradeRouteOriginPerDestinationSpecialtyDistrict,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -952,6 +954,14 @@ impl TradeRouteContext {
         self.foreign
     }
 
+    fn matches_relationship(international: bool, condition: &RecipientCondition) -> bool {
+        match condition {
+            RecipientCondition::TradeRoute(TradeRouteCondition::Domestic) => !international,
+            RecipientCondition::TradeRoute(TradeRouteCondition::International) => international,
+            _ => false,
+        }
+    }
+
     fn matches(self, source_city: CityId, condition: &RecipientCondition) -> bool {
         match condition {
             RecipientCondition::TradeRoute(TradeRouteCondition::OriginIsSourceCity) => {
@@ -960,9 +970,7 @@ impl TradeRouteContext {
             RecipientCondition::TradeRoute(TradeRouteCondition::DestinationIsSourceCity) => {
                 self.destination == source_city
             }
-            RecipientCondition::TradeRoute(TradeRouteCondition::Domestic) => !self.foreign,
-            RecipientCondition::TradeRoute(TradeRouteCondition::International) => self.foreign,
-            _ => false,
+            _ => Self::matches_relationship(self.foreign, condition),
         }
     }
 
@@ -1072,6 +1080,49 @@ impl TradeRouteContext {
         }
     }
 
+    pub(crate) fn add_legacy_policy_destination_district_gold(
+        self,
+        rules: &Ruleset,
+        game: &Game,
+        amount: i32,
+        out: &mut Yields,
+    ) {
+        let count = Self::count_destination_specialty_districts(rules, game, self.destination);
+        Self::add_counted_gold(count, [amount], out);
+    }
+
+    pub(crate) fn add_destination_specialty_district_gold_rule(
+        rules: &Ruleset,
+        game: &Game,
+        destination: CityId,
+        international: bool,
+        rule: &Rule,
+        out: &mut Yields,
+    ) {
+        if rule.recipient == RecipientKind::TradeRouteOriginPerDestinationSpecialtyDistrict
+            && rule
+                .conditions
+                .iter()
+                .all(|condition| Self::matches_relationship(international, condition))
+        {
+            let count = Self::count_destination_specialty_districts(rules, game, destination);
+            Self::add_counted_gold_operations(count, &rule.operations, out);
+        }
+    }
+
+    fn count_destination_specialty_districts(
+        rules: &Ruleset,
+        game: &Game,
+        destination: CityId,
+    ) -> i32 {
+        i32::try_from(crate::ordinary_content::specialty_district_count(
+            rules,
+            game,
+            destination,
+        ))
+        .unwrap_or(i32::MAX)
+    }
+
     pub(crate) fn add_counted_gold_rule(
         self,
         rules: &Ruleset,
@@ -1109,7 +1160,11 @@ impl TradeRouteContext {
                 )
             }
         };
-        let amounts = rule.operations.iter().filter_map(|operation| {
+        Self::add_counted_gold_operations(count, &rule.operations, out);
+    }
+
+    fn add_counted_gold_operations(count: i32, operations: &[Operation], out: &mut Yields) {
+        let amounts = operations.iter().filter_map(|operation| {
             if let Operation::Add(Value::Gold(amount)) = *operation {
                 Some(amount)
             } else {

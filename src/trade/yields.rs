@@ -257,17 +257,8 @@ pub(super) fn route_yields_for_viewer(
                 route_context.add_counted_gold_rule(rules, game, rule, &mut out);
             }
             PolicyEffect::TradeDestinationDistrictGold(amount) => {
-                let count = b
-                    .districts
-                    .iter()
-                    .filter_map(|id| game.districts.get(*id))
-                    .filter(|d| {
-                        crate::production::district_operational(d)
-                            && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
-                    })
-                    .count();
-                let count = i32::try_from(count).unwrap_or(i32::MAX);
-                out.gold = out.gold.saturating_add(amount.saturating_mul(count));
+                route_context
+                    .add_legacy_policy_destination_district_gold(rules, game, *amount, &mut out);
             }
             _ => {}
         }

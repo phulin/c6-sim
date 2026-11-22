@@ -1150,6 +1150,11 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
     let source = match rule.recipient {
         RecipientKind::TradeRoute(_) => Some(TradeRoute(DestinationIsSourceCity)),
         RecipientKind::TradeRouteOriginPerResource(_) => Some(TradeRoute(OriginIsSourceCity)),
+        RecipientKind::TradeRouteOriginPerDestinationSpecialtyDistrict => {
+            return Err(
+                "destination specialty district Trade Route modifier requires a Dedication".into(),
+            );
+        }
         _ => None,
     };
     if let Some(source) = source {

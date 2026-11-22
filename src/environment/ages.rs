@@ -1,9 +1,11 @@
 use super::*;
 use crate::modifier::{
     DistrictYieldChannel, DistrictYieldModifier, DistrictYieldOperation, DistrictYieldRecipient,
+    Operation, RecipientCondition, RecipientKind, Rule, TradeRouteCondition, TradeRouteContext,
     Value, city_district_yields,
 };
 use crate::rules::Domain;
+use std::sync::LazyLock;
 
 const GOLDEN_DISTRICT_YIELDS: [(Dedication, DistrictYieldModifier); 3] = [
     (
@@ -118,26 +120,30 @@ pub fn dedication_trade_yields(
     actor: PlayerId,
     destination: CityId,
 ) -> Yields {
+    static REFORM_THE_COINAGE: LazyLock<Rule> = LazyLock::new(|| Rule {
+        recipient: RecipientKind::TradeRouteOriginPerDestinationSpecialtyDistrict,
+        conditions: vec![RecipientCondition::TradeRoute(
+            TradeRouteCondition::International,
+        )],
+        operations: vec![Operation::Add(Value::Gold(300))],
+    });
+
     if !golden_dedication(game, actor, Dedication::ReformTheCoinage) {
         return Yields::ZERO;
     }
-    let Some(c) = game.cities.get(destination).filter(|c| c.owner != actor) else {
+    let Some(city) = game.cities.get(destination) else {
         return Yields::ZERO;
     };
-    let districts = game
-        .districts
-        .iter()
-        .filter(|(_, d)| {
-            d.city == destination
-                && crate::production::district_operational(d)
-                && rules.districts.get(&d.kind).is_some_and(|d| d.specialty)
-        })
-        .count() as i32;
-    let _ = c;
-    Yields {
-        gold: districts * 300,
-        ..Yields::ZERO
-    }
+    let mut out = Yields::ZERO;
+    TradeRouteContext::add_destination_specialty_district_gold_rule(
+        rules,
+        game,
+        destination,
+        city.owner != actor,
+        &REFORM_THE_COINAGE,
+        &mut out,
+    );
+    out
 }
 pub fn trader_plunder_immune(game: &Game, actor: PlayerId) -> bool {
     golden_dedication(game, actor, Dedication::ReformTheCoinage)

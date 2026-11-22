@@ -1739,14 +1739,20 @@ fn later_dedication_production_and_trade_benefits_use_actual_targets() {
     let foreign = g.cities.insert(City {
         owner: other,
         plot,
+        territory: [plot].into(),
         ..Default::default()
     });
-    g.districts.insert(District {
+    let campus = g.districts.insert(District {
         city: foreign,
         kind: "campus".into(),
         plot,
         ..Default::default()
     });
+    g.cities.get_mut(foreign).unwrap().districts.push(campus);
+    let tile = g.board.get_mut(plot).unwrap();
+    tile.owner = Some(other);
+    tile.city = Some(foreign);
+    tile.district = Some(campus);
     let e = g.systems.environment.eras.get_mut(&p).unwrap();
     e.age = Age::Golden;
     e.dedications = [
