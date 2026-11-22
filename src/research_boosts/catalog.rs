@@ -262,6 +262,20 @@ fn entries(kind: ResearchKind) -> &'static [Entry] {
     }
 }
 
+/// Ordinary and external-only conditions both have a stock Boost row.
+pub(crate) fn stock_boost_percent(kind: ResearchKind, key: &str) -> Option<i32> {
+    let catalog = entries(kind);
+    let index = catalog.binary_search_by(|entry| entry.0.cmp(key)).ok()?;
+    if matches!(catalog[index].1, Condition::Unavailable(_)) {
+        return None;
+    }
+    Some(if kind.is_civic() && key == "near_future_governance" {
+        90
+    } else {
+        40
+    })
+}
+
 pub fn condition(key: &str, civic: bool) -> Condition {
     let entries = entries(ResearchKind::from_civic(civic));
     match entries.binary_search_by(|entry| entry.0.cmp(key)) {

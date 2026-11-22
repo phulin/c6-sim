@@ -13,6 +13,8 @@ mod research_catch_up;
 mod research_completion_rewards;
 #[path = "../research_progress.rs"]
 mod research_progress;
+#[path = "../research_team_sharing.rs"]
+mod research_team_sharing;
 #[path = "../scientist_activation_sites.rs"]
 mod scientist_activation_sites;
 #[path = "../space_race.rs"]

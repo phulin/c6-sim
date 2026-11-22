@@ -323,6 +323,7 @@ pub fn grant_research(
             }
         }
     }
+    crate::research::share_completion_boost(rules, game, actor, key, kind);
     emit_game_event(
         game,
         GameEvent::ResearchCompleted {

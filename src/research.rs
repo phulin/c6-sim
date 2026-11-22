@@ -414,6 +414,49 @@ pub(crate) fn credit_yields(
         .expect("valid civic track");
 }
 
+/// Share from the research publisher before it queues the donor's completion.
+/// A teammate can finish the same item and publish their completion here.
+pub(crate) fn share_completion_boost(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    kind: ResearchKind,
+) {
+    let Some(team) = game.players.get(actor).and_then(|p| p.team) else {
+        return;
+    };
+    let Some(price) = full_cost(rules, game, kind, key) else {
+        return;
+    };
+    let row_percent = crate::research_boosts::catalog::stock_boost_percent(kind, key);
+    let teammates: Vec<_> = game
+        .players
+        .iter()
+        .filter(|&(id, p)| {
+            id != actor && p.alive && p.kind == PlayerKind::Major && p.team == Some(team)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for teammate in teammates {
+        grant_boost_at_price(
+            rules,
+            game,
+            teammate,
+            key,
+            kind,
+            price,
+            BoostSource::Team(row_percent),
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum BoostSource {
+    Explicit,
+    Team(Option<i32>),
+}
+
 /// Credit an item's one-time Eureka or Inspiration. Credit is capped by the
 /// current remaining price and can never transfer to another item.
 pub fn grant_boost(
@@ -424,33 +467,64 @@ pub fn grant_boost(
     kind: ResearchKind,
 ) -> Result<bool, String> {
     let price = full_cost(rules, game, kind, key).ok_or("unknown research")?;
-    let player = game.players.get(actor).ok_or("unknown player")?;
-    if !kind.can_receive_boost(player, key) {
-        return Ok(false);
+    game.players.get(actor).ok_or("unknown player")?;
+    Ok(grant_boost_at_price(
+        rules,
+        game,
+        actor,
+        key,
+        kind,
+        price,
+        BoostSource::Explicit,
+    ))
+}
+
+fn grant_boost_at_price(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    key: &str,
+    kind: ResearchKind,
+    price: i32,
+    source: BoostSource,
+) -> bool {
+    let player = game.players.get(actor).unwrap();
+    let eligible = match source {
+        BoostSource::Explicit => kind.can_receive_boost(player, key),
+        BoostSource::Team(_) => !kind.completed(player, key) && !kind.boosted(player, key),
+    };
+    if !eligible {
+        return false;
     }
     let civic = kind.is_civic();
-    let base = crate::civilization::research_boost_percent(rules, player, civic);
-    let percent = if civic && key == "near_future_governance" {
-        base + 50
-    } else {
-        base
-    };
-    let percent =
-        (percent + crate::environment::research_boost_bonus(game, actor, civic)).clamp(0, 100);
+    let remaining = remaining_at_price(player, kind, key, price);
+    let available =
+        matches!(source, BoostSource::Team(_)) || kind.available(rules, game, player, key);
     let babylon = !civic
         && crate::civilization::traits::has(
             rules,
             player,
             crate::civilization::traits::Trait::EnumaAnuEnlil,
         );
-    let available = kind.available(rules, game, player, key);
-    let remaining = remaining_at_price(player, kind, key, price);
-    let credit = ((i64::from(price) * i64::from(percent) / 100) as i32).min(remaining);
+    let bonus = crate::civilization::research_boost_percent(rules, player, civic) - 40
+        + crate::environment::research_boost_bonus(game, actor, civic);
     let player = game.players.get_mut(actor).unwrap();
     match kind {
         ResearchKind::Technology => player.boosted_techs.insert(key.into()),
         ResearchKind::Civic => player.boosted_civics.insert(key.into()),
     };
+    let credit = match source {
+        BoostSource::Explicit => {
+            let base =
+                crate::research_boosts::catalog::stock_boost_percent(kind, key).unwrap_or(40);
+            let percent = (base + bonus).clamp(0, 100);
+            (i64::from(price) * i64::from(percent) / 100) as i32
+        }
+        BoostSource::Team(Some(percent)) => team_boost_credit(price, percent, bonus),
+        // The trigger is recorded even when the research has no Boost row.
+        BoostSource::Team(None) => return true,
+    }
+    .min(remaining);
     crate::diplomacy::on_quest_research_boosted(rules, game, actor, key, civic);
     let player = game.players.get_mut(actor).unwrap();
     if credit > 0 && !babylon {
@@ -465,9 +539,22 @@ pub fn grant_boost(
     }
     crate::environment::research_boosted(game, actor, key, civic);
     if babylon || (available && credit == remaining) {
-        crate::engine::grant_research(rules, game, actor, key, civic)?;
+        crate::engine::grant_research(rules, game, actor, key, civic)
+            .expect("boost completes a known, unfinished item");
     }
-    Ok(true)
+    true
+}
+
+fn team_boost_credit(price: i32, percent: i32, bonus: i32) -> i32 {
+    let whole_price = i64::from(price / 100);
+    if whole_price == 0 {
+        return 0;
+    }
+    let base_grant = whole_price * i64::from(percent) / 100;
+    // Native converts the base grant back into a fraction with eight fractional bits.
+    let fraction = 256 * base_grant / whole_price;
+    let whole_credit = whole_price * (100 * fraction + 256 * i64::from(bonus)) / (256 * 100);
+    (whole_credit * 100).clamp(0, i64::from(price)) as i32
 }
 
 pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> Result<(), String> {
@@ -478,9 +565,6 @@ pub(crate) fn validate_player(rules: &Ruleset, game: &Game, player: &Player) -> 
         }
         if track.additional_completions > 0 && !kind.completed(player, kind.repeatable_key()) {
             return Err("repeat completions require a first discovery".into());
-        }
-        if kind.boosted(player, kind.repeatable_key()) {
-            return Err("repeatable research cannot be boosted".into());
         }
         if let Some(key) = &track.selected
             && !kind.available(rules, game, player, key)

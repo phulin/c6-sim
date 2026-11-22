@@ -16,6 +16,8 @@ First completion awards the Envoys and Governor Titles listed in the stock compl
 
 One-time boosts apply to their named item even when it is paused. The ordinary amount is 40% of the current full price before civilization and dedication bonuses. A boost can finish an eligible item, and some explicit abilities can grant the full discovery. No excess boost credit becomes banked income. Conditions use current map and ownership facts or persistent events such as building, killing, meeting, founding and trading. Installed triggers include ordinary alliance, Casus Belli and Rock Band requirements. Use the [boost catalog](../src/research_boosts/catalog.rs) for the executable conditions. [Boost reference](https://civilization.fandom.com/wiki/Boost_(Civ6))
 
+Completing an item shares its one-time boost with each other living major civilization on the same explicit team. Team sharing works before contact and can finish even an unselected item whose prerequisites are still missing. The shared credit uses whole Science or Culture points, with the base grant converted to a fraction in increments of 1/256 before recipient modifiers are applied. On Standard speed, an ordinary teammate receives 19 Science for the 50-Science Archery Eureka. If an item lacks a stock boost entry, team sharing records its trigger and awards zero progress. When a shared boost finishes research, that teammate's completion is published before the original completion.
+
 State Workforce requires a completed specialty district. Eligible districts include the Campus and unique specialty districts such as the Lavra. [State Workforce Civilopedia](https://www.civilopedia.net/en-US/gathering-storm/civics/civic_state_workforce/)
 
 ## Future Era
