@@ -576,7 +576,7 @@ fn observed_primitives_follow_authoritative_obligation_priorities() {
 }
 
 #[test]
-fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives() {
+fn end_turn_expires_old_opportunity_and_incoming_completion_opens_new_one() {
     let mut r = rules();
     r.governments.get_mut("gov_a").unwrap().requirements.civic = Some("foreign_trade".into());
     r.governments.get_mut("gov_b").unwrap().requirements.civic = Some("craftsmanship".into());
@@ -616,7 +616,7 @@ fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives()
     let other = s.game.active_player;
     s.execute(other, Command::EndTurn).unwrap();
     assert_eq!(s.game.active_player, A);
-    // Actual culture accrual completes a nearly funded civic during outgoing settlement.
+    // A nearly funded civic completes when its owner next receives Culture.
     let cost = c6_sim::research::full_cost(
         &s.rules,
         &s.game,
@@ -632,18 +632,12 @@ fn successful_endturn_expires_old_opportunity_and_outgoing_completion_survives()
         .investments
         .insert("craftsmanship".into(), cost - 1);
     s.execute(A, Command::EndTurn).unwrap();
-    assert!(
-        s.game
-            .players
-            .get(A)
-            .unwrap()
-            .civics
-            .contains("craftsmanship")
-    );
-    assert!(s.game.players.get(A).unwrap().free_configuration);
+    assert!(!s.game.players.get(A).unwrap().civics.contains("craftsmanship"));
+    assert!(!s.game.players.get(A).unwrap().free_configuration);
     let other = s.game.active_player;
     s.execute(other, Command::EndTurn).unwrap();
     assert_eq!(s.game.active_player, A);
+    assert!(s.game.players.get(A).unwrap().civics.contains("craftsmanship"));
     assert!(s.game.players.get(A).unwrap().free_configuration);
     set(&mut s, &["m2", "e1"]);
     for (destination, price) in [("gov_a", 11_500), ("gov_b", 0)] {

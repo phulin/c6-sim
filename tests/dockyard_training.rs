@@ -359,8 +359,8 @@ fn loyalty_uses_city_continent_current_capital_operation_capture_and_snapshot() 
     control.districts.get_mut(district).unwrap().pillaged = true;
     sim.game.cities.get_mut(city).unwrap().loyalty = 40;
     control.cities.get_mut(city).unwrap().loyalty = 40;
-    diplomacy::on_round(&sim.rules, &mut sim.game);
-    diplomacy::on_round(&sim.rules, &mut control);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut control, city);
     assert_eq!(
         sim.game.cities.get(city).unwrap().loyalty,
         control.cities.get(city).unwrap().loyalty + 4

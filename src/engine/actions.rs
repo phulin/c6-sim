@@ -199,7 +199,10 @@ pub(super) struct AppliedAction {
 
 pub(super) enum CompletionPlacement {
     Default,
-    Unit(query::construction::UnitDeployment),
+    Unit {
+        deployment: query::construction::UnitDeployment,
+        defer_citizens: bool,
+    },
     PurchasedDistrict(query::construction::DistrictPurchaseSite),
 }
 
@@ -462,15 +465,16 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                     if rules.units[key.as_str()].class == crate::rules::UnitClass::Religious {
                         return Err("use Religion::Purchase for religious units".into());
                     }
-                    CompletionPlacement::Unit(
-                        query::construction::truth_unit_recruitment(
+                    CompletionPlacement::Unit {
+                        deployment: query::construction::truth_unit_recruitment(
                             rules,
                             game,
                             *city,
                             key.as_str(),
                         )
                         .ok_or("no room for purchased unit")?,
-                    )
+                        defer_citizens: false,
+                    }
                 } else {
                     CompletionPlacement::Default
                 };
@@ -1005,8 +1009,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
         }
         Command::System(cmd) => crate::systems::validate(rules, game, actor, cmd),
         Command::EndTurn => {
-            let round = super::turn::end_turn_may_reach_round(game, actor);
-            crate::captured_infrastructure::preflight_end_turn(rules, game, round)?;
+            super::turn::preflight_end_turn(rules, game, actor)?;
             require(
                 observed_obligations.map_or_else(
                     || obligations(rules, game, actor).is_empty(),
@@ -2349,6 +2352,13 @@ pub(super) fn complete_production(
             events.push(format!("City {} completed repair", city.0));
         }
         Production::Unit(k) => {
+            let CompletionPlacement::Unit {
+                deployment,
+                defer_citizens,
+            } = placement
+            else {
+                unreachable!("unit completion requires a prepared deployment");
+            };
             if rules.units[k.as_str()].can_found
                 && crate::diplomacy::settler_consumes_population(game, city)
             {
@@ -2359,12 +2369,11 @@ pub(super) fn complete_production(
                     .population
                     .saturating_sub(1)
                     .max(1);
-                assign_citizens(rules, game, city);
+                if !defer_citizens {
+                    assign_citizens(rules, game, city);
+                }
                 normalize_followers(game, city);
             }
-            let CompletionPlacement::Unit(deployment) = placement else {
-                unreachable!("unit completion requires a prepared deployment");
-            };
             let unit = spawn_unit_with_origin(
                 rules,
                 game,
@@ -2403,7 +2412,7 @@ pub(super) fn complete_production(
                     crate::production::placed_district(game, city, &kind, plot)
                         .expect("district production requires a placed site"),
                 ),
-                CompletionPlacement::Unit(_) => unreachable!("district cannot deploy a unit"),
+                CompletionPlacement::Unit { .. } => unreachable!("district cannot deploy a unit"),
             };
             let id = match site {
                 DistrictPurchaseSite::Placed(id) => {

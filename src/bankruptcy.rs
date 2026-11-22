@@ -54,7 +54,7 @@ pub(crate) fn record_installment(game: &mut Game, actor: PlayerId, amount: i64) 
     *net = net.saturating_add(amount);
 }
 
-/// Run once after all outgoing activation upkeep and semantic callbacks.
+/// Run once after the incoming economy and its semantic effects settle.
 pub(crate) fn settle(
     rules: &Ruleset,
     game: &mut Game,

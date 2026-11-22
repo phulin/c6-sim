@@ -658,6 +658,7 @@ fn defeated_placed_encampment_round_trips_and_can_finish_construction() {
     let progress = production::progress(&loaded.game, city);
     production::add(&loaded.rules, &mut loaded.game, city, cost - progress).unwrap();
     finish_activation(&mut loaded);
+    finish_activation(&mut loaded);
     assert_eq!(view(&loaded, site).inner_hp, 20);
     assert_eq!(view(&loaded, site).last_attack_round, Some(round));
     assert!(production::district_operational(
@@ -1213,14 +1214,17 @@ fn real_turn_production_repairs_gradually_pauses_and_completes_once() {
     s.execute(PlayerId(1), repair(c)).unwrap();
     let before = f::missing(&s.rules, &s.game, c);
     finish_activation(&mut s);
-    let after = f::missing(&s.rules, &s.game, c);
-    assert!(after > 0 && after < before, "before{before} after{after}");
-    f::record_attack(&mut s.game, S::District(d));
     while s.game.active_player != PlayerId(1) {
         finish_activation(&mut s);
     }
+    let after = f::missing(&s.rules, &s.game, c);
+    assert!(after > 0 && after < before, "before{before} after{after}");
+    f::record_attack(&mut s.game, S::District(d));
     let before_pause = f::missing(&s.rules, &s.game, c);
     finish_activation(&mut s);
+    while s.game.active_player != PlayerId(1) {
+        finish_activation(&mut s);
+    }
     assert_eq!(f::missing(&s.rules, &s.game, c), before_pause);
     for _ in 0..60 {
         if f::missing(&s.rules, &s.game, c) == 0 {

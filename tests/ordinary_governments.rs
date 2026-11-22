@@ -1172,8 +1172,8 @@ fn government_and_legacy_membership_stay_distinct() {
         Production::Building("intelligence_agency".into()),
     );
     end(&mut s);
-    assert!(s.game.systems.ordinary_content.legacy_cards[&PlayerId(0)].contains("gov_monarchy"));
     end(&mut s);
+    assert!(s.game.systems.ordinary_content.legacy_cards[&PlayerId(0)].contains("gov_monarchy"));
     assert!(
         s.execute(
             PlayerId(0),

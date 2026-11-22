@@ -72,6 +72,14 @@ pub(crate) fn validate_automatic_transfer_state(
     rules: &Ruleset,
     game: &Game,
 ) -> Result<(), String> {
+    validate_automatic_transfers(rules, game, None)
+}
+
+fn validate_automatic_transfers(
+    rules: &Ruleset,
+    game: &Game,
+    owner: Option<PlayerId>,
+) -> Result<(), String> {
     let fallback = Player {
         kind: PlayerKind::FreeCities,
         alive: true,
@@ -99,10 +107,11 @@ pub(crate) fn validate_automatic_transfer_state(
         }
     }
     for (city, state) in game.cities.iter() {
-        if game
-            .players
-            .get(state.owner)
-            .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
+        if owner.is_none_or(|owner| state.owner == owner)
+            && game
+                .players
+                .get(state.owner)
+                .is_some_and(|p| matches!(p.kind, PlayerKind::Major | PlayerKind::CityState))
         {
             prepare_validated(rules, game, city, free)
                 .map_err(|error| format!("unsupported automatic city transfer: {error}"))?;
@@ -110,12 +119,13 @@ pub(crate) fn validate_automatic_transfer_state(
     }
     Ok(())
 }
-pub(crate) fn preflight_end_turn(rules: &Ruleset, game: &Game, round: bool) -> Result<(), String> {
-    if !round {
-        return Ok(());
-    }
+pub(crate) fn preflight_end_turn(
+    rules: &Ruleset,
+    game: &Game,
+    owner: Option<PlayerId>,
+) -> Result<(), String> {
     infrastructure::validate_rules(rules)?;
-    validate_automatic_transfer_state(rules, game)
+    validate_automatic_transfers(rules, game, owner)
 }
 /// Pure preflight, shared by command admission and the direct transfer helper.
 pub(crate) fn prepare(

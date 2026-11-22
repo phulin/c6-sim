@@ -184,7 +184,7 @@ pub fn complete_city_production(
     city: CityId,
     trace: &mut Vec<String>,
 ) -> bool {
-    let result = resolve_city_production(rules, game, city, trace);
+    let result = resolve_city_production(rules, game, city, false, trace);
     if result == ProductionResolution::NotReady {
         // Direct production credits can finish outer-defense recovery in place.
         crate::production::advance_queue(rules, game, city);
@@ -204,6 +204,7 @@ fn resolve_city_production(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
+    defer_citizens: bool,
     trace: &mut Vec<String>,
 ) -> ProductionResolution {
     let Some(item) = game.cities.get(city).and_then(|c| c.production.clone()) else {
@@ -239,7 +240,10 @@ fn resolve_city_production(
         else {
             return ProductionResolution::DeploymentBlocked;
         };
-        actions::CompletionPlacement::Unit(deployment)
+        actions::CompletionPlacement::Unit {
+            deployment,
+            defer_citizens,
+        }
     } else {
         actions::CompletionPlacement::Default
     };

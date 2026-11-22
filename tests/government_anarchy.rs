@@ -123,13 +123,18 @@ fn new_adoptions_and_repeated_returns_are_speed_independent() {
             assert_eq!(
                 phase(&s),
                 &GovernmentPhase::Anarchy {
-                    remaining_owner_settlements: left
+                    remaining_owner_settlements: left + 1
                 }
             );
             assert_eq!(s.game.active_player, PlayerId(1));
             end(&mut s);
             if left > 0 {
-                assert!(s.game.players.get(PlayerId(0)).unwrap().in_anarchy());
+                assert_eq!(
+                    phase(&s),
+                    &GovernmentPhase::Anarchy {
+                        remaining_owner_settlements: left
+                    }
+                );
             }
         }
         assert_eq!(phase(&s), &GovernmentPhase::Stable);
@@ -191,7 +196,7 @@ fn full_last_settlement_economy_progress_and_next_activation_boundary() {
         assert_eq!(
             phase(&s),
             &GovernmentPhase::Anarchy {
-                remaining_owner_settlements: left
+                remaining_owner_settlements: left + 1
             }
         );
         let frozen = query::city_yields(&s.rules, &s.game, city);
@@ -446,6 +451,8 @@ fn maintenance_strategic_upkeep_and_stored_investments_survive() {
     return_chiefdom(&mut s);
     let gold = s.game.players.get(actor).unwrap().gold;
     let maintenance = c6_sim::unit_economy::total_gold_maintenance(&s.rules, &s.game, actor);
+    end(&mut s);
+    assert_eq!(s.game.players.get(actor).unwrap().gold, gold);
     end(&mut s);
     let p = s.game.players.get(actor).unwrap();
     assert_eq!(p.gold, gold - maintenance);

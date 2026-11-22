@@ -335,7 +335,7 @@ fn automated_workforce_applies_project_output_amenities_and_loyalty() {
         ),
         20
     );
-    diplomacy::on_round(&sim.rules, &mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     assert_eq!(
         sim.game.cities.get(city).unwrap().loyalty,
         40 + loyalty.total()

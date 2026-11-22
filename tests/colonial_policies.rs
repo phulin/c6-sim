@@ -198,7 +198,7 @@ fn stock_cards_external_configuration_scope_live_queries_and_purity() {
 
 #[test]
 fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
-    let (mut sim, [home, overseas, _]) = fixture();
+    let (mut sim, [home, overseas, other]) = fixture();
     production_order(
         &mut sim,
         home,
@@ -235,7 +235,7 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
             game: sim.game.clone(),
         };
         let opening = production::progress(&settlement.game, overseas);
-        settlement.execute(A, Command::EndTurn).unwrap();
+        end_owner_cycle(&mut settlement, other);
         assert_eq!(
             production::progress(&settlement.game, overseas) - opening,
             city * 150 / 100
@@ -264,8 +264,8 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
         .iter()
         .map(|id| query::city_yields(&sim.rules, &sim.game, *id).gold)
         .sum::<i32>();
-    // EndTurn settles the process through the ordinary city-yield conversion, without banking it.
-    sim.execute(A, Command::EndTurn).unwrap();
+    // The incoming economy settles the process through the ordinary city-yield conversion.
+    end_owner_cycle(&mut sim, other);
     assert_eq!(production::progress(&sim.game, overseas), before);
     assert_eq!(
         sim.game.players.get(A).unwrap().gold,
@@ -273,8 +273,21 @@ fn unit_nonunit_and_continuous_process_compose_city_then_item_rates_once() {
     );
 }
 
+fn end_owner_cycle(sim: &mut Simulator, other: CityId) {
+    sim.execute(A, Command::EndTurn).unwrap();
+    sim.execute(
+        B,
+        Command::SetProduction {
+            city: other,
+            production: Production::Project("fixture_project".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(B, Command::EndTurn).unwrap();
+}
+
 #[test]
-fn outgoing_production_and_round_loyalty_settle_once() {
+fn incoming_production_and_loyalty_settle_once() {
     let (mut sim, [home, overseas, other]) = fixture();
     slot(&mut sim, CARDS);
     for city in [home, overseas] {
@@ -285,9 +298,8 @@ fn outgoing_production_and_round_loyalty_settle_once() {
         );
     }
     let before = production::progress(&sim.game, overseas);
-    let expected = query::city_yields(&sim.rules, &sim.game, overseas).production;
     sim.execute(A, Command::EndTurn).unwrap();
-    assert_eq!(production::progress(&sim.game, overseas) - before, expected);
+    assert_eq!(production::progress(&sim.game, overseas), before);
     assert_eq!(sim.game.cities.get(overseas).unwrap().loyalty, 77);
     sim.execute(
         B,
@@ -297,11 +309,13 @@ fn outgoing_production_and_round_loyalty_settle_once() {
         },
     )
     .unwrap();
-    // Choose a below-cap canonical state immediately before the round's loyalty update.
+    // Choose a below-cap Loyalty value immediately before its owner's activation.
     sim.game.cities.get_mut(overseas).unwrap().loyalty = 60;
+    let expected = query::city_yields(&sim.rules, &sim.game, overseas).production;
     let delta = loyalty_change(&sim.rules, &sim.game, overseas);
     assert_eq!(loyalty_breakdown(&sim.rules, &sim.game, overseas).policy, 3);
     sim.execute(B, Command::EndTurn).unwrap();
+    assert_eq!(production::progress(&sim.game, overseas) - before, expected);
     assert_eq!(
         sim.game.cities.get(overseas).unwrap().loyalty,
         (60 + delta).clamp(0, 100)

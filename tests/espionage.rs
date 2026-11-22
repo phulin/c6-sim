@@ -1636,7 +1636,7 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
         let delta = diplomacy::loyalty_change(&rules, &game, target);
         assert_eq!(delta.signum(), sign);
         game.turn += 1;
-        diplomacy::on_round(&rules, &mut game);
+        diplomacy::settle_city_loyalty(&rules, &mut game, target);
         let city = game.cities.get(target).unwrap();
         assert_eq!((city.owner, city.loyalty), (host, delta));
         assert!(!game.systems.diplomacy.defections.contains_key(&target));
@@ -1651,7 +1651,7 @@ fn foment_unrest_at_zero_holds_with_nonnegative_loyalty_change() {
             game.cities.get_mut(home).unwrap().population = 30;
             assert!(diplomacy::loyalty_change(&rules, &game, target) < 0);
             game.turn += 1;
-            diplomacy::on_round(&rules, &mut game);
+            diplomacy::settle_city_loyalty(&rules, &mut game, target);
             let owner = game.cities.get(target).unwrap().owner;
             assert_eq!(
                 game.players.get(owner).unwrap().kind,

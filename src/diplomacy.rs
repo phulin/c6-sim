@@ -1368,7 +1368,7 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         }
     }
     align_city_state_wars(game);
-    events.extend(advance_loyalty(rules, game));
+    heal_moksha_units(game);
     events
 }
 struct CityStateRegistration {

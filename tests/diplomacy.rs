@@ -358,13 +358,13 @@ fn rebellion_preserves_city_and_district_identity_then_defection_is_external() {
     game.cities.get_mut(weak).unwrap().districts.push(district);
     game.cities.get_mut(weak).unwrap().loyalty = 1;
     assert!(d::loyalty_change(&rules, &game, weak) < 0);
-    d::on_round(&rules, &mut game);
+    d::settle_city_loyalty(&rules, &mut game, weak);
     let free = game.cities.get(weak).unwrap().owner;
     assert_eq!(game.players.get(free).unwrap().kind, PlayerKind::FreeCities);
     assert_eq!(game.cities.get(weak).unwrap().districts, vec![district]);
     assert_eq!(game.districts.get(district).unwrap().city, weak);
     game.cities.get_mut(weak).unwrap().loyalty = 0;
-    d::on_round(&rules, &mut game);
+    d::settle_city_loyalty(&rules, &mut game, weak);
     assert_eq!(game.systems.diplomacy.defections.get(&weak).map(|i| i.recipient), Some(b));
     assert_eq!(game.cities.get(weak).unwrap().owner, free);
     act(

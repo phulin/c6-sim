@@ -59,8 +59,8 @@ fn revolt_deploys_two_generic_melee_units_from_the_previous_owners_technology() 
     let turn = sim.game.turn;
     let mut replay: Game =
         serde_json::from_str(&serde_json::to_string(&sim.game).unwrap()).unwrap();
-    diplomacy::on_round(&sim.rules, &mut replay);
-    diplomacy::on_round(&sim.rules, &mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut replay, city);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let spawned = defenders(&sim.game, city);
     assert_eq!(
         spawned
@@ -75,13 +75,13 @@ fn revolt_deploys_two_generic_melee_units_from_the_previous_owners_technology() 
     assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 100);
     let ids: Vec<_> = spawned.iter().map(|&(id, ..)| id).collect();
 
-    diplomacy::on_round(&sim.rules, &mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let spawned = defenders(&sim.game, city);
     assert_eq!(spawned.iter().map(|&(id, ..)| id).collect::<Vec<_>>(), ids);
 
     let free_cities = sim.game.cities.get(city).unwrap().owner;
     sim.game.cities.get_mut(city).unwrap().loyalty = 1;
-    diplomacy::on_round(&sim.rules, &mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let intent = sim.game.systems.diplomacy.defections[&city];
     assert_eq!(intent.kind, DefectionKind::FreeCity);
     let command = Command::RespondDefection { city, accept: true };
@@ -106,7 +106,7 @@ fn crowded_revolt_uses_only_legal_owned_land_and_allows_fewer_defenders() {
             let tile = sim.game.board.get(plot).unwrap();
             tile.terrain == Terrain::Grassland && tile.owner.is_none()
         }));
-        diplomacy::on_round(&sim.rules, &mut sim.game);
+        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
 
         let spawned = defenders(&sim.game, city);
         assert_eq!(spawned.len(), usize::from(terrain == Terrain::Grassland));
@@ -124,7 +124,7 @@ fn court_of_love_spawns_only_when_the_offer_falls_back_to_rebellion() {
         let challenger = sim.game.players.get_mut(CHALLENGER).unwrap();
         challenger.civilization = "france".into();
         challenger.leader = "eleanor".into();
-        diplomacy::on_round(&sim.rules, &mut sim.game);
+        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
         assert_eq!(
             sim.game.systems.diplomacy.defections[&city].kind,
             DefectionKind::CourtOfLove
@@ -136,7 +136,7 @@ fn court_of_love_spawns_only_when_the_offer_falls_back_to_rebellion() {
             diplomacy::apply(&sim.rules, &mut sim.game, CHALLENGER, command);
         } else {
             sim.game.players.get_mut(CHALLENGER).unwrap().leader = "catherine_de_medici".into();
-            diplomacy::on_round(&sim.rules, &mut sim.game);
+            diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
         }
 
         if response == Some(true) {
@@ -188,7 +188,7 @@ fn successful_foment_unrest_deploys_defenders_at_loyalty_settlement() {
     assert_eq!(sim.game.rng, expected_rng);
 
     sim.game.turn += 1;
-    diplomacy::on_round(&sim.rules, &mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let spawned = defenders(&sim.game, city);
     assert_eq!(spawned.len(), 2);
     assert_eq!(spawned[0].2, center);

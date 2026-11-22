@@ -167,6 +167,12 @@ fn production_research_growth_and_snapshot_resume() {
     let b = resumed.execute(actor, Command::EndTurn).unwrap();
     assert_eq!(a.events, b.events);
     assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
+    assert_eq!(s.game.units.len(), count);
+    assert_eq!(c6_sim::production::progress(&s.game, city), cost);
+    let a = finish_other_opening(&mut s);
+    let b = finish_other_opening(&mut resumed);
+    assert_eq!(a.events, b.events);
+    assert_eq!(s.snapshot_json().unwrap(), resumed.snapshot_json().unwrap());
     assert_eq!(s.game.units.len(), count + 1);
     assert!(
         s.game
@@ -177,7 +183,26 @@ fn production_research_growth_and_snapshot_resume() {
             .contains("pottery")
     );
     assert!(s.game.cities.get(city).unwrap().production.is_none());
-    assert_ne!(s.game.active_player, actor);
+    assert_eq!(s.game.active_player, actor);
+}
+
+fn finish_other_opening(s: &mut Simulator) -> Report {
+    let actor = PlayerId(1);
+    s.execute(
+        actor,
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+    )
+    .unwrap();
+    s.execute(
+        actor,
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+    )
+    .unwrap();
+    s.execute(actor, Command::EndTurn).unwrap()
 }
 #[test]
 fn combat_draws_only_gameplay_rng_and_replays() {
@@ -303,6 +328,7 @@ fn wonder_completion_occupies_a_typed_plot_and_blocks_redevelopment() {
     )
     .unwrap();
     s.execute(actor, Command::EndTurn).unwrap();
+    finish_other_opening(&mut s);
     assert_eq!(vegetation_fixture::removed(&s.game), cleared_before + 1);
     let tile = s.game.board.get(plot).unwrap();
     assert_eq!(tile.wonder.as_deref(), Some("pyramids"));

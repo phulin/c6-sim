@@ -720,7 +720,7 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
     assert_eq!(owner.loyalty[&six].total(), 0);
     assert!(!foreign.loyalty.contains_key(&six));
 
-    diplomacy::on_round(&rules, &mut game);
+    diplomacy::settle_city_loyalty(&rules, &mut game, six);
     assert_eq!(game.cities.get(six).unwrap().loyalty, 100);
     game.cities.get_mut(acquired).unwrap().loyalty = 31;
     engine::transfer_city(&rules, &mut game, acquired, OWNER).unwrap();
@@ -736,7 +736,8 @@ fn statue_of_liberty_locks_current_owners_cities_from_the_completed_plot() {
         game.players.get(RIVAL).unwrap().diplomatic_victory_points,
         0
     );
-    diplomacy::on_round(&rules, &mut game);
+    diplomacy::settle_city_loyalty(&rules, &mut game, six);
+    diplomacy::settle_city_loyalty(&rules, &mut game, rival);
     assert!(game.cities.get(six).unwrap().loyalty < 100);
     assert_eq!(game.cities.get(rival).unwrap().loyalty, 100);
 
@@ -1008,7 +1009,7 @@ fn colosseum_uses_the_completed_plot_and_its_current_owner() {
         (six_y.0 + 5) * 110 / 100 * 50 / 100
     );
     let delta = diplomacy::loyalty_breakdown(&rules, &round, six).total();
-    diplomacy::on_round(&rules, &mut round);
+    diplomacy::settle_city_loyalty(&rules, &mut round, six);
     assert_eq!(round.cities.get(six).unwrap().loyalty, 50 + delta);
 
     engine::transfer_city(&rules, &mut game, host, RIVAL).unwrap();

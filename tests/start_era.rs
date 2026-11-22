@@ -97,7 +97,10 @@ fn every_start_era_initializes_a_valid_deterministic_opening_without_historical_
         );
         assert_eq!(player.era_score, 0);
         assert_eq!(player.diplomatic_favor, 0);
-        assert_eq!(player.gold, gold * 100);
+        assert_eq!(
+            player.gold,
+            gold * 100 - c6_sim::unit_economy::total_gold_maintenance(&rules, &game, ACTOR)
+        );
         assert_eq!(player.faith, faith * 100);
         assert_eq!(player.unassigned_envoys, envoys);
         assert_eq!(player.diplomatic_victory_points, points);

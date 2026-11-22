@@ -1,4 +1,5 @@
 use c6_sim::{
+    city_economy,
     civilization::CivilizationSelection,
     engine::{AttackTarget, Command, Obligation, ResolutionPhase, Simulator},
     geography::Discovery,
@@ -214,6 +215,122 @@ fn naval_raider_stays_visible_to_opponent_until_its_next_activation() {
 }
 
 #[test]
+fn first_city_state_activation_credits_yields_and_production_once() {
+    let mut sim = fixture(1, 1);
+    let (major, owner) = (PlayerId(0), PlayerId(1));
+    let city = sim.game.players.get(owner).unwrap().cities[0];
+    let item = Production::Unit("warrior".into());
+    production::select(&sim.rules, &mut sim.game, city, item).unwrap();
+    let initial_food = sim.game.cities.get(city).unwrap().food;
+    let opening = query::city_yields(&sim.rules, &sim.game, city);
+    let production_rate = query::production_yield(&sim.rules, &sim.game, city, opening.production);
+    assert!(production_rate > 0);
+
+    select_research(&mut sim, major);
+    let report = sim.execute(major, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (1, Some(owner)));
+    let after_food = sim.game.cities.get(city).unwrap().food;
+    assert!(after_food > initial_food);
+    assert_eq!(production::progress(&sim.game, city), production_rate);
+    assert_eq!(sim.decision().player, owner);
+
+    let saved = sim.snapshot_json().unwrap();
+    let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+    assert_eq!(restored.snapshot_json().unwrap(), saved);
+    sim.execute(owner, Command::EndTurn).unwrap();
+    restored.execute(owner, Command::EndTurn).unwrap();
+    assert_eq!(
+        sim.snapshot_json().unwrap(),
+        restored.snapshot_json().unwrap()
+    );
+    assert_eq!(sim.game.cities.get(city).unwrap().food, after_food);
+    assert_eq!(production::progress(&sim.game, city), production_rate);
+}
+
+#[test]
+fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
+    let mut sim = fixture(1, 0);
+    let owner = PlayerId(0);
+    let founder = settler(&sim, owner);
+    let city = found_city(&mut sim, owner, founder);
+    assert_eq!(sim.game.cities.get(city).unwrap().food, 0);
+    select_research(&mut sim, owner);
+    c6_sim::engine::grant_research(&sim.rules, &mut sim.game, owner, "pottery", false).unwrap();
+    sim.execute(
+        owner,
+        Command::ChooseResearch {
+            technology: "mining".into(),
+        },
+    )
+    .unwrap();
+    let item = Production::Building("granary".into());
+    sim.execute(
+        owner,
+        Command::SetProduction {
+            city,
+            production: item.clone(),
+        },
+    )
+    .unwrap();
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost - 1).unwrap();
+
+    let original_housing = city_economy::housing_hundredths(&sim.rules, &sim.game, city);
+    let c = sim.game.cities.get_mut(city).unwrap();
+    c.housing_bonus += 2 - original_housing.div_euclid(100);
+    c.loyalty = 75;
+    let food_before = query::city_yields(&sim.rules, &sim.game, city).food;
+    let growth_before = city_economy::growth_percent(&sim.rules, &sim.game, city);
+    let mut completed = sim.game.clone();
+    c6_sim::engine::grant_building(&sim.rules, &mut completed, city, "granary").unwrap();
+    let food_after = query::city_yields(&sim.rules, &completed, city).food;
+    let growth_after = city_economy::growth_percent(&sim.rules, &completed, city);
+    assert!(food_after > food_before.max(200));
+    assert!(growth_after > growth_before);
+    let food_credit = (food_after - 200) * growth_after / 100;
+    assert!(food_credit > 0);
+    sim.game.cities.get_mut(city).unwrap().food =
+        city_economy::growth_threshold_for_game(&sim.game, 1) - food_credit;
+    let border_threshold = city_economy::border_culture_threshold_for_game(&sim.game, 0);
+    sim.game
+        .systems
+        .city_economy
+        .cities
+        .entry(city)
+        .or_default()
+        .border_culture = border_threshold - 1;
+
+    let report = sim.execute(owner, Command::EndTurn).unwrap();
+    assert_eq!((report.round, report.next_player), (2, Some(owner)));
+    let completion = report
+        .events
+        .iter()
+        .position(|event| event.ends_with("completed granary"))
+        .unwrap();
+    let growth = report
+        .events
+        .iter()
+        .position(|event| event.ends_with("grew to 2"))
+        .unwrap();
+    let borders = report
+        .events
+        .iter()
+        .position(|event| event.contains("expanded to plot"))
+        .unwrap();
+    assert!(completion < growth && growth < borders);
+    let c = sim.game.cities.get(city).unwrap();
+    assert_eq!((c.population, c.food), (2, 0));
+    assert!(c.loyalty > 75);
+    assert_eq!(sim.game.systems.city_economy.cities[&city].culture_tiles, 1);
+    assert_eq!(c.worked_plots.len(), 2);
+    assert!(
+        sim.decision()
+            .mandatory
+            .contains(&Obligation::Production(city))
+    );
+}
+
+#[test]
 fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     let mut sim = fixture(1, 1);
     let (actor, city_state) = (PlayerId(0), PlayerId(1));
@@ -332,7 +449,7 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
 }
 
 #[test]
-fn district_completion_grant_counts_in_same_turn_great_person_upkeep() {
+fn incoming_district_completion_grant_counts_in_outgoing_great_person_upkeep() {
     let rules = Arc::new(Ruleset::stock());
     let actor = PlayerId(0);
     let game = new_game_with_roster(
@@ -388,10 +505,14 @@ fn district_completion_grant_counts_in_same_turn_great_person_upkeep() {
     assert!(c6_sim::culture::building_active(
         &sim.game, district, "library"
     ));
-    // Babylon's completion grant supplies another 100 points on top of the Campus.
     assert_eq!(
-        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
-        200
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .great_people_points
+            .get("scientist"),
+        None
     );
     assert_eq!(sim.game.flow.phase, ResolutionPhase::Decisions);
     assert!(sim.game.flow.pending_events.is_empty());
@@ -399,6 +520,20 @@ fn district_completion_grant_counts_in_same_turn_great_person_upkeep() {
     assert_eq!(
         sim.snapshot_json().unwrap(),
         resumed.snapshot_json().unwrap()
+    );
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: Production::Unit("warrior".into()),
+        },
+    )
+    .unwrap();
+    sim.execute(actor, Command::EndTurn).unwrap();
+    // Babylon's completion grant supplies another 100 points on top of the Campus.
+    assert_eq!(
+        sim.game.players.get(actor).unwrap().great_people_points["scientist"],
+        200
     );
 }
 
@@ -536,7 +671,7 @@ fn regional_wonder_output_starts_accruing_at_the_next_settlement() {
 }
 
 #[test]
-fn round_revolt_selects_the_next_living_player() {
+fn revolt_on_activation_selects_the_next_living_player() {
     let mut sim = fixture(2, 0);
     let (first, second) = (PlayerId(0), PlayerId(1));
     let first_settler = settler(&sim, first);

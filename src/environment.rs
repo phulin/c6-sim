@@ -812,21 +812,40 @@ pub fn award_era_score(game: &mut Game, actor: PlayerId, points: i32, reason: &s
     });
 }
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
-    if !game.players.contains(actor)
-        || game
+    if power_dispatch_due(game, actor) {
+        forest_fires::settle_units(rules, game, actor);
+        settle_activation_power(rules, game, actor);
+        settle_dedication(rules, game, actor);
+    }
+    vec![]
+}
+
+fn power_dispatch_due(game: &Game, actor: PlayerId) -> bool {
+    game.players.contains(actor)
+        && game
             .systems
             .environment
             .power_dispatch
             .get(&actor)
-            .is_some_and(|d| d.turn == game.turn)
-    {
-        return Vec::new();
+            .is_none_or(|dispatch| dispatch.turn != game.turn)
+}
+
+pub(crate) fn settle_activation_power(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    if !power_dispatch_due(game, actor) {
+        return;
     }
-    forest_fires::settle_units(rules, game, actor);
     reactors::advance_reactors(rules, game, actor);
     if let Some(city) = settle_power(rules, game, actor) {
         historic_moment(game, actor, HistoricMoment::PowerConnected { city });
     }
+}
+
+pub(crate) fn settle_end_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    forest_fires::settle_units(rules, game, actor);
+    settle_dedication(rules, game, actor);
+}
+
+fn settle_dedication(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     let mut milestones = Vec::new();
     let dedication = game
         .systems
@@ -924,7 +943,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
             award_era_score(game, actor, points, &key);
         }
     }
-    vec![]
 }
 
 /// Deterministic damage once an event has been selected. This helper consumes no RNG.

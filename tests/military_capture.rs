@@ -408,6 +408,8 @@ fn founder_grievances_survive_cession_and_affect_owner_observation_and_upkeep() 
         .retain(|g| g.victim != founder || g.offender != owner);
     diplomacy::on_round(&sim.rules, &mut control);
     diplomacy::on_round(&sim.rules, &mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut control, city);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let decayed_balance = diplomacy::grievances(&sim.game, founder, owner);
     assert!(decayed_balance < ceded_balance);
     let settled_penalty =

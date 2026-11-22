@@ -39,10 +39,11 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
         .find(|command| matches!(command, Command::FoundCity { .. }))
         .unwrap();
     sim.execute(actor, founding).unwrap();
-    let player = sim.game.players.get_mut(actor).unwrap();
-    player.research.selected = Some("pottery".into());
-    player.civic_research.selected = Some("code_of_laws".into());
-    let city = player.cities[0];
+    for (_, player) in sim.game.players.iter_mut() {
+        player.research.selected = Some("pottery".into());
+        player.civic_research.selected = Some("code_of_laws".into());
+    }
+    let city = sim.game.players.get(actor).unwrap().cities[0];
     (sim, actor, city)
 }
 
@@ -191,8 +192,11 @@ fn active_projects_earn_their_recurring_yield_once_per_turn() {
         assert!(rate > 0);
         let expected = currency(rate * percent / 100);
         assert_eq!(city_yields - base, expected, "{key}");
-        sim.execute(actor, Command::EndTurn).unwrap();
-        control.execute(actor, Command::EndTurn).unwrap();
+        for sim in [&mut sim, &mut control] {
+            sim.execute(actor, Command::EndTurn).unwrap();
+            sim.execute(sim.game.active_player, Command::EndTurn)
+                .unwrap();
+        }
         assert_eq!(production::progress(&sim.game, city), 725 + rate, "{key}");
         assert_eq!(
             sim.game.cities.get(city).unwrap().production.as_ref(),
@@ -377,6 +381,8 @@ fn waiting_and_pillaged_projects_preserve_work_without_yield() {
     let invalid_yield = query::city_yields(&sim.rules, &sim.game, city);
     assert!(invalid_yield.faith <= inactive_yields.faith);
     sim.execute(actor, Command::EndTurn).unwrap();
+    sim.execute(sim.game.active_player, Command::EndTurn)
+        .unwrap();
     let c = sim.game.cities.get(city).unwrap();
     assert_eq!(c.production.as_ref(), Some(&waiting_item));
     assert_eq!(c.production_bank.invested(&item), 123);
@@ -384,7 +390,7 @@ fn waiting_and_pillaged_projects_preserve_work_without_yield() {
 }
 
 #[test]
-fn holy_site_prayers_sample_the_selected_order_after_turn_production() {
+fn round_religious_pressure_uses_the_selected_order_before_incoming_production() {
     let (mut sim, actor, city) = fixture(GameSpeed::Marathon);
     let key = "holy_site_prayers";
     let prayers = Production::Project(key.into());
@@ -430,19 +436,25 @@ fn holy_site_prayers_sample_the_selected_order_after_turn_production() {
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &scout).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
 
-    completing.execute(actor, Command::EndTurn).unwrap();
-    sim.execute(actor, Command::EndTurn).unwrap();
+    for sim in [&mut completing, &mut sim] {
+        sim.execute(actor, Command::EndTurn).unwrap();
+        sim.execute(neighbor, Command::EndTurn).unwrap();
+    }
     let completed = completing.game.cities.get(city).unwrap();
     assert_eq!(completed.completed_projects[key], 1);
     assert_eq!(completed.production, None);
     assert_eq!(sim.game.cities.get(city).unwrap().production, Some(prayers));
 
-    completing.execute(neighbor, Command::EndTurn).unwrap();
-    sim.execute(neighbor, Command::EndTurn).unwrap();
     let pressure_at_target =
         |sim: &Simulator| sim.game.cities.get(target).unwrap().religious_pressure[&faith];
-    assert_eq!(pressure_at_target(&completing), 4);
-    assert_eq!(pressure_at_target(&sim), 8);
+    assert_eq!(pressure_at_target(&completing), 8);
+    assert_eq!(pressure_at_target(&sim), 4);
+    select(&mut completing, actor, city, scout);
+    for sim in [&mut completing, &mut sim] {
+        sim.execute(actor, Command::EndTurn).unwrap();
+        sim.execute(neighbor, Command::EndTurn).unwrap();
+        assert_eq!(pressure_at_target(sim), 12);
+    }
 }
 
 #[test]
@@ -615,7 +627,7 @@ fn bread_and_circuses_pressure_requires_a_selected_operational_district() {
 }
 
 #[test]
-fn bread_and_circuses_round_pressure_samples_the_order_after_production() {
+fn bread_and_circuses_pressure_uses_the_order_at_the_other_owners_activation() {
     let (mut completing, actor, city) = fixture(GameSpeed::Marathon);
     let key = "bread_and_circuses";
     let project = Production::Project(key.into());
@@ -671,8 +683,16 @@ fn bread_and_circuses_round_pressure_samples_the_order_after_production() {
         )
         .unwrap();
 
-    completing.execute(actor, Command::EndTurn).unwrap();
-    repeating.execute(actor, Command::EndTurn).unwrap();
+    for sim in [&mut completing, &mut repeating] {
+        sim.execute(actor, Command::EndTurn).unwrap();
+        assert_eq!(
+            sim.game.cities.get(city).unwrap().production,
+            Some(project.clone())
+        );
+        sim.game.cities.get_mut(target).unwrap().loyalty = 70;
+        sim.execute(neighbor, Command::EndTurn).unwrap();
+        assert_eq!(sim.game.cities.get(target).unwrap().loyalty, 70);
+    }
     assert_eq!(completing.game.cities.get(city).unwrap().production, None);
     assert_eq!(
         repeating.game.cities.get(city).unwrap().production,
@@ -682,8 +702,14 @@ fn bread_and_circuses_round_pressure_samples_the_order_after_production() {
     let with = diplomacy::loyalty_change(&repeating.rules, &repeating.game, target);
     assert!(with < without);
 
+    select(
+        &mut completing,
+        actor,
+        city,
+        Production::Unit("scout".into()),
+    );
     let [without, with] = [completing, repeating].map(|mut sim| {
-        sim.execute(neighbor, Command::EndTurn).unwrap();
+        sim.execute(actor, Command::EndTurn).unwrap();
         let loyalty = sim.game.cities.get(target).unwrap().loyalty;
         assert_eq!(
             loyalty,
@@ -729,7 +755,7 @@ fn bread_and_circuses_contributes_to_free_city_pressure() {
     select(&mut sim, actor, city, Production::Project(key.into()));
     let pressure = diplomacy::citizen_pressure(&sim.rules, &sim.game, target)[&actor];
     assert_eq!(pressure, 30);
-    diplomacy::on_round(&sim.rules, &mut sim.game);
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, target);
     assert_eq!(
         sim.game.systems.diplomacy.free_city_pressure[&target][&actor],
         pressure

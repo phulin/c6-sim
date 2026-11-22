@@ -312,6 +312,17 @@ fn prince_recurring_yields_apply_to_production_and_settlement() {
     let player = sim.game.players.get(FIRST).unwrap();
     let (gold, faith) = (player.gold, player.faith);
     sim.execute(FIRST, Command::EndTurn).unwrap();
+    for command in [
+        Command::ChooseResearch {
+            technology: "pottery".into(),
+        },
+        Command::ChooseCivic {
+            civic: "code_of_laws".into(),
+        },
+        Command::EndTurn,
+    ] {
+        sim.execute(SECOND, command).unwrap();
+    }
     let player = sim.game.players.get(FIRST).unwrap();
     assert_eq!(player.gold - gold, baseline.gold * 120 / 100);
     assert_eq!(player.faith - faith, baseline.faith * 108 / 100);

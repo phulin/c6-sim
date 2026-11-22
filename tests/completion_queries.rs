@@ -847,6 +847,14 @@ fn settlement_freezes_luxury_yields_but_growth_uses_live_allocation() {
         game,
     };
     sim.execute(owner, Command::EndTurn).unwrap();
+    let neighbor = sim.game.active_player;
+    for command in [
+        Command::ChooseResearch { technology: "pottery".into() },
+        Command::ChooseCivic { civic: "code_of_laws".into() },
+        Command::EndTurn,
+    ] {
+        sim.execute(neighbor, command).unwrap();
+    }
 
     assert_eq!(sim.game.cities.get(first).unwrap().population, 3);
     assert_eq!(query::luxury_amenities(&sim.rules, &sim.game, first), 1);

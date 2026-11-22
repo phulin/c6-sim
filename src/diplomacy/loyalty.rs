@@ -11,7 +11,7 @@ use crate::{
 };
 use std::{cell::OnceCell, cmp::Reverse, collections::BTreeSet};
 
-/// Public-rule components. Values are integer loyalty points per round.
+/// Public-rule components. Values are integer Loyalty points per owner activation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoyaltyBreakdown {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -562,146 +562,109 @@ fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, pre
     }
 }
 
-/// Reconcile the one pending acquisition authority before the next settlement.
-/// A Court offer commits the rebellion, even if its proposed recipient is lost.
-/// Only a still-zero, still-original-owned city may fall back to Free Cities.
-fn reconcile_defections(
-    rules: &Ruleset,
-    game: &mut Game,
-) -> (Vec<String>, std::collections::BTreeSet<CityId>) {
-    let invalid: Vec<_> = game
-        .systems
-        .diplomacy
-        .defections
-        .iter()
-        .filter(|(city, intent)| !valid_defection(rules, game, **city, intent))
-        .map(|(&city, &intent)| (city, intent))
-        .collect();
-    let mut events = Vec::new();
-    let mut transferred = std::collections::BTreeSet::new();
-    for (city, intent) in invalid {
-        game.systems.diplomacy.defections.remove(&city);
+/// Settle one city's Loyalty on its owner's activation, after growth and borders.
+pub fn settle_city_loyalty(rules: &Ruleset, game: &mut Game, id: CityId) -> Vec<String> {
+    let Some(city) = game.cities.get(id) else {
+        return vec![];
+    };
+    let owner = city.owner;
+    let Some(kind) = game.players.get(owner).map(|player| player.kind) else {
+        return vec![];
+    };
+    if !matches!(
+        kind,
+        PlayerKind::Major | PlayerKind::CityState | PlayerKind::FreeCities
+    ) {
+        return vec![];
+    }
+    if let Some(intent) = game.systems.diplomacy.defections.get(&id).copied() {
+        if valid_defection(rules, game, id, &intent) {
+            return vec![];
+        }
+        game.systems.diplomacy.defections.remove(&id);
+        // An invalid Court offer has already committed the rebellion.
         if intent.kind == DefectionKind::CourtOfLove
-            && game
-                .cities
-                .get(city)
-                .is_some_and(|c| c.owner == intent.previous_owner && c.loyalty == 0)
-            && ordinary_revolt(rules, game, city)
+            && owner == intent.previous_owner
+            && ordinary_revolt(rules, game, id)
         {
-            transferred.insert(city);
-            events.push(format!(
+            return vec![format!(
                 "City {} became a Free City after its accession offer became invalid",
-                city.0
-            ));
-        }
-    }
-    (events, transferred)
-}
-pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
-    let (mut events, transferred) = reconcile_defections(rules, game);
-    let shared = LoyaltyFacts::new(game);
-    let mut citizen_pressure = CitizenPressure::new(rules, game);
-    let mut cities_by_owner = BTreeMap::<_, Vec<_>>::new();
-    for (id, city) in game.cities.iter() {
-        // A fallback rebellion already reset this city's Loyalty this round.
-        if transferred.contains(&id) || game.systems.diplomacy.defections.contains_key(&id) {
-            continue;
-        }
-        if matches!(
-            game.players.get(city.owner).map(|player| player.kind),
-            Some(PlayerKind::Major | PlayerKind::CityState | PlayerKind::FreeCities)
-        ) {
-            cities_by_owner.entry(city.owner).or_default().push(id);
-        }
-    }
-    let mut changes = Vec::new();
-    for (owner, cities) in cities_by_owner {
-        let ungoverned = ungoverned_loyalty(rules, game, owner);
-        for (id, facts) in owner_city_yield_facts(rules, game, owner, &cities) {
-            let pressure = citizen_pressure.for_city(id);
-            let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
-            changes.push((
-                id,
-                owner,
-                loyalty_breakdown_with_facts(
-                    rules, game, id, &shared, &pressure, facts, ungoverned,
-                )
-                .total()
-                    + crate::civilization::traits::city_loyalty(rules, game, id),
-                pressure,
-                direct,
-            ));
-        }
-    }
-    // Yield queries share work per owner. Revolts still settle in CityId order.
-    changes.sort_unstable_by_key(|(id, ..)| *id);
-    let areas: Vec<_> = loyalty_wonder_areas(rules, game, None).collect();
-    for (id, owner, delta, pressure, direct) in changes {
-        if game.systems.diplomacy.defections.contains_key(&id) {
-            continue;
-        }
-        let kind = game.players.get(owner).map(|p| p.kind);
-        if kind == Some(PlayerKind::FreeCities) {
-            let cumulative = game
-                .systems
-                .diplomacy
-                .free_city_pressure
-                .entry(id)
-                .or_default();
-            for (player, amount) in pressure {
-                *cumulative.entry(player).or_default() += amount;
-            }
-        }
-        // A transfer can change the source or recipient owner earlier in this pass.
-        let protected = loyalty_protected_in_areas(game, id, &areas);
-        let loyalty = update_loyalty(game, id, protected, |n| {
-            n.saturating_add(delta).clamp(0, 100)
-        });
-        if loyalty != Some(0) || delta >= 0 {
-            continue;
-        }
-        if kind == Some(PlayerKind::FreeCities) {
-            let candidate = game
-                .systems
-                .diplomacy
-                .free_city_pressure
-                .get(&id)
-                .into_iter()
-                .flat_map(|m| m.iter())
-                .map(|(&p, &n)| (p, n))
-                .filter(|(p, _)| {
-                    game.players
-                        .get(*p)
-                        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
-                        && !game
-                            .systems
-                            .diplomacy
-                            .defection_rejections
-                            .get(&id)
-                            .is_some_and(|r| r.contains(p))
-                })
-                .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-                .map(|(p, _)| p);
-            if let Some(candidate) = candidate {
-                game.systems
-                    .diplomacy
-                    .defections
-                    .entry(id)
-                    .or_insert(DefectionIntent {
-                        recipient: candidate,
-                        previous_owner: owner,
-                        kind: DefectionKind::FreeCity,
-                    });
-            }
-            continue;
-        }
-        if resolve_revolt(rules, game, id, direct) {
-            events.push(format!(
-                "City {} rebelled at the loyalty decision boundary",
                 id.0
-            ));
+            )];
         }
     }
+    let protected = loyalty_immune(rules, game, id);
+    let pressure = citizen_pressure(rules, game, id);
+    let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
+    let delta = if protected {
+        0
+    } else {
+        loyalty_breakdown_with_facts(
+            rules,
+            game,
+            id,
+            &LoyaltyFacts::new(game),
+            &pressure,
+            city_yield_facts(rules, game, id).expect("city exists during Loyalty settlement"),
+            ungoverned_loyalty(rules, game, owner),
+        )
+        .total()
+            + crate::civilization::traits::city_loyalty(rules, game, id)
+    };
+    if kind == PlayerKind::FreeCities {
+        let cumulative = game
+            .systems
+            .diplomacy
+            .free_city_pressure
+            .entry(id)
+            .or_default();
+        for (player, amount) in pressure {
+            *cumulative.entry(player).or_default() += amount;
+        }
+    }
+    let loyalty = update_loyalty(game, id, protected, |n| {
+        n.saturating_add(delta).clamp(0, 100)
+    });
+    if loyalty != Some(0) || delta >= 0 {
+        return vec![];
+    }
+    if kind == PlayerKind::FreeCities {
+        let candidate = game.systems.diplomacy.free_city_pressure[&id]
+            .iter()
+            .map(|(&p, &n)| (p, n))
+            .filter(|(p, _)| {
+                game.players
+                    .get(*p)
+                    .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                    && !game
+                        .systems
+                        .diplomacy
+                        .defection_rejections
+                        .get(&id)
+                        .is_some_and(|r| r.contains(p))
+            })
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+            .map(|(p, _)| p);
+        if let Some(recipient) = candidate {
+            game.systems.diplomacy.defections.insert(
+                id,
+                DefectionIntent {
+                    recipient,
+                    previous_owner: owner,
+                    kind: DefectionKind::FreeCity,
+                },
+            );
+        }
+    } else if resolve_revolt(rules, game, id, direct) {
+        return vec![format!(
+            "City {} rebelled at the loyalty decision boundary",
+            id.0
+        )];
+    }
+    vec![]
+}
+
+pub(super) fn heal_moksha_units(game: &mut Game) {
     // Laying on of Hands heals friendly units in the governor's city territory.
     let healing: Vec<_> = game
         .cities
@@ -724,7 +687,6 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
             u.hp = 100;
         }
     }
-    events
 }
 
 /// Share immutable Loyalty and city yield facts across the owner's cities.

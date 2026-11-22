@@ -12,7 +12,11 @@ pub(super) fn end_turn(
     let player = game.players.get_mut(actor).unwrap();
     player.free_configuration = false;
     player.free_government_destinations.clear();
-    settle_activation(rules, game, actor, events);
+    settle_semantic_effects(rules, game, events);
+    crate::environment::settle_end_turn(rules, game, actor);
+    settle_fortification(rules, game, actor);
+    events.extend(crate::systems::on_player_turn(rules, game, actor));
+    settle_semantic_effects(rules, game, events);
     advance_after_activation(rules, game, actor, events);
 }
 
@@ -23,36 +27,50 @@ pub(super) fn advance_after_activation(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
-    if finish_if_no_surviving_majors(game, events) {
-        return;
-    }
-    let (next, round) = next_activation(game, actor).expect("a surviving major has an activation");
-    let next = if round {
-        advance_round(rules, game, events);
-        // Round effects such as loyalty can change the living roster.
-        if finish_if_no_surviving_majors(game, events) {
+    let mut previous = actor;
+    while !finish_if_no_surviving_majors(game, events) {
+        let (next, round) =
+            next_activation(game, previous).expect("a surviving major has an activation");
+        let next = if round {
+            advance_round(rules, game, events);
+            if finish_if_no_surviving_majors(game, events) {
+                return;
+            }
+            living_players(game)
+                .next()
+                .expect("a surviving major has an activation")
+        } else {
+            next
+        };
+        if begin_activation(rules, game, next, events) {
+            if game.phase != Phase::Finished {
+                events.push(format!("Turn {} player {}", game.turn, next.0));
+            }
             return;
         }
-        living_players(game)
-            .next()
-            .expect("a surviving major has an activation")
-    } else {
-        next
-    };
-    let victory = crate::systems::victories_at_activation(rules, game, next)
+        previous = next;
+    }
+}
+
+fn finish_at_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) -> bool {
+    let victory = crate::systems::victories_at_activation(rules, game, actor)
         .into_iter()
         .next();
-    if victory.is_some() || game.world.turn_limit_reached_without_score(game.turn) {
-        game.active_player = next;
-        game.world.winner = victory;
-        game.phase = Phase::Finished;
-        if game.world.winner.is_none() {
-            events.push("Turn limit reached without a winner".into());
-        }
-        return;
+    if victory.is_none() && !game.world.turn_limit_reached_without_score(game.turn) {
+        return false;
     }
-    begin_activation(rules, game, next, events);
-    events.push(format!("Turn {} player {}", game.turn, next.0));
+    game.active_player = actor;
+    game.world.winner = victory;
+    game.phase = Phase::Finished;
+    if game.world.winner.is_none() {
+        events.push("Turn limit reached without a winner".into());
+    }
+    true
 }
 
 fn living_players(game: &Game) -> impl Iterator<Item = PlayerId> + '_ {
@@ -72,8 +90,16 @@ fn next_activation(game: &Game, actor: PlayerId) -> Option<(PlayerId, bool)> {
     };
     Some((next, next <= actor))
 }
-pub(super) fn end_turn_may_reach_round(game: &Game, actor: PlayerId) -> bool {
-    next_activation(game, actor).is_some_and(|(_, round)| round)
+
+pub(super) fn preflight_end_turn(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+) -> Result<(), String> {
+    if let Some((next, round)) = next_activation(game, actor) {
+        crate::captured_infrastructure::preflight_end_turn(rules, game, (!round).then_some(next))?;
+    }
+    Ok(())
 }
 
 fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
@@ -86,11 +112,25 @@ fn advance_round(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
 /// Start a fresh game's first activation and publish its settled decision.
 pub(crate) fn initialize_first_activation(rules: &Ruleset, game: &mut Game) {
     let mut trace = Vec::new();
-    begin_activation(rules, game, game.active_player, &mut trace);
+    let actor = game.active_player;
+    if !finish_if_no_surviving_majors(game, &mut trace)
+        && !begin_activation(rules, game, actor, &mut trace)
+    {
+        advance_after_activation(rules, game, actor, &mut trace);
+    }
     publish_decisions(rules, game, &mut trace);
 }
 
-fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
+/// Returns false when settlement eliminated this actor and the roster must advance.
+fn begin_activation(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) -> bool {
+    if finish_at_activation(rules, game, actor, events) {
+        return true;
+    }
     crate::government::begin_activation(game, actor);
     game.active_player = actor;
     let cities = game.players.get(actor).unwrap().cities.clone();
@@ -101,6 +141,22 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
     // Deferred grants that can deploy now join the same readiness reset.
     settle_semantic_effects(rules, game, events);
     crate::setup::game_difficulty::deploy_pending_builder(rules, game, actor, events);
+    settle_owner_economy(rules, game, actor, events);
+    // Expire anarchy after its final economy settlement, before the next decision.
+    crate::government::begin_activation(game, actor);
+    if finish_if_no_surviving_majors(game, events)
+        || finish_at_activation(rules, game, actor, events)
+    {
+        return true;
+    }
+    if game.players.get(actor).is_none_or(|player| !player.alive) {
+        return false;
+    }
+    ready_player(rules, game, actor);
+    true
+}
+
+fn ready_player(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
     crate::tactics::on_player_turn(rules, game, actor);
     crate::culture::refresh_people_movement(rules, game, actor);
     let units = game.players.get(actor).unwrap().units.clone();
@@ -134,24 +190,26 @@ fn begin_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &
     }
 }
 
-fn settle_activation(rules: &Ruleset, game: &mut Game, actor: PlayerId, events: &mut Vec<String>) {
-    settle_semantic_effects(rules, game, events);
+fn settle_owner_economy(
+    rules: &Ruleset,
+    game: &mut Game,
+    actor: PlayerId,
+    events: &mut Vec<String>,
+) {
     let opening_gold = game.players.get(actor).unwrap().gold;
 
     // Power uses the stockpile after strategic resource income and unit upkeep.
     crate::unit_economy::settle_resources(rules, game, actor);
-    events.extend(crate::environment::on_player_turn(rules, game, actor));
+    if !game.players.get(actor).unwrap().cities.is_empty() {
+        crate::environment::settle_activation_power(rules, game, actor);
+    }
     // Capture travel speed before production can launch or accelerate an expedition.
     let expedition_speed = crate::space_race::expedition_speed(rules, game, actor);
     settle_cities_and_income(rules, game, actor, events);
     crate::space_race::settle_expedition(game, actor, expedition_speed);
 
-    // Apply production and research completion effects before recurring upkeep.
+    // Bankruptcy sees the treasury after Production and research completion effects.
     settle_semantic_effects(rules, game, events);
-    events.extend(crate::systems::on_player_turn(rules, game, actor));
-    settle_semantic_effects(rules, game, events);
-
-    // Bankruptcy sees the treasury after all recurring income and its effects.
     events.extend(crate::bankruptcy::settle(rules, game, actor, opening_gold));
     crate::government::finish_settlement(game, actor);
 }
@@ -168,7 +226,6 @@ fn settle_cities_and_income(
     actor: PlayerId,
     events: &mut Vec<String>,
 ) {
-    crate::fortifications::recover_districts(rules, game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for &id in &cities {
         crate::fortifications::reconcile_recovery(rules, game, id);
@@ -224,27 +281,6 @@ fn settle_cities_and_income(
             id,
             yields.gold,
         ));
-        let old_population = game.cities.get(id).unwrap().population;
-        events.extend(crate::city_economy::advance_growth(
-            rules,
-            game,
-            id,
-            yields.food,
-        ));
-        events.extend(crate::city_economy::advance_borders(
-            rules,
-            game,
-            id,
-            yields.culture,
-        ));
-        if game.cities.get(id).unwrap().population != old_population {
-            crate::religion::on_population_changed(game, id, old_population);
-        }
-        crate::fortifications::recover_inner(
-            rules,
-            game,
-            crate::fortifications::FortifiedSiteId::City(id),
-        );
         let c = game.cities.get(id).unwrap();
         let recovering = c
             .production
@@ -271,7 +307,8 @@ fn settle_cities_and_income(
                 .expect("valid production bank");
             }
         }
-        match super::resolve_city_production(rules, game, id, events) {
+        let resolution = super::resolve_city_production(rules, game, id, true, events);
+        match resolution {
             ProductionResolution::DeploymentBlocked => events.push(format!(
                 "City {} production blocked: no legal deployment slot",
                 id.0
@@ -286,8 +323,28 @@ fn settle_cities_and_income(
         if recovering {
             crate::production::advance_queue(rules, game, id);
         }
+
+        // Completion effects belong to this owner before Loyalty can transfer the city.
+        let food = if resolution == ProductionResolution::Completed {
+            settle_semantic_effects(rules, game, events);
+            query::city_yields(rules, game, id).food
+        } else {
+            yields.food
+        };
+        let old_population = game.cities.get(id).unwrap().population;
+        events.extend(crate::city_economy::settle_growth(rules, game, id, food));
+        if game.cities.get(id).unwrap().population != old_population {
+            crate::religion::on_population_changed(game, id, old_population);
+        }
+        events.extend(crate::city_economy::settle_borders(
+            rules,
+            game,
+            id,
+            yields.culture,
+        ));
+        events.extend(crate::diplomacy::settle_city_loyalty(rules, game, id));
+        crate::city_economy::assign_citizens(rules, game, id);
     }
-    settle_fortification(rules, game, actor);
     // Charge Gold maintenance for units, districts and buildings after production.
     let maintenance = query::owner_gold_maintenance(rules, game, actor);
     let difficulty = crate::setup::game_difficulty::modifiers(game, actor);
@@ -306,6 +363,15 @@ fn settle_cities_and_income(
 }
 
 fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    crate::fortifications::recover_districts(rules, game, actor);
+    let cities = game.players.get(actor).unwrap().cities.clone();
+    for city in cities {
+        crate::fortifications::recover_inner(
+            rules,
+            game,
+            crate::fortifications::FortifiedSiteId::City(city),
+        );
+    }
     let units = &game.players.get(actor).unwrap().units;
     for &id in units {
         let unit = game.units.get_mut(id).unwrap();

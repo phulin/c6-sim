@@ -791,6 +791,17 @@ pub fn advance_growth(
     city: CityId,
     food_yield: i32,
 ) -> Vec<String> {
+    let events = settle_growth(rules, game, city, food_yield);
+    assign_citizens(rules, game, city);
+    events
+}
+
+pub(crate) fn settle_growth(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    food_yield: i32,
+) -> Vec<String> {
     let Some(c) = game.cities.get(city) else {
         return vec![];
     };
@@ -801,7 +812,7 @@ pub fn advance_growth(
     } else {
         surplus
     };
-    credit_food(rules, game, city, amount)
+    credit_food(game, city, amount)
 }
 
 pub(crate) fn credit_harvest_food(
@@ -811,7 +822,8 @@ pub(crate) fn credit_harvest_food(
     amount: i32,
 ) -> Vec<String> {
     let population = game.cities.get(city).unwrap().population;
-    let events = credit_food(rules, game, city, amount);
+    let events = credit_food(game, city, amount);
+    assign_citizens(rules, game, city);
     let new_population = game.cities.get(city).unwrap().population;
     if new_population > population {
         // Harvest overflow stops one whole Food short of another citizen.
@@ -822,7 +834,7 @@ pub(crate) fn credit_harvest_food(
     events
 }
 
-fn credit_food(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Vec<String> {
+fn credit_food(game: &mut Game, city: CityId, amount: i32) -> Vec<String> {
     let threshold = growth_threshold_for_game(game, game.cities.get(city).unwrap().population);
     let c = game.cities.get_mut(city).unwrap();
     c.food = c.food.saturating_add(amount);
@@ -839,7 +851,6 @@ fn credit_food(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> V
         }
         c.food = 0;
     }
-    assign_citizens(rules, game, city);
     events
 }
 /// Approximate Standard-speed Culture required for the next cultural claim.
@@ -985,6 +996,17 @@ pub fn advance_borders(
     city: CityId,
     culture_yield: i32,
 ) -> Vec<String> {
+    let events = settle_borders(rules, game, city, culture_yield);
+    assign_citizens(rules, game, city);
+    events
+}
+
+pub(crate) fn settle_borders(
+    rules: &Ruleset,
+    game: &mut Game,
+    city: CityId,
+    culture_yield: i32,
+) -> Vec<String> {
     let Some(c) = game.cities.get(city) else {
         return vec![];
     };
@@ -1023,7 +1045,6 @@ pub fn advance_borders(
         events.push(format!("City {} expanded to plot {}", city.0, plot.0));
         events.extend(reward);
     }
-    assign_citizens(rules, game, city);
     events
 }
 pub fn research_progress_percent(rules: &Ruleset, player: &Player) -> i32 {

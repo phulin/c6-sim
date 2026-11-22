@@ -217,14 +217,14 @@ fn only_an_accepted_free_city_return_to_founder_spends_the_recapture_claim() {
         state.loyalty = 1;
         let plot = state.plot;
 
-        diplomacy::on_round(&sim.rules, &mut sim.game);
+        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, target);
         let free = sim.game.cities.get(target).unwrap().owner;
         assert_eq!(
             sim.game.players.get(free).unwrap().kind,
             PlayerKind::FreeCities
         );
         sim.game.cities.get_mut(target).unwrap().loyalty = 1;
-        diplomacy::on_round(&sim.rules, &mut sim.game);
+        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, target);
         let intent = sim.game.systems.diplomacy.defections[&target];
         assert_eq!(intent.kind, DefectionKind::FreeCity);
         assert_eq!(intent.recipient, ACTOR);

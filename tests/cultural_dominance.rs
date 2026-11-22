@@ -252,7 +252,7 @@ fn source_pressure_stacks_after_age_capital_project_and_respects_alliance() {
         assert_eq!(diplomacy::citizen_pressure(&r, &g, home), home_base);
         let delta = diplomacy::loyalty_change(&r, &g, away);
         g.cities.get_mut(away).unwrap().loyalty = 50;
-        diplomacy::on_round(&r, &mut g);
+        diplomacy::settle_city_loyalty(&r, &mut g, away);
         assert_eq!(
             g.cities.get(away).unwrap().loyalty,
             (50 + delta).clamp(0, 100)

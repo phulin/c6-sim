@@ -381,7 +381,7 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
             .contains_key(&city)
     );
 
-    for actor in [owner, rival, city_state] {
+    for actor in [owner, rival] {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
     }
     let breakdown = d::loyalty_breakdown(&sim.rules, &sim.game, city);
@@ -393,7 +393,8 @@ fn ordinary_revolt_resets_loyalty_and_free_city_resistance_offsets_pressure() {
     assert_eq!(breakdown.total(), without_resistance.total() + 10);
     let pressure = d::citizen_pressure(&sim.rules, &sim.game, city);
     assert!(!pressure.contains_key(&free));
-    sim.execute(free, engine::Command::EndTurn).unwrap();
+    sim.execute(city_state, engine::Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, free);
     assert_eq!(
         sim.game.cities.get(city).unwrap().loyalty,
         100 + breakdown.total()
@@ -447,12 +448,13 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     )
     .unwrap();
     sim.execute(owner, engine::Command::EndTurn).unwrap();
-    assert_eq!(sim.game.cities.get(city).unwrap().food, 100);
-    assert_eq!(sim.game.cities.get(city).unwrap().population, 2);
+    assert_eq!(sim.game.cities.get(city).unwrap().food, 300);
     assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 76);
     for actor in [PlayerId(1), PlayerId(2)] {
         sim.execute(actor, engine::Command::EndTurn).unwrap();
     }
+    assert_eq!(sim.game.cities.get(city).unwrap().food, 100);
+    assert_eq!(sim.game.cities.get(city).unwrap().population, 2);
     assert_eq!(
         sim.game.cities.get(city).unwrap().loyalty,
         76 + preview.total()
@@ -460,7 +462,9 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
 
     // A population loss can restore a zero surplus before the next Loyalty check.
     sim.game.cities.get_mut(city).unwrap().loyalty = 76;
-    sim.execute(owner, engine::Command::EndTurn).unwrap();
+    for actor in [owner, PlayerId(1), PlayerId(2)] {
+        sim.execute(actor, engine::Command::EndTurn).unwrap();
+    }
     assert_eq!(sim.game.cities.get(city).unwrap().population, 1);
     assert_eq!(sim.game.cities.get(city).unwrap().food, 0);
     assert_eq!(
@@ -469,9 +473,6 @@ fn starvation_costs_loyalty_while_the_city_draws_down_its_food_reserves() {
     );
     let recovered = d::loyalty_breakdown(&sim.rules, &sim.game, city);
     assert_eq!(recovered.starvation, 0);
-    for actor in [PlayerId(1), PlayerId(2)] {
-        sim.execute(actor, engine::Command::EndTurn).unwrap();
-    }
     assert_eq!(
         sim.game.cities.get(city).unwrap().loyalty,
         76 + recovered.total()

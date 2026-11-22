@@ -583,7 +583,7 @@ fn treaty_and_loyalty_use_the_same_normalization() {
     g.cities.get_mut(city).unwrap().population = 1;
     g.cities.get_mut(city).unwrap().loyalty = 0;
     assert!(diplomacy::loyalty_change(&r, &g, city) < 0);
-    diplomacy::on_round(&r, &mut g);
+    diplomacy::settle_city_loyalty(&r, &mut g, city);
     let free = g.cities.get(city).unwrap().owner;
     assert_eq!(g.players.get(free).unwrap().kind, PlayerKind::FreeCities);
     assert_eq!(g.districts.get(d).unwrap().kind, "theater_square");
@@ -1492,7 +1492,7 @@ fn due_foment_unrest(game: &mut Game, actor: PlayerId, city: CityId) {
 }
 
 #[test]
-fn due_unrest_on_nonwrap_transfers_only_when_round_settlement_runs() {
+fn due_unrest_transfers_on_same_round_incoming_owner_activation() {
     let (mut rules, mut game, city, district) = fixture("rome", "mongolia", "encampment");
     engine::transfer_city(&rules, &mut game, city, NEW).unwrap();
     let pressure = add_city(&mut game, OLD, PlotId(64));
@@ -1533,31 +1533,22 @@ fn due_unrest_on_nonwrap_transfers_only_when_round_settlement_runs() {
         47,
     );
 
-    for simulator in [&mut supported, &mut unsupported] {
-        let report = simulator.execute(OLD, Command::EndTurn).unwrap();
-        assert!(
-            report
-                .events
-                .iter()
-                .any(|event| event.contains("success=true"))
-        );
-        assert_eq!(simulator.game.turn, turn);
-        assert_eq!(simulator.game.active_player, NEW);
-        let target = simulator.game.cities.get(city).unwrap();
-        assert_eq!((target.owner, target.loyalty), (NEW, 0));
-        assert!(diplomacy::loyalty_change(&simulator.rules, &simulator.game, city) < 0);
-    }
-
     let before = serde_json::to_value(&unsupported.game).unwrap();
-    let error = unsupported.execute(NEW, Command::EndTurn).unwrap_err();
+    let error = unsupported.execute(OLD, Command::EndTurn).unwrap_err();
     assert!(
         format!("{error:?}").contains("unsupported automatic city transfer"),
         "{error:?}"
     );
     assert_eq!(serde_json::to_value(&unsupported.game).unwrap(), before);
 
-    supported.execute(NEW, Command::EndTurn).unwrap();
-    assert_eq!(supported.game.turn, turn + 1);
+    let report = supported.execute(OLD, Command::EndTurn).unwrap();
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event.contains("success=true"))
+    );
+    assert_eq!(supported.game.turn, turn);
     let target = supported.game.cities.get(city).unwrap();
     assert_eq!(
         supported.game.players.get(target.owner).unwrap().kind,
@@ -1574,7 +1565,7 @@ fn due_unrest_on_nonwrap_transfers_only_when_round_settlement_runs() {
     );
 }
 #[test]
-fn ordinary_stock_round_end_turn_completes_loyalty_transfer_and_normalization() {
+fn round_wrap_incoming_activation_completes_loyalty_transfer_and_normalization() {
     let (mut rules, mut game, city, district) = fixture("greece", "rome", "acropolis");
     let pressure = add_city(&mut game, NEW, PlotId(64));
     game.cities.get_mut(pressure).unwrap().population = 100;

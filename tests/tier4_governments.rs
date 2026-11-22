@@ -314,8 +314,10 @@ fn accelerated_repeatable_project_completes_and_rewards_at_settlement() {
     );
     let science_difference = query::player_recurring_science(&s.rules, &s.game, PlayerId(0))
         - query::player_recurring_science(&control.rules, &control.game, PlayerId(0));
-    end(&mut s);
-    end(&mut control);
+    for sim in [&mut s, &mut control] {
+        end(sim);
+        end(sim);
+    }
     assert_eq!(
         s.game.cities.get(c).unwrap().completed_projects["campus_research_grants"],
         1
@@ -371,8 +373,10 @@ fn space_project_and_continuous_process_use_same_project_rate() {
     production::add(&s.rules, &mut s.game, c, cost - rate).unwrap();
     let mut control = paired(&s);
     neutral(&mut control);
-    end(&mut s);
-    end(&mut control);
+    for sim in [&mut s, &mut control] {
+        end(sim);
+        end(sim);
+    }
     assert_eq!(
         s.game.players.get(PlayerId(0)).unwrap().space_race,
         SpaceRacePhase::EarthSatellite
@@ -399,6 +403,7 @@ fn space_project_and_continuous_process_use_same_project_rate() {
     assert_eq!(enhanced.production, 0);
     assert!(enhanced.gold > normal.gold);
     let gold = s.game.players.get(PlayerId(0)).unwrap().gold;
+    end(&mut s);
     end(&mut s);
     assert!(s.game.players.get(PlayerId(0)).unwrap().gold > gold);
     assert!(s.game.cities.get(c).unwrap().completed_projects.is_empty());
@@ -453,6 +458,7 @@ fn digital_amenities_and_culture_share_operational_specialty_count() {
         .civic_research
         .invested("code_of_laws");
     let expected = query::city_yields(&s.rules, &s.game, c).culture;
+    end(&mut s);
     end(&mut s);
     assert_eq!(
         s.game
@@ -709,8 +715,10 @@ fn corporate_income_is_per_deposit_with_live_reveal_improvement_and_upkeep() {
         .clear();
     let mut control = paired(&s);
     neutral(&mut control);
-    end(&mut s);
-    end(&mut control);
+    for sim in [&mut s, &mut control] {
+        end(sim);
+        end(sim);
+    }
     assert_eq!(
         s.game.players.get(PlayerId(0)).unwrap().resources["iron"],
         5

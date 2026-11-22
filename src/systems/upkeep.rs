@@ -1,5 +1,5 @@
 use super::*;
-/// Runs after core player yield/upkeep, before handing control to the next policy.
+/// Recurring systems settled when the owner ends their activation.
 pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<String> {
     let Some(p) = game.players.get(actor) else {
         return vec![];
@@ -19,7 +19,6 @@ pub fn on_player_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) -> Vec<
     events.extend(crate::air::on_player_turn(rules, game, actor));
     events.extend(crate::congress::on_player_turn(rules, game, actor));
     events.extend(crate::espionage::on_player_turn(rules, game, actor));
-    events.extend(crate::city_economy::on_player_turn(rules, game, actor));
     events.extend(crate::diplomacy::on_player_turn(rules, game, actor));
     events
 }

@@ -69,9 +69,27 @@ fn select_research(sim: &mut Simulator) {
 }
 
 fn end_turn_with_unfunded_upkeep(sim: &mut Simulator) -> Report {
+    sim.game.world.turn_limit = 3;
     select_research(sim);
     sim.game.players.get_mut(ACTOR).unwrap().gold = 0;
-    sim.execute(ACTOR, Command::EndTurn).unwrap()
+    let report = sim.execute(ACTOR, Command::EndTurn).unwrap();
+    if report.round > 1 {
+        return report;
+    }
+    let incoming = sim.game.active_player;
+    if sim.game.players.get(incoming).unwrap().kind == PlayerKind::Major {
+        for command in [
+            Command::ChooseResearch {
+                technology: "pottery".into(),
+            },
+            Command::ChooseCivic {
+                civic: "code_of_laws".into(),
+            },
+        ] {
+            sim.execute(incoming, command).unwrap();
+        }
+    }
+    sim.execute(incoming, Command::EndTurn).unwrap()
 }
 
 fn assert_extinction(sim: &Simulator, report: &Report, round: u32, loss_event: &str) {
@@ -121,17 +139,17 @@ fn disbanding_the_last_major_unit_retains_the_eliminated_actor() {
 }
 
 #[test]
-fn bankruptcy_finishes_once_without_activating_remaining_city_states() {
+fn bankruptcy_finishes_when_the_last_major_next_activates() {
     for city_states in [0, 1] {
         let (mut sim, warrior) = cityless_major(1, city_states, 1_000);
         let report = end_turn_with_unfunded_upkeep(&mut sim);
         assert!(!sim.game.units.contains(warrior));
-        assert_extinction(&sim, &report, 1, "Player 0 eliminated after bankruptcy");
+        assert_extinction(&sim, &report, 2, "Player 0 eliminated after bankruptcy");
     }
 }
 
 #[test]
-fn round_loyalty_extinction_takes_precedence_over_the_turn_limit() {
+fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
     let mut rules = Ruleset::stock();
     let wonder = "loyalty_fixture";
     rules.wonders.insert(
@@ -176,6 +194,20 @@ fn round_loyalty_extinction_takes_precedence_over_the_turn_limit() {
         .unwrap();
     sim.execute(ACTOR, command).unwrap();
     select_research(&mut sim);
+
+    let mut at_limit = Simulator {
+        rules: sim.rules.clone(),
+        game: sim.game.clone(),
+    };
+    let report = at_limit.execute(ACTOR, Command::EndTurn).unwrap();
+    assert_eq!(report.next_player, None);
+    assert_eq!(report.round, 2);
+    assert_eq!(at_limit.game.phase, Phase::Finished);
+    assert!(!at_limit.game.world.wonders.contains_key(wonder));
+    assert_eq!(at_limit.game.cities.get(city).unwrap().owner, ACTOR);
+    assert!(at_limit.game.players.get(ACTOR).unwrap().alive);
+
+    sim.game.world.turn_limit = 3;
     let report = sim.execute(ACTOR, Command::EndTurn).unwrap();
     assert_extinction(
         &sim,
