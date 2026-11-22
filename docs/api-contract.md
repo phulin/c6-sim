@@ -44,7 +44,7 @@ embark and disembark prices; they are projected from definitions and current
 owner abilities, not stored on the unit.
 
 Current simulator snapshots require schema 43, matching installed definitions
-and mechanics revision 170. Older contracts reject explicitly. These JSON
+and mechanics revision 171. Older contracts reject explicitly. These JSON
 snapshots are the simulator's own format, not official game saves.
 
 Mechanics revision 60 saves the optional Game Difficulty level, selected human
@@ -443,6 +443,10 @@ same Faith cost for action availability, validation, and payment.
 Schema 43 and revision 170 add [Sea Ice](environment.md), including the climate
 state's scheduled thaw phases for remaining tiles. The [Tilted Axis map
 profile](geography.md) uses that terrain feature in its polar sea.
+
+Revision 171 collects [Tribal Villages](npc.md) on neutral tiles claimed by
+cities or Culture Bombs. Unit-specific rewards require a visiting unit, and
+collecting a village grants the Historic Moment during the Ancient World Era.
 
 Mechanics revision 59 saves optional Map Random Seed provenance and a marker for
 district reservations with a fixed Production cost. The saved RNG streams and
