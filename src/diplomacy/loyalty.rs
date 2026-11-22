@@ -75,7 +75,6 @@ impl LoyaltyBreakdown {
 
 struct LoyaltyFacts {
     work_counts: BTreeMap<CityId, i32>,
-    dominance: crate::culture::DominanceFacts,
     latest_conquerors: OnceCell<BTreeMap<CityId, PlayerId>>,
     grievance_totals: OnceCell<BTreeMap<(PlayerId, PlayerId), i64>>,
 }
@@ -84,7 +83,6 @@ impl LoyaltyFacts {
     fn new(game: &Game) -> Self {
         Self {
             work_counts: crate::civilization::court_love::work_counts(game),
-            dominance: crate::culture::DominanceFacts::new(game),
             latest_conquerors: OnceCell::new(),
             grievance_totals: OnceCell::new(),
         }
@@ -137,7 +135,7 @@ pub fn loyalty_breakdown(rules: &Ruleset, game: &Game, city: CityId) -> LoyaltyB
         return LoyaltyBreakdown::default();
     };
     let shared = LoyaltyFacts::new(game);
-    let pressure = citizen_pressure_with_facts(rules, game, city, &shared.dominance);
+    let pressure = citizen_pressure(rules, game, city);
     let ungoverned = ungoverned_loyalty(rules, game, c.owner);
     loyalty_breakdown_with_facts(rules, game, city, &shared, &pressure, facts, ungoverned)
 }
@@ -284,72 +282,80 @@ fn loyalty_breakdown_with_facts(
 }
 /// Pressure scaled by twenty, preserving half-age factors without float arithmetic.
 pub fn citizen_pressure(rules: &Ruleset, game: &Game, city: CityId) -> BTreeMap<PlayerId, i64> {
-    citizen_pressure_with_facts(
-        rules,
-        game,
-        city,
-        &crate::culture::DominanceFacts::new(game),
-    )
+    CitizenPressure::new(rules, game).for_city(city)
 }
-fn citizen_pressure_with_facts(
-    rules: &Ruleset,
-    game: &Game,
-    city: CityId,
-    dominance: &crate::culture::DominanceFacts,
-) -> BTreeMap<PlayerId, i64> {
-    let Some(c) = game.cities.get(city) else {
-        return BTreeMap::new();
-    };
-    let mut pressure = BTreeMap::new();
-    for (source_id, source) in game.cities.iter() {
-        let Some(p) = game.players.get(source.owner) else {
-            continue;
-        };
-        if p.kind != PlayerKind::Major
-            || alliance_no_pressure(game, c.owner, source.owner)
-            || ibrahim_blocks_pressure(game, c.owner, source.owner)
-            || game
-                .systems
-                .diplomacy
-                .defection_rejections
-                .get(&city)
-                .is_some_and(|r| r.contains(&source.owner))
-        {
-            continue;
-        }
-        let Some(distance) = game.board.distance(c.plot, source.plot).filter(|d| *d <= 9) else {
-            continue;
-        };
-        let age = game
-            .systems
-            .environment
-            .eras
-            .get(&source.owner)
-            .map(|e| e.age)
-            .unwrap_or_default();
-        let factor = match age {
-            crate::environment::Age::Dark => 1,
-            crate::environment::Age::Normal => 2,
-            _ => 3,
-        };
-        let capital = 2 * i64::from(p.capital == Some(source_id));
-        let emergency = i64::from(crate::congress::emergency_loyalty_pressure_delta(
+
+struct CitizenPressure<'a> {
+    rules: &'a Ruleset,
+    game: &'a Game,
+    dominance: crate::culture::DominanceFacts,
+    owner_factors: BTreeMap<PlayerId, i64>,
+    source_factors: BTreeMap<CityId, i64>,
+}
+
+impl<'a> CitizenPressure<'a> {
+    fn new(rules: &'a Ruleset, game: &'a Game) -> Self {
+        Self {
+            rules,
             game,
-            source.owner,
-        ));
-        let project =
-            crate::production::district_projects::loyalty_pressure(rules, game, source_id);
-        let value = i64::from(source.population)
-            * i64::from(10 - distance)
-            * (factor + capital + emergency + project).max(0);
-        let value = if dominance.dominates(source.owner, c.owner) {
-            value * 125 / 100
-        } else {
-            value
-        };
-        *pressure.entry(source.owner).or_default() += value;
+            dominance: crate::culture::DominanceFacts::new(game),
+            owner_factors: BTreeMap::new(),
+            source_factors: BTreeMap::new(),
+        }
     }
-    pressure
+
+    fn source_factor(&mut self, id: CityId, source: &City, player: &Player) -> i64 {
+        // Single-city queries fill these entries only for eligible nearby sources.
+        *self.source_factors.entry(id).or_insert_with(|| {
+            let owner_factor = *self.owner_factors.entry(source.owner).or_insert_with(|| {
+                let age = crate::environment::loyalty_pressure_multiplier(self.game, source.owner);
+                let emergency =
+                    crate::congress::emergency_loyalty_pressure_delta(self.game, source.owner);
+                i64::from(age / 50) + i64::from(emergency)
+            });
+            let capital = 2 * i64::from(player.capital == Some(id));
+            let project =
+                crate::production::district_projects::loyalty_pressure(self.rules, self.game, id);
+            (owner_factor + capital + project).max(0)
+        })
+    }
+
+    fn for_city(&mut self, city: CityId) -> BTreeMap<PlayerId, i64> {
+        let game = self.game;
+        let Some(c) = game.cities.get(city) else {
+            return BTreeMap::new();
+        };
+        let rejections = game.systems.diplomacy.defection_rejections.get(&city);
+        let mut pressure = BTreeMap::new();
+        for (source_id, source) in game.cities.iter() {
+            let Some(player) = game.players.get(source.owner) else {
+                continue;
+            };
+            if player.kind != PlayerKind::Major {
+                continue;
+            }
+            let Some(distance) = game.board.distance(c.plot, source.plot).filter(|d| *d <= 9)
+            else {
+                continue;
+            };
+            if rejections.is_some_and(|r| r.contains(&source.owner))
+                || alliance_no_pressure(game, c.owner, source.owner)
+                || ibrahim_blocks_pressure(game, c.owner, source.owner)
+            {
+                continue;
+            }
+            let value = i64::from(source.population)
+                * i64::from(10 - distance)
+                * self.source_factor(source_id, source, player);
+            let value = if self.dominance.dominates(source.owner, c.owner) {
+                value * 125 / 100
+            } else {
+                value
+            };
+            *pressure.entry(source.owner).or_default() += value;
+        }
+        pressure
+    }
 }
 pub fn loyalty_yield_percent(game: &Game, city: CityId) -> i32 {
     match game.cities.get(city).map_or(100, |c| c.loyalty) {
@@ -620,6 +626,7 @@ fn reconcile_defections(
 pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     let (mut events, transferred) = reconcile_defections(rules, game);
     let shared = LoyaltyFacts::new(game);
+    let mut citizen_pressure = CitizenPressure::new(rules, game);
     let mut cities_by_owner = BTreeMap::<_, Vec<_>>::new();
     for (id, city) in game.cities.iter() {
         // A fallback rebellion already reset this city's Loyalty this round.
@@ -637,7 +644,7 @@ pub(super) fn advance_loyalty(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     for (owner, cities) in cities_by_owner {
         let ungoverned = ungoverned_loyalty(rules, game, owner);
         for (id, facts) in owner_city_yield_facts(rules, game, owner, &cities) {
-            let pressure = citizen_pressure_with_facts(rules, game, id, &shared.dominance);
+            let pressure = citizen_pressure.for_city(id);
             let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
             changes.push((
                 id,
@@ -755,6 +762,7 @@ pub(super) fn loyalty_breakdowns(
 ) -> BTreeMap<CityId, LoyaltyBreakdown> {
     let areas: Vec<_> = loyalty_wonder_areas(rules, game, None).collect();
     let shared = LoyaltyFacts::new(game);
+    let mut citizen_pressure = CitizenPressure::new(rules, game);
     let ungoverned = ungoverned_loyalty(rules, game, owner);
     owner_city_yield_facts(rules, game, owner, cities)
         .filter(|(id, _)| game.cities.get(*id).is_some_and(|c| c.owner == owner))
@@ -762,7 +770,7 @@ pub(super) fn loyalty_breakdowns(
             if loyalty_protected_in_areas(game, id, &areas) {
                 return (id, LoyaltyBreakdown::always_full());
             }
-            let pressure = citizen_pressure_with_facts(rules, game, id, &shared.dominance);
+            let pressure = citizen_pressure.for_city(id);
             (
                 id,
                 loyalty_breakdown_with_facts(
