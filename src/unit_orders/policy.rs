@@ -111,12 +111,25 @@ impl<'g> Orders<'g> {
     }
 
     fn visible_foreign_units_at(&self, plot: PlotId) -> impl Iterator<Item = &'g Unit> {
-        self.game.units.iter().filter_map(move |(id, unit)| {
-            (unit.owner != self.actor
-                && unit.plot == plot
-                && unit_visible(self.rules, self.game, self.actor, id))
-            .then_some(unit)
-        })
+        let known = self.game.systems.entity_knowledge.for_player(self.actor);
+        let published = known
+            .into_iter()
+            .flat_map(move |known| known.current_units_at(plot))
+            .filter_map(move |(id, _)| self.game.units.get(id))
+            .filter(move |unit| unit.owner != self.actor && unit.plot == plot);
+        // Directly authored games can be queried before their first publication.
+        let unpublished = known
+            .is_none()
+            .then(|| self.game.units.iter())
+            .into_iter()
+            .flatten()
+            .filter_map(move |(id, unit)| {
+                (unit.owner != self.actor
+                    && unit.plot == plot
+                    && unit_visible(self.rules, self.game, self.actor, id))
+                .then_some(unit)
+            });
+        published.chain(unpublished)
     }
 
     pub(crate) fn allows_with_units<I: Iterator<Item = &'g Unit>>(

@@ -139,9 +139,9 @@ impl<'g> PlayerView<'g> {
         from_observation(self.rules, observation)
     }
 
-    /// Check the order against the player's decision facts. Optional or hidden
-    /// infrastructure checks during execution can still reject an admitted order.
-    /// Commands without a borrowed assessment use the exported mask.
+    /// Check whether the player can attempt the command. Execution can reject
+    /// an admitted command when it depends on facts outside the player's view.
+    /// Other commands use the exported mask.
     pub fn allows(&self, command: &Command) -> Result<bool, Error> {
         if let Some(unit) = unit_orders::unit(command) {
             return Ok(self.can_offer_unit_orders()
@@ -379,6 +379,7 @@ mod tests {
         )
         .unwrap();
         game.units = Default::default();
+        game.systems.entity_knowledge = Default::default();
         for (_, player) in game.players.iter_mut() {
             player.units.clear();
             player.visible.clear();
@@ -503,6 +504,14 @@ mod tests {
         assert_eq!(view.unit_order_options(warrior).count(), 0);
         assert!(!view.allows(&skip).unwrap());
         assert!(sim.validate(actor, &skip).is_err());
+
+        sim.game.systems.pending_captures.clear();
+        sim.game.trade_routes = Default::default();
+        sim.game.players.get_mut(actor).unwrap().alive = false;
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.unit_order_options(warrior).count(), 0);
+        assert!(!view.allows(&skip).unwrap());
+        assert!(exported_orders(&sim, warrior).is_empty());
     }
 
     #[test]
@@ -550,6 +559,13 @@ mod tests {
         assert!(error.to_string().contains("overstacked"));
 
         crate::visibility::refresh_visibility(&hidden.rules, &mut hidden.game);
+        let known = hidden
+            .game
+            .systems
+            .entity_knowledge
+            .for_player(actor)
+            .unwrap();
+        assert!(known.current_units_at(fogged).any(|(id, _)| id == fighter));
         let view = hidden.player_view().unwrap();
         assert!(view.is_visible(fogged));
         assert!(!view.allows(&skip).unwrap());
