@@ -76,6 +76,8 @@ pub enum Value {
     Faith(i32),
     Amenities(i32),
     Loyalty(i32),
+    /// A population growth percentage applied to surplus Food.
+    Growth(i32),
     CombatStrength(i32),
     ReligiousStrength(i32),
     /// Whole housing units.
@@ -151,6 +153,7 @@ pub struct Values {
     pub yields: Yields,
     pub amenities: i32,
     pub loyalty: i32,
+    pub growth: i32,
     pub housing: i32,
 }
 
@@ -165,6 +168,7 @@ impl Values {
             Value::Faith(n) => (&mut self.yields.faith, n),
             Value::Amenities(n) => (&mut self.amenities, n),
             Value::Loyalty(n) => (&mut self.loyalty, n),
+            Value::Growth(n) => (&mut self.growth, n),
             Value::Housing(n) => (&mut self.housing, n),
             Value::CombatStrength(_) | Value::ReligiousStrength(_) => return,
         };
@@ -175,6 +179,7 @@ impl Values {
         self.yields += other.yields;
         self.amenities = self.amenities.saturating_add(other.amenities);
         self.loyalty = self.loyalty.saturating_add(other.loyalty);
+        self.growth = self.growth.saturating_add(other.growth);
         self.housing = self.housing.saturating_add(other.housing);
     }
 }
@@ -245,6 +250,13 @@ pub(crate) enum CityPolicyEffect<'a> {
     },
 }
 
+/// City policy conditions already resolved during the round Loyalty calculation.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CityPolicyLoyaltyFacts {
+    pub garrison: Option<bool>,
+    pub assigned_governor: bool,
+}
+
 impl<'a> CityPolicyEffect<'a> {
     pub(crate) fn modifier(self) -> Option<PolicyModifier<'a>> {
         match self {
@@ -298,6 +310,7 @@ struct RecipientFacts<'a> {
     location: RecipientLocation,
     plot: Option<&'a Plot>,
     context: OnceCell<Context<'a>>,
+    policy_loyalty: CityPolicyLoyaltyFacts,
 }
 
 impl<'a> RecipientFacts<'a> {
@@ -329,12 +342,18 @@ impl<'a> RecipientFacts<'a> {
             },
             plot,
             context: OnceCell::new(),
+            policy_loyalty: CityPolicyLoyaltyFacts::default(),
         })
     }
 
     fn matches_city(&self, game: &Game, condition: &CityCondition) -> bool {
+        let known = match condition {
+            CityCondition::Garrison => self.policy_loyalty.garrison,
+            CityCondition::Governor if self.policy_loyalty.assigned_governor => Some(true),
+            _ => None,
+        };
         self.kind == RecipientKind::City
-            && city_condition(self.rules, game, self.city_id, condition)
+            && known.unwrap_or_else(|| city_condition(self.rules, game, self.city_id, condition))
     }
 
     fn context(&self, game: &'a Game) -> &Context<'a> {
@@ -581,9 +600,26 @@ pub(crate) fn city_policy_effects<'a>(
     city: CityId,
     include: impl Fn(&Adjustments) -> bool + Copy + 'a,
 ) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
+    city_policy_effects_with_loyalty_facts(
+        rules,
+        game,
+        city,
+        CityPolicyLoyaltyFacts::default(),
+        include,
+    )
+}
+
+pub(crate) fn city_policy_effects_with_loyalty_facts<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    city: CityId,
+    loyalty_facts: CityPolicyLoyaltyFacts,
+    include: impl Fn(&Adjustments) -> bool + Copy + 'a,
+) -> impl Iterator<Item = CityPolicyEffect<'a>> + 'a {
     RecipientFacts::resolve(rules, game, Recipient::City(city))
         .into_iter()
-        .flat_map(move |facts| {
+        .flat_map(move |mut facts| {
+            facts.policy_loyalty = loyalty_facts;
             let owner = facts.location.owner;
             active_policy_definitions(rules, game, owner)
                 .flat_map(|(key, policy)| {
@@ -644,6 +680,14 @@ fn legacy_policy_adjustments(effect: &PolicyEffect) -> Option<(&CityCondition, A
         }
         PolicyEffect::Housing(condition, amount) => {
             adjustments.add.housing = *amount;
+            condition
+        }
+        PolicyEffect::Loyalty(condition, amount) => {
+            adjustments.add.loyalty = *amount;
+            condition
+        }
+        PolicyEffect::Growth(condition, amount) => {
+            adjustments.percent.growth = *amount;
             condition
         }
         _ => return None,

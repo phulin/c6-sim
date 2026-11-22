@@ -3,14 +3,17 @@
 mod policy_configuration;
 
 use c6_sim::{
-    Command, Simulator,
+    Command, Simulator, city_economy,
     diplomacy::{loyalty_breakdown, loyalty_change},
     geography::{self, ContinentId},
     government::GovernmentPhase,
     ids::*,
     model::{OriginalVegetation, Production, Terrain, Unit},
-    modifier::{Condition, Effect, Modifier, Target, city_policy_modifiers},
-    ordinary_content::{self, PolicyEffect, ProductionSelector},
+    modifier::{
+        Condition, Effect, Modifier, Operation, Recipient, RecipientCondition, RecipientKind, Rule,
+        Target, Value, city_policy_modifiers, wonder_modifiers,
+    },
+    ordinary_content::{self, CityCondition, PolicyEffect, ProductionSelector, WonderEffect},
     production, query,
     rules::{PolicyDef, PolicySlot, ProjectDef, ProjectProcess, Ruleset},
     setup::{GameConfig, new_game},
@@ -306,6 +309,116 @@ fn outgoing_production_and_round_loyalty_settle_once() {
 }
 
 #[test]
+fn growth_rules_stack_on_surplus_and_match_legacy_effects() {
+    let (mut sim, [home, overseas, other]) = fixture();
+    slot(&mut sim, &["colonial_offices"]);
+    let city = sim.game.cities.get_mut(overseas).unwrap();
+    city.loyalty = 60;
+    city.housing_bonus = 20;
+    city.amenities_bonus = 1;
+    let base_food = query::city_yields(&sim.rules, &without_colonial(&sim), overseas).food;
+    sim.game
+        .world
+        .wonders
+        .insert("hanging_gardens".into(), home);
+
+    assert_eq!(family(&sim, home), (15, 0, 0, 0));
+    assert_eq!(family(&sim, overseas), (30, 3, 0, 0));
+    assert_eq!(family(&sim, other), (0, 0, 0, 0));
+    assert_eq!(
+        query::city_yields(&sim.rules, &sim.game, overseas).food,
+        base_food
+    );
+    let wonder = wonder_modifiers(&sim.rules, &sim.game, Recipient::City(overseas))
+        .find(|modifier| modifier.wonder == "hanging_gardens")
+        .unwrap();
+    assert_eq!(wonder.adjustments.percent.growth, 15);
+    assert_eq!(wonder.adjustments.percent.yields, Yields::ZERO);
+
+    let mut legacy = (*sim.rules).clone();
+    legacy.policies.get_mut("colonial_offices").unwrap().effects = vec![
+        PolicyEffect::Growth(CityCondition::ForeignContinent, 15),
+        PolicyEffect::Loyalty(CityCondition::ForeignContinent, 3),
+    ];
+    let gardens = legacy.wonders.get_mut("hanging_gardens").unwrap();
+    gardens.modifier_rules.clear();
+    gardens.effects = vec![WonderEffect::Growth(15)];
+    let legacy: Ruleset = serde_json::from_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert_eq!(
+        ordinary_content::growth_percent(&legacy, &sim.game, overseas),
+        30
+    );
+    assert_eq!(
+        city_policy_modifiers(&legacy, &sim.game, overseas).collect::<Vec<_>>(),
+        city_policy_modifiers(&sim.rules, &sim.game, overseas).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        ordinary_content::loyalty_per_turn(&legacy, &sim.game, overseas),
+        ordinary_content::loyalty_per_turn(&sim.rules, &sim.game, overseas)
+    );
+
+    for rules in [&*sim.rules, &legacy] {
+        // At 60 Loyalty a city retains 75% of its growth rate.
+        assert_eq!(city_economy::growth_percent(rules, &sim.game, overseas), 97);
+        let mut game = sim.game.clone();
+        city_economy::advance_growth(rules, &mut game, overseas, 600);
+        assert_eq!(game.cities.get(overseas).unwrap().food, 388);
+        city_economy::advance_growth(rules, &mut game, overseas, 100);
+        assert_eq!(game.cities.get(overseas).unwrap().food, 288);
+    }
+}
+
+#[test]
+fn garrison_loyalty_combines_with_legacy_regional_loyalty_before_wonder_percent() {
+    let (mut sim, [home, overseas, _]) = fixture();
+    sim.game
+        .players
+        .get_mut(A)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    slot(&mut sim, &["limitanei"]);
+    let loyalty =
+        |sim: &Simulator| ordinary_content::loyalty_per_turn(&sim.rules, &sim.game, overseas);
+    let baseline = loyalty(&sim);
+    let policy = |sim: &Simulator| loyalty_breakdown(&sim.rules, &sim.game, overseas).policy;
+    assert_eq!(policy(&sim), 0);
+    let plot = sim.game.cities.get(overseas).unwrap().plot;
+    let garrison = sim.game.units.insert(Unit {
+        owner: A,
+        kind: "warrior".into(),
+        plot,
+        hp: 100,
+        ..Default::default()
+    });
+    sim.game.players.get_mut(A).unwrap().units.push(garrison);
+    assert_eq!(loyalty(&sim), baseline + 2);
+    assert_eq!(policy(&sim), 2);
+
+    let wonder = Arc::make_mut(&mut sim.rules)
+        .wonders
+        .get_mut("colosseum")
+        .unwrap();
+    wonder.effects.push(WonderEffect::RegionalYields {
+        radius: 0,
+        yields: Yields::ZERO,
+        amenities: 0,
+        loyalty: 5,
+    });
+    wonder.modifier_rules.push(Rule {
+        recipient: RecipientKind::City,
+        conditions: vec![RecipientCondition::SameCity],
+        operations: vec![Operation::AddPercent(Value::Loyalty(100))],
+    });
+    sim.game.world.wonders.insert("colosseum".into(), overseas);
+    sim.game.board.get_mut(plot).unwrap().wonder = Some("colosseum".into());
+    assert_eq!(loyalty(&sim), (baseline + 2 + 5 + 2) * 2);
+    sim.game.units.get_mut(garrison).unwrap().plot = sim.game.cities.get(home).unwrap().plot;
+    assert_eq!(loyalty(&sim), (baseline + 5 + 2) * 2);
+    assert_eq!(policy(&sim), 0);
+}
+
+#[test]
 fn unslot_anarchy_and_ineligible_retained_cards_suppress_the_whole_family() {
     let (mut sim, [_, overseas, _]) = fixture();
     slot(&mut sim, CARDS);
@@ -391,17 +504,28 @@ fn taxes_use_original_capital_while_offices_use_current_seat_and_missing_facts_f
 }
 
 #[test]
-fn taxes_typed_sources_roundtrip_and_follow_recipient_owner() {
+fn colonial_typed_sources_roundtrip_and_follow_recipient_owner() {
     let (mut sim, [home, overseas, other]) = fixture();
     slot(&mut sim, CARDS);
     let grants: Vec<_> = city_policy_modifiers(&sim.rules, &sim.game, overseas).collect();
-    assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].policy, "colonial_taxes");
-    assert_eq!(grants[0].owner, A);
-    assert_eq!(grants[0].effect_index, 0);
-    assert_eq!(grants[0].adjustments.add.yields, Yields::ZERO);
-    assert_eq!(grants[0].adjustments.percent.yields.production, 10);
-    assert_eq!(grants[0].adjustments.percent.yields.gold, 25);
+    let [growth, loyalty, taxes] = grants.as_slice() else {
+        panic!("expected two Colonial Offices rules and one Colonial Taxes rule");
+    };
+    assert_eq!(
+        (growth.policy, growth.effect_index),
+        ("colonial_offices", 0)
+    );
+    assert_eq!(growth.adjustments.percent.growth, 15);
+    assert_eq!(
+        (loyalty.policy, loyalty.effect_index),
+        ("colonial_offices", 1)
+    );
+    assert_eq!(loyalty.adjustments.add.loyalty, 3);
+    assert_eq!((taxes.policy, taxes.effect_index), ("colonial_taxes", 0));
+    assert_eq!(taxes.owner, A);
+    assert_eq!(taxes.adjustments.add.yields, Yields::ZERO);
+    assert_eq!(taxes.adjustments.percent.yields.production, 10);
+    assert_eq!(taxes.adjustments.percent.yields.gold, 25);
     assert_eq!(
         city_policy_modifiers(&sim.rules, &sim.game, home).count(),
         0

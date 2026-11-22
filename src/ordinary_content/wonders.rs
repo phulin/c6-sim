@@ -573,8 +573,12 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             placement: vec![Land, River],
             housing: 2,
             amenities: 0,
-            effects: vec![WonderEffect::Growth(15)],
-            modifier_rules: Vec::new(),
+            effects: vec![],
+            modifier_rules: vec![Rule {
+                recipient: RecipientKind::City,
+                conditions: vec![RecipientCondition::SameOwner],
+                operations: vec![AddPercent(Value::Growth(15))],
+            }],
             grants: vec![],
         },
         WonderRule {

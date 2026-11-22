@@ -814,7 +814,11 @@ pub(crate) fn validate_city_policy_rule(
                 .operations
                 .iter()
                 .all(|operation| match (operation, yields_only) {
-                    (Operation::Add(Value::Amenities(_) | Value::Housing(_)), false) => true,
+                    (
+                        Operation::Add(Value::Amenities(_) | Value::Housing(_) | Value::Loyalty(_))
+                        | Operation::AddPercent(Value::Growth(_)),
+                        false,
+                    ) => true,
                     (Operation::Add(value) | Operation::AddPercent(value), _) => value.is_yield(),
                 }),
         "policy modifier requires supported city values",
@@ -866,7 +870,8 @@ fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> 
         require(
             value.is_yield()
                 || rule.recipient == RecipientKind::City
-                    && matches!(value, Value::Amenities(_) | Value::Loyalty(_)),
+                    && (matches!(value, Value::Amenities(_) | Value::Loyalty(_))
+                        || matches!(operation, Operation::AddPercent(Value::Growth(_)))),
             "wonder modifier value is invalid for its recipient",
         )?;
     }

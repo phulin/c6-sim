@@ -785,14 +785,9 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    active_policy_effects(rules, game, c.owner)
-        .filter_map(|e| {
-            if let PolicyEffect::Growth(cond, n) = e {
-                city_condition(rules, game, city, cond).then_some(n)
-            } else {
-                None
-            }
-        })
+    city_policy_effects(rules, game, city, |a| a.percent.growth != 0)
+        .filter_map(CityPolicyEffect::modifier)
+        .map(|modifier| modifier.adjustments.percent.growth)
         .sum::<i32>()
         + wonder_effects(rules, game, c.owner)
             .filter_map(|(_, _, e)| {
@@ -803,19 +798,21 @@ pub fn growth_percent(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
                 }
             })
             .sum::<i32>()
+        + city_modifiers(rules, game, city).percent.growth
 }
 pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     let Some(c) = game.cities.get(city) else {
         return 0;
     };
-    let ordinary = active_policy_effects(rules, game, c.owner)
-        .map(|e| match e {
-            PolicyEffect::Loyalty(cond, n) if city_condition(rules, game, city, cond) => *n,
-            PolicyEffect::GovernorLoyaltyPerPromotion(n) => {
-                crate::diplomacy::established_governor(game, city)
-                    .map(|g| g.promotions.len() as i32 * n)
-                    .unwrap_or(0)
-            }
+    let ordinary = city_policy_effects(rules, game, city, |a| a.add.loyalty != 0)
+        .map(|effect| match effect {
+            CityPolicyEffect::Modifier(modifier) => modifier.adjustments.add.loyalty,
+            CityPolicyEffect::Other {
+                effect: PolicyEffect::GovernorLoyaltyPerPromotion(n),
+                ..
+            } => crate::diplomacy::established_governor(game, city)
+                .map(|g| g.promotions.len() as i32 * n)
+                .unwrap_or(0),
             _ => 0,
         })
         .sum::<i32>()

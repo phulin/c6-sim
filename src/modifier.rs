@@ -11,7 +11,8 @@ pub use conditional::{
     city_policy_modifiers, wonder_modifiers,
 };
 pub(crate) use conditional::{
-    CityPolicyEffect, PlotBuildingEffect, RecipientLocation, city_modifiers, city_policy_effects,
+    CityPolicyEffect, CityPolicyLoyaltyFacts, PlotBuildingEffect, RecipientLocation,
+    city_modifiers, city_policy_effects, city_policy_effects_with_loyalty_facts,
     plot_building_effects, plot_modifiers, regional_building_amenities,
 };
 

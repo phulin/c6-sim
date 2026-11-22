@@ -329,12 +329,13 @@ fn typed_and_legacy_housing_keep_policy_source_order_and_whole_units() {
 }
 
 #[test]
-fn generalized_city_rules_accept_only_flat_housing_and_amenities() {
+fn generalized_city_rules_validate_the_operation_for_each_channel() {
     let (mut rules, game) = fixture();
     for operation in [
         Operation::AddPercent(Value::Housing(10)),
         Operation::AddPercent(Value::Amenities(10)),
-        Operation::Add(Value::Loyalty(10)),
+        Operation::AddPercent(Value::Loyalty(10)),
+        Operation::Add(Value::Growth(10)),
     ] {
         rules.policies.get_mut("urban_planning").unwrap().effects =
             vec![PolicyEffect::CityModifier(Rule {
@@ -347,6 +348,51 @@ fn generalized_city_rules_accept_only_flat_housing_and_amenities() {
             Err("invalid policy effect: urban_planning".into())
         );
     }
+    rules.policies.get_mut("urban_planning").unwrap().effects =
+        vec![PolicyEffect::CityModifier(Rule {
+            recipient: RecipientKind::City,
+            conditions: vec![],
+            operations: vec![
+                Operation::Add(Value::Loyalty(10)),
+                Operation::AddPercent(Value::Growth(10)),
+            ],
+        })];
+    assert!(validate_game(&rules, &game).is_ok());
+}
+
+#[test]
+fn wonder_growth_requires_a_city_recipient_and_a_percentage() {
+    let (mut rules, game) = fixture();
+    let set_growth = |rules: &mut Ruleset, recipient, operation| {
+        rules
+            .wonders
+            .get_mut("hanging_gardens")
+            .unwrap()
+            .modifier_rules = vec![Rule {
+            recipient,
+            conditions: vec![RecipientCondition::SameOwner],
+            operations: vec![operation],
+        }];
+    };
+    for (recipient, operation) in [
+        (RecipientKind::City, Operation::Add(Value::Growth(10))),
+        (
+            RecipientKind::Plot,
+            Operation::AddPercent(Value::Growth(10)),
+        ),
+    ] {
+        set_growth(&mut rules, recipient, operation);
+        assert_eq!(
+            validate_game(&rules, &game),
+            Err("wonder modifier value is invalid for its recipient".into())
+        );
+    }
+    set_growth(
+        &mut rules,
+        RecipientKind::City,
+        Operation::AddPercent(Value::Growth(10)),
+    );
+    assert!(validate_game(&rules, &game).is_ok());
 }
 
 #[test]
@@ -360,6 +406,10 @@ fn policy_percentage_validation_preserves_city_yield_only_scope() {
         (
             RecipientKind::City,
             vec![Operation::AddPercent(Value::Loyalty(10))],
+        ),
+        (
+            RecipientKind::City,
+            vec![Operation::AddPercent(Value::Growth(10))],
         ),
         (
             RecipientKind::Plot,

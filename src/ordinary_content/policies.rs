@@ -150,7 +150,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
                     operation: Operation::AddPercent(Value::Production(20)),
                 }),
                 city_modifier(CityCondition::All, vec![Add(Value::Amenities(-1))]),
-                Loyalty(CityCondition::All, -5),
+                city_modifier(CityCondition::All, vec![Add(Value::Loyalty(-5))]),
             ],
         },
         PolicyRule {
@@ -317,7 +317,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Growth(ForeignContinent, 15), Loyalty(ForeignContinent, 3)],
+            effects: vec![
+                city_modifier(ForeignContinent, vec![AddPercent(Value::Growth(15))]),
+                city_modifier(ForeignContinent, vec![Add(Value::Loyalty(3))]),
+            ],
         },
         PolicyRule {
             key: "colonial_taxes",
@@ -520,7 +523,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                Loyalty(PopulationAtMost(6), 4),
+                city_modifier(PopulationAtMost(6), vec![Add(Value::Loyalty(4))]),
                 city_modifier(PopulationAtLeast(7), vec![AddPercent(Value::Gold(-15))]),
             ],
         },
@@ -565,7 +568,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                Loyalty(Governor, 4),
+                city_modifier(Governor, vec![Add(Value::Loyalty(4))]),
                 city_modifier(
                     NoEstablishedGovernor,
                     vec![
@@ -1712,7 +1715,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Loyalty(Garrison, 2)],
+            effects: vec![city_modifier(Garrison, vec![Add(Value::Loyalty(2))])],
         },
         PolicyRule {
             key: "literary_tradition",
@@ -1871,7 +1874,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![WarWeariness(-25), Loyalty(Garrison, 4)],
+            effects: vec![
+                WarWeariness(-25),
+                city_modifier(Garrison, vec![Add(Value::Loyalty(4))]),
+            ],
         },
         PolicyRule {
             key: "medina_quarter",
@@ -2330,7 +2336,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["communications_office"],
-            effects: vec![Loyalty(Governor, 2)],
+            effects: vec![city_modifier(Governor, vec![Add(Value::Loyalty(2))])],
         },
         PolicyRule {
             key: "press_gangs",

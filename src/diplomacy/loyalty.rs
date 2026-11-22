@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
     city_economy::{FoodBalance, HappinessLevel},
+    modifier::{CityPolicyEffect, CityPolicyLoyaltyFacts, city_policy_effects_with_loyalty_facts},
     ordinary_content::{
-        CityCondition, LoyaltyWonderArea, PolicyEffect, active_policy_effects, city_condition,
+        CityCondition, LoyaltyWonderArea, PolicyEffect, city_condition,
         city_infrastructure_loyalty, loyalty_immune, loyalty_wonder_areas, ungoverned_loyalty,
     },
     query::{self, CityYieldFacts, city_yield_facts, owner_city_yield_facts},
@@ -224,21 +225,25 @@ fn loyalty_breakdown_with_facts(
             + crate::congress::emergency_city_loyalty(game, city),
         ..LoyaltyBreakdown::default()
     };
-    out.policy = active_policy_effects(rules, game, c.owner)
-        .map(|effect| match effect {
-            PolicyEffect::Loyalty(CityCondition::Garrison, amount) if garrison => *amount,
-            PolicyEffect::Loyalty(CityCondition::Governor, amount) if governor.is_some() => *amount,
-            PolicyEffect::Loyalty(condition, amount)
-                if city_condition(rules, game, city, condition) =>
-            {
-                *amount
-            }
-            PolicyEffect::GovernorLoyaltyPerPromotion(amount) => {
-                governor.map_or(0, |g| (g.promotions.len() + 1) as i32 * amount)
-            }
-            _ => 0,
-        })
-        .sum();
+    out.policy = city_policy_effects_with_loyalty_facts(
+        rules,
+        game,
+        city,
+        CityPolicyLoyaltyFacts {
+            garrison: Some(garrison),
+            assigned_governor: governor.is_some(),
+        },
+        |adjustments| adjustments.add.loyalty != 0,
+    )
+    .map(|effect| match effect {
+        CityPolicyEffect::Modifier(modifier) => modifier.adjustments.add.loyalty,
+        CityPolicyEffect::Other {
+            effect: PolicyEffect::GovernorLoyaltyPerPromotion(amount),
+            ..
+        } => governor.map_or(0, |g| (g.promotions.len() + 1) as i32 * amount),
+        _ => 0,
+    })
+    .sum();
     for (owner, p) in game.players.iter() {
         for g in &p.governors {
             if g.established_turn > game.turn {
