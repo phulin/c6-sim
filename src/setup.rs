@@ -880,8 +880,8 @@ pub fn new_game_with_roster(
         config.tribal_villages,
     );
     seed_floodplains(&mut game, &starts, &start_banks);
-    place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
     map_options::place_polar_sea_ice(&mut game, config.map_profile, snow_line);
+    place_ocean_starts(rules, &mut game, &starts, mainland.as_deref());
     let movement: Vec<_> = game
         .units
         .iter()

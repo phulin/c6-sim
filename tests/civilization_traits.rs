@@ -676,11 +676,9 @@ fn kupe_ocean_rosters_preserve_map_rng_and_unrelated_starts() {
             let units = &game.players.get(player).unwrap().units;
             let start = game.units.get(units[0]).unwrap().plot;
             oceans.push(start);
-            assert_eq!(
-                game.board.get(start).unwrap().terrain,
-                Terrain::Ocean,
-                "seed {seed}"
-            );
+            let tile = game.board.get(start).unwrap();
+            assert_eq!(tile.terrain, Terrain::Ocean, "seed {seed}");
+            assert_ne!(tile.feature, Some(Feature::Ice), "seed {seed}");
             for &id in units {
                 let unit = game.units.get(id).unwrap();
                 assert!(unit.embarked);
