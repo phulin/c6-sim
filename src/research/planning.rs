@@ -1,5 +1,8 @@
 //! Deterministic plans from a player's disclosed Technology and Civics Trees.
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, BinaryHeap},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -262,13 +265,36 @@ struct IndexedTrack<I> {
     keys: Vec<Key>,
     nodes: Vec<Option<IndexedNode<I>>>,
     dependents: Vec<Vec<I>>,
+    future: Vec<I>,
 }
 
 struct IndexedNode<I> {
     era: Era,
     base_cost: i32,
     future: bool,
-    prerequisites: Vec<Result<I, Key>>,
+    prerequisites: Vec<I>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnerStatus {
+    Unfinished,
+    Boosted,
+    Completed,
+}
+
+#[derive(Clone, Copy)]
+enum Visit {
+    Unseen,
+    Completed,
+    Queued,
+    Pending(usize),
+}
+
+fn owner_membership(kind: ResearchKind, player: &Player) -> (&BTreeSet<Key>, &BTreeSet<Key>) {
+    match kind {
+        ResearchKind::Technology => (&player.technologies, &player.boosted_techs),
+        ResearchKind::Civic => (&player.civics, &player.boosted_civics),
+    }
 }
 
 impl Compiled {
@@ -299,41 +325,46 @@ impl Compiled {
     }
 }
 
-type Edge<'a, I> = Result<I, &'a str>;
-
-fn indexed_edges<I: Copy>(prerequisites: &[Result<I, Key>]) -> impl Iterator<Item = Edge<'_, I>> {
-    prerequisites
-        .iter()
-        .map(|edge| edge.as_ref().copied().map_err(String::as_str))
-}
-
 impl<I: Id> IndexedTrack<I> {
     fn new(rules: &Ruleset, game: &Game, kind: ResearchKind) -> Self {
         let definitions = kind.definitions(rules);
-        // The lexical key order defines ready-node priority, independently of
-        // the definition order used to generate Future Era cost groups.
-        let keys: Vec<_> = definitions.keys().cloned().collect();
+        // Only definitions can enter the ready queue. Their lexical order
+        // sets priority, while undefined prerequisites get their own IDs.
+        let mut keys: Vec<_> = definitions.keys().cloned().collect();
+        let mut undefined = BTreeMap::new();
         let mut dependents = vec![Vec::new(); keys.len()];
+        let mut future = Vec::new();
         let nodes = definitions
             .iter()
             .enumerate()
             .map(|(index, (key, definition))| {
                 let node = layout::resolve_definition(rules, game, kind, key, definition)?;
+                let id = I::from_index(index);
+                let in_future_layout = node.layer.is_some();
+                if in_future_layout {
+                    future.push(id);
+                }
                 let prerequisites = node
                     .prerequisites
                     .iter()
-                    .map(|parent| match keys.binary_search(parent) {
-                        Ok(parent) => {
-                            dependents[parent].push(I::from_index(index));
-                            Ok(I::from_index(parent))
-                        }
-                        Err(_) => Err(parent.clone()),
-                    })
+                    .map(
+                        |parent| match keys[..definitions.len()].binary_search(parent) {
+                            Ok(parent) => {
+                                dependents[parent].push(id);
+                                I::from_index(parent)
+                            }
+                            Err(_) => *undefined.entry(parent).or_insert_with(|| {
+                                let id = I::from_index(keys.len());
+                                keys.push(parent.clone());
+                                id
+                            }),
+                        },
+                    )
                     .collect();
                 Some(IndexedNode {
                     era: definition.era,
                     base_cost: node.cost,
-                    future: node.layer.is_some(),
+                    future: in_future_layout,
                     prerequisites,
                 })
             })
@@ -343,74 +374,145 @@ impl<I: Id> IndexedTrack<I> {
             keys,
             nodes,
             dependents,
-        }
-    }
-
-    fn key<'a>(&'a self, edge: Edge<'a, I>) -> &'a str {
-        match edge {
-            Ok(id) => &self.keys[id.index()],
-            Err(key) => key,
+            future,
         }
     }
 
     fn next_item(&self, player: &Player, destination: &str) -> Option<&str> {
         let destination = I::from_index(
-            self.keys
+            self.keys[..self.nodes.len()]
                 .binary_search_by_key(&destination, String::as_str)
                 .ok()?,
         );
-        let completed = |edge| self.kind.completed(player, self.key(edge));
-        required_order(
-            Ok(destination),
-            |edge| {
-                let id = edge.ok()?;
-                let node = self.nodes[id.index()].as_ref()?;
-                (!node.future
-                    || self.kind.boosted(player, self.key(edge))
-                    || indexed_edges(&node.prerequisites).all(completed))
-                .then_some(node.prerequisites.as_slice())
-            },
-            indexed_edges,
-            completed,
-        )?
-        .first()
-        .map(|&edge| self.key(edge))
+        let node = self.nodes[destination.index()].as_ref()?;
+        let key = &self.keys[destination.index()];
+        let (completed, boosted) = owner_membership(self.kind, player);
+        if completed.contains(key) {
+            return None;
+        }
+        if node.prerequisites.is_empty() {
+            return Some(key);
+        }
+        if node.future && !boosted.contains(key) {
+            // An unboosted Future Era destination is disclosed only when
+            // its entire immediate prerequisite list is already complete.
+            return node
+                .prerequisites
+                .iter()
+                .all(|id| completed.contains(&self.keys[id.index()]))
+                .then_some(key);
+        }
+
+        // Bind membership only as the destination's closure reaches a name.
+        let mut visits = vec![Visit::Unseen; self.keys.len()];
+        visits[destination.index()] = Visit::Queued;
+        let mut pending = vec![destination];
+        let mut ready = BinaryHeap::new();
+        let mut remaining = 0;
+        while let Some(id) = pending.pop() {
+            let node = self.nodes.get(id.index())?.as_ref()?;
+            let mut count = 0;
+            for &parent in &node.prerequisites {
+                let visit = &mut visits[parent.index()];
+                if matches!(visit, Visit::Unseen) {
+                    *visit = if completed.contains(&self.keys[parent.index()]) {
+                        Visit::Completed
+                    } else {
+                        pending.push(parent);
+                        Visit::Queued
+                    };
+                }
+                count += usize::from(!matches!(visit, Visit::Completed));
+            }
+            if count == 0 {
+                ready.push(Reverse(id));
+            } else if node.future && !boosted.contains(&self.keys[id.index()]) {
+                return None;
+            }
+            visits[id.index()] = Visit::Pending(count);
+            remaining += 1;
+        }
+
+        // The first step is the least key ready now. Still visit the
+        // full closure to reject cycles behind that first step.
+        let first = ready.peek()?.0;
+        while let Some(Reverse(id)) = ready.pop() {
+            remaining -= 1;
+            for &dependent in &self.dependents[id.index()] {
+                if let Visit::Pending(count) = &mut visits[dependent.index()] {
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push(Reverse(dependent));
+                    }
+                }
+            }
+        }
+        (remaining == 0).then(|| self.keys[first.index()].as_str())
+    }
+
+    fn bind_owner(&self, player: &Player) -> Vec<OwnerStatus> {
+        let (completed, boosted) = owner_membership(self.kind, player);
+        let mut status = vec![OwnerStatus::Unfinished; self.keys.len()];
+        // The definition prefix and the player's completed names both
+        // have lexical order, so one merge binds the common case.
+        let mut names = completed.iter().peekable();
+        for (index, key) in self.keys[..self.nodes.len()].iter().enumerate() {
+            while names.next_if(|&name| name < key).is_some() {}
+            match names.peek() {
+                Some(&name) if name == key => {
+                    status[index] = OwnerStatus::Completed;
+                    names.next();
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        for (index, key) in self.keys.iter().enumerate().skip(self.nodes.len()) {
+            if completed.contains(key) {
+                status[index] = OwnerStatus::Completed;
+            }
+        }
+        if !boosted.is_empty() {
+            for &id in &self.future {
+                let index = id.index();
+                if status[index] == OwnerStatus::Unfinished && boosted.contains(&self.keys[index]) {
+                    status[index] = OwnerStatus::Boosted;
+                }
+            }
+        }
+        status
     }
 
     fn observe(&self, game: &Game, player: &Player) -> Graph {
-        let completed: Vec<_> = self
-            .keys
-            .iter()
-            .map(|key| self.kind.completed(player, key))
-            .collect();
-        let unfinished = |edge| match edge {
-            Ok(id) => !completed[I::index(id)],
-            Err(key) => !self.kind.completed(player, key),
-        };
+        let owner = self.bind_owner(player);
+        let unfinished = |id: I| owner[id.index()] != OwnerStatus::Completed;
         let mut ready = Vec::new();
         let mut prerequisites_left: Vec<_> = self
             .nodes
             .iter()
             .enumerate()
             .map(|(index, node)| {
-                let node = node.as_ref().filter(|_| !completed[index])?;
-                let count = indexed_edges(&node.prerequisites)
-                    .filter(|&edge| unfinished(edge))
+                let id = I::from_index(index);
+                let node = node.as_ref().filter(|_| unfinished(id))?;
+                let count = node
+                    .prerequisites
+                    .iter()
+                    .filter(|&&parent| unfinished(parent))
                     .count();
                 if count == 0 {
-                    ready.push(index);
-                } else if node.future && !self.kind.boosted(player, &self.keys[index]) {
+                    ready.push(id);
+                } else if node.future && owner[index] != OwnerStatus::Boosted {
                     return None;
                 }
                 Some(count)
             })
             .collect();
-        while let Some(index) = ready.pop() {
-            for &dependent in &self.dependents[index] {
+        while let Some(id) = ready.pop() {
+            for &dependent in &self.dependents[id.index()] {
                 if let Some(count) = &mut prerequisites_left[dependent.index()] {
                     *count -= 1;
                     if *count == 0 {
-                        ready.push(dependent.index());
+                        ready.push(dependent);
                     }
                 }
             }
@@ -425,9 +527,12 @@ impl<I: Id> IndexedTrack<I> {
                 let key = &self.keys[index];
                 let node = self.nodes[index].as_ref().expect("reachable node");
                 let price = price_from_base(game, node.era, node.base_cost);
-                let prerequisites = indexed_edges(&node.prerequisites)
-                    .filter(|&edge| unfinished(edge))
-                    .map(|edge| self.key(edge).into())
+                let prerequisites = node
+                    .prerequisites
+                    .iter()
+                    .copied()
+                    .filter(|&parent| unfinished(parent))
+                    .map(|id| self.keys[id.index()].clone())
                     .collect();
                 (
                     key.clone(),
@@ -529,5 +634,134 @@ fn observe_track(rules: &Ruleset, game: &Game, player: &Player, kind: ResearchKi
     Graph {
         nodes,
         overflow: track.overflow,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::setup::{GameConfig, new_game};
+
+    fn stock_game(rules: &Ruleset) -> Game {
+        new_game(
+            rules,
+            GameConfig {
+                seed: 37,
+                width: 24,
+                height: 16,
+                major_players: 2,
+                city_states: 0,
+                ..GameConfig::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn compiled_membership_uses_current_owner_and_keeps_unresolved_prerequisites() {
+        use ResearchKind::{Civic, Technology};
+
+        let mut rules = Ruleset::stock();
+        let mut game = stock_game(&rules);
+        rules.technologies.get_mut("pottery").unwrap().prerequisites = [
+            "foreign_prerequisite",
+            "mining",
+            "animal_husbandry",
+            "mining",
+        ]
+        .map(Key::from)
+        .into();
+        rules.technologies.get_mut("writing").unwrap().prerequisites =
+            ["offworld_mission", "pottery"].map(Key::from).into();
+        game.research_layout.technologies.remove("offworld_mission");
+        game.research_layout
+            .civics
+            .get_mut("future_civic")
+            .unwrap()
+            .prerequisites = ["code_of_laws", "foreign_prerequisite"]
+            .map(Key::from)
+            .into();
+
+        let compiled = Compiled::new(&rules, &game);
+        let mut player = game.players.get(game.active_player).unwrap().clone();
+        let check = |player: &Player, expected: [Option<&str>; 3]| {
+            let projection = compiled.observe(&game, player);
+            assert_eq!(projection, observe(&rules, &game, player));
+            for ((kind, key), expected) in [
+                (Technology, "pottery"),
+                (Technology, "writing"),
+                (Civic, "future_civic"),
+            ]
+            .into_iter()
+            .zip(expected)
+            {
+                assert_eq!(compiled.next_item(player, kind, key), expected);
+                assert_eq!(next_item(&rules, &game, player, kind, key), expected);
+                assert_eq!(
+                    projection
+                        .track(kind)
+                        .plan(key)
+                        .and_then(|plan| plan.steps.into_iter().next())
+                        .as_ref()
+                        .map(|step| step.key.as_str()),
+                    expected,
+                );
+            }
+            projection
+        };
+
+        check(&player, [None; 3]);
+        player.boosted_civics.insert("future_civic".into());
+        player.technologies.insert("foreign_prerequisite".into());
+        let projection = check(&player, [Some("animal_husbandry"), None, None]);
+        assert_eq!(
+            projection.technologies.nodes["pottery"].prerequisites,
+            ["mining", "animal_husbandry", "mining"],
+        );
+
+        player.technologies.insert("offworld_mission".into());
+        player.civics.insert("foreign_prerequisite".into());
+        check(
+            &player,
+            [
+                Some("animal_husbandry"),
+                Some("animal_husbandry"),
+                Some("code_of_laws"),
+            ],
+        );
+        player.boosted_civics.remove("future_civic");
+        check(
+            &player,
+            [Some("animal_husbandry"), Some("animal_husbandry"), None],
+        );
+        player.civics.insert("code_of_laws".into());
+        check(
+            &player,
+            [
+                Some("animal_husbandry"),
+                Some("animal_husbandry"),
+                Some("future_civic"),
+            ],
+        );
+    }
+
+    #[test]
+    fn compiled_destination_rejects_a_cycle_with_an_initially_ready_item() {
+        let mut rules = Ruleset::stock();
+        let game = stock_game(&rules);
+        rules.technologies.get_mut("pottery").unwrap().prerequisites =
+            ["animal_husbandry", "mining"].map(Key::from).into();
+        rules.technologies.get_mut("mining").unwrap().prerequisites = vec!["pottery".into()];
+
+        let compiled = Compiled::new(&rules, &game);
+        let player = game.players.get(game.active_player).unwrap();
+        assert_eq!(
+            compiled.observe(&game, player),
+            observe(&rules, &game, player)
+        );
+        assert_eq!(
+            compiled.next_item(player, ResearchKind::Technology, "pottery"),
+            None
+        );
     }
 }
