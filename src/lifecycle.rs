@@ -83,19 +83,18 @@ pub(crate) enum UnitTransfer {
     Levy,
 }
 
-pub(crate) fn transfer_unit(
-    rules: &Ruleset,
-    game: &mut Game,
-    unit: UnitId,
+pub(crate) fn check_unit_transfer(
+    game: &Game,
+    id: UnitId,
     recipient: PlayerId,
-    transfer: UnitTransfer,
-) -> Result<(), String> {
-    let old_owner = game.units.get(unit).ok_or("unknown unit")?.owner;
-    if game.units.get(unit).is_some_and(|u| u.kind == "archaeologist") {
+    transfer: &UnitTransfer,
+) -> Result<PlayerId, String> {
+    let unit = game.units.get(id).ok_or("unknown unit")?;
+    if unit.kind == "archaeologist" {
         return Err("exceptional archaeologist ownership transfer unsupported".into());
     }
     // An expiring levy can return units to a defeated city-state.
-    if old_owner == recipient
+    if unit.owner == recipient
         || !game
             .players
             .get(recipient)
@@ -103,10 +102,24 @@ pub(crate) fn transfer_unit(
     {
         return Err("invalid unit recipient".into());
     }
+    if !game.players.contains(unit.owner) {
+        return Err("missing previous owner".into());
+    }
+    Ok(unit.owner)
+}
+
+pub(crate) fn transfer_unit(
+    rules: &Ruleset,
+    game: &mut Game,
+    unit: UnitId,
+    recipient: PlayerId,
+    transfer: UnitTransfer,
+) -> Result<(), String> {
+    let old_owner = check_unit_transfer(game, unit, recipient, &transfer)?;
     crate::tactics::detach_unit(rules, game, unit);
     game.players
         .get_mut(old_owner)
-        .ok_or("missing previous owner")?
+        .unwrap()
         .units
         .retain(|id| *id != unit);
     let player = game.players.get_mut(recipient).unwrap();

@@ -329,22 +329,20 @@ pub fn action_options(
             continue;
         };
         if u.kind == "apostle" {
-            if !u.movement.is_empty() {
-                for promotion in v
-                    .pending_promotions
-                    .get(id)
-                    .into_iter()
-                    .flatten()
-                    .filter(|p| !u.promotions.contains(*p))
-                {
-                    add(
-                        Command::Promote {
-                            apostle: *id,
-                            promotion: promotion.clone(),
-                        },
-                        false,
-                    )
-                }
+            for promotion in v
+                .pending_promotions
+                .get(id)
+                .into_iter()
+                .flatten()
+                .filter(|promotion| promotions::promotion_ready(u, promotion))
+            {
+                add(
+                    Command::Promote {
+                        apostle: *id,
+                        promotion: promotion.clone(),
+                    },
+                    false,
+                )
             }
             let territory = o
                 .cities
@@ -382,10 +380,7 @@ pub fn action_options(
                     add(Command::LaunchInquisition { apostle: *id }, unknown)
                 }
             }
-            if u.charges > 0
-                && !u.movement.is_empty()
-                && u.promotions.contains("heathen_conversion")
-            {
+            if promotions::heathen_conversion_ready(u) {
                 let targets: Vec<_> = o
                     .units
                     .iter()

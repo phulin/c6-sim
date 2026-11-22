@@ -93,90 +93,127 @@ pub(super) fn offer(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitI
     }
     game.systems.religion.promotion_choices.insert(id, choices);
 }
-pub(super) fn validate_promotion(
-    game: &Game,
+pub(super) fn promotion_ready(unit: &Unit, key: &str) -> bool {
+    !unit.movement.is_empty() && !unit.promotions.contains(key)
+}
+
+pub(crate) struct ApostlePromotionPlan {
+    apostle: UnitId,
     actor: PlayerId,
-    id: UnitId,
-    key: &str,
-) -> Result<(), String> {
-    let u = unit(game, actor, id, Some("apostle"))?;
-    if u.movement.is_empty()
-        || u.promotions.contains(key)
-        || !promotion_choices(game, id).iter().any(|k| k == key)
-    {
-        return Err("available apostle promotion required".into());
-    }
-    Ok(())
+    promotion: String,
 }
-pub(super) fn promote(rules: &Ruleset, game: &mut Game, id: UnitId, key: String) {
-    let u = game.units.get_mut(id).unwrap();
-    u.promotions.insert(key.clone());
-    if key == "orator" {
-        u.charges += 2;
+
+impl ApostlePromotionPlan {
+    pub(crate) fn prepare(
+        game: &Game,
+        actor: PlayerId,
+        apostle: UnitId,
+        promotion: &str,
+    ) -> Result<Self, String> {
+        living_major(game, actor)?;
+        let u = unit(game, actor, apostle, Some("apostle"))?;
+        if !promotion_ready(u, promotion)
+            || !game
+                .systems
+                .religion
+                .promotion_choices
+                .get(&apostle)
+                .is_some_and(|choices| choices.iter().any(|key| key == promotion))
+        {
+            return Err("available apostle promotion required".into());
+        }
+        Ok(Self {
+            apostle,
+            actor,
+            promotion: promotion.into(),
+        })
     }
-    u.mark_activity();
-    u.movement = crate::MovementPoints::ZERO;
-    let actor = u.owner;
-    game.systems
-        .religion
-        .promotion_cycle
-        .entry(actor)
-        .or_default()
-        .insert(key);
-    game.systems.religion.promotion_choices.remove(&id);
-    let remaining = game
-        .systems
-        .religion
-        .extra_promotions
-        .entry(id)
-        .or_default();
-    if *remaining > 0 {
-        *remaining -= 1;
-        offer(rules, game, actor, id);
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        let u = game.units.get_mut(self.apostle).unwrap();
+        if self.promotion == "orator" {
+            u.charges += 2;
+        }
+        u.promotions.insert(self.promotion.clone());
+        u.mark_activity();
+        u.movement = crate::MovementPoints::ZERO;
+        let state = &mut game.systems.religion;
+        state
+            .promotion_cycle
+            .entry(self.actor)
+            .or_default()
+            .insert(self.promotion);
+        state.promotion_choices.remove(&self.apostle);
+        let remaining = state.extra_promotions.entry(self.apostle).or_default();
+        if *remaining > 0 {
+            *remaining -= 1;
+            offer(rules, game, self.actor, self.apostle);
+        }
+        vec!["religion command completed".into()]
     }
 }
-pub(super) fn validate_conversion(
-    _rules: &Ruleset,
-    game: &Game,
+
+pub(super) fn heathen_conversion_ready(u: &Unit) -> bool {
+    u.charges > 0 && !u.movement.is_empty() && u.promotions.contains("heathen_conversion")
+}
+
+pub(crate) struct HeathenConversionPlan {
+    apostle: UnitId,
     actor: PlayerId,
-    id: UnitId,
-) -> Result<(), String> {
-    let u = unit(game, actor, id, Some("apostle"))?;
-    if u.charges == 0
-        || u.movement.is_empty()
-        || !u.promotions.contains("heathen_conversion")
-        || !game.units.iter().any(|(_, v)| {
-            game.players
-                .get(v.owner)
-                .is_some_and(|p| p.kind == PlayerKind::Barbarian)
-                && near(game, u.plot, v.plot, 1)
-                && game.players.get(actor).unwrap().visible.contains(&v.plot)
-        })
-    {
-        return Err("adjacent visible barbarian and Heathen Conversion charge required".into());
-    }
-    Ok(())
+    targets: Vec<UnitId>,
 }
-pub(super) fn convert_barbarians(rules: &Ruleset, game: &mut Game, actor: PlayerId, id: UnitId) {
-    let plot = game.units.get(id).unwrap().plot;
-    let visible = game.players.get(actor).unwrap().visible.clone();
-    let ids: Vec<_> = game
-        .units
-        .iter()
-        .filter(|(_, v)| {
-            game.players
-                .get(v.owner)
+
+impl HeathenConversionPlan {
+    pub(crate) fn prepare(
+        rules: &Ruleset,
+        game: &Game,
+        actor: PlayerId,
+        apostle: UnitId,
+    ) -> Result<Self, String> {
+        living_major(game, actor)?;
+        let u = unit(game, actor, apostle, Some("apostle"))?;
+        let requirements = "adjacent visible barbarian and Heathen Conversion charge required";
+        if !heathen_conversion_ready(u) {
+            return Err(requirements.into());
+        }
+        let mut targets = Vec::new();
+        for (id, target) in game.units.iter() {
+            if game
+                .players
+                .get(target.owner)
                 .is_some_and(|p| p.kind == PlayerKind::Barbarian)
-                && near(game, plot, v.plot, 1)
-                && visible.contains(&v.plot)
+                && near(game, u.plot, target.plot, 1)
+                && crate::visibility::unit_visible(rules, game, actor, id)
+            {
+                crate::lifecycle::check_unit_transfer(
+                    game,
+                    id,
+                    actor,
+                    &crate::lifecycle::UnitTransfer::Exhaust,
+                )?;
+                targets.push(id);
+            }
+        }
+        if targets.is_empty() {
+            return Err(requirements.into());
+        }
+        Ok(Self {
+            apostle,
+            actor,
+            targets,
         })
-        .map(|(id, _)| id)
-        .collect();
-    for i in ids {
-        crate::engine::transfer_unit(rules, game, i, actor).expect("validated living recipient");
     }
-    charge(rules, game, id);
+
+    pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Vec<String> {
+        for target in self.targets {
+            crate::engine::transfer_unit(rules, game, target, self.actor)
+                .expect("unit transfer already checked");
+        }
+        charge(rules, game, self.apostle);
+        vec!["religion command completed".into()]
+    }
 }
+
 pub(super) fn can_condemn_with(rules: &Ruleset, unit: &Unit) -> bool {
     !unit.movement.is_empty()
         && unit.attacks_remaining > 0

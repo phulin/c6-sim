@@ -92,6 +92,8 @@ pub(super) enum PreparedAction<'r, C> {
     SelectPantheon(religion::PantheonPlan),
     FoundReligion(religion::FoundReligionPlan),
     ApostleDecision(religion::ApostleDecisionPlan),
+    ApostlePromotion(religion::ApostlePromotionPlan),
+    HeathenConversion(religion::HeathenConversionPlan),
     ReligiousPurchase(crate::religion::PurchasePlan),
     ReligiousSpread(religion::SpreadPlan),
     GuruHeal(religion::HealPlan),
@@ -886,6 +888,21 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
             return religion::ApostleDecisionPlan::prepare(rules, game, actor, cmd)
                 .map(PreparedAction::ApostleDecision);
         }
+        Command::System(SystemCommand::Religion(religion::Command::Promote {
+            apostle,
+            promotion,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return religion::ApostlePromotionPlan::prepare(game, actor, *apostle, promotion)
+                .map(PreparedAction::ApostlePromotion);
+        }
+        Command::System(SystemCommand::Religion(religion::Command::ConvertBarbarians {
+            apostle,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return religion::HeathenConversionPlan::prepare(rules, game, actor, *apostle)
+                .map(PreparedAction::HeathenConversion);
+        }
         Command::System(crate::systems::SystemCommand::Religion(
             crate::religion::Command::Purchase { city, kind },
         )) => {
@@ -1194,6 +1211,8 @@ pub(super) fn apply(
         PreparedAction::SelectPantheon(plan) => events.extend(plan.apply(rules, game)),
         PreparedAction::FoundReligion(plan) => events.extend(plan.apply(rules, game)),
         PreparedAction::ApostleDecision(plan) => events.extend(plan.apply(rules, game)),
+        PreparedAction::ApostlePromotion(plan) => events.extend(plan.apply(rules, game)),
+        PreparedAction::HeathenConversion(plan) => events.extend(plan.apply(rules, game)),
         PreparedAction::ReligiousPurchase(plan) => {
             events.extend(crate::religion::apply_purchase(rules, game, actor, plan));
         }
@@ -1564,6 +1583,9 @@ fn apply_legacy(
             ..
         })) => {
             unreachable!("quest issues carry a prepared action")
+        }
+        Command::System(SystemCommand::Religion(_) | SystemCommand::SpreadReligion { .. }) => {
+            unreachable!("religion commands carry a prepared action")
         }
         Command::System(command) => {
             events.extend(crate::systems::apply(rules, game, actor, command))

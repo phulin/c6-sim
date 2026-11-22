@@ -196,6 +196,105 @@ fn apostle_promotion_offer_is_persistent_external_and_serialized() {
     assert!(religion::promotion_choices(&loaded, id).is_empty());
     assert!(religion::purchase_cost(&r, &loaded, a, "apostle").unwrap() > 40000);
 }
+fn assert_apostle_rejection(
+    sim: &mut c6_sim::Simulator,
+    actor: PlayerId,
+    command: Command,
+    reason: &str,
+) {
+    use c6_sim::{Command as EngineCommand, engine::Error, systems::SystemCommand};
+
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    let checked = EngineCommand::System(SystemCommand::Religion(command.clone()));
+    assert!(matches!(sim.validate(actor, &checked), Err(Error::Invalid(error)) if error == reason));
+    assert!(matches!(sim.execute(actor, checked), Err(Error::Invalid(error)) if error == reason));
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+    assert_eq!(
+        religion::apply(&sim.rules, &mut sim.game, actor, command),
+        [format!("rejected religion command: {reason}")]
+    );
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+}
+
+#[test]
+fn checked_apostle_promotion_consumes_the_offer_and_draws_extras_once() {
+    use c6_sim::{Command as EngineCommand, Simulator, systems::SystemCommand};
+    use std::sync::Arc;
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, city);
+    let apostle = add_unit(&mut game, actor, PlotId(10), "apostle", Some(faith), 3);
+    let state = &mut game.systems.religion;
+    state
+        .promotion_choices
+        .insert(apostle, vec!["orator".into(), "martyr".into()]);
+    state.extra_promotions.insert(apostle, 1);
+    state
+        .promotion_cycle
+        .insert(actor, ["martyr".into(), "debater".into()].into());
+    let command = |promotion: &str| Command::Promote {
+        apostle,
+        promotion: promotion.into(),
+    };
+
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let mut expected_rng = sim.game.rng.clone();
+    let mut pool: Vec<_> = religion::apostle_promotions()
+        .into_iter()
+        .filter(|key| !matches!(*key, "orator" | "martyr" | "debater"))
+        .collect();
+    let expected_choices: Vec<_> = (0..3)
+        .map(|_| {
+            let draw = expected_rng.gameplay.below(pool.len() as u32).unwrap();
+            pool.remove(draw as usize)
+        })
+        .collect();
+
+    let selection = EngineCommand::System(SystemCommand::Religion(command("orator")));
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    assert!(
+        sim.decision_frame()
+            .unwrap()
+            .action_space()
+            .contains(&selection)
+    );
+    sim.validate(actor, &selection).unwrap();
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+    let unavailable = "available apostle promotion required";
+    assert_apostle_rejection(&mut sim, actor, command("debater"), unavailable);
+
+    let mut replay = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: serde_json::from_slice(&before).unwrap(),
+    };
+    let report = sim.execute(actor, selection.clone()).unwrap();
+    assert!(report.events.contains(&"religion command completed".into()));
+    replay.execute(actor, selection).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&sim.game).unwrap(),
+        serde_json::to_vec(&replay.game).unwrap()
+    );
+    assert_eq!(sim.game.rng, expected_rng);
+    let promoted = sim.game.units.get(apostle).unwrap();
+    assert!(promoted.promotions.contains("orator"));
+    assert_eq!(promoted.charges, 5);
+    assert!(promoted.movement.is_empty());
+    assert_eq!(promoted.activity, UnitActivity::Active);
+    assert!(sim.game.systems.religion.promotion_cycle[&actor].contains("orator"));
+    assert_eq!(sim.game.systems.religion.extra_promotions[&apostle], 0);
+    assert_eq!(
+        religion::promotion_choices(&sim.game, apostle),
+        expected_choices
+    );
+
+    sim.game.units.get_mut(apostle).unwrap().movement = c6_sim::MovementPoints::from_whole(2);
+    assert_apostle_rejection(&mut sim, actor, command("martyr"), unavailable);
+}
+
 #[test]
 fn translators_proselytizers_and_indulgence_rewards_are_atomic() {
     let (r, mut g, a, b) = fixture();
@@ -536,6 +635,168 @@ fn pilgrim_chaplain_and_heathen_conversion_have_live_effects() {
     assert!(!g.players.get(barb).unwrap().units.contains(&convert));
     assert_eq!(g.units.get(apostle).unwrap().charges, 5);
 }
+#[test]
+fn checked_heathen_conversion_transfers_only_visible_targets_and_pays_once() {
+    use c6_sim::{
+        Command as EngineCommand, Simulator,
+        action_space::{ActionFamily, Availability},
+        systems::SystemCommand,
+        visibility,
+    };
+    use std::sync::Arc;
+
+    let (rules, mut game, city, _) = fixture();
+    let actor = PlayerId(0);
+    let faith = found(&rules, &mut game, city);
+    let start = PlotId(10);
+    let visible = PlotId(11);
+    assert_eq!(game.board.distance(start, visible), Some(1));
+    let hidden = game
+        .board
+        .neighbors(start)
+        .into_iter()
+        .find(|plot| *plot != visible)
+        .unwrap();
+    let distant = game
+        .board
+        .ids()
+        .find(|&plot| game.board.distance(start, plot) == Some(2))
+        .unwrap();
+    game.players.get_mut(actor).unwrap().visible = [start, visible, distant].into();
+
+    let apostle = add_unit(&mut game, actor, start, "apostle", Some(faith), 1);
+    game.units
+        .get_mut(apostle)
+        .unwrap()
+        .promotions
+        .insert("heathen_conversion".into());
+    game.systems
+        .religion
+        .promotion_choices
+        .insert(apostle, vec!["orator".into()]);
+    let barbarian = game.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        ..Default::default()
+    });
+    let concealed_spy = add_unit(&mut game, barbarian, visible, "spy", None, 0);
+    let unseen = add_unit(&mut game, barbarian, hidden, "warrior", None, 0);
+    let out_of_range = add_unit(&mut game, barbarian, distant, "warrior", None, 0);
+    let command = Command::ConvertBarbarians { apostle };
+    let order = EngineCommand::System(SystemCommand::Religion(command.clone()));
+
+    let mut sim = Simulator {
+        rules: Arc::new(rules),
+        game,
+    };
+    let observe =
+        |sim: &Simulator| visibility::observe_with_rules(&sim.rules, &sim.game, actor).unwrap();
+    let availability = |sim: &Simulator, view: &visibility::Observation| {
+        religion::action_options(&sim.rules, view)
+            .into_iter()
+            .find(|family| matches!(&family.choices, ActionFamily::Religion(commands) if commands.contains(&command)))
+            .map(|family| family.availability)
+    };
+    assert_eq!(availability(&sim, &observe(&sim)), None);
+    assert_apostle_rejection(
+        &mut sim,
+        actor,
+        command.clone(),
+        "adjacent visible barbarian and Heathen Conversion charge required",
+    );
+
+    let first = add_unit(&mut sim.game, barbarian, start, "warrior", None, 0);
+    let second = add_unit(&mut sim.game, barbarian, visible, "archer", None, 0);
+    let mut unsupported = Simulator {
+        rules: Arc::clone(&sim.rules),
+        game: sim.game.clone(),
+    };
+    add_unit(
+        &mut unsupported.game,
+        barbarian,
+        visible,
+        "archaeologist",
+        None,
+        0,
+    );
+    assert_apostle_rejection(
+        &mut unsupported,
+        actor,
+        command.clone(),
+        "exceptional archaeologist ownership transfer unsupported",
+    );
+
+    let mut view = observe(&sim);
+    assert_eq!(availability(&sim, &view), Some(Availability::Known));
+    view.known_players.remove(&barbarian);
+    assert!(matches!(
+        availability(&sim, &view),
+        Some(Availability::Conditional { .. })
+    ));
+
+    let mut standalone = sim.game.clone();
+    assert_eq!(
+        religion::apply(&sim.rules, &mut standalone, actor, command.clone()),
+        ["religion command completed"]
+    );
+    assert_eq!(
+        standalone.players.get(actor).unwrap().visible,
+        sim.game.players.get(actor).unwrap().visible
+    );
+
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    let rng = sim.game.rng.clone();
+    sim.validate(actor, &order).unwrap();
+    assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+    let report = sim.execute(actor, order).unwrap();
+    assert!(report.events.contains(&"religion command completed".into()));
+    assert_eq!(sim.game.rng, rng);
+
+    assert!(
+        sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .ends_with(&[first, second])
+    );
+    for target in [first, second] {
+        let unit = sim.game.units.get(target).unwrap();
+        assert_eq!(unit.owner, actor);
+        assert!(unit.movement.is_empty());
+        assert_eq!(unit.attacks_remaining, 0);
+    }
+    for target in [concealed_spy, unseen, out_of_range] {
+        assert_eq!(sim.game.units.get(target).unwrap().owner, barbarian);
+    }
+    assert_eq!(
+        sim.game.players.get(barbarian).unwrap().units,
+        [concealed_spy, unseen, out_of_range]
+    );
+    assert!(
+        !observe(&sim)
+            .units
+            .iter()
+            .any(|(id, _)| *id == concealed_spy)
+    );
+    assert!(!sim.game.units.contains(apostle));
+    assert!(
+        !sim.game
+            .players
+            .get(actor)
+            .unwrap()
+            .units
+            .contains(&apostle)
+    );
+    assert!(
+        !sim.game
+            .systems
+            .religion
+            .promotion_choices
+            .contains_key(&apostle)
+    );
+}
+
 #[test]
 fn papal_primacy_and_dharma_consume_real_pressure_and_minority_beliefs() {
     let (r, mut g, a, b) = fixture();

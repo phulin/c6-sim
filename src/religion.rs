@@ -14,7 +14,9 @@ pub use beliefs::{Belief, Category, beliefs, install_rules, unsupported_beliefs}
 pub(crate) use beliefs::{housing_sources, religious_community_trade_gold, represented_religions};
 pub use effects::*;
 pub(crate) use founding::{FoundReligionPlan, PantheonPlan};
-pub(crate) use promotions::{CondemnPlan, prepare_condemn};
+pub(crate) use promotions::{
+    ApostlePromotionPlan, CondemnPlan, HeathenConversionPlan, prepare_condemn,
+};
 pub use promotions::{apostle_promotions, promotion_choices};
 use purchase::PurchaseKind;
 pub(crate) use purchase::{PurchasePlan, apply_purchase, prepare_purchase};
@@ -326,16 +328,6 @@ pub(crate) enum SpreadKind {
     RemoveHeresy,
 }
 
-impl SpreadKind {
-    fn from_command(cmd: &Command) -> Option<(Self, UnitId, CityId)> {
-        match cmd {
-            Command::Spread { unit, city } => Some((Self::Spread, *unit, *city)),
-            Command::RemoveHeresy { unit, city } => Some((Self::RemoveHeresy, *unit, *city)),
-            _ => None,
-        }
-    }
-}
-
 pub(crate) struct SpreadPlan {
     unit: UnitId,
     city: CityId,
@@ -476,55 +468,38 @@ pub fn validate(
     actor: PlayerId,
     cmd: &Command,
 ) -> Result<(), String> {
-    if let Some((kind, unit, city)) = SpreadKind::from_command(cmd) {
-        return prepare_spread(game, actor, unit, city, kind).map(|_| ());
-    }
-    if let Command::Heal { guru } = *cmd {
-        return prepare_heal(game, actor, guru).map(|_| ());
-    }
-    if let Command::TheologicalCombat { attacker, defender } = *cmd {
-        return prepare_theological_combat(rules, game, actor, attacker, defender).map(|_| ());
-    }
-    if let Command::Condemn {
-        military,
-        religious,
-    } = *cmd
-    {
-        return prepare_condemn(rules, game, actor, military, religious).map(|_| ());
-    }
-    match cmd {
-        Command::SelectPantheon { belief } => {
-            return PantheonPlan::prepare(rules, game, actor, belief).map(|_| ());
-        }
-        Command::Found { .. } => return founding::validate_founding(rules, game, actor, cmd),
-        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
-            return ApostleDecisionPlan::prepare(rules, game, actor, cmd).map(|_| ());
-        }
-        _ => {}
-    }
-    living_major(game, actor)?;
     match cmd {
         Command::Promote { apostle, promotion } => {
-            promotions::validate_promotion(game, actor, *apostle, promotion)?
+            ApostlePromotionPlan::prepare(game, actor, *apostle, promotion).map(|_| ())
         }
         Command::ConvertBarbarians { apostle } => {
-            promotions::validate_conversion(rules, game, actor, *apostle)?
+            HeathenConversionPlan::prepare(rules, game, actor, *apostle).map(|_| ())
         }
-        Command::Condemn { .. } => unreachable!("condemnation has a prepared action"),
-        Command::SelectPantheon { .. } | Command::Found { .. } => {
-            unreachable!("founding has its own admission checks")
+        Command::Condemn {
+            military,
+            religious,
+        } => prepare_condemn(rules, game, actor, *military, *religious).map(|_| ()),
+        Command::SelectPantheon { belief } => {
+            PantheonPlan::prepare(rules, game, actor, belief).map(|_| ())
         }
+        Command::Found { .. } => founding::validate_founding(rules, game, actor, cmd),
         Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
-            unreachable!("apostle decisions have a prepared action")
+            ApostleDecisionPlan::prepare(rules, game, actor, cmd).map(|_| ())
         }
-        Command::Spread { .. } | Command::RemoveHeresy { .. } => {
-            unreachable!("active spread has a prepared action")
+        Command::Spread { unit, city } => {
+            prepare_spread(game, actor, *unit, *city, SpreadKind::Spread).map(|_| ())
         }
-        Command::Heal { .. } => unreachable!("healing has a prepared action"),
-        Command::TheologicalCombat { .. } => unreachable!("combat has a prepared action"),
-        Command::Purchase { city, kind } => purchase_allowed(rules, game, actor, *city, kind)?,
+        Command::RemoveHeresy { unit, city } => {
+            prepare_spread(game, actor, *unit, *city, SpreadKind::RemoveHeresy).map(|_| ())
+        }
+        Command::Heal { guru } => prepare_heal(game, actor, *guru).map(|_| ()),
+        Command::TheologicalCombat { attacker, defender } => {
+            prepare_theological_combat(rules, game, actor, *attacker, *defender).map(|_| ())
+        }
+        Command::Purchase { city, kind } => {
+            prepare_purchase(rules, game, actor, *city, kind).map(|_| ())
+        }
     }
-    Ok(())
 }
 fn charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let u = game.units.get_mut(id).unwrap();
@@ -932,87 +907,50 @@ impl TheologicalCombatPlan {
 
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     // Defense in depth for direct library callers: failed commands are atomic.
-    if let Command::Purchase { city, kind } = &cmd {
-        return match prepare_purchase(rules, game, actor, *city, kind) {
-            Ok(plan) => apply_purchase(rules, game, actor, plan),
-            Err(error) => vec![format!("rejected religion command: {error}")],
+    let result =
+        match &cmd {
+            Command::Promote { apostle, promotion } => {
+                ApostlePromotionPlan::prepare(game, actor, *apostle, promotion)
+                    .map(|plan| plan.apply(rules, game))
+            }
+            Command::ConvertBarbarians { apostle } => {
+                HeathenConversionPlan::prepare(rules, game, actor, *apostle)
+                    .map(|plan| plan.apply(rules, game))
+            }
+            Command::Condemn {
+                military,
+                religious,
+            } => prepare_condemn(rules, game, actor, *military, *religious)
+                .map(|plan| plan.apply(rules, game)),
+            Command::SelectPantheon { belief } => PantheonPlan::prepare(rules, game, actor, belief)
+                .map(|plan| plan.apply(rules, game)),
+            Command::Found { .. } => FoundReligionPlan::prepare(rules, game, actor, &cmd)
+                .map(|plan| plan.apply(rules, game)),
+            Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
+                ApostleDecisionPlan::prepare(rules, game, actor, &cmd)
+                    .map(|plan| plan.apply(rules, game))
+            }
+            Command::Spread { unit, city } => {
+                prepare_spread(game, actor, *unit, *city, SpreadKind::Spread)
+                    .map(|plan| plan.apply(rules, game, actor))
+            }
+            Command::RemoveHeresy { unit, city } => {
+                prepare_spread(game, actor, *unit, *city, SpreadKind::RemoveHeresy)
+                    .map(|plan| plan.apply(rules, game, actor))
+            }
+            Command::Heal { guru } => {
+                prepare_heal(game, actor, *guru).map(|plan| plan.apply(rules, game))
+            }
+            Command::TheologicalCombat { attacker, defender } => {
+                prepare_theological_combat(rules, game, actor, *attacker, *defender)
+                    .map(|plan| plan.apply(rules, game))
+            }
+            Command::Purchase { city, kind } => prepare_purchase(rules, game, actor, *city, kind)
+                .map(|plan| apply_purchase(rules, game, actor, plan)),
         };
-    }
-    if let Some((kind, unit, city)) = SpreadKind::from_command(&cmd) {
-        return match prepare_spread(game, actor, unit, city, kind) {
-            Ok(plan) => plan.apply(rules, game, actor),
-            Err(error) => vec![format!("rejected religion command: {error}")],
-        };
-    }
-    if let Command::Heal { guru } = cmd {
-        return match prepare_heal(game, actor, guru) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![format!("rejected religion command: {error}")],
-        };
-    }
-    if let Command::TheologicalCombat { attacker, defender } = cmd {
-        return match prepare_theological_combat(rules, game, actor, attacker, defender) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![format!("rejected religion command: {error}")],
-        };
-    }
-    if let Command::Condemn {
-        military,
-        religious,
-    } = cmd
-    {
-        return match prepare_condemn(rules, game, actor, military, religious) {
-            Ok(plan) => plan.apply(rules, game),
-            Err(error) => vec![format!("rejected religion command: {error}")],
-        };
-    }
-    match &cmd {
-        Command::SelectPantheon { belief } => {
-            return match PantheonPlan::prepare(rules, game, actor, belief) {
-                Ok(plan) => plan.apply(rules, game),
-                Err(error) => vec![format!("rejected religion command: {error}")],
-            };
-        }
-        Command::Found { .. } => {
-            return match FoundReligionPlan::prepare(rules, game, actor, &cmd) {
-                Ok(plan) => plan.apply(rules, game),
-                Err(error) => vec![format!("rejected religion command: {error}")],
-            };
-        }
-        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
-            return match ApostleDecisionPlan::prepare(rules, game, actor, &cmd) {
-                Ok(plan) => plan.apply(rules, game),
-                Err(error) => vec![format!("rejected religion command: {error}")],
-            };
-        }
-        _ => {}
-    }
-    if let Err(error) = validate(rules, game, actor, &cmd) {
-        return vec![format!("rejected religion command: {error}")];
-    }
-    match cmd {
-        Command::Promote { apostle, promotion } => {
-            promotions::promote(rules, game, apostle, promotion)
-        }
-        Command::ConvertBarbarians { apostle } => {
-            promotions::convert_barbarians(rules, game, actor, apostle)
-        }
-        Command::Condemn { .. } => unreachable!("condemnation has a prepared action"),
-        Command::SelectPantheon { .. } | Command::Found { .. } => {
-            unreachable!("founding has a prepared action")
-        }
-        Command::Evangelize { .. } | Command::LaunchInquisition { .. } => {
-            unreachable!("apostle decisions have a prepared action")
-        }
-        Command::Spread { .. } | Command::RemoveHeresy { .. } => {
-            unreachable!("active spread has a prepared action")
-        }
-        Command::Heal { .. } => unreachable!("healing has a prepared action"),
-        Command::TheologicalCombat { .. } => unreachable!("combat has a prepared action"),
-        Command::Purchase { .. } => unreachable!("purchase has a prepared action"),
-    }
-    vec!["religion command completed".into()]
+    result.unwrap_or_else(|error| vec![format!("rejected religion command: {error}")])
 }
+
 pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
     use crate::civilization::traits::{Trait, has as has_trait};
     use crate::production::district_projects;
