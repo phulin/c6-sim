@@ -13,7 +13,9 @@ Map profiles set the shape of land and water on a generated hex board. Most wrap
 | Inland Sea, Lakes, Seven Seas | Central enclosed sea, dispersed lake basins, or several inland saltwater basins |
 | Primordial, Tilted Axis | Irregular land with extra volcanoes and Coastal Lowlands, or land surrounding a polar sea |
 
-World Age shifts hills and mountains, Temperature shifts terrain bands, Rainfall changes vegetation, Sea Level changes the land share, and Resources changes deposit density. Inland Sea requires Standard Sea Level. Start Position affects resource distribution and the ranking of starts. City-State and Natural Wonder pickers constrain the eligible pools. Continent labels, resource deposits, cliff edges and natural wonders persist on the board. See [new-game settings](getting-started.md#configure-a-new-game).
+World Age shifts hills and mountains, Temperature shifts terrain bands, Rainfall changes vegetation, Sea Level changes the land share, and Resources changes deposit density. Inland Sea requires Standard Sea Level. City-State and Natural Wonder pickers constrain the eligible pools. Continent labels, resource deposits, cliff edges and natural wonders persist on the board. See [new-game settings](getting-started.md#configure-a-new-game).
+
+Land starts keep their generated shoreline and have at least two workable first-ring land tiles with at least 2 Food each. England, Japan, and Norway favor sites next to navigable Coast and can start inland. Standard, Balanced, and Legendary use the same starting sites. Balanced and Legendary add hills and eligible bonus resources to major first rings when the existing land falls short of their production and food targets. [England](https://civilization.fandom.com/wiki/English_(Civ6)), [Japan](https://store.steampowered.com/news/posts/?enddate=1619118862&feed=steam_community_announcements), [Norway](https://civilization.fandom.com/wiki/Norwegian_(Civ6)).
 
 ## Exploration and NPCs
 
