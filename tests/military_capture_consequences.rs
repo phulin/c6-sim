@@ -73,6 +73,9 @@ fn actual_capture_all_era_matrix_inventory_clock_and_disposition() {
                     let mut expected = before_rng.clone();
                     expected.gameplay.below(13).unwrap();
                     expected.gameplay.below(13).unwrap();
+                    if oldcap > 0 && !depleted {
+                        expected.gameplay.below(13).unwrap();
+                    }
                     let snap = s.snapshot_json().unwrap();
                     let cmd = attack(a, AttackTarget::City(c), AttackMode::Melee);
                     s.execute(PlayerId(0), cmd.clone()).unwrap();

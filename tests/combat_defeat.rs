@@ -232,6 +232,7 @@ fn city_retaliation_uses_city_owner_and_no_unit_capture_policy() {
     let mut expected = g.rng.clone();
     expected.gameplay.below(13);
     expected.gameplay.below(13);
+    expected.gameplay.below(13);
     let mut s = sim(r, g);
     execute(
         &mut s,
