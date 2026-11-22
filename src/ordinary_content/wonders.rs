@@ -343,10 +343,15 @@ fn build_wonder_rules() -> Vec<WonderRule> {
             civic: None,
             placement: vec![Coast, AdjacentLand, AdjacentDistrict("harbor".into())],
             amenities: 0,
-            effects: vec![WonderEffect::TradeCapacity(1)],
+            effects: vec![],
             modifier_rules: vec![
                 local_city_modifier(vec![Add(Value::Gold(300))]),
                 local_great_person_points(&[(Class::Admiral, 100)]),
+                Rule {
+                    recipient: RecipientKind::Player,
+                    conditions: vec![RecipientCondition::SameOwner],
+                    operations: vec![Add(Value::TradeCapacity(1))],
+                },
             ],
             grants: vec![WonderGrant::Unit("trader".into(), 1)],
         },
@@ -520,10 +525,15 @@ fn build_wonder_rules() -> Vec<WonderRule> {
                 AdjacentResource("cattle".into()),
             ],
             amenities: 0,
-            effects: vec![WonderEffect::TradeCapacity(1), CityTradeGoldPerBonus(200)],
+            effects: vec![CityTradeGoldPerBonus(200)],
             modifier_rules: vec![
                 local_city_modifier(vec![Add(Value::Gold(500))]),
                 local_great_person_points(&[(Class::Merchant, 200)]),
+                Rule {
+                    recipient: RecipientKind::Player,
+                    conditions: vec![RecipientCondition::SameOwner],
+                    operations: vec![Add(Value::TradeCapacity(1))],
+                },
             ],
             grants: vec![],
         },

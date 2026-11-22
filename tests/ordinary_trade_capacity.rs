@@ -7,7 +7,8 @@ use c6_sim::{
     hex::Board,
     ids::*,
     model::*,
-    ordinary_content::BuildingEffect,
+    modifier::{Operation, RecipientCondition, RecipientKind, Rule, Value},
+    ordinary_content::{BuildingEffect, WonderEffect},
     production::{self, ConstructionStatus},
     query,
     rules::Ruleset,
@@ -334,6 +335,160 @@ fn captured_foreign_unique_follows_current_owner_and_disabled_state() {
         assert_eq!(query::trade_capacity(&r, &g, PlayerId(1)), 2);
         g.districts.get_mut(d).unwrap().buildings.remove("market");
         assert_eq!(query::trade_capacity(&r, &g, PlayerId(1)), 1);
+    }
+}
+
+#[test]
+fn completed_wonder_capacity_follows_capture_without_canceling_unrelated_routes() {
+    let (r, mut g, a, b, trader) = fixture(12);
+    unlock(&r, &mut g);
+    let owner = PlayerId(0);
+    let captor = PlayerId(1);
+    let host = city(&mut g, owner, PlotId(2));
+    let other_destination = city(&mut g, owner, PlotId(7));
+    let hub = install(&mut g, host, "commercial_hub", Some("market"), 3);
+    let site = PlotId(4);
+    g.cities.get_mut(host).unwrap().territory.insert(site);
+    g.board.get_mut(site).unwrap().owner = Some(owner);
+    g.board.get_mut(PlotId(5)).unwrap().resource = Some("cattle".into());
+
+    let template = g.units.get(trader).unwrap().clone();
+    let [second, idle] = [PlotId(0), PlotId(11)].map(|plot| {
+        let unit = g.units.insert(Unit {
+            plot,
+            ..template.clone()
+        });
+        g.players.get_mut(owner).unwrap().units.push(unit);
+        unit
+    });
+    let first_order = Command::Establish {
+        trader,
+        destination: b,
+    };
+    trade::validate(&r, &g, owner, &first_order).unwrap();
+    trade::apply(&r, &mut g, owner, first_order);
+
+    ready(
+        &r,
+        &mut g,
+        host,
+        Production::Wonder {
+            kind: "great_zimbabwe".into(),
+            plot: site,
+            layout: Default::default(),
+        },
+    );
+    assert_eq!(capacity(&r, &g), 2);
+    assert!(engine::complete_city_production(
+        &r,
+        &mut g,
+        host,
+        &mut vec![]
+    ));
+    assert_eq!(capacity(&r, &g), 3);
+    g.districts
+        .get_mut(hub)
+        .unwrap()
+        .buildings
+        .set_pillaged("market", true);
+    assert_eq!(capacity(&r, &g), 2);
+    assert_eq!(query::trade_capacity(&r, &g, captor), 1);
+    trade::preview(&r, &g, owner, second, other_destination).unwrap();
+    trade::apply(
+        &r,
+        &mut g,
+        owner,
+        Command::Establish {
+            trader: second,
+            destination: other_destination,
+        },
+    );
+    let routes = serde_json::to_value(&g.trade_routes).unwrap();
+    assert_eq!(g.trade_routes.len(), 2);
+
+    engine::transfer_city(&r, &mut g, host, captor).unwrap();
+    assert_eq!(capacity(&r, &g), 1);
+    assert_eq!(query::trade_capacity(&r, &g, captor), 2);
+    assert_eq!(routes, serde_json::to_value(&g.trade_routes).unwrap());
+    assert_eq!(
+        trade::preview(&r, &g, owner, idle, a).unwrap_err(),
+        "trade capacity reached",
+    );
+}
+
+#[test]
+fn serialized_wonder_capacity_rules_stack_with_legacy_slots() {
+    let (mut r, mut g, a, _, _) = fixture(8);
+    let wonder = r.wonders.get_mut("colossus").unwrap();
+    assert!(
+        !wonder
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, WonderEffect::TradeCapacity(_)))
+    );
+    wonder
+        .modifier_rules
+        .retain(|rule| rule.recipient != RecipientKind::Player);
+    wonder
+        .effects
+        .push(serde_json::from_value(serde_json::json!({"TradeCapacity": 4})).unwrap());
+    g.world.wonders.insert("colossus".into(), a);
+    assert_eq!(capacity(&r, &g), 5);
+
+    let installed = r.wonders.get_mut("colossus").unwrap();
+    installed.modifier_rules.push(
+        serde_json::from_value(serde_json::json!({
+            "recipient": "Player",
+            "conditions": ["SameOwner"],
+            "operations": [{"Add": {"TradeCapacity": 2}}, {"Add": {"TradeCapacity": 3}}]
+        }))
+        .unwrap(),
+    );
+    assert_eq!(capacity(&r, &g), 10);
+}
+
+#[test]
+fn wonder_capacity_rules_require_player_ownership_and_additive_slots() {
+    let mut r = stock_ruleset();
+    let g = new_game(&r, GameConfig::default()).unwrap();
+    let stock = r.wonders["colossus"]
+        .modifier_rules
+        .iter()
+        .find(|rule| rule.recipient == RecipientKind::Player)
+        .unwrap()
+        .clone();
+    let invalid = [
+        Rule {
+            recipient: RecipientKind::City,
+            ..stock.clone()
+        },
+        Rule {
+            conditions: vec![
+                RecipientCondition::SameOwner,
+                RecipientCondition::WithinRadius(6),
+            ],
+            ..stock.clone()
+        },
+        Rule {
+            conditions: vec![],
+            ..stock.clone()
+        },
+        Rule {
+            operations: vec![Operation::AddPercent(Value::TradeCapacity(1))],
+            ..stock.clone()
+        },
+        Rule {
+            operations: vec![Operation::Add(Value::Gold(100))],
+            ..stock.clone()
+        },
+    ];
+    for rule in invalid {
+        r.wonders.get_mut("colossus").unwrap().modifier_rules = vec![rule];
+        let error = c6_sim::validation::validate_game(&r, &g).unwrap_err();
+        assert!(
+            error.contains("wonder") && error.contains("modifier"),
+            "{error}"
+        );
     }
 }
 

@@ -934,6 +934,13 @@ fn validate_building_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String
 }
 
 fn validate_wonder_modifier(rules: &Ruleset, rule: &Rule) -> Result<(), String> {
+    if rule.recipient == RecipientKind::Player {
+        return require(
+            !rule.operations.is_empty()
+                && rule.owner_trade_capacity().count() == rule.operations.len(),
+            "wonder player modifier requires SameOwner and additive TradeCapacity",
+        );
+    }
     if rule.recipient == RecipientKind::Unit {
         return require(
             rule.is_unit_movement_rule(rules)

@@ -784,14 +784,20 @@ pub fn loyalty_per_turn(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
     )
 }
 pub fn trade_capacity_bonus(rules: &Ruleset, game: &Game, actor: PlayerId) -> usize {
-    wonder_effects(rules, game, actor)
-        .filter_map(|(_, _, e)| {
-            if let WonderEffect::TradeCapacity(n) = *e {
-                Some(n as usize)
-            } else {
-                None
-            }
+    owned_wonder_definitions(rules, game, actor)
+        .flat_map(|(_, _, wonder)| {
+            let legacy = wonder.effects.iter().filter_map(|effect| match *effect {
+                WonderEffect::TradeCapacity(amount) => Some(amount),
+                _ => None,
+            });
+            legacy.chain(
+                wonder
+                    .modifier_rules
+                    .iter()
+                    .flat_map(crate::modifier::Rule::owner_trade_capacity),
+            )
         })
+        .map(|amount| amount as usize)
         .sum()
 }
 pub fn unit_movement_bonus(rules: &Ruleset, game: &Game, unit: UnitId) -> i32 {

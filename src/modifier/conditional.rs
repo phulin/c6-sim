@@ -32,6 +32,7 @@ pub enum RecipientKind {
     OwnedPlot,
     /// A district whose matching yield adjustments go to its city.
     District,
+    Player,
 }
 
 /// A plot is evaluated with the supplied city as context.
@@ -111,6 +112,8 @@ pub enum Value {
         class: Class,
         amount: i32,
     },
+    /// Whole Trade Route slots.
+    TradeCapacity(u32),
 }
 
 impl Value {
@@ -168,7 +171,10 @@ impl WonderChannel {
     fn selects(self, operation: Operation) -> bool {
         let (Operation::Add(value) | Operation::AddPercent(value)) = operation;
         match self {
-            Self::All => !matches!(value, Value::GreatPersonPoints { .. }),
+            Self::All => !matches!(
+                value,
+                Value::GreatPersonPoints { .. } | Value::TradeCapacity(_)
+            ),
             Self::Yields => value.is_yield(),
             Self::FlatYields => matches!(operation, Operation::Add(_)) && value.is_yield(),
             Self::YieldPercent => matches!(operation, Operation::AddPercent(_)) && value.is_yield(),
@@ -192,6 +198,18 @@ pub struct Rule {
 }
 
 impl Rule {
+    /// The caller resolves the source's live owner before applying these slots.
+    pub(crate) fn owner_trade_capacity(&self) -> impl Iterator<Item = u32> + '_ {
+        let targets_owner = self.recipient == RecipientKind::Player
+            && self.conditions == [RecipientCondition::SameOwner];
+        self.operations
+            .iter()
+            .filter_map(move |operation| match operation {
+                Operation::Add(Value::TradeCapacity(amount)) if targets_owner => Some(*amount),
+                _ => None,
+            })
+    }
+
     pub(crate) fn regional_plot_amenities(kind: &str, radius: u32, amount: i32) -> Self {
         Self {
             recipient: RecipientKind::Plot,
@@ -279,7 +297,8 @@ impl Values {
             | Value::SiegeRange(_)
             | Value::SiegeStrength(_)
             | Value::Movement(_)
-            | Value::GreatPersonPoints { .. } => return,
+            | Value::GreatPersonPoints { .. }
+            | Value::TradeCapacity(_) => return,
         };
         *total = total.saturating_add(amount);
     }
