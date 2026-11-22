@@ -194,6 +194,11 @@ fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
     let mut expected_rng = g.rng.clone();
     let interception_roll = 24 + expected_rng.gameplay.below(13).unwrap();
     let bombardment_roll = 24 + expected_rng.gameplay.below(13).unwrap();
+    let actor = PlayerId(0);
+    let strike = Command::Strike {
+        unit: bomber,
+        target: Target::Unit(target),
+    };
     for (ally, enemy, advantage) in [
         (PlayerId(0), PlayerId(1), 2),
         (PlayerId(1), PlayerId(0), -2),
@@ -204,16 +209,33 @@ fn aa_interception_and_bombardment_each_apply_their_own_diplomatic_strength() {
         };
         military_alliance(&mut sim.game, ally, enemy);
         printing(&mut sim.game, enemy);
-        sim.execute(PlayerId(0), order(bomber, target)).unwrap();
+        let engine_order = order(bomber, target);
+        let before = serde_json::to_vec(&sim.game).unwrap();
+        air::validate(&r, &sim.game, actor, &strike).unwrap();
+        sim.validate(actor, &engine_order).unwrap();
+        assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+
+        let mut direct = sim.game.clone();
+        let events = air::apply(&r, &mut direct, actor, strike.clone());
+        let report = sim.execute(actor, engine_order).unwrap();
+        assert_eq!(events, ["air operation completed (approximate rules)"]);
+        assert!(report.events.starts_with(&events));
+        assert!(report.movement.is_none());
 
         let wounds = combat_damage(-advantage, interception_roll);
-        assert_eq!(sim.game.units.get(aa).unwrap().hp, 100);
-        assert_eq!(sim.game.units.get(bomber).unwrap().hp, 100 - wounds);
-        assert_eq!(
-            sim.game.units.get(target).unwrap().hp,
-            100 - combat_damage(advantage - wounds / 10, bombardment_roll)
-        );
-        assert_eq!(sim.game.rng, expected_rng);
+        for game in [&direct, &sim.game] {
+            let aircraft = game.units.get(bomber).unwrap();
+            assert_eq!(game.units.get(aa).unwrap().hp, 100);
+            assert_eq!(aircraft.hp, 100 - wounds);
+            assert_eq!(aircraft.attacks_remaining, 0);
+            assert_eq!(aircraft.movement, c6_sim::MovementPoints::ZERO);
+            assert_eq!(aircraft.activity, UnitActivity::Attacked);
+            assert_eq!(
+                game.units.get(target).unwrap().hp,
+                100 - combat_damage(advantage - wounds / 10, bombardment_roll)
+            );
+            assert_eq!(game.rng, expected_rng);
+        }
     }
 }
 
@@ -434,7 +456,24 @@ fn visible_patrol_guards_underlying_unit_and_protected_city_hides_patrol_target(
         rules: r.into(),
         game: g,
     };
-    assert!(sim.execute(PlayerId(0), order(a, d)).is_err());
+    let actor = PlayerId(0);
+    let strike = Command::Strike {
+        unit: a,
+        target: Target::Unit(d),
+    };
+    let engine_order = order(a, d);
+    let message = "invalid strike target or range";
+    let error = c6_sim::engine::Error::Invalid(message.into());
+    assert_eq!(
+        air::validate(&sim.rules, &sim.game, actor, &strike),
+        Err(message.into())
+    );
+    assert_eq!(sim.validate(actor, &engine_order), Err(error.clone()));
+    assert_eq!(sim.execute(actor, engine_order).unwrap_err(), error);
+    assert_eq!(
+        air::apply(&sim.rules, &mut sim.game, actor, strike),
+        [message]
+    );
     assert_eq!(serde_json::to_string(&sim.game).unwrap(), before);
 }
 #[test]

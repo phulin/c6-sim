@@ -548,6 +548,233 @@ pub(crate) fn apply_flight(rules: &Ruleset, game: &mut Game, plan: FlightPlan) -
     complete_operation(rules, game, Vec::new())
 }
 
+pub(crate) struct StrikePlan {
+    actor: PlayerId,
+    unit: UnitId,
+    target: Target,
+    plot: PlotId,
+}
+
+pub(crate) fn prepare_strike(
+    rules: &Ruleset,
+    game: &Game,
+    actor: PlayerId,
+    unit: UnitId,
+    target: Target,
+) -> Result<StrikePlan, String> {
+    let player = game
+        .players
+        .get(actor)
+        .filter(|p| p.alive)
+        .ok_or("unknown or eliminated player")?;
+    let u = ready(rules, game, actor, unit)?;
+    let (owner, plot) = target_info(game, &target).ok_or("missing strike target")?;
+    if u.attacks_remaining == 0
+        || !crate::systems::is_at_war(game, actor, owner)
+        || !player.visible.contains(&plot)
+        || !game.board.distance(u.plot, plot).is_some_and(|d| {
+            d <= rules.units[&u.kind].range + crate::tactics::range_bonus(rules, game, unit)
+        })
+        || matches!(target,Target::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, id) || !crate::tactics::support_attack_allowed(rules, game, unit, id))
+        || matches!(target, Target::Unit(id) if !combat::strike_target_allowed(rules, game, actor, unit, id))
+    {
+        return Err("invalid strike target or range".into());
+    }
+    Ok(StrikePlan {
+        actor,
+        unit,
+        target,
+        plot,
+    })
+}
+
+pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -> Vec<String> {
+    let StrikePlan {
+        actor,
+        unit,
+        target,
+        plot,
+    } = plan;
+    let mut combat_events = Vec::new();
+    research_boosts::record(
+        game,
+        actor,
+        ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
+    );
+    let fighter = rules.units[&game.units.get(unit).unwrap().kind].class == UnitClass::AirFighter;
+    let dogfight = matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].domain == Domain::Air);
+    // Admission is complete: spend the initiating order even when intercepted or diverted.
+    let u = game.units.get_mut(unit).unwrap();
+    u.attacks_remaining -= 1;
+    u.mark_attack();
+    u.movement = crate::MovementPoints::ZERO;
+    let interception = intercept(
+        rules,
+        game,
+        actor,
+        unit,
+        plot,
+        if dogfight {
+            match target {
+                Target::Unit(id) => Some(id),
+                _ => None,
+            }
+        } else {
+            None
+        },
+        &mut combat_events,
+    );
+    if dogfight && !interception.fighter && game.units.contains(unit) {
+        if let Target::Unit(id) = target {
+            combat::dogfight(rules, game, unit, id, true, &mut combat_events);
+        }
+    } else if let Some(u) = game
+        .units
+        .get(unit)
+        .filter(|_| !(fighter && interception.fighter))
+    {
+        let killer = crate::engine::defeat::Killer::unit(game, unit);
+        // Read the defender's current owner after interception and its defeat callbacks.
+        let defender_owner = target_info(game, &target).unwrap().0;
+        let ctx = crate::tactics::CombatContext {
+            opponent: Some(target.into()),
+            attacking: true,
+            method: if fighter {
+                crate::tactics::AttackMethod::AirRanged
+            } else {
+                crate::tactics::AttackMethod::AirBombard
+            },
+            from: u.plot,
+            to: plot,
+        };
+        let city_was_zero =
+            matches!(target,Target::City(id) if game.cities.get(id).is_some_and(|c|c.hp<=0));
+        let opponent_kind = game.players.get(defender_owner).unwrap().kind;
+        let stats = crate::query::unit_stats(rules, game, unit).unwrap();
+        let diplomacy = match target {
+            Target::Unit(_) => combat::diplomatic_strength(game, actor, defender_owner),
+            Target::City(_) | Target::District(_) => {
+                crate::query::diplomatic_combat_bonus(game, actor, defender_owner)
+                    + crate::diplomacy::alliance_combat_bonus(game, actor, defender_owner)
+            }
+        };
+        let attack = if fighter { stats.ranged } else { stats.bombard }
+            + diplomacy
+            + crate::tactics::combat_modifier(rules, game, unit, &ctx);
+        let defense = match target {
+            Target::Unit(id) => {
+                combat::strike_defense(rules, game, id)
+                    + combat::diplomatic_strength(game, defender_owner, actor)
+                    + crate::tactics::combat_modifier(
+                        rules,
+                        game,
+                        id,
+                        &crate::tactics::CombatContext {
+                            opponent: Some(crate::engine::AttackTarget::Unit(unit)),
+                            attacking: false,
+                            ..ctx
+                        },
+                    )
+            }
+            Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
+            Target::District(id) => crate::fortifications::district_defense(rules, game, id),
+        };
+        let damage = if matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].class == UnitClass::Support)
+        {
+            65
+        } else {
+            let roll = 24 + game.rng.gameplay.below(13).unwrap();
+            crate::tactics::combat_damage(attack - defense, roll)
+        };
+        let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
+        crate::diplomacy::record_battle(
+            rules,
+            game,
+            actor,
+            defender_owner,
+            plot,
+            false,
+            defender_lost,
+        );
+        match target {
+            Target::Unit(id) => {
+                game.units.get_mut(id).unwrap().hp -= damage;
+                if game.units.get(id).unwrap().hp <= 0 {
+                    crate::engine::defeat::resolve(rules, game, id, &killer, &mut combat_events);
+                    if fighter {
+                        research_boosts::record(
+                            game,
+                            actor,
+                            ResearchEvent::Occurred(Historical::FighterKill),
+                        );
+                    }
+                }
+            }
+            Target::City(_) | Target::District(_) => {
+                let site = match target {
+                    Target::City(id) => crate::fortifications::FortifiedSiteId::City(id),
+                    Target::District(id) => crate::fortifications::FortifiedSiteId::District(id),
+                    _ => unreachable!(),
+                };
+                let wall = damage.min(
+                    crate::fortifications::site(rules, game, site)
+                        .unwrap()
+                        .remaining as i32,
+                );
+                crate::fortifications::apply_layers(
+                    rules,
+                    game,
+                    site,
+                    wall as u32,
+                    damage - wall,
+                    false,
+                );
+            }
+        }
+        let context = match target {
+            Target::Unit(id) => crate::tactics::Experience::Unit {
+                own_strength: attack,
+                enemy_strength: defense,
+                ranged: true,
+                initiated: true,
+                defeated_enemy: !game.units.contains(id),
+                opponent: opponent_kind,
+            },
+            Target::District(_) => crate::tactics::Experience::CityAttack {
+                reduced_to_zero: false,
+                already_zero: false,
+            },
+            Target::City(id) => crate::tactics::Experience::CityAttack {
+                reduced_to_zero: game.cities.get(id).is_some_and(|c| c.hp <= 0),
+                already_zero: city_was_zero,
+            },
+        };
+        let gain = crate::tactics::experience_gain(rules, game, unit, context);
+        if let Target::Unit(id) = target
+            && game.units.contains(id)
+        {
+            let defensive_gain = crate::tactics::experience_gain(
+                rules,
+                game,
+                id,
+                crate::tactics::Experience::Unit {
+                    own_strength: defense,
+                    enemy_strength: attack,
+                    ranged: true,
+                    initiated: false,
+                    defeated_enemy: false,
+                    opponent: game.players.get(actor).unwrap().kind,
+                },
+            );
+            let u = game.units.get_mut(id).unwrap();
+            u.experience = u.experience.saturating_add(defensive_gain);
+        }
+        let u = game.units.get_mut(unit).unwrap();
+        u.experience = u.experience.saturating_add(gain);
+    }
+    complete_operation(rules, game, combat_events)
+}
+
 pub fn validate(
     rules: &Ruleset,
     game: &Game,
@@ -560,26 +787,27 @@ pub fn validate(
     ) {
         return prepare_flight(rules, game, actor, cmd).map(|_| ());
     }
+    if let Command::Strike { unit, target } = *cmd {
+        return prepare_strike(rules, game, actor, unit, target).map(|_| ());
+    }
     game.players
         .get(actor)
         .filter(|p| p.alive)
         .ok_or("unknown or eliminated player")?;
     match cmd {
         Command::Pillage { unit, target } => {
-            return prepare_pillage(rules, game, actor, *unit, target.clone()).map(|_| ());
+            prepare_pillage(rules, game, actor, *unit, target.clone()).map(|_| ())
         }
         Command::Airlift {
             unit,
             airport,
             plot,
-        } => {
-            return airlift::validate(rules, game, actor, *unit, *airport, *plot);
-        }
+        } => airlift::validate(rules, game, actor, *unit, *airport, *plot),
         Command::Launch {
             launcher,
             device,
             plot,
-        } => return wmd::validate_launch(rules, game, actor, *launcher, *device, *plot),
+        } => wmd::validate_launch(rules, game, actor, *launcher, *device, *plot),
         Command::CleanFallout { unit } => {
             let u = game.units.get(*unit).ok_or("missing cleanup unit")?;
             if u.owner == actor
@@ -595,31 +823,16 @@ pub fn validate(
                     .get(u.plot)
                     .is_some_and(|p| p.owner == Some(actor))
             {
-                return Ok(());
+                Ok(())
+            } else {
+                Err("cleanup requires charged capable worker on owned fallout".into())
             }
-            return Err("cleanup requires charged capable worker on owned fallout".into());
         }
         Command::Rebase { .. } | Command::Patrol { .. } | Command::ReturnToBase { .. } => {
             unreachable!("flight has a prepared operation")
         }
-        Command::Strike { unit, target } => {
-            let u = ready(rules, game, actor, *unit)?;
-            let (owner, plot) = target_info(game, target).ok_or("missing strike target")?;
-            if u.attacks_remaining == 0
-                || !crate::systems::is_at_war(game, actor, owner)
-                || !game.players.get(actor).unwrap().visible.contains(&plot)
-                || !game.board.distance(u.plot, plot).is_some_and(|d| {
-                    d <= rules.units[&u.kind].range
-                        + crate::tactics::range_bonus(rules, game, *unit)
-                })
-                || matches!(target,Target::Unit(id) if !crate::visibility::unit_visible(rules, game, actor, *id) || !crate::tactics::support_attack_allowed(rules, game, *unit, *id))
-                || matches!(target, Target::Unit(id) if !combat::strike_target_allowed(rules, game, actor, *unit, *id))
-            {
-                return Err("invalid strike target or range".into());
-            }
-        }
+        Command::Strike { .. } => unreachable!("strike has a prepared operation"),
     }
-    Ok(())
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
     if let Command::Pillage { unit, target } = &cmd {
@@ -648,204 +861,22 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if let Command::Strike { unit, target } = cmd {
+        return match prepare_strike(rules, game, actor, unit, target) {
+            Ok(plan) => apply_strike(rules, game, plan),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
-    let mut combat_events = Vec::new();
     match cmd {
         Command::Pillage { .. } => unreachable!("pillage has a prepared operation"),
         Command::Airlift { .. } => unreachable!("airlift has a prepared operation"),
         Command::Rebase { .. } | Command::Patrol { .. } | Command::ReturnToBase { .. } => {
             unreachable!("flight has a prepared operation")
         }
-        Command::Strike { unit, target } => {
-            research_boosts::record(
-                game,
-                actor,
-                ResearchEvent::Occurred(Historical::AircraftUsedInCombat),
-            );
-            let fighter =
-                rules.units[&game.units.get(unit).unwrap().kind].class == UnitClass::AirFighter;
-            let plot = target_info(game, &target).unwrap().1;
-            let dogfight = matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].domain == Domain::Air);
-            // Admission is complete: spend the initiating order even when intercepted or diverted.
-            let u = game.units.get_mut(unit).unwrap();
-            u.attacks_remaining -= 1;
-            u.mark_attack();
-            u.movement = crate::MovementPoints::ZERO;
-            let interception = intercept(
-                rules,
-                game,
-                actor,
-                unit,
-                plot,
-                if dogfight {
-                    match target {
-                        Target::Unit(id) => Some(id),
-                        _ => None,
-                    }
-                } else {
-                    None
-                },
-                &mut combat_events,
-            );
-            if dogfight && !interception.fighter && game.units.contains(unit) {
-                if let Target::Unit(id) = target {
-                    combat::dogfight(rules, game, unit, id, true, &mut combat_events);
-                }
-            } else if let Some(u) = game
-                .units
-                .get(unit)
-                .filter(|_| !(fighter && interception.fighter))
-            {
-                let killer = crate::engine::defeat::Killer::unit(game, unit);
-                let defender_owner = target_info(game, &target).unwrap().0;
-                let ctx = crate::tactics::CombatContext {
-                    opponent: Some(target.into()),
-                    attacking: true,
-                    method: if fighter {
-                        crate::tactics::AttackMethod::AirRanged
-                    } else {
-                        crate::tactics::AttackMethod::AirBombard
-                    },
-                    from: u.plot,
-                    to: plot,
-                };
-                let city_was_zero = matches!(target,Target::City(id) if game.cities.get(id).is_some_and(|c|c.hp<=0));
-                let opponent_kind = game.players.get(defender_owner).unwrap().kind;
-                let stats = crate::query::unit_stats(rules, game, unit).unwrap();
-                let diplomacy = match target {
-                    Target::Unit(_) => combat::diplomatic_strength(game, actor, defender_owner),
-                    Target::City(_) | Target::District(_) => {
-                        crate::query::diplomatic_combat_bonus(game, actor, defender_owner)
-                            + crate::diplomacy::alliance_combat_bonus(game, actor, defender_owner)
-                    }
-                };
-                let attack = if fighter { stats.ranged } else { stats.bombard }
-                    + diplomacy
-                    + crate::tactics::combat_modifier(rules, game, unit, &ctx);
-                let defense = match target {
-                    Target::Unit(id) => {
-                        combat::strike_defense(rules, game, id)
-                            + combat::diplomatic_strength(game, defender_owner, actor)
-                            + crate::tactics::combat_modifier(
-                                rules,
-                                game,
-                                id,
-                                &crate::tactics::CombatContext {
-                                    opponent: Some(crate::engine::AttackTarget::Unit(unit)),
-                                    attacking: false,
-                                    ..ctx
-                                },
-                            )
-                    }
-                    Target::City(id) => crate::tactics::city_defense_strength(rules, game, id),
-                    Target::District(id) => {
-                        crate::fortifications::district_defense(rules, game, id)
-                    }
-                };
-                let damage = if matches!(target, Target::Unit(id) if rules.units[&game.units.get(id).unwrap().kind].class == UnitClass::Support)
-                {
-                    65
-                } else {
-                    let roll = 24 + game.rng.gameplay.below(13).unwrap();
-                    crate::tactics::combat_damage(attack - defense, roll)
-                };
-                let defender_lost = matches!(target, Target::Unit(id) if game.units.get(id).is_some_and(|u| u.hp <= damage));
-                crate::diplomacy::record_battle(
-                    rules,
-                    game,
-                    actor,
-                    defender_owner,
-                    plot,
-                    false,
-                    defender_lost,
-                );
-                match target {
-                    Target::Unit(id) => {
-                        game.units.get_mut(id).unwrap().hp -= damage;
-                        if game.units.get(id).unwrap().hp <= 0 {
-                            crate::engine::defeat::resolve(
-                                rules,
-                                game,
-                                id,
-                                &killer,
-                                &mut combat_events,
-                            );
-                            if fighter {
-                                research_boosts::record(
-                                    game,
-                                    actor,
-                                    ResearchEvent::Occurred(Historical::FighterKill),
-                                );
-                            }
-                        }
-                    }
-                    Target::City(_) | Target::District(_) => {
-                        let site = match target {
-                            Target::City(id) => crate::fortifications::FortifiedSiteId::City(id),
-                            Target::District(id) => {
-                                crate::fortifications::FortifiedSiteId::District(id)
-                            }
-                            _ => unreachable!(),
-                        };
-                        let wall = damage.min(
-                            crate::fortifications::site(rules, game, site)
-                                .unwrap()
-                                .remaining as i32,
-                        );
-                        crate::fortifications::apply_layers(
-                            rules,
-                            game,
-                            site,
-                            wall as u32,
-                            damage - wall,
-                            false,
-                        );
-                    }
-                }
-                let context = match target {
-                    Target::Unit(id) => crate::tactics::Experience::Unit {
-                        own_strength: attack,
-                        enemy_strength: defense,
-                        ranged: true,
-                        initiated: true,
-                        defeated_enemy: !game.units.contains(id),
-                        opponent: opponent_kind,
-                    },
-                    Target::District(_) => crate::tactics::Experience::CityAttack {
-                        reduced_to_zero: false,
-                        already_zero: false,
-                    },
-                    Target::City(id) => crate::tactics::Experience::CityAttack {
-                        reduced_to_zero: game.cities.get(id).is_some_and(|c| c.hp <= 0),
-                        already_zero: city_was_zero,
-                    },
-                };
-                let gain = crate::tactics::experience_gain(rules, game, unit, context);
-                if let Target::Unit(id) = target
-                    && game.units.contains(id)
-                {
-                    let defensive_gain = crate::tactics::experience_gain(
-                        rules,
-                        game,
-                        id,
-                        crate::tactics::Experience::Unit {
-                            own_strength: defense,
-                            enemy_strength: attack,
-                            ranged: true,
-                            initiated: false,
-                            defeated_enemy: false,
-                            opponent: game.players.get(actor).unwrap().kind,
-                        },
-                    );
-                    let u = game.units.get_mut(id).unwrap();
-                    u.experience = u.experience.saturating_add(defensive_gain);
-                }
-                let u = game.units.get_mut(unit).unwrap();
-                u.experience = u.experience.saturating_add(gain);
-            }
-        }
+        Command::Strike { .. } => unreachable!("strike has a prepared operation"),
         Command::Launch {
             launcher,
             device,
@@ -858,7 +889,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             crate::engine::workers::consume_charge(rules, game, unit);
         }
     }
-    complete_operation(rules, game, combat_events)
+    complete_operation(rules, game, Vec::new())
 }
 
 fn complete_operation(rules: &Ruleset, game: &mut Game, mut events: Vec<String>) -> Vec<String> {
