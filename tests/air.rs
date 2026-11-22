@@ -1565,7 +1565,7 @@ fn city_production_unlocks_and_builds_device_through_engine() {
     assert_eq!(loaded.game.rng, sim.game.rng);
 }
 #[test]
-fn device_projects_scale_cost_and_recheck_shared_stock_at_completion() {
+fn device_projects_scale_cost_and_debit_shared_stock_at_first_progress() {
     use c6_sim::{engine, production, query};
 
     for (speed_percent, nuclear_cost, thermonuclear_cost) in [(67, 6, 13), (300, 30, 60)] {
@@ -1606,11 +1606,23 @@ fn device_projects_scale_cost_and_recheck_shared_stock_at_completion() {
                 .insert("uranium".into(), resource_cost);
             assert!(sim.decision().action_space.contains(&order));
             sim.execute(actor, order).unwrap();
+            production::add(&sim.rules, &mut sim.game, city, 0).unwrap();
             assert_eq!(stock(&sim), resource_cost);
-            let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
-            production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
         }
 
+        let item = Production::Project("build_nuclear_device".into());
+        let cost = query::production_cost_in_city(&sim.rules, &sim.game, first, &item).unwrap();
+        production::add(&sim.rules, &mut sim.game, first, 1).unwrap();
+        assert_eq!(stock(&sim), thermonuclear_cost - nuclear_cost);
+        let footprint =
+            |sim: &Simulator| c6_sim::environment::cumulative_carbon_footprint(&sim.game, actor);
+        assert_eq!(
+            footprint(&sim),
+            i64::from(nuclear_cost) * 768 / i64::from(speed_percent) * 100 / 1000
+        );
+        let saved = sim.snapshot_json().unwrap();
+        let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
+        production::add(&sim.rules, &mut sim.game, first, cost - 1).unwrap();
         assert!(engine::complete_city_production(
             &sim.rules,
             &mut sim.game,
@@ -1619,12 +1631,9 @@ fn device_projects_scale_cost_and_recheck_shared_stock_at_completion() {
         ));
         assert_eq!(stock(&sim), thermonuclear_cost - nuclear_cost);
         let before = sim.snapshot_json().unwrap();
-        assert!(!engine::complete_city_production(
-            &sim.rules,
-            &mut sim.game,
-            second,
-            &mut Vec::new()
-        ));
+        let item = Production::Project("build_thermonuclear_device".into());
+        let cost = query::production_cost_in_city(&sim.rules, &sim.game, second, &item).unwrap();
+        assert!(production::add(&sim.rules, &mut sim.game, second, cost).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
         let arsenal = &sim.game.systems.air.arsenals[&actor];
         assert_eq!((arsenal.nuclear, arsenal.thermonuclear), (1, 0));
@@ -1635,6 +1644,10 @@ fn device_projects_scale_cost_and_recheck_shared_stock_at_completion() {
             .unwrap()
             .resources
             .insert("uranium".into(), thermonuclear_cost);
+        production::add(&sim.rules, &mut sim.game, second, cost).unwrap();
+        assert_eq!(stock(&sim), 0);
+        let raw = i64::from(nuclear_cost + thermonuclear_cost) * 768;
+        assert_eq!(footprint(&sim), raw / i64::from(speed_percent) * 100 / 1000);
         assert!(engine::complete_city_production(
             &sim.rules,
             &mut sim.game,

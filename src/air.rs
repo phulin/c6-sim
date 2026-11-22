@@ -27,7 +27,10 @@ use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 pub use wmd::{Device, Launcher, on_project_completed, validate_project};
-pub(crate) use wmd::{LaunchPlan, apply_launch, prepare_launch};
+pub(crate) use wmd::{
+    LaunchPlan, apply_launch, apply_project_completion, device_project_payment, prepare_launch,
+    unpaid_device_payment, validate_city_project,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Base {
     City(CityId),

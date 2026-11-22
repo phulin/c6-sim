@@ -16,7 +16,7 @@ pub enum Launcher {
     NuclearSubmarine(UnitId),
     MissileSilo(PlotId),
 }
-fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
+pub(crate) fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
     let standard = match key {
         "build_nuclear_device" => 10,
         "build_thermonuclear_device" => 20,
@@ -31,7 +31,7 @@ fn device_project_payment(game: &Game, key: &str) -> Option<ResourcePayment> {
     })
 }
 
-pub fn validate_project(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
+fn validate_project_requirements(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
     let a = game.systems.air.arsenals.get(&actor);
     let valid = match key {
         "manhattan_project" => a.is_none_or(|a| !a.manhattan),
@@ -43,17 +43,71 @@ pub fn validate_project(game: &Game, actor: PlayerId, key: &str) -> Result<(), S
     if !valid {
         return Err("nuclear project prerequisites unmet or already completed".into());
     }
-    if let Some(payment) = device_project_payment(game, key)
+    Ok(())
+}
+
+fn validate_project_payment(
+    game: &Game,
+    actor: PlayerId,
+    payment: Option<&ResourcePayment>,
+) -> Result<(), String> {
+    if let Some(payment) = payment
         && !game
             .players
             .get(actor)
-            .is_some_and(|player| unit_economy::can_pay(&player.resources, Some(&payment)))
+            .is_some_and(|player| unit_economy::can_pay(&player.resources, Some(payment)))
     {
         return Err("insufficient strategic stock".into());
     }
     Ok(())
 }
+
+pub fn validate_project(game: &Game, actor: PlayerId, key: &str) -> Result<(), String> {
+    validate_project_requirements(game, actor, key)?;
+    validate_project_payment(game, actor, device_project_payment(game, key).as_ref())
+}
+
+pub(crate) fn unpaid_device_payment(
+    game: &Game,
+    city: &City,
+    key: &str,
+) -> Option<ResourcePayment> {
+    device_project_payment(game, key).filter(|payment| {
+        !city
+            .production_bank
+            .investment(&Production::Project(key.into()))
+            .is_some_and(|entry| entry.upfront_resources.contains_key(&payment.resource))
+    })
+}
+
+pub(crate) fn validate_city_project(game: &Game, city: &City, key: &str) -> Result<(), String> {
+    validate_project_requirements(game, city.owner, key)?;
+    validate_project_payment(
+        game,
+        city.owner,
+        unpaid_device_payment(game, city, key).as_ref(),
+    )
+}
+
 pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
+    if let Some(payment) = device_project_payment(game, key) {
+        let Some(player) = game.players.get_mut(actor) else {
+            return;
+        };
+        if unit_economy::pay_resource(&mut player.resources, Some(&payment)).is_err() {
+            return;
+        }
+        crate::environment::record_carbon_payment(
+            game,
+            actor,
+            Some(&payment),
+            crate::environment::CarbonUsage::Project,
+        );
+    }
+    apply_project_completion(game, actor, key);
+}
+
+pub(crate) fn apply_project_completion(game: &mut Game, actor: PlayerId, key: &str) {
     if !matches!(
         key,
         "manhattan_project"
@@ -62,14 +116,6 @@ pub fn on_project_completed(game: &mut Game, actor: PlayerId, key: &str) {
             | "build_thermonuclear_device"
     ) {
         return;
-    }
-    if let Some(payment) = device_project_payment(game, key) {
-        let Some(player) = game.players.get_mut(actor) else {
-            return;
-        };
-        if unit_economy::pay_resource(&mut player.resources, Some(&payment)).is_err() {
-            return;
-        }
     }
     let a = game.systems.air.arsenals.entry(actor).or_default();
     match key {

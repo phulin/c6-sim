@@ -2681,7 +2681,7 @@ pub(super) fn complete_production(
         }
         Production::Project(project) => {
             let k = project.as_str();
-            crate::air::on_project_completed(game, actor, k);
+            crate::air::apply_project_completion(game, actor, k);
             if crate::congress::decommissioned_plant(k).is_none() {
                 crate::congress::on_competition_project(game, actor, k);
             }

@@ -371,12 +371,9 @@ fn project_gate(
         return crate::fortifications::recovery_gate(rules, game, city);
     }
     crate::civilization::complete::validate_project(rules, game, city, kind)?;
-    crate::air::validate_project(
-        game,
-        game.cities.get(city).ok_or("unknown city")?.owner,
-        kind,
-    )?;
-    let actor = game.cities.get(city).ok_or("unknown city")?.owner;
+    let city_state = game.cities.get(city).ok_or("unknown city")?;
+    crate::air::validate_city_project(game, city_state, kind)?;
+    let actor = city_state.owner;
     if !crate::congress::competition_project_allowed(game, actor, kind) {
         return Err("project requires an active competition membership".into());
     }

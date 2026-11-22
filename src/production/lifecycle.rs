@@ -393,6 +393,31 @@ fn add_credit(
         .filter(|_| work.is_some())
         .and_then(|item| crate::query::production_cost_in_city(rules, game, city, item));
     let has_selected = selected.is_some();
+    if let Some(item @ Production::Project(key)) = selected
+        && let Some(payment) = crate::air::unpaid_device_payment(game, c, key.as_str())
+    {
+        let entry = c
+            .production_bank
+            .investment(item)
+            .ok_or("selected production has no investment")?;
+        let positive_work = match (cost, work) {
+            (Some(cost), Some((_, percent))) => {
+                entry.invested < cost
+                    && crate::production_rules::production_amount(
+                        base.saturating_add(c.production_bank.overflow),
+                        percent,
+                    ) > 0
+            }
+            _ => base > 0,
+        };
+        if positive_work {
+            let item = item.clone();
+            match pay_project_start(game, city, &item, &payment) {
+                Err(_) if work.is_some() => return Ok(0),
+                result => result?,
+            }
+        }
+    }
     let c = game.cities.get_mut(city).unwrap();
     let credited = if let (Some(item), Some(cost), Some((overflow_eligible, percent))) =
         (&c.production, cost, work)
@@ -417,6 +442,33 @@ fn add_credit(
         }
     }
     Ok(credited)
+}
+
+fn pay_project_start(
+    game: &mut Game,
+    city: CityId,
+    item: &Production,
+    payment: &crate::unit_economy::ResourcePayment,
+) -> Result<(), String> {
+    let owner = game.cities.get(city).unwrap().owner;
+    let player = game.players.get_mut(owner).ok_or("unknown project owner")?;
+    crate::unit_economy::pay_resource(&mut player.resources, Some(payment))?;
+    let entry = game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .production_bank
+        .investments
+        .iter_mut()
+        .find(|entry| &entry.item == item)
+        .expect("checked project investment");
+    if payment.amount > 0 {
+        entry
+            .upfront_resources
+            .insert(payment.resource.clone(), payment.amount);
+    }
+    record_carbon_payment(game, owner, Some(payment), CarbonUsage::Project);
+    Ok(())
 }
 
 /// Outer defense repair spends a separately tracked work budget.
@@ -446,10 +498,21 @@ pub(crate) fn release_wonder_salvage(game: &mut Game, city: CityId) {
 /// Consume accounting before the engine's single construction callback.
 /// Callers preflight requirements and deployment before this mutation.
 pub fn finish(game: &mut Game, city: CityId, item: &Production, cost: i32) -> Result<(), String> {
-    let c = game.cities.get_mut(city).ok_or("unknown production city")?;
+    let c = game.cities.get(city).ok_or("unknown production city")?;
     if c.production.as_ref() != Some(item) {
         return Err("completion target is not selected".into());
     }
+    // An authored or older bank can have completed work with no debit receipt.
+    if let Production::Project(key) = item
+        && let Some(payment) = crate::air::unpaid_device_payment(game, c, key.as_str())
+        && cost >= 0
+        && c.production_bank
+            .investment(item)
+            .is_some_and(|entry| entry.invested >= cost)
+    {
+        pay_project_start(game, city, item, &payment)?;
+    }
+    let c = game.cities.get_mut(city).unwrap();
     c.production_bank.complete(item, cost)?;
     c.production = None;
     Ok(())
@@ -843,18 +906,25 @@ pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
             }
             if let Production::Project(key) = &entry.item {
                 let receipt = &entry.upfront_resources;
-                let valid_receipt = match &rules.projects[key.as_str()].start_resource {
-                    Some(payment) => {
-                        let amount =
-                            crate::unit_economy::scale_resource_cost(payment.amount, speed);
-                        // Historical commitments made before scaling paid the Standard cost.
-                        receipt.len() == 1
-                            && receipt
-                                .get(&payment.resource)
-                                .is_some_and(|paid| *paid == amount || *paid == payment.amount)
-                    }
-                    None => receipt.is_empty(),
-                };
+                let valid_receipt =
+                    if let Some(payment) = crate::air::device_project_payment(game, key.as_str()) {
+                        receipt.is_empty()
+                            || (receipt.len() == 1
+                                && receipt.get(&payment.resource) == Some(&payment.amount))
+                    } else {
+                        match &rules.projects[key.as_str()].start_resource {
+                            Some(payment) => {
+                                let amount =
+                                    crate::unit_economy::scale_resource_cost(payment.amount, speed);
+                                // Historical commitments made before scaling paid the Standard cost.
+                                receipt.len() == 1
+                                    && receipt.get(&payment.resource).is_some_and(|paid| {
+                                        *paid == amount || *paid == payment.amount
+                                    })
+                            }
+                            None => receipt.is_empty(),
+                        }
+                    };
                 if !valid_receipt {
                     return Err("invalid project strategic acquisition receipt".into());
                 }
