@@ -551,8 +551,10 @@ fn camp_reward_follows_the_human_seat_and_game_speed() {
         game_speed: GameSpeed::Quick,
         ..config(Some(GameDifficulty::Settler))
     };
-    let mut game = game(&rules, chosen);
+    let starting_game = game(&rules, chosen);
+    let plot = *starting_game.world.camps.keys().next().unwrap();
     for (actor, base) in [(FIRST, 65), (SECOND, 50)] {
+        let mut game = starting_game.clone();
         let unit = game
             .units
             .iter()
@@ -564,7 +566,6 @@ fn camp_reward_follows_the_human_seat_and_game_speed() {
             })
             .unwrap()
             .0;
-        let plot = *game.world.camps.keys().next().unwrap();
         let before = game.players.get(actor).unwrap().gold;
         assert!(tactics::clear_outpost(&rules, &mut game, unit, plot));
         assert_eq!(game.players.get(actor).unwrap().gold - before, base * 67);
