@@ -249,9 +249,20 @@ fn scheduled_drought_applies_seven_tile_footprints_and_ordered_damage_rolls() {
             ..Default::default()
         });
         environment::on_round(&rules, &mut game);
-        let Some(Event::Disaster { affected, .. }) = game.systems.environment.events.first() else {
-            panic!("missing scheduled drought");
-        };
+        let affected = game
+            .systems
+            .environment
+            .events
+            .iter()
+            .find_map(|event| match event {
+                Event::Disaster {
+                    kind: DisasterKind::Drought,
+                    affected,
+                    ..
+                } => Some(affected),
+                _ => None,
+            })
+            .expect("missing scheduled drought");
         assert_eq!(
             disaster(&game),
             Some((DisasterKind::Drought, center, severity))

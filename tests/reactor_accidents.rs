@@ -113,11 +113,11 @@ fn funded_order(sim: &mut Simulator, actor: PlayerId, city: CityId, order: Produ
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &order).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
     sim.execute(actor, Command::EndTurn).unwrap();
-    assert_eq!(sim.game.cities.get(city).unwrap().production, None);
     let next = sim.game.active_player;
     assert_ne!(actor, next);
     sim.execute(next, Command::EndTurn).unwrap();
     assert_eq!(sim.decision().player, actor);
+    assert_eq!(sim.game.cities.get(city).unwrap().production, None);
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     let district = sim.game.districts.get(reactor).unwrap();
     assert!(district.building_operational(NUCLEAR));
     assert!(district.buildings.is_pillaged("workshop"));
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(1));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
     let restored_view = sim.decision_frame().unwrap();
     assert_eq!(
         restored_view
@@ -354,7 +354,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
             .unwrap()
             .power[&city]
             .reactor_age,
-        Some(1)
+        Some(0)
     );
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
@@ -366,7 +366,7 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
         sim.snapshot_json().unwrap(),
         restored.snapshot_json().unwrap()
     );
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(1));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
     assert_eq!(sim.game.rng, rng);
 }
 
@@ -375,7 +375,7 @@ fn direct_construction_and_conversion_start_at_zero_and_ordinary_repairs_keep_ag
     let (mut sim, actor, city, reactor, _) = fixture();
     assert_eq!(environment::reactor_age(&sim.game, city), None);
     funded_order(&mut sim, actor, city, Production::Building(NUCLEAR.into()));
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(1));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
 
     sim.game.systems.environment.reactor_age.insert(reactor, 7);
     let district = sim.game.districts.get_mut(reactor).unwrap();
@@ -435,7 +435,7 @@ fn direct_construction_and_conversion_start_at_zero_and_ordinary_repairs_keep_ag
         city,
         Production::Project("convert_to_nuclear_power".into()),
     );
-    assert_eq!(environment::reactor_age(&sim.game, city), Some(1));
+    assert_eq!(environment::reactor_age(&sim.game, city), Some(0));
     let district = sim.game.districts.get(reactor).unwrap();
     assert!(district.building_operational(NUCLEAR));
     assert!(!district.buildings.is_installed("oil_power_plant"));

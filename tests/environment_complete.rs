@@ -1229,6 +1229,11 @@ fn same_settlement_city_yields_share_the_pre_completion_power_allocation() {
     assert!(pre_completion_science + initial_science < rules.technologies["pottery"].cost);
 
     sim.execute(actor, Command::EndTurn).unwrap();
+    let other = sim.game.active_player;
+    let player = sim.game.players.get_mut(other).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    sim.execute(other, Command::EndTurn).unwrap();
 
     assert!(
         sim.game
