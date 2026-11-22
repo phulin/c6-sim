@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 pub use wmd::{Device, Launcher, on_project_completed, validate_project};
+pub(crate) use wmd::{LaunchPlan, apply_launch, prepare_launch};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Base {
     City(CityId),
@@ -790,6 +791,14 @@ pub fn validate(
     if let Command::Strike { unit, target } = *cmd {
         return prepare_strike(rules, game, actor, unit, target).map(|_| ());
     }
+    if let Command::Launch {
+        launcher,
+        device,
+        plot,
+    } = *cmd
+    {
+        return prepare_launch(rules, game, actor, launcher, device, plot).map(|_| ());
+    }
     game.players
         .get(actor)
         .filter(|p| p.alive)
@@ -803,11 +812,6 @@ pub fn validate(
             airport,
             plot,
         } => airlift::validate(rules, game, actor, *unit, *airport, *plot),
-        Command::Launch {
-            launcher,
-            device,
-            plot,
-        } => wmd::validate_launch(rules, game, actor, *launcher, *device, *plot),
         Command::CleanFallout { unit } => {
             let u = game.units.get(*unit).ok_or("missing cleanup unit")?;
             if u.owner == actor
@@ -832,6 +836,7 @@ pub fn validate(
             unreachable!("flight has a prepared operation")
         }
         Command::Strike { .. } => unreachable!("strike has a prepared operation"),
+        Command::Launch { .. } => unreachable!("launch has a prepared operation"),
     }
 }
 pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) -> Vec<String> {
@@ -867,6 +872,17 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             Err(error) => vec![error],
         };
     }
+    if let Command::Launch {
+        launcher,
+        device,
+        plot,
+    } = cmd
+    {
+        return match prepare_launch(rules, game, actor, launcher, device, plot) {
+            Ok(plan) => apply_launch(rules, game, plan),
+            Err(error) => vec![error],
+        };
+    }
     if let Err(e) = validate(rules, game, actor, &cmd) {
         return vec![e];
     }
@@ -877,11 +893,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
             unreachable!("flight has a prepared operation")
         }
         Command::Strike { .. } => unreachable!("strike has a prepared operation"),
-        Command::Launch {
-            launcher,
-            device,
-            plot,
-        } => wmd::launch(rules, game, actor, launcher, device, plot),
+        Command::Launch { .. } => unreachable!("launch has a prepared operation"),
         Command::CleanFallout { unit } => {
             let plot = game.units.get(unit).unwrap().plot;
             crate::environment::clear_fallout(game, plot);

@@ -943,8 +943,16 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
         .insert(actor, diplomacy::Quest::TradeRoute);
     stock_silo(&mut game);
     let mut sim = nuclear_sim(rules, game);
-    sim.execute(actor, engine_silo_launch(Device::Thermonuclear))
+    let report = sim
+        .execute(actor, engine_silo_launch(Device::Thermonuclear))
         .unwrap();
+    assert!(report.movement.is_none());
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|event| event == "air operation completed (approximate rules)")
+    );
 
     let game = &sim.game;
     let state = &game.systems.diplomacy;

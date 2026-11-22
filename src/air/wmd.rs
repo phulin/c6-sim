@@ -2,6 +2,7 @@ use super::*;
 use crate::diplomacy::{
     WearinessSource, enact_nuclear_wars, nuclear_war_protected, record_weariness_at,
 };
+use crate::hex::Board;
 use crate::rules::{BuildingDef, DistrictDef, ImprovementDef, ProjectDef, Requirements};
 use crate::unit_economy::{self, ResourcePayment};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,28 +121,44 @@ fn origin(
         }
     }
 }
-pub(super) fn validate_launch(
+pub(crate) struct LaunchPlan {
+    actor: PlayerId,
+    launcher: Launcher,
+    device: Device,
+    plot: PlotId,
+    tiles: BTreeSet<PlotId>,
+    blast_units: Vec<(UnitId, PlayerId, PlotId)>,
+    victims: BTreeSet<PlayerId>,
+    opponent: Option<PlayerId>,
+}
+
+pub(crate) fn prepare_launch(
     rules: &Ruleset,
     game: &Game,
     actor: PlayerId,
-    l: Launcher,
-    d: Device,
+    launcher: Launcher,
+    device: Device,
     plot: PlotId,
-) -> Result<(), String> {
+) -> Result<LaunchPlan, String> {
+    let player = game
+        .players
+        .get(actor)
+        .filter(|p| p.alive)
+        .ok_or("unknown or eliminated player")?;
     let a = game
         .systems
         .air
         .arsenals
         .get(&actor)
         .ok_or("no nuclear arsenal")?;
-    if match d {
+    if match device {
         Device::Nuclear => a.nuclear == 0,
         Device::Thermonuclear => a.thermonuclear == 0,
     } {
         return Err("nuclear device stock exhausted".into());
     }
-    let (from, range) = origin(rules, game, actor, l)?;
-    if !game.players.get(actor).unwrap().visible.contains(&plot)
+    let (from, range) = origin(rules, game, actor, launcher)?;
+    if !player.visible.contains(&plot)
         || !game
             .board
             .distance(from, plot)
@@ -149,48 +166,69 @@ pub(super) fn validate_launch(
     {
         return Err("nuclear target must be visible and in range".into());
     }
-    let tiles = affected(game, plot, d);
-    let victims = victims(
-        game,
-        &tiles,
-        units_in_blast(game, &tiles).map(|(_, u)| u.owner),
-    );
+    let tiles = affected(&game.board, plot, device);
+    // War declarations can recall traders, so retain each unit's launch-time position.
+    let blast_units: Vec<_> = game
+        .units
+        .iter()
+        .filter(|(_, unit)| unit.hp > 0 && tiles.contains(&unit.plot))
+        .map(|(id, unit)| (id, unit.owner, unit.plot))
+        .collect();
+    let victims: BTreeSet<_> = blast_units
+        .iter()
+        .map(|&(_, owner, _)| owner)
+        .chain(
+            tiles
+                .iter()
+                .filter_map(|&p| game.board.get(p).unwrap().owner),
+        )
+        .collect();
     if victims
         .iter()
         .any(|&p| p != actor && nuclear_war_protected(game, actor, p))
     {
         return Err("nuclear blast would violate protected diplomatic relationship".into());
     }
-    Ok(())
-}
-fn affected(game: &Game, plot: PlotId, device: Device) -> BTreeSet<PlotId> {
-    let radius = if device == Device::Nuclear { 1 } else { 2 };
-    game.board
-        .ids()
-        .filter(|&p| game.board.distance(plot, p).is_some_and(|d| d <= radius))
-        .collect()
-}
-fn units_in_blast<'a>(
-    game: &'a Game,
-    tiles: &'a BTreeSet<PlotId>,
-) -> impl Iterator<Item = (UnitId, &'a Unit)> {
-    game.units
-        .iter()
-        .filter(|(_, u)| u.hp > 0 && tiles.contains(&u.plot))
-}
-fn victims(
-    game: &Game,
-    tiles: &BTreeSet<PlotId>,
-    unit_owners: impl Iterator<Item = PlayerId>,
-) -> BTreeSet<PlayerId> {
-    unit_owners
-        .chain(
-            tiles
+    // Attribute the launch to one war, preferring the target's owner.
+    let opponent = game
+        .board
+        .get(plot)
+        .and_then(|p| p.owner)
+        .filter(|&owner| foreign_major(game, actor, owner))
+        .or_else(|| {
+            victims
                 .iter()
-                .filter_map(|&p| game.board.get(p).unwrap().owner),
-        )
-        .collect()
+                .copied()
+                .find(|&owner| foreign_major(game, actor, owner))
+        });
+    Ok(LaunchPlan {
+        actor,
+        launcher,
+        device,
+        plot,
+        tiles,
+        blast_units,
+        victims,
+        opponent,
+    })
 }
+
+fn affected(board: &Board, plot: PlotId, device: Device) -> BTreeSet<PlotId> {
+    let geometry = board.geometry();
+    let mut neighbors = [PlotId(0); 6];
+    let adjacent = geometry.neighbors_into(plot, &mut neighbors);
+    let mut tiles = BTreeSet::from([plot]);
+    tiles.extend(adjacent);
+    if device == Device::Thermonuclear {
+        let mut outer_neighbors = [PlotId(0); 6];
+        for &neighbor in adjacent {
+            tiles.extend(geometry.neighbors_into(neighbor, &mut outer_neighbors));
+        }
+    }
+    tiles.retain(|&p| board.get(p).is_some());
+    tiles
+}
+
 fn foreign_major(game: &Game, actor: PlayerId, owner: PlayerId) -> bool {
     owner != actor
         && game
@@ -212,34 +250,24 @@ fn silo_strength(rules: &Ruleset, game: &Game, actor: PlayerId) -> i32 {
         .unwrap_or(0)
 }
 
-pub(super) fn launch(
-    rules: &Ruleset,
-    game: &mut Game,
-    actor: PlayerId,
-    l: Launcher,
-    d: Device,
-    plot: PlotId,
-) {
-    let tiles = affected(game, plot, d);
-    // Declarations can recall traders. Resolve the blast against the launch-time positions.
-    let blast_units: Vec<_> = units_in_blast(game, &tiles)
-        .map(|(id, unit)| (id, unit.owner, unit.plot))
-        .collect();
-    let launch_victims = victims(game, &tiles, blast_units.iter().map(|&(_, owner, _)| owner));
-    // Attribute the launch to one war, preferring the target's owner.
-    let opponent = game
-        .board
-        .get(plot)
-        .and_then(|p| p.owner)
-        .filter(|&owner| foreign_major(game, actor, owner))
-        .or_else(|| {
-            launch_victims
-                .iter()
-                .copied()
-                .find(|&owner| foreign_major(game, actor, owner))
-        });
+pub(crate) fn apply_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) -> Vec<String> {
+    resolve_launch(rules, game, plan);
+    complete_operation(rules, game, Vec::new())
+}
+
+fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
+    let LaunchPlan {
+        actor,
+        launcher,
+        device,
+        plot,
+        tiles,
+        blast_units,
+        victims,
+        opponent,
+    } = plan;
     let a = game.systems.air.arsenals.get_mut(&actor).unwrap();
-    match d {
+    match device {
         Device::Nuclear => a.nuclear -= 1,
         Device::Thermonuclear => a.thermonuclear -= 1,
     }
@@ -247,10 +275,10 @@ pub(super) fn launch(
         rules,
         game,
         actor,
-        &launch_victims,
-        if d == Device::Nuclear { 250 } else { 500 },
+        &victims,
+        if device == Device::Nuclear { 250 } else { 500 },
     );
-    let intercepted = match l {
+    let intercepted = match launcher {
         Launcher::Bomber(id) => {
             research_boosts::record(
                 game,
@@ -271,14 +299,14 @@ pub(super) fn launch(
             u.mark_attack();
             u.movement = crate::MovementPoints::ZERO;
             u.attacks_remaining -= 1;
-            combat::missile_defense(rules, game, actor, plot, l).is_some_and(|defense| {
+            combat::missile_defense(rules, game, actor, plot, launcher).is_some_and(|defense| {
                 defense
                     > crate::query::unescorted_unit_stats(rules, game, id)
                         .unwrap()
                         .ranged
             })
         }
-        Launcher::MissileSilo(_) => combat::missile_defense(rules, game, actor, plot, l)
+        Launcher::MissileSilo(_) => combat::missile_defense(rules, game, actor, plot, launcher)
             .is_some_and(|defense| defense > silo_strength(rules, game, actor)),
     };
     if let Some(opponent) = opponent {
@@ -294,7 +322,7 @@ pub(super) fn launch(
     if intercepted {
         return;
     }
-    let duration = if d == Device::Nuclear { 10 } else { 20 };
+    let duration = if device == Device::Nuclear { 10 } else { 20 };
     for (id, owner, casualty_plot) in blast_units {
         if !game.units.get(id).is_some_and(|unit| unit.hp > 0) {
             continue;
@@ -365,11 +393,11 @@ pub(super) fn launch(
         actor,
         ResearchEvent::Occurred(Historical::NuclearDeviceDetonated),
     );
-    game.world.co2 = game
-        .world
-        .co2
-        .saturating_add(if d == Device::Nuclear { 100 } else { 200 });
-    crate::congress::nuclear_used(game, actor, &cities_hit, &launch_victims);
+    game.world.co2 =
+        game.world
+            .co2
+            .saturating_add(if device == Device::Nuclear { 100 } else { 200 });
+    crate::congress::nuclear_used(game, actor, &cities_hit, &victims);
 }
 pub(super) fn legal_candidates(game: &Game, actor: PlayerId, out: &mut Vec<Command>) {
     let Some(p) = game.players.get(actor) else {
@@ -494,5 +522,34 @@ pub(super) fn install_rules(rules: &mut Ruleset) {
                 },
                 ..Default::default()
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blast_footprints_match_board_distance_at_edges_and_on_tiny_wrapped_maps() {
+        for width in 1..=8 {
+            for height in 1..=8 {
+                for wrap_x in [false, true] {
+                    let board = Board::new(width, height, wrap_x, Plot::default());
+                    for plot in board.ids() {
+                        for (device, radius) in [(Device::Nuclear, 1), (Device::Thermonuclear, 2)] {
+                            let expected: BTreeSet<_> = board
+                                .ids()
+                                .filter(|&p| board.distance(plot, p).unwrap() <= radius)
+                                .collect();
+                            assert_eq!(
+                                affected(&board, plot, device),
+                                expected,
+                                "{width}x{height}, wrapped: {wrap_x}, {plot:?}, {device:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

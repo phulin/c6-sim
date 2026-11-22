@@ -81,6 +81,7 @@ pub(super) enum PreparedAction<'r, C> {
     },
     AirFlight(crate::air::FlightPlan),
     AirStrike(crate::air::StrikePlan),
+    AirLaunch(crate::air::LaunchPlan),
     Paradrop {
         attempt: MovementAttempt,
         plan: crate::tactics::ParadropPlan,
@@ -531,6 +532,15 @@ pub(super) fn prepare<'r, C: Borrow<Command>>(
             return crate::air::prepare_strike(rules, game, actor, *unit, *target)
                 .map(PreparedAction::AirStrike);
         }
+        Command::System(SystemCommand::Air(crate::air::Command::Launch {
+            launcher,
+            device,
+            plot,
+        })) => {
+            require(p.alive, "player eliminated")?;
+            return crate::air::prepare_launch(rules, game, actor, *launcher, *device, *plot)
+                .map(PreparedAction::AirLaunch);
+        }
         Command::System(crate::systems::SystemCommand::Tactics(
             crate::tactics::Command::Paradrop { unit, to },
         )) => {
@@ -803,6 +813,9 @@ pub(super) fn apply(
         }
         PreparedAction::AirStrike(plan) => {
             events.extend(crate::air::apply_strike(rules, game, plan));
+        }
+        PreparedAction::AirLaunch(plan) => {
+            events.extend(crate::air::apply_launch(rules, game, plan));
         }
         PreparedAction::Paradrop { attempt, plan } => {
             events.extend(crate::tactics::apply_paradrop(rules, game, plan));
