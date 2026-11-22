@@ -259,15 +259,18 @@ fn eligible_rewards(
             add(Military, 25, 0, Fixed(Reward::Heal { unit }));
         }
     }
+    let cap = crate::ordinary_content::resource_stockpile_capacity(rules, game, actor);
     let resource = rules
         .resources
         .iter()
-        .filter(|(_, d)| {
+        .filter(|(key, d)| {
             d.class == ResourceClass::Strategic
+                && p.available_resource(key) < cap
                 && d.reveal_technology
                     .as_ref()
                     .is_none_or(|t| p.technologies.contains(t))
         })
+        // Lexical order gives the stock strategic tie winners, Oil and Iron.
         .max_by_key(|(key, d)| {
             (
                 d.reveal_technology
@@ -278,21 +281,16 @@ fn eligible_rewards(
             )
         });
     if let Some((kind, _)) = resource {
-        let cap = crate::ordinary_content::resource_stockpile_capacity(rules, game, actor);
-        let amount = cap
-            .saturating_sub(p.resources.get(kind).copied().unwrap_or(0))
-            .min(20);
-        if amount > 0 {
-            add(
-                Military,
-                20,
-                0,
-                Fixed(Reward::Resource {
-                    kind: kind.clone(),
-                    amount,
-                }),
-            );
-        }
+        let amount = crate::unit_economy::scale_standard_amount(20, speed);
+        add(
+            Military,
+            20,
+            0,
+            Fixed(Reward::Resource {
+                kind: kind.clone(),
+                amount,
+            }),
+        );
     }
     out
 }
@@ -487,7 +485,46 @@ fn settle_village(
 
 #[cfg(test)]
 mod tests {
-    use super::RewardCategory;
+    use super::*;
+
+    #[test]
+    fn village_strategic_reward_skips_full_resources_and_grants_the_full_scaled_amount() {
+        let rules = Ruleset::stock();
+        let mut game = crate::setup::new_game(&rules, crate::setup::GameConfig::default()).unwrap();
+        game.systems.environment.speed_percent = 67;
+        let actor = game.active_player;
+        let cap = crate::ordinary_content::resource_stockpile_capacity(&rules, &game, actor);
+        let player = game.players.get_mut(actor).unwrap();
+        player
+            .technologies
+            .extend(["combined_arms".into(), "combustion".into(), "radio".into()]);
+        player.resources.insert("uranium".into(), cap);
+        player.resources.insert("oil".into(), cap + 2);
+        player.reserved_resources.insert("oil".into(), 3);
+
+        let options = eligible_rewards(&rules, &game, actor, None, PlotId(0));
+        let resource = options[&RewardCategory::Military]
+            .iter()
+            .find_map(|(_, grant)| match grant {
+                Grant::Fixed(reward @ Reward::Resource { .. }) => Some(reward),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            resource,
+            &Reward::Resource {
+                kind: "oil".into(),
+                amount: 13
+            }
+        );
+        apply_fixed(&rules, &mut game, actor, resource);
+        let player = game.players.get(actor).unwrap();
+        assert_eq!(player.available_resource("oil"), cap + 12);
+        crate::unit_economy::trim_stockpile(&rules, &mut game, actor);
+        let player = game.players.get(actor).unwrap();
+        assert_eq!(player.resources["oil"], cap + 3);
+        assert_eq!(player.reserved_resources["oil"], 3);
+    }
 
     #[test]
     fn category_weight_halves_with_stock_rounding_and_a_floor() {
