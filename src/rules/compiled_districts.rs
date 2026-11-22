@@ -231,6 +231,7 @@ impl<'r> CompiledDistricts<'r> {
 mod tests {
     use super::*;
     use crate::{
+        action_space::{ActionFamily, Availability},
         engine::{Command, Simulator},
         model::{District, DistrictLayout, Game, Production},
         production::ConstructionStatus,
@@ -288,6 +289,7 @@ mod tests {
             DistrictDef {
                 name: "Authored Quarter".into(),
                 cost: 60,
+                coastal: true,
                 population_required: 1,
                 ..DistrictDef::default()
             },
@@ -317,17 +319,25 @@ mod tests {
                 serde_json::to_vec(managed_frame.action_space()).unwrap(),
                 serde_json::to_vec(standalone_frame.action_space()).unwrap()
             );
-            let command = standalone
-                .decision()
-                .legal_commands
-                .into_iter()
+            let command = standalone_frame
+                .action_space()
+                .families
+                .iter()
+                .filter_map(|family| match &family.choices {
+                    ActionFamily::Base(commands) if family.availability == Availability::Known => {
+                        Some(commands)
+                    }
+                    _ => None,
+                })
+                .flatten()
                 .find(|command| {
                     matches!(command, Command::SetProduction {
                         production: Production::District { kind, layout: DistrictLayout::SinglePlot, .. },
                         ..
                     } if kind == custom)
                 })
-                .unwrap();
+                .expect("authored district available on a visible owned plot")
+                .clone();
             let Command::SetProduction {
                 city,
                 production: Production::District { plot, .. },
