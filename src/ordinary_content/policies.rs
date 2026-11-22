@@ -3,13 +3,15 @@ use super::*;
 use crate::{
     culture::Class,
     modifier::{
-        Condition, Effect, ItemProductionModifier, ItemProductionSelector, Modifier, Operation,
-        RecipientCondition, RecipientKind, Rule, Target, Value,
+        CombatRecipientCondition, Condition, Effect, ItemProductionModifier,
+        ItemProductionSelector, Modifier, Operation, RecipientCondition, RecipientKind, Rule,
+        Target, Value,
     },
     production_rules::{UnitProductionModifier, UnitSelector},
 };
 use CityCondition::*;
-use CombatCondition::*;
+use CombatCondition::ReligiousFriendly;
+use CombatRecipientCondition::*;
 use Operation::{Add, AddPercent};
 use PolicyEffect::*;
 use TourismSource::*;
@@ -40,6 +42,13 @@ fn city_modifier(condition: CityCondition, operations: Vec<Operation>) -> Policy
         recipient: RecipientKind::City,
         conditions,
         operations,
+    })
+}
+
+fn combat_modifier(conditions: Vec<CombatRecipientCondition>, strength: i32) -> PolicyEffect {
+    CombatModifier(crate::modifier::CombatModifier {
+        conditions,
+        operation: Add(Value::CombatStrength(strength)),
     })
 }
 
@@ -504,7 +513,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             golden_age: false,
             obsolete_by: &[],
             effects: vec![
-                Combat(EnemyEraAtLeast(Era::Information), 10),
+                combat_modifier(vec![OpponentUnitEraAtLeast(Era::Information)], 10),
                 NoGrievanceDecay,
             ],
         },
@@ -608,7 +617,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &["native_conquest"],
-            effects: vec![Combat(Barbarians, 5)],
+            effects: vec![combat_modifier(
+                vec![OpponentPlayerKind(PlayerKind::Barbarian)],
+                5,
+            )],
         },
         PolicyRule {
             key: "disinformation_campaign",
@@ -804,7 +816,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Combat(HomeOrAdjacent, 5)],
+            effects: vec![combat_modifier(
+                vec![FriendlyBattlePlot {
+                    include_adjacent: true,
+                }],
+                5,
+            )],
         },
         PolicyRule {
             key: "five_year_plan",
@@ -968,7 +985,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Combat(FriendlyTerritory, 7)],
+            effects: vec![combat_modifier(
+                vec![FriendlyBattlePlot {
+                    include_adjacent: false,
+                }],
+                7,
+            )],
         },
         PolicyRule {
             key: "future_counter_science",
@@ -1195,7 +1217,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Combat(CombatCondition::All, 5), WarWeariness(-15)],
+            effects: vec![combat_modifier(vec![], 5), WarWeariness(-15)],
         },
         PolicyRule {
             key: "gov_merchant_republic",
@@ -1249,12 +1271,12 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![ClassCombat(
-                vec![
+            effects: vec![combat_modifier(
+                vec![UnitClasses(vec![
                     UnitClass::Melee,
                     UnitClass::AntiCavalry,
                     UnitClass::NavalMelee,
-                ],
+                ])],
                 4,
             )],
         },
@@ -1970,7 +1992,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             obsolete_by: &[],
             effects: vec![
                 ResourceAccumulation(vec!["aluminum".into(), "oil".into(), "uranium".into()], 2),
-                Combat(CombatCondition::All, 5),
+                combat_modifier(vec![], 5),
                 CombatRange(1),
             ],
         },
@@ -2822,7 +2844,10 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Combat(Cities, 10), Combat(Units, -3)],
+            effects: vec![
+                combat_modifier(vec![OpponentCity], 10),
+                combat_modifier(vec![OpponentUnit], -3),
+            ],
         },
         PolicyRule {
             key: "soldarity",
@@ -3148,7 +3173,7 @@ fn build_policy_rules() -> Vec<PolicyRule> {
             dramatic_age_only: false,
             golden_age: false,
             obsolete_by: &[],
-            effects: vec![Combat(OtherReligion, 4)],
+            effects: vec![combat_modifier(vec![OpponentDifferentReligion], 4)],
         },
         PolicyRule {
             key: "wish_you_were_here",
@@ -3274,7 +3299,17 @@ fn build_policy_rules() -> Vec<PolicyRule> {
         unsupported_reason: None,
         dramatic_age_only: false,
         obsolete_by: &[],
-        effects: vec![Combat(MeleeAttack, 5), CannotHealOutsideTerritory],
+        effects: vec![
+            combat_modifier(
+                vec![
+                    Attacking,
+                    MeleeOrReconRanged,
+                    ExcludesUnit("warrior_monk".into()),
+                ],
+                5,
+            ),
+            CannotHealOutsideTerritory,
+        ],
     });
     rules.push(PolicyRule {
         key: "letters_of_marque",

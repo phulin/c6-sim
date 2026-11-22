@@ -4,7 +4,11 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+mod combat;
 mod conditional;
+pub use combat::{
+    CombatModifier, CombatPolicyModifier, CombatRecipientCondition, combat_policy_modifiers,
+};
 pub use conditional::{
     Adjustments, BuildingModifier, Operation, PolicyModifier, Recipient, RecipientCondition,
     RecipientKind, Rule, Value, Values, WonderModifier, city_building_modifiers,

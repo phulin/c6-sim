@@ -108,6 +108,7 @@ pub enum PolicyEffect {
     GovernorCitizenYields(Yields),
     GovernmentBuildingYields(Yields),
     WallHousing(i32),
+    /// Legacy serialized class filter for ordinary combat strength.
     ClassCombat(Vec<UnitClass>, i32),
     CityYields(CityCondition, Yields),
     /// A conditional city yield addition or percentage.
@@ -140,6 +141,7 @@ pub enum PolicyEffect {
     UpgradeResourceDiscount(i32),
     PlotPurchaseDiscount(i32),
     BuilderCharges(u32),
+    /// Legacy serialized combat predicate, including theological combat.
     Combat(CombatCondition, i32),
     CityDefense(i32),
     CityRanged(i32),
@@ -211,6 +213,8 @@ pub enum PolicyEffect {
     CombatRange(i32),
     /// Recurring city yields, amenities or housing.
     CityModifier(crate::modifier::Rule),
+    /// An ordinary combat strength adjustment for the owner's units.
+    CombatModifier(crate::modifier::CombatModifier),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WonderPlacement {

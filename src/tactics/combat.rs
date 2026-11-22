@@ -705,70 +705,8 @@ pub fn policy_combat_modifier(
     id: UnitId,
     ctx: &CombatContext,
 ) -> i32 {
-    use crate::ordinary_content::{CombatCondition, PolicyEffect};
-    let Some(u) = game.units.get(id) else {
-        return 0;
-    };
-    let Some(def) = rules.units.get(&u.kind) else {
-        return 0;
-    };
-    let enemy = ctx.unit().and_then(|id| game.units.get(id));
-    let owner = enemy.map(|u| u.owner).or_else(|| {
-        ctx.city()
-            .and_then(|id| game.cities.get(id))
-            .map(|c| c.owner)
-    });
-    let battle = ctx.to;
-    let friendly = game
-        .board
-        .get(battle)
-        .is_some_and(|p| p.owner == Some(u.owner));
-    crate::ordinary_content::active_policy_effects(rules, game, u.owner)
-        .map(|e| match e {
-            PolicyEffect::ClassCombat(classes, n) if classes.contains(&def.class) => *n,
-            PolicyEffect::Combat(condition, n) => {
-                let applies = match condition {
-                    CombatCondition::All => true,
-                    CombatCondition::MeleeAttack => {
-                        ctx.attacking
-                            && (ctx.method == AttackMethod::Melee
-                                || (ctx.method == AttackMethod::Ranged
-                                    && def.class == UnitClass::Recon))
-                            && u.kind != "warrior_monk"
-                    }
-                    CombatCondition::Barbarians => owner
-                        .and_then(|id| game.players.get(id))
-                        .is_some_and(|p| p.kind == PlayerKind::Barbarian),
-                    CombatCondition::FriendlyTerritory => friendly,
-                    CombatCondition::HomeOrAdjacent => {
-                        friendly
-                            || game.board.neighbors(battle).iter().any(|id| {
-                                game.board
-                                    .get(*id)
-                                    .is_some_and(|t| t.owner == Some(u.owner))
-                            })
-                    }
-                    CombatCondition::OtherReligion => game
-                        .players
-                        .get(u.owner)
-                        .and_then(|p| p.religion)
-                        .zip(
-                            owner
-                                .and_then(|id| game.players.get(id))
-                                .and_then(|p| p.religion),
-                        )
-                        .is_some_and(|(a, b)| a != b),
-                    CombatCondition::EnemyEraAtLeast(era) => enemy
-                        .and_then(|u| rules.units.get(&u.kind))
-                        .is_some_and(|d| d.era >= *era),
-                    CombatCondition::Cities => ctx.city().is_some(),
-                    CombatCondition::Units => ctx.unit().is_some(),
-                    CombatCondition::ReligiousFriendly => false,
-                };
-                if applies { *n } else { 0 }
-            }
-            _ => 0,
-        })
+    crate::modifier::combat_policy_modifiers(rules, game, id, ctx)
+        .map(|modifier| modifier.strength)
         .sum()
 }
 pub fn fort_defense_bonus(game: &Game, plot: PlotId) -> i32 {
