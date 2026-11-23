@@ -514,6 +514,158 @@ fn posts_extend_range_and_expiry_waits_for_home() {
     assert!(!g.trade_routes.contains(id));
     assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
 }
+
+#[test]
+fn stock_coastal_city_uses_remaining_range_without_an_active_post() {
+    let actor = PlayerId(0);
+    for edges in [15, 16] {
+        let (rules, mut game, origin, destination, _) = fixture(edges + 1);
+        city(&mut game, PlayerId(1), PlotId(12));
+        for x in 13..edges {
+            game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+        }
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("celestial_navigation".into());
+        assert_eq!(
+            trade::find_path(&rules, &game, actor, origin, destination).is_some(),
+            edges == 15
+        );
+    }
+}
+
+#[test]
+fn stock_maritime_to_land_refill_uses_land_range() {
+    let actor = PlayerId(0);
+    for land_edges in [15, 16] {
+        let (rules, mut game, origin, destination, _) = fixture(30 + land_edges + 1);
+        let relay = city(&mut game, PlayerId(1), PlotId(30));
+        for x in 1..30 {
+            game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+        }
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("celestial_navigation".into());
+        assert!(trade::find_path(&rules, &game, actor, origin, destination).is_none());
+        trade::establish_post(&rules, &mut game, relay, actor);
+        assert_eq!(
+            trade::find_path(&rules, &game, actor, origin, destination).is_some(),
+            land_edges == 15
+        );
+    }
+}
+
+#[test]
+fn stock_hard_domain_switch_uses_the_remaining_edge_without_a_refill() {
+    let actor = PlayerId(0);
+    let (rules, mut game, origin, destination, _) = fixture(8);
+    let harbor_city = city(&mut game, PlayerId(1), PlotId(5));
+    for x in [2, 3, 4, 6] {
+        game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+    }
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("celestial_navigation".into());
+    let harbor = game.districts.insert(District {
+        city: harbor_city,
+        kind: "harbor".into(),
+        plot: PlotId(2),
+        ..Default::default()
+    });
+    game.board.get_mut(PlotId(2)).unwrap().district = Some(harbor);
+    assert!(trade::find_path(&rules, &game, actor, origin, destination).is_none());
+    trade::establish_post(&rules, &mut game, harbor_city, actor);
+    assert!(trade::find_path(&rules, &game, actor, origin, destination).is_some());
+}
+
+#[test]
+fn stock_mixed_trade_route_refills_at_the_owners_active_post() {
+    let actor = PlayerId(0);
+    let host = PlayerId(1);
+    for sea_edges in [30, 31] {
+        let edges = 15 + sea_edges;
+        let (rules, mut game, origin, destination, trader) = fixture(edges + 1);
+        let relay = city(&mut game, host, PlotId(15));
+        for x in 16..edges {
+            game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+        }
+        game.players
+            .get_mut(actor)
+            .unwrap()
+            .technologies
+            .insert("celestial_navigation".into());
+        let reachable =
+            |g: &Game| trade::find_itinerary(&rules, g, actor, origin, destination).is_some();
+        assert!(!reachable(&game));
+        trade::establish_post(&rules, &mut game, relay, host);
+        assert!(!reachable(&game));
+        trade::establish_post(&rules, &mut game, relay, actor);
+        game.diplomacy.relation_mut(actor, host).at_war = true;
+        assert!(!reachable(&game));
+        assert!(trade::has_post(&game, relay, actor));
+        game.diplomacy.relation_mut(actor, host).at_war = false;
+        assert_eq!(reachable(&game), sea_edges == 30);
+        if sea_edges != 30 {
+            continue;
+        }
+
+        let mut sim = Simulator {
+            rules: Arc::new(rules.clone()),
+            game,
+        };
+        sim.execute(
+            actor,
+            trade_order(Command::Establish {
+                trader,
+                destination,
+            }),
+        )
+        .unwrap();
+        let mut game = sim.game;
+        let id = trade::unit_route(&game, trader).unwrap();
+        let route = game.trade_routes.get(id).unwrap();
+        let path: Vec<_> = (0..=edges).map(PlotId).collect();
+        assert_eq!(route.path, path);
+        assert!(
+            route.path_domains[..16]
+                .iter()
+                .all(|d| *d == trade::RouteDomain::Land)
+        );
+        assert!(
+            route.path_domains[16..edges as usize]
+                .iter()
+                .all(|d| *d == trade::RouteDomain::Sea)
+        );
+        assert_eq!(route.path_domains.last(), Some(&trade::RouteDomain::Land));
+
+        for _ in 1..15 {
+            advance_trade_turn(&rules, &mut game, actor);
+        }
+        assert_eq!(game.units.get(trader).unwrap().plot, PlotId(15));
+        let mut resumed: Game =
+            serde_json::from_str(&serde_json::to_string(&game).unwrap()).unwrap();
+        for expected in path[16..].iter().chain(path[..edges as usize].iter().rev()) {
+            advance_trade_turn(&rules, &mut game, actor);
+            advance_trade_turn(&rules, &mut resumed, actor);
+            assert_eq!(game.units.get(trader).unwrap().plot, *expected);
+            assert_eq!(resumed.units.get(trader).unwrap().plot, *expected);
+        }
+        assert!(!game.trade_routes.contains(id));
+        assert!(trade::has_post(&game, origin, actor));
+        assert!(trade::has_post(&game, destination, actor));
+        assert_eq!(
+            serde_json::to_string(&game).unwrap(),
+            serde_json::to_string(&resumed).unwrap()
+        );
+    }
+}
+
 #[test]
 fn sea_routes_require_technology_and_port_change() {
     let (r, mut g, a, b, _) = fixture(20);

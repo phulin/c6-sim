@@ -121,6 +121,32 @@ fn command(trader: UnitId, destination: CityId) -> EngineCommand {
         destination,
     }))
 }
+
+fn assert_route_available(
+    rules: &Ruleset,
+    game: &Game,
+    trader: UnitId,
+    destination: CityId,
+    available: bool,
+) {
+    let sim = simulator(rules, game);
+    let actor = PlayerId(0);
+    let view = sim.player_view().unwrap();
+    let order = Command::Establish {
+        trader,
+        destination,
+    };
+    let checked = command(trader, destination);
+    assert_eq!(view.trade_options(trader).contains(&order), available);
+    assert_eq!(view.trade_orders().contains(&order), available);
+    assert_eq!(view.allows(&checked).unwrap(), available);
+    assert_eq!(sim.validate(actor, &checked).is_ok(), available);
+    assert_eq!(
+        trade::preview(rules, game, actor, trader, destination).is_ok(),
+        available
+    );
+}
+
 fn remember_foreign(g: &mut Game, destination: CityId) {
     let plot = g.cities.get(destination).unwrap().plot;
     g.cities.get_mut(destination).unwrap().owner = PlayerId(1);
@@ -515,15 +541,15 @@ fn shared_origin_menus_preserve_roster_order_and_endpoint_knowledge() {
 
 #[test]
 fn destination_port_permission_does_not_extend_to_other_cities() {
-    let (r, mut g, _, harbor_city, trader) = fixture(14);
+    let (r, mut g, _, harbor_city, trader) = fixture(13);
     let actor = PlayerId(0);
-    let other_city = city(&mut g, PlayerId(1), PlotId(12));
-    let remembered = g.board.get(PlotId(12)).unwrap().clone();
+    let other_city = city(&mut g, PlayerId(1), PlotId(11));
+    let remembered = g.board.get(PlotId(11)).unwrap().clone();
     for x in 1..10 {
         g.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
     }
     let player = g.players.get_mut(actor).unwrap();
-    player.known_plots.insert(PlotId(12), remembered);
+    player.known_plots.insert(PlotId(11), remembered);
     player.technologies.insert("shipbuilding".into());
     let harbor = g.districts.insert(District {
         city: harbor_city,
@@ -532,31 +558,114 @@ fn destination_port_permission_does_not_extend_to_other_cities() {
         ..Default::default()
     });
     g.board.get_mut(PlotId(9)).unwrap().district = Some(harbor);
-    let establish = |destination| Command::Establish {
-        trader,
-        destination,
-    };
-    let harbor_order = establish(harbor_city);
-    let other_order = establish(other_city);
-    let menu = |g: &Game| {
-        simulator(&r, g)
-            .player_view()
-            .unwrap()
-            .trade_options(trader)
-    };
-    assert!(trade::validate(&r, &g, actor, &harbor_order).is_ok());
-    assert!(trade::validate(&r, &g, actor, &other_order).is_err());
-    assert!(menu(&g).contains(&harbor_order));
-    assert!(!menu(&g).contains(&other_order));
+    assert_route_available(&r, &g, trader, harbor_city, true);
+    assert_route_available(&r, &g, trader, other_city, false);
 
-    // The remote Harbor can switch modes for both routes if its city has
-    // an owned trading post, but it supplies no passage while pillaged.
     trade::establish_post(&r, &mut g, harbor_city, actor);
-    assert!(menu(&g).contains(&harbor_order));
-    assert!(menu(&g).contains(&other_order));
-    g.districts.get_mut(harbor).unwrap().pillaged = true;
-    assert!(!menu(&g).contains(&harbor_order));
-    assert!(!menu(&g).contains(&other_order));
+    assert_route_available(&r, &g, trader, harbor_city, true);
+    assert_route_available(&r, &g, trader, other_city, true);
+    for kind in ["harbor", "royal_navy_dockyard", "cothon"] {
+        let district = g.districts.get_mut(harbor).unwrap();
+        district.kind = kind.into();
+        district.construction = c6_sim::production::ConstructionStatus::Complete;
+        district.pillaged = true;
+        assert_route_available(&r, &g, trader, other_city, true);
+        let district = g.districts.get_mut(harbor).unwrap();
+        district.pillaged = false;
+        district.construction = c6_sim::production::ConstructionStatus::Placed;
+        assert_route_available(&r, &g, trader, other_city, true);
+    }
+}
+
+#[test]
+fn stock_trade_range_counts_edges_and_accepts_exact_bounds() {
+    for (max_edges, maritime) in [(15, false), (30, true)] {
+        for edges in [max_edges, max_edges + 1] {
+            let (rules, mut game, _, destination, trader) = fixture(edges + 1);
+            if maritime {
+                for x in 1..edges {
+                    game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+                }
+                game.players
+                    .get_mut(PlayerId(0))
+                    .unwrap()
+                    .technologies
+                    .insert("celestial_navigation".into());
+            }
+            let rough_ground = game.board.get_mut(PlotId(edges - 1)).unwrap();
+            rough_ground.hills = !maritime;
+            rough_ground.feature = (!maritime).then_some(Feature::Woods);
+            assert_route_available(&rules, &game, trader, destination, edges == max_edges);
+        }
+    }
+}
+
+#[test]
+fn stock_destination_harbor_gives_exactly_three_edges_after_departure() {
+    for (harbor_x, maritime_final_leg) in [(9, false), (30, false), (9, true), (30, true)] {
+        for final_leg in [3, 4] {
+            let (mut rules, mut game, _, destination, trader) = fixture(harbor_x + final_leg + 1);
+            let actor = PlayerId(0);
+            let last_water = if maritime_final_leg {
+                harbor_x + final_leg - 1
+            } else {
+                harbor_x
+            };
+            for x in 1..=last_water {
+                game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+            }
+            game.players
+                .get_mut(actor)
+                .unwrap()
+                .technologies
+                .insert("celestial_navigation".into());
+            let plot = PlotId(harbor_x);
+            let harbor = game.districts.insert(District {
+                city: destination,
+                kind: "harbor".into(),
+                plot,
+                ..Default::default()
+            });
+            game.board.get_mut(plot).unwrap().district = Some(harbor);
+            assert_route_available(&rules, &game, trader, destination, final_leg == 3);
+            // Authored range still starts a full land leg when an eligible
+            // destination Harbor changes the route's traversal mode.
+            if !maritime_final_leg {
+                rules.id = "authored_trade_range_fixture".into();
+                assert_route_available(&rules, &game, trader, destination, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn stock_trade_options_do_not_use_an_unseen_new_harbor() {
+    let (rules, mut game, _, destination, trader) = fixture(13);
+    let actor = PlayerId(0);
+    remember_foreign(&mut game, destination);
+    for x in 1..10 {
+        game.board.get_mut(PlotId(x)).unwrap().terrain = Terrain::Coast;
+    }
+    let plot = PlotId(9);
+    let harbor = game.districts.insert(District {
+        city: destination,
+        kind: "harbor".into(),
+        plot,
+        ..Default::default()
+    });
+    game.board.get_mut(plot).unwrap().district = Some(harbor);
+    let remembered = game.board.get(plot).unwrap().clone();
+    let player = game.players.get_mut(actor).unwrap();
+    player.technologies.insert("celestial_navigation".into());
+    player.visible.remove(&plot);
+    assert!(player.discovered.contains(&plot));
+    assert_route_available(&rules, &game, trader, destination, false);
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .known_plots
+        .insert(plot, remembered);
+    assert_route_available(&rules, &game, trader, destination, true);
 }
 
 #[test]

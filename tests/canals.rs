@@ -675,9 +675,17 @@ fn maritime_trade_uses_channel_domains_yields_progression_and_no_range_reset() {
         ..Default::default()
     });
     game.players.get_mut(actor).unwrap().cities.push(relay);
+    let center = game.districts.insert(District {
+        city: relay,
+        kind: "city_center".into(),
+        plot: line[12],
+        ..Default::default()
+    });
+    game.cities.get_mut(relay).unwrap().districts.push(center);
     *game.board.get_mut(line[12]).unwrap() = Plot {
         terrain: Terrain::Grassland,
         city: Some(relay),
+        district: Some(center),
         owner: Some(actor),
         ..Default::default()
     };

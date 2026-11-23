@@ -32,6 +32,26 @@ fn port_city(rules: &Ruleset, game: &Game, plot: PlotId) -> Option<CityId> {
                 .flatten()
         })
 }
+fn stock_trade_embark_city(game: &Game, plot: PlotId, observer: Option<&Player>) -> Option<CityId> {
+    let district_id = game.board.get(plot)?.district?;
+    let district = game.districts.get(district_id)?;
+    if !matches!(
+        district.kind.as_str(),
+        "city_center" | "harbor" | "royal_navy_dockyard" | "cothon"
+    ) {
+        return None;
+    }
+    game.cities.get(district.city)?;
+    if observer.is_some_and(|player| {
+        !player.cities.contains(&district.city)
+            && !player.visible.contains(&plot)
+            && player.known_plots.get(&plot).and_then(|p| p.district) != Some(district_id)
+    }) {
+        return None;
+    }
+    Some(district.city)
+}
+
 fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> &'static [bool] {
     if game
         .board
@@ -47,6 +67,48 @@ fn modes(rules: &Ruleset, game: &Game, plot: PlotId) -> &'static [bool] {
         &[false, true]
     } else {
         &[false]
+    }
+}
+
+// A coastal City Center and a naval passage can carry both domains for
+// range even when the itinerary stores only one traversal mode there.
+fn stock_range_domain(
+    rules: &Ruleset,
+    game: &Game,
+    player: &Player,
+    (plot, sea): (PlotId, bool),
+) -> Option<bool> {
+    let known_center = game
+        .board
+        .get(plot)
+        .and_then(|tile| tile.city)
+        .is_some_and(|city| {
+            player.visible.contains(&plot)
+                || player.cities.contains(&city)
+                || is_charted_destination(player, city, plot)
+        });
+    let coastal_center = known_center
+        && game
+            .board
+            .neighbors_into(plot, &mut [PlotId(0); 6])
+            .iter()
+            .any(|&neighbor| {
+                if player.visible.contains(&neighbor) {
+                    water(game, neighbor)
+                } else {
+                    player
+                        .known_plots
+                        .get(&neighbor)
+                        .is_some_and(crate::query::is_water)
+                }
+            });
+    if coastal_center
+        || crate::bridges::stock_deck(rules, game, plot)
+        || crate::canals::naval_passage(rules, game, plot)
+    {
+        None
+    } else {
+        Some(sea)
     }
 }
 enum StepAccess {
@@ -70,7 +132,8 @@ pub(super) fn step_allowed(
     current: (PlotId, bool),
     next: (PlotId, bool),
 ) -> bool {
-    step_access(rules, game, actor, from, current, next).is_some_and(|access| access.allows(to))
+    step_access(rules, game, actor, from, current, next, false)
+        .is_some_and(|access| access.allows(to))
 }
 fn step_access(
     rules: &Ruleset,
@@ -79,6 +142,7 @@ fn step_access(
     from: CityId,
     (current, current_sea): (PlotId, bool),
     (next, sea): (PlotId, bool),
+    disclosed: bool,
 ) -> Option<StepAccess> {
     if !modes(rules, game, current).contains(&current_sea)
         || !modes(rules, game, next).contains(&sea)
@@ -151,9 +215,15 @@ fn step_access(
             return None;
         }
 
-        let port = port_city(rules, game, current).or_else(|| port_city(rules, game, next))?;
-        if port != from && !has_post(game, port, actor) {
-            return Some(StepAccess::Destination(port));
+        if rules.id == crate::content::STOCK_RULESET_ID {
+            let observer = disclosed.then_some(player);
+            stock_trade_embark_city(game, current, observer)
+                .or_else(|| stock_trade_embark_city(game, next, observer))?;
+        } else {
+            let port = port_city(rules, game, current).or_else(|| port_city(rules, game, next))?;
+            if port != from && !has_post(game, port, actor) {
+                return Some(StepAccess::Destination(port));
+            }
         }
     }
     Some(StepAccess::Open)
@@ -177,16 +247,65 @@ struct TradeRange<'a> {
     game: &'a Game,
     actor: PlayerId,
     origin: CityId,
+    player: &'a Player,
     capacities: [u8; 2],
+    stock: bool,
+}
+
+#[derive(Clone, Copy)]
+enum StockDeparture {
+    Ordinary,
+    Refuel,
+    Terminal(CityId),
 }
 
 impl TradeRange<'_> {
+    fn stock_departure(&self, plot: PlotId) -> StockDeparture {
+        if !self.stock {
+            return StockDeparture::Ordinary;
+        }
+        let Some(city) = stock_trade_embark_city(self.game, plot, Some(self.player)) else {
+            return StockDeparture::Ordinary;
+        };
+        if city == self.origin
+            || has_post(self.game, city, self.actor)
+                && self.game.cities.get(city).is_some_and(|host| {
+                    !crate::systems::is_at_war(self.game, self.actor, host.owner)
+                })
+        {
+            StockDeparture::Refuel
+        } else {
+            StockDeparture::Terminal(city)
+        }
+    }
+
     fn remaining(
         &self,
         (current, current_sea): (PlotId, bool),
         (next, sea): (PlotId, bool),
         remaining: u8,
+        departure: StockDeparture,
+        destination: Option<CityId>,
     ) -> Option<u8> {
+        if self.stock {
+            let domain = |state| stock_range_domain(self.rules, self.game, self.player, state);
+            // A refill or terminal allowance replaces the budget before paying for the edge.
+            let available = match departure {
+                StockDeparture::Refuel => domain((next, sea))
+                    .map_or(self.capacities[0].max(self.capacities[1]), |sea| {
+                        self.capacities[usize::from(sea)]
+                    }),
+                StockDeparture::Terminal(city) if destination == Some(city) => 3,
+                _ if current_sea != sea
+                    && domain((current, current_sea)).is_some()
+                    && domain((next, sea)).is_some() =>
+                {
+                    remaining.min(1)
+                }
+                _ => remaining,
+            };
+            return available.checked_sub(1);
+        }
         let capacity = self.capacities[usize::from(sea)];
         let bridge = crate::bridges::step(self.rules, self.game, current, next);
         let available = if bridge.stock_destination()
@@ -230,9 +349,8 @@ pub(super) fn cliff_blocked(
     };
     check(game, actor, current, next, current_sea, sea)
 }
-/// Shortest deterministic path, with domain-specific range reset at owned trading posts.
-/// Range state is part of pathfinding; reaching a tile by a shorter exhausted leg
-/// cannot incorrectly suppress a later route through a useful trading post.
+/// Find the lowest-cost itinerary while tracking remaining range at each plot.
+/// A longer leg can reach the same plot with more range after a Trading Post.
 pub fn find_itinerary(
     rules: &Ruleset,
     game: &Game,
@@ -251,7 +369,9 @@ pub fn find_itinerary(
         game,
         actor,
         origin: from,
+        player,
         capacities,
+        stock: rules.id == crate::content::STOCK_RULESET_ID,
     };
     type Node = (PlotId, bool, u8);
     let first = (start, false, capacities[0]);
@@ -277,6 +397,7 @@ pub fn find_itinerary(
             domains.reverse();
             return Some(Itinerary { path, domains });
         }
+        let departure = range.stock_departure(plot);
         let count = game.board.neighbors_into(plot, &mut neighbors).len();
         let adjacent = &mut neighbors[..count];
         adjacent.sort_unstable();
@@ -290,10 +411,26 @@ pub fn find_itinerary(
                 if cliff_blocked(rules, game, actor, (plot, sea), (next, next_sea), true) {
                     continue;
                 }
-                if !step_allowed(rules, game, actor, from, to, (plot, sea), (next, next_sea)) {
+                if !step_access(
+                    rules,
+                    game,
+                    actor,
+                    from,
+                    (plot, sea),
+                    (next, next_sea),
+                    true,
+                )
+                .is_some_and(|access| access.allows(to))
+                {
                     continue;
                 }
-                let Some(budget) = range.remaining((plot, sea), (next, next_sea), remaining) else {
+                let Some(budget) = range.remaining(
+                    (plot, sea),
+                    (next, next_sea),
+                    remaining,
+                    departure,
+                    Some(to),
+                ) else {
                     continue;
                 };
                 let state = (next, next_sea, budget);
@@ -359,7 +496,9 @@ pub(super) fn reachable_destinations(
         game,
         actor,
         origin: from,
+        player,
         capacities,
+        stock: rules.id == crate::content::STOCK_RULESET_ID,
     };
     let mut goals: BTreeMap<PlotId, Vec<CityId>> = BTreeMap::new();
     for &to in destinations {
@@ -381,7 +520,13 @@ pub(super) fn reachable_destinations(
             reached.extend(cities);
         }
         if reached.len() == destinations.len() {
-            return reached;
+            break;
+        }
+        let departure = range.stock_departure(plot);
+        if let StockDeparture::Terminal(city) = departure
+            && game.cities.get(city).is_some_and(|city| city.plot != plot)
+        {
+            ports.insert(city);
         }
         for &next in game.board.neighbors_into(plot, &mut neighbors) {
             let discovered = player.discovered.contains(&next);
@@ -391,7 +536,9 @@ pub(super) fn reachable_destinations(
             }
             for &next_sea in modes(rules, game, next) {
                 let domain = usize::from(next_sea);
-                let Some(budget) = range.remaining((plot, sea), (next, next_sea), remaining) else {
+                let Some(budget) =
+                    range.remaining((plot, sea), (next, next_sea), remaining, departure, None)
+                else {
                     continue;
                 };
                 let prior = &mut best[next.0 as usize][domain];
@@ -400,9 +547,15 @@ pub(super) fn reachable_destinations(
                 {
                     continue;
                 }
-                let Some(access) =
-                    step_access(rules, game, actor, from, (plot, sea), (next, next_sea))
-                else {
+                let Some(access) = step_access(
+                    rules,
+                    game,
+                    actor,
+                    from,
+                    (plot, sea),
+                    (next, next_sea),
+                    true,
+                ) else {
                     continue;
                 };
                 if discovered && matches!(access, StepAccess::Open) {
@@ -420,14 +573,15 @@ pub(super) fn reachable_destinations(
             }
         }
     }
-    // A destination-only port can be away from its city center. Any path
-    // using one must first leave the common search via a recorded edge.
+    // A destination's remote port can change its range along an otherwise
+    // common path. Recheck that destination using its own port rules.
     for &to in destinations {
-        if !reached.contains(&to)
-            && ports.contains(&to)
-            && find_itinerary(rules, game, actor, from, to).is_some()
-        {
-            reached.insert(to);
+        if ports.contains(&to) && (range.stock || !reached.contains(&to)) {
+            if find_itinerary(rules, game, actor, from, to).is_some() {
+                reached.insert(to);
+            } else {
+                reached.remove(&to);
+            }
         }
     }
     reached
