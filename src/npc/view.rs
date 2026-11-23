@@ -15,6 +15,7 @@ pub enum UnitMission {
     Guard,
     Scout { return_to: Option<PlotId> },
     Raid { destination: Option<PlotId> },
+    CityAttack { destination: PlotId },
     Captive { outpost: Option<PlotId> },
 }
 
@@ -29,6 +30,17 @@ fn unit_mission(
     if let Some(&tribe) = npc.captives.get(&id) {
         let outpost = tribe.and_then(|index| npc.camp_history.get(index as usize).copied());
         return Some(UnitMission::Captive { outpost });
+    }
+    if let Some((home, operation)) = operations::unit_operation(game, id) {
+        let destination = operation
+            .movement_goal(home)
+            .map_or(operation.target.plot, |(plot, _)| plot);
+        return Some(match operation.kind {
+            StockOperationKind::Raid => UnitMission::Raid {
+                destination: Some(destination),
+            },
+            StockOperationKind::CityAttack => UnitMission::CityAttack { destination },
+        });
     }
     if let Some(unit) = npc.units.get(&id) {
         return Some(match unit.role {
@@ -329,7 +341,65 @@ impl PolicyFacts<'_> {
 
 impl PolicyFacts<'_> {
     pub(crate) fn score_mission(&self, command: &Command, routes: &ScoutRoutes) -> Option<i64> {
-        self.mission_score(command, routes, |id| self.mission(id))
+        self.operation_score(command)
+            .or_else(|| self.mission_score(command, routes, |id| self.mission(id)))
+    }
+
+    fn operation_score(&self, command: &Command) -> Option<i64> {
+        use crate::{systems::SystemCommand, tactics::Command as Tactical};
+        let unit = match command {
+            Command::MoveUnit { unit, .. }
+            | Command::Attack { attacker: unit, .. }
+            | Command::System(SystemCommand::Tactics(
+                Tactical::Pillage { unit, .. } | Tactical::CoastalRaid { unit, .. },
+            )) => *unit,
+            _ => return None,
+        };
+        let (home, operation) = operations::unit_operation(self.game, unit)?;
+        if matches!(operation.stage, StockOperationStage::Harassing { .. }) {
+            match command {
+                Command::System(SystemCommand::Tactics(_)) => return Some(9500),
+                Command::Attack {
+                    target: AttackTarget::City(_),
+                    ..
+                } => return Some(0),
+                Command::MoveUnit { to, .. }
+                    if self.known_plot(*to).is_some_and(|tile| {
+                        tile.owner
+                            .is_some_and(|owner| crate::query::at_war(self.game, self.actor, owner))
+                            && tile
+                                .improvement
+                                .as_ref()
+                                .is_some_and(|improvement| !improvement.pillaged)
+                    }) =>
+                {
+                    return Some(5500);
+                }
+                _ => {}
+            }
+        }
+        let Command::MoveUnit { to, .. } = command else {
+            return None;
+        };
+        let (target, radius) = operation.movement_goal(home)?;
+        let (origin, _) = self.unit_identity(unit)?;
+        let geometry = self.geometry()?;
+        let before = geometry.distance(origin, target)?.saturating_sub(radius);
+        let after = geometry.distance(*to, target)?.saturating_sub(radius);
+        Some(if after < before {
+            let priority = if operation.stage == StockOperationStage::Returning {
+                9000
+            } else {
+                4500
+            };
+            priority + 100 * i64::from(before - after)
+        } else if before == 0 {
+            -200
+        } else if after == before {
+            900
+        } else {
+            200
+        })
     }
 
     fn mission_score(
@@ -371,7 +441,8 @@ impl PolicyFacts<'_> {
             }
             UnitMission::Raid {
                 destination: Some(plot),
-            } => (plot, 4500),
+            }
+            | UnitMission::CityAttack { destination: plot } => (plot, 4500),
             _ => return None,
         };
         let (origin, _) = self.unit_identity(unit)?;

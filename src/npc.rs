@@ -2,6 +2,7 @@
 mod camp_placement;
 mod camps;
 pub(crate) mod captive_safety;
+mod operations;
 mod rewards;
 mod scout_reports;
 mod scout_routes;
@@ -19,6 +20,8 @@ pub(crate) use camps::{
     begin_scout_activation, clear_camp, on_unit_enter_at, seed_outposts, seed_villages,
 };
 pub use camps::{on_round, on_unit_enter, place_camp, remove_camp, seed_map};
+pub(crate) use operations::on_pillage;
+pub use operations::{StockOperation, StockOperationKind, StockOperationStage, StockOperations};
 pub(crate) use rewards::collect_claimed_village;
 pub use rewards::{
     Reward, RewardCategory, collect_village, grant_reward, place_village, village_available,
@@ -52,6 +55,8 @@ pub struct Camp {
     pub raid_roster: Option<RaidRosterState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock_reinforcements: Option<OutpostReinforcements>,
+    #[serde(default, skip_serializing_if = "StockOperations::is_empty")]
+    pub stock_operations: StockOperations,
     #[serde(default, skip_serializing_if = "scout_reports::Scouting::is_empty")]
     pub scouting: scout_reports::Scouting,
 }
@@ -75,6 +80,8 @@ pub struct OutpostReinforcements {
 pub enum OutpostRecruit {
     Melee,
     Ranged,
+    Siege,
+    Support,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +221,7 @@ pub(crate) fn reconcile(game: &mut crate::model::Game) {
             });
         }
     }
+    operations::reconcile(game);
     scout_reports::reconcile(game);
 }
 
@@ -264,6 +272,14 @@ pub(crate) fn validate_state(game: &crate::model::Game) -> Result<(), String> {
     }
     if !tribes::valid_history(game) {
         return Err("invalid Barbarian tribe name history".into());
+    }
+    if game
+        .world
+        .camps
+        .iter()
+        .any(|(&home, camp)| !operations::valid_state(game, home, camp))
+    {
+        return Err("invalid Barbarian outpost operation".into());
     }
     if !scout_reports::valid_state(game) {
         return Err("invalid Barbarian scout report state".into());

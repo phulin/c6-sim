@@ -719,6 +719,7 @@ fn finish_pillage(
     crate::research::credit_direct_yields(rules, game, actor, reward.science, reward.culture);
     let u = game.units.get_mut(unit).unwrap();
     u.hp = u.hp.saturating_add(healing).min(100);
+    crate::npc::on_pillage(rules, game, unit);
 }
 
 fn spend_pillage_movement(game: &mut Game, unit: UnitId, cost: crate::MovementPoints) {

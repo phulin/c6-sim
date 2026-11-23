@@ -247,6 +247,7 @@ pub(crate) fn apply_prepared(rules: &Ruleset, game: &mut Game, plan: Plan) -> Ve
     };
     if pillages {
         crate::tactics::damage_infrastructure(rules, game, plot, &target.infrastructure());
+        crate::npc::on_pillage(rules, game, unit);
         events.push("Strategic bombing pillaged infrastructure without plunder".into());
     } else {
         events.push("Strategic bombing failed: bomber destroyed or below half health".into());
