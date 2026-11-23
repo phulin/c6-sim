@@ -759,6 +759,25 @@ pub(crate) fn cancel_damaged_orders(
         });
 }
 
+/// A removed or independently restored building no longer owns repair work.
+pub(crate) fn discard_building_repair(game: &mut Game, district: DistrictId, building: &str) {
+    let Some(site) = game.districts.get(district) else {
+        return;
+    };
+    let Some(city) = game.cities.get_mut(site.city) else {
+        return;
+    };
+    let repair = Production::Repair(crate::tactics::RepairTarget::Building {
+        district,
+        building: building.into(),
+    });
+    city.production_bank.remove(&repair);
+    city.production_bank.queue.retain(|item| item != &repair);
+    if city.production.as_ref() == Some(&repair) {
+        city.production = None;
+    }
+}
+
 /// Shared direct-site removal semantics for mutation and ownership preflight.
 /// Linked canal reservation callbacks are handled separately by their owner.
 pub(crate) fn district_order_removed(

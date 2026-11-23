@@ -649,6 +649,7 @@ pub fn military_aftermath(rules: &Ruleset, game: &mut Game, plan: &CapturePlan) 
             if walls {
                 if !modern {
                     game.districts.get_mut(id).unwrap().buildings.remove(&key);
+                    crate::production::discard_building_repair(game, id, &key);
                 }
             } else if key != "palace" {
                 crate::tactics::pillage_building(rules, game, id, &key);

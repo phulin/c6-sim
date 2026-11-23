@@ -736,6 +736,7 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
                 .unwrap()
                 .buildings
                 .set_pillaged(NUCLEAR_PLANT, false);
+            crate::production::discard_building_repair(game, id, NUCLEAR_PLANT);
             game.systems.environment.reactor_age.insert(id, 0);
         }
     }
@@ -744,15 +745,17 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         crate::congress::add_favor(game, actor, 30);
     }
     if let Some(plant) = crate::congress::decommissioned_plant(project) {
-        let mut removed = false;
-        for (id, district) in game.districts.iter_mut().filter(|(_, d)| d.city == city) {
-            if district.buildings.is_installed(plant) {
-                district.buildings.remove(plant);
-                game.systems.environment.reactor_age.remove(&id);
-                removed = true;
-            }
+        let districts: Vec<_> = game
+            .districts
+            .iter()
+            .filter_map(|(id, d)| (d.city == city && d.buildings.is_installed(plant)).then_some(id))
+            .collect();
+        for &id in &districts {
+            game.districts.get_mut(id).unwrap().buildings.remove(plant);
+            crate::production::discard_building_repair(game, id, plant);
+            game.systems.environment.reactor_age.remove(&id);
         }
-        if removed {
+        if !districts.is_empty() {
             crate::congress::on_competition_project(game, actor, project);
         }
         return;
@@ -764,16 +767,32 @@ pub fn project_completed(game: &mut Game, actor: PlayerId, city: CityId, project
         _ => None,
     };
     if let Some(target) = target {
-        for (id, d) in game.districts.iter_mut().filter(|(_, d)| {
-            d.city == city
-                && PowerPlant::ALL
-                    .iter()
-                    .any(|plant| d.building_operational(plant.building()))
-        }) {
+        let districts: Vec<_> = game
+            .districts
+            .iter()
+            .filter(|(_, d)| {
+                d.city == city
+                    && PowerPlant::ALL
+                        .iter()
+                        .any(|plant| d.building_operational(plant.building()))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        for id in districts {
             for plant in PowerPlant::ALL {
-                d.buildings.remove(plant.building());
+                let building = plant.building();
+                game.districts
+                    .get_mut(id)
+                    .unwrap()
+                    .buildings
+                    .remove(building);
+                crate::production::discard_building_repair(game, id, building);
             }
-            d.buildings.install(target.into());
+            game.districts
+                .get_mut(id)
+                .unwrap()
+                .buildings
+                .install(target.into());
             if target == NUCLEAR_PLANT {
                 game.systems.environment.reactor_age.insert(id, 0);
             } else {

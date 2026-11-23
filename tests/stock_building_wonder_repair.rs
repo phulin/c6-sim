@@ -421,3 +421,102 @@ fn a_second_blast_clears_repair_work_and_installed_wonder_repairs_in_fallout() {
             .building_operational("library")
     );
 }
+
+#[test]
+fn power_projects_discard_only_the_plant_repair_they_supersede() {
+    let (mut sim, actor, city) = fixture();
+    let center = sim.game.cities.get(city).unwrap().plot;
+    let plot = sim.game.board.neighbors(center)[0];
+    claim(&mut sim, city, plot);
+    let plant = "nuclear_power_plant";
+    let district = sim.game.districts.insert(District {
+        city,
+        plot,
+        kind: "industrial_zone".into(),
+        buildings: ["workshop".into(), "factory".into(), plant.into()].into(),
+        ..Default::default()
+    });
+    sim.game
+        .cities
+        .get_mut(city)
+        .unwrap()
+        .districts
+        .push(district);
+    sim.game.board.get_mut(plot).unwrap().district = Some(district);
+    sim.game
+        .players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("nuclear_fission".into());
+    let item = Production::Repair(RepairTarget::Building {
+        district,
+        building: plant.into(),
+    });
+    let scout = Production::Unit("scout".into());
+
+    sim.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged(plant, true);
+    select(&mut sim, city, &item);
+    add(&mut sim, city, 100);
+    select(&mut sim, city, &scout);
+    add(&mut sim, city, 190);
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append { item: item.clone() },
+        },
+    )
+    .unwrap();
+    c6_sim::environment::project_completed(
+        &mut sim.game,
+        actor,
+        city,
+        "recommission_nuclear_reactor",
+    );
+    let state = sim.game.cities.get(city).unwrap();
+    assert!(state.production_bank.investment(&item).is_none());
+    assert!(state.production_bank.queue.is_empty());
+    assert_eq!(state.production.as_ref(), Some(&scout));
+    assert_eq!(state.production_bank.invested(&scout), 190);
+    assert!(
+        sim.game
+            .districts
+            .get(district)
+            .unwrap()
+            .building_operational(plant)
+    );
+
+    sim.game
+        .districts
+        .get_mut(district)
+        .unwrap()
+        .buildings
+        .set_pillaged(plant, true);
+    select(&mut sim, city, &item);
+    assert_eq!(production::progress(&sim.game, city), 0);
+    add(&mut sim, city, 250);
+    c6_sim::environment::project_completed(
+        &mut sim.game,
+        actor,
+        city,
+        "decommission_nuclear_power_plant",
+    );
+    let state = sim.game.cities.get(city).unwrap();
+    assert_eq!(state.production, None);
+    assert!(state.production_bank.investment(&item).is_none());
+    assert_eq!(state.production_bank.invested(&scout), 190);
+    assert!(
+        !sim.game
+            .districts
+            .get(district)
+            .unwrap()
+            .buildings
+            .is_installed(plant)
+    );
+}
