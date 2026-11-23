@@ -468,5 +468,53 @@ mod tests {
             restored.snapshot_json().unwrap(),
             authored.snapshot_json().unwrap()
         );
+        let names = restored.game.systems.project_names.as_ref().unwrap();
+        let completed = &restored.game.cities.get(city).unwrap().completed_projects;
+        let (kind, _) = completed.get_key_value(PAID).unwrap();
+        assert_eq!(kind.bound_id(names), names.resolve(PAID));
+
+        // Authoring and older snapshots use the same string-keyed object.
+        authored
+            .game
+            .cities
+            .get_mut(city)
+            .unwrap()
+            .completed_projects
+            .insert(OTHER.into(), 2);
+        let snapshot = authored.snapshot_json().unwrap();
+        assert!(
+            snapshot
+                .contains(r#""completed_projects":{"aaa_paid_project":1,"zzz_other_project":2}"#)
+        );
+        let unknown = snapshot.replace(OTHER, "unknown_project");
+        let error = Simulator::from_snapshot_json(Arc::clone(&rules), &unknown)
+            .err()
+            .unwrap();
+        assert!(matches!(
+            error,
+            crate::engine::Error::Snapshot(reason) if reason == "unknown completed project"
+        ));
+
+        let mut restored = Simulator::from_snapshot_json(Arc::clone(&rules), &snapshot).unwrap();
+        assert_eq!(restored.snapshot_json().unwrap(), snapshot);
+        let old_names = Arc::clone(restored.game.systems.project_names.as_ref().unwrap());
+        let assert_bound = |game: &Game| {
+            let names = game.systems.project_names.as_ref().unwrap();
+            let completed = &game.cities.get(city).unwrap().completed_projects;
+            for (key, count) in [(PAID, 1), (OTHER, 2)] {
+                let (kind, stored_count) = completed.get_key_value(key).unwrap();
+                assert_eq!(*stored_count, count);
+                assert_eq!(kind.bound_id(names), names.resolve(key));
+            }
+        };
+        assert_bound(&restored.game);
+
+        Arc::make_mut(&mut restored.rules)
+            .projects
+            .insert("000_earlier_project".into(), ProjectDef::default());
+        restored.decision_session();
+        let names = restored.game.systems.project_names.as_ref().unwrap();
+        assert_ne!(names.resolve(PAID), old_names.resolve(PAID));
+        assert_bound(&restored.game);
     }
 }

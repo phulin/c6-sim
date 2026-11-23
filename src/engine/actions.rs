@@ -2512,6 +2512,7 @@ pub(super) fn complete_production(
     events: &mut Vec<String>,
 ) {
     item.bind_wonder_kind(game.systems.wonder_types.as_ref());
+    item.bind_project_kind(game.systems.project_names.as_ref());
     let c = game.cities.get(city).unwrap();
     let actor = c.owner;
     let completed_item = item.clone();
@@ -2698,7 +2699,7 @@ pub(super) fn complete_production(
                 .get_mut(city)
                 .unwrap()
                 .completed_projects
-                .entry(k.to_owned())
+                .entry(project.clone())
                 .or_default() += 1;
             let d = &rules.projects[k];
             let p = game.players.get_mut(actor).unwrap();

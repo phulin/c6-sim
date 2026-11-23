@@ -541,7 +541,8 @@ pub(crate) fn credit(
     let done = missing(rules, game, city) == 0;
     let c = game.cities.get_mut(city).unwrap();
     if done {
-        let item = c.production.take().ok_or("recovery selection missing")?;
+        let mut item = c.production.take().ok_or("recovery selection missing")?;
+        item.bind_project_kind(game.systems.project_names.as_ref());
         c.production_bank.remove(&item);
         c.production_bank.overflow = c
             .production_bank
@@ -549,9 +550,7 @@ pub(crate) fn credit(
             .saturating_add(work.min(i64::from(i32::MAX)) as i32);
         c.outer_repair_remainder = 0;
         if let Production::Project(k) = &item {
-            *c.completed_projects
-                .entry(k.as_str().to_owned())
-                .or_default() += 1;
+            *c.completed_projects.entry(k.clone()).or_default() += 1;
         }
         let actor = c.owner;
         crate::engine::emit_game_event(

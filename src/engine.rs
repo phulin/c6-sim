@@ -630,7 +630,7 @@ impl Simulator {
         self.game.ensure_improvement_types(&self.rules);
         let building_names = self.game.bind_building_types(&self.rules);
         self.game.bind_policy_types(&self.rules);
-        let project_names = self.game.bind_project_types(&self.rules);
+        let project_names = self.game.ensure_project_types(&self.rules);
         let boost_catalog =
             crate::research_boosts::IndexedTriggers::new(&self.rules, research.domains());
         DecisionSession {

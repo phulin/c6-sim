@@ -483,7 +483,10 @@ fn validate_entities(rules: &Ruleset, game: &Game) -> Result<(), String> {
             "invalid religious population or pressure",
         )?;
         for k in c.completed_projects.keys() {
-            require(rules.projects.contains_key(k), "unknown completed project")?;
+            require(
+                rules.projects.contains_key(k.as_str()),
+                "unknown completed project",
+            )?;
         }
         if let Some(p) = &c.production {
             validate_production(rules, game, id, c, p)?;

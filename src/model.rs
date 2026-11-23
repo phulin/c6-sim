@@ -360,7 +360,7 @@ pub struct City {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liberator: Option<PlayerId>,
     pub founded_turn: u32,
-    pub completed_projects: BTreeMap<Key, u32>,
+    pub completed_projects: BTreeMap<ProjectKind, u32>,
     pub modifiers: Vec<Modifier>,
 }
 fn is_zero(value: &u8) -> bool {
@@ -1589,11 +1589,38 @@ impl Game {
             }
         };
         for (_, city) in self.cities.iter_mut() {
+            city.completed_projects = std::mem::take(&mut city.completed_projects)
+                .into_iter()
+                .map(|(mut kind, count)| {
+                    kind.bind(&names);
+                    (kind, count)
+                })
+                .collect();
+        }
+        self.bind_project_orders(&names);
+        names
+    }
+
+    pub(crate) fn ensure_project_types(&mut self, rules: &Ruleset) -> Arc<ProjectNames> {
+        let Some(names) = self
+            .systems
+            .project_names
+            .as_ref()
+            .filter(|names| names.matches(rules))
+            .cloned()
+        else {
+            return self.bind_project_types(rules);
+        };
+        self.bind_project_orders(&names);
+        names
+    }
+
+    fn bind_project_orders(&mut self, names: &Arc<ProjectNames>) {
+        for (_, city) in self.cities.iter_mut() {
             for item in city.production_orders_mut() {
-                item.bind_project_kind(Some(&names));
+                item.bind_project_kind(Some(names));
             }
         }
-        names
     }
 
     pub(crate) fn bind_improvement_types(&mut self, rules: &Ruleset) {
