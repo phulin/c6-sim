@@ -259,8 +259,9 @@ fn same_turn_foreign_activation_keeps_settling_after_its_culture_victory_notific
     sim.game.players.get_mut(B).unwrap().gold = 0;
     meet(&mut sim.game, A, B);
     lifetime_culture(&mut sim.game, B, 2);
-    // A's ledger changes after A's activation check but within the same turn.
-    visits(&mut sim.game, A, B, 2);
+    // A settles enough Tourism during this turn to cross the requirement.
+    let threshold = culture::tourist_threshold(&sim.game);
+    culture::accrue_tourism(&mut sim.game, A, B, 2 * threshold);
     assert_eq!(culture_winner(&sim.rules, &sim.game), Some(A));
     let report = sim.execute(A, Command::EndTurn).unwrap();
     assert_eq!((report.round, report.next_player), (2, None));
