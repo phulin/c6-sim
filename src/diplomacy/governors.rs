@@ -380,14 +380,13 @@ static LOYALTY_PROMOTION_RULES: LazyLock<[(Promotion, Rule); 2]> = LazyLock::new
     ]
 });
 
-pub(super) fn governor_loyalty_auras(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
-    let Some(recipient) = RecipientFacts::resolve(rules, game, Recipient::City(city)) else {
-        return 0;
-    };
+fn loyalty_governors(
+    game: &Game,
+) -> impl Iterator<Item = (PlayerId, CityId, Promotion, &'static Rule)> {
     game.players
         .iter()
         .filter(|(_, player)| player.alive)
-        .flat_map(|(owner, player)| {
+        .flat_map(move |(owner, player)| {
             LOYALTY_PROMOTION_RULES
                 .iter()
                 .filter_map(move |(promotion, rule)| {
@@ -399,10 +398,17 @@ pub(super) fn governor_loyalty_auras(rules: &Ruleset, game: &Game, city: CityId)
                     })?;
                     let host = governor.city?;
                     valid_governor_city(game, owner, kind, host).ok()?;
-                    Some((owner, host, rule))
+                    Some((owner, host, *promotion, rule))
                 })
         })
-        .filter_map(|(owner, host, rule)| {
+}
+
+pub(super) fn governor_loyalty_auras(rules: &Ruleset, game: &Game, city: CityId) -> i32 {
+    let Some(recipient) = RecipientFacts::resolve(rules, game, Recipient::City(city)) else {
+        return 0;
+    };
+    loyalty_governors(game)
+        .filter_map(|(owner, host, _, rule)| {
             recipient.assess(
                 game,
                 Some(host),
@@ -413,6 +419,24 @@ pub(super) fn governor_loyalty_auras(rules: &Ruleset, game: &Game, city: CityId)
         })
         .map(|adjustments| adjustments.add.loyalty)
         .sum()
+}
+
+pub(super) fn emissary_pressure_sources(
+    game: &Game,
+    target: CityId,
+) -> impl Iterator<Item = PlayerId> {
+    loyalty_governors(game).filter_map(move |(owner, host, promotion, _)| {
+        let city = game.cities.get(target)?;
+        let source = game.cities.get(host)?;
+        (promotion == Promotion::Emissary
+            && host != target
+            && city.owner != owner
+            && game
+                .board
+                .distance(city.plot, source.plot)
+                .is_some_and(|distance| distance <= 10))
+        .then_some(owner)
+    })
 }
 
 pub(super) fn check_governor_leader(leader: &str, kind: GovernorKind) -> Result<(), &'static str> {

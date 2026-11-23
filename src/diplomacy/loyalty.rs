@@ -412,8 +412,9 @@ impl<'a> CitizenPressure<'a> {
             return BTreeMap::new();
         };
         let mut pressure = BTreeMap::new();
-        let mut visit = |hex: Hex| {
+        let visit = |hex: Hex| {
             // Native horizontal wrapping skips exact negative multiples of the map width.
+            // Narrow maps may revisit plots, each time using the wrapped distance.
             let column = i64::from(hex.q) + i64::from(hex.r.div_euclid(2));
             if game.board.wrap_x && column < 0 && column % i64::from(game.board.width) == 0 {
                 return;
@@ -454,25 +455,28 @@ impl<'a> CitizenPressure<'a> {
                 record_source(source.owner, value);
             }
         };
-        visit(center);
-        // Walk each unwrapped ring before resolving plots. Narrow maps may visit the
-        // same plot more than once, with its wrapped distance on every visit.
-        const CORNERS: [usize; 6] = [5, 3, 1, 2, 0, 4];
-        const EDGES: [usize; 6] = [3, 1, 5, 0, 4, 2];
-        for radius in 1..DISTANCE_PRESSURE.len() as i32 {
-            for (corner, edge) in CORNERS.into_iter().zip(EDGES) {
-                let corner = Hex::DIRECTIONS[corner];
-                let mut hex = Hex {
-                    q: center.q + radius * corner.q,
-                    r: center.r + radius * corner.r,
-                };
-                for _ in 0..radius {
-                    visit(hex);
-                    hex = hex.neighbor(edge);
-                }
+        visit_plot_rings(center, (DISTANCE_PRESSURE.len() - 1) as i32, visit);
+        pressure
+    }
+}
+
+fn visit_plot_rings(center: Hex, radius: i32, mut visit: impl FnMut(Hex)) {
+    // Walk unwrapped rings. The caller resolves each coordinate to a plot.
+    const CORNERS: [usize; 6] = [5, 3, 1, 2, 0, 4];
+    const EDGES: [usize; 6] = [3, 1, 5, 0, 4, 2];
+    visit(center);
+    for ring in 1..=radius {
+        for (corner, edge) in CORNERS.into_iter().zip(EDGES) {
+            let corner = Hex::DIRECTIONS[corner];
+            let mut hex = Hex {
+                q: center.q + ring * corner.q,
+                r: center.r + ring * corner.r,
+            };
+            for _ in 0..ring {
+                visit(hex);
+                hex = hex.neighbor(edge);
             }
         }
-        pressure
     }
 }
 
@@ -560,24 +564,45 @@ fn ordinary_revolt(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<boo
     if add_loyalty_units(game, city, protected, 0) != Some(0) {
         return Ok(false);
     }
-    let previous = game.cities.get(city).unwrap().owner;
     let transfer = crate::lifecycle::FreeCityTransfer::prepare(rules, game, city)?;
-    transfer.apply(rules, game);
-    settle_free_city_entry(rules, game, city, previous);
+    commit_free_city_transfer(rules, game, city, transfer);
     Ok(true)
 }
 
-pub(super) fn settle_free_city_entry(
+pub(super) fn commit_free_city_transfer(
     rules: &Ruleset,
     game: &mut Game,
     city: CityId,
-    previous: PlayerId,
+    transfer: crate::lifecycle::FreeCityTransfer,
 ) {
+    let state = game.cities.get(city).unwrap();
+    let (previous, center) = (state.owner, state.plot);
+    let authored_defender = if rules.id == crate::content::STOCK_RULESET_ID {
+        let defender = stock_free_city_defender(rules, game, city);
+        transfer.apply_with_pre_transfer(rules, game, |game, owner| {
+            if let Some(kind) = defender {
+                for plot in stock_revolt_plots(rules, game, owner, center) {
+                    crate::engine::create_unit(rules, game, owner, kind, plot);
+                }
+            }
+        });
+        None
+    } else {
+        let defender = authored_free_city_defender(rules, game.players.get(previous).unwrap());
+        transfer.apply(rules, game);
+        defender
+    };
     let state = game.cities.get_mut(city).unwrap();
     state.set_loyalty(100);
     state.occupied = false;
     settle_loyalty_city_loss(rules, game, previous);
-    spawn_free_city_defenders(rules, game, city, previous);
+    if let Some(kind) = authored_defender {
+        let state = game.cities.get(city).unwrap();
+        let owner = state.owner;
+        for plot in authored_revolt_plots(rules, game, city, state) {
+            crate::engine::create_unit_in_city(rules, game, owner, kind, plot, city);
+        }
+    }
 }
 
 pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: PlayerId) {
@@ -590,9 +615,8 @@ pub(super) fn settle_loyalty_city_loss(rules: &Ruleset, game: &mut Game, owner: 
     }
 }
 
-fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, previous: PlayerId) {
-    let previous = game.players.get(previous).unwrap();
-    let Some((kind, _)) = rules
+fn authored_free_city_defender<'r>(rules: &'r Ruleset, previous: &Player) -> Option<&'r str> {
+    rules
         .units
         .iter()
         .filter(|(key, unit)| {
@@ -616,11 +640,82 @@ fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, pre
                     .is_none_or(|civic| previous.civics.contains(civic))
         })
         .max_by_key(|(key, unit)| (unit.era, unit.melee, Reverse(key.as_str())))
-    else {
-        return;
-    };
+        .map(|(key, _)| key.as_str())
+}
 
-    let state = game.cities.get(city).unwrap();
+fn stock_free_city_defender<'r>(rules: &'r Ruleset, game: &Game, city: CityId) -> Option<&'r str> {
+    use crate::standard_rules::definition_order::unit_entries;
+
+    let eligible: BTreeSet<_> = rules
+        .units
+        .iter()
+        .filter_map(|(key, unit)| {
+            if unit.acquisition != UnitAcquisition::Trainable || unit.charges > 0 {
+                return None;
+            }
+            let generic = match rules.unique_content.get(key) {
+                Some(unique) if unique.kind == ContentKind::Unit => unique.replaces.as_deref()?,
+                _ => key.as_str(),
+            };
+            let base = rules.units.get(generic)?;
+            if base.domain != Domain::Land || base.class != UnitClass::Melee || base.melee <= 0 {
+                return None;
+            }
+            // The candidate does not pay its strategic cost. A recruitable successor
+            // can still obsolete it, and that test considers the successor's stock.
+            let order = Production::Unit(key.as_str().into());
+            query::construction::check_active_unit_training(rules, game, city, &order)
+                .is_ok()
+                .then_some(generic)
+        })
+        .collect();
+    unit_entries(&rules.units)
+        .enumerate()
+        .filter(|(_, (key, _))| eligible.contains(key.as_str()))
+        .max_by_key(|(index, (_, unit))| (unit.melee, Reverse(*index)))
+        .map(|(_, (key, _))| key.as_str())
+}
+
+fn stock_revolt_plots(
+    rules: &Ruleset,
+    game: &Game,
+    owner: PlayerId,
+    center: PlotId,
+) -> Vec<PlotId> {
+    let geometry = game.board.geometry();
+    let Some(center) = geometry.hex(center) else {
+        return Vec::new();
+    };
+    let blocked: BTreeSet<_> = game
+        .units
+        .iter()
+        .map(|(_, unit)| unit.plot)
+        .chain(query::great_person_occupants(game, |_| true).map(|person| person.plot))
+        .collect();
+    let mut slots = Vec::with_capacity(2);
+    visit_plot_rings(center, 3, |hex| {
+        if slots.len() < 2
+            && let Some(plot) = geometry.id_at(hex)
+            && let Some(tile) = game.board.get(plot)
+            && tile.district.is_none()
+            && tile.city.is_none()
+            && query::is_passable_land(tile)
+            && crate::geography::passable(game, plot)
+            && tile.owner.is_none_or(|territory_owner| {
+                territory_owner == owner
+                    || crate::systems::is_at_war(game, owner, territory_owner)
+                    || has_open_borders(rules, game, territory_owner, owner)
+            })
+            && !blocked.contains(&plot)
+            && !slots.contains(&plot)
+        {
+            slots.push(plot);
+        }
+    });
+    slots
+}
+
+fn authored_revolt_plots(rules: &Ruleset, game: &Game, city: CityId, state: &City) -> Vec<PlotId> {
     let owner = state.owner;
     let blocked: BTreeSet<_> = game
         .units
@@ -654,9 +749,7 @@ fn spawn_free_city_defenders(rules: &Ruleset, game: &mut Game, city: CityId, pre
         })
         .collect();
     slots.sort_unstable();
-    for (_, plot) in slots.into_iter().take(2) {
-        crate::engine::create_unit_in_city(rules, game, owner, kind, plot, city);
-    }
+    slots.into_iter().take(2).map(|(_, plot)| plot).collect()
 }
 
 enum LoyaltyTransfer {
@@ -757,6 +850,32 @@ fn apply_city_loyalty(
             contributions.push((player, contribution));
         }
     });
+    let shared = LoyaltyFacts::new(game);
+    if kind == PlayerKind::FreeCities && rules.id == crate::content::STOCK_RULESET_ID {
+        let rejections = game.systems.diplomacy.defection_rejections.get(&id);
+        let eligible = |player| {
+            game.players
+                .get(player)
+                .is_some_and(|p| p.kind == PlayerKind::Major)
+                && !rejections.is_some_and(|players| players.contains(&player))
+        };
+        contributions.extend(
+            governors::emissary_pressure_sources(game, id)
+                .filter(|&player| eligible(player))
+                .map(|player| (player, 2 * PRESSURE_SCALE)),
+        );
+        contributions.extend(
+            crate::civilization::court_love::pressure_sources(
+                rules,
+                game,
+                id,
+                &shared.work_counts,
+                10,
+            )
+            .filter(|&(player, _)| eligible(player))
+            .map(|(player, count)| (player, i64::from(count) * PRESSURE_SCALE)),
+        );
+    }
     let direct = crate::civilization::court_love::recipient(rules, game, id, &pressure);
     let delta = if protected {
         0
@@ -772,7 +891,7 @@ fn apply_city_loyalty(
             rules,
             game,
             id,
-            &LoyaltyFacts::new(game),
+            &shared,
             &pressure,
             economy,
             ungoverned_loyalty(rules, game, owner),
@@ -802,7 +921,7 @@ fn apply_city_loyalty(
         return None;
     }
     let transfer = if kind == PlayerKind::FreeCities {
-        let recipient = free_city_defection_candidate(game, id, owner)?;
+        let recipient = free_city_defection_candidate(rules, game, id, owner)?;
         LoyaltyTransfer::Accession(DefectionIntent {
             recipient,
             previous_owner: owner,
@@ -824,9 +943,15 @@ fn apply_city_loyalty(
     })
 }
 
-fn free_city_defection_candidate(game: &Game, city: CityId, owner: PlayerId) -> Option<PlayerId> {
+fn free_city_defection_candidate(
+    rules: &Ruleset,
+    game: &Game,
+    city: CityId,
+    owner: PlayerId,
+) -> Option<PlayerId> {
     let state = &game.systems.diplomacy;
     let rejections = state.defection_rejections.get(&city);
+    let stock = rules.id == crate::content::STOCK_RULESET_ID;
     let candidates =
         state
             .free_city_pressure_units
@@ -838,7 +963,7 @@ fn free_city_defection_candidate(game: &Game, city: CityId, owner: PlayerId) -> 
                     && game
                         .players
                         .get(player)
-                        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major)
+                        .is_some_and(|p| p.kind == PlayerKind::Major && (stock || p.alive))
                     && !rejections.is_some_and(|players| players.contains(&player))
             });
     let (&player, &amount) = candidates.clone().max_by_key(|&(_, &amount)| amount)?;

@@ -9,16 +9,27 @@ pub(super) fn commit_loyalty_disposition(
     intent: DefectionIntent,
     events: &mut Vec<String>,
 ) -> Result<(), String> {
-    let transfer = CityTransfer::prepare(rules, game, city, intent.recipient)?;
-    let identity = CityIdentity::take(game, city);
+    let transfer =
+        if intent.kind == DefectionKind::FreeCity && rules.id == crate::content::STOCK_RULESET_ID {
+            CityTransfer::prepare_loyalty_accession(rules, game, city, intent.recipient)?
+        } else {
+            CityTransfer::prepare(rules, game, city, intent.recipient)?
+        };
+    let has_decision = game.players.get(intent.recipient).unwrap().alive;
+    let identity = has_decision.then(|| CityIdentity::take(game, city));
     transfer.apply(rules, game);
-    identity.restore(game, city);
-    game.systems.diplomacy.defections.insert(city, intent);
+    if let Some(identity) = identity {
+        identity.restore(game, city);
+        game.systems.diplomacy.defections.insert(city, intent);
+    }
     let state = game.cities.get_mut(city).unwrap();
     state.set_loyalty(100);
     state.occupied = false;
     loyalty::settle_loyalty_city_loss(rules, game, intent.previous_owner);
     reconcile_borders(rules, game, city, events);
+    if !has_decision {
+        keep_defection(game, city, intent, events);
+    }
     Ok(())
 }
 
@@ -67,26 +78,34 @@ impl DefectionResponse {
             let mut identity = CityIdentity::take(game, city);
             identity.pressure.insert(actor, 0);
             identity.rejections.insert(actor);
-            transfer.apply(rules, game);
+            loyalty::commit_free_city_transfer(rules, game, city, transfer);
             identity.restore(game, city);
-            loyalty::settle_free_city_entry(rules, game, city, actor);
             reconcile_borders(rules, game, city, &mut events);
             events.push(format!("City {} became a Free City after refusal", city.0));
         } else {
-            let state = &mut game.systems.diplomacy;
-            state.defections.remove(&city);
-            state.free_city_pressure_units.remove(&city);
-            state.defection_rejections.remove(&city);
-            if intent.kind == DefectionKind::FreeCity
-                && let Some(moment) =
-                    crate::environment::city_return_to_original_owner(game, actor, city)
-            {
-                historic_moment(game, actor, moment);
-            }
-            events.push(format!("Kept city {} after Loyalty accession", city.0));
+            keep_defection(game, city, intent, &mut events);
         }
         events
     }
+}
+
+fn keep_defection(
+    game: &mut Game,
+    city: CityId,
+    intent: DefectionIntent,
+    events: &mut Vec<String>,
+) {
+    let state = &mut game.systems.diplomacy;
+    state.defections.remove(&city);
+    state.free_city_pressure_units.remove(&city);
+    state.defection_rejections.remove(&city);
+    if intent.kind == DefectionKind::FreeCity
+        && let Some(moment) =
+            crate::environment::city_return_to_original_owner(game, intent.recipient, city)
+    {
+        historic_moment(game, intent.recipient, moment);
+    }
+    events.push(format!("Kept city {} after Loyalty accession", city.0));
 }
 
 /// City identity crosses the ownership change that clears transient decisions.

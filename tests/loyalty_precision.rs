@@ -4,11 +4,11 @@ mod support;
 use c6_sim::{
     civilization::traits,
     congress::{ArmedKind, ArmedResult},
-    culture::CityBonusKind,
+    culture::{CityBonusKind, Slot, Work, WorkKind},
     diplomacy,
     hex::Board,
     ids::{CityId, PlayerId, PlotId},
-    model::{City, Game, Player, PlayerKind, Plot},
+    model::{City, Era, Game, Governor, Player, PlayerKind, Plot},
 };
 
 #[test]
@@ -258,6 +258,81 @@ fn free_city_pressure_applies_signed_emergency_deltas_in_ring_order() {
         .insert(target, [other_member].into());
     diplomacy::settle_city_loyalty(rules, game, target);
     assert!(game.systems.diplomacy.free_city_pressure_units.is_empty());
+}
+
+#[test]
+fn stock_free_city_credits_emissary_and_great_works_at_ten_tiles() {
+    let mut sim = pressure_fixture(28, false);
+    let rules = &sim.rules;
+    let game = &mut sim.game;
+    let eleanor = PlayerId(0);
+    let amani = PlayerId(1);
+    let free = game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Default::default()
+    });
+    let target = pressure_city(game, free, 12, 1);
+    let work_city = pressure_city(game, eleanor, 2, 1);
+    let outside_range = pressure_city(game, eleanor, 23, 1);
+    let governor_city = pressure_city(game, amani, 22, 1);
+    let player = game.players.get_mut(eleanor).unwrap();
+    player.civilization = "france".into();
+    player.leader = "eleanor".into();
+    game.players
+        .get_mut(amani)
+        .unwrap()
+        .governors
+        .push(Governor {
+            kind: "amani".into(),
+            city: Some(governor_city),
+            promotions: ["emissary".into()].into(),
+            ..Default::default()
+        });
+    for city in [work_city, outside_range] {
+        game.systems.culture.works.push(Work {
+            name: format!("Work {}", city.0),
+            creator: "Writer".into(),
+            kind: WorkKind::Writing,
+            era: Era::Ancient,
+            origin: eleanor,
+            location: Slot {
+                city,
+                building: "amphitheater".into(),
+                index: 0,
+            }
+            .into(),
+        });
+    }
+
+    assert_eq!(
+        diplomacy::citizen_pressure(rules, game, target),
+        [(free, 256)].into()
+    );
+    let mut authored = rules.as_ref().clone();
+    authored.id = "authored".into();
+    let mut authored_game = game.clone();
+    diplomacy::settle_city_loyalty(&authored, &mut authored_game, target);
+    assert!(
+        authored_game
+            .systems
+            .diplomacy
+            .free_city_pressure_units
+            .is_empty()
+    );
+
+    diplomacy::settle_city_loyalty(rules, game, target);
+    game.systems
+        .diplomacy
+        .defection_rejections
+        .insert(target, [eleanor].into());
+    diplomacy::settle_city_loyalty(rules, game, target);
+
+    assert_eq!(
+        game.systems.diplomacy.free_city_pressure_units[&target],
+        [(eleanor, 256), (amani, 1024)].into()
+    );
+    assert_eq!(game.cities.get(target).unwrap().owner, free);
 }
 
 #[test]

@@ -156,8 +156,9 @@ fn free_city_flip_uses_the_new_owners_borders_and_preserves_ordinary_exemptions(
     assert_eq!(game.players.get(free).unwrap().kind, PlayerKind::FreeCities);
     let defenders = game.players.get(free).unwrap().units.clone();
     assert_eq!(defenders.len(), 2);
-    assert_eq!(game.units.get(defenders[0]).unwrap().plot, PlotId(5));
-    assert_eq!(game.units.get(defenders[1]).unwrap().plot, PlotId(6));
+    // The rebels have moved into the City Center and its territory before accession.
+    game.units.get_mut(defenders[0]).unwrap().plot = PlotId(5);
+    game.units.get_mut(defenders[1]).unwrap().plot = PlotId(6);
     let missionary = placement_unit(&mut game, RIVAL, 7, "missionary");
     let visitor = placement_unit(&mut game, RIVAL, 8, "warrior");
     let visitor_before = game.units.get(visitor).unwrap().clone();
@@ -882,6 +883,54 @@ fn pending_accession_simulator() -> (c6_sim::Simulator, CityId) {
         DefectionKind::CourtOfLove
     );
     (sim, target)
+}
+
+#[test]
+fn stock_free_city_joins_the_defeated_major_with_the_largest_total() {
+    let (mut sim, target) = pending_accession_simulator();
+    let previous_active = sim.game.active_player;
+    let units = sim.game.players.get(RIVAL).unwrap().units.clone();
+    sim.game.active_player = RIVAL;
+    for unit in units {
+        sim.execute(RIVAL, c6_sim::Command::DisbandUnit { unit })
+            .unwrap();
+    }
+    sim.game.active_player = previous_active;
+    let game = &mut sim.game;
+    game.players.get_mut(RIVAL).unwrap().alive = false;
+    let free = game.players.insert(Player {
+        kind: PlayerKind::FreeCities,
+        alive: true,
+        ..Default::default()
+    });
+    c6_sim::engine::transfer_city(&sim.rules, game, target, free).unwrap();
+    game.cities.get_mut(target).unwrap().set_loyalty(1);
+    let state = &mut game.systems.diplomacy;
+    state
+        .free_city_pressure_units
+        .insert(target, [(RIVAL, 50_000)].into());
+    state.defection_rejections.insert(target, [FOREIGN].into());
+    assert!(d::citizen_pressure(&sim.rules, game, target)[&E] > 0);
+
+    let mut authored = sim.rules.as_ref().clone();
+    authored.id = "authored".into();
+    let mut authored_game = game.clone();
+    d::settle_city_loyalty(&authored, &mut authored_game, target);
+    assert_eq!(authored_game.cities.get(target).unwrap().owner, E);
+
+    d::settle_city_loyalty(&sim.rules, game, target);
+    assert_eq!(game.cities.get(target).unwrap().owner, RIVAL);
+    assert_eq!(game.cities.get(target).unwrap().loyalty, 100);
+    assert!(!game.players.get(RIVAL).unwrap().alive);
+    let state = &game.systems.diplomacy;
+    assert!(!state.defections.contains_key(&target));
+    assert!(!state.free_city_pressure_units.contains_key(&target));
+    assert!(!state.defection_rejections.contains_key(&target));
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let restored = c6_sim::Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(restored.game.cities.get(target).unwrap().owner, RIVAL);
+    assert!(!restored.game.players.get(RIVAL).unwrap().alive);
 }
 
 #[test]

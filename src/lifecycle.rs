@@ -258,10 +258,20 @@ impl FreeCityTransfer {
     }
 
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) {
+        self.apply_with_pre_transfer(rules, game, |_, _| {});
+    }
+
+    pub(crate) fn apply_with_pre_transfer(
+        self,
+        rules: &Ruleset,
+        game: &mut Game,
+        before_transfer: impl FnOnce(&mut Game, PlayerId),
+    ) {
         let recipient = self
             .existing
             .unwrap_or_else(|| game.players.insert(Self::new_faction()));
         crate::diplomacy::first_impressions::bind_free_cities(game, recipient);
+        before_transfer(game, recipient);
         CityTransfer {
             city: self.city,
             old_owner: self.old_owner,
@@ -293,6 +303,28 @@ impl CityTransfer {
         }
         if old_owner == recipient {
             return Err("city already owned".into());
+        }
+        Self::prepare_change(rules, game, city, old_owner, recipient, false)
+    }
+
+    /// Stored Free City pressure can award title to a defeated major.
+    pub(crate) fn prepare_loyalty_accession(
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        recipient: PlayerId,
+    ) -> Result<Self, String> {
+        let old_owner = game.cities.get(city).ok_or("unknown city")?.owner;
+        if !game
+            .players
+            .get(old_owner)
+            .is_some_and(|p| p.kind == PlayerKind::FreeCities)
+            || !game
+                .players
+                .get(recipient)
+                .is_some_and(|p| p.kind == PlayerKind::Major)
+        {
+            return Err("Free City accession requires a Free City and a major recipient".into());
         }
         Self::prepare_change(rules, game, city, old_owner, recipient, false)
     }

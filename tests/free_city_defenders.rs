@@ -69,6 +69,24 @@ fn last_city(founded: bool) -> (Simulator, CityId, UnitId) {
     (sim, city, settler)
 }
 
+#[test]
+fn stock_defenders_choose_plots_before_the_former_owner_is_eliminated() {
+    let (mut sim, city, _) = last_city(true);
+    let first_landing = PlotId(23);
+    let former_owner_unit = support::unit(&mut sim, OUTGOING.0, "builder", first_landing);
+
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+
+    assert!(!sim.game.units.contains(former_owner_unit));
+    assert_eq!(
+        defenders(&sim.game, city)
+            .iter()
+            .map(|&(_, _, plot)| plot)
+            .collect::<Vec<_>>(),
+        [PlotId(22), PlotId(54)]
+    );
+}
+
 fn neighboring_loyalty_cities() -> (Simulator, CityId, CityId) {
     let (mut sim, _, _, _, _) = support::fixture();
     let game = &mut sim.game;
@@ -294,9 +312,8 @@ fn refusing_the_last_city_advances_the_eliminated_recipients_activation() {
 }
 
 #[test]
-fn revolt_deploys_two_generic_melee_units_from_the_previous_owners_technology() {
+fn stock_revolt_deploys_two_generic_melee_units_without_paying_for_them() {
     let (mut sim, city) = pressured_city();
-    let center = sim.game.cities.get(city).unwrap().plot;
     sim.game.cities.get_mut(city).unwrap().founder = CHALLENGER;
     sim.game
         .players
@@ -305,6 +322,8 @@ fn revolt_deploys_two_generic_melee_units_from_the_previous_owners_technology() 
         .technologies
         .insert("satellites".into());
     let previous = sim.game.players.get_mut(OUTGOING).unwrap();
+    previous.civilization = "kongo".into();
+    previous.leader = "mvemba_a_nzinga".into();
     previous.era = Era::Future;
     previous.technologies.insert("iron_working".into());
     previous.resources.clear();
@@ -322,11 +341,12 @@ fn revolt_deploys_two_generic_melee_units_from_the_previous_owners_technology() 
             .iter()
             .map(|&(_, kind, plot)| (kind, plot))
             .collect::<Vec<_>>(),
-        [("swordsman", center), ("swordsman", PlotId(38))]
+        [("swordsman", PlotId(23)), ("swordsman", PlotId(22))]
     );
     assert_eq!(defenders(&replay, city), spawned);
     assert_eq!(sim.game.rng, rng);
     assert_eq!(sim.game.turn, turn);
+    assert!(sim.game.players.get(OUTGOING).unwrap().resources.is_empty());
     assert_eq!(sim.game.cities.get(city).unwrap().loyalty, 100);
     let ids: Vec<_> = spawned.iter().map(|&(id, ..)| id).collect();
 
@@ -348,9 +368,63 @@ fn revolt_deploys_two_generic_melee_units_from_the_previous_owners_technology() 
 }
 
 #[test]
-fn crowded_revolt_uses_only_legal_owned_land_and_allows_fewer_defenders() {
+fn stock_revolt_skips_recruitable_units_with_build_charges() {
+    let (mut sim, city) = pressured_city();
+    let previous = sim.game.players.get_mut(OUTGOING).unwrap();
+    previous.technologies.insert("iron_working".into());
+    previous.resources.insert("iron".into(), 20);
+    assert_eq!(previous.civilization, "rome");
+    assert!(
+        c6_sim::query::can_produce(
+            &sim.rules,
+            &sim.game,
+            city,
+            &Production::Unit("legion".into())
+        )
+        .is_ok()
+    );
+    assert!(
+        c6_sim::query::can_produce(
+            &sim.rules,
+            &sim.game,
+            city,
+            &Production::Unit("warrior".into())
+        )
+        .is_err()
+    );
+
+    diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+
+    assert!(defenders(&sim.game, city).is_empty());
+}
+
+#[test]
+fn stock_revolt_breaks_combat_ties_in_definition_order_after_trainability() {
+    for (iron, expected_kind) in [(0, "warrior"), (20, "swordsman")] {
+        let (mut sim, city) = pressured_city();
+        let rules = std::sync::Arc::make_mut(&mut sim.rules);
+        rules.units.get_mut("warrior").unwrap().melee = rules.units["swordsman"].melee;
+        let previous = sim.game.players.get_mut(OUTGOING).unwrap();
+        previous.civilization = "france".into();
+        previous.leader = "catherine_de_medici".into();
+        previous.technologies.insert("iron_working".into());
+        if iron > 0 {
+            previous.resources.insert("iron".into(), iron);
+        }
+
+        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+
+        let spawned = defenders(&sim.game, city);
+        assert_eq!(spawned.len(), 2);
+        assert!(spawned.iter().all(|&(_, kind, _)| kind == expected_kind));
+    }
+}
+
+#[test]
+fn authored_revolt_uses_owned_land_and_allows_fewer_defenders() {
     for terrain in [Terrain::Grassland, Terrain::Mountain] {
         let (mut sim, city) = pressured_city();
+        std::sync::Arc::make_mut(&mut sim.rules).id = "authored".into();
         let center = sim.game.cities.get(city).unwrap().plot;
         let coastal = PlotId(38);
         let last = PlotId(55);
@@ -369,6 +443,49 @@ fn crowded_revolt_uses_only_legal_owned_land_and_allows_fewer_defenders() {
             assert_eq!((kind, plot), ("warrior", last));
         }
         assert_eq!(sim.game.units.get(occupant).unwrap().plot, center);
+    }
+}
+
+#[test]
+fn stock_revolt_skips_districts_and_occupied_plots_and_searches_beyond_city_territory() {
+    for foreign_plot_open in [true, false] {
+        let (mut sim, city) = pressured_city();
+        let center = sim.game.cities.get(city).unwrap().plot;
+        let occupied = PlotId(23);
+        let foreign = PlotId(22);
+        let neutral = PlotId(70);
+        let beyond_range = PlotId(35);
+        assert_eq!(sim.game.board.distance(center, neutral), Some(2));
+        assert_eq!(sim.game.board.distance(center, beyond_range), Some(4));
+
+        for tile in &mut sim.game.board.plots {
+            if tile.city.is_none() && tile.district.is_none() {
+                tile.terrain = Terrain::Mountain;
+            }
+        }
+        for plot in [occupied, neutral, beyond_range] {
+            sim.game.board.get_mut(plot).unwrap().terrain = Terrain::Grassland;
+        }
+        let foreign_tile = sim.game.board.get_mut(foreign).unwrap();
+        foreign_tile.owner = Some(CHALLENGER);
+        if foreign_plot_open {
+            foreign_tile.terrain = Terrain::Grassland;
+        }
+        let civilian = support::unit(&mut sim, OUTGOING.0, "builder", occupied);
+
+        diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
+
+        let spawned = defenders(&sim.game, city)
+            .into_iter()
+            .map(|(_, _, plot)| plot)
+            .collect::<Vec<_>>();
+        let expected = if foreign_plot_open {
+            vec![foreign, neutral]
+        } else {
+            vec![neutral]
+        };
+        assert_eq!(spawned, expected);
+        assert_eq!(sim.game.units.get(civilian).unwrap().plot, occupied);
     }
 }
 
@@ -441,7 +558,7 @@ fn successful_foment_unrest_deploys_defenders_at_loyalty_settlement() {
     diplomacy::settle_city_loyalty(&sim.rules, &mut sim.game, city);
     let spawned = defenders(&sim.game, city);
     assert_eq!(spawned.len(), 2);
-    assert_eq!(spawned[0].2, center);
+    assert_eq!(spawned[0].2, PlotId(23));
     assert_eq!(sim.game.rng, expected_rng);
 }
 

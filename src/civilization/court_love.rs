@@ -32,22 +32,29 @@ pub(crate) fn penalty(
     target: CityId,
     counts: &BTreeMap<CityId, i32>,
 ) -> i32 {
-    let Some(city) = game.cities.get(target) else {
-        return 0;
-    };
-    counts
-        .iter()
-        .filter_map(|(id, count)| {
-            let source = game.cities.get(*id)?;
-            (source.owner != city.owner
-                && has(rules, game, source.owner)
-                && game
-                    .board
-                    .distance(city.plot, source.plot)
-                    .is_some_and(|d| d <= 9))
-            .then_some(-*count)
-        })
-        .sum()
+    -pressure_sources(rules, game, target, counts, 9)
+        .map(|(_, count)| count)
+        .sum::<i32>()
+}
+
+pub(crate) fn pressure_sources<'a>(
+    rules: &'a Ruleset,
+    game: &'a Game,
+    target: CityId,
+    counts: &'a BTreeMap<CityId, i32>,
+    range: u32,
+) -> impl Iterator<Item = (PlayerId, i32)> + 'a {
+    counts.iter().filter_map(move |(id, count)| {
+        let city = game.cities.get(target)?;
+        let source = game.cities.get(*id)?;
+        (source.owner != city.owner
+            && has(rules, game, source.owner)
+            && game
+                .board
+                .distance(city.plot, source.plot)
+                .is_some_and(|d| d <= range))
+        .then_some((source.owner, *count))
+    })
 }
 /// A unique positive strongest citizen-pressure source must be Eleanor.
 /// Ties follow ordinary rebellion in this profile.
