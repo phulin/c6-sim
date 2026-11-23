@@ -22,9 +22,8 @@ mod tactics;
 mod trade;
 
 impl PlayerView<'_> {
-    // Staged alongside the snapshot implementation until all families are wired.
-    #[allow(dead_code)]
-    pub(crate) fn direct_action_space(&self) -> Result<ActionSpace, Error> {
+    /// Materialize all advertised action families and their availability.
+    pub fn action_space(&self) -> Result<ActionSpace, Error> {
         let mut out = ActionSpace {
             obligations: self.obligations().to_vec(),
             ..ActionSpace::default()

@@ -12,10 +12,7 @@ mod required_systems;
 mod tactics;
 use crate::{
     MovementPoints,
-    action_space::{
-        ActionSpace, Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions,
-        from_observation, from_observation_with_indexes,
-    },
+    action_space::{Availability, Family, FoundCityOptions, NameConstraint, PolicyLoadoutOptions},
     city_economy::policy::Choices as CityEconomyChoices,
     engine::{
         AttackMode, AttackTarget, Command, Error, Obligation, blocking_obligations,
@@ -264,8 +261,7 @@ impl<'g> PlayerView<'g> {
         let observation = self
             .export_observation(indexes.as_ref())
             .map_err(Error::Invalid)?;
-        let action_space =
-            from_observation_with_indexes(self.rules, &observation, indexes.as_ref());
+        let action_space = self.action_space()?;
         Ok(DecisionFrame::new(observation, action_space))
     }
 
@@ -278,15 +274,6 @@ impl<'g> PlayerView<'g> {
         indexes: Option<&DecisionIndexes<'_, '_>>,
     ) -> Result<Observation, String> {
         observe_decision(self.rules, self.game, self.actor, indexes)
-    }
-
-    /// Materialize all advertised action families and their availability.
-    pub fn action_space(&self) -> Result<ActionSpace, Error> {
-        Ok(self.action_space_for(&self.export()?))
-    }
-
-    pub(crate) fn action_space_for(&self, observation: &Observation) -> ActionSpace {
-        from_observation(self.rules, observation)
     }
 
     /// Check whether the player can attempt the command. Execution can reject
@@ -1288,7 +1275,7 @@ mod tests {
                     .available_orders
                     .as_ref()
                     .unwrap();
-                let space = view.action_space_for(&named);
+                let space = crate::action_space::from_observation(view.rules, &named);
                 assert_eq!(
                     choices,
                     exported_orders
@@ -1845,7 +1832,8 @@ mod tests {
                 .player_view()
                 .unwrap()
                 .with_published_sightings(published);
-            let exported = view.action_space().unwrap();
+            let exported =
+                crate::action_space::from_observation(view.rules, &view.export().unwrap());
             let expected: Vec<_> = exported
                 .representative_commands()
                 .into_iter()
@@ -2273,6 +2261,8 @@ mod tests {
         assert_eq!(view.upgrade_option(unit).is_some(), expected);
         assert_eq!(view.allows(&command).unwrap(), expected);
         assert_eq!(view.action_space().unwrap().contains(&command), expected);
+        let authored = crate::action_space::from_observation(view.rules, &view.export().unwrap());
+        assert_eq!(authored.contains(&command), expected);
     }
 
     #[test]
@@ -2482,31 +2472,35 @@ mod tests {
         options: Vec<TacticalTarget>,
         select: impl Fn(&TacticalCommand) -> Option<UnitId>,
     ) {
-        let space = view.action_space().unwrap();
-        let exported: Vec<_> = space
-            .families
-            .iter()
-            .filter_map(|family| match &family.choices {
-                crate::action_space::ActionFamily::Tactics(commands) => Some(commands),
-                _ => None,
-            })
-            .flatten()
-            .filter_map(|command| {
-                let target = select(command)?;
-                let command = tactical(command.clone());
-                let availability = match space.availability(&command)? {
-                    Availability::Conditional { .. } => TacticalAvailability::Conditional,
-                    Availability::Unconfirmed { .. } => TacticalAvailability::Unconfirmed,
-                    Availability::Known => panic!("unexpected known tactical command {command:?}"),
-                };
-                assert_eq!(view.allows(&command).unwrap(), space.contains(&command));
-                Some(TacticalTarget {
-                    target,
-                    availability,
+        let authored = crate::action_space::from_observation(view.rules, &view.export().unwrap());
+        for space in [authored, view.action_space().unwrap()] {
+            let offered: Vec<_> = space
+                .families
+                .iter()
+                .filter_map(|family| match &family.choices {
+                    crate::action_space::ActionFamily::Tactics(commands) => Some(commands),
+                    _ => None,
                 })
-            })
-            .collect();
-        assert_eq!(options, exported);
+                .flatten()
+                .filter_map(|command| {
+                    let target = select(command)?;
+                    let command = tactical(command.clone());
+                    let availability = match space.availability(&command)? {
+                        Availability::Conditional { .. } => TacticalAvailability::Conditional,
+                        Availability::Unconfirmed { .. } => TacticalAvailability::Unconfirmed,
+                        Availability::Known => {
+                            panic!("unexpected known tactical command {command:?}")
+                        }
+                    };
+                    assert_eq!(view.allows(&command).unwrap(), space.contains(&command));
+                    Some(TacticalTarget {
+                        target,
+                        availability,
+                    })
+                })
+                .collect();
+            assert_eq!(options, offered);
+        }
     }
 
     #[test]

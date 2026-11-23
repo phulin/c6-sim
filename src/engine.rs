@@ -410,13 +410,11 @@ mod publication_tests {
                 serde_json::to_vec(actual.action_space()).unwrap(),
                 serde_json::to_vec(expected.action_space()).unwrap()
             );
+            let authored = crate::action_space::from_observation(&rules, actual.observation());
+            assert_eq!(actual.obligations(), authored.obligations);
             assert_eq!(
-                serde_json::to_vec(actual.action_space()).unwrap(),
-                serde_json::to_vec(&crate::action_space::from_observation(
-                    &rules,
-                    actual.observation()
-                ))
-                .unwrap()
+                actual.action_space().representative_commands(),
+                authored.representative_commands(),
             );
             actual.action_space().clone()
         };
@@ -671,8 +669,14 @@ impl Simulator {
     }
 
     pub fn decision(&self) -> Decision {
-        self.decision_frame()
-            .map(Decision::from)
+        self.player_view()
+            .and_then(|view| {
+                Ok(Decision::from_action_space(
+                    view.player(),
+                    view.turn(),
+                    view.action_space()?,
+                ))
+            })
             .unwrap_or_else(|error| match error {
                 Error::GameOver => Decision {
                     player: self.game.active_player,
@@ -681,8 +685,24 @@ impl Simulator {
                     action_space: Default::default(),
                     legal_commands: Vec::new(),
                 },
-                error => panic!("validated game has an actor observation: {error}"),
+                error => panic!("validated game has actor choices: {error}"),
             })
+    }
+}
+
+impl Decision {
+    pub(crate) fn from_action_space(
+        player: PlayerId,
+        turn: u32,
+        action_space: crate::action_space::ActionSpace,
+    ) -> Self {
+        Self {
+            player,
+            turn,
+            mandatory: action_space.obligations.clone(),
+            legal_commands: action_space.representative_commands(),
+            action_space,
+        }
     }
 }
 

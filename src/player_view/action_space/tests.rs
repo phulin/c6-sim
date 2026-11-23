@@ -26,8 +26,8 @@ fn core_family(family: &Family) -> bool {
 }
 
 fn assert_core_parity(view: &PlayerView<'_>) -> ActionSpace {
-    let actual = view.direct_action_space().unwrap();
-    let expected = view.action_space().unwrap();
+    let actual = view.action_space().unwrap();
+    let expected = crate::action_space::from_observation(view.rules, &view.export().unwrap());
     assert_eq!(actual.obligations, expected.obligations);
     let blocking = actual
         .obligations

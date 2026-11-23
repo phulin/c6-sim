@@ -809,9 +809,10 @@ mod tests {
             let observed = view.export().unwrap();
             assert_eq!(observed.known_players.contains_key(&OTHER), visible);
             assert_eq!(
-                view.action_space_for(&observed).contains(&command),
+                crate::action_space::from_observation(&rules, &observed).contains(&command),
                 !visible
             );
+            assert_eq!(view.action_space().unwrap().contains(&command), !visible);
             assert_eq!(view.allows(&command).unwrap(), !visible);
         }
     }

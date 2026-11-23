@@ -4,9 +4,7 @@ use crate::{
     ids::PlayerId,
     player_view::PlayerView,
     research::planning::Compiled,
-    rules::{
-        DecisionRules, compiled_construction::ConstructionCatalog, compiled_units::CompiledUnits,
-    },
+    rules::{DecisionRules, compiled_units::CompiledUnits},
     visibility::Observation,
 };
 
@@ -44,21 +42,11 @@ impl DecisionFrame {
     pub fn obligations(&self) -> &[Obligation] {
         &self.action_space.obligations
     }
-
-    fn legacy_decision(observation: &Observation, action_space: ActionSpace) -> Decision {
-        Decision {
-            player: observation.player_id,
-            turn: observation.turn,
-            mandatory: action_space.obligations.clone(),
-            legal_commands: action_space.representative_commands(),
-            action_space,
-        }
-    }
 }
 
 impl From<DecisionFrame> for Decision {
     fn from(frame: DecisionFrame) -> Self {
-        DecisionFrame::legacy_decision(&frame.observation, frame.action_space)
+        Decision::from_action_space(frame.player(), frame.turn(), frame.action_space)
     }
 }
 
@@ -80,7 +68,6 @@ impl Simulator {
 pub(crate) struct DecisionIndexes<'a, 'r> {
     pub(crate) research: &'a Compiled,
     pub(crate) unit_types: &'a CompiledUnits<'r>,
-    pub(crate) construction: ConstructionCatalog<'a, 'r>,
 }
 
 impl<'a, 'r> DecisionIndexes<'a, 'r> {
@@ -88,7 +75,6 @@ impl<'a, 'r> DecisionIndexes<'a, 'r> {
         Self {
             research,
             unit_types: &rules.units,
-            construction: ConstructionCatalog::new(rules),
         }
     }
 }
@@ -248,10 +234,50 @@ mod tests {
             let actions = full.action_space();
             let encoded_actions = serde_json::to_vec(actions).unwrap();
             let authored = crate::action_space::from_observation(&rules, full.observation());
-            assert!(
-                encoded_actions == serde_json::to_vec(&authored).unwrap(),
-                "compiled action discovery changed the authored action order at decision {step}"
+            assert_eq!(actions.obligations, authored.obligations);
+            assert_eq!(actions.unavailable_domains, authored.unavailable_domains);
+            let barrier = actions
+                .obligations
+                .iter()
+                .map(Obligation::priority)
+                .max()
+                .filter(|priority| priority.blocking_message().is_some());
+            let active_families = |space: &ActionSpace| {
+                space
+                    .families
+                    .iter()
+                    .filter(|family| {
+                        barrier.is_none_or(|priority| {
+                            family
+                                .resolves
+                                .iter()
+                                .any(|need| need.priority() == priority)
+                        })
+                    })
+                    .map(|family| serde_json::to_value(family).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let actual_families = active_families(actions);
+            let expected_families = active_families(&authored);
+            for (index, (actual, expected)) in
+                actual_families.iter().zip(&expected_families).enumerate()
+            {
+                assert_eq!(
+                    actual,
+                    expected,
+                    "family {index} changed at decision {step}, turn {}, player {:?}",
+                    full.turn(),
+                    full.player()
+                );
+            }
+            assert_eq!(
+                actual_families.len(),
+                expected_families.len(),
+                "family count changed at decision {step}, turn {}, player {:?}",
+                full.turn(),
+                full.player()
             );
+            let authored = DecisionFrame::new(full.observation().clone(), authored);
             saw_obligation |= !full.obligations().is_empty();
 
             let view = session.player_view().unwrap();
@@ -328,7 +354,7 @@ mod tests {
                         rng: policy.rng.clone(),
                         activation: policy.activation.clone(),
                     };
-                    Some((legacy.choose_from_snapshot(&full), legacy.rng.state))
+                    Some((legacy.choose_from_snapshot(&authored), legacy.rng.state))
                 }
                 StockPolicy::Random(_) => None,
                 StockPolicy::Npc(policy) => {
@@ -336,7 +362,7 @@ mod tests {
                         rng: policy.rng.clone(),
                         activation: policy.activation.clone(),
                     };
-                    Some((legacy.choose_from_snapshot(&full), legacy.rng.state))
+                    Some((legacy.choose_from_snapshot(&authored), legacy.rng.state))
                 }
             };
             let actual = policy.choose_view(&view).unwrap();

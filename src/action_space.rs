@@ -1,4 +1,4 @@
-//! Structured external-policy choices derived exclusively from an observation.
+//! Structured external-policy choices and command constraints.
 //! This is the approximate independent simulator, not native Civ VI rules.
 mod compound;
 mod domains;
@@ -11,7 +11,6 @@ use crate::{
     rng::Rng,
 };
 pub use compound::*;
-pub(crate) use observe::from_observation_with_indexes;
 pub use observe::{distance, from_observation, neighbors};
 use serde::{Deserialize, Serialize};
 
