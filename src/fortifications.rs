@@ -1,7 +1,7 @@
 //! Shared, deterministic fortification profile. Public prose inspired; not native parity.
 use crate::{
     ids::*,
-    model::{Game, Production, Terrain, Unit},
+    model::{Game, PlayerKind, Production, Terrain, Unit},
     query,
     rules::{Domain, Ruleset},
     tactics::CombatDamageRoll,
@@ -209,6 +209,7 @@ pub fn damage(rules: &Ruleset, game: &mut Game, id: FortifiedSiteId, hit: Damage
         rules,
         game,
         id,
+        None,
         Damage {
             inner_amount: rolled_amount(hit.inner_amount),
             wall_amount: rolled_amount(hit.wall_amount),
@@ -224,6 +225,7 @@ pub(crate) fn damage_rolled(
     rules: &Ruleset,
     game: &mut Game,
     id: FortifiedSiteId,
+    attacker: Option<PlayerId>,
     hit: Damage<Option<CombatDamageRoll>>,
 ) -> bool {
     let Damage {
@@ -248,7 +250,18 @@ pub(crate) fn damage_rolled(
     } else {
         0
     };
-    apply_layers(rules, game, id, outer, inner, melee)
+    // City Center combat can exhaust the Garrison without taking the city.
+    let minimum_inner_hp = match (
+        id,
+        attacker.and_then(|owner| game.players.get(owner).map(|p| (owner, p.kind))),
+    ) {
+        (FortifiedSiteId::City(city), Some((owner, kind))) => i32::from(
+            kind != PlayerKind::Major
+                && crate::lifecycle::city_protected_from_nonmajor(game, city, owner),
+        ),
+        _ => i32::from(!melee),
+    };
+    apply_site_damage(game, s, outer, inner, minimum_inner_hp)
 }
 pub fn apply_layers(
     rules: &Ruleset,
@@ -259,19 +272,24 @@ pub fn apply_layers(
     melee: bool,
 ) -> bool {
     let s = site(rules, game, id).expect("validated site");
+    apply_site_damage(game, s, outer_damage, inner, i32::from(!melee))
+}
+
+fn apply_site_damage(
+    game: &mut Game,
+    s: FortifiedSite,
+    outer_damage: u32,
+    inner: i32,
+    minimum_inner_hp: i32,
+) -> bool {
     let outer_damage = outer_damage.min(s.remaining);
     if outer_damage > 0 {
-        outer_mut(game, id).unwrap().damage = s.damage + outer_damage;
+        outer_mut(game, s.id).unwrap().damage = s.damage + outer_damage;
     }
-    set_inner(
-        game,
-        id,
-        s.inner_hp
-            .saturating_sub(inner)
-            .max(if melee { 0 } else { 1 }),
-    );
-    record_attack(game, id);
-    site(rules, game, id).unwrap().inner_hp == 0
+    let hp = s.inner_hp.saturating_sub(inner).max(minimum_inner_hp);
+    set_inner(game, s.id, hp);
+    record_attack(game, s.id);
+    hp == 0
 }
 pub fn initialize_district(rules: &Ruleset, game: &mut Game, id: DistrictId) {
     let Some(d) = game.districts.get(id) else {

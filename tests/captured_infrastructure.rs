@@ -2,7 +2,6 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 use c6_sim::{
-    capital::CapitalIdentity,
     civilization::{ContentKind, UniqueContent},
     culture::{self, Slot, Work, WorkKind, WorkLocation},
     diplomacy,
@@ -730,7 +729,7 @@ fn custom_unique_removal_uses_existing_work_tombstones_and_cleanup() {
     assert_eq!(sim.player_view().unwrap().culture_work_ids().next(), None);
 }
 #[test]
-fn rejected_combat_preflights_custom_transfer_before_damage_or_rng() {
+fn major_combat_preflights_custom_transfer_before_damage_or_rng() {
     for (unit, mode, city_hp, barbarian, original_capital) in [
         ("warrior", AttackMode::Melee, 1, false, false),
         ("warrior", AttackMode::Melee, 200, false, false),
@@ -743,10 +742,11 @@ fn rejected_combat_preflights_custom_transfer_before_damage_or_rng() {
         game.active_player = NEW;
         game.cities.get_mut(city).unwrap().hp = city_hp;
         if original_capital {
-            game.players.get_mut(OLD).unwrap().capital_identity = Some(CapitalIdentity {
-                first_founded_plot: PlotId(65),
-                domination_city: city,
-            });
+            game.players.get_mut(OLD).unwrap().capital_identity =
+                Some(c6_sim::capital::CapitalIdentity {
+                    first_founded_plot: PlotId(65),
+                    domination_city: city,
+                });
         }
         if barbarian {
             game.players.get_mut(NEW).unwrap().kind = PlayerKind::Barbarian;
@@ -781,12 +781,21 @@ fn rejected_combat_preflights_custom_transfer_before_damage_or_rng() {
             target: AttackTarget::City(city),
             mode,
         };
+        if barbarian {
+            assert_eq!(simulator.validate(NEW, &command), Ok(()));
+            simulator.execute(NEW, command).unwrap();
+            assert_eq!(simulator.game.cities.contains(city), original_capital);
+            if original_capital {
+                assert_eq!(simulator.game.cities.get(city).unwrap().hp, 1);
+            }
+            continue;
+        }
         let before = simulator.snapshot_json().unwrap();
         let expected = engine::Error::Invalid("captured building inventory rekey collision".into());
         assert_eq!(
             simulator.validate(NEW, &command),
             Err(expected.clone()),
-            "{unit} at {city_hp} HP, barbarian={barbarian}, original_capital={original_capital}"
+            "{unit} at {city_hp} HP"
         );
         assert_eq!(simulator.execute(NEW, command).unwrap_err(), expected);
         assert_eq!(simulator.snapshot_json().unwrap(), before);

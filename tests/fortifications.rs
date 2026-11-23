@@ -2017,3 +2017,347 @@ fn defeated_oppidum_loses_real_production_and_power_until_ordinary_repairs() {
     assert!(environment::preview_power(&s.rules, &s.game, PlayerId(1)).0[&c].supplied > 0);
     assert!(query::city_yields(&s.rules, &s.game, c).production >= before_production);
 }
+
+#[test]
+fn city_center_ranged_and_bombard_can_reach_zero_before_major_melee_capture() {
+    for (kind, mode) in [
+        ("archer", AttackMode::Ranged),
+        ("catapult", AttackMode::Bombard),
+    ] {
+        let (mut sim, _, target, _, _) = fixture();
+        let actor = PlayerId(0);
+        let defender = PlayerId(1);
+        let site = S::City(target);
+        let approaches = sim.game.board.neighbors(view(&sim, site).plot);
+        let bombardier = unit(&mut sim, 0, kind, approaches[0]);
+        let warrior = unit(&mut sim, 0, "warrior", approaches[1]);
+        f::set_inner(&mut sim.game, site, 1);
+        activate(&mut sim, actor);
+
+        sim.execute(actor, attack(bombardier, AttackTarget::City(target), mode))
+            .unwrap();
+        assert_eq!(view(&sim, site).inner_hp, 0);
+        assert_eq!(view(&sim, site).owner, defender);
+        assert!(sim.game.systems.pending_captures.is_empty());
+
+        sim.execute(
+            actor,
+            attack(warrior, AttackTarget::City(target), AttackMode::Melee),
+        )
+        .unwrap();
+        assert_eq!(view(&sim, site).owner, actor);
+        assert!(sim.game.systems.pending_captures.contains_key(&target));
+    }
+}
+
+#[test]
+fn nonmajor_attacks_use_the_original_capital_claim_and_break_outer_defenses() {
+    use c6_sim::{
+        capital::CapitalIdentity,
+        engine::transfer_city,
+        model::{Player, PlayerKind},
+    };
+
+    for (kind, mode, transferred) in [
+        ("warrior", AttackMode::Melee, false),
+        ("warrior", AttackMode::Melee, true),
+        ("archer", AttackMode::Ranged, false),
+        ("catapult", AttackMode::Bombard, false),
+    ] {
+        let (mut sim, _, target, _, _) = fixture();
+        let site = S::City(target);
+        let state = view(&sim, site);
+        let actor = PlayerId(0);
+        sim.game.players.get_mut(actor).unwrap().kind = PlayerKind::Barbarian;
+        let defender = sim.game.players.get_mut(state.owner).unwrap();
+        // This claim moved from the first settlement to the target.
+        defender.capital_identity = Some(CapitalIdentity {
+            first_founded_plot: PlotId(150),
+            domination_city: target,
+        });
+        defender.capital = Some(target);
+
+        if transferred {
+            let occupier = sim.game.players.insert(Player {
+                alive: true,
+                civilization: "rome".into(),
+                leader: "trajan".into(),
+                government: "chiefdom".into(),
+                ..Default::default()
+            });
+            transfer_city(&sim.rules, &mut sim.game, target, occupier).unwrap();
+        }
+        let owner = view(&sim, site).owner;
+        let from = sim.game.board.neighbors(state.plot)[0];
+        let attacker = unit(&mut sim, actor.0, kind, from);
+        walls(&mut sim.game, target, 1);
+        f::outer_mut(&mut sim.game, site).unwrap().damage =
+            f::capacity(&sim.rules, &sim.game, target) - 1;
+        f::set_inner(&mut sim.game, site, 0);
+
+        activate(&mut sim, actor);
+        let command = attack(attacker, AttackTarget::City(target), mode);
+        assert!(
+            sim.player_view().unwrap().allows(&command).unwrap(),
+            "{mode:?}, transferred={transferred}"
+        );
+        sim.execute(actor, command).unwrap();
+
+        assert_eq!(view(&sim, site).inner_hp, 1);
+        assert_eq!(view(&sim, site).remaining, 0);
+        assert_eq!(view(&sim, site).owner, owner);
+        let unit = sim.game.units.get(attacker).unwrap();
+        assert_eq!(unit.plot, from);
+        assert_eq!(unit.hp < 100, mode == AttackMode::Melee);
+        assert!(sim.game.systems.pending_captures.is_empty());
+    }
+}
+
+#[test]
+fn nonmajor_city_defeat_uses_founder_and_saved_owner_protections() {
+    use c6_sim::{
+        diplomacy::{Alliance, AllianceKind, Occupation},
+        model::{Diplomacy, Player, PlayerKind},
+    };
+
+    let original = PlayerId(0);
+    let defender = PlayerId(1);
+    let actor = PlayerId(2);
+    let previous = PlayerId(3);
+    let cases = [
+        (actor, Some(previous), None, true),
+        (original, Some(actor), None, true),
+        (original, None, Some((original, defender, true)), true),
+        (original, None, Some((original, defender, false)), false),
+        (
+            original,
+            Some(previous),
+            Some((defender, previous, true)),
+            true,
+        ),
+        (
+            original,
+            Some(defender),
+            Some((defender, defender, true)),
+            false,
+        ),
+        (
+            original,
+            Some(previous),
+            Some((original, previous, true)),
+            false,
+        ),
+        (original, None, None, false),
+    ];
+    for (founder, saved_owner, alliance, protected) in cases {
+        for legacy_occupation in [false, true] {
+            let (mut sim, _, target, _, _) = fixture();
+            sim.game.diplomacy.relation_mut(original, defender).at_war = false;
+            assert_eq!(
+                sim.game.players.insert(Player {
+                    kind: PlayerKind::FreeCities,
+                    alive: true,
+                    ..Default::default()
+                }),
+                actor,
+            );
+            assert_eq!(
+                sim.game.players.insert(Player {
+                    alive: true,
+                    government: "chiefdom".into(),
+                    ..Default::default()
+                }),
+                previous,
+            );
+            let site = S::City(target);
+            let state = view(&sim, site);
+            let from = sim.game.board.neighbors(state.plot)[0];
+            let attacker = unit(&mut sim, actor.0, "warrior", from);
+            let city = sim.game.cities.get_mut(target).unwrap();
+            city.founder = founder;
+            city.hp = 1;
+            if legacy_occupation {
+                if let Some(victim) = saved_owner {
+                    city.occupied = true;
+                    sim.game.systems.diplomacy.occupations.insert(
+                        target,
+                        Occupation {
+                            occupier: defender,
+                            victim,
+                            grievances: 0,
+                        },
+                    );
+                }
+            } else {
+                city.owner_before_occupation = saved_owner;
+            }
+            if let Some((a, b, active)) = alliance {
+                sim.game.systems.diplomacy.alliances.insert(
+                    Diplomacy::key(a, b),
+                    Alliance {
+                        a,
+                        b,
+                        kind: AllianceKind::Research,
+                        experience: 0,
+                        until: sim.game.turn + u32::from(active),
+                        boost_elapsed: 0,
+                    },
+                );
+            }
+            activate(&mut sim, actor);
+
+            let report = sim
+                .execute(
+                    actor,
+                    attack(attacker, AttackTarget::City(target), AttackMode::Melee),
+                )
+                .unwrap();
+            assert_eq!(
+                sim.game.cities.contains(target),
+                protected,
+                "founder={founder:?}, saved owner={saved_owner:?}, legacy={legacy_occupation}, Alliance={alliance:?}"
+            );
+            if protected {
+                assert_eq!(view(&sim, site).inner_hp, 1);
+                assert_eq!(view(&sim, site).owner, state.owner);
+                assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+            } else {
+                assert!(!sim.game.cities.contains(target));
+                assert_eq!(sim.game.units.get(attacker).unwrap().plot, state.plot);
+                assert!(
+                    report
+                        .events
+                        .iter()
+                        .any(|e| e.contains("destroyed in combat"))
+                );
+            }
+            assert!(sim.game.systems.pending_captures.is_empty());
+        }
+    }
+}
+
+#[test]
+fn nonmajor_city_defeat_eliminates_only_sovereign_defenders_and_keeps_naval_units_at_sea() {
+    use c6_sim::{
+        capital::CapitalIdentity,
+        engine::transfer_city,
+        model::{PlayerKind, Terrain},
+    };
+
+    for (attacker_kind, defender_kind, unit_kind) in [
+        (PlayerKind::CityState, PlayerKind::Major, "warrior"),
+        (PlayerKind::FreeCities, PlayerKind::CityState, "warrior"),
+        (PlayerKind::CityState, PlayerKind::FreeCities, "galley"),
+        (PlayerKind::FreeCities, PlayerKind::Barbarian, "warrior"),
+    ] {
+        let (mut sim, _, target, _, _) = fixture();
+        let actor = PlayerId(0);
+        let defender = PlayerId(1);
+        let spare = sim.game.players.get(defender).unwrap().cities[1];
+        let spare_plot = sim.game.cities.get(spare).unwrap().plot;
+        transfer_city(&sim.rules, &mut sim.game, spare, actor).unwrap();
+        sim.game.players.get_mut(actor).unwrap().kind = attacker_kind;
+        let site = S::City(target);
+        let plot = view(&sim, site).plot;
+        let player = sim.game.players.get_mut(defender).unwrap();
+        player.kind = defender_kind;
+        player.capital = Some(target);
+        // A major retains its original capital claim after losing it to someone else.
+        player.capital_identity = Some(CapitalIdentity {
+            first_founded_plot: if defender_kind == PlayerKind::Major {
+                spare_plot
+            } else {
+                plot
+            },
+            domination_city: if defender_kind == PlayerKind::Major {
+                spare
+            } else {
+                target
+            },
+        });
+
+        // The fixture started with two majors before assigning these roles.
+        sim.game.systems.environment.carbon = Default::default();
+        let from = sim.game.board.neighbors(plot)[0];
+        if unit_kind == "galley" {
+            sim.game.board.get_mut(from).unwrap().terrain = Terrain::Coast;
+        }
+        let attacker = unit(&mut sim, actor.0, unit_kind, from);
+        let settler = unit(&mut sim, defender.0, "settler", PlotId(100));
+        let guard = unit(&mut sim, defender.0, "warrior", PlotId(102));
+        f::set_inner(&mut sim.game, site, 1);
+        activate(&mut sim, actor);
+
+        sim.execute(
+            actor,
+            attack(attacker, AttackTarget::City(target), AttackMode::Melee),
+        )
+        .unwrap();
+        assert!(!sim.game.cities.contains(target));
+        assert!(sim.game.board.get(plot).unwrap().city.is_none());
+        assert!(sim.game.systems.pending_captures.is_empty());
+        assert_eq!(
+            sim.game.units.get(attacker).unwrap().plot,
+            if unit_kind == "galley" { from } else { plot }
+        );
+        let survives = matches!(
+            defender_kind,
+            PlayerKind::Barbarian | PlayerKind::FreeCities
+        );
+        assert_eq!(sim.game.players.get(defender).unwrap().alive, survives);
+        assert_eq!(sim.game.units.contains(settler), survives);
+        assert_eq!(sim.game.units.contains(guard), survives);
+        assert_eq!(
+            sim.game
+                .players
+                .get(defender)
+                .unwrap()
+                .capital_identity
+                .unwrap()
+                .domination_city,
+            if defender_kind == PlayerKind::Major {
+                spare
+            } else {
+                target
+            }
+        );
+        Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn nonmajor_city_defeat_requires_survival_and_respects_a_garrison_in_the_ruins() {
+    use c6_sim::model::PlayerKind;
+
+    for attacker_hp in [1, 100] {
+        let (mut sim, _, target, _, _) = fixture();
+        let actor = PlayerId(0);
+        let defender = PlayerId(1);
+        sim.game.players.get_mut(actor).unwrap().kind = PlayerKind::CityState;
+        let site = S::City(target);
+        let plot = view(&sim, site).plot;
+        let from = sim.game.board.neighbors(plot)[0];
+        let attacker = unit(&mut sim, actor.0, "warrior", from);
+        sim.game.units.get_mut(attacker).unwrap().hp = attacker_hp;
+        let garrison = unit(&mut sim, defender.0, "warrior", plot);
+        f::set_inner(&mut sim.game, site, 0);
+        activate(&mut sim, actor);
+
+        sim.execute(
+            actor,
+            attack(attacker, AttackTarget::City(target), AttackMode::Melee),
+        )
+        .unwrap();
+
+        if attacker_hp == 1 {
+            assert!(!sim.game.units.contains(attacker));
+            assert_eq!(view(&sim, site).inner_hp, 0);
+            assert_eq!(view(&sim, site).owner, defender);
+        } else {
+            assert!(!sim.game.cities.contains(target));
+            assert_eq!(sim.game.units.get(attacker).unwrap().plot, from);
+        }
+        assert_eq!(sim.game.units.get(garrison).unwrap().plot, plot);
+        assert!(sim.game.systems.pending_captures.is_empty());
+    }
+}

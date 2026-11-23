@@ -284,7 +284,9 @@ fn validate_players(rules: &Ruleset, game: &Game) -> Result<(), String> {
                 "invalid first capital plot",
             )?;
             require(
-                game.cities.contains(identity.domination_city),
+                game.cities.contains(identity.domination_city)
+                    || (p.kind != PlayerKind::Major
+                        && game.cities.is_tombstone(identity.domination_city)),
                 "missing domination capital",
             )?;
         }

@@ -645,6 +645,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
         .filter(|_| !(fighter && interception.fighter))
     {
         let killer = crate::engine::defeat::Killer::unit(game, unit);
+        let attacker_owner = u.owner;
         // Read the defender's current owner after interception and its defeat callbacks.
         let defender_owner = target_info(game, &target).unwrap().0;
         let ctx = crate::tactics::CombatContext {
@@ -758,6 +759,7 @@ pub(crate) fn apply_strike(rules: &Ruleset, game: &mut Game, plan: StrikePlan) -
                     rules,
                     game,
                     site,
+                    Some(attacker_owner),
                     fortifications::Damage {
                         inner_amount: Some(rolled_damage),
                         wall_amount,

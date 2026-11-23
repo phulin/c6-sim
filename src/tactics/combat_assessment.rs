@@ -32,7 +32,6 @@ struct DisclosedUnit<'a> {
     owner: PlayerId,
     plot: PlotId,
     kind: &'a str,
-    hp: i32,
     embarked: bool,
     patrolling: bool,
 }
@@ -242,7 +241,7 @@ pub(super) struct ModeAssessment<'s, 'a> {
 
 struct Target<'a> {
     plot: PlotId,
-    hp: i32,
+    district_hp: Option<i32>,
     definition: Option<&'a crate::rules::UnitDef>,
     embarked: bool,
     at_war: bool,
@@ -464,7 +463,7 @@ impl<'a> Assessment<'a> {
         let Knowledge::Actor { game, actor } = self.knowledge else {
             unreachable!()
         };
-        let (owner, plot, hp, definition, embarked) = match target {
+        let (owner, plot, district_hp, definition, embarked) = match target {
             AttackTarget::Unit(id) => {
                 let u = game.units.get(*id).ok_or("target does not exist")?;
                 require(
@@ -474,7 +473,7 @@ impl<'a> Assessment<'a> {
                 (
                     u.owner,
                     u.plot,
-                    u.hp,
+                    None,
                     Some(
                         self.rules
                             .units
@@ -498,19 +497,19 @@ impl<'a> Assessment<'a> {
                         .ok_or("district city missing")?
                         .owner,
                     d.plot,
-                    hp,
+                    Some(hp),
                     None,
                     false,
                 )
             }
             AttackTarget::City(id) => {
                 let c = game.cities.get(*id).ok_or("target does not exist")?;
-                (c.owner, c.plot, c.hp, None, false)
+                (c.owner, c.plot, None, None, false)
             }
         };
         let facts = Target {
             plot,
-            hp,
+            district_hp,
             definition,
             embarked,
             at_war: owner != actor && crate::query::at_war(game, actor, owner),
@@ -573,10 +572,11 @@ impl<'a> ModeAssessment<'_, 'a> {
             "target out of range",
         )?;
         require(
-            target.definition.is_some() || !ranged || target.hp > 1,
-            "ranged attacks cannot capture cities",
+            !ranged || target.district_hp.is_none_or(|hp| hp > 1),
+            "ranged attacks cannot defeat districts",
         )
     }
+
     fn protection(&self, target: &Target<'_>, facts: Protection) -> Result<(), &'static str> {
         require(
             facts.support_allowed,
@@ -598,12 +598,11 @@ impl<'a> ModeAssessment<'_, 'a> {
                 owner: unit.owner,
                 plot: unit.plot,
                 kind: unit.kind.as_str(),
-                hp: unit.hp,
                 embarked: unit.embarked,
                 patrolling: unit.patrolling,
             }),
             CurrentTarget::City(city) => {
-                let target = self.disclosed_target(city.owner, city.plot, city.hp, None, false)?;
+                let target = self.disclosed_target(city.owner, city.plot, None, None, false)?;
                 self.approach(target)
             }
             CurrentTarget::District(id, site) => {
@@ -622,7 +621,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         hp: i32,
     ) -> Result<Sight, &'static str> {
         require(hp > 0, "district already defeated")?;
-        let target = self.disclosed_target(owner, plot, hp, None, false)?;
+        let target = self.disclosed_target(owner, plot, Some(hp), None, false)?;
         self.approach(target)
     }
 
@@ -630,7 +629,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         &self,
         owner: PlayerId,
         plot: PlotId,
-        hp: i32,
+        district_hp: Option<i32>,
         definition: Option<&'a crate::rules::UnitDef>,
         embarked: bool,
     ) -> Result<Target<'a>, &'static str> {
@@ -645,7 +644,7 @@ impl<'a> ModeAssessment<'_, 'a> {
         };
         let target = Target {
             plot,
-            hp,
+            district_hp,
             definition,
             embarked,
             at_war,
@@ -659,13 +658,8 @@ impl<'a> ModeAssessment<'_, 'a> {
     fn disclosed_unit(&self, unit: DisclosedUnit<'_>) -> Result<Sight, &'static str> {
         let a = self.attacker;
         let definition = a.rules.units.get(unit.kind).ok_or("unknown target kind")?;
-        let target = self.disclosed_target(
-            unit.owner,
-            unit.plot,
-            unit.hp,
-            Some(definition),
-            unit.embarked,
-        )?;
+        let target =
+            self.disclosed_target(unit.owner, unit.plot, None, Some(definition), unit.embarked)?;
         let airborne = definition.domain == Domain::Air;
         let (support_allowed, exposed_aircraft) = match a.knowledge {
             Knowledge::Borrowed(disclosed) => {

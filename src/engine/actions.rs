@@ -43,6 +43,12 @@ fn target_data(game: &Game, target: &AttackTarget) -> Result<(PlayerId, PlotId, 
     }
     .ok_or("target does not exist".into())
 }
+
+pub(super) enum CityDefeat {
+    Capture(crate::lifecycle::CityTransfer),
+    Destroy(crate::lifecycle::CityRaze),
+}
+
 /// A single-use operation prepared against the current game. Plans carry their
 /// own validated payloads, while legacy commands retain the original input.
 #[allow(clippy::large_enum_variant)]
@@ -51,7 +57,7 @@ pub(super) enum PreparedAction<'r, C> {
         attacker: UnitId,
         target: AttackTarget,
         method: crate::tactics::AttackMethod,
-        city_transfer: Option<crate::lifecycle::CityTransfer>,
+        city_defeat: Option<CityDefeat>,
     },
     FoundCity {
         settler: UnitId,
@@ -336,17 +342,21 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                     return Err("ranged line of sight unconfirmed".into());
                 }
             }
-            let city_transfer = match target {
+            let city_defeat = match target {
                 AttackTarget::City(city)
-                    if *mode == AttackMode::Melee && p.kind != PlayerKind::Barbarian =>
+                    if *mode == AttackMode::Melee && p.kind == PlayerKind::Major =>
                 {
-                    Some(crate::lifecycle::CityTransfer::prepare(
-                        rules, game, *city, actor,
-                    )?)
+                    Some(CityDefeat::Capture(
+                        crate::lifecycle::CityTransfer::prepare(rules, game, *city, actor)?,
+                    ))
                 }
-                AttackTarget::City(city) => {
+                AttackTarget::City(city) if p.kind == PlayerKind::Major => {
                     crate::captured_infrastructure::prepare(rules, game, *city, actor)?;
                     None
+                }
+                AttackTarget::City(city) if *mode == AttackMode::Melee => {
+                    crate::lifecycle::prepare_combat_city_destruction(game, *city, actor)?
+                        .map(CityDefeat::Destroy)
                 }
                 _ => None,
             };
@@ -354,7 +364,7 @@ fn prepare_admitted<'r, C: Borrow<Command>>(
                 attacker: *attacker,
                 target: *target,
                 method: (*mode).into(),
-                city_transfer,
+                city_defeat,
             });
         }
         Command::FoundCity { settler, name } => {
@@ -1167,14 +1177,14 @@ pub(super) fn apply(
             attacker,
             target,
             method,
-            city_transfer,
+            city_defeat,
         } => combat(
             rules,
             game,
             attacker,
             target,
             method,
-            city_transfer,
+            city_defeat,
             &mut events,
         ),
         PreparedAction::FoundCity {
@@ -1964,7 +1974,7 @@ fn combat(
     id: UnitId,
     target: AttackTarget,
     method: crate::tactics::AttackMethod,
-    city_transfer: Option<crate::lifecycle::CityTransfer>,
+    city_defeat: Option<CityDefeat>,
     events: &mut Vec<String>,
 ) {
     let attacker = game.units.get(id).unwrap().clone();
@@ -2225,7 +2235,6 @@ fn combat(
             let full_damage = is_city
                 && method == crate::tactics::AttackMethod::Melee
                 && crate::civilization::complete::full_city_damage(rules, game, id, c);
-            let can_finish = !ranged && (is_city || game.units.get(id).is_some_and(|u| u.hp > 0));
             let wall_amount = if facts.remaining > 0 && !bypass {
                 let roll = city_wall_roll
                     .unwrap_or_else(|| crate::tactics::roll_damage_base(&mut game.rng.gameplay));
@@ -2233,19 +2242,20 @@ fn combat(
             } else {
                 None
             };
+            // District defeat requires a surviving melee attacker.
+            let can_defeat_district = !ranged && game.units.get(id).is_some_and(|u| u.hp > 0);
             let reduced_to_zero = crate::fortifications::damage_rolled(
                 rules,
                 game,
                 site_id,
+                Some(attacker.owner),
                 crate::fortifications::Damage {
                     inner_amount: Some(rolled_damage),
                     wall_amount,
                     wall_percent,
                     bypass,
                     full_inner: tower || full_damage,
-                    // District defeat requires a surviving attacker. Preserve the
-                    // existing City's zero-HP/no-capture simultaneous-death profile.
-                    melee: can_finish,
+                    melee: can_defeat_district,
                 },
             );
             let xp = crate::tactics::experience_gain(
@@ -2270,7 +2280,7 @@ fn combat(
             });
             crate::tactics::award_experience(game, id, xp);
             crate::civilization::enkidu::share_xp(game, shared_attacker, shared_gain);
-            if reduced_to_zero && game.units.get(id).unwrap().hp > 0 {
+            if reduced_to_zero && !ranged && game.units.get(id).unwrap().hp > 0 {
                 if let AttackTarget::District(district) = target {
                     crate::fortifications::defeat_district(
                         rules,
@@ -2280,97 +2290,78 @@ fn combat(
                         events,
                     );
                     advance = true;
-                } else {
-                    let barbarian = game
-                        .players
-                        .get(attacker.owner)
-                        .is_some_and(|p| p.kind == PlayerKind::Barbarian);
-                    if barbarian {
-                        if !crate::capital::is_protected(game, c) {
-                            super::capture::raze(rules, game, c).expect("non-capital city");
-                            // The ruined plot no longer provides a city tile for a ship.
-                            advance = rules.units[attacker.kind.as_str()].domain != Domain::Sea;
-                            events.push(format!("Barbarians razed city {}", c.0));
-                        }
+                } else if let Some(CityDefeat::Destroy(plan)) = city_defeat {
+                    crate::lifecycle::destroy_city_in_combat(rules, game, plan);
+                    advance = attacker_def.domain == Domain::Land
+                        && query::can_enter(rules, game, id, plot);
+                    events.push(format!("City {} destroyed in combat", c.0));
+                } else if let Some(CityDefeat::Capture(transfer)) = city_defeat {
+                    let city = game.cities.get(c).unwrap();
+                    let before_occupation = if city.occupied {
+                        crate::diplomacy::owner_before_occupation(game, c, owner)
                     } else {
-                        let city = game.cities.get(c).unwrap();
-                        let before_occupation = if city.occupied {
-                            crate::diplomacy::owner_before_occupation(game, c, owner)
-                        } else {
-                            owner
-                        };
-                        let automatic_keep =
-                            city.founder == attacker.owner && before_occupation == attacker.owner;
-                        let capture_conversion =
-                            crate::civilization::conquest::capture_conversion(rules, game, id, c);
-                        let fortification_capture =
-                            crate::fortifications::capture_plan(rules, game, c, attacker.owner);
-                        // Combat changes HP and outer-defense damage, leaving
-                        // ownership, infrastructure and investments intact.
-                        city_transfer
-                            .expect("capturing melee attack has a checked city transfer")
-                            .apply(rules, game);
-                        crate::fortifications::military_aftermath(
-                            rules,
-                            game,
-                            &fortification_capture,
-                        );
-                        crate::fortifications::defeat_city_occupants(
-                            rules,
-                            game,
+                        owner
+                    };
+                    let automatic_keep =
+                        city.founder == attacker.owner && before_occupation == attacker.owner;
+                    let capture_conversion =
+                        crate::civilization::conquest::capture_conversion(rules, game, id, c);
+                    let fortification_capture =
+                        crate::fortifications::capture_plan(rules, game, c, attacker.owner);
+                    // Combat changes HP and outer-defense damage, leaving
+                    // ownership, infrastructure and investments intact.
+                    transfer.apply(rules, game);
+                    crate::fortifications::military_aftermath(rules, game, &fortification_capture);
+                    crate::fortifications::defeat_city_occupants(
+                        rules,
+                        game,
+                        c,
+                        owner,
+                        &fortification_capture.old_site_plots,
+                        &attacking_killer,
+                        events,
+                    );
+                    let population = crate::civilization::complete::conquest_population(
+                        rules,
+                        game,
+                        attacker.owner,
+                        game.cities.get(c).unwrap().population,
+                    );
+                    let city = game.cities.get_mut(c).unwrap();
+                    city.hp = 100;
+                    city.population = population;
+                    city.occupied = false;
+                    city.owner_before_occupation = Some(before_occupation);
+                    if city.founder != attacker.owner {
+                        crate::diplomacy::reset_loyalty(rules, game, c, 50);
+                    }
+                    if !automatic_keep {
+                        game.systems.pending_captures.insert(
                             c,
-                            owner,
-                            &fortification_capture.old_site_plots,
-                            &attacking_killer,
-                            events,
-                        );
-                        let population = crate::civilization::complete::conquest_population(
-                            rules,
-                            game,
-                            attacker.owner,
-                            game.cities.get(c).unwrap().population,
-                        );
-                        let city = game.cities.get_mut(c).unwrap();
-                        city.hp = 100;
-                        city.population = population;
-                        city.occupied = false;
-                        city.owner_before_occupation = Some(before_occupation);
-                        if city.founder != attacker.owner {
-                            crate::diplomacy::reset_loyalty(rules, game, c, 50);
-                        }
-                        if !automatic_keep
-                            && game
-                                .players
-                                .get(attacker.owner)
-                                .is_some_and(|p| p.kind == PlayerKind::Major)
-                        {
-                            game.systems.pending_captures.insert(
-                                c,
-                                crate::systems::PendingCapture {
-                                    captor: attacker.owner,
-                                    previous_owner: owner,
-                                },
-                            );
-                        }
-                        assign_citizens(rules, game, c);
-                        normalize_followers(game, c);
-                        advance = true;
-                        crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
-                        if let Some(conversion) = capture_conversion {
-                            crate::religion::apply_military_capture_conversion(game, conversion);
-                        }
-
-                        crate::congress::city_captured(rules, game, c, owner, attacker.owner);
-                        emit_game_event(
-                            game,
-                            GameEvent::CityCaptured {
-                                actor: attacker.owner,
-                                city: c,
+                            crate::systems::PendingCapture {
+                                captor: attacker.owner,
                                 previous_owner: owner,
                             },
                         );
-                        events.push(format!("Captured city {}", c.0));
                     }
+                    assign_citizens(rules, game, c);
+                    normalize_followers(game, c);
+                    advance = true;
+                    crate::civilization::conquest::on_military_city_capture(rules, game, id, c);
+                    if let Some(conversion) = capture_conversion {
+                        crate::religion::apply_military_capture_conversion(game, conversion);
+                    }
+
+                    crate::congress::city_captured(rules, game, c, owner, attacker.owner);
+                    emit_game_event(
+                        game,
+                        GameEvent::CityCaptured {
+                            actor: attacker.owner,
+                            city: c,
+                            previous_owner: owner,
+                        },
+                    );
+                    events.push(format!("Captured city {}", c.0));
                 }
             }
         }
@@ -2385,7 +2376,7 @@ fn combat(
     if game
         .players
         .get(owner)
-        .is_some_and(|p| p.kind == PlayerKind::Major && p.cities.is_empty())
+        .is_some_and(|p| p.alive && p.kind == PlayerKind::Major && p.cities.is_empty())
         && matches!(target, AttackTarget::City(_))
     {
         crate::lifecycle::eliminate_player(rules, game, owner);

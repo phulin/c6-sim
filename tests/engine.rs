@@ -433,7 +433,7 @@ fn barbarian_attack_preserves_last_original_capital() {
         .unwrap();
     assert!(s.game.players.get(major).unwrap().alive);
     assert_eq!(s.game.cities.get(city).unwrap().owner, major);
-    assert_eq!(s.game.cities.get(city).unwrap().hp, 0);
+    assert_eq!(s.game.cities.get(city).unwrap().hp, 1);
     assert_ne!(s.game.phase, c6_sim::model::Phase::Finished);
     assert!(s.game.world.winner.is_none());
     assert_eq!(report.next_player, Some(barbarian));

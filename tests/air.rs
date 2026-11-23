@@ -3692,3 +3692,47 @@ fn authored_air_based_nuclear_submarine_keeps_its_launcher_scope() {
             .any(|family| family.choices.contains(&launch))
     );
 }
+
+#[test]
+fn air_strikes_exhaust_city_walls_and_apply_original_capital_protection() {
+    for (kind, protected, expected_hp) in [
+        (PlayerKind::Major, true, 0),
+        (PlayerKind::Barbarian, false, 0),
+        (PlayerKind::Barbarian, true, 1),
+    ] {
+        let (rules, mut game) = fixture();
+        city(&mut game, 0, 0);
+        let target = city(&mut game, 1, 3);
+        let actor = PlayerId(0);
+        let defender = PlayerId(1);
+        game.players.get_mut(actor).unwrap().kind = kind;
+        let player = game.players.get_mut(defender).unwrap();
+        player.capital = Some(target);
+        if protected {
+            player.capital_identity = Some(c6_sim::capital::CapitalIdentity {
+                first_founded_plot: PlotId(3),
+                domination_city: target,
+            });
+        }
+        player.technologies.insert("steel".into());
+        let state = game.cities.get_mut(target).unwrap();
+        state.hp = 1;
+        state.outer_defense.damage = 399;
+        let bomber = unit(&mut game, 0, "bomber", 0);
+        air::reconcile(&rules, &mut game);
+        act(
+            &rules,
+            &mut game,
+            Command::Strike {
+                unit: bomber,
+                target: Target::City(target),
+            },
+        );
+
+        let state = game.cities.get(target).unwrap();
+        assert_eq!(state.hp, expected_hp);
+        assert_eq!(state.outer_defense.damage, 400);
+        assert_eq!(state.owner, defender);
+        assert!(game.systems.pending_captures.is_empty());
+    }
+}

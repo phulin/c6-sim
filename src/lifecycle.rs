@@ -437,9 +437,8 @@ impl CityTransfer {
     }
 }
 
-/// Remove a non-original-capital city and release its territory. Fog-of-war
-/// observations remain historical until the observing player sees those plots.
-pub fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String> {
+#[cfg(test)]
+pub(crate) fn raze_city(rules: &Ruleset, game: &mut Game, city: CityId) -> Result<(), String> {
     let plan = prepare_city_raze(game, city)?;
     apply_city_raze(rules, game, plan);
     Ok(())
@@ -451,16 +450,64 @@ pub(crate) struct CityRaze {
 }
 
 pub(crate) fn prepare_city_raze(game: &Game, city: CityId) -> Result<CityRaze, String> {
-    let owner = game.cities.get(city).ok_or("unknown city")?.owner;
+    let plan = prepare_city_removal(game, city)?;
     if crate::capital::is_protected(game, city) {
         return Err("original capital cannot be razed".into());
     }
+    Ok(plan)
+}
+
+pub(crate) fn city_protected_from_nonmajor(game: &Game, city: CityId, attacker: PlayerId) -> bool {
+    let state = game.cities.get(city).expect("validated City Center");
+    let major_original_capital = game.players.get(state.founder).is_some_and(|founder| {
+        founder.kind == PlayerKind::Major
+            && founder
+                .capital_identity
+                .is_some_and(|capital| capital.domination_city == city)
+    });
+    let previous_owner = crate::diplomacy::owner_before_occupation(game, city, state.founder);
+    major_original_capital
+        || [state.founder, previous_owner]
+            .into_iter()
+            .any(|historical_owner| {
+                attacker == historical_owner
+                    || (state.owner != historical_owner
+                        && crate::diplomacy::alliance(game, state.owner, historical_owner)
+                            .is_some())
+            })
+}
+
+pub(crate) fn prepare_combat_city_destruction(
+    game: &Game,
+    city: CityId,
+    attacker: PlayerId,
+) -> Result<Option<CityRaze>, String> {
+    let removal = prepare_city_removal(game, city)?;
+    Ok((!city_protected_from_nonmajor(game, city, attacker)).then_some(removal))
+}
+
+fn prepare_city_removal(game: &Game, city: CityId) -> Result<CityRaze, String> {
+    let owner = game.cities.get(city).ok_or("unknown city")?.owner;
     if !game.players.contains(owner) {
         return Err("missing previous owner".into());
     }
     Ok(CityRaze { city, owner })
 }
 
+pub(crate) fn destroy_city_in_combat(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
+    let owner = plan.owner;
+    apply_city_raze(rules, game, plan);
+    let defender = game.players.get(owner).unwrap();
+    if defender.alive
+        && matches!(defender.kind, PlayerKind::Major | PlayerKind::CityState)
+        && defender.cities.is_empty()
+    {
+        eliminate_player(rules, game, owner);
+    }
+}
+
+/// Remove the city and release its territory. Fog-of-war observations remain
+/// historical until the observing player sees those plots.
 pub(crate) fn apply_city_raze(rules: &Ruleset, game: &mut Game, plan: CityRaze) {
     let CityRaze { city, owner } = plan;
     let previous_slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();

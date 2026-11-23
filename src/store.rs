@@ -63,6 +63,9 @@ impl<I: Id, T> Store<I, T> {
     pub fn contains(&self, id: I) -> bool {
         self.get(id).is_some()
     }
+    pub(crate) fn is_tombstone(&self, id: I) -> bool {
+        self.slots.get(id.index()).is_some_and(Option::is_none)
+    }
     pub fn iter(&self) -> impl Iterator<Item = (I, &T)> {
         self.slots
             .iter()
