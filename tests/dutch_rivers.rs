@@ -45,7 +45,11 @@ fn claim(g: &mut Game, city: CityId, plot: PlotId) {
     let owner = g.cities.get(city).unwrap().owner;
     for (_, c) in g.cities.iter_mut() {
         c.territory.remove(&plot);
-        c.worked_plots.remove(&plot);
+        if c.worked_plots.remove(&plot)
+            && let Some(workforce) = &mut c.workforce
+        {
+            workforce.unassigned += 1;
+        }
     }
     g.board.get_mut(plot).unwrap().owner = Some(owner);
     g.cities.get_mut(city).unwrap().territory.insert(plot);

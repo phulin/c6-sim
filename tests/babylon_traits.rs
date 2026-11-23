@@ -272,18 +272,7 @@ fn founder(s: &mut Simulator, city: CityId, belief: &str) {
         holy_city: Some(city),
     });
     s.game.players.get_mut(PlayerId(0)).unwrap().religion = Some(religion);
-    s.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 1);
-    s.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religious_pressure
-        .insert(religion, 1000);
+    c6_sim::religion::force_majority(&mut s.game, city, religion);
 }
 #[test]
 fn founder_science_freezes_before_new_campus_and_anarchy_suppresses_generated_income() {
@@ -1178,14 +1167,11 @@ fn cross_cultural_dialogue_is_included_in_the_recurring_preview_and_credit() {
     let (mut s, city) = fixture();
     let a = PlayerId(0);
     founder(&mut s, city, "cross_cultural_dialogue");
-    s.game.cities.get_mut(city).unwrap().population = 4;
-    let religion = s.game.players.get(a).unwrap().religion.unwrap();
-    s.game
-        .cities
-        .get_mut(city)
-        .unwrap()
-        .religion_followers
-        .insert(religion, 4);
+    let authored_city = s.game.cities.get_mut(city).unwrap();
+    let old_population = authored_city.population;
+    authored_city.workforce.as_mut().unwrap().unassigned += 4 - old_population;
+    authored_city.population = 4;
+    c6_sim::religion::on_population_changed(&mut s.game, city, old_population);
     assert_eq!(
         c6_sim::religion::founder_recurring_yields(&s.rules, &s.game, a).science,
         100
@@ -1560,9 +1546,10 @@ fn freshwater_capability_follows_custom_definitions_capture_and_pillage() {
         .buildings
         .set_pillaged("custom_freshwater", false);
     s.game.districts.get_mut(d).unwrap().pillaged = true;
+    // The intact building still grants its tile effect while the district is pillaged.
     assert_eq!(
         query::worked_plot_yields(&s.rules, &s.game, city, tile).food,
-        raw
+        raw + 237
     );
     s.game.districts.get_mut(d).unwrap().pillaged = false;
     Arc::make_mut(&mut s.rules)

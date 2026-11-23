@@ -930,6 +930,12 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
         .unwrap()
         .civics
         .insert("cultural_heritage".into());
+    // The fixture grants the civic directly, with Shipwreck placement already settled.
+    s.game
+        .systems
+        .culture
+        .generated_site_kinds
+        .insert(c6_sim::culture::SiteKind::Shipwreck);
     s.game
         .players
         .get_mut(A)
