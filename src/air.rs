@@ -942,7 +942,7 @@ fn complete_operation(rules: &Ruleset, game: &mut Game, mut events: Vec<String>)
     events.push("air operation completed (approximate rules)".into());
     events
 }
-fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
+pub(crate) fn aa_strength(rules: &Ruleset, u: &Unit) -> i32 {
     match u.kind.as_str() {
         "anti_air_gun" => 90,
         "mobile_sam" => 100,

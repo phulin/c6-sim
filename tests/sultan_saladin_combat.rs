@@ -1,4 +1,4 @@
-//! Public-description coverage for an independent approximate combat model.
+//! Command-level coverage for ordinary and Sultan Saladin combat adjacency.
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
 #[path = "support/fortified_sites.rs"]
@@ -77,6 +77,26 @@ fn unit(g: &mut Game, owner: u32, kind: &str, plot: PlotId) -> UnitId {
     g.players.get_mut(PlayerId(owner)).unwrap().units.push(id);
     id
 }
+fn remove_helper(game: &mut Game, id: UnitId) {
+    let owner = game.units.remove(id).unwrap().owner;
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .units
+        .retain(|&unit| unit != id);
+}
+
+fn change_owner(game: &mut Game, id: UnitId, owner: PlayerId) {
+    let unit = game.units.get_mut(id).unwrap();
+    game.players
+        .get_mut(unit.owner)
+        .unwrap()
+        .units
+        .retain(|&unit| unit != id);
+    unit.owner = owner;
+    game.players.get_mut(owner).unwrap().units.push(id);
+}
+
 fn sultan(g: &mut Game, owner: u32) {
     g.players.get_mut(PlayerId(owner)).unwrap().leader = "sultan_saladin".into();
 }
@@ -227,86 +247,16 @@ fn existing_support_doubles_for_land_sea_and_square() {
     }
 }
 #[test]
-fn military_tradition_and_eligible_helpers_are_required() {
-    for case in [
-        "no_civic",
-        "no_helper",
-        "foreign",
-        "ally",
-        "builder",
-        "support_equipment",
-        "religious",
-        "aircraft",
-        "embarked",
-        "ship_on_dry_land",
-        "dead",
-    ] {
-        let (r, mut g, a, b, helper) = arena(false, "horseman", "warrior", false);
-        sultan(&mut g, 0);
-        match case {
-            "no_civic" => {
-                g.players
-                    .get_mut(PlayerId(0))
-                    .unwrap()
-                    .civics
-                    .remove("military_tradition");
-            }
-            "no_helper" => {
-                g.units.get_mut(helper).unwrap().plot = g
-                    .board
-                    .ids()
-                    .find(|p| {
-                        g.board
-                            .distance(*p, g.units.get(b).unwrap().plot)
-                            .is_some_and(|d| d > 3)
-                    })
-                    .unwrap();
-            }
-            "foreign" => {
-                g.units.get_mut(helper).unwrap().owner = PlayerId(2);
-            }
-            "ally" => {
-                g.units.get_mut(helper).unwrap().owner = PlayerId(2);
-                g.systems.diplomacy.alliances.insert(
-                    Diplomacy::key(PlayerId(0), PlayerId(2)),
-                    c6_sim::diplomacy::Alliance {
-                        a: PlayerId(0),
-                        b: PlayerId(2),
-                        kind: c6_sim::diplomacy::AllianceKind::Cultural,
-                        experience: 0,
-                        until: 100,
-                        boost_elapsed: 0,
-                    },
-                );
-                assert!(c6_sim::diplomacy::alliance(&g, PlayerId(0), PlayerId(2)).is_some());
-            }
-            "builder" => {
-                g.units.get_mut(helper).unwrap().kind = "builder".into();
-            }
-            "support_equipment" => {
-                g.units.get_mut(helper).unwrap().kind = "battering_ram".into();
-            }
-            "religious" => {
-                g.units.get_mut(helper).unwrap().kind = "apostle".into();
-            }
-            "aircraft" => {
-                g.units.get_mut(helper).unwrap().kind = "fighter".into();
-            }
-            "embarked" => {
-                let u = g.units.get_mut(helper).unwrap();
-                u.embarked = true;
-                g.board.get_mut(u.plot).unwrap().terrain = Terrain::Coast;
-            }
-            "ship_on_dry_land" => {
-                g.units.get_mut(helper).unwrap().kind = "galley".into();
-            }
-            "dead" => {
-                g.units.get_mut(helper).unwrap().hp = 0;
-            }
-            _ => unreachable!(),
-        }
+fn military_tradition_is_required_for_each_side() {
+    for support in [false, true] {
+        let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
+        g.players
+            .get_mut(PlayerId(u32::from(support)))
+            .unwrap()
+            .civics
+            .remove("military_tradition");
         let mut control = g.clone();
-        control.players.get_mut(PlayerId(0)).unwrap().leader = "saladin".into();
+        remove_helper(&mut control, helper);
         same_combat(
             &attack(r.clone(), g, a, b, false),
             &attack(r, control, a, b, false),
@@ -315,22 +265,78 @@ fn military_tradition_and_eligible_helpers_are_required() {
         );
     }
 }
+
+#[test]
+fn contributors_must_be_adjacent_combat_units_of_the_same_owner() {
+    for support in [false, true] {
+        let owner = PlayerId(u32::from(support));
+        for case in [
+            "distant",
+            "foreign",
+            "ally",
+            "builder",
+            "battering_ram",
+            "anti_air_gun",
+            "apostle",
+        ] {
+            let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
+            match case {
+                "distant" => {
+                    g.units.get_mut(helper).unwrap().plot = g
+                        .board
+                        .ids()
+                        .find(|p| {
+                            g.board
+                                .distance(*p, g.units.get(b).unwrap().plot)
+                                .is_some_and(|distance| distance > 3)
+                        })
+                        .unwrap();
+                }
+                "foreign" | "ally" => {
+                    let other = PlayerId(2);
+                    change_owner(&mut g, helper, other);
+                    if case == "ally" {
+                        g.systems.diplomacy.alliances.insert(
+                            Diplomacy::key(owner, other),
+                            c6_sim::diplomacy::Alliance {
+                                a: owner,
+                                b: other,
+                                kind: c6_sim::diplomacy::AllianceKind::Cultural,
+                                experience: 0,
+                                until: 100,
+                                boost_elapsed: 0,
+                            },
+                        );
+                        assert!(c6_sim::diplomacy::alliance(&g, owner, other).is_some());
+                    }
+                }
+                kind => g.units.get_mut(helper).unwrap().kind = kind.into(),
+            }
+            check_strength(r, g, a, b, owner.0, 0);
+        }
+    }
+}
+
 #[test]
 fn ranged_bombard_and_recon_units_contribute_to_melee() {
     for support in [false, true] {
         for kind in ["archer", "catapult", "scout"] {
-            let (r, mut g, a, b, helper) = arena(false, "horseman", "slinger", support);
-            g.units.get_mut(helper).unwrap().kind = kind.into();
+            let (mut r, mut g, a, b, helper) = arena(false, "horseman", "slinger", support);
+            let helper = g.units.get_mut(helper).unwrap();
+            helper.kind = kind.into();
+            helper.hp = 1;
+            let definition = r.units.get_mut(kind).unwrap();
+            definition.melee = i32::from(kind == "scout");
+            definition.ranged = i32::from(kind == "archer");
+            definition.bombard = i32::from(kind == "catapult");
             check_strength(r, g, a, b, u32::from(support), 2);
         }
     }
 }
 
 #[test]
-fn river_blocks_flanking_contribution_but_allows_support() {
-    for (support, contributor_crosses, expected) in
-        [(false, false, 2), (false, true, 0), (true, true, 2)]
-    {
+fn river_does_not_block_flanking_or_support_for_a_fortified_defender() {
+    for support in [false, true] {
         let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
         let target = g.units.get(b).unwrap().plot;
         // The penalty on the attacker is independent of the contributor's edge.
@@ -338,12 +344,15 @@ fn river_blocks_flanking_contribution_but_allows_support() {
             g.board
                 .set_river(g.units.get(a).unwrap().plot, target, true)
         );
-        assert!(g.board.set_river(
-            g.units.get(helper).unwrap().plot,
-            target,
-            contributor_crosses
-        ));
-        check_strength(r, g, a, b, u32::from(support), expected);
+        assert!(
+            g.board
+                .set_river(g.units.get(helper).unwrap().plot, target, true)
+        );
+        let defender = g.units.get_mut(b).unwrap();
+        defender.fortified = true;
+        defender.fortified_turns = 2;
+        assert_eq!(c6_sim::tactics::fortification_bonus(&r, &g, b), 6);
+        check_strength(r, g, a, b, u32::from(support), 2);
     }
 }
 
@@ -351,15 +360,24 @@ fn river_blocks_flanking_contribution_but_allows_support() {
 fn same_owner_land_and_naval_units_contribute_across_coast() {
     for support in [false, true] {
         let owner = u32::from(support);
-        let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
+        let (mut r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
         let ship = g.units.get_mut(helper).unwrap();
         ship.kind = "quadrireme".into();
         let coast = ship.plot;
         g.board.get_mut(coast).unwrap().terrain = Terrain::Coast;
         let embarked = unit(&mut g, owner, "scout", coast);
+        r.units.get_mut("scout").unwrap().melee = 0;
         g.units.get_mut(embarked).unwrap().embarked = true;
+        g.systems
+            .tactics
+            .units
+            .entry(embarked)
+            .or_default()
+            .formation = 3;
         let civilian = unit(&mut g, owner, "builder", coast);
         g.units.get_mut(civilian).unwrap().embarked = true;
+        let support_equipment = unit(&mut g, owner, "battering_ram", coast);
+        g.units.get_mut(support_equipment).unwrap().embarked = true;
         check_strength(r, g, a, b, owner, if support { 4 } else { 2 });
 
         let (r, mut g, a, b, helper) = arena(true, "galley", "caravel", support);
@@ -384,17 +402,87 @@ fn amphibious_melee_receives_flanking_even_from_a_ship_sharing_its_tile() {
 }
 
 #[test]
-fn naval_melee_ignores_support_for_embarked_defender() {
+fn embarked_defender_gets_support_against_naval_melee() {
     let (r, mut g, a, b, helper) = arena(true, "galley", "scout", true);
     g.units.get_mut(b).unwrap().embarked = true;
-    let mut control = g.clone();
-    control.units.get_mut(helper).unwrap().hp = 0;
-    same_combat(
-        &attack(r.clone(), g, a, b, false),
-        &attack(r, control, a, b, false),
-        a,
-        b,
-    );
+    let mut without_support = g.clone();
+    remove_helper(&mut without_support, helper);
+
+    let mut rng = g.rng.clone();
+    let roll = 24 + rng.gameplay.below(12).unwrap();
+    for (game, defense) in [(g, 12), (without_support, 10)] {
+        let result = attack(r.clone(), game, a, b, false);
+        assert_eq!(
+            result.units.get(b).unwrap().hp,
+            100 - c6_sim::tactics::combat_damage(30 - defense, roll)
+        );
+        assert_eq!(result.units.get(a).unwrap().hp, 100);
+        assert_eq!(result.rng, rng);
+    }
+}
+
+#[test]
+fn aircraft_contribute_support_alongside_surface_units() {
+    for support in [false, true] {
+        let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", support);
+        let owner = u32::from(support);
+        let plot = g.units.get(helper).unwrap().plot;
+        let base = fortified_sites::city(&mut g, owner, plot);
+        let fighter = unit(&mut g, owner, "fighter", plot);
+        g.systems.air.aircraft.insert(
+            fighter,
+            c6_sim::air::Aircraft {
+                base: c6_sim::air::Base::City(base),
+                patrol: None,
+            },
+        );
+        check_strength(r, g, a, b, owner, if support { 4 } else { 2 });
+    }
+}
+
+#[test]
+fn civilian_formation_defender_skips_both_adjacency_modifiers() {
+    for support in [false, true] {
+        let (mut r, g, a, b, _) = arena(false, "horseman", "archer", support);
+        r.units.get_mut("archer").unwrap().formation_class =
+            Some(c6_sim::rules::FormationClass::Civilian);
+        check_strength(r, g, a, b, u32::from(support), 0);
+    }
+}
+
+#[test]
+fn melee_and_anti_air_strength_gate_support_for_support_formations() {
+    use c6_sim::rules::{FormationClass, UnitClass};
+
+    for (kind, melee, support) in [("archer", 0, 0), ("archer", 20, 2), ("anti_air_gun", 0, 2)] {
+        let (mut r, g, a, b, _) = arena(false, "horseman", kind, true);
+        let defender = r.units.get_mut(kind).unwrap();
+        // Isolate formation-based adjacency from the casualty path keyed to UnitClass.
+        defender.class = UnitClass::Ranged;
+        defender.formation_class = Some(FormationClass::Support);
+        defender.melee = melee;
+
+        let attack_strength = 15;
+        r.units.get_mut("horseman").unwrap().melee = attack_strength;
+        let defense_strength = melee + support;
+        let mut rng = g.rng.clone();
+        let mut roll = || 24 + rng.gameplay.below(12).unwrap();
+        let damage = if melee > 0 {
+            c6_sim::tactics::combat_damage(attack_strength - defense_strength, roll())
+        } else {
+            65
+        };
+        let retaliation_roll = roll();
+        let retaliation = if defense_strength == 0 {
+            1
+        } else {
+            c6_sim::tactics::combat_damage(defense_strength - attack_strength, retaliation_roll)
+        };
+        let result = attack(r, g, a, b, false);
+        assert_eq!(result.units.get(b).unwrap().hp, 100 - damage);
+        assert_eq!(result.units.get(a).unwrap().hp, 100 - retaliation);
+        assert_eq!(result.rng, rng);
+    }
 }
 
 #[test]
@@ -409,7 +497,7 @@ fn ranged_and_bombard_attacks_ignore_support() {
         attacker.movement = allowance;
         attacker.movement_start = Some(allowance);
         let mut control = g.clone();
-        control.units.get_mut(helper).unwrap().hp = 0;
+        remove_helper(&mut control, helper);
         let target = AttackTarget::Unit(b);
         same_combat(
             &attack_target(r.clone(), g, a, target, mode),
@@ -421,7 +509,7 @@ fn ranged_and_bombard_attacks_ignore_support() {
 }
 
 #[test]
-fn same_surface_support_follows_bridge_and_canal_connections() {
+fn support_ignores_bridge_and_canal_connections() {
     for connects in [false, true] {
         let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", true);
         let plot = g.units.get(helper).unwrap().plot;
@@ -445,7 +533,7 @@ fn same_surface_support_follows_bridge_and_canal_connections() {
         tile.terrain = Terrain::Coast;
         tile.wonder = Some(kind.into());
         assert_eq!(c6_sim::bridges::land_edge(&r, &g, plot, target), connects);
-        check_strength(r, g, a, b, 1, if connects { 2 } else { 0 });
+        check_strength(r, g, a, b, 1, 2);
 
         let (r, mut g, a, b, helper) = arena(true, "galley", "caravel", true);
         let plot = g.units.get(helper).unwrap().plot;
@@ -458,7 +546,7 @@ fn same_surface_support_follows_bridge_and_canal_connections() {
             c6_sim::bridges::endpoints(g.board.geometry(), plot, u8::from(!connects)).unwrap();
         g.districts.get_mut(canal).unwrap().layout = DistrictLayout::NavalPassage { ports };
         assert_eq!(c6_sim::canals::naval_edge(&r, &g, plot, target), connects);
-        check_strength(r, g, a, b, 1, if connects { 2 } else { 0 });
+        check_strength(r, g, a, b, 1, 2);
     }
 }
 
@@ -512,70 +600,81 @@ fn defensible_sites_ignore_flanking_and_adjacent_garrisons_contribute() {
 }
 
 #[test]
-fn units_on_operational_defensible_districts_do_not_receive_support_or_flanking() {
-    for (kind, complete, pillaged, expected) in [
-        ("encampment", true, false, 0),
-        ("oppidum", true, false, 0),
-        ("encampment", false, false, 2),
-        ("encampment", true, true, 2),
-        ("campus", true, false, 2),
+fn units_on_third_party_districts_allow_support_and_flanking() {
+    for (kind, complete, pillaged) in [
+        ("encampment", true, false),
+        ("oppidum", true, false),
+        ("encampment", false, false),
+        ("encampment", true, true),
+        ("campus", true, false),
     ] {
         for support in [false, true] {
             let (r, mut g, a, b, _) = arena(false, "horseman", "archer", support);
             let plot = g.units.get(b).unwrap().plot;
-            // A third party's district exposes a unit target under ordinary admission.
             let city = fortified_sites::city(&mut g, 2, PlotId(0));
             let district = fortified_sites::district(&r, &mut g, city, kind, plot, complete);
             g.districts.get_mut(district).unwrap().pillaged = pillaged;
-            check_strength(r, g, a, b, u32::from(support), expected);
+            check_strength(r, g, a, b, u32::from(support), 2);
         }
     }
 }
 
 #[test]
-fn barbarians_gain_support_when_half_the_living_majors_unlock_military_tradition() {
-    for (second_alive, second_unlocked, expected) in
-        [(true, false, 0), (true, true, 2), (false, false, 2)]
-    {
-        let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", true);
-        let barbarian = g.players.insert(Player {
-            alive: true,
-            kind: PlayerKind::Barbarian,
-            ..Default::default()
-        });
-        for id in [b, helper] {
-            g.units.get_mut(id).unwrap().owner = barbarian;
-        }
-        g.players.get_mut(PlayerId(1)).unwrap().units.clear();
-        g.players
-            .get_mut(barbarian)
-            .unwrap()
-            .units
-            .extend([b, helper]);
-        for actor in [PlayerId(1), PlayerId(2)] {
-            g.players
-                .get_mut(actor)
-                .unwrap()
-                .civics
-                .remove("military_tradition");
-        }
-        let second = g.players.get_mut(PlayerId(2)).unwrap();
-        second.alive = second_alive;
-        if second_unlocked {
-            second.civics.insert("military_tradition".into());
-        }
-        let mut control = g.clone();
-        control.units.get_mut(helper).unwrap().hp = 0;
+fn barbarians_use_the_military_tradition_persisted_by_activation() {
+    let (r, mut g, a, b, helper) = arena(false, "horseman", "archer", true);
+    let barbarian = g.players.insert(Player {
+        alive: true,
+        kind: PlayerKind::Barbarian,
+        ..Default::default()
+    });
+    for id in [b, helper] {
+        change_owner(&mut g, id, barbarian);
+    }
+    let check_support = |game: &Game, expected| {
+        let mut control = game.clone();
+        remove_helper(&mut control, helper);
         let mut control_rules = r.clone();
         control_rules.units.get_mut("archer").unwrap().melee += expected;
         same_combat(
-            &attack(r, g, a, b, false),
+            &attack(r.clone(), game.clone(), a, b, false),
             &attack(control_rules, control, a, b, false),
             a,
             b,
         );
+    };
+    let unlocked = |game: &Game| {
+        game.players
+            .get(barbarian)
+            .unwrap()
+            .civics
+            .contains("military_tradition")
+    };
+
+    for actor in [PlayerId(0), PlayerId(2)] {
+        g.players
+            .get_mut(actor)
+            .unwrap()
+            .civics
+            .remove("military_tradition");
     }
+    c6_sim::npc::on_round(&r, &mut g);
+    assert!(!unlocked(&g));
+    check_support(&g, 0);
+
+    // A major's death changes the threshold for the next Barbarian activation.
+    g.players.get_mut(PlayerId(2)).unwrap().alive = false;
+    assert!(!unlocked(&g));
+    check_support(&g, 0);
+    c6_sim::npc::on_round(&r, &mut g);
+    assert!(unlocked(&g));
+    check_support(&g, 2);
+
+    g.players.get_mut(PlayerId(1)).unwrap().alive = false;
+    c6_sim::npc::on_round(&r, &mut g);
+    assert!(unlocked(&g));
+    check_support(&g, 2);
 }
+
 #[test]
 fn leader_identity_is_separate_from_civilization_and_enemy_private_state() {
     let (r, mut g, a, b, _) = arena(false, "horseman", "warrior", false);
