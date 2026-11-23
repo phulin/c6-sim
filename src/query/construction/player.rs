@@ -213,6 +213,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
                 &self.content_for(item),
                 item,
                 AcquisitionMethod::QueuePromotion,
+                None,
             )?;
             return match choice.availability {
                 Availability::Known => Ok(choice),
@@ -273,6 +274,7 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             quotes: CityPurchaseQuotes::new(&self.quotes, id, city),
             air_training: OnceCell::new(),
             flood_barrier_lowlands: OnceCell::new(),
+            formation_gates: FormationCityGates::default(),
             map: PlacementMap {
                 geometry: game.board.geometry(),
                 resources: self.catalog.as_ref().map(ConstructionCatalog::resources),
@@ -358,6 +360,11 @@ impl<'a, 'r: 'a> ConstructionView<'a, 'r> {
             Production::Repair(_) => false,
         };
         ContentAccess::new(rules, self.player_with_luxuries_if(needs_luxuries))
+    }
+
+    pub(crate) fn content_for_category(&self, category: ConstructionCategory) -> ContentAccess<'_> {
+        let player = self.player_with_luxuries_if(self.category_needs_luxuries(category));
+        ContentAccess::indexed(self.quotes.rules, player)
     }
 
     fn category_needs_luxuries(&self, category: ConstructionCategory) -> bool {
@@ -591,6 +598,7 @@ pub(crate) struct CityConstruction<'v, 'a, 'r> {
     map: PlacementMap<'a>,
     air_training: OnceCell<Result<Check, &'static str>>,
     flood_barrier_lowlands: OnceCell<Check>,
+    formation_gates: FormationCityGates,
 }
 
 impl CityConstruction<'_, '_, '_> {
@@ -599,22 +607,34 @@ impl CityConstruction<'_, '_, '_> {
         category: ConstructionCategory,
         method: ConstructionMethod,
     ) -> Vec<(Production, ConstructionChoice)> {
+        let content = self.view.content_for_category(category);
         let mut candidates = Vec::new();
-        self.visit_category_candidates(category, [method], |item, [choice]| {
-            if let Some(choice) = choice {
-                candidates.push((item, choice));
-            }
-        });
+        if let ConstructionMethod::Purchase(currency) = method {
+            let index = usize::from(currency == Currency::Faith);
+            let mut requested = [false; 2];
+            requested[index] = true;
+            self.visit_purchase_choices(&content, category, requested, |item, mut choices| {
+                if let Some(choice) = choices[index].take() {
+                    candidates.push((item, choice));
+                }
+            });
+        } else {
+            self.visit_category_items(&content, category, |item| {
+                if let Ok(choice) = self.assess(&content, &item, method) {
+                    candidates.push((item, choice));
+                }
+            });
+        }
         candidates
     }
 
     pub(crate) fn purchase_candidates(
         &self,
         category: ConstructionCategory,
+        content: &ContentAccess<'_>,
     ) -> Vec<(Production, Currency)> {
         let mut purchases = Vec::new();
-        let methods = [Currency::Gold, Currency::Faith].map(ConstructionMethod::Purchase);
-        self.visit_category_candidates(category, methods, |item, choices| {
+        self.visit_purchase_choices(content, category, [true, true], |item, choices| {
             let confirmed = choices.map(|choice| {
                 choice.is_some_and(|choice| {
                     !matches!(choice.availability, Availability::Unconfirmed { .. })
@@ -630,11 +650,10 @@ impl CityConstruction<'_, '_, '_> {
                 [false, false] => {}
             }
         });
-        // The NPC construction stream groups currencies by item and puts Gold first.
-        purchases.sort_by(|(left, a), (right, b)| {
-            match (left, right) {
-                (Production::Unit(left), Production::Unit(right)) => left.cmp(right),
-                (Production::Building(left), Production::Building(right)) => left.cmp(right),
+        // Nonspatial definitions are already in item order. Sort district plots
+        // by item while preserving the authored order of layout variants.
+        if category == ConstructionCategory::Districts {
+            purchases.sort_by(|(left, _), (right, _)| match (left, right) {
                 (
                     Production::District {
                         kind: left,
@@ -648,99 +667,106 @@ impl CityConstruction<'_, '_, '_> {
                     },
                 ) => (x, left).cmp(&(y, right)),
                 _ => unreachable!("purchases share their construction category"),
-            }
-            .then_with(|| matches!(a, Currency::Faith).cmp(&matches!(b, Currency::Faith)))
-        });
+            });
+        }
         purchases
     }
 
-    fn visit_category_candidates<const N: usize>(
+    fn visit_purchase_choices(
         &self,
+        content: &ContentAccess<'_>,
         category: ConstructionCategory,
-        methods: [ConstructionMethod; N],
-        mut visit: impl FnMut(Production, [Option<ConstructionChoice>; N]),
+        requested: [bool; 2],
+        mut visit: impl FnMut(Production, [Option<ConstructionChoice>; 2]),
     ) {
-        let rules = self.view.quotes.rules;
-        let player = self
-            .view
-            .player_with_luxuries_if(self.view.category_needs_luxuries(category));
-        let content = ContentAccess::indexed(rules, player);
-        let methods = methods.map(|method| {
-            if let ConstructionMethod::Purchase(currency) = method {
-                match category {
-                    ConstructionCategory::Projects
-                    | ConstructionCategory::Wonders
-                    | ConstructionCategory::Repairs => return None,
-                    ConstructionCategory::Districts
-                        if district_purchase_terms(rules, self.view.quotes.game, self.id)
-                            .is_none_or(|terms| terms.currency != currency) =>
-                    {
-                        return None;
-                    }
-                    _ => {}
-                }
-            }
-            Some(method)
-        });
-        if methods.iter().all(Option::is_none) {
-            return;
-        }
-        let purchase_budgets = methods.map(|method| match (category, method) {
-            (
-                ConstructionCategory::Units | ConstructionCategory::Buildings,
-                Some(ConstructionMethod::Purchase(currency)),
-            ) => Some(match currency {
-                Currency::Gold => (false, self.view.actor.gold),
-                Currency::Faith => (true, self.view.actor.faith),
-            }),
-            _ => None,
-        });
-        let quote_buildings = category == ConstructionCategory::Buildings
-            && purchase_budgets.iter().any(Option::is_some);
-        let mut last_unit_terms = [const { None::<(UnitKind, Option<UnitPurchaseTerms>)> }; N];
-        self.visit_category_items(&content, category, |item| {
-            let building = if quote_buildings && let Production::Building(kind) = &item {
-                building_definition(rules, self.view.catalog.as_ref(), kind)
-                    .map(|definition| (kind.as_str(), definition))
-            } else {
-                None
-            };
+        let rules = content.rules;
+        let catalog = self.view.catalog.as_ref();
+        let budgets = [self.view.actor.gold, self.view.actor.faith];
+        let mut visit_funded = |item, costs: [Option<i32>; 2]| {
             let choices = std::array::from_fn(|index| {
-                let method = methods[index]?;
-                // These items need a funded city quote even when their other
-                // acquisition conditions are uncertain.
-                if let Some((faith, budget)) = purchase_budgets[index] {
-                    let cost = if let Production::Unit(order) = &item {
-                        // Each kind's consecutive formations share city and currency terms.
-                        let terms = &mut last_unit_terms[index];
-                        if terms.as_ref().is_none_or(|(kind, _)| kind != &order.kind) {
-                            *terms = Some((
-                                order.kind.clone(),
-                                self.quotes.unit_terms(
-                                    order.as_str(),
-                                    rules.units.get_kind(&order.kind),
-                                    faith,
-                                ),
-                            ));
-                        }
-                        terms.as_ref().and_then(|(_, terms)| {
-                            terms
-                                .as_ref()
-                                .map(|terms| terms.cost(order, self.view.quotes.speed))
-                        })
-                    } else {
-                        building.and_then(|(kind, definition)| {
-                            self.quotes.building_cost(kind, definition, faith)
-                        })
-                    };
-                    if cost.is_none_or(|cost| cost > budget) {
-                        return None;
-                    }
-                }
-                self.assess(&content, &item, method).ok()
+                let cost = costs[index].filter(|cost| *cost <= budgets[index])?;
+                let method = AcquisitionMethod::Purchase { faith: index == 1 };
+                self.assess_order(content, &item, method, Some(cost)).ok()
             });
             visit(item, choices);
-        });
+        };
+        match category {
+            ConstructionCategory::Units => {
+                for (kind, definition) in eligible_unit_definitions(content, catalog) {
+                    let terms: [_; 2] = std::array::from_fn(|index| {
+                        requested[index]
+                            .then(|| {
+                                self.quotes
+                                    .unit_terms(kind.as_str(), Some(definition), index == 1)
+                            })
+                            .flatten()
+                    });
+                    if terms.iter().all(Option::is_none) {
+                        continue;
+                    }
+                    for order in crate::formation_production::orders(kind) {
+                        if order.formation != UnitFormation::Single
+                            && (!crate::formation_production::eligible(definition)
+                                || self
+                                    .formation_gates
+                                    .check(
+                                        rules,
+                                        self.view.quotes.game,
+                                        self.id,
+                                        definition.domain,
+                                        order.formation,
+                                    )
+                                    .is_err())
+                        {
+                            continue;
+                        }
+                        let costs = std::array::from_fn(|index| {
+                            terms[index]
+                                .as_ref()
+                                .map(|terms| terms.cost(&order, self.view.quotes.speed))
+                        });
+                        visit_funded(Production::Unit(order), costs);
+                    }
+                }
+            }
+            ConstructionCategory::Buildings => {
+                self.visit_category_items(content, category, |item| {
+                    let Production::Building(kind) = &item else {
+                        unreachable!("building category");
+                    };
+                    if let Some(definition) = building_definition(rules, catalog, kind) {
+                        let costs = std::array::from_fn(|index| {
+                            requested[index]
+                                .then(|| {
+                                    self.quotes
+                                        .building_cost(kind.as_str(), definition, index == 1)
+                                })
+                                .flatten()
+                        });
+                        visit_funded(item, costs);
+                    }
+                });
+            }
+            ConstructionCategory::Districts => {
+                let Some(terms) = district_purchase_terms(rules, self.view.quotes.game, self.id)
+                else {
+                    return;
+                };
+                let index = usize::from(terms.currency == Currency::Faith);
+                if requested[index] {
+                    self.visit_spatial_items(content, category, |item| {
+                        let mut choices = [None, None];
+                        choices[index] = self
+                            .assess(content, &item, ConstructionMethod::Purchase(terms.currency))
+                            .ok();
+                        visit(item, choices);
+                    });
+                }
+            }
+            ConstructionCategory::Projects
+            | ConstructionCategory::Wonders
+            | ConstructionCategory::Repairs => {}
+        }
     }
 
     /// Visit each authored or spatial item once, using the same category access
@@ -751,10 +777,7 @@ impl CityConstruction<'_, '_, '_> {
     ) {
         use ConstructionCategory::*;
         for category in [Units, Buildings, Projects, Districts, Wonders, Repairs] {
-            let player = self
-                .view
-                .player_with_luxuries_if(self.view.category_needs_luxuries(category));
-            let content = ContentAccess::indexed(self.view.quotes.rules, player);
+            let content = self.view.content_for_category(category);
             self.visit_category_items(&content, category, |item| {
                 visit(&item, &|method| self.assess(&content, &item, method).ok());
             });
@@ -818,7 +841,7 @@ impl CityConstruction<'_, '_, '_> {
                 faith: currency == Currency::Faith,
             },
         };
-        self.assess_order(content, item, shop_method)
+        self.assess_order(content, item, shop_method, None)
     }
 
     fn assess_order(
@@ -826,6 +849,7 @@ impl CityConstruction<'_, '_, '_> {
         content: &ContentAccess<'_>,
         item: &Production,
         method: AcquisitionMethod,
+        prequoted: Option<i32>,
     ) -> Result<ConstructionChoice, String> {
         let rules = content.rules;
         let game = self.view.quotes.game;
@@ -864,8 +888,12 @@ impl CityConstruction<'_, '_, '_> {
             Some(&self.quotes),
             orders(),
             self.view.catalog.as_ref(),
-            currency.map_or(QuoteCurrencies::Neither, QuoteCurrencies::Only),
+            currency.map_or(QuoteCurrencies::Neither, |currency| QuoteCurrencies::Only {
+                currency,
+                prequoted,
+            }),
             OrderChecks {
+                formation_gates: &self.formation_gates,
                 air_training: || self.air_training().map(|_| ()),
                 has_lowlands: || self.flood_barrier_lowlands() != Check::No,
                 has_river: |plot| {
@@ -1580,7 +1608,8 @@ mod tests {
                     });
                     let actual = local.candidates(kind, method);
                     assert_eq!(actual, expected, "{gold} Gold, {faith} Faith, {currency:?}");
-                    let combined = local.purchase_candidates(kind);
+                    let combined =
+                        local.purchase_candidates(kind, &view.content_for_category(kind));
                     assert_eq!(
                         combined
                             .iter()
@@ -1620,6 +1649,76 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn purchase_candidates_preserve_formation_and_currency_order() {
+        let (mut sim, [city, _], _) = fixture();
+        let actor = sim.game.active_player;
+        Arc::make_mut(&mut sim.rules)
+            .units
+            .get_mut("slinger")
+            .unwrap()
+            .faith_cost = 30;
+        let player = sim.game.players.get_mut(actor).unwrap();
+        player.faith = 100_000;
+        player.civics.insert("nationalism".into());
+        player.civics.insert("mobilization".into());
+
+        for has_academy in [false, true] {
+            if has_academy {
+                let center = sim.game.cities.get(city).unwrap().districts[0];
+                sim.game
+                    .districts
+                    .get_mut(center)
+                    .unwrap()
+                    .buildings
+                    .install("military_academy".into());
+            }
+
+            let session = sim.decision_session();
+            let player = session.player_view().unwrap();
+            let view = player.construction();
+            let local = view.city(city).unwrap();
+            let content = view.content_for_category(ConstructionCategory::Units);
+            let actual = local.purchase_candidates(ConstructionCategory::Units, &content);
+
+            let mut expected = Vec::new();
+            local.visit_candidates(|item, assess| {
+                if matches!(item, Production::Unit(_)) {
+                    for currency in [Currency::Gold, Currency::Faith] {
+                        if assess(ConstructionMethod::Purchase(currency)).is_some_and(|choice| {
+                            !matches!(choice.availability, Availability::Unconfirmed { .. })
+                        }) {
+                            expected.push((item.clone(), currency));
+                        }
+                    }
+                }
+            });
+            assert_eq!(actual, expected);
+            let offered: Vec<_> = actual
+                .iter()
+                .filter_map(|(item, currency)| match item {
+                    Production::Unit(order) if order.as_str() == "slinger" => {
+                        Some((order.formation, *currency))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let formations = [
+                UnitFormation::Single,
+                UnitFormation::CorpsOrFleet,
+                UnitFormation::ArmyOrArmada,
+            ];
+            let expected: Vec<_> = formations
+                .into_iter()
+                .take(if has_academy { 3 } else { 1 })
+                .flat_map(|formation| {
+                    [Currency::Gold, Currency::Faith].map(|currency| (formation, currency))
+                })
+                .collect();
+            assert_eq!(offered, expected);
         }
     }
 

@@ -79,19 +79,24 @@ impl PlayerView<'_> {
         let construction = self.construction();
         let mut cities: Vec<_> = self.owned_cities().map(|(city, _)| city).collect();
         cities.sort_unstable();
+        let categories = [Units, Buildings, Districts]
+            .map(|category| (category, construction.content_for_category(category)));
         let mut commands = Vec::new();
         for city in cities {
             let Ok(local) = construction.city(city) else {
                 continue;
             };
-            for category in [Units, Buildings, Districts] {
-                commands.extend(local.purchase_candidates(category).into_iter().map(
-                    |(item, currency)| Command::Purchase {
-                        city,
-                        item,
-                        currency,
-                    },
-                ));
+            for (category, content) in &categories {
+                commands.extend(
+                    local
+                        .purchase_candidates(*category, content)
+                        .into_iter()
+                        .map(|(item, currency)| Command::Purchase {
+                            city,
+                            item,
+                            currency,
+                        }),
+                );
             }
         }
         commands

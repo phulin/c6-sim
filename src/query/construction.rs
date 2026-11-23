@@ -421,14 +421,20 @@ fn project_gate(
 #[derive(Clone, Copy)]
 enum QuoteCurrencies {
     Both,
-    Only(Currency),
+    Only {
+        currency: Currency,
+        prequoted: Option<i32>,
+    },
     Neither,
 }
 impl QuoteCurrencies {
     fn includes(self, currency: Currency) -> bool {
         match self {
             Self::Both => true,
-            Self::Only(requested) => requested == currency,
+            Self::Only {
+                currency: requested,
+                ..
+            } => requested == currency,
             Self::Neither => false,
         }
     }
@@ -449,6 +455,7 @@ fn city_facts<'a>(
         None,
         QuoteCurrencies::Both,
         OrderChecks {
+            formation_gates: &FormationCityGates::default(),
             air_training: || crate::air::check_training(quotes.rules, quotes.game, city),
             has_lowlands: || crate::environment::coastal_lowland_count(quotes.game, city) > 0,
             has_river: |plot| quotes.game.board.get(plot).is_some_and(|p| p.river),
@@ -459,7 +466,28 @@ fn city_facts<'a>(
     ))
 }
 
-struct OrderChecks<A, L, R, P> {
+#[derive(Default)]
+struct FormationCityGates([[OnceCell<Result<(), &'static str>>; 2]; 2]);
+
+impl FormationCityGates {
+    fn check(
+        &self,
+        rules: &Ruleset,
+        game: &Game,
+        city: CityId,
+        domain: Domain,
+        formation: UnitFormation,
+    ) -> Result<(), &'static str> {
+        let naval = usize::from(domain == Domain::Sea);
+        let rank = usize::from(formation == UnitFormation::ArmyOrArmada);
+        *self.0[naval][rank].get_or_init(|| {
+            crate::formation_production::city_gate(rules, game, city, domain, formation)
+        })
+    }
+}
+
+struct OrderChecks<'a, A, L, R, P> {
+    formation_gates: &'a FormationCityGates,
     air_training: A,
     has_lowlands: L,
     has_river: R,
@@ -474,6 +502,7 @@ fn city_order_facts<'a>(
     catalog: Option<&ConstructionCatalog<'_, '_>>,
     currencies: QuoteCurrencies,
     checks: OrderChecks<
+        '_,
         impl Fn() -> Result<(), &'static str>,
         impl Fn() -> bool,
         impl Fn(PlotId) -> bool,
@@ -493,9 +522,19 @@ fn city_order_facts<'a>(
     let mut unit_terms = None;
     let air_training = OnceCell::new();
     let wall_upgrade = OnceCell::new();
-    // The city requirements for eligible formations depend only on domain and rank.
-    let formation_gates = [const { [const { OnceCell::new() }; 2] }; 2];
+    // A supplied quote belongs to the assessed order at the head of the iterator.
+    let mut first_quote = match currencies {
+        QuoteCurrencies::Only {
+            prequoted: Some(cost),
+            ..
+        } => Some(PurchasePrices {
+            gold: gold_requested.then_some(cost),
+            faith: faith_requested.then_some(cost),
+        }),
+        _ => None,
+    };
     for item in items {
+        let prequoted = first_quote.take();
         match item {
             Production::Unit(k) => {
                 has_units = true;
@@ -516,41 +555,33 @@ fn city_order_facts<'a>(
                 };
                 let recruitment = gate.clone().and_then(|()| {
                     crate::formation_production::gate_with_city(rules, k, |domain| {
-                        let naval = usize::from(domain == Domain::Sea);
-                        let rank = usize::from(k.formation == UnitFormation::ArmyOrArmada);
-                        *formation_gates[naval][rank].get_or_init(|| {
-                            crate::formation_production::city_gate(
-                                rules,
-                                game,
-                                city,
-                                domain,
-                                k.formation,
-                            )
-                        })
+                        checks
+                            .formation_gates
+                            .check(rules, game, city, domain, k.formation)
                     })
                     .map_err(RecruitmentDenial::from_static)
                 });
                 if recruitment.is_ok() && (gold_requested || faith_requested) {
-                    let [gold, faith] = unit_terms.get_or_insert_with(|| {
-                        city_quotes.as_ref().map_or([None, None], |quotes| {
-                            let unit = rules.units.get(kind);
-                            [
-                                gold_requested
-                                    .then(|| quotes.unit_terms(kind, unit, false))
-                                    .flatten(),
-                                faith_requested
-                                    .then(|| quotes.unit_terms(kind, unit, true))
-                                    .flatten(),
-                            ]
-                        })
-                    });
-                    prices.push((
-                        PurchaseItem::Unit(k.clone()),
+                    let price = prequoted.unwrap_or_else(|| {
+                        let [gold, faith] = unit_terms.get_or_insert_with(|| {
+                            city_quotes.as_ref().map_or([None, None], |quotes| {
+                                let unit = rules.units.get_kind(&k.kind);
+                                [
+                                    gold_requested
+                                        .then(|| quotes.unit_terms(kind, unit, false))
+                                        .flatten(),
+                                    faith_requested
+                                        .then(|| quotes.unit_terms(kind, unit, true))
+                                        .flatten(),
+                                ]
+                            })
+                        });
                         PurchasePrices {
                             gold: gold.as_ref().map(|terms| terms.cost(k, quotes.speed)),
                             faith: faith.as_ref().map(|terms| terms.cost(k, quotes.speed)),
-                        },
-                    ));
+                        }
+                    });
+                    prices.push((PurchaseItem::Unit(k.clone()), price));
                 }
                 unit_recruitment.push((k.clone(), recruitment));
             }
@@ -568,15 +599,16 @@ fn city_order_facts<'a>(
                     ),
                 ));
                 if gold_requested || faith_requested {
-                    let definition = building_definition(rules, catalog, k);
-                    let cost = |faith| city_quotes?.building_cost(k.as_str(), definition?, faith);
-                    prices.push((
-                        PurchaseItem::Building(k.clone()),
+                    let price = prequoted.unwrap_or_else(|| {
+                        let definition = building_definition(rules, catalog, k);
+                        let cost =
+                            |faith| city_quotes?.building_cost(k.as_str(), definition?, faith);
                         PurchasePrices {
                             gold: gold_requested.then(|| cost(false)).flatten(),
                             faith: faith_requested.then(|| cost(true)).flatten(),
-                        },
-                    ));
+                        }
+                    });
+                    prices.push((PurchaseItem::Building(k.clone()), price));
                 }
             }
             Production::Project(k) => {
@@ -747,6 +779,37 @@ fn placement_facts(game: &Game, actor: PlayerId) -> ConstructionFacts {
     }
 }
 
+fn eligible_unit_definitions<'a, 'b>(
+    content: &'b ContentAccess<'a>,
+    catalog: Option<&'b ConstructionCatalog<'_, 'a>>,
+) -> impl Iterator<Item = (UnitKind, &'a UnitDef)> + 'b
+where
+    'a: 'b,
+{
+    let owner = content.player;
+    let authored = catalog.is_none().then(|| {
+        content.rules.units.iter().filter_map(move |(key, def)| {
+            unit_economy::can_recruit_definition(
+                || unit_economy::unlocked(owner, def),
+                || unit_economy::hard_obsolete(owner, def),
+                || {
+                    def.requirements
+                        .resource
+                        .as_deref()
+                        .is_none_or(|key| super::has_resource(owner, key))
+                },
+                || content.available(ContentKind::Unit, key),
+            )
+            .then(|| (UnitKind::from(key.as_str()), def))
+        })
+    });
+    authored.into_iter().flatten().chain(
+        catalog
+            .into_iter()
+            .flat_map(|catalog| catalog.eligible_units(owner)),
+    )
+}
+
 /// Apply owner-wide prerequisites before expanding nonspatial actions by city.
 fn non_spatial_candidates<'a, 'b>(
     rules: &'a Ruleset,
@@ -762,22 +825,6 @@ where
     let units = category.is_none_or(|kind| kind == player::ConstructionCategory::Units);
     let buildings = category.is_none_or(|kind| kind == player::ConstructionCategory::Buildings);
     let projects = category.is_none_or(|kind| kind == player::ConstructionCategory::Projects);
-    let authored_units = (catalog.is_none() && units).then(|| {
-        rules.units.iter().filter_map(move |(key, def)| {
-            unit_economy::can_recruit_definition(
-                || unit_economy::unlocked(owner, def),
-                || unit_economy::hard_obsolete(owner, def),
-                || {
-                    def.requirements
-                        .resource
-                        .as_deref()
-                        .is_none_or(|key| super::has_resource(owner, key))
-                },
-                || content.available(ContentKind::Unit, key),
-            )
-            .then_some(key.as_str())
-        })
-    });
     let authored_buildings = (catalog.is_none() && buildings).then(|| {
         rules.buildings.iter().filter_map(move |(key, def)| {
             prerequisites_met(&def.requirements).then_some(key.as_str())
@@ -788,19 +835,12 @@ where
             prerequisites_met(&def.requirements).then_some(key.as_str())
         })
     });
-    authored_units
+    units
+        .then(|| eligible_unit_definitions(content, catalog))
         .into_iter()
         .flatten()
-        .flat_map(crate::formation_production::orders)
+        .flat_map(|(kind, _)| crate::formation_production::orders(kind))
         .map(Production::Unit)
-        .chain(
-            catalog
-                .into_iter()
-                .filter(move |_| units)
-                .flat_map(|catalog| catalog.eligible_units(owner))
-                .flat_map(|(kind, _)| crate::formation_production::orders(kind))
-                .map(Production::Unit),
-        )
         .chain(
             authored_buildings
                 .into_iter()
