@@ -40,7 +40,7 @@ mod tests {
         let actor_state = game.players.get_mut(actor).unwrap();
         actor_state.met.clear();
         actor_state.met.insert(rival);
-        actor_state.gold.set_cents(80);
+        actor_state.gold.set_cents(800);
         let city = game.cities.insert(City {
             owner: actor,
             founder: rival,
@@ -59,7 +59,7 @@ mod tests {
             proposer: rival,
             target: actor,
             give: Terms {
-                gold: 10,
+                gold: 100,
                 ..Terms::default()
             },
             receive: Terms::default(),
@@ -110,18 +110,18 @@ mod tests {
                     ..Terms::default()
                 },
                 receive: Terms {
-                    gold: 42,
+                    gold: 400,
                     ..Terms::default()
                 },
                 duration: 10,
             })
         };
-        let valid = proposal(80);
+        let valid = proposal(800);
         assert!(matches!(
             space.availability(&valid),
             Some(Availability::Conditional { .. })
         ));
         assert!(view.allows(&valid).unwrap());
-        assert!(!space.contains(&proposal(81)));
+        assert!(!space.contains(&proposal(900)));
     }
 }
