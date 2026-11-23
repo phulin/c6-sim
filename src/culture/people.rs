@@ -3701,7 +3701,9 @@ mod stock_timeline_tests {
     #[test]
     fn stock_information_timeline_draws_singletons_and_preserves_empty_classes_on_save() {
         let rules = Arc::new(Ruleset::stock());
-        let game = new_game(&rules, config(StartEra::Information)).unwrap();
+        let config = config(StartEra::Information);
+        let participants = config.major_players + config.city_states + 2;
+        let game = new_game(&rules, config).unwrap();
         let people = &game.systems.culture.people_effects;
         assert!(people.stock_timeline_initialized);
         assert!(people.race_rng.is_empty());
@@ -3716,6 +3718,9 @@ mod stock_timeline_tests {
 
         let mut expected_rng = Rng::stock_gameplay(game.seed);
         crate::research::layout::generate(&rules, &mut expected_rng).unwrap();
+        for _ in 0..participants * 128 {
+            expected_rng.below(100).unwrap();
+        }
         for size in [2, 1, 3, 3, 3, 1, 4, 2] {
             expected_rng.below(size).unwrap();
         }
