@@ -116,10 +116,13 @@ pub fn repair_candidates(game: &Game, city: CityId) -> Vec<RepairTarget> {
 pub fn complete_repair(game: &mut Game, target: RepairTarget) {
     match target {
         RepairTarget::District(id) => {
-            game.districts
+            let district = game
+                .districts
                 .get_mut(id)
-                .expect("validated repair district")
-                .pillaged = false
+                .expect("validated repair district");
+            district.pillaged = false;
+            let plot = district.plot;
+            crate::air::clear_fallout(game, plot);
         }
         RepairTarget::Building { district, building } => {
             let d = game

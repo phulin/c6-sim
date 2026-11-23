@@ -2665,7 +2665,13 @@ fn eligibility(
             if district.construction != ConstructionStatus::Complete {
                 return Err("unfinished district cannot be repaired".into());
             }
-            if map.contaminated.contains(&district.plot) {
+            // An existing district repair can proceed after new fallout.
+            let continuing_district_repair =
+                matches!(
+                    method,
+                    AcquisitionMethod::Production | AcquisitionMethod::QueuePromotion
+                ) && matches!(target, crate::tactics::RepairTarget::District(_));
+            if !continuing_district_repair && map.contaminated.contains(&district.plot) {
                 return Err("repair district is contaminated by fallout".into());
             }
             match target {

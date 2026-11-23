@@ -238,6 +238,190 @@ fn placed_district_has_identity_locked_quote_and_cannot_move() {
     ));
 }
 
+fn fallout_repair_fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
+    let (rules, mut game, actor, city) = fixture();
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .technologies
+        .insert("writing".into());
+    let plot = game
+        .cities
+        .get(city)
+        .unwrap()
+        .territory
+        .iter()
+        .copied()
+        .find(|&plot| {
+            c6_sim::query::can_place_district(&rules, &game, city, plot, "campus").is_ok()
+        })
+        .unwrap();
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    fund_order(
+        &mut sim,
+        actor,
+        city,
+        Production::District {
+            kind: "campus".into(),
+            plot,
+            layout: Default::default(),
+        },
+    );
+    next_activation(&mut sim, actor);
+    let district = sim.game.board.get(plot).unwrap().district.unwrap();
+    fund_order(
+        &mut sim,
+        actor,
+        city,
+        Production::Building("library".into()),
+    );
+    next_activation(&mut sim, actor);
+    (sim, actor, city, district, plot)
+}
+
+fn fund_order(sim: &mut Simulator, actor: PlayerId, city: CityId, item: Production) {
+    let cost = c6_sim::query::production_cost_in_city(&sim.rules, &sim.game, city, &item).unwrap();
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: item,
+        },
+    )
+    .unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+}
+
+fn contaminate(game: &mut Game, plot: PlotId, until: u32) {
+    game.systems.air.fallout.insert(plot, until);
+    let hazard = game.systems.environment.hazards.entry(plot).or_default();
+    hazard.fallout_until = until;
+    hazard.drought_until = until;
+}
+
+#[test]
+fn queued_district_repair_clears_fallout_on_completion() {
+    use c6_sim::{air, environment, production::QueueEdit, query, tactics::RepairTarget};
+
+    let (mut sim, actor, city, district, plot) = fallout_repair_fixture();
+    let neighbor = sim.game.board.neighbors(plot)[0];
+    sim.game.districts.get_mut(district).unwrap().pillaged = true;
+    let repair = Production::Repair(RepairTarget::District(district));
+    fund_order(&mut sim, actor, city, Production::Unit("scout".into()));
+    sim.execute(
+        actor,
+        Command::EditProductionQueue {
+            city,
+            edit: QueueEdit::Append {
+                item: repair.clone(),
+            },
+        },
+    )
+    .unwrap();
+    let until = sim.game.turn + 30;
+    contaminate(&mut sim.game, plot, until);
+    contaminate(&mut sim.game, neighbor, until);
+    assert!(
+        sim.validate(
+            actor,
+            &Command::SetProduction {
+                city,
+                production: repair.clone(),
+            },
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("contaminated by fallout")
+    );
+
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    next_activation(&mut sim, actor);
+    assert_eq!(
+        sim.game.cities.get(city).unwrap().production,
+        Some(repair.clone())
+    );
+    assert!(sim.game.districts.get(district).unwrap().pillaged);
+    assert_eq!(sim.game.systems.air.fallout[&plot], until);
+    assert!(environment::has_fallout(&sim.game, plot));
+    let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &repair).unwrap();
+    production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
+    next_activation(&mut sim, actor);
+
+    assert!(!sim.game.districts.get(district).unwrap().pillaged);
+    assert!(!air::fallout_at(&sim.game, plot));
+    assert!(!sim.game.systems.air.fallout.contains_key(&plot));
+    let hazards = &sim.game.systems.environment.hazards;
+    assert_eq!(hazards[&plot].fallout_until, 0);
+    assert_eq!(hazards[&plot].drought_until, until);
+    assert_eq!(sim.game.systems.air.fallout[&neighbor], until);
+    assert_eq!(hazards[&neighbor].fallout_until, until);
+}
+
+#[test]
+fn fallout_pops_underfunded_and_waiting_building_repairs() {
+    use c6_sim::{environment, production::QueueEdit, tactics::RepairTarget};
+
+    let (sim, actor, city, district, plot) = fallout_repair_fixture();
+    let repair = Production::Repair(RepairTarget::Building {
+        district,
+        building: "library".into(),
+    });
+    let next_order = Production::Building("monument".into());
+    let append = |item| Command::EditProductionQueue {
+        city,
+        edit: QueueEdit::Append { item },
+    };
+    let until = sim.game.turn + 30;
+    for waiting in [false, true] {
+        let mut sim = Simulator::new(sim.rules.clone(), sim.game.clone()).unwrap();
+        sim.game
+            .districts
+            .get_mut(district)
+            .unwrap()
+            .buildings
+            .set_pillaged("library", true);
+        if waiting {
+            fund_order(&mut sim, actor, city, Production::Unit("scout".into()));
+            sim.execute(actor, append(repair.clone())).unwrap();
+        } else {
+            sim.execute(
+                actor,
+                Command::SetProduction {
+                    city,
+                    production: repair.clone(),
+                },
+            )
+            .unwrap();
+            production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
+        }
+        sim.execute(actor, append(next_order.clone())).unwrap();
+        let bank = &mut sim.game.cities.get_mut(city).unwrap().production_bank;
+        bank.overflow = 41;
+        contaminate(&mut sim.game, plot, until);
+        next_activation(&mut sim, actor);
+
+        let c = sim.game.cities.get(city).unwrap();
+        assert_eq!(c.production.as_ref(), Some(&next_order));
+        assert!(c.production_bank.queue.is_empty());
+        if !waiting {
+            assert_eq!(c.production_bank.invested(&repair), 123);
+            assert!(c.production_bank.invested(&next_order) > 41);
+            assert_eq!(c.production_bank.overflow, 0);
+        }
+        assert!(
+            sim.game
+                .districts
+                .get(district)
+                .unwrap()
+                .buildings
+                .is_pillaged("library")
+        );
+        assert_eq!(sim.game.systems.air.fallout[&plot], until);
+        assert!(environment::has_fallout(&sim.game, plot));
+    }
+}
+
 #[test]
 fn district_purchase_uses_the_advertised_placed_site_and_locked_cost() {
     use c6_sim::{engine::Currency, query};

@@ -1,7 +1,7 @@
 //! Saved future orders share the city's existing placement and investment lifecycle.
 use super::{
-    SelectionPlan, apply_investment, apply_selection, continuous, placed_district,
-    plan_queue_activation, release_unstarted, retire_active,
+    SelectionPlan, apply_investment, apply_selection, contaminated_building_repair, continuous,
+    placed_district, plan_queue_activation, release_unstarted, retire_active,
 };
 use crate::{
     ids::CityId,
@@ -305,18 +305,22 @@ pub(crate) fn advance_queue(rules: &Ruleset, game: &mut Game, city: CityId) {
                 return;
             }
             Err(reason) => {
+                let c = game.cities.get(city).unwrap();
+                let reject_head = match c.production_bank.queue.first() {
+                    Some(Production::Unit(_)) => true,
+                    Some(Production::Project(_)) => {
+                        reason == construction::INSUFFICIENT_STRATEGIC_STOCK
+                    }
+                    Some(item) => contaminated_building_repair(game, item),
+                    None => false,
+                };
+                if !reject_head {
+                    return;
+                }
                 let c = game.cities.get_mut(city).unwrap();
-                match c.production_bank.queue.first() {
-                    Some(Production::Unit(_)) => {
-                        c.production_bank.queue.remove(0);
-                    }
-                    Some(Production::Project(_))
-                        if reason == construction::INSUFFICIENT_STRATEGIC_STOCK =>
-                    {
-                        let rejected = c.production_bank.queue.remove(0);
-                        release_unstarted(rules, game, city, &rejected);
-                    }
-                    _ => return,
+                let rejected = c.production_bank.queue.remove(0);
+                if matches!(rejected, Production::Project(_)) {
+                    release_unstarted(rules, game, city, &rejected);
                 }
             }
             Ok(None) => return,

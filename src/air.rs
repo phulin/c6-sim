@@ -963,8 +963,7 @@ pub fn apply(rules: &Ruleset, game: &mut Game, actor: PlayerId, cmd: Command) ->
         Command::Launch { .. } => unreachable!("launch has a prepared operation"),
         Command::CleanFallout { unit } => {
             let plot = game.units.get(unit).unwrap().plot;
-            crate::environment::clear_fallout(game, plot);
-            game.systems.air.fallout.remove(&plot);
+            clear_fallout(game, plot);
             crate::engine::workers::consume_charge(rules, game, unit);
         }
     }
@@ -1224,6 +1223,11 @@ pub fn fallout_at(game: &Game, plot: PlotId) -> bool {
         .get(&plot)
         .is_some_and(|until| *until > game.turn)
         || crate::environment::has_fallout(game, plot)
+}
+
+pub(crate) fn clear_fallout(game: &mut Game, plot: PlotId) {
+    crate::environment::clear_fallout(game, plot);
+    game.systems.air.fallout.remove(&plot);
 }
 
 fn intact_airstrip(tile: &Plot) -> bool {

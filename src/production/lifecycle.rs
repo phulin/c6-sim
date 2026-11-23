@@ -376,6 +376,15 @@ pub(crate) fn blocked_project_order(rules: &Ruleset, game: &Game, city: CityId) 
     })
 }
 
+pub(crate) fn contaminated_building_repair(game: &Game, item: &Production) -> bool {
+    let Production::Repair(crate::tactics::RepairTarget::Building { district, .. }) = item else {
+        return false;
+    };
+    game.districts
+        .get(*district)
+        .is_some_and(|district| crate::air::fallout_at(game, district.plot))
+}
+
 /// Credit fixed work already expressed in the selected item's progress units.
 pub fn add(rules: &Ruleset, game: &mut Game, city: CityId, amount: i32) -> Result<(), String> {
     add_credit(rules, game, city, amount, None).map(|_| ())
@@ -429,12 +438,21 @@ fn add_credit(
     game: &mut Game,
     city: CityId,
     base: i32,
-    work: Option<(i32, i64)>,
+    mut work: Option<(i32, i64)>,
 ) -> Result<i32, String> {
     if base < 0 {
         return Err("negative production credit".into());
     }
-    let c = game.cities.get(city).ok_or("unknown production city")?;
+    let mut c = game.cities.get(city).ok_or("unknown production city")?;
+    if c.production
+        .as_ref()
+        .is_some_and(|item| contaminated_building_repair(game, item))
+    {
+        retire_active(rules, game, city);
+        super::advance_queue(rules, game, city);
+        work = work.map(|(raw, _)| (raw, crate::query::production_percent(rules, game, city)));
+        c = game.cities.get(city).unwrap();
+    }
     if c.production
         .as_ref()
         .is_some_and(|p| crate::fortifications::recovery(rules, p))

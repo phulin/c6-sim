@@ -670,7 +670,10 @@ fn settle_cities(
         };
         let previous_order = c.production.clone();
         crate::fortifications::reconcile_recovery(rules, game, id);
-        if crate::production::blocked_project_order(rules, game, id) {
+        let contaminated_repair = previous_order
+            .as_ref()
+            .is_some_and(|item| crate::production::contaminated_building_repair(game, item));
+        if contaminated_repair || crate::production::blocked_project_order(rules, game, id) {
             crate::production::retire_active(rules, game, id);
             events.push(format!("City {} production became unavailable", id.0));
         }
@@ -691,9 +694,10 @@ fn settle_cities(
         let recovering = opening_order
             .as_ref()
             .is_some_and(|item| crate::fortifications::recovery(rules, item));
-        if opening_order
+        if (opening_order
             .as_ref()
             .is_some_and(|item| !crate::production::continuous(rules, item))
+            || contaminated_repair && opening_order.is_none())
             && (!recovering || crate::fortifications::recovery_gate(rules, game, id).is_ok())
         {
             let percent = query::production_percent(rules, game, id);
