@@ -53,17 +53,6 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     let actor = sim.game.active_player;
-    if let Some(command) = sim
-        .player_view()
-        .unwrap()
-        .action_space()
-        .unwrap()
-        .representative_commands()
-        .into_iter()
-        .find(|c| matches!(c, Command::SetPolicies { .. }))
-    {
-        sim.execute(actor, command).unwrap();
-    }
     let command = sim
         .player_view()
         .unwrap()
@@ -84,7 +73,6 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
         },
     )
     .unwrap();
-    sim.game.players.get_mut(actor).unwrap().policies.clear();
     (rules, sim.game, city)
 }
 
