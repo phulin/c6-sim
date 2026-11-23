@@ -679,6 +679,7 @@ fn city_peace_deal_excludes_hostile_visitors_only_on_transferred_plots() {
         path_index: 1,
         returning: false,
         elapsed_turns: 1,
+        started_turn: None,
     });
     let spy = deal_unit(&mut game, third_party, 9, "spy");
     game.systems.espionage.spies.insert(

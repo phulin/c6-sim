@@ -1618,6 +1618,7 @@ fn active_trader_and_unit_with_pending_apostle_choice_cannot_be_disbanded() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     });
     let before = sim.snapshot_json().unwrap();
     assert!(

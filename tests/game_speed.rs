@@ -107,6 +107,7 @@ fn an_existing_speed_aware_clock_uses_the_scale_once() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     };
     // Two turns per journey. The Ancient minimum at 300% is 61 turns.
     assert_eq!(trade::remaining_turns(&game, &route), 62);

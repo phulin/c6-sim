@@ -1299,6 +1299,7 @@ fn nuclear_launch_settles_direct_wars_and_uses_the_original_blast_footprint() {
         path_index: 2,
         returning: false,
         elapsed_turns: 2,
+        started_turn: None,
     });
     let give = diplomacy::Terms::default();
     let receive = diplomacy::Terms {

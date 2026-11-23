@@ -394,6 +394,7 @@ mod tests {
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
+            started_turn: None,
         });
 
         let mut changes = CitizenChanges::default();
@@ -480,6 +481,7 @@ mod tests {
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
+            started_turn: None,
         });
         reconcile(&rules, &mut game);
         assert_eq!(

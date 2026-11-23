@@ -346,12 +346,24 @@ fn preview_hides_foreign_infrastructure_and_marks_incomplete() {
 #[test]
 fn normal_pillage_repair_permanence_and_city_transfer() {
     use c6_sim::{
+        city_economy,
         engine::{Command, Simulator},
         tactics::{self, PillageTarget},
     };
     use std::sync::Arc;
     let (r, mut g, _, b, u, nau) = fixture();
     g.cities.get_mut(b).unwrap().amenities_bonus = 1;
+    city_economy::apply(
+        &r,
+        &mut g,
+        PlayerId(1),
+        city_economy::Command::LockTile {
+            city: b,
+            plot: PlotId(6),
+            locked: true,
+        },
+    );
+    assert_eq!(city_economy::citizen_tiles(&r, &g, b), [PlotId(6)]);
     let host_before = c6_sim::query::city_yields(&r, &g, b);
     build(&r, &mut g, nau, 6);
     let host_after = c6_sim::query::city_yields(&r, &g, b);

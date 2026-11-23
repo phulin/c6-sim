@@ -1849,6 +1849,7 @@ fn checked_war_declaration_expels_only_the_aggressors_nonexempt_surface_units() 
         path_index: 1,
         returning: false,
         elapsed_turns: 1,
+        started_turn: None,
     });
     let prepared = game.units.get_mut(warrior).unwrap();
     prepared.fortified = true;

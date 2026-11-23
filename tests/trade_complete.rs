@@ -114,6 +114,11 @@ fn start(r: &Ruleset, g: &mut Game, u: UnitId, b: CityId) -> TradeRouteId {
     trade::apply(r, g, PlayerId(0), c);
     g.trade_routes.iter().next().unwrap().0
 }
+fn advance_trade_turn(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    game.turn += 1;
+    trade::on_player_turn(rules, game, actor);
+}
+
 #[test]
 fn live_trader_moves_builds_roads_and_returns_same_id() {
     let (r, mut g, a, b, u) = fixture(5);
@@ -139,7 +144,7 @@ fn live_trader_moves_builds_roads_and_returns_same_id() {
     assert!(!trade::has_post(&g, b, PlayerId(0)));
     assert!(trade::is_active_trader(&g, u));
     for _ in 1..24 {
-        trade::on_player_turn(&r, &mut g, PlayerId(0));
+        advance_trade_turn(&r, &mut g, PlayerId(0));
     }
     assert!(!g.trade_routes.contains(id));
     assert!(trade::has_post(&g, a, PlayerId(0)));
@@ -501,11 +506,11 @@ fn posts_extend_range_and_expiry_waits_for_home() {
         0
     );
     for _ in 0..46 {
-        trade::on_player_turn(&r, &mut g, PlayerId(0));
+        advance_trade_turn(&r, &mut g, PlayerId(0));
     }
     assert!(g.trade_routes.contains(id));
     assert!(!trade::has_post(&g, b, PlayerId(0)));
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    advance_trade_turn(&r, &mut g, PlayerId(0));
     assert!(!g.trade_routes.contains(id));
     assert_eq!(g.units.get(u).unwrap().plot, PlotId(0));
 }
@@ -679,16 +684,17 @@ fn city_transfer_recalls_trader_and_releases_owner_bound_state() {
 #[test]
 fn active_snapshot_roundtrip_preserves_unit_path_progress() {
     let (r, mut g, _, b, u) = fixture(5);
-    start(&r, &mut g, u, b);
+    let route = start(&r, &mut g, u, b);
     for _ in 0..6 {
-        trade::on_player_turn(&r, &mut g, PlayerId(0));
+        advance_trade_turn(&r, &mut g, PlayerId(0));
     }
     let mut restored: Game = serde_json::from_slice(&serde_json::to_vec(&g).unwrap()).unwrap();
     trade::validate_state(&restored).unwrap();
-    for _ in 0..18 {
-        trade::on_player_turn(&r, &mut restored, PlayerId(0));
-        trade::on_player_turn(&r, &mut g, PlayerId(0));
+    for _ in 0..17 {
+        advance_trade_turn(&r, &mut restored, PlayerId(0));
+        advance_trade_turn(&r, &mut g, PlayerId(0));
     }
+    assert!(!restored.trade_routes.contains(route));
     assert_eq!(
         serde_json::to_value(restored).unwrap(),
         serde_json::to_value(g).unwrap()
@@ -1231,7 +1237,7 @@ fn world_era_extends_running_route() {
     let (r, mut g, _, b, u) = fixture(5);
     let id = start(&r, &mut g, u, b);
     for _ in 1..16 {
-        trade::on_player_turn(&r, &mut g, PlayerId(0));
+        advance_trade_turn(&r, &mut g, PlayerId(0));
     }
     g.world.era = Era::Medieval;
     assert_eq!(
@@ -1239,12 +1245,91 @@ fn world_era_extends_running_route() {
         16
     );
     for _ in 0..15 {
-        trade::on_player_turn(&r, &mut g, PlayerId(0));
+        advance_trade_turn(&r, &mut g, PlayerId(0));
     }
     assert!(g.trade_routes.contains(id));
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    advance_trade_turn(&r, &mut g, PlayerId(0));
     assert!(!g.trade_routes.contains(id));
 }
+
+#[test]
+fn delayed_foreign_route_uses_its_saved_launch_turn_and_establishes_owner_posts_on_return() {
+    let (rules, mut game, origin, _, trader) = fixture(6);
+    let (owner, host) = (PlayerId(0), PlayerId(1));
+    let destination_plot = PlotId(4);
+    let destination = city(&mut game, host, destination_plot);
+    let remembered = game.board.get(destination_plot).unwrap().clone();
+    game.players
+        .get_mut(owner)
+        .unwrap()
+        .known_plots
+        .insert(destination_plot, remembered);
+    let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
+    let start_turn = sim.game.turn;
+    let orders = trade_order(Command::Establish {
+        trader,
+        destination,
+    });
+    assert_eq!(
+        trade::preview(&sim.rules, &sim.game, owner, trader, destination)
+            .unwrap()
+            .duration,
+        24
+    );
+    sim.execute(owner, orders).unwrap();
+    let route_id = trade::unit_route(&sim.game, trader).unwrap();
+    for _ in 0..4 {
+        next_activation(&mut sim, owner);
+    }
+    let route = sim.game.trade_routes.get(route_id).unwrap();
+    assert_eq!(route.started_turn, Some(start_turn));
+    assert_eq!(route.elapsed_turns, 4);
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, destination_plot);
+    for endpoint in [origin, destination] {
+        assert!(!trade::has_post(&sim.game, endpoint, owner));
+    }
+
+    let mut interrupted = sim.game.clone();
+    trade::cancel(&mut interrupted, route_id);
+    assert!(!interrupted.trade_routes.contains(route_id));
+    for endpoint in [origin, destination] {
+        assert!(!trade::has_post(&interrupted, endpoint, owner));
+    }
+
+    // Resume after a gap in movement. The fourth close is the first return
+    // and reaches the 20-turn Ancient deadline with only eight steps taken.
+    sim.game.turn = start_turn + 17;
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut replay = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    assert_eq!(replay.snapshot_json().unwrap(), snapshot);
+    let remaining = |sim: &Simulator| {
+        sim.player_view()
+            .unwrap()
+            .trade_routes()
+            .find(|route| route.id == route_id)
+            .unwrap()
+            .owned
+            .unwrap()
+            .remaining_turns
+    };
+    for moves in (1..=4).rev() {
+        assert_eq!(remaining(&sim), moves);
+        next_activation(&mut sim, owner);
+        next_activation(&mut replay, owner);
+        assert_eq!(
+            sim.snapshot_json().unwrap(),
+            replay.snapshot_json().unwrap()
+        );
+    }
+    assert_eq!(sim.game.turn, start_turn + 21);
+    assert!(!sim.game.trade_routes.contains(route_id));
+    assert_eq!(sim.game.units.get(trader).unwrap().plot, PlotId(0));
+    for endpoint in [origin, destination] {
+        assert!(trade::has_post(&sim.game, endpoint, owner));
+        assert!(!trade::has_post(&sim.game, endpoint, host));
+    }
+}
+
 #[test]
 fn foreign_views_never_include_an_itinerary() {
     let (rules, mut game, origin, destination, trader) = fixture(5);
@@ -1428,9 +1513,31 @@ fn district_gold_alone_receives_transport_multiplier() {
 #[test]
 fn malformed_snapshot_cannot_detach_trader_from_route() {
     let (r, mut g, _, b, u) = fixture(5);
-    start(&r, &mut g, u, b);
+    let route = start(&r, &mut g, u, b);
+    let mut future = g.clone();
+    future.trade_routes.get_mut(route).unwrap().started_turn = Some(future.turn + 1);
+    assert!(trade::validate_state(&future).is_err());
     g.units.get_mut(u).unwrap().plot = PlotId(2);
     assert!(trade::validate_state(&g).is_err());
+}
+
+#[test]
+fn legacy_route_without_a_launch_turn_still_finishes_from_movement_progress() {
+    let (rules, mut game, _, destination, trader) = fixture(5);
+    let owner = PlayerId(0);
+    let id = start(&rules, &mut game, trader, destination);
+    game.trade_routes.get_mut(id).unwrap().started_turn = None;
+    let mut game: Game = serde_json::from_slice(&serde_json::to_vec(&game).unwrap()).unwrap();
+    trade::validate_state(&game).unwrap();
+    assert_eq!(game.trade_routes.get(id).unwrap().started_turn, None);
+    let turn = game.turn;
+    for _ in 1..23 {
+        trade::on_player_turn(&rules, &mut game, owner);
+    }
+    assert!(game.trade_routes.contains(id));
+    trade::on_player_turn(&rules, &mut game, owner);
+    assert!(!game.trade_routes.contains(id));
+    assert_eq!(game.turn, turn);
 }
 #[test]
 fn captured_origin_recalls_to_another_city_and_preserves_its_posts() {
@@ -2130,6 +2237,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     plot.district = Some(site);
     plot.owner = Some(actor);
     game.board.get_mut(PlotId(2)).unwrap().road = c6_sim::RouteTier::Railroad;
+    c6_sim::city_economy::assign_citizens(&rules, &mut game, origin);
 
     let quote_gold = |game: &Game, destination| {
         trade::preview(&rules, game, actor, trader, destination)
@@ -2184,6 +2292,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     );
 
     game.districts.get_mut(site).unwrap().pillaged = true;
+    c6_sim::city_economy::assign_citizens(&rules, &mut game, origin);
     assert_eq!(route_gold(&game), international_base);
     assert_eq!(
         c6_sim::city_economy::specialist_yields(&rules, &game, origin),
@@ -2199,6 +2308,7 @@ fn religious_community_pays_live_gold_on_international_routes_from_its_city() {
     let district = game.districts.get_mut(site).unwrap();
     district.pillaged = false;
     district.buildings.set_pillaged("stave_church", false);
+    c6_sim::city_economy::assign_citizens(&rules, &mut game, origin);
     assert_eq!(route_gold(&game), international_base + 600);
     assert_eq!(city_gold(&game), before + route_gold(&game));
 }
@@ -3012,10 +3122,10 @@ fn nonstandard_speed_scales_duration_before_round_trip_completion() {
         15
     );
     for _ in 0..14 {
-        trade::on_player_turn(&r, &mut g, PlayerId(0));
+        advance_trade_turn(&r, &mut g, PlayerId(0));
     }
     assert!(g.trade_routes.contains(id));
-    trade::on_player_turn(&r, &mut g, PlayerId(0));
+    advance_trade_turn(&r, &mut g, PlayerId(0));
     assert!(!g.trade_routes.contains(id));
 }
 

@@ -150,6 +150,7 @@ fn route(g: &mut Game, a: CityId, b: CityId, trader: UnitId) -> TradeRouteId {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     })
 }
 #[test]

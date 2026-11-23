@@ -315,6 +315,7 @@ fn route_outgoing_bonus_reaches_city_income_without_destination_reward() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     };
     let raw = trade::route_yields(&r, &g, &route);
     g.trade_routes.insert(route.clone());

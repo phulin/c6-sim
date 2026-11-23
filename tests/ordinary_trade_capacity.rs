@@ -670,6 +670,7 @@ fn capacity_loss_preserves_routes_and_roundtrips_without_auto_decisions() {
         },
     )
     .unwrap();
+    c6_sim::city_economy::assign_citizens(&r, &mut g, c);
     let before = serde_json::to_value(&g).unwrap();
     let sim = Simulator {
         rules: r.clone().into(),
@@ -678,6 +679,7 @@ fn capacity_loss_preserves_routes_and_roundtrips_without_auto_decisions() {
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(r.clone().into(), &snapshot).unwrap();
     assert_eq!(before, serde_json::to_value(&restored.game).unwrap());
+    restored.game.turn += 1;
     trade::on_player_turn(&r, &mut restored.game, PlayerId(0));
     assert_eq!(restored.game.trade_routes.len(), 2);
     assert!(

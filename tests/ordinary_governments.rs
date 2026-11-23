@@ -1078,6 +1078,7 @@ fn installed_trade_alliance_influence_and_gpp_clauses_remove_without_fallback() 
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     };
     s.game.trade_routes.insert(route.clone());
     let ordinary = c6_sim::trade::route_yields(&s.rules, &s.game, &route);

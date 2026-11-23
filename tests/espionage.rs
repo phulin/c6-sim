@@ -626,6 +626,7 @@ fn outgoing_route(sim: &mut Simulator, origin: CityId, destination: CityId) -> T
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     })
 }
 

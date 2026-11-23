@@ -266,6 +266,7 @@ fn raj_trade_route_gold_does_not_require_suzerainty() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     };
     let base = trade::route_yields(&s.rules, &s.game, &route);
     assert!(base.gold > 0);

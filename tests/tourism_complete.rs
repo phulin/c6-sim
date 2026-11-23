@@ -268,6 +268,7 @@ fn tourism_cards_apply_to_great_work_sources_and_qualifying_outbound_routes() {
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
+            started_turn: None,
         });
         assert_eq!(
             culture::tourism_to(&sim.rules, game, actor, target),

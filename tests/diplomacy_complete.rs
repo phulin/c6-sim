@@ -462,6 +462,7 @@ fn missions_are_pending_and_participant_views_exclude_other_deals() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     });
     assert_eq!(d::diplomatic_visibility(&g, observer, target), 2);
     assert_eq!(d::diplomatic_visibility(&g, target, observer), 0);

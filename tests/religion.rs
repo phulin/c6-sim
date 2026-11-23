@@ -992,6 +992,7 @@ fn holy_site_prayers_boost_only_the_active_city_source() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     });
     let pressure_at_target = |mut game: Game| {
         religion::on_player_turn(&rules, &mut game, PlayerId(0));

@@ -672,6 +672,7 @@ fn treaty_favor_and_sovereignty_affect_real_upkeep_routes_and_unique_bonuses() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     };
     let before = c6_sim::trade::route_yields(&rules, &game, &route);
     enact(

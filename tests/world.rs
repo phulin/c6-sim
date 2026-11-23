@@ -486,6 +486,7 @@ fn completed_trade_routes_stop_income_and_keep_the_live_trader() {
         path_index: 1,
         returning: true,
         elapsed_turns: 23,
+        started_turn: None,
     });
     let expected =
         c6_sim::trade::route_yields(&rules, &game, game.trade_routes.get(route).unwrap());

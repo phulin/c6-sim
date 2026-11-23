@@ -144,6 +144,7 @@ fn current_alliance_changes_both_route_endpoints_and_expires() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     };
     game.trade_routes.insert(route.clone());
     let before_a = query::city_yields(&rules, &game, origin);

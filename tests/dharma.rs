@@ -282,6 +282,7 @@ fn route_owner_dharma_doubles_both_contributions_in_the_shared_pressure_pipeline
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     });
     let mut ordinary = game.clone();
     let mut ordinary_rules = rules.clone();

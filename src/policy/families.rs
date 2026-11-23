@@ -1460,6 +1460,7 @@ mod tests {
             path_index: 0,
             returning: false,
             elapsed_turns: 1,
+            started_turn: None,
         });
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let raid = Command::System(SystemCommand::Tactics(

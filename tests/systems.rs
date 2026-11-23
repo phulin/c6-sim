@@ -712,6 +712,7 @@ fn returning_trade_fixture(
         path_index: 1,
         returning: true,
         elapsed_turns: 23,
+        started_turn: None,
     });
     (route, trader)
 }

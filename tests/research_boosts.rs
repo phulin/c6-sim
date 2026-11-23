@@ -367,6 +367,7 @@ fn eligibility_uses_cross_player_facts_and_preserves_catalog_order() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     });
     let ironclad = g.units.insert(Unit {
         owner: actor,

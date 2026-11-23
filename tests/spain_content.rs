@@ -185,6 +185,7 @@ fn treasure_fleet_final_routes_baseline_tripled_domestic_and_international() {
                 path_index: 0,
                 returning: false,
                 elapsed_turns: 0,
+                started_turn: None,
             };
             let with = trade::route_yields(&r, &g, &route);
             let capacity = query::trade_capacity(&r, &g, A);

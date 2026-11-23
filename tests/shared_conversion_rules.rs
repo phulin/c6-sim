@@ -1407,6 +1407,7 @@ fn passive_trade_pressure_crosses_city_range_on_each_founder_activation() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     });
 
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();

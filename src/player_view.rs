@@ -1716,6 +1716,7 @@ mod tests {
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
+            started_turn: None,
         });
         assert!(assert_worker_options(&sim, worker).is_empty());
         assert!(!sim.player_view().unwrap().allows(&command(worker)).unwrap());
@@ -1987,6 +1988,7 @@ mod tests {
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
+            started_turn: None,
         });
         crate::visibility::refresh_visibility(&sim.rules, &mut sim.game);
         let raid = |target| TacticalCommand::CoastalRaid {
@@ -2395,6 +2397,7 @@ mod tests {
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
+            started_turn: None,
         });
         assert_upgrade_option(&sim, unit, false);
         sim.game.trade_routes = Default::default();
@@ -2792,6 +2795,7 @@ mod tests {
             path_index: 0,
             returning: false,
             elapsed_turns: 0,
+            started_turn: None,
         });
         let view = sim.player_view().unwrap();
         for unit in [trader, foreign, UnitId(u32::MAX)] {

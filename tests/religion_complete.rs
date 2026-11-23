@@ -381,6 +381,7 @@ fn secular_pressure_births_deaths_trade_and_holy_city_sources() {
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     });
     let pressure_at_destination = |mut game: Game| {
         religion::on_player_turn(&r, &mut game, PlayerId(0));

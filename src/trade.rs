@@ -80,6 +80,9 @@ pub struct TradeRoute {
     pub path_index: usize,
     pub returning: bool,
     pub elapsed_turns: u32,
+    /// The stock route's launch turn. Older saves count movement steps instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_turn: Option<u32>,
 }
 impl TradeRoute {
     /// Eligibility for a live route or an idle Trader's preview.
@@ -363,6 +366,7 @@ pub(crate) fn apply_plan(
                 path_index: 0,
                 returning: false,
                 elapsed_turns: 0,
+                started_turn: (rules.id == crate::content::STOCK_RULESET_ID).then_some(game.turn),
             });
             crate::engine::emit_game_event(
                 game,
@@ -457,7 +461,12 @@ fn advance_owner_routes(
     let mut events = Vec::new();
     for id in ids {
         let launched = game.systems.trade.launched_this_activation.remove(&id);
-        if !(launched && skip_launch) {
+        if launched && skip_launch {
+            let route = game.trade_routes.get(id).unwrap();
+            if route.started_turn.is_some() && route.is_operating(game) {
+                events.extend(complete_route_if_ready(rules, game, id));
+            }
+        } else {
             events.extend(advance_route(rules, game, id));
         }
     }
@@ -544,42 +553,68 @@ fn advance_route(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<S
     if r.path_index == r.path.len() - 1 {
         r.returning = true;
     }
-    if r.path_index == 0 {
+    let returned = r.path_index == 0;
+    if returned {
         r.returning = false;
-        if r.elapsed_turns >= minimum_duration(game)
-            && game
-                .cities
-                .get(r.origin)
-                .is_some_and(|city| city.plot == plot)
-        {
-            for city in [r.origin, r.destination] {
-                establish_post(rules, game, city, actor);
-            }
-            crate::environment::historic_moment(
-                game,
-                actor,
-                crate::environment::HistoricMoment::TradeCompleted {
-                    route: u64::from(id.0),
-                },
-            );
-            remove_route(game, id);
-            return Some("Trade route completed; Trader awaits a destination".into());
-        }
     }
     *game.trade_routes.get_mut(id).unwrap() = r;
-    None
+    if returned {
+        complete_route_if_ready(rules, game, id)
+    } else {
+        None
+    }
 }
+
+fn complete_route_if_ready(rules: &Ruleset, game: &mut Game, id: TradeRouteId) -> Option<String> {
+    let route = game.trade_routes.get(id)?;
+    if route_age(game, route) < minimum_age(game)
+        || game.cities.get(route.origin)?.plot != game.units.get(route.trader)?.plot
+    {
+        return None;
+    }
+    let route = remove_route(game, id).expect("the completed Trade Route exists");
+    for city in [route.origin, route.destination] {
+        establish_post(rules, game, city, route.owner);
+    }
+    crate::environment::historic_moment(
+        game,
+        route.owner,
+        crate::environment::HistoricMoment::TradeCompleted {
+            route: u64::from(id.0),
+        },
+    );
+    Some("Trade route completed; Trader awaits a destination".into())
+}
+
 pub fn remaining_turns(game: &Game, route: &TradeRoute) -> u32 {
     let length = route.path.len().saturating_sub(1) as u32;
     if length == 0 {
         return 0;
     }
     let trip = 2 * length;
-    let minimum = minimum_duration(game);
-    let target = minimum.div_ceil(trip) * trip;
-    target.saturating_sub(route.elapsed_turns)
+    let minimum = minimum_age(game);
+    if let Some(started_turn) = route.started_turn {
+        // The launch move already happened. The next movement is next turn
+        // on launch, and on the current turn at a later owner closing.
+        let age = game.turn.saturating_sub(started_turn);
+        let first_eligible_step = minimum.saturating_sub(age) + u32::from(age != 0);
+        let progress = route.elapsed_turns % trip;
+        let next_return = (progress + first_eligible_step).div_ceil(trip) * trip;
+        next_return - progress
+    } else {
+        let target = (minimum + 1).div_ceil(trip) * trip;
+        target.saturating_sub(route.elapsed_turns)
+    }
 }
-fn minimum_duration(game: &Game) -> u32 {
+
+fn route_age(game: &Game, route: &TradeRoute) -> u32 {
+    route.started_turn.map_or_else(
+        || route.elapsed_turns.saturating_sub(1),
+        |started_turn| game.turn.saturating_sub(started_turn),
+    )
+}
+
+fn minimum_age(game: &Game) -> u32 {
     let era_delta = match game.world.era {
         Era::Ancient | Era::Classical => 0,
         Era::Medieval | Era::Renaissance => 10,
@@ -588,8 +623,7 @@ fn minimum_duration(game: &Game) -> u32 {
     };
     let speed = u64::from(crate::environment::speed_percent(game));
     let turn_delta = (20 * speed / 100 + era_delta * speed / 100).max(1);
-    // Count the command turn's move in addition to the elapsed-turn threshold.
-    1 + u32::try_from(turn_delta).expect("trade duration fits in u32")
+    u32::try_from(turn_delta).expect("trade duration fits in u32")
 }
 pub fn validate_state(game: &Game) -> Result<(), String> {
     for id in &game.systems.trade.launched_this_activation {
@@ -610,6 +644,9 @@ pub fn validate_state(game: &Game) -> Result<(), String> {
     let mut pairs = BTreeSet::new();
     for (_, r) in game.trade_routes.iter() {
         let u = game.units.get(r.trader).ok_or("route Trader missing")?;
+        if r.started_turn.is_some_and(|turn| turn > game.turn) {
+            return Err("trade route starts after the current turn".into());
+        }
         if r.path.len() < 2 || r.path_index >= r.path.len() {
             return Err("invalid trade route path/progress".into());
         }
@@ -1072,6 +1109,7 @@ pub fn preview(
         path_index: 0,
         returning: false,
         elapsed_turns: 0,
+        started_turn: None,
     };
     let (route_yields, yields_complete) =
         yields::route_yields_for_viewer(rules, game, &route, Some(actor));
