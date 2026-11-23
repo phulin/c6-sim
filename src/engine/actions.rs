@@ -1971,6 +1971,68 @@ pub(super) fn spawn_unit_with_origin(
     }
     id
 }
+fn melee_remove_exposed_support(
+    rules: &Ruleset,
+    game: &mut Game,
+    id: UnitId,
+    target: UnitId,
+    events: &mut Vec<String>,
+) {
+    let to = {
+        let defender = game.units.get_mut(target).unwrap();
+        if defender.standing_order.automates_movement() {
+            defender.resume_attention();
+        }
+        defender.plot
+    };
+    // A validated melee attack has positive attacking strength. Its outgoing roll
+    // is generated before the noncombat defeat.
+    crate::tactics::roll_damage_base(&mut game.rng.gameplay);
+    let (actor, from) = {
+        let attacker = game.units.get_mut(id).unwrap();
+        attacker.fortified = false;
+        attacker.fortified_turns = 0;
+        if attacker.standing_order.automates_movement() {
+            attacker.resume_attention();
+        }
+        (attacker.owner, attacker.plot)
+    };
+    let killer = super::defeat::Killer::attack(game, id);
+    game.units.get_mut(target).unwrap().hp = 0;
+    super::defeat::resolve(rules, game, target, &killer, events);
+    events.push(format!("Unit {} defeated Support unit {}", id.0, target.0));
+
+    // Traders, spies and religious units use separate map layers.
+    if game.units.iter().any(|(other, unit)| {
+        unit.plot == to
+            && unit.hp > 0
+            && unit.kind != "spy"
+            && !crate::trade::is_trader(&unit.kind)
+            && rules.units[unit.kind.as_str()].class != crate::rules::UnitClass::Religious
+            && game
+                .players
+                .get(unit.owner)
+                .is_some_and(|owner| owner.alive)
+            && query::at_war(game, actor, unit.owner)
+            && crate::visibility::unit_visible(rules, game, actor, other)
+    }) {
+        return;
+    }
+    // The defeat is complete. Advance only if the ordinary step can be made.
+    if let Ok(plan @ query::movement::StepPlan::Move { .. }) =
+        query::movement::prepare_step(rules, game, id, to)
+    {
+        apply_move(
+            rules,
+            game,
+            actor,
+            &MovementAttempt { unit: id, from, to },
+            plan,
+            events,
+        );
+    }
+}
+
 fn combat(
     rules: &Ruleset,
     game: &mut Game,
@@ -1980,7 +2042,23 @@ fn combat(
     city_defeat: Option<CityDefeat>,
     events: &mut Vec<String>,
 ) {
-    let attacker = game.units.get(id).unwrap().clone();
+    let attacker = game.units.get(id).unwrap();
+    let attacker_def = &rules.units[attacker.kind.as_str()];
+    if method == crate::tactics::AttackMethod::Melee
+        && attacker_def.domain == Domain::Land
+        && let AttackTarget::Unit(target) = target
+    {
+        let defender = game.units.get(target).unwrap();
+        let definition = &rules.units[defender.kind.as_str()];
+        if definition.formation_class() == crate::rules::FormationClass::Support
+            && !super::combat_context::has_physical_combat_strength(game, defender, definition)
+        {
+            melee_remove_exposed_support(rules, game, id, target, events);
+            return;
+        }
+    }
+
+    let attacker = attacker.clone();
     // Retain the original relationship and budget before any encounter effects.
     let advancing_escort: Vec<_> = crate::tactics::movement_participants(game, id)
         .skip(1)
@@ -2025,7 +2103,6 @@ fn combat(
     if let Some(enemy) = opponent {
         attack += super::combat_context::class_modifier(rules, game, id, enemy);
     }
-    let attacker_def = &rules.units[attacker.kind.as_str()];
     let defender_domain = defender
         .as_ref()
         .map(|unit| rules.units[unit.kind.as_str()].domain);

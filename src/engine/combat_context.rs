@@ -66,13 +66,7 @@ fn base_melee(game: &Game, unit: &Unit, definition: &UnitDef) -> i32 {
     crate::diplomacy::unit_melee_override(game, &unit.kind, unit.owner).unwrap_or(definition.melee)
 }
 
-fn contributes_to_adjacency(rules: &Ruleset, game: &Game, unit: &Unit, flanking: bool) -> bool {
-    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
-        return false;
-    };
-    if flanking && (unit.embarked || definition.domain == Domain::Air) {
-        return false;
-    }
+pub(super) fn has_physical_combat_strength(game: &Game, unit: &Unit, definition: &UnitDef) -> bool {
     // Every owner era gives embarked military formations positive melee strength.
     let embarked_melee = unit.embarked
         && !matches!(
@@ -83,6 +77,16 @@ fn contributes_to_adjacency(rules: &Ruleset, game: &Game, unit: &Unit, flanking:
         || base_melee(game, unit, definition) > 0
         || definition.ranged > 0
         || definition.bombard > 0
+}
+
+fn contributes_to_adjacency(rules: &Ruleset, game: &Game, unit: &Unit, flanking: bool) -> bool {
+    let Some(definition) = rules.units.get(unit.kind.as_str()) else {
+        return false;
+    };
+    if flanking && (unit.embarked || definition.domain == Domain::Air) {
+        return false;
+    }
+    has_physical_combat_strength(game, unit, definition)
 }
 
 /// Military Tradition unlocks +2 per eligible neighboring unit in ordinary melee.

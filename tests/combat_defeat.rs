@@ -274,28 +274,198 @@ fn city_retaliation_uses_city_owner_and_no_unit_capture_policy() {
     assert_eq!(s.game.rng, expected);
 }
 #[test]
-fn support_melee_is_nonretaliatory_and_movement_destruction_uses_same_event() {
-    for movement in [false, true] {
-        let (r, mut g) = fixture();
-        let to = g.board.neighbors(PlotId(0))[0];
-        let a = unit(&mut g, 0, "warrior", PlotId(0), 100);
-        let b = unit(&mut g, 1, "battering_ram", to, 100);
+fn exposed_support_melee_rolls_once_and_advances_at_ordinary_movement_cost() {
+    for (kind, authored) in [
+        ("battering_ram", false),
+        ("anti_air_gun", false),
+        ("medic", true),
+    ] {
+        let (mut r, mut g) = fixture();
+        if authored {
+            let definition = r.units.get_mut(kind).unwrap();
+            definition.class = c6_sim::rules::UnitClass::Ranged;
+            definition.formation_class = Some(c6_sim::rules::FormationClass::Support);
+        }
+        let from = PlotId(0);
+        let to = g.board.neighbors(from)[0];
+        g.board.get_mut(to).unwrap().hills = true;
+        let a = unit(&mut g, 0, "warrior", from, 53);
+        let b = unit(&mut g, 1, kind, to, 100);
         let moment = g.systems.environment.next_moment_event;
-        let rng = g.rng.clone();
+        let weariness = g.systems.diplomacy.weariness_by_war.clone();
+        let mut rng = g.rng.clone();
+        rng.gameplay.below(12);
         let mut s = sim(r, g);
-        let command = if movement {
-            Command::MoveUnit { unit: a, to }
-        } else {
-            attack(&s, a, b)
-        };
+        let command = attack(&s, a, b);
         execute(&mut s, command);
+
         assert_clean(&s.game, b);
-        assert_eq!(s.game.units.get(a).unwrap().hp, 100);
-        assert_eq!(s.game.units.get(a).unwrap().plot, to);
+        let attacker = s.game.units.get(a).unwrap();
+        assert_eq!(attacker.hp, 53);
+        assert_eq!(attacker.plot, to);
+        assert_eq!(attacker.movement, c6_sim::MovementPoints::from_whole(8));
+        assert_eq!(attacker.attacks_remaining, 1);
+        assert_eq!(attacker.experience, 0);
+        assert_eq!(attacker.activity, UnitActivity::Active);
+        assert_eq!(s.game.systems.diplomacy.weariness_by_war, weariness);
         assert_eq!(s.game.systems.environment.next_moment_event, moment + 1);
         assert_eq!(kill_count(&s.game, 0, "warrior"), 1);
         assert_eq!(s.game.rng, rng);
     }
+}
+#[test]
+fn exposed_support_melee_resolves_defeat_even_when_advance_is_blocked() {
+    for (blocker_owner, blocker_kind) in [(1, "builder"), (0, "warrior")] {
+        let (r, mut g) = fixture();
+        let from = PlotId(0);
+        let to = g.board.neighbors(from)[0];
+        let a = unit(&mut g, 0, "warrior", from, 53);
+        let b = unit(&mut g, 1, "medic", to, 100);
+        let blocker = unit(&mut g, blocker_owner, blocker_kind, to, 100);
+        let attacker = g.units.get_mut(a).unwrap();
+        attacker.fortified = true;
+        attacker.fortified_turns = 2;
+        if blocker_owner == 0 {
+            attacker.standing_order = StandingOrder::AutomateExploration;
+        }
+        let mut rng = g.rng.clone();
+        rng.gameplay.below(12);
+        let mut s = sim(r, g);
+        let command = attack(&s, a, b);
+        let report = s.execute(PlayerId(0), command).unwrap();
+
+        assert!(
+            report
+                .events
+                .contains(&format!("Unit {} defeated Support unit {}", a.0, b.0))
+        );
+        assert_clean(&s.game, b);
+        let attacker = s.game.units.get(a).unwrap();
+        assert_eq!(attacker.hp, 53);
+        assert_eq!(attacker.plot, from);
+        assert_eq!(attacker.movement, c6_sim::MovementPoints::from_whole(10));
+        assert_eq!(attacker.attacks_remaining, 1);
+        assert_eq!(attacker.experience, 0);
+        assert_eq!(attacker.activity, UnitActivity::Idle);
+        assert_eq!(attacker.standing_order, StandingOrder::None);
+        assert!(!attacker.fortified);
+        assert_eq!(attacker.fortified_turns, 0);
+        assert_eq!(
+            s.game.units.get(blocker).unwrap().owner,
+            PlayerId(blocker_owner)
+        );
+        assert_eq!(s.game.units.get(blocker).unwrap().hp, 100);
+        assert_eq!(s.game.rng, rng);
+    }
+}
+#[test]
+fn exposed_support_melee_advances_past_units_on_other_map_layers() {
+    let (r, mut g) = fixture();
+    let from = PlotId(0);
+    let to = g.board.neighbors(from)[0];
+    let a = unit(&mut g, 0, "warrior", from, 100);
+    let b = unit(&mut g, 1, "medic", to, 100);
+    let missionary = unit(&mut g, 1, "missionary", to, 100);
+    let trader = unit(&mut g, 1, "trader", to, 100);
+    let mut s = sim(r, g);
+    let command = attack(&s, a, b);
+    execute(&mut s, command);
+
+    assert_clean(&s.game, b);
+    assert_eq!(s.game.units.get(a).unwrap().plot, to);
+    for occupant in [missionary, trader] {
+        assert_eq!(s.game.units.get(occupant).unwrap().plot, to);
+        assert_eq!(s.game.units.get(occupant).unwrap().hp, 100);
+    }
+}
+#[test]
+fn exposed_support_melee_does_not_change_barbarian_outpost_boldness() {
+    use c6_sim::npc::{Camp, CampKind, CampTribeName, CampTribeNameVariant, CampUnit, Role};
+
+    let (r, mut g) = fixture();
+    let barbarian = g.players.insert(Player {
+        kind: PlayerKind::Barbarian,
+        alive: true,
+        ..Player::default()
+    });
+    let from = PlotId(0);
+    let to = g.board.neighbors(from)[0];
+    let camp = PlotId((g.board.plots.len() - 1) as u32);
+    g.world.camps.insert(camp, Camp::default());
+    let npc = &mut g.systems.npc;
+    npc.camp_history.push(camp);
+    npc.camp_tribe_names.insert(
+        0,
+        CampTribeName {
+            kind: CampKind::Land,
+            variant: CampTribeNameVariant::One,
+        },
+    );
+    let scouting = g.world.camps[&camp].scouting.clone();
+    let a = unit(&mut g, 0, "warrior", from, 100);
+    let b = unit(&mut g, barbarian.0, "medic", to, 100);
+    g.systems.npc.units.insert(
+        b,
+        CampUnit {
+            home: camp,
+            role: Role::Guardian,
+        },
+    );
+    let mut s = sim(r, g);
+    let command = attack(&s, a, b);
+    execute(&mut s, command);
+
+    assert_clean(&s.game, b);
+    assert_eq!(s.game.world.camps[&camp].scouting, scouting);
+    assert_eq!(s.game.units.get(a).unwrap().experience, 0);
+}
+#[test]
+fn incidental_support_removal_uses_no_additional_damage_roll() {
+    for ordinary_combat in [false, true] {
+        let (r, mut g) = fixture();
+        let to = g.board.neighbors(PlotId(0))[0];
+        let a = unit(&mut g, 0, "warrior", PlotId(0), 100);
+        let b = unit(&mut g, 1, "battering_ram", to, 100);
+        let mut rng = g.rng.clone();
+        let command = if ordinary_combat {
+            let defender = unit(&mut g, 1, "warrior", to, 1);
+            rng.gameplay.below(12);
+            rng.gameplay.below(12);
+            Command::Attack {
+                attacker: a,
+                target: AttackTarget::Unit(defender),
+                mode: c6_sim::engine::AttackMode::Melee,
+            }
+        } else {
+            Command::MoveUnit { unit: a, to }
+        };
+        let mut s = sim(r, g);
+        execute(&mut s, command);
+
+        assert_clean(&s.game, b);
+        assert_eq!(s.game.units.get(a).unwrap().plot, to);
+        assert_eq!(
+            kill_count(&s.game, 0, "warrior"),
+            if ordinary_combat { 2 } else { 1 }
+        );
+        assert_eq!(s.game.rng, rng);
+    }
+}
+#[test]
+fn physically_armed_authored_support_uses_the_existing_melee_result() {
+    let (mut r, mut g) = fixture();
+    r.units.get_mut("battering_ram").unwrap().ranged = 15;
+    let to = g.board.neighbors(PlotId(0))[0];
+    let a = unit(&mut g, 0, "warrior", PlotId(0), 100);
+    let b = unit(&mut g, 1, "battering_ram", to, 100);
+    let mut s = sim(r, g);
+    let command = attack(&s, a, b);
+    execute(&mut s, command);
+
+    assert_clean(&s.game, b);
+    let attacker = s.game.units.get(a).unwrap();
+    assert_eq!(attacker.attacks_remaining, 0);
+    assert_eq!(attacker.activity, UnitActivity::Attacked);
 }
 #[test]
 fn air_support_damage_is_fixed_and_guard_does_not_bypass_priority_target() {

@@ -457,10 +457,12 @@ fn melee_and_anti_air_strength_gate_support_for_support_formations() {
     for (kind, melee, support) in [("archer", 0, 0), ("archer", 20, 2), ("anti_air_gun", 0, 2)] {
         let (mut r, g, a, b, _) = arena(false, "horseman", kind, true);
         let defender = r.units.get_mut(kind).unwrap();
-        // Isolate formation-based adjacency from the casualty path keyed to UnitClass.
+        // Give the synthetic Support defender a physical attack so its ordinary
+        // melee defense can expose the independent melee and Anti-Air support gates.
         defender.class = UnitClass::Ranged;
         defender.formation_class = Some(FormationClass::Support);
         defender.melee = melee;
+        defender.ranged = defender.ranged.max(1);
 
         let attack_strength = 15;
         r.units.get_mut("horseman").unwrap().melee = attack_strength;
