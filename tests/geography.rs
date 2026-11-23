@@ -9,7 +9,6 @@ use c6_sim::{
     rules::Ruleset,
     setup::{GameConfig, new_game},
     store::Store,
-    tactics,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -195,10 +194,17 @@ fn natural_wonder_discovery_xp_stops_at_a_pending_promotion() {
 
     assert_eq!(g.units.get(scout).unwrap().experience, 45);
     assert!(g.systems.geography.knowledge[&p].wonders.contains(&id));
-    let commands = tactics::legal_commands(&r, &g, p);
-    assert!(commands.iter().any(
-        |command| matches!(command, tactics::Command::Promote { unit, .. } if *unit == scout)
-    ));
+    let sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .promotion_options(scout)
+            .next()
+            .is_some()
+    );
 }
 
 #[test]

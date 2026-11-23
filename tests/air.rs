@@ -5,6 +5,7 @@ mod legacy_fortifications;
 #[path = "support/owner_activation.rs"]
 mod owner_activation;
 use c6_sim::{
+    action_space::{ActionFamily, Availability},
     air::{self, Base, Command, Device, Launcher, Target},
     content::stock_ruleset,
     diplomacy,
@@ -331,32 +332,37 @@ fn patrol_intercepts_and_queries_preserve_rng() {
     air::validate(&r, &g, PlayerId(1), &c).unwrap();
     air::apply(&r, &mut g, PlayerId(1), c);
     g.units.get_mut(bomber).unwrap().hp = 1;
-    let before = g.rng.clone();
-    let commands = air::legal_commands(&r, &g, PlayerId(0));
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let before = sim.game.rng.clone();
+    let commands = air_orders(&sim, bomber);
     assert!(commands.contains(&Command::Strike {
         unit: bomber,
         target: Target::Unit(target)
     }));
-    assert_eq!(before, g.rng);
+    assert_eq!(before, sim.game.rng);
     act(
-        &r,
-        &mut g,
+        &sim.rules,
+        &mut sim.game,
         Command::Strike {
             unit: bomber,
             target: Target::Unit(target),
         },
     );
-    assert_ne!(before.gameplay, g.rng.gameplay);
-    assert_eq!(before.map, g.rng.map);
-    assert_eq!(before.policy, g.rng.policy);
+    assert_ne!(before.gameplay, sim.game.rng.gameplay);
+    assert_eq!(before.map, sim.game.rng.map);
+    assert_eq!(before.policy, sim.game.rng.policy);
     use c6_sim::research_boosts::Historical::*;
-    assert_eq!(history(&g, 0, AircraftUsedInCombat), 1);
-    assert_eq!(history(&g, 1, AircraftUsedInCombat), 1);
-    assert_eq!(history(&g, 0, FighterKill), 0);
-    assert_eq!(history(&g, 1, FighterKill), 1);
-    assert!(g.units.contains(target));
-    assert!(g.units.get(bomber).is_none_or(|u| u.hp < 100));
-    air::on_player_turn(&r, &mut g, PlayerId(1));
+    assert_eq!(history(&sim.game, 0, AircraftUsedInCombat), 1);
+    assert_eq!(history(&sim.game, 1, AircraftUsedInCombat), 1);
+    assert_eq!(history(&sim.game, 0, FighterKill), 0);
+    assert_eq!(history(&sim.game, 1, FighterKill), 1);
+    assert!(sim.game.units.contains(target));
+    assert!(sim.game.units.get(bomber).is_none_or(|u| u.hp < 100));
+    air::on_player_turn(&sim.rules, &mut sim.game, PlayerId(1));
 }
 
 #[test]
@@ -413,7 +419,7 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
     assert!(view.allows(&order).unwrap());
     assert!(!view.allows(&rebase).unwrap());
     assert!(sim.validate(actor, &rebase).is_err());
-    assert!(air::legal_commands(&sim.rules, &sim.game, actor).contains(&patrol));
+    assert!(air_orders(&sim, fighter).contains(&patrol));
 
     // Remembered allied ownership does not provide a destination through fog.
     sim.game
@@ -490,7 +496,7 @@ fn allied_patrol_is_offered_and_recalls_when_the_alliance_expires() {
         &sim.rules, &sim.game, ally, actor
     ));
     assert!(!sim.player_view().unwrap().allows(&order).unwrap());
-    assert!(!air::legal_commands(&sim.rules, &sim.game, actor).contains(&patrol));
+    assert!(!air_orders(&sim, fighter).contains(&patrol));
     assert!(sim.execute(actor, order).is_err());
     air::validate_state(&sim.rules, &sim.game).unwrap();
 }
@@ -2702,6 +2708,20 @@ fn airlift_order(unit: UnitId, airport: DistrictId, plot: u32) -> Command {
     }
 }
 
+fn air_orders(sim: &Simulator, unit: UnitId) -> Vec<Command> {
+    sim.player_view()
+        .unwrap()
+        .air_options(unit)
+        .into_iter()
+        .filter(|family| !matches!(family.availability, Availability::Unconfirmed { .. }))
+        .filter_map(|family| match family.choices {
+            ActionFamily::Air(orders) => Some(orders),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 fn airlift_advertised(r: &Ruleset, g: &Game, order: &Command) -> bool {
     let Command::Airlift { unit, .. } = order else {
         unreachable!();
@@ -2710,18 +2730,12 @@ fn airlift_advertised(r: &Ruleset, g: &Game, order: &Command) -> bool {
         rules: Arc::new(r.clone()),
         game: g.clone(),
     };
-    let command = Core::System(SystemCommand::Air(order.clone()));
-    sim.player_view()
-        .unwrap()
-        .air_options(*unit)
-        .iter()
-        .any(|family| family.choices.contains(&command))
+    air_orders(&sim, *unit).contains(order)
 }
 
 #[test]
 fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
     use c6_sim::{
-        action_space::ActionFamily,
         engine::{Command as EngineCommand, Simulator},
         systems::SystemCommand,
     };
@@ -2743,26 +2757,14 @@ fn airlift_covers_both_city_center_neighborhoods_without_duplicate_orders() {
     let order = airlift_order(soldier, destination, 7);
     let center = airlift_order(soldier, destination, 8);
     let overlap = airlift_order(soldier, destination, 9);
-    let choices = air::legal_commands(&rules, &game, actor);
     let mut sim = Simulator {
         rules: rules.into(),
         game,
     };
-    let families = sim.player_view().unwrap().air_options(soldier);
+    let choices = air_orders(&sim, soldier);
     for expected in [&order, &center, &overlap] {
         assert_eq!(
             choices.iter().filter(|choice| *choice == expected).count(),
-            1
-        );
-        let advertised = families.iter().filter_map(|family| match &family.choices {
-            ActionFamily::Air(choices) => Some(choices),
-            _ => None,
-        });
-        assert_eq!(
-            advertised
-                .flatten()
-                .filter(|choice| *choice == expected)
-                .count(),
             1
         );
         assert!(air::validate(&sim.rules, &sim.game, actor, expected).is_ok());
@@ -2831,7 +2833,6 @@ fn airlift_is_discovered_and_transports_a_linked_land_formation_with_fractional_
     let order = airlift_order(soldier, destination, 9);
     let rng = g.rng.clone();
     assert!(airlift_advertised(&r, &g, &order));
-    assert!(air::legal_commands(&r, &g, actor).contains(&order));
 
     // All moves emit the ordinary semantic event and leave aircraft in place.
     let mut direct = g.clone();
@@ -3005,11 +3006,6 @@ fn airlift_lands_on_foreign_land_with_directional_open_borders() {
             "policy choice for {choice:?}"
         );
         assert_eq!(
-            air::legal_commands(&sim.rules, &sim.game, actor).contains(choice),
-            expected,
-            "legal commands for {choice:?}"
-        );
-        assert_eq!(
             sim.validate(actor, &Core::System(SystemCommand::Air(choice.clone())))
                 .is_ok(),
             expected,
@@ -3150,10 +3146,6 @@ fn airlift_applies_great_person_stacking_to_every_landing_participant() {
 
     let allowed = |game: &Game, order: &Command, expected: bool| {
         assert_eq!(airlift_advertised(&rules, game, order), expected);
-        assert_eq!(
-            air::legal_commands(&rules, game, actor).contains(order),
-            expected
-        );
         assert_eq!(air::validate(&rules, game, actor, order).is_ok(), expected);
     };
     let builder_order = airlift_order(builder, destination, 9);
@@ -3240,22 +3232,26 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
     configuration_fixture::repair_state(&mut r, &mut g, PlayerId(0));
     c6_sim::visibility::refresh_visibility(&r, &mut g);
     let order = airlift_order(soldier, destination, 9);
-    let choices = air::legal_commands(&r, &g, actor);
-    let hidden = unit(&mut g, 1, "ranger", 9);
-    g.units
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    let choices = air_orders(&sim, soldier);
+    let hidden = unit(&mut sim.game, 1, "ranger", 9);
+    sim.game
+        .units
         .get_mut(hidden)
         .unwrap()
         .promotions
         .insert("camouflage".into());
-    assert!(!c6_sim::visibility::unit_visible(&r, &g, actor, hidden));
-    assert!(airlift_advertised(&r, &g, &order));
-    assert_eq!(air::legal_commands(&r, &g, actor), choices);
-    let rng = g.rng.clone();
-    assert!(air::validate(&r, &g, actor, &order).is_ok());
-    let mut sim = c6_sim::engine::Simulator {
-        rules: r.clone().into(),
-        game: g.clone(),
-    };
+    assert!(!c6_sim::visibility::unit_visible(
+        &sim.rules, &sim.game, actor, hidden
+    ));
+    assert!(choices.contains(&order));
+    assert_eq!(air_orders(&sim, soldier), choices);
+    let rng = sim.game.rng.clone();
+    assert!(air::validate(&sim.rules, &sim.game, actor, &order).is_ok());
+    let mut direct = sim.game.clone();
     let report = sim
         .execute(
             actor,
@@ -3272,13 +3268,13 @@ fn concealed_landing_blocker_does_not_change_airlift_admission() {
     assert!(sim.game.units.get(soldier).unwrap().movement.is_empty());
     assert_eq!(sim.game.rng, rng);
     assert_eq!(
-        air::apply(&r, &mut g, actor, order),
+        air::apply(&sim.rules, &mut direct, actor, order),
         ["Airlift aborted: landing tile unavailable"]
     );
-    assert_eq!(g.units.get(soldier).unwrap().plot, PlotId(0));
-    assert!(g.units.get(soldier).unwrap().movement.is_empty());
-    assert_eq!(g.units.get(hidden).unwrap().plot, PlotId(9));
-    assert_eq!(g.rng, rng);
+    assert_eq!(direct.units.get(soldier).unwrap().plot, PlotId(0));
+    assert!(direct.units.get(soldier).unwrap().movement.is_empty());
+    assert_eq!(direct.units.get(hidden).unwrap().plot, PlotId(9));
+    assert_eq!(direct.rng, rng);
 }
 
 #[test]
@@ -3383,7 +3379,6 @@ fn airlift_stops_in_insertion_order_and_saves_a_split_formation() {
     // The Warrior is selected and passes preview, but the Builder is placed first.
     let order = airlift_order(soldier, destination, 7);
     assert!(airlift_advertised(&sim.rules, &sim.game, &order));
-    assert!(air::legal_commands(&sim.rules, &sim.game, actor).contains(&order));
     let mut direct = sim.game.clone();
     let event_start = direct.flow.pending_events.len();
     assert_eq!(

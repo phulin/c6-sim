@@ -222,35 +222,33 @@ impl<'a> Network<'a> {
         Ok(members)
     }
 
-    fn commands(&self, rules: &Ruleset, units: impl IntoIterator<Item = UnitId>) -> Vec<Command> {
+    fn commands(&self, rules: &Ruleset, unit: UnitId) -> Vec<Command> {
         if self.airports.len() < 2 {
             return Vec::new();
         }
+        let Some(mover) = self.ready(rules, unit) else {
+            return Vec::new();
+        };
+        let departure: BTreeSet<_> = self
+            .airports
+            .iter()
+            .filter_map(|(id, source)| source.plots.contains(&mover.plot).then_some(*id))
+            .collect();
+        if departure.is_empty() {
+            return Vec::new();
+        }
         let mut commands = Vec::new();
-        for unit in units {
-            let Some(mover) = self.ready(rules, unit) else {
-                continue;
-            };
-            let departure: BTreeSet<_> = self
-                .airports
-                .iter()
-                .filter_map(|(id, source)| source.plots.contains(&mover.plot).then_some(*id))
-                .collect();
-            if departure.is_empty() {
+        for (&airport, destination) in &self.airports {
+            if departure.len() == 1 && departure.contains(&airport) {
                 continue;
             }
-            for (&airport, destination) in &self.airports {
-                if departure.len() == 1 && departure.contains(&airport) {
-                    continue;
-                }
-                for &plot in &destination.plots {
-                    if self.assess(rules, unit, airport, plot).is_ok() {
-                        commands.push(Command::Airlift {
-                            unit,
-                            airport,
-                            plot,
-                        });
-                    }
+            for &plot in &destination.plots {
+                if self.assess(rules, unit, airport, plot).is_ok() {
+                    commands.push(Command::Airlift {
+                        unit,
+                        airport,
+                        plot,
+                    });
                 }
             }
         }
@@ -406,18 +404,7 @@ pub(super) fn for_unit(rules: &Ruleset, facts: Facts<'_>, unit: UnitId) -> Vec<C
     {
         return Vec::new();
     }
-    Network::from_facts(facts).map_or_else(Vec::new, |network| {
-        network.commands(rules, std::iter::once(unit))
-    })
-}
-
-pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    Network::from_game(game, actor).map_or_else(Vec::new, |network| {
-        network.commands(
-            rules,
-            game.players.get(actor).unwrap().units.iter().copied(),
-        )
-    })
+    Network::from_facts(facts).map_or_else(Vec::new, |network| network.commands(rules, unit))
 }
 
 fn execution_landing_open(rules: &Ruleset, game: &Game, plan: &Plan, id: UnitId) -> bool {

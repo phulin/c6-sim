@@ -223,10 +223,14 @@ fn lethal_ground_encounter_shares_real_xp_and_promotion_choice() {
     assert!(earned > 0);
     assert!(earned < 8);
     assert_eq!(sim.game.units.get(b).unwrap().experience, 15);
+    // The ally selects its promotion during its own activation.
+    sim.game.active_player = PlayerId(1);
     assert!(
-        tactics::legal_commands(&sim.rules, &sim.game, PlayerId(1))
-            .iter()
-            .any(|c| matches!(c, Command::Promote { unit, .. } if *unit == b))
+        sim.player_view()
+            .unwrap()
+            .promotion_options(b)
+            .next()
+            .is_some()
     );
     assert_eq!(before.map, sim.game.rng.map);
     assert_eq!(before.policy, sim.game.rng.policy);

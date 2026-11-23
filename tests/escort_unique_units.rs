@@ -657,11 +657,10 @@ fn unlink_retains_insertion_order_without_the_military_member() {
             target: military,
         },
     );
-    let reverse = Tactical::LinkEscortFrom {
+    let offered = Command::System(SystemCommand::Tactics(Tactical::LinkEscortFrom {
         unit: builder,
         target: support,
-    };
-    let offered = Command::System(SystemCommand::Tactics(reverse.clone()));
+    }));
     let view = s.player_view().unwrap();
     assert!(s.validate(actor, &invalid).is_err());
     assert!(!view.allows(&invalid).unwrap());
@@ -670,7 +669,6 @@ fn unlink_retains_insertion_order_without_the_military_member() {
             .iter()
             .any(|family| family.choices.contains(&offered))
     );
-    assert!(tactics::legal_commands(&s.rules, &s.game, actor).contains(&reverse));
     s.execute(actor, offered).unwrap();
     assert_eq!(
         tactics::escort_members(&s.game, military),

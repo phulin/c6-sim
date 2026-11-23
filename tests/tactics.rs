@@ -549,9 +549,20 @@ fn city_attack_visibility_rng_and_turn_reset() {
         target: enemy,
     };
     g.players.get_mut(PlayerId(0)).unwrap().visible.remove(&to);
-    let rng = g.rng.clone();
-    assert!(!tactics::legal_commands(&r, &g, PlayerId(0)).contains(&cmd));
-    assert_eq!(rng, g.rng);
+    let sim = c6_sim::Simulator {
+        rules: r.clone().into(),
+        game: g,
+    };
+    let rng = sim.game.rng.clone();
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .defensive_strike_options(c6_sim::fortifications::FortifiedSiteId::City(c))
+            .iter()
+            .any(|choice| choice.target == enemy)
+    );
+    assert_eq!(rng, sim.game.rng);
+    let mut g = sim.game;
     g.players.get_mut(PlayerId(0)).unwrap().visible.insert(to);
     act(&r, &mut g, cmd.clone());
     assert_ne!(rng.gameplay, g.rng.gameplay);

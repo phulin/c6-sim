@@ -328,13 +328,25 @@ fn air_kills_and_fighter_interception_preserve_opponent_kind() {
             unit: plane,
             target: Target::Unit(victim),
         };
-        let before = serde_json::to_vec(&g).unwrap();
-        assert!(air::legal_commands(&r, &g, PlayerId(0)).contains(&c));
-        air::validate(&r, &g, PlayerId(0), &c).unwrap();
-        assert_eq!(serde_json::to_vec(&g).unwrap(), before);
-        air::apply(&r, &mut g, PlayerId(0), c);
-        assert!(!g.units.contains(victim));
-        let gain = g.units.get(plane).unwrap().experience - 15;
+        let mut sim = Simulator {
+            rules: r.into(),
+            game: g,
+        };
+        c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        let before = serde_json::to_vec(&sim.game).unwrap();
+        let order = Command::System(SystemCommand::Air(c.clone()));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .air_options(plane)
+                .iter()
+                .any(|family| family.choices.contains(&order))
+        );
+        air::validate(&sim.rules, &sim.game, PlayerId(0), &c).unwrap();
+        assert_eq!(serde_json::to_vec(&sim.game).unwrap(), before);
+        air::apply(&sim.rules, &mut sim.game, PlayerId(0), c);
+        assert!(!sim.game.units.contains(victim));
+        let gain = sim.game.units.get(plane).unwrap().experience - 15;
         assert_eq!(gain, if kind == PlayerKind::FreeCities { 1 } else { 5 });
 
         // Caesar's defending fighter kills a hostile delivery bomber: identity

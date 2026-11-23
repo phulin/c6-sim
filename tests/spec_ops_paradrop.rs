@@ -109,12 +109,6 @@ fn allowed(sim: &Simulator, unit: UnitId, to: PlotId, expected: bool) {
         expected,
         "{to:?}"
     );
-    assert_eq!(
-        tactics::legal_commands(&sim.rules, &sim.game, ACTOR)
-            .contains(&Tactical::Paradrop { unit, to }),
-        expected,
-        "{to:?}"
-    );
 }
 
 fn airstrip(sim: &mut Simulator, plot: PlotId, owner: Option<PlayerId>, pillaged: bool) {

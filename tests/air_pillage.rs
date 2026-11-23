@@ -120,16 +120,7 @@ fn command(unit: UnitId, target: BombingTarget) -> Command {
 fn engine_command(command: Command) -> engine::Command {
     engine::Command::System(c6_sim::systems::SystemCommand::Air(command))
 }
-fn choices(r: &Ruleset, g: &Game) -> Vec<Command> {
-    air::legal_commands(r, g, PlayerId(0))
-        .into_iter()
-        .filter(|c| matches!(c, Command::Pillage { .. }))
-        .collect()
-}
-fn advertised(r: &Ruleset, g: &Game, command: &Command) -> bool {
-    let Command::Pillage { unit, .. } = *command else {
-        panic!("expected an Air Pillage order");
-    };
+fn choices(r: &Ruleset, g: &Game, unit: UnitId) -> Vec<Command> {
     let sim = Simulator {
         rules: r.clone().into(),
         game: g.clone(),
@@ -137,11 +128,21 @@ fn advertised(r: &Ruleset, g: &Game, command: &Command) -> bool {
     sim.player_view()
         .unwrap()
         .air_options(unit)
-        .iter()
-        .any(|family| {
-            !matches!(family.availability, Availability::Unconfirmed { .. })
-                && matches!(&family.choices, ActionFamily::Air(orders) if orders.contains(command))
+        .into_iter()
+        .filter(|family| !matches!(family.availability, Availability::Unconfirmed { .. }))
+        .filter_map(|family| match family.choices {
+            ActionFamily::Air(orders) => Some(orders),
+            _ => None,
         })
+        .flatten()
+        .filter(|command| matches!(command, Command::Pillage { .. }))
+        .collect()
+}
+fn advertised(r: &Ruleset, g: &Game, command: &Command) -> bool {
+    let Command::Pillage { unit, .. } = *command else {
+        panic!("expected an Air Pillage order");
+    };
+    choices(r, g, unit).contains(command)
 }
 fn refresh_bomber(g: &mut Game, id: UnitId) {
     let u = g.units.get_mut(id).unwrap();
@@ -222,8 +223,7 @@ fn district_building_choices_are_complete_and_follow_dependency_order() {
         let wanted = building(name);
         let before = g.rng.clone();
         assert!(advertised(&r, &g, &wanted));
-        assert!(choices(&r, &g).contains(&wanted));
-        assert!(!choices(&r, &g).contains(&bare));
+        assert!(!choices(&r, &g, bomber).contains(&bare));
         air::validate(&r, &g, PlayerId(0), &wanted).unwrap();
         assert_eq!(g.rng, before);
         air::apply(&r, &mut g, PlayerId(0), wanted);
@@ -241,7 +241,7 @@ fn district_building_choices_are_complete_and_follow_dependency_order() {
     air::apply(&r, &mut g, PlayerId(0), bare);
     assert!(g.districts.get(district).unwrap().pillaged);
     refresh_bomber(&mut g, bomber);
-    assert!(!choices(&r, &g).iter().any(|c| matches!(c, Command::Pillage { target: BombingTarget::District(id), .. } if *id == district)));
+    assert!(!choices(&r, &g, bomber).iter().any(|c| matches!(c, Command::Pillage { target: BombingTarget::District(id), .. } if *id == district)));
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn damaged_health_threshold_and_superfortress_exception() {
 fn concealed_land_guard_does_not_change_discovery_or_admission_but_aborts_committed_order() {
     let (r, mut g, bomber) = fixture();
     let cmd = command(bomber, BombingTarget::Improvement(PlotId(4)));
-    let before = choices(&r, &g);
+    let before = choices(&r, &g, bomber);
     let guard = unit(&mut g, 1, "ranger", 4);
     g.units
         .get_mut(guard)
@@ -289,7 +289,7 @@ fn concealed_land_guard_does_not_change_discovery_or_admission_but_aborts_commit
         PlayerId(0),
         guard
     ));
-    assert_eq!(choices(&r, &g), before);
+    assert_eq!(choices(&r, &g, bomber), before);
     assert!(advertised(&r, &g, &cmd));
     air::validate(&r, &g, PlayerId(0), &cmd).unwrap();
     let rng = g.rng.clone();
@@ -315,7 +315,7 @@ fn visible_civilian_guards_and_fighters_cannot_bomb_and_unknown_targets_are_reje
     assert!(!advertised(&r, &g, &cmd));
     assert!(air::validate(&r, &g, PlayerId(0), &cmd).is_err());
     g.units.get_mut(bomber).unwrap().kind = "fighter".into();
-    assert!(choices(&r, &g).is_empty());
+    assert!(choices(&r, &g, bomber).is_empty());
     g.units.get_mut(bomber).unwrap().kind = "bomber".into();
     assert!(
         air::validate(
@@ -346,7 +346,7 @@ fn hidden_aa_reuses_interception_rng_and_blocks_below_half_health() {
         PlayerId(0),
         guard
     ));
-    assert_eq!(choices(&r, &protected), choices(&r, &g));
+    assert_eq!(choices(&r, &protected, bomber), choices(&r, &g, bomber));
     assert!(advertised(&r, &protected, &cmd));
     protected.units.get_mut(bomber).unwrap().hp = 50;
     let rng = protected.rng.clone();
@@ -673,7 +673,6 @@ fn gathering_storm_aerodrome_capacity_controls_rebase_permissions() {
             }),
             allowed
         );
-        assert_eq!(air::legal_commands(&r, g, actor).contains(&rebase), allowed);
         assert_eq!(air::validate(&r, g, actor, &rebase).is_ok(), allowed);
     };
     assert_rebase_permission(&g, false);

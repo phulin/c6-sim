@@ -530,18 +530,17 @@ fn dogfight_discovery_execution_and_snapshot_state() {
     let before = g.rng.clone();
     let cmd = order(a, d);
     assert!(advertised(&r, &g, &cmd));
-    assert!(
-        air::legal_commands(&r, &g, PlayerId(0)).contains(&Command::Strike {
-            unit: a,
-            target: Target::Unit(d)
-        })
-    );
     let mut sim = Simulator {
         rules: r.into(),
         game: g,
     };
     c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let view = sim.player_view().unwrap();
+    assert!(
+        view.air_options(a)
+            .iter()
+            .any(|family| family.choices.contains(&cmd))
+    );
     let defender = view.entity_knowledge().unwrap().units.current(d).unwrap();
     assert!(defender.patrolling);
     assert_eq!(defender.plot, PlotId(3));

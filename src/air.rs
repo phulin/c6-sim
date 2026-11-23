@@ -1128,55 +1128,6 @@ pub fn on_round(rules: &Ruleset, game: &mut Game) -> Vec<String> {
         .retain(|_, until| *until > game.turn);
     reconcile(rules, game)
 }
-pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let Some(p) = game.players.get(actor) else {
-        return vec![];
-    };
-    let mut out = vec![];
-    let bs = bases(rules, game, actor);
-    for &unit in &p.units {
-        out.push(Command::CleanFallout { unit });
-        out.push(Command::ReturnToBase { unit });
-        if game.systems.air.aircraft.contains_key(&unit) {
-            out.extend(bs.iter().map(|&base| Command::Rebase { unit, base }));
-            out.extend(p.visible.iter().map(|&plot| Command::Patrol { unit, plot }));
-            for (target, u) in game.units.iter() {
-                if p.visible.contains(&u.plot) {
-                    out.push(Command::Strike {
-                        unit,
-                        target: Target::Unit(target),
-                    })
-                }
-            }
-            for (target, d) in game.districts.iter() {
-                if d.fortification.as_ref().is_some_and(|f| f.inner_hp > 0)
-                    && p.visible.contains(&d.plot)
-                {
-                    out.push(Command::Strike {
-                        unit,
-                        target: Target::District(target),
-                    });
-                }
-            }
-            for (target, c) in game.cities.iter() {
-                if p.visible.contains(&c.plot) {
-                    out.push(Command::Strike {
-                        unit,
-                        target: Target::City(target),
-                    })
-                }
-            }
-        }
-    }
-    wmd::legal_candidates(game, actor, &mut out);
-    out.retain(|c| validate(rules, game, actor, c).is_ok());
-    let facts = decision::Facts::borrowed(game, actor, false).expect("known actor");
-    for &unit in &p.units {
-        out.extend(pillage::for_unit(rules, facts, unit));
-    }
-    out.extend(airlift::legal_commands(rules, game, actor));
-    out
-}
 pub fn validate_state(rules: &Ruleset, game: &Game) -> Result<(), String> {
     for (id, u) in game.units.iter() {
         if rules

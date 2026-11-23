@@ -440,49 +440,6 @@ fn resolve_launch(rules: &Ruleset, game: &mut Game, plan: LaunchPlan) {
             .saturating_add(if device == Device::Nuclear { 100 } else { 200 });
     crate::congress::nuclear_used(game, actor, &cities_hit, &victims);
 }
-pub(super) fn legal_candidates(game: &Game, actor: PlayerId, out: &mut Vec<Command>) {
-    let Some(p) = game.players.get(actor) else {
-        return;
-    };
-    let Some(a) = game.systems.air.arsenals.get(&actor) else {
-        return;
-    };
-    if a.nuclear == 0 && a.thermonuclear == 0 {
-        return;
-    }
-    let mut launchers = vec![];
-    for &id in &p.units {
-        if let Some(u) = game.units.get(id) {
-            if game.systems.air.aircraft.contains_key(&id) {
-                launchers.push(Launcher::Bomber(id))
-            }
-            if u.kind == "nuclear_submarine" {
-                launchers.push(Launcher::NuclearSubmarine(id))
-            }
-        }
-    }
-    for plot in game.board.ids() {
-        if game.board.get(plot).is_some_and(|p| {
-            p.owner == Some(actor)
-                && p.improvement
-                    .as_ref()
-                    .is_some_and(|i| i.kind == "missile_silo")
-        }) {
-            launchers.push(Launcher::MissileSilo(plot))
-        }
-    }
-    for launcher in launchers {
-        for &plot in &p.visible {
-            for device in [Device::Nuclear, Device::Thermonuclear] {
-                out.push(Command::Launch {
-                    launcher,
-                    device,
-                    plot,
-                })
-            }
-        }
-    }
-}
 pub(super) fn install_rules(rules: &mut Ruleset) {
     for (key, tech, cost) in [
         ("manhattan_project", "nuclear_fission", 100000),

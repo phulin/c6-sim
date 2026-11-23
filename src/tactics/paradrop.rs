@@ -351,20 +351,18 @@ impl<'a> Assessment<'a> {
             .any(|person| person.blocks(OccupancyLayer::LandCombat, self.actor, None))
     }
 
-    fn commands(&self, units: impl IntoIterator<Item = (UnitId, &'a Unit)>) -> Vec<Command> {
-        let mut blockers = None;
-        let mut choices = Vec::new();
-        for (id, unit) in units {
-            let Some(range) = self.launch_range(id, unit) else {
-                continue;
-            };
-            let blockers = blockers.get_or_insert_with(|| self.known_blockers());
-            choices.extend(self.visible().iter().filter_map(|&to| {
+    fn commands(&self, id: UnitId, unit: &Unit) -> Vec<Command> {
+        let Some(range) = self.launch_range(id, unit) else {
+            return Vec::new();
+        };
+        let blockers = self.known_blockers();
+        self.visible()
+            .iter()
+            .filter_map(|&to| {
                 (!blockers.contains(&to) && self.known_landing(id, unit, to, range))
                     .then_some(Command::Paradrop { unit: id, to })
-            }));
-        }
-        choices
+            })
+            .collect()
     }
 }
 
@@ -538,7 +536,7 @@ pub(super) fn borrowed_options(
     id: UnitId,
     unit: &Unit,
 ) -> Vec<Command> {
-    Assessment::borrowed(rules, game, actor, player, sightings).commands([(id, unit)])
+    Assessment::borrowed(rules, game, actor, player, sightings).commands(id, unit)
 }
 
 pub(super) fn borrowed_allows(
@@ -556,19 +554,6 @@ pub(super) fn borrowed_allows(
     let assessment = Assessment::borrowed(rules, game, actor, player, sightings);
     assessment.launch_range(id, unit).is_some_and(|range| {
         assessment.known_landing(id, unit, to, range) && !assessment.borrowed_landing_blocked(to)
-    })
-}
-
-pub(super) fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    Assessment::game(rules, game, actor).map_or_else(Vec::new, |assessment| {
-        assessment.commands(
-            game.players
-                .get(actor)
-                .unwrap()
-                .units
-                .iter()
-                .filter_map(|&id| Some((id, game.units.get(id)?))),
-        )
     })
 }
 

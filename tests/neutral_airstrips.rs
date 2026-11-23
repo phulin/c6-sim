@@ -339,26 +339,41 @@ fn offered_neutral_construction_and_rebase_are_admitted_and_pure() {
         .unwrap()
         .technologies
         .extend(["flight".into(), "siege_tactics".into()]);
-    let before = serde_json::to_vec(&g).unwrap();
-    let offered = tactics::legal_commands(&r, &g, PlayerId(0));
+    let mut sim = Simulator {
+        rules: r.into(),
+        game: g,
+    };
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let before = serde_json::to_vec(&sim.game).unwrap();
+    let offered = sim.player_view().unwrap().tactical_options(worker);
     for work in [EngineerWork::Fort, EngineerWork::Airstrip] {
         let cmd = tactics::Command::Engineer { unit: worker, work };
-        assert!(offered.contains(&cmd));
-        tactics::validate(&r, &g, PlayerId(0), &cmd).unwrap();
+        let order = c6_sim::Command::System(c6_sim::systems::SystemCommand::Tactics(cmd.clone()));
+        assert!(offered.iter().any(|family| family.choices.contains(&order)));
+        tactics::validate(&sim.rules, &sim.game, PlayerId(0), &cmd).unwrap();
     }
-    assert_eq!(before, serde_json::to_vec(&g).unwrap());
-    engineer(&r, &mut g, 0, 3, EngineerWork::Airstrip);
-    city(&mut g, 0, 0);
-    let plane = unit(&mut g, 0, "fighter", 0);
-    air::reconcile(&r, &mut g);
-    let before = serde_json::to_vec(&g).unwrap();
+    assert_eq!(before, serde_json::to_vec(&sim.game).unwrap());
+
+    engineer(&sim.rules, &mut sim.game, 0, 3, EngineerWork::Airstrip);
+    city(&mut sim.game, 0, 0);
+    let plane = unit(&mut sim.game, 0, "fighter", 0);
+    air::reconcile(&sim.rules, &mut sim.game);
+    c6_sim::visibility::refresh_visibility(&sim.rules, &mut sim.game);
+    let before = serde_json::to_vec(&sim.game).unwrap();
     let cmd = Command::Rebase {
         unit: plane,
         base: Base::Airstrip(PlotId(3)),
     };
-    assert!(air::legal_commands(&r, &g, PlayerId(0)).contains(&cmd));
-    air::validate(&r, &g, PlayerId(0), &cmd).unwrap();
-    assert_eq!(before, serde_json::to_vec(&g).unwrap());
+    let order = c6_sim::Command::System(c6_sim::systems::SystemCommand::Air(cmd.clone()));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .air_options(plane)
+            .iter()
+            .any(|family| family.choices.contains(&order))
+    );
+    air::validate(&sim.rules, &sim.game, PlayerId(0), &cmd).unwrap();
+    assert_eq!(before, serde_json::to_vec(&sim.game).unwrap());
 }
 
 #[test]
@@ -745,7 +760,6 @@ fn remembered_neutral_rebase_permissions_hide_occupants_and_admit_offered_comman
             .iter()
             .any(|f| matches!(&f.choices, ActionFamily::Air(v) if v.contains(&guessed)))
     );
-    assert!(!air::legal_commands(&r, &g, PlayerId(0)).contains(&guessed));
     let error = air::validate(&r, &g, PlayerId(0), &guessed).unwrap_err();
     g.board.get_mut(PlotId(6)).unwrap().improvement = None;
     assert_eq!(air::validate(&r, &g, PlayerId(0), &guessed), Err(error));
