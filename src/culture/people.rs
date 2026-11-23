@@ -4088,7 +4088,15 @@ mod stock_timeline_tests {
         for size in [2, 1, 3, 3, 3, 1, 4, 2] {
             expected_rng.below(size).unwrap();
         }
-        for _ in &game.systems.geography.river_names {
+        let named_volcanoes = game
+            .systems
+            .environment
+            .volcano_sites
+            .iter()
+            .flatten()
+            .filter(|site| site.name_ordinal.is_some())
+            .count();
+        for _ in 0..game.systems.geography.river_names.len() + named_volcanoes {
             expected_rng.next_u64();
         }
         assert_eq!(game.rng.gameplay, expected_rng);

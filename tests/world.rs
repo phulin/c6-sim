@@ -31,6 +31,9 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
     for ticket in [17, 9, 7, 12] {
         assert_eq!(research_rng.below(20), Some(ticket));
     }
+    for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
+        research_rng.below(size).unwrap();
+    }
     let named_volcanoes = a
         .systems
         .environment
@@ -39,14 +42,8 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
         .flatten()
         .filter(|site| site.name_ordinal.is_some())
         .count();
-    for _ in 0..named_volcanoes {
-        research_rng.next_u64();
-    }
-    for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
-        research_rng.below(size).unwrap();
-    }
     assert!(!a.systems.geography.river_names.is_empty());
-    for _ in &a.systems.geography.river_names {
+    for _ in 0..a.systems.geography.river_names.len() + named_volcanoes {
         research_rng.next_u64();
     }
     assert_eq!(a.rng.gameplay, research_rng);

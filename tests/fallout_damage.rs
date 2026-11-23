@@ -82,7 +82,19 @@ fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
         })
         .find(|command| sim.validate(FIRST, command).is_ok())
         .unwrap();
-    let rng = sim.game.rng.clone();
+    let name_draw_count = |game: &Game| {
+        game.systems.geography.river_names.len()
+            + game
+                .systems
+                .environment
+                .volcano_sites
+                .iter()
+                .flatten()
+                .filter(|site| site.name_ordinal.is_some())
+                .count()
+    };
+    let initial_names = name_draw_count(&sim.game);
+    let mut rng = sim.game.rng.clone();
     sim.execute(FIRST, order).unwrap();
     assert_ne!(sim.game.units.get(escaping).unwrap().plot, overlap);
     sim.execute(FIRST, Command::EndTurn).unwrap();
@@ -91,6 +103,9 @@ fn fallout_damages_only_the_ending_owner_and_units_that_stay() {
     assert_eq!(sim.game.units.get(staying).unwrap().hp, 50);
     assert_eq!(sim.game.units.get(vulnerable).unwrap().hp, 50);
     assert_eq!(sim.game.units.get(other).unwrap().hp, 100);
+    for _ in initial_names..name_draw_count(&sim.game) {
+        rng.gameplay.next_u64();
+    }
     assert_eq!(sim.game.rng, rng);
 
     let turn = sim.game.turn;

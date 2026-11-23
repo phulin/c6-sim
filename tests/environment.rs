@@ -319,6 +319,8 @@ fn dispatch_consumes_fuel_only_for_demand_and_queries_are_pure() {
 #[test]
 fn disasters_damage_and_fertilize_and_rng_roundtrips() {
     let (rules, mut g, p, c) = fixture();
+    g.board.clear_rivers();
+    g.systems.geography.river_names.clear();
     let plot = g.cities.get(c).unwrap().plot;
     let tile = g.board.get_mut(plot).unwrap();
     tile.river = true;
@@ -894,6 +896,8 @@ fn renewable_dispatch_precedes_clean_fuels_and_respects_pillage() {
 fn damaging_disasters_offer_aid_once_per_major_and_empty_events_do_not() {
     use c6_sim::congress::{EmergencyCommand, EmergencyKind};
     let (rules, mut g, p, c) = fixture();
+    g.board.clear_rivers();
+    g.systems.geography.river_names.clear();
     g.turn = 15;
     let center = g.cities.get(c).unwrap().plot;
     g.board.get_mut(center).unwrap().river = true;
@@ -1112,6 +1116,8 @@ fn great_bath_rebuilds_missing_river_history_and_replays_future_floods() {
                 && sim.game.board.distance(center, plot) == Some(1)
         })
         .expect("flat land next to the city");
+    sim.game.board.clear_rivers();
+    sim.game.systems.geography.river_names.clear();
     assert!(sim.game.board.set_river(center, site, true));
     sim.game.board.get_mut(site).unwrap().feature = Some(Feature::Floodplains);
     c6_sim::visibility::refresh_visibility(&rules, &mut sim.game);
