@@ -9,6 +9,7 @@ pub(crate) mod first_impressions;
 mod governors;
 mod loyalty;
 mod negotiation;
+pub(crate) mod opinion;
 mod options;
 pub use options::*;
 mod treaties;
@@ -27,6 +28,7 @@ pub use citystates::*;
 pub use governors::*;
 pub use loyalty::*;
 pub use negotiation::*;
+pub use opinion::{OpinionContribution, OpinionSource};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub use treaties::*;
@@ -39,6 +41,8 @@ pub struct State {
     /// The agenda sampled for each opening major seat.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     hidden_agendas: BTreeMap<PlayerId, HiddenAgenda>,
+    #[serde(skip_serializing_if = "opinion::AgendaObservations::is_empty")]
+    agenda_observations: opinion::AgendaObservations,
     pub offers: Vec<Offer>,
     pub alliances: BTreeMap<u64, Alliance>,
     pub missions: BTreeMap<u64, DiplomaticMission>,
@@ -259,6 +263,12 @@ pub enum Quest {
 pub fn install_rules(rules: &mut Ruleset) {
     install_citystate_rules(rules);
 }
+
+fn record_contact(game: &mut Game, observer: PlayerId, subject: PlayerId) {
+    first_impressions::on_contact(game, observer, subject);
+    opinion::on_contact(game, observer, subject);
+}
+
 fn contact(game: &Game, actor: PlayerId, target: PlayerId) -> bool {
     target != actor
         && game
@@ -1389,6 +1399,7 @@ fn suzerain_at(game: &Game, city_state: PlayerId, turn: u32) -> Option<PlayerId>
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     first_impressions::validate(game)?;
     agendas::validate(game)?;
+    opinion::validate(game)?;
     for (&cs, state) in &game.systems.diplomacy.city_states {
         for (&recipient, quest) in &state.quests {
             if let Quest::DestroyBarbarianOutpost(plot) = quest

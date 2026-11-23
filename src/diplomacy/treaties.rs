@@ -914,7 +914,7 @@ fn start_war(game: &mut Game, actor: PlayerId, target: PlayerId, declaration: Wa
         (target, actor, target_met_actor),
     ] {
         if contact_added {
-            super::first_impressions::on_contact(game, observer, subject);
+            super::record_contact(game, observer, subject);
             crate::research_boosts::mark(game, observer, crate::research_boosts::Source::Contacts);
         }
     }

@@ -5,7 +5,8 @@ use crate::{
         self, Alliance, AllianceProgress, ArmyLevy, BorrowedDiplomacy, CityStatePublicView,
         Command, ConquestReport, DecisionScope, Denouncement, DiplomaticIncident,
         DiplomaticMission, EnvoyInfluenceProgress, GoldInstallments, GossipKind, GossipReport,
-        GovernorKind, Grievance, LeaderAgendas, LoyaltyBreakdown, Offer, Promise, Quest, Treaty,
+        GovernorKind, Grievance, LeaderAgendas, LoyaltyBreakdown, Offer, OpinionContribution,
+        Promise, Quest, Treaty,
         agendas::{OPEN_VISIBILITY, historical_agenda},
     },
     ids::{CityId, PlayerId},
@@ -42,6 +43,11 @@ impl<'g> PlayerView<'g> {
             return None;
         }
         diplomacy::first_impressions::first_impression(self.game, self.actor, peer)
+    }
+
+    /// Implemented modifiers to a met major's opinion of the active player.
+    pub fn diplomatic_opinion(&self, peer: PlayerId) -> Option<Vec<OpinionContribution>> {
+        diplomacy::opinion::observed_contributions(self.game, self.actor, peer)
     }
 
     /// Historical or pending offer involving the active player.

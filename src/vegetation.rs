@@ -1,6 +1,7 @@
 //! Original and planted vegetation. See `docs/environment.md#power-and-climate`.
 use crate::ids::{PlayerId, PlotId};
-use crate::model::{Feature, Game, OriginalVegetation, Plot, VegetationKind};
+use crate::model::{Feature, Game, OriginalVegetation, Player, Plot, VegetationKind};
+use crate::store::Store;
 
 pub(crate) fn initial(feature: Option<Feature>) -> OriginalVegetation {
     match feature {
@@ -35,12 +36,17 @@ pub(crate) fn remove(tile: &mut Plot) {
 /// The generic plot setter reports a removal even when the old feature was absent.
 pub(crate) fn set_feature(game: &mut Game, plot: PlotId, feature: Option<Feature>) {
     let tile = game.board.get_mut(plot).expect("validated feature plot");
-    let owner = replace_feature(tile, feature);
+    let owner = replace_feature(tile, feature, &game.players, &mut game.systems.diplomacy);
     crate::environment::record_removed_feature(game, owner);
 }
 
-/// The owner of the plot at the time of an actual transition, if owned.
-pub(crate) fn replace_feature(tile: &mut Plot, feature: Option<Feature>) -> Option<PlayerId> {
+/// Apply the feature setter and return the owner of the plot at the time of the change.
+pub(crate) fn replace_feature(
+    tile: &mut Plot,
+    feature: Option<Feature>,
+    players: &Store<PlayerId, Player>,
+    diplomacy: &mut crate::diplomacy::State,
+) -> Option<PlayerId> {
     if tile.feature == feature {
         return None;
     }
@@ -50,6 +56,7 @@ pub(crate) fn replace_feature(tile: &mut Plot, feature: Option<Feature>) -> Opti
         tile.original_vegetation = OriginalVegetation::Removed(kind);
     }
     tile.feature = feature;
+    crate::diplomacy::opinion::on_feature_removal(players, diplomacy, tile.owner);
     tile.owner
 }
 pub(crate) fn valid(tile: &Plot) -> bool {

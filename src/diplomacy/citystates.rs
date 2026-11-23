@@ -2471,7 +2471,7 @@ fn complete_event_quests(
 /// Called at the actual contact transition; first encounter is resolved in stable
 /// actor order by visibility, never by inspecting undiscovered city-state land.
 pub fn on_players_met(rules: &Ruleset, game: &mut Game, a: PlayerId, b: PlayerId) {
-    super::first_impressions::on_contact(game, a, b);
+    super::record_contact(game, a, b);
     let pair = match (
         game.players.get(a).map(|p| p.kind),
         game.players.get(b).map(|p| p.kind),

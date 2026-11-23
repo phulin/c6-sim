@@ -272,6 +272,7 @@ fn begin_activation(
     crate::government::begin_activation(rules, game, actor);
     game.active_player = actor;
     crate::diplomacy::first_impressions::on_activation(game, actor);
+    crate::diplomacy::opinion::on_activation(game, actor);
     let cities = game.players.get(actor).unwrap().cities.clone();
     for city in cities {
         crate::production::release_wonder_salvage(game, city);

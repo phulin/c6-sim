@@ -130,7 +130,12 @@ fn advance_phase(game: &mut Game, plot: PlotId) {
     let h = state.hazards.get_mut(&plot).unwrap();
     let tile = game.board.get_mut(plot).expect("validated fire site");
     let mut set_feature = |tile: &mut Plot, feature| {
-        let owner = crate::vegetation::replace_feature(tile, feature);
+        let owner = crate::vegetation::replace_feature(
+            tile,
+            feature,
+            &game.players,
+            &mut game.systems.diplomacy,
+        );
         state
             .deforestation
             .record_removed_feature(&game.players, owner);

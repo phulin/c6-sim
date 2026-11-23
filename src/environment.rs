@@ -1297,7 +1297,12 @@ fn resolve_disaster_footprint(
         }
         let state = &mut game.systems.environment;
         if volcanic_destruction && p.feature != Some(Feature::Floodplains) {
-            let owner = crate::vegetation::replace_feature(p, None);
+            let owner = crate::vegetation::replace_feature(
+                p,
+                None,
+                &game.players,
+                &mut game.systems.diplomacy,
+            );
             state
                 .deforestation
                 .record_removed_feature(&game.players, owner);
@@ -1440,7 +1445,12 @@ fn melt_ice(game: &mut Game, phase: u8) {
     state.ice_melt_phases.retain(|&plot, &mut melt_phase| {
         if melt_phase <= phase {
             let tile = game.board.get_mut(plot).unwrap();
-            let owner = crate::vegetation::replace_feature(tile, None);
+            let owner = crate::vegetation::replace_feature(
+                tile,
+                None,
+                &game.players,
+                &mut game.systems.diplomacy,
+            );
             state
                 .deforestation
                 .record_removed_feature(&game.players, owner);
@@ -1520,7 +1530,12 @@ fn sea_rise(rules: &Ruleset, game: &mut Game, phase: u8) {
             h.fire_until = 0;
             h.fire_regrowth_until = 0;
             h.meteor_site = false;
-            let owner = crate::vegetation::replace_feature(p, None);
+            let owner = crate::vegetation::replace_feature(
+                p,
+                None,
+                &game.players,
+                &mut game.systems.diplomacy,
+            );
             state
                 .deforestation
                 .record_removed_feature(&game.players, owner);
