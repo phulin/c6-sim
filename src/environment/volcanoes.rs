@@ -501,6 +501,7 @@ mod tests {
         let mut game = new_game(
             &rules,
             GameConfig {
+                major_players: 2,
                 city_states: 0,
                 barbarians: false,
                 ..GameConfig::default()
