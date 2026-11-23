@@ -406,14 +406,9 @@ fn representative_rng(view: &PlayerView<'_>) -> Rng {
 }
 
 fn residual_base_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec<Command> {
-    let tracks = ResearchKind::ALL.map(|kind| view.research_options(kind));
-    let mut commands: Vec<_> = tracks
-        .iter()
-        .flatten()
-        .filter(|command| is_direct_research(command))
-        .cloned()
-        .collect();
-    commands.extend(government_orders(view));
+    // Direct choices and destinations already competed at 7,500 in the positive pass.
+    // An eligible research choice would have skipped this fallback.
+    let mut commands: Vec<_> = government_orders(view).collect();
     commands.extend(
         units
             .iter()
@@ -421,12 +416,6 @@ fn residual_base_orders(view: &PlayerView<'_>, units: &[(UnitId, &Unit)]) -> Vec
     );
     commands.extend(view.npc_city_economy_orders(false));
     commands.extend(view.end_turn_option());
-    commands.extend(
-        tracks
-            .into_iter()
-            .flatten()
-            .filter(|command| !is_direct_research(command)),
-    );
     let (work, harvest): (Vec<_>, Vec<_>) = units
         .iter()
         .filter(|&&(id, unit)| view.may_offer_worker_options(id, unit))

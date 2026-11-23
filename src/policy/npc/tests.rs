@@ -706,7 +706,9 @@ fn npc_policy_can_resolve_normal_required_production_on_an_authored_major() {
 #[test]
 fn borrowed_zero_score_orders_keep_citizen_choices_and_activation_order() {
     let (mut sim, actor) = flat_npc_fixture(PlayerKind::CityState);
-    sim.game.players.get_mut(actor).unwrap().met.clear();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.met.clear();
+    player.research.destination = Some("writing".into());
     let plot = PlotId(4 * sim.game.board.width + 5);
     let city = authored_city(&mut sim, actor, plot);
     sim.game.cities.get_mut(city).unwrap().production = Some(Production::Unit("warrior".into()));
@@ -714,7 +716,23 @@ fn borrowed_zero_score_orders_keep_citizen_choices_and_activation_order() {
 
     let view = sim.player_view().unwrap().with_published_sightings(true);
     assert!(view.can_end_turn());
+    let research = view.research_options(ResearchKind::Technology);
+    assert!(
+        research
+            .iter()
+            .any(|command| matches!(command, Command::ChooseResearch { .. }))
+    );
+    assert!(
+        research
+            .iter()
+            .any(|command| matches!(command, Command::ChooseResearchDestination { .. }))
+    );
+    assert!(research.contains(&Command::CancelResearchDestination {
+        kind: ResearchKind::Technology,
+    }));
+
     let choices = NpcPolicy::new(0).borrowed_choices(&view).unwrap().commands;
+    assert!(choices.iter().all(|command| !research.contains(command)));
     assert!(choices.iter().any(
         |command| matches!(command, Command::SetCitizenFocus { city: id, .. } if *id == city)
     ));
