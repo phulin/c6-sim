@@ -31,10 +31,14 @@ fn fixture(feature: Feature) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -123,12 +127,24 @@ fn each_gate_controls_observed_and_authoritative_choices_atomically() {
     for feature in [Feature::Woods, Feature::Rainforest, Feature::Marsh] {
         let (mut sim, actor, _, builder, plot) = fixture(feature);
         let before = sim.snapshot_json().unwrap();
-        assert!(!sim.decision().legal_commands.contains(&cmd(builder)));
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&cmd(builder))
+        );
         assert!(sim.validate(actor, &cmd(builder)).is_err());
         assert!(sim.execute(actor, cmd(builder)).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
         research(&mut sim, actor, feature);
-        assert!(sim.decision().legal_commands.contains(&cmd(builder)));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&cmd(builder))
+        );
         assert!(sim.validate(actor, &cmd(builder)).is_ok());
         sim.execute(actor, cmd(builder)).unwrap();
         assert!(sim.game.board.get(plot).unwrap().feature.is_none());
@@ -212,8 +228,9 @@ fn woods_finishes_order_with_only_raw_overflow_and_final_charge_cleanup() {
     );
     assert!(!sim.game.units.contains(builder));
     assert!(
-        sim.decision()
-            .mandatory
+        sim.player_view()
+            .unwrap()
+            .obligations()
             .contains(&c6_sim::engine::Obligation::Production(city))
     );
     assert!(
@@ -270,7 +287,13 @@ fn research_speed_magnus_and_congress_use_both_scaled_yields() {
         target: Target::Feature(ClearableFeature::Marsh),
         expires: sim.game.turn + 10,
     });
-    assert!(!sim.decision().legal_commands.contains(&cmd(builder)));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&cmd(builder))
+    );
     assert!(sim.execute(actor, cmd(builder)).is_err());
 }
 #[test]

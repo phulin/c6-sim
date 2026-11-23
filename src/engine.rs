@@ -706,43 +706,6 @@ impl Simulator {
             round: game.turn,
         })
     }
-
-    pub fn decision(&self) -> Decision {
-        self.player_view()
-            .and_then(|view| {
-                Ok(Decision::from_action_space(
-                    view.player(),
-                    view.turn(),
-                    view.action_space()?,
-                ))
-            })
-            .unwrap_or_else(|error| match error {
-                Error::GameOver => Decision {
-                    player: self.game.active_player,
-                    turn: self.game.turn,
-                    mandatory: Vec::new(),
-                    action_space: Default::default(),
-                    legal_commands: Vec::new(),
-                },
-                error => panic!("validated game has actor choices: {error}"),
-            })
-    }
-}
-
-impl Decision {
-    pub(crate) fn from_action_space(
-        player: PlayerId,
-        turn: u32,
-        action_space: crate::action_space::ActionSpace,
-    ) -> Self {
-        Self {
-            player,
-            turn,
-            mandatory: action_space.obligations.clone(),
-            legal_commands: action_space.representative_commands(),
-            action_space,
-        }
-    }
 }
 
 fn rules_digest(rules: &Ruleset) -> Result<String, Error> {

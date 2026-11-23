@@ -1,4 +1,5 @@
 //! Shared public-rule conversion profile; no native parity claim.
+use c6_sim::action_space::resolves;
 use c6_sim::{
     MovementPoints,
     diplomacy::{self, CityState, CityStateCategory, CityStateIdentity, Quest},
@@ -187,16 +188,17 @@ fn assert_same(a: &Simulator, b: &Simulator) {
 fn end(s: &mut Simulator) {
     let actor = s.game.active_player;
     for _ in 0..40 {
-        let d = s.decision();
-        if d.mandatory.is_empty() {
+        let view = s.player_view().unwrap();
+        if view.obligations().is_empty() {
             break;
         }
-        let command = d
-            .legal_commands
-            .iter()
-            .find(|c| d.is_required_command(c))
+        let command = view
+            .action_space()
             .unwrap()
-            .clone();
+            .representative_commands()
+            .into_iter()
+            .find(|c| view.obligations().iter().any(|need| resolves(need, c)))
+            .unwrap();
         s.execute(actor, command).unwrap();
     }
     s.execute(actor, Command::EndTurn).unwrap();

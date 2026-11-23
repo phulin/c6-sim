@@ -1,5 +1,6 @@
 #[path = "support/policy_configuration.rs"]
 mod configuration_fixture;
+use c6_sim::action_space::resolves;
 use c6_sim::{
     civilization::{Ability, CivilizationSelection},
     engine::{Command, Currency, Simulator},
@@ -53,10 +54,14 @@ fn founding_purchase_boost_and_snapshot_use_identity_effects() {
     let mut s = sim();
     let actor = s.game.active_player;
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(actor, found).unwrap();
     let p = s.game.players.get(actor).unwrap();
@@ -113,10 +118,14 @@ fn production_bonus_depends_on_selected_item_and_unique_units_are_scoped() {
     let mut s = sim();
     let actor = s.game.active_player;
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(actor, found).unwrap();
     let city = s.game.players.get(actor).unwrap().cities[0];
@@ -196,10 +205,14 @@ fn spy_escape_is_a_mandatory_external_decision() {
     for actor in [PlayerId(0), PlayerId(1)] {
         s.game.active_player = actor;
         let command = s
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|c| matches!(c, Command::FoundCity { .. }))
+            .player_view()
+            .unwrap()
+            .founding_options()
+            .next()
+            .map(|option| Command::FoundCity {
+                settler: option.settler,
+                name: option.suggested_name,
+            })
             .unwrap();
         s.execute(actor, command).unwrap();
     }
@@ -249,27 +262,38 @@ fn spy_escape_is_a_mandatory_external_decision() {
         },
     )
     .unwrap();
-    let decision = s.decision();
-    assert_eq!(decision.mandatory, vec![Obligation::SpyEscape(spy)]);
-    assert!(decision.mandatory.contains(&Obligation::SpyEscape(spy)));
+    let view = s.player_view().unwrap();
+    assert_eq!(view.obligations(), vec![Obligation::SpyEscape(spy)]);
+    assert!(view.obligations().contains(&Obligation::SpyEscape(spy)));
     let escape = Command::System(SystemCommand::Espionage(espionage::Command::Escape {
         spy,
         route: EscapeRoute::Foot,
     }));
-    assert!(decision.is_required_command(&escape));
     assert!(
-        !decision.is_required_command(&Command::System(SystemCommand::Espionage(
-            espionage::Command::Escape {
-                spy: UnitId(u32::MAX),
-                route: EscapeRoute::Foot
-            }
-        )))
+        view.obligations()
+            .iter()
+            .any(|need| resolves(need, &escape))
+    );
+    let unrelated_escape = Command::System(SystemCommand::Espionage(espionage::Command::Escape {
+        spy: UnitId(u32::MAX),
+        route: EscapeRoute::Foot,
+    }));
+    assert!(
+        !view
+            .obligations()
+            .iter()
+            .any(|need| resolves(need, &unrelated_escape))
     );
     let before = s.snapshot_json().unwrap();
     assert!(s.execute(actor, Command::EndTurn).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
     s.execute(actor, escape).unwrap();
-    assert!(!s.decision().mandatory.contains(&Obligation::SpyEscape(spy)));
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::SpyEscape(spy))
+    );
     Simulator::from_snapshot_json(s.rules.clone(), &s.snapshot_json().unwrap()).unwrap();
 }
 
@@ -358,8 +382,11 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
         );
         assert_eq!(before, s.snapshot_json().unwrap());
         assert!(
-            !s.decision()
-                .legal_commands
+            !s.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .representative_commands()
                 .iter()
                 .any(|c| matches!(c, Command::FoundCity { .. }))
         );
@@ -367,10 +394,14 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
     let mut s = sim();
     let actor = s.game.active_player;
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(actor, found).unwrap();
     let city = s.game.players.get(actor).unwrap().cities[0];
@@ -394,7 +425,13 @@ fn only_majors_can_found_cities_or_obtain_settlers_from_city_production() {
     assert!(s.execute(actor, production).is_err());
     assert!(s.execute(actor, purchase).is_err());
     assert_eq!(before, s.snapshot_json().unwrap());
-    assert!(!s.decision().legal_commands.iter().any(|c|matches!(c,Command::SetProduction{production:Production::Unit(k),..}|Command::Purchase{item:Production::Unit(k),..} if k.kind=="settler")));
+    let actions = s.player_view().unwrap().action_space().unwrap();
+    assert!(!actions.representative_commands().iter().any(|command| {
+        matches!(command,
+            Command::SetProduction { production: Production::Unit(kind), .. }
+            | Command::Purchase { item: Production::Unit(kind), .. } if kind.kind == "settler"
+        )
+    }));
 }
 
 #[test]
@@ -409,10 +446,14 @@ fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
     for actor in [PlayerId(0), PlayerId(1)] {
         s.game.active_player = actor;
         let found = s
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|c| matches!(c, Command::FoundCity { .. }))
+            .player_view()
+            .unwrap()
+            .founding_options()
+            .next()
+            .map(|option| Command::FoundCity {
+                settler: option.settler,
+                name: option.suggested_name,
+            })
             .unwrap();
         s.execute(actor, found).unwrap();
     }
@@ -461,7 +502,14 @@ fn schema_seven_legacy_spy_choices_and_sources_load_without_rng() {
         spy,
         promotion: Promotion::AceDriver,
     }));
-    assert!(loaded.decision().legal_commands.contains(&command));
+    assert!(
+        loaded
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     let estimate = espionage::success_probability(
         &loaded.rules,
         &loaded.game,

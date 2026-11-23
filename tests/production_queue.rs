@@ -1,4 +1,5 @@
 use super::owner_activation::next_activation;
+use c6_sim::action_space::resolves;
 use c6_sim::{
     engine::{Command, Currency, Obligation, Simulator, complete_city_production, transfer_city},
     ids::{CityId, PlayerId},
@@ -29,10 +30,14 @@ fn fixture(rules: Ruleset) -> (Simulator, PlayerId, CityId) {
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let actor = sim.game.active_player;
     let founding = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, founding).unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -81,16 +86,17 @@ fn queue_commands_round_trip_and_validate_limits_edits_and_ownership() {
     let scout = unit("scout");
     let monument = building("monument");
     let first = append(city, &scout);
-    let decision = sim.decision();
-    assert!(decision.mandatory.contains(&Obligation::Production(city)));
-    assert!(decision.is_required_command(&first));
-    assert!(decision.action_space.contains(&first));
+    let view = sim.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::Production(city)));
+    assert!(view.obligations().iter().any(|need| resolves(need, &first)));
+    assert!(view.action_space().unwrap().contains(&first));
     let roundtrip =
         serde_json::from_str::<Command>(&serde_json::to_string(&first).unwrap()).unwrap();
     sim.execute(actor, roundtrip).unwrap();
     assert!(
-        !sim.decision()
-            .mandatory
+        !sim.player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::Production(city))
     );
     production::add(&sim.rules, &mut sim.game, city, 123).unwrap();
@@ -111,10 +117,24 @@ fn queue_commands_round_trip_and_validate_limits_edits_and_ownership() {
     assert_eq!(restored.snapshot_json().unwrap(), before);
 
     let move_order = edit(city, QueueEdit::Move { from: 0, to: 2 });
-    assert!(restored.decision().action_space.contains(&move_order));
+    assert!(
+        restored
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&move_order)
+    );
     restored.execute(actor, move_order).unwrap();
     let swap = edit(city, QueueEdit::SwapActive { index: 2 });
-    assert!(restored.decision().action_space.contains(&swap));
+    assert!(
+        restored
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&swap)
+    );
     restored.execute(actor, swap).unwrap();
     let c = current(&restored, city);
     assert_eq!(c.production, Some(monument));
@@ -257,7 +277,13 @@ fn repeated_paid_orders_charge_on_start_and_a_blocked_head_can_wait_or_be_reorde
         .insert("iron".into(), 2 * payment);
     for _ in 0..3 {
         let command = append(city, &project);
-        assert!(sim.decision().action_space.contains(&command));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
         sim.execute(actor, command).unwrap();
     }
     sim.execute(actor, append(city, &monument)).unwrap();
@@ -307,8 +333,11 @@ fn queued_district_reserves_its_site_and_unlocks_queued_dependents_after_complet
     let grants = Production::Project("campus_research_grants".into());
     sim.execute(actor, append(city, &monument)).unwrap();
     let place = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find_map(|c| match c {
             Command::EditProductionQueue {
@@ -340,7 +369,13 @@ fn queued_district_reserves_its_site_and_unlocks_queued_dependents_after_complet
     sim.execute(actor, append(city, &place)).unwrap();
     for item in [&library, &grants] {
         let command = append(city, item);
-        assert!(sim.decision().action_space.contains(&command));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
         sim.execute(actor, command).unwrap();
     }
     for next in [Some(place), Some(library), Some(grants), None] {

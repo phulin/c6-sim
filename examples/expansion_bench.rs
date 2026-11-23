@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     println!(
-        "width,height,added_units,total_units,legal_commands,decision_us,known_plots_us,action_space_us,power_preview_us,refresh_us,snapshot_us,clean_reload_us"
+        "width,height,added_units,total_units,representative_commands,representative_commands_us,known_plots_us,action_space_us,power_preview_us,refresh_us,snapshot_us,clean_reload_us"
     );
     for (width, height) in [(24, 16), (36, 24)] {
         for added in [0, 128] {
@@ -104,9 +104,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let actor = sim.game.active_player;
             let before = sim.snapshot_json()?;
             let rng = sim.game.rng.clone();
-            let legal = sim.decision().legal_commands.len();
-            let decision = micros(iterations, || {
-                black_box(sim.decision());
+            let representative_count = sim
+                .player_view()?
+                .action_space()?
+                .representative_commands()
+                .len();
+            let representatives = micros(iterations, || {
+                let actions = sim.player_view().unwrap().action_space().unwrap();
+                let commands = actions.representative_commands();
+                black_box((actions, commands));
             });
             let view = sim.player_view()?;
             let known_plots = micros(iterations, || {
@@ -128,7 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refresh = micros(iterations, || refresh_visibility(&rules, &mut sim.game));
             assert_eq!(rng, sim.game.rng, "queries/visibility consumed RNG");
             println!(
-                "{width},{height},{added},{},{legal},{decision:.3},{known_plots:.3},{action_space:.3},{power:.3},{refresh:.3},{snapshot:.3},{reload:.3}",
+                "{width},{height},{added},{},{representative_count},{representatives:.3},{known_plots:.3},{action_space:.3},{power:.3},{refresh:.3},{snapshot:.3},{reload:.3}",
                 sim.game.units.len()
             );
         }

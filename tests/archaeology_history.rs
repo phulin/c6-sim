@@ -93,8 +93,11 @@ fn grant_civic(sim: &mut Simulator, civic: &str, plot: PlotId) {
     let rng = sim.game.rng.clone();
     // Civic completion can require a new policy loadout before ordinary orders.
     let action = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|command| matches!(command, Command::SetPolicies { .. }))
         .unwrap_or(Command::SkipUnit { unit: scout });

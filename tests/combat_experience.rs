@@ -221,7 +221,13 @@ fn combat_xp_pauses_at_a_pending_promotion_and_resumes_after_selection() {
             u.attacks_remaining = 1;
             u.movement = c6_sim::MovementPoints::from_whole(2);
         }
-        assert!(sim.decision().action_space.contains(&promote));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&promote)
+        );
         assert_eq!(tactics::promotion_level(&sim.game, attacker), 0);
         assert_eq!(
             tactics::free_promotion_count(&sim.game, attacker),

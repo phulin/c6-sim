@@ -647,7 +647,11 @@ fn engine_denouncement_ends_both_missions_and_opens_a_formal_war_window() {
         }))
     };
     assert_eq!(
-        sim.decision().action_space.availability(&denounce(target)),
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&denounce(target)),
         Some(&Availability::Known)
     );
     for (from, to) in [(actor, target), (target, actor)] {
@@ -684,12 +688,23 @@ fn engine_denouncement_ends_both_missions_and_opens_a_formal_war_window() {
         for (elapsed, mature) in [(4, false), (5, true), (29, true), (30, false)] {
             sim.game.turn = since + elapsed;
             assert_eq!(sim.validate(from, &formal(to)).is_ok(), mature);
-            assert_eq!(sim.decision().action_space.contains(&formal(to)), mature);
+            assert_eq!(
+                sim.player_view()
+                    .unwrap()
+                    .action_space()
+                    .unwrap()
+                    .contains(&formal(to)),
+                mature
+            );
         }
         sim.game.turn = since + 5;
         assert_eq!(sim.validate(from, &denounce(to)).is_ok(), from == target);
         assert_eq!(
-            sim.decision().action_space.contains(&denounce(to)),
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&denounce(to)),
             from == target
         );
     }
@@ -715,7 +730,11 @@ fn denouncement_checks_expiry_before_changing_missions_or_grievances() {
     let snapshot = sim.snapshot_json().unwrap();
     let reason = "denouncement expiry exceeds the supported turn range";
     assert_eq!(
-        sim.decision().action_space.availability(&engine_command),
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&engine_command),
         None
     );
     assert_eq!(
@@ -738,7 +757,11 @@ fn denouncement_checks_expiry_before_changing_missions_or_grievances() {
 
     sim.game.turn -= 1;
     assert_eq!(
-        sim.decision().action_space.availability(&engine_command),
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&engine_command),
         Some(&Availability::Known)
     );
     sim.execute(actor, engine_command).unwrap();

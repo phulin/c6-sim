@@ -215,10 +215,14 @@ fn a_completed_wonder_qualifies_its_owner_at_the_owners_next_activation() {
     let mut sim = fixture(true);
     set_points(&mut sim, A, 19);
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(A, found).unwrap();
     let player = sim.game.players.get_mut(A).unwrap();

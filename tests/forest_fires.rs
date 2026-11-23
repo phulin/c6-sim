@@ -304,10 +304,14 @@ fn fresh_sim() -> Simulator {
 
 fn founding(sim: &Simulator) -> (Command, PlotId) {
     let command = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     let Command::FoundCity { settler, .. } = command else {
         unreachable!()
@@ -325,7 +329,13 @@ fn reload(sim: &Simulator) -> Simulator {
 
 fn assert_blocked(sim: &mut Simulator, actor: PlayerId, command: &Command) {
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(!sim.decision().legal_commands.contains(command));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(command)
+    );
     let before = sim.snapshot_json().unwrap();
     assert!(sim.execute(actor, command.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);

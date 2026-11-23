@@ -32,10 +32,14 @@ fn sim_with_barbarians(barbarians: bool) -> Simulator {
 fn found(s: &mut Simulator) -> CityId {
     let actor = s.game.active_player;
     let command = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .expect("start supports founding");
     s.execute(actor, command).unwrap();
     s.game.players.get(actor).unwrap().cities[0]

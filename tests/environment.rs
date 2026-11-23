@@ -1024,10 +1024,14 @@ fn seeded_maps_offer_a_checked_dam_site_in_the_starting_city() {
             .unwrap();
             let actor = sim.game.active_player;
             let found = sim
-                .decision()
-                .legal_commands
-                .into_iter()
-                .find(|cmd| matches!(cmd, Command::FoundCity { .. }))
+                .player_view()
+                .unwrap()
+                .founding_options()
+                .next()
+                .map(|option| Command::FoundCity {
+                    settler: option.settler,
+                    name: option.suggested_name,
+                })
                 .unwrap();
             sim.execute(actor, found).unwrap();
             let player = sim.game.players.get_mut(actor).unwrap();
@@ -1077,10 +1081,14 @@ fn great_bath_rebuilds_missing_river_history_and_replays_future_floods() {
     let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|cmd| matches!(cmd, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();

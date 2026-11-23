@@ -487,8 +487,11 @@ fn full_purge_survives_validated_simulator_snapshot_and_following_upkeep() {
     .unwrap();
     let mut s = Simulator::new(Arc::new(r), g).unwrap();
     let cmd = s
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
         .unwrap();

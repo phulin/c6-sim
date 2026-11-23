@@ -32,10 +32,14 @@ fn fixture(kind: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -114,7 +118,13 @@ fn legion_and_toa_forestry_spends_last_charge_but_preserves_military_unit() {
             reset(&mut sim, unit);
             let before = c6_sim::production::progress(&sim.game, city);
             let command = Command::RemoveFeature { builder: unit };
-            assert!(sim.decision().legal_commands.contains(&command));
+            assert!(
+                sim.player_view()
+                    .unwrap()
+                    .action_space()
+                    .unwrap()
+                    .contains(&command)
+            );
             sim.execute(actor, command).unwrap();
             assert_eq!(sim.game.board.get(plot).unwrap().feature, None);
             assert_eq!(sim.game.units.get(unit).unwrap().charges, 0);
@@ -159,7 +169,14 @@ fn repairs_are_free_repeated_and_require_a_remaining_charge() {
             tile.route_pillaged = true;
             reset(&mut sim, unit);
             let command = Command::RepairTile { builder: unit };
-            assert!(sim.decision().legal_commands.contains(&command), "{kind}");
+            assert!(
+                sim.player_view()
+                    .unwrap()
+                    .action_space()
+                    .unwrap()
+                    .contains(&command),
+                "{kind}"
+            );
             sim.execute(actor, command).unwrap();
             assert_eq!(sim.game.units.get(unit).unwrap().charges, initial);
             assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
@@ -223,7 +240,14 @@ fn fallout_cleanup_is_offered_and_survival_follows_installed_capability() {
         let command = Command::System(c6_sim::systems::SystemCommand::Air(
             c6_sim::air::Command::CleanFallout { unit },
         ));
-        assert!(sim.decision().legal_commands.contains(&command), "{kind}");
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command),
+            "{kind}"
+        );
         let mut restored =
             Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
                 .unwrap();
@@ -283,14 +307,22 @@ fn hidden_resource_does_not_grant_hill_exception_and_observed_orders_validate() 
         improvement: "mine".into(),
     };
     reject(&mut other, actor, mine);
-    for command in sim.decision().legal_commands.iter().filter(|c| {
-        matches!(
-            c,
-            Command::ImproveTile { .. }
-                | Command::RepairTile { .. }
-                | Command::RemoveFeature { .. }
-        )
-    }) {
+    for command in sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                Command::ImproveTile { .. }
+                    | Command::RepairTile { .. }
+                    | Command::RemoveFeature { .. }
+            )
+        })
+    {
         assert!(sim.validate(actor, command).is_ok());
     }
 }
@@ -338,9 +370,21 @@ fn drought_construction_reopens_at_expiry_and_allows_mines() {
         plot,
         improvement: "farm".into(),
     };
-    assert!(sim.decision().legal_commands.contains(&farm));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&farm)
+    );
     resolve_disaster(&sim.rules, &mut sim.game, DisasterKind::Drought, plot, 1);
-    assert!(!sim.decision().legal_commands.contains(&farm));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&farm)
+    );
     reject(&mut sim, actor, farm.clone());
 
     sim.game.board.get_mut(plot).unwrap().hills = true;
@@ -356,12 +400,24 @@ fn drought_construction_reopens_at_expiry_and_allows_mines() {
         plot,
         improvement: "mine".into(),
     };
-    assert!(sim.decision().legal_commands.contains(&mine));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&mine)
+    );
     assert!(sim.validate(actor, &mine).is_ok());
     sim.game.board.get_mut(plot).unwrap().hills = false;
     sim.game.turn = sim.game.systems.environment.hazards[&plot].drought_until;
     reset(&mut sim, unit);
-    assert!(sim.decision().legal_commands.contains(&farm));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&farm)
+    );
     sim.execute(actor, farm).unwrap();
 }
 
@@ -380,7 +436,12 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         |target| Command::System(SystemCommand::Tactics(Tactical::Repair { unit, target }));
     let improvement = targeted(PillageTarget::Improvement);
     let route = targeted(PillageTarget::Route);
-    let commands = sim.decision().legal_commands;
+    let commands = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     for command in [&compound, &improvement] {
         assert!(!commands.contains(command));
         reject(&mut sim, actor, command.clone());
@@ -391,7 +452,13 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         tile.road = c6_sim::RouteTier::Ancient;
         tile.route_pillaged = true;
         reset(&mut sim, unit);
-        assert!(sim.decision().legal_commands.contains(&command));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
         sim.execute(actor, command).unwrap();
         let tile = sim.game.board.get(plot).unwrap();
         assert!(!tile.route_is_pillaged());
@@ -408,7 +475,12 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
         .unwrap()
         .kind = "mine".into();
     reset(&mut sim, unit);
-    let commands = sim.decision().legal_commands;
+    let commands = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     assert!(commands.contains(&compound));
     assert!(commands.contains(&improvement));
     sim.execute(actor, improvement.clone()).unwrap();
@@ -426,7 +498,12 @@ fn drought_repair_keeps_routes_and_nonfood_improvements_available() {
 
     sim.game.turn = sim.game.systems.environment.hazards[&plot].drought_until;
     reset(&mut sim, unit);
-    let commands = sim.decision().legal_commands;
+    let commands = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     assert!(commands.contains(&compound));
     assert!(commands.contains(&improvement));
     sim.execute(actor, compound).unwrap();

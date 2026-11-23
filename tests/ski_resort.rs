@@ -30,10 +30,14 @@ fn fixture() -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -102,8 +106,10 @@ fn city_adjacent_builder_constructs_effects_and_snapshot_without_rng() {
     let tourism = culture::tourism(&sim.rules, &sim.game, actor);
     let amenities = query::amenities(&sim.rules, &sim.game, city);
     assert!(
-        sim.decision()
-            .legal_commands
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&command(builder, target))
     );
     sim.execute(actor, command(builder, target)).unwrap();
@@ -260,8 +266,10 @@ fn current_site_permission_checks_hidden_spacing_without_refreshing_map_memory()
     sim.game.board.get_mut(neighbor).unwrap().improvement = None;
     // The reachable site's constructibility permission is current, while map memory stays stale.
     assert!(
-        sim.decision()
-            .legal_commands
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&command(builder, target))
     );
     assert_eq!(
@@ -329,7 +337,12 @@ fn inca_cannot_work_resort_but_modified_definition_is_authoritative() {
 fn custom_target_and_spacing_permissions_and_queries_are_pure() {
     let (mut sim, actor, _, builder, target) = fixture();
     let before = sim.snapshot_json().unwrap();
-    let _ = sim.decision();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     let _ = query::workable_plots_with_rules(
         &sim.rules,
         &sim.game,

@@ -474,10 +474,14 @@ fn stored_power_survives_snapshot_with_sparse_district_ids() {
     .unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|cmd| matches!(cmd, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -1354,10 +1358,14 @@ fn owner_power_fixture(rules: Ruleset) -> (c6_sim::Simulator, PlayerId, CityId) 
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -2268,8 +2276,11 @@ fn borrowed_automaton_reward_uses_disclosed_placement_facts() {
     let actor = game.active_player;
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     let found = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|command| matches!(command, EngineCommand::FoundCity { .. }))
         .unwrap();
@@ -2389,8 +2400,11 @@ fn denied_environment_commands_preserve_pending_choices_and_rewards() {
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|command| matches!(command, EngineCommand::FoundCity { .. }))
         .unwrap();

@@ -255,10 +255,14 @@ fn trajan_founding_builds_monument_and_snapshot_keeps_identity() {
     }
     let mut sim = Simulator::new(rules.clone(), game).unwrap();
     let command = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     let actor = sim.game.active_player;
     sim.execute(actor, command).unwrap();

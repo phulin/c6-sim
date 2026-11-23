@@ -92,7 +92,12 @@ fn civic_opportunity_complete_commit_price_debit_and_rejection_purity() {
     let mut s = fixture(rules());
     assert!(grant(&mut s, "code_of_laws", true));
     assert!(s.game.players.get(A).unwrap().free_configuration);
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     for cards in [vec![], vec!["m1"], vec!["m1", "m1"], vec!["m1", "m2"]] {
         reject_pure(
             &mut s,
@@ -213,7 +218,12 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
         &s.rules,
         s.game.players.get(A).unwrap(),
     ));
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
 
     set(&mut s, &["m3", "e1", "m4", "m2", "m1"]);
     assert!(
@@ -224,7 +234,12 @@ fn adoption_uses_civic_cost_old_slot_order_and_old_wildcard_placement() {
         &s.rules,
         s.game.players.get(A).unwrap(),
     ));
-    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
 }
 
 #[test]
@@ -325,7 +340,12 @@ fn return_adoption_buffers_legacy_assignments_through_anarchy() {
     assert!(!ordinary_content::policy_effects_enabled(
         &s.rules, &s.game, A
     ));
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
 }
 #[test]
 fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
@@ -373,9 +393,9 @@ fn government_unlock_stays_free_after_confirming_policies_in_chiefdom() {
             .unwrap();
     assert!(waived.free_opportunity && waived.affordable);
     assert_eq!(waived.gold_cost, 0);
-    let decision = s.decision();
-    assert!(decision.legal_commands.contains(&change));
-    assert!(!decision.legal_commands.contains(&older));
+    let actions = s.player_view().unwrap().action_space().unwrap();
+    assert!(actions.contains(&change));
+    assert!(!actions.contains(&older));
     reject_pure(&mut s, older);
     s.execute(A, change).unwrap();
     assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
@@ -616,7 +636,12 @@ fn ineligible_cards_are_retained_pending_external_repair_and_snapshot_roundtrip(
     s.game.world.era = Era::Classical;
     assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
     assert!(s.game.players.get(A).unwrap().policies.contains("m1"));
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
     assert_eq!(quote(&s, Kind::Government).gold_cost, 10_500);
     reject_pure(&mut s, Command::EndTurn);
@@ -626,8 +651,9 @@ fn ineligible_cards_are_retained_pending_external_repair_and_snapshot_roundtrip(
     set(&mut restored, &["m2", "e1"]);
     assert!(
         !restored
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
     // Required state is also checked directly without assuming Store's wire representation.
@@ -672,8 +698,9 @@ fn configuration_quotes_complete_families_and_zero_catalog_do_not_deadlock() {
     let empty = fixture(r);
     assert!(
         !empty
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
     assert_eq!(
@@ -855,10 +882,14 @@ fn end_turn_expires_old_opportunity_and_incoming_completion_opens_new_one() {
     r.governments.get_mut("gov_b").unwrap().requirements.civic = Some("craftsmanship".into());
     let mut s = fixture(r);
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(A, found).unwrap();
     grant(&mut s, "code_of_laws", true);
@@ -950,7 +981,12 @@ fn instant_selected_civic_publishes_free_opportunity_without_advancing_activatio
     .unwrap();
     assert_eq!(s.game.active_player, A);
     assert!(s.game.players.get(A).unwrap().free_configuration);
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert_eq!(rng, serde_json::to_vec(&s.game.rng).unwrap());
     set(&mut s, &["m1", "e1"]);
     assert!(!s.game.players.get(A).unwrap().free_configuration);
@@ -971,7 +1007,12 @@ fn world_era_opportunity_and_dark_age_departure_use_world_context() {
     c6_sim::environment::on_round(&s.rules, &mut s.game);
     assert_eq!(s.game.world.era, Era::Classical);
     assert!(s.game.players.get(A).unwrap().free_configuration);
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert!(s.game.players.get(A).unwrap().policies.contains("m1"));
 }
 #[test]
@@ -981,7 +1022,12 @@ fn insufficient_catalog_is_complete_and_new_eligibility_requires_external_fill()
     let mut s = fixture(r);
     grant(&mut s, "code_of_laws", true);
     set(&mut s, &["m1"]);
-    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert_eq!(
         ordinary_content::policy_loadout(&s.rules, &s.game, A)
             .unwrap()
@@ -995,7 +1041,12 @@ fn insufficient_catalog_is_complete_and_new_eligibility_requires_external_fill()
     grant(&mut s, "code_of_laws", true);
     set(&mut s, &["m1"]);
     grant(&mut s, "craftsmanship", true);
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert_eq!(quote(&s, Kind::Policies).gold_cost, 0);
     set(&mut s, &["m1", "e1"]);
 }
@@ -1006,10 +1057,14 @@ fn found_city(s: &mut Simulator) -> (CityId, Vec<PlotId>) {
 
 fn found_city_as(s: &mut Simulator, actor: PlayerId) -> (CityId, Vec<PlotId>) {
     let command = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(actor, command).unwrap();
     let city = s.game.players.get(actor).unwrap().cities[0];
@@ -1039,7 +1094,11 @@ fn complete_physical(s: &mut Simulator, city: CityId, item: Production) {
         city,
         &mut vec![]
     ));
-    if s.decision().mandatory.contains(&Obligation::PolicyLoadout) {
+    if s.player_view()
+        .unwrap()
+        .obligations()
+        .contains(&Obligation::PolicyLoadout)
+    {
         return;
     }
     // A harmless checked command drains the actual queued completion callbacks.
@@ -1145,7 +1204,12 @@ fn physical_wonder_slot_gain_and_transfer_suspend_overcapacity_until_repair() {
     assert_eq!(s.game.players.get(A).unwrap().policies.len(), 3);
     assert_eq!(c6_sim::congress::policy_favor(&s.rules, &s.game, A), 0);
     assert!(!ordinary_content::no_settlers(&s.rules, &s.game, A));
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert!(!ordinary_content::policy_effects_enabled(
         &s.rules, &s.game, A
     ));
@@ -1449,7 +1513,12 @@ fn congress_slot_resolution_activation_and_expiry_open_opportunities() {
     assert!(!ordinary_content::policy_effects_enabled(
         &s.rules, &s.game, A
     ));
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     let repair = assert_configuration_choices(&s).unwrap();
     assert_eq!(repair.slots, [2, 1, 0, 1]);
     assert_eq!(repair.current.len(), 5);
@@ -1528,8 +1597,9 @@ fn zero_eligible_catalog_repairs_retained_invalid_card_with_changed_empty_loadou
     assert!(!restored.game.players.get(A).unwrap().free_configuration);
     assert!(
         !restored
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
     assert_eq!(rng, serde_json::to_vec(&restored.game.rng).unwrap());
@@ -1541,11 +1611,21 @@ fn no_civics_does_not_hide_an_unconditional_custom_policy_repair() {
     r.policies.get_mut("m1").unwrap().requirements = Default::default();
     let mut s = fixture(r);
     assert!(s.game.players.get(A).unwrap().civics.is_empty());
-    assert!(s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     let rng = serde_json::to_vec(&s.game.rng).unwrap();
     set(&mut s, &["m1"]);
     assert!(s.game.players.get(A).unwrap().civics.is_empty());
-    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert_eq!(rng, serde_json::to_vec(&s.game.rng).unwrap());
 }
 

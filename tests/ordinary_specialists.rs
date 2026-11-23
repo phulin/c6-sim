@@ -1,4 +1,5 @@
 use crate::owner_activation::next_activation;
+use c6_sim::action_space::resolves;
 use c6_sim::{
     city_economy::{self as economy, BorderCulture, Command as Economy},
     engine::{Command, Simulator},
@@ -38,10 +39,14 @@ fn fixture() -> (Simulator, PlayerId, CityId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -104,12 +109,13 @@ fn specialist_count(sim: &Simulator, city: CityId, district: DistrictId) -> u32 
 }
 fn choose_required(sim: &mut Simulator, actor: PlayerId) {
     for _ in 0..20 {
-        let d = sim.decision();
-        let Some(c) = d
-            .legal_commands
-            .iter()
-            .find(|c| d.is_required_command(c))
-            .cloned()
+        let view = sim.player_view().unwrap();
+        let Some(c) = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|c| view.obligations().iter().any(|need| resolves(need, c)))
         else {
             return;
         };
@@ -206,7 +212,13 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
     let command = Command::System(SystemCommand::CityEconomy(zero));
     let view = sim.player_view().unwrap();
     assert!(view.city_economy_options(city).contains(&command));
-    assert!(sim.decision().legal_commands.contains(&command));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     assign(&mut sim, actor, city, campus, 0);
     assert!(sim.validate(actor, &command).is_err());
     let explicit = c6_sim::query::city_yields(&sim.rules, &sim.game, city);
@@ -245,7 +257,13 @@ fn automatic_jobs_follow_focus_and_locks_and_resume_when_override_is_cleared() {
     let view = sim.player_view().unwrap();
     assert!(view.city_economy_options(city).contains(&command));
     assert!(economy::legal_commands(&sim.rules, &sim.game, actor).contains(&clear));
-    assert!(sim.decision().legal_commands.contains(&command));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     sim.execute(actor, command.clone()).unwrap();
     assert!(sim.validate(actor, &command).is_err());
     assert!(

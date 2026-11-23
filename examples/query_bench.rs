@@ -906,12 +906,17 @@ fn city_yield_settlement_probe(
             );
         } else {
             let founding = sim
-                .decision()
-                .legal_commands
-                .into_iter()
-                .find(|command| matches!(command, Command::FoundCity { .. }))
+                .player_view()?
+                .founding_options()
+                .next()
                 .ok_or("setup actor has no legal founding command")?;
-            sim.execute(actor, founding)?;
+            sim.execute(
+                actor,
+                Command::FoundCity {
+                    settler: founding.settler,
+                    name: founding.suggested_name,
+                },
+            )?;
         }
         let player = sim.game.players.get_mut(actor).unwrap();
         player.research.selected = Some("pottery".into());
@@ -990,7 +995,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return city_yield_settlement_probe(rules, iterations);
     }
     println!(
-        "width,height,added_units,total_units,known_tiles,legal_commands,decision_us,known_plots_us,refresh_us,snapshot_us{}",
+        "width,height,added_units,total_units,known_tiles,representative_commands,representative_commands_us,known_plots_us,refresh_us,snapshot_us{}",
         if hostile {
             ",attack_targets,attack_options_us"
         } else {
@@ -1060,9 +1065,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 player.discovered = (*player.visible).clone();
             }
             let rng = sim.game.rng.clone();
-            let legal = sim.decision().legal_commands.len();
-            let decision = micros(iterations, || {
-                black_box(sim.decision());
+            let representative_count = sim
+                .player_view()?
+                .action_space()?
+                .representative_commands()
+                .len();
+            let representatives = micros(iterations, || {
+                let actions = sim.player_view().unwrap().action_space().unwrap();
+                let commands = actions.representative_commands();
+                black_box((actions, commands));
             });
             let view = sim.player_view()?;
             let attack = if hostile {
@@ -1098,7 +1109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let refresh = micros(iterations, || refresh_visibility(&rules, &mut sim.game));
             assert_eq!(rng, sim.game.rng, "queries/visibility must not consume RNG");
             println!(
-                "{width},{height},{added},{},{known_tiles},{legal},{decision:.3},{known_plots:.3},{refresh:.3},{snapshot:.3}{attack}",
+                "{width},{height},{added},{},{known_tiles},{representative_count},{representatives:.3},{known_plots:.3},{refresh:.3},{snapshot:.3}{attack}",
                 sim.game.units.len()
             );
         }

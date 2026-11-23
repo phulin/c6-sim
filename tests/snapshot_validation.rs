@@ -1,3 +1,4 @@
+use c6_sim::action_space::resolves;
 use c6_sim::{
     Simulator,
     engine::{Command, Error},
@@ -269,20 +270,21 @@ fn generated_and_executed_states_roundtrip() {
         validate_game(&sim.rules, &sim.game).unwrap();
         sim = Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap())
             .unwrap();
-        let decision = sim.decision();
+        let view = sim.player_view().unwrap();
         let priority = |c: &Command| match c {
             Command::FoundCity { .. } => 0,
-            _ if decision.is_required_command(c) => 1,
+            _ if view.obligations().iter().any(|need| resolves(need, c)) => 1,
             Command::EndTurn => 3,
             _ => 10,
         };
-        let command = decision
-            .legal_commands
-            .iter()
-            .min_by_key(|c| priority(c))
-            .cloned();
+        let command = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .min_by_key(|c| priority(c));
         if let Some(c) = command {
-            sim.execute(decision.player, c).unwrap();
+            sim.execute(view.player(), c).unwrap();
         } else {
             break;
         }
@@ -616,7 +618,7 @@ fn no_surviving_major_is_a_terminal_snapshot_without_a_winner() {
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
     assert_eq!(restored.game.phase, Phase::Finished);
     assert!(restored.game.world.winner.is_none());
-    assert!(restored.decision().legal_commands.is_empty());
+    assert!(matches!(restored.player_view(), Err(Error::GameOver)));
 
     sim.game.players.get_mut(PlayerId(0)).unwrap().alive = true;
     assert!(validate_game(&sim.rules, &sim.game).is_err());

@@ -29,10 +29,14 @@ fn fixture() -> (Ruleset, Game, CityId) {
     let mut sim = Simulator::new(Arc::new(r.clone()), g).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -267,8 +271,11 @@ fn opening_activation_collects_the_bonus_into_faith_stock_once_and_snapshot_repl
     let mut sim = Simulator::new(Arc::new(r), g).unwrap();
     for civic in [false, true] {
         let command = sim
-            .decision()
-            .legal_commands
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands()
             .into_iter()
             .find(|c| {
                 if civic {

@@ -148,7 +148,13 @@ fn idle_skip_and_fortify_recover_and_stance_accumulates_only_on_idle_activation(
         } else {
             Command::SkipUnit { unit: id }
         };
-        assert!(sim.decision().legal_commands.contains(&cmd));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&cmd)
+        );
         sim.execute(OWNER, cmd).unwrap();
         assert_eq!(
             sim.game.units.get(id).unwrap().activity,
@@ -424,7 +430,12 @@ fn move_then_fortify_cannot_restore_rest_and_snapshot_continues_identically() {
     sim.execute(OWNER, Command::FortifyUnit { unit: id })
         .unwrap();
     let before = sim.snapshot_json().unwrap();
-    let _ = sim.decision();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     assert_eq!(sim.snapshot_json().unwrap(), before);
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &before).unwrap();
     activate(&mut sim, OWNER);
@@ -454,7 +465,13 @@ fn definition_permission_controls_commands_and_defense_even_on_custom_units() {
         let cmd = Command::FortifyUnit { unit: id };
         let before = sim.snapshot_json().unwrap();
         assert!(sim.validate(OWNER, &cmd).is_err(), "{kind}");
-        assert!(!sim.decision().legal_commands.contains(&cmd));
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&cmd)
+        );
         assert!(sim.execute(OWNER, cmd.clone()).is_err());
         assert_eq!(sim.snapshot_json().unwrap(), before);
         // Installed definition permission, not combat strength or class heuristics.

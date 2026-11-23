@@ -33,8 +33,11 @@ fn fixture() -> (Simulator, CityId, UnitId, PlotId) {
     let actor = sim.game.active_player;
     assert_eq!(actor, PlayerId(0));
     let command = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
         .unwrap();

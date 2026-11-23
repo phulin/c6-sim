@@ -1,3 +1,4 @@
+use c6_sim::action_space::resolves;
 use c6_sim::{
     engine::{Command, Production, Simulator},
     model::Phase,
@@ -28,16 +29,21 @@ fn submit(sim: &mut Simulator, command: Command) {
 }
 fn satisfy_choices(sim: &mut Simulator) {
     for _ in 0..32 {
-        let d = sim.decision();
-        if d.mandatory.is_empty() {
+        let view = sim.player_view().unwrap();
+        if view.obligations().is_empty() {
             return;
         }
-        let command = d
-            .legal_commands
-            .iter()
-            .find(|command| d.is_required_command(command))
-            .expect("mandatory obligation has a legal answer")
-            .clone();
+        let command = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|command| {
+                view.obligations()
+                    .iter()
+                    .any(|need| resolves(need, command))
+            })
+            .expect("mandatory obligation has a legal answer");
         submit(sim, command);
     }
     panic!("mandatory choices failed to make progress");
@@ -178,17 +184,17 @@ fn explicit_command_replay_matches_across_every_snapshot_boundary() {
         if live.game.phase == Phase::Finished {
             break;
         }
-        let d = live.decision();
-        let c = d
-            .legal_commands
+        let view = live.player_view().unwrap();
+        let commands = view.action_space().unwrap().representative_commands();
+        let c = commands
             .iter()
             .find(|c| matches!(c, Command::FoundCity { .. }))
-            .or_else(|| d.legal_commands.iter().find(|c| d.is_required_command(c)))
             .or_else(|| {
-                d.legal_commands
+                commands
                     .iter()
-                    .find(|c| matches!(c, Command::EndTurn))
+                    .find(|c| view.obligations().iter().any(|need| resolves(need, c)))
             })
+            .or_else(|| commands.iter().find(|c| matches!(c, Command::EndTurn)))
             .unwrap()
             .clone();
         let mut resumed =

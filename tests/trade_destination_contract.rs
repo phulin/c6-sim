@@ -162,7 +162,12 @@ fn remembered_removed_destination_is_not_a_selectable_order_and_memory_survives(
     let order = command(trader, destination);
     assert!(a.allows(&order).unwrap());
     assert_eq!(
-        live_sim.decision().action_space.availability(&order),
+        live_sim
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&order),
         Some(&Availability::Known)
     );
     assert!(!b.allows(&order).unwrap());

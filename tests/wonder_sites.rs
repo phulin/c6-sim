@@ -40,10 +40,14 @@ fn fixture_with_players(major_players: u32) -> (Ruleset, Game, PlayerId, CityId,
 
 fn found_pyramids_city(sim: &mut Simulator, actor: PlayerId) -> (CityId, PlotId) {
     let cmd = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, cmd).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];

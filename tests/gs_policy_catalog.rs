@@ -1,6 +1,7 @@
 //! Independent approximate GS stock catalog; no base-game or native-parity claim.
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
+use c6_sim::action_space::resolves;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     culture::{self, Class, Payment},
@@ -50,10 +51,14 @@ fn command(economic: &str) -> Command {
 
 fn found_city(s: &mut Simulator) -> c6_sim::ids::CityId {
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(A, found).unwrap();
     s.game.players.get(A).unwrap().cities[0]
@@ -95,16 +100,22 @@ fn recruit(s: &mut Simulator, class: Class) {
 fn end_turn(s: &mut Simulator) {
     let actor = s.game.active_player;
     loop {
-        let d = s.decision();
-        if d.mandatory.is_empty() {
+        let view = s.player_view().unwrap();
+        if view.obligations().is_empty() {
             break;
         }
-        let command = d
-            .legal_commands
-            .iter()
-            .find(|command| d.is_required_command(command))
-            .unwrap_or_else(|| panic!("unfilled obligations: {:?}", d.mandatory));
-        s.execute(actor, command.clone()).unwrap();
+        let command = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|command| {
+                view.obligations()
+                    .iter()
+                    .any(|need| resolves(need, command))
+            })
+            .unwrap_or_else(|| panic!("unfilled obligations: {:?}", view.obligations()));
+        s.execute(actor, command).unwrap();
     }
     s.execute(actor, Command::EndTurn).unwrap();
 }
@@ -190,7 +201,13 @@ fn military_organization_grants_actual_great_general_movement() {
         culture::person_move_cost(&s.rules, &s.game, 1, rough),
         points(5)
     );
-    assert!(s.decision().action_space.contains(&long_step));
+    assert!(
+        s.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&long_step)
+    );
     assert!(s.validate(A, &long_step).is_ok());
     s.execute(A, move_person(1, flat)).unwrap();
     s.execute(A, move_person(1, origin)).unwrap();
@@ -199,7 +216,13 @@ fn military_organization_grants_actual_great_general_movement() {
     let snapshot = s.snapshot_json().unwrap();
     let mut s = Simulator::from_snapshot_json(s.rules.clone(), &snapshot).unwrap();
     assert_eq!(movement(&s, 1), points(4));
-    assert!(!s.decision().action_space.contains(&long_step));
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&long_step)
+    );
     assert!(s.validate(A, &long_step).is_err());
 
     end_turn(&mut s);
@@ -333,7 +356,12 @@ fn final_great_general_disables_slotted_card_until_external_repair() {
     assert!(matches!(s.execute(A, expired), Err(Error::Invalid(reason)) if reason == CLOSED_RACE));
     assert_eq!(s.snapshot_json().unwrap(), snapshot);
     s.execute(A, replacement).unwrap();
-    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
 }
 
 #[test]
@@ -442,7 +470,12 @@ fn restored_removed_card_has_no_fresh_effects_and_external_policy_repairs_it() {
             .policies
             .contains("meritocracy")
     );
-    assert!(!s.decision().mandatory.contains(&Obligation::PolicyLoadout));
+    assert!(
+        !s.player_view()
+            .unwrap()
+            .obligations()
+            .contains(&Obligation::PolicyLoadout)
+    );
     assert_eq!(rng, serde_json::to_vec(&s.game.rng).unwrap());
 }
 

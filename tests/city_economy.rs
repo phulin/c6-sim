@@ -44,8 +44,11 @@ fn settle_fixture(speed: GameSpeed, deposit: Option<&str>) -> (Ruleset, Game, Pl
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
         .unwrap();
@@ -1264,8 +1267,22 @@ fn legacy_citizen_assignment_matches_typed_tile_lock() {
             assert!(view.allows(command).unwrap());
             assert!(options.contains(command));
         }
-        assert!(typed.decision().legal_commands.contains(&lock));
-        assert!(legacy.decision().legal_commands.contains(&alias));
+        assert!(
+            typed
+                .player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&lock)
+        );
+        assert!(
+            legacy
+                .player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&alias)
+        );
         let typed_report = typed.execute(actor, lock.clone()).unwrap();
         let legacy_report = legacy.execute(actor, alias.clone()).unwrap();
         assert_eq!(typed_report.events, legacy_report.events);

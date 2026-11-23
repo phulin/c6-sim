@@ -43,10 +43,14 @@ fn fixture_with_config(config: GameConfig) -> (Simulator, PlayerId, CityId, Dist
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let player = sim.game.players.get_mut(actor).unwrap();
@@ -78,11 +82,23 @@ fn fixture_with_config(config: GameConfig) -> (Simulator, PlayerId, CityId, Dist
         city,
         production: item.clone(),
     };
-    assert!(!sim.decision().action_space.contains(&command));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     assert!(sim.execute(actor, command.clone()).is_err());
     sim.game.board.get_mut(plot).unwrap().hills = false;
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
-    assert!(sim.decision().action_space.contains(&command));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     sim.execute(actor, command).unwrap();
     assert!(query::can_produce(&sim.rules, &sim.game, city, &item).is_ok());
     assert!(
@@ -134,16 +150,18 @@ fn launch_to_mars(sim: &mut Simulator, actor: PlayerId, city: CityId) {
 
 fn end_turn(sim: &mut Simulator, actor: PlayerId) {
     loop {
-        let decision = sim.decision();
-        let Some(obligation) = decision.mandatory.first() else {
+        let view = sim.player_view().unwrap();
+        let Some(obligation) = view.obligations().first() else {
             break;
         };
         if *obligation == Obligation::PolicyLoadout {
             configuration_fixture::repair(sim, actor);
             continue;
         }
-        let command = decision
-            .legal_commands
+        let command = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
             .into_iter()
             .find(|command| match (obligation, command) {
                 (Obligation::Research, Command::ChooseResearch { .. })
@@ -304,10 +322,22 @@ fn satellite_discovers_hidden_natural_wonders_once_without_sight() {
 fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
     let (mut sim, actor, city, _) = fixture(None);
     let moon = project_order(city, SpaceProject::MoonLanding);
-    assert!(!sim.decision().action_space.contains(&moon));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&moon)
+    );
     assert!(sim.execute(actor, moon.clone()).is_err());
     let laser = project_order(city, SpaceProject::TerrestrialLaser);
-    assert!(!sim.decision().action_space.contains(&laser));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&laser)
+    );
 
     let before = sim.player_view().unwrap();
     let unseen = sim
@@ -342,13 +372,21 @@ fn sequence_satellite_fog_moon_culture_and_arrival_use_real_lifecycle() {
         sightings.as_ref()
     );
     assert!(
-        !sim.decision()
-            .action_space
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&project_order(city, SpaceProject::EarthSatellite))
     );
 
     let other_city = found_additional_city(&mut sim, actor);
-    assert!(sim.decision().action_space.contains(&moon));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&moon)
+    );
     sim.execute(actor, moon).unwrap();
     let other_science = query::city_yields(&sim.rules, &sim.game, other_city).science;
     assert!(other_science > 0);
@@ -520,13 +558,26 @@ fn laser_projects_follow_arrival_even_when_science_victory_is_disabled() {
             });
 
         let laser = project_order(city, SpaceProject::TerrestrialLaser);
-        assert!(sim.decision().action_space.contains(&laser));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&laser)
+        );
         end_turn(&mut sim, actor);
         let other = sim.game.active_player;
         end_turn(&mut sim, other);
         assert_eq!(sim.game.phase, Phase::Decisions);
         assert!(sim.game.world.winner.is_none());
-        assert_eq!(sim.decision().action_space.contains(&laser), !arrived);
+        assert_eq!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&laser),
+            !arrived
+        );
         assert_eq!(sim.execute(actor, laser).is_ok(), !arrived);
 
         end_turn(&mut sim, actor);
@@ -575,7 +626,13 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .resources
         .insert("aluminum".into(), aluminum - 1);
     let before = sim.snapshot_json().unwrap();
-    assert!(!sim.decision().action_space.contains(&laser));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&laser)
+    );
     assert!(sim.execute(actor, laser.clone()).is_err());
     assert_eq!(sim.snapshot_json().unwrap(), before);
     sim.game
@@ -584,7 +641,13 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         .unwrap()
         .resources
         .insert("aluminum".into(), aluminum);
-    assert!(sim.decision().action_space.contains(&laser));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&laser)
+    );
     sim.execute(actor, laser.clone()).unwrap();
     let player = sim.game.players.get(actor).unwrap();
     assert_eq!(player.resources["aluminum"], aluminum);
@@ -647,14 +710,26 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
     .unwrap();
     let snapshot = sim.snapshot_json().unwrap();
     sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-    assert!(!sim.decision().action_space.contains(&laser));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&laser)
+    );
     sim.game
         .players
         .get_mut(actor)
         .unwrap()
         .resources
         .insert("aluminum".into(), aluminum);
-    assert!(sim.decision().action_space.contains(&laser));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&laser)
+    );
     sim.execute(actor, laser.clone()).unwrap();
     assert_eq!(production::progress(&sim.game, city), 100);
     let player = sim.game.players.get(actor).unwrap();
@@ -669,7 +744,13 @@ fn check_lagrange_payment(game_speed: GameSpeed, aluminum: i32) {
         space_race::expedition_speed(&sim.rules, &sim.game, actor),
         Some(2)
     );
-    assert!(!sim.decision().action_space.contains(&laser));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&laser)
+    );
     assert!(sim.execute(actor, laser.clone()).is_err());
     sim.game
         .players

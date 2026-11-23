@@ -426,10 +426,14 @@ fn end_turn_uses_rules_aware_tourism_and_direct_bursts_remain_unscaled() {
         .civics
         .insert("early_empire".into());
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(PlayerId(0), found).unwrap();
     let a = s.game.players.get(PlayerId(0)).unwrap().cities[0];

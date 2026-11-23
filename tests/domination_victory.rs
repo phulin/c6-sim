@@ -3,6 +3,7 @@ mod fortified_sites;
 
 use std::sync::Arc;
 
+use c6_sim::action_space::resolves;
 use c6_sim::{
     Command, Simulator,
     capital::CapitalIdentity,
@@ -19,17 +20,23 @@ use c6_sim::{
 
 fn end_turn(sim: &mut Simulator, actor: PlayerId) {
     for _ in 0..16 {
-        let decision = sim.decision();
-        if decision.mandatory.is_empty() {
+        let view = sim.player_view().unwrap();
+        if view.obligations().is_empty() {
             sim.execute(actor, Command::EndTurn).unwrap();
             return;
         }
-        let command = decision
-            .legal_commands
-            .iter()
-            .find(|command| decision.is_required_command(command))
+        let command = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|command| {
+                view.obligations()
+                    .iter()
+                    .any(|need| resolves(need, command))
+            })
             .unwrap();
-        sim.execute(actor, command.clone()).unwrap();
+        sim.execute(actor, command).unwrap();
     }
     panic!("mandatory choices failed to make progress");
 }
@@ -173,7 +180,7 @@ fn final_capital_capture_wins_on_the_current_turn_after_an_unfounded_rival_is_el
     assert_eq!(report.round, attack_turn);
     assert_eq!(report.next_player, None);
     assert!(attack_turn < sim.game.world.turn_limit);
-    assert!(sim.decision().mandatory.is_empty());
+    assert!(matches!(sim.player_view(), Err(Error::GameOver)));
 
     let snapshot = sim.snapshot_json().unwrap();
     let restored = Simulator::from_snapshot_json(Arc::clone(&sim.rules), &snapshot).unwrap();
@@ -233,7 +240,7 @@ fn religious_victory_can_go_to_the_defender_on_capture_or_raze() {
         assert!(sim.game.players.get(founder).unwrap().alive);
         assert!(sim.game.systems.pending_captures.contains_key(&target));
         let final_report = if captured_city_is_converted {
-            assert!(sim.decision().mandatory.is_empty());
+            assert!(matches!(sim.player_view(), Err(Error::GameOver)));
             report
         } else {
             assert_eq!(report.next_player, Some(conqueror));

@@ -1,4 +1,5 @@
 //! Cross-module invariants over real command execution, rather than formula copies.
+use c6_sim::action_space::resolves;
 use c6_sim::{
     engine::{Command, Simulator},
     ids::*,
@@ -168,41 +169,33 @@ fn every_enumerated_command_executes_from_its_origin_state() {
         // then gets its own complete Game clone, avoiding repeated JSON parsing
         // and ruleset hashing for identical origins.
         let origin = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
-        let decision = sim.decision();
-        actors.insert(decision.player);
-        assert!(
-            !decision.legal_commands.is_empty(),
-            "no commands at step {step}"
-        );
-        for command in &decision.legal_commands {
+        let view = sim.player_view().unwrap();
+        let actor = view.player();
+        let commands = view.action_space().unwrap().representative_commands();
+        actors.insert(actor);
+        assert!(!commands.is_empty(), "no commands at step {step}");
+        for command in &commands {
             let mut branch = Simulator {
                 rules: origin.rules.clone(),
                 game: origin.game.clone(),
             };
             branch
-                .execute(decision.player, command.clone())
+                .execute(actor, command.clone())
                 .unwrap_or_else(|e| panic!("enumerated {command:?}: {e}"));
             check(&branch.game);
         }
-        let command = decision
-            .legal_commands
+        let command = commands
             .iter()
             .find(|c| matches!(c, Command::FoundCity { .. }))
             .or_else(|| {
-                decision
-                    .legal_commands
+                commands
                     .iter()
-                    .find(|c| decision.is_required_command(c))
+                    .find(|c| view.obligations().iter().any(|need| resolves(need, c)))
             })
-            .or_else(|| {
-                decision
-                    .legal_commands
-                    .iter()
-                    .find(|c| matches!(c, Command::EndTurn))
-            })
+            .or_else(|| commands.iter().find(|c| matches!(c, Command::EndTurn)))
             .unwrap()
             .clone();
-        sim.execute(decision.player, command).unwrap();
+        sim.execute(actor, command).unwrap();
         if sim.game.phase == Phase::Finished {
             break;
         }
@@ -270,7 +263,13 @@ fn player_view_and_queries_are_pure_and_hide_undiscovered_state() {
         c6_sim::query::amenities(&sim.rules, &sim.game, city);
         c6_sim::query::workable_plots(&sim.game, city);
     }
-    for command in sim.decision().legal_commands {
+    for command in sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
+    {
         match command {
             Command::Attack {
                 target: c6_sim::engine::AttackTarget::Unit(id),

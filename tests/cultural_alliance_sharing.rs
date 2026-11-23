@@ -57,10 +57,14 @@ fn fixture() -> (Simulator, CityId) {
     game.players.get_mut(A).unwrap().met.extend([B, C]);
     let mut sim = Simulator::new(rules.into(), game).unwrap();
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(A, found).unwrap();
     let home = sim.game.players.get(A).unwrap().cities[0];

@@ -534,12 +534,22 @@ fn conditional_foreign_ibrahim_assignment_is_rechecked_after_city_transfer() {
     };
     let order = Command::System(SystemCommand::Diplomacy(assignment.clone()));
     assert!(matches!(
-        s.decision().action_space.availability(&order),
+        s.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&order),
         Some(Availability::Conditional { .. })
     ));
     s.validate(A, &order).unwrap();
     let check_borrowed = |s: &mut Simulator, visible| {
-        let expected = s.decision().action_space.availability(&order).cloned();
+        let expected = s
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .availability(&order)
+            .cloned();
         let session = s.decision_session();
         let view = session.player_view().unwrap();
         assert_eq!(view.allows(&order).unwrap(), visible);

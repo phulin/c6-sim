@@ -44,10 +44,14 @@ fn fixture() -> (Simulator, CityId, PlotId) {
     .unwrap();
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(OWNER, found).unwrap();
     let city = sim.game.players.get(OWNER).unwrap().capital.unwrap();

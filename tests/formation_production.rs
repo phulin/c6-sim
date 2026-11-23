@@ -34,10 +34,14 @@ fn fixture() -> (Simulator, CityId, DistrictId) {
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     let a = s.game.active_player;
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(a, found).unwrap();
     let city = s.game.players.get(a).unwrap().cities[0];
@@ -1162,7 +1166,13 @@ fn blocked_formation_quotes_preserve_reasons_investment_and_recover_on_unlock_or
             matches!(s.execute(a, Command::Purchase { city, item: item.clone(), currency: Currency::Gold }), Err(c6_sim::engine::Error::Invalid(reason)) if reason == expected)
         );
         assert_eq!(before, s.snapshot_json().unwrap());
-        for command in s.decision().legal_commands {
+        for command in s
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands()
+        {
             let mut candidate = Simulator::from_snapshot_json(s.rules.clone(), &before).unwrap();
             candidate
                 .execute(a, command.clone())

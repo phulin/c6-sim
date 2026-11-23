@@ -38,7 +38,11 @@ fn culture(command: CultureCommand) -> Command {
 
 fn execute_offered(sim: &mut Simulator, command: Command) {
     assert!(
-        sim.decision().action_space.contains(&command),
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command),
         "{command:?}"
     );
     sim.execute(ACTOR, command).unwrap();
@@ -47,7 +51,11 @@ fn execute_offered(sim: &mut Simulator, command: Command) {
 fn reject(sim: &mut Simulator, command: Command) {
     let before = sim.snapshot_json().unwrap();
     assert!(
-        !sim.decision().action_space.contains(&command),
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command),
         "{command:?}"
     );
     assert!(sim.execute(ACTOR, command).is_err());
@@ -84,10 +92,14 @@ fn fixture(enabled: bool) -> (Simulator, CityId, [(UnitId, PlotId); 2]) {
     assert_eq!(game.systems.culture.corporations.enabled, enabled);
     let mut sim = Simulator::new(rules, game).unwrap();
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(ACTOR, found).unwrap();
     let player = sim.game.players.get_mut(ACTOR).unwrap();
@@ -321,8 +333,10 @@ fn monopoly_uses_connected_luxuries_and_suzerainty_only_with_the_mode_enabled() 
 fn disabled_mode_blocks_ordinary_and_dedicated_actions() {
     let (mut sim, city, [site, vacant]) = fixture(false);
     assert!(
-        sim.decision()
-            .action_space
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&improve(vacant, "plantation"))
     );
     reject(&mut sim, improve(vacant, "industry"));

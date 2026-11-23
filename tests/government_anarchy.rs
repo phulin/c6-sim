@@ -43,10 +43,14 @@ fn fixture() -> (Simulator, CityId) {
     let mut s = Simulator::new(Arc::new(r), g).unwrap();
     let actor = s.game.active_player;
     let cmd = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(actor, cmd).unwrap();
     let city = s.game.players.get(actor).unwrap().cities[0];
@@ -184,15 +188,24 @@ fn full_last_settlement_economy_progress_and_next_activation_boundary() {
         assert_eq!((y.gold, y.science, y.culture, y.faith), (0, 0, 0, 0));
         assert!(y.food > 0 && y.production > 0);
         assert!(
-            s.decision()
-                .mandatory
+            s.player_view()
+                .unwrap()
+                .obligations()
                 .iter()
                 .all(|o| !matches!(o, engine::Obligation::PolicyLoadout))
         );
-        assert!(!s.decision().legal_commands.iter().any(|c| matches!(
-            c,
-            Command::SetGovernment { .. } | Command::SetPolicies { .. }
-        )));
+        assert!(
+            !s.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .representative_commands()
+                .iter()
+                .any(|c| matches!(
+                    c,
+                    Command::SetGovernment { .. } | Command::SetPolicies { .. }
+                ))
+        );
         end(&mut s);
         assert_eq!(
             phase(&s),

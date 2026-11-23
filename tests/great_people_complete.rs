@@ -1239,8 +1239,10 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
         assert_eq!(sim.snapshot_json().unwrap(), before);
     };
     assert!(
-        !sim.decision()
-            .action_space
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&activation(Target::Unit(warrior)))
     );
     reject(&mut sim, Target::Unit(warrior));
@@ -1249,7 +1251,13 @@ fn tupac_amaru_requires_a_city_and_an_installed_musketman() {
     sim.rules = rules;
 
     let activate_city = activation(Target::City(city));
-    assert!(sim.decision().action_space.contains(&activate_city));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&activate_city)
+    );
     sim.execute(actor, activate_city).unwrap();
     assert!(sim.game.units.iter().any(|(_, unit)| unit.owner == actor
         && unit.plot == district_plot
@@ -1969,8 +1977,18 @@ fn engine_claim_resolves_one_semantic_fact_and_queries_never_replay_it() {
         1
     );
     let state = sim.snapshot_json().unwrap();
-    let _ = sim.decision();
-    let _ = sim.decision();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     assert_eq!(sim.snapshot_json().unwrap(), state);
     let restored = Simulator::from_snapshot_json(sim.rules.clone(), &state).unwrap();
     assert_eq!(

@@ -28,10 +28,14 @@ fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -113,7 +117,13 @@ fn maize_improvement_water_mill_and_explicit_gold_harvest_use_installed_rules() 
     sim.execute(actor, Command::RemoveImprovement { builder })
         .unwrap();
     sim.game.units.get_mut(builder).unwrap().movement = MovementPoints::from_whole(2);
-    assert!(sim.decision().legal_commands.contains(&harvest));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&harvest)
+    );
     let progress =
         city_economy::research_progress_percent(&sim.rules, sim.game.players.get(actor).unwrap());
     let expected = (40 * (100 + 9 * progress) / 100) * 100;
@@ -245,10 +255,18 @@ fn honey_camp_is_advertised_and_builds_without_harvest_support() {
         plot,
         improvement: "camp".into(),
     };
-    assert!(sim.decision().legal_commands.contains(&improve));
     assert!(
-        !sim.decision()
-            .legal_commands
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&improve)
+    );
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&Command::HarvestResource { builder, city })
     );
     sim.execute(actor, improve).unwrap();

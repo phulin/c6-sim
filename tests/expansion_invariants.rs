@@ -105,7 +105,14 @@ fn check_command_trajectory(seed: u64, civs: [&str; 2]) {
     assert!(sim.game.cities.len() >= 2);
     assert!(sim.game.turn >= 7 || sim.game.world.winner.is_some());
     assert!(matches!(sim.player_view(), Err(Error::GameOver)));
-    assert!(sim.decision().legal_commands.is_empty());
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -200,7 +207,13 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
     let pass = Command::System(SystemCommand::Culture(c6_sim::culture::Command::Pass {
         class: c6_sim::culture::Class::Writer,
     }));
-    assert!(sim.decision().legal_commands.contains(&pass));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&pass)
+    );
     sim.execute(actor, pass).unwrap();
     sim.game
         .players
@@ -215,8 +228,11 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         .met
         .insert(actor);
     let offer = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|c| {
             matches!(
@@ -254,7 +270,11 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         })),
     ] {
         assert!(
-            sim.decision().legal_commands.contains(&command),
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command),
             "missing command: {command:?}"
         );
         sim.execute(actor, command).unwrap();
@@ -282,7 +302,11 @@ fn religion_era_and_tactical_choices_survive_snapshot_and_match_continuation() {
         target: PillageTarget::Improvement,
     }));
     assert!(
-        sim.decision().legal_commands.contains(&command),
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command),
         "missing command: {command:?}"
     );
     sim.execute(actor, command.clone()).unwrap();

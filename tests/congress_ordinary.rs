@@ -490,8 +490,9 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
     expire(&mut simulator.game);
     assert!(
         simulator
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
     assert_eq!(
@@ -508,8 +509,8 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
             )
             .is_err()
     );
-    let frame = simulator.decision();
-    assert!(frame.action_space.families.iter().any(|f| {
+    let view = simulator.player_view().unwrap();
+    assert!(view.action_space().unwrap().families.iter().any(|f| {
         matches!(f.choices, ActionFamily::PolicyLoadout(_))
             && f.resolves.contains(&Obligation::PolicyLoadout)
     }));
@@ -517,8 +518,9 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
     let mut restored = Simulator::from_snapshot_json(simulator.rules.clone(), &saved).unwrap();
     assert!(
         restored
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
     restored
@@ -531,8 +533,9 @@ fn ideology_keeps_overfull_cards_pending_an_external_modal_choice_including_expi
         .unwrap();
     assert!(
         !restored
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
 }
@@ -1013,8 +1016,9 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
     let mut simulator = sim(rules, game);
     assert!(
         simulator
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
     assert!(
@@ -1058,8 +1062,9 @@ fn negative_ideology_preserves_foreign_commitments_and_yields_their_policy_choic
     );
     assert!(
         !simulator
-            .decision()
-            .mandatory
+            .player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::PolicyLoadout)
     );
 }

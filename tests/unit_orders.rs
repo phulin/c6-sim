@@ -121,7 +121,13 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
             StandingOrder::Alert => Command::AlertUnit { unit: id },
             _ => Command::FortifyUnit { unit: id },
         };
-        assert!(sim.decision().legal_commands.contains(&cmd));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&cmd)
+        );
         sim.execute(OWNER, cmd).unwrap();
         assert_eq!(sim.game.units.get(id).unwrap().activity, UnitActivity::Idle);
         let snapshot = sim.snapshot_json().unwrap();
@@ -137,7 +143,13 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
             assert_eq!(unit.fortified_turns, 2);
         }
         let skip = Command::SkipUnit { unit: id };
-        assert!(!sim.decision().action_space.contains(&skip));
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&skip)
+        );
         assert!(sim.validate(OWNER, &skip).is_err());
         let old = (
             unit.movement,
@@ -181,9 +193,13 @@ fn primitive_order_choices_track_budget_without_erasing_fortification() {
         &skip, &fortify, &heal, &rest, &sleep, &alert, &wake, &disband, &explore,
     ];
     let check = |sim: &Simulator, expected: &[&Command]| {
-        let decision = sim.decision();
-        let choices: Vec<_> = decision
-            .legal_commands
+        let commands = sim
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands();
+        let choices: Vec<_> = commands
             .iter()
             .filter(|command| candidates.contains(command))
             .collect();
@@ -248,33 +264,37 @@ fn skip_turn_is_a_legal_observed_order_after_spending_all_movement() {
     assert!(sim.game.units.get(unit).unwrap().movement.is_empty());
 
     let skip = Command::SkipUnit { unit };
-    assert!(sim.decision().action_space.contains(&skip));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&skip)
+    );
     sim.execute(OWNER, skip).unwrap();
     let held = sim.game.units.get(unit).unwrap();
     assert_eq!(held.standing_order, StandingOrder::Hold);
     assert_eq!(held.movement, MovementPoints::ZERO);
     assert_eq!(held.activity, UnitActivity::Active);
     assert!(
-        sim.decision()
-            .action_space
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&Command::WakeUnit { unit })
     );
 }
 
 fn assert_skip_available(sim: &Simulator, unit: UnitId, available: bool) {
     let command = Command::SkipUnit { unit };
-    let decision = sim.decision();
+    let actions = sim.player_view().unwrap().action_space().unwrap();
     let kind = &sim.game.units.get(unit).unwrap().kind;
     assert_eq!(
-        decision.legal_commands.contains(&command),
+        actions.representative_commands().contains(&command),
         available,
         "{kind}"
     );
-    assert_eq!(
-        decision.action_space.contains(&command),
-        available,
-        "{kind}"
-    );
+    assert_eq!(actions.contains(&command), available, "{kind}");
     let validation = sim.validate(OWNER, &command);
     if available {
         validation.unwrap();
@@ -528,7 +548,13 @@ fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
         assert!(group_order(choose_attention(&sim)));
         let remaining = sim.game.units.get(held).unwrap().movement;
         sim.game.units.get_mut(held).unwrap().movement = MovementPoints::ZERO;
-        assert!(sim.decision().action_space.contains(&skip_peer));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&skip_peer)
+        );
         assert!(!group_order(choose_attention(&sim)));
         sim.game.units.get_mut(held).unwrap().movement = remaining;
 
@@ -539,14 +565,26 @@ fn skip_turn_holds_one_escort_member_and_pauses_automatic_attention() {
             StandingOrder::Hold
         );
         assert!(sim.game.units.get(peer).unwrap().needs_orders());
-        assert!(sim.decision().action_space.contains(&skip_peer));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&skip_peer)
+        );
         assert!(!group_order(choose_attention(&sim)));
 
         let movement = Command::MoveUnit {
             unit: held,
             to: line[1],
         };
-        assert!(sim.decision().action_space.contains(&movement));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&movement)
+        );
         sim.execute(OWNER, movement).unwrap();
         for id in [held, peer] {
             let member = sim.game.units.get(id).unwrap();
@@ -564,7 +602,13 @@ fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
     let unit = add(&mut sim, OWNER, "warrior", plot);
     sim.game.units.get_mut(unit).unwrap().hp = 55;
     let order = Command::FortifyUntilHealed { unit };
-    assert!(sim.decision().legal_commands.contains(&order));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&order)
+    );
     sim.execute(OWNER, order.clone()).unwrap();
 
     let state = sim.game.units.get(unit).unwrap();
@@ -585,8 +629,10 @@ fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
         assert!(!state.needs_orders());
         assert!(!state.movement.is_empty());
         assert!(
-            sim.decision()
-                .legal_commands
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
                 .contains(&Command::WakeUnit { unit })
         );
     }
@@ -597,7 +643,12 @@ fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
     assert_eq!(state.fortified_turns, 2);
     assert!(state.needs_orders());
     assert!(!state.movement.is_empty());
-    let choices = sim.decision().legal_commands;
+    let choices = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     assert!(choices.contains(&Command::FortifyUnit { unit }));
     assert!(!choices.contains(&Command::WakeUnit { unit }));
     assert!(!choices.contains(&order));
@@ -617,7 +668,12 @@ fn recovery_orders_require_damage_and_the_corresponding_unit_ability() {
         sim.game.units.get_mut(unit).unwrap().hp = 75;
     }
 
-    let choices = sim.decision().legal_commands;
+    let choices = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     let snapshot = sim.snapshot_json().unwrap();
     for rejected in [
         Command::FortifyUntilHealed { unit: warrior },
@@ -636,7 +692,12 @@ fn recovery_orders_require_damage_and_the_corresponding_unit_ability() {
     sim.game.units.get_mut(warrior).unwrap().hp = 75;
     sim.game.units.get_mut(ship).unwrap().hp = 75;
     sim.game.units.get_mut(warrior).unwrap().embarked = true;
-    let choices = sim.decision().legal_commands;
+    let choices = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     for rejected in [
         Command::FortifyUntilHealed { unit: ship },
         Command::FortifyUntilHealed { unit: warrior },
@@ -665,7 +726,13 @@ fn naval_rest_and_repair_waits_when_recovery_is_blocked_and_allows_manual_wake()
     let unit = add(&mut sim, OWNER, "galley", plot);
     sim.game.units.get_mut(unit).unwrap().hp = 85;
     let order = Command::RestAndRepair { unit };
-    assert!(sim.decision().legal_commands.contains(&order));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&order)
+    );
     sim.execute(OWNER, order.clone()).unwrap();
     let state = sim.game.units.get(unit).unwrap();
     assert_eq!(state.hp, 85);
@@ -716,7 +783,12 @@ fn religious_rest_and_repair_wakes_when_a_guru_completes_recovery() {
 
     for unit in [apostle, missionary] {
         let order = Command::RestAndRepair { unit };
-        let choices = sim.decision().legal_commands;
+        let choices = sim
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands();
         assert!(choices.contains(&order));
         assert!(!choices.contains(&Command::FortifyUntilHealed { unit }));
         sim.execute(OWNER, order).unwrap();
@@ -730,7 +802,12 @@ fn religious_rest_and_repair_wakes_when_a_guru_completes_recovery() {
     )
     .unwrap();
     assert_eq!(sim.game.turn, turn);
-    let choices = sim.decision().legal_commands;
+    let choices = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     for (id, hp) in [(apostle, 100), (missionary, 90)] {
         let state = sim.game.units.get(id).unwrap();
         assert_eq!(state.hp, hp);
@@ -1207,7 +1284,13 @@ fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
     let enemy = add(&mut sim, rival, "warrior", target);
     sim.game.diplomacy.relation_mut(OWNER, rival).at_war = true;
     let alert = Command::AlertUnit { unit: fighter };
-    assert!(sim.decision().legal_commands.contains(&alert));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&alert)
+    );
     sim.execute(OWNER, alert.clone()).unwrap();
 
     let owner = sim.game.players.get(OWNER).unwrap();
@@ -1290,7 +1373,13 @@ fn carried_fighter_alert_follows_the_carrier_and_bombers_cannot_alert() {
 
     let bomber_alert = Command::AlertUnit { unit: bomber };
     let before = sim.snapshot_json().unwrap();
-    assert!(!sim.decision().legal_commands.contains(&bomber_alert));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&bomber_alert)
+    );
     assert!(sim.execute(OWNER, bomber_alert).is_err());
     assert_eq!(before, sim.snapshot_json().unwrap());
 
@@ -1380,7 +1469,13 @@ fn explicit_wake_strike_and_patrol_clear_grounded_fighter_alert() {
     );
     assert_eq!(sim.game.systems.air.aircraft[&fighter].patrol, Some(patrol));
     let skip = Command::SkipUnit { unit: fighter };
-    assert!(!sim.decision().action_space.contains(&skip));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&skip)
+    );
     assert!(sim.validate(OWNER, &skip).is_err());
 }
 
@@ -1432,7 +1527,14 @@ fn last_unfounded_settler_disband_eliminates_without_dead_actor_upkeep() {
             research,
             serde_json::to_string(&sim.game.players.get(owner).unwrap().research).unwrap()
         );
-        assert!(!sim.decision().legal_commands.is_empty());
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .representative_commands()
+                .is_empty()
+        );
         Simulator::from_snapshot_json(sim.rules.clone(), &sim.snapshot_json().unwrap()).unwrap();
     }
 }
@@ -1827,12 +1929,24 @@ fn explicit_spy_travel_resumes_attention_without_changing_activity_or_allowances
     };
     assert_eq!(city, target);
     let skip = Command::SkipUnit { unit: spy };
-    assert!(!sim.decision().action_space.contains(&skip));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&skip)
+    );
     assert!(sim.validate(OWNER, &skip).is_err());
 
     sim.game.turn = due;
     c6_sim::espionage::on_player_turn(&sim.rules, &mut sim.game, OWNER);
-    assert!(sim.decision().action_space.contains(&skip));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&skip)
+    );
     assert!(sim.validate(OWNER, &skip).is_ok());
     sim.execute(
         OWNER,
@@ -1845,7 +1959,13 @@ fn explicit_spy_travel_resumes_attention_without_changing_activity_or_allowances
         )),
     )
     .unwrap();
-    assert!(!sim.decision().action_space.contains(&skip));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&skip)
+    );
     assert!(sim.validate(OWNER, &skip).is_err());
 }
 
@@ -1933,7 +2053,13 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
                 view.unit_order_options(carrier)
                     .any(|order| order == command)
             );
-            assert!(sim.decision().legal_commands.contains(&command));
+            assert!(
+                sim.player_view()
+                    .unwrap()
+                    .action_space()
+                    .unwrap()
+                    .contains(&command)
+            );
             assert!(sim.validate(OWNER, &command).is_ok());
             assert_eq!(rng, sim.game.rng);
             sim.execute(OWNER, command.clone()).unwrap();
@@ -1981,8 +2107,10 @@ fn disband_empty_partial_and_full_carriers_removes_only_their_cargo_and_replays(
                 );
                 assert!(view.owned_unit(*id).is_none());
                 assert!(
-                    !sim.decision()
-                        .legal_commands
+                    !sim.player_view()
+                        .unwrap()
+                        .action_space()
+                        .unwrap()
                         .contains(&Command::DisbandUnit { unit: *id })
                 );
             }
@@ -2005,7 +2133,13 @@ fn damaged_loaded_carrier_stays_illegal_and_atomic_with_patrol() {
     sim.game.units.get_mut(carrier).unwrap().hp = 99;
     let before = sim.snapshot_json().unwrap();
     let command = Command::DisbandUnit { unit: carrier };
-    assert!(!sim.decision().legal_commands.contains(&command));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     assert!(sim.validate(OWNER, &command).is_err());
     assert!(sim.execute(OWNER, command).is_err());
     assert_eq!(before, sim.snapshot_json().unwrap());
@@ -2190,7 +2324,13 @@ fn move_to_can_queue_at_zero_movement_and_wake_or_move_can_override_it() {
         destination: line[2],
     };
     sim.game.units.get_mut(unit).unwrap().movement = MovementPoints::ZERO;
-    assert!(sim.decision().action_space.contains(&command));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     sim.execute(OWNER, command.clone()).unwrap();
     assert_eq!(sim.game.units.get(unit).unwrap().plot, line[0]);
     sim.execute(OWNER, Command::WakeUnit { unit }).unwrap();
@@ -2525,7 +2665,13 @@ fn automate_exploration_persists_for_land_and_naval_units_until_the_map_is_chart
         );
 
         let command = Command::AutomateExploration { unit };
-        assert!(sim.decision().action_space.contains(&command));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
         let rng = sim.game.rng.clone();
         let report = sim.execute(OWNER, command).unwrap();
         assert_eq!(sim.game.rng, rng);
@@ -2736,7 +2882,13 @@ fn automate_exploration_stops_with_no_reachable_frontier_and_rejects_unsupported
     let before = sim.snapshot_json().unwrap();
     for id in [spy, foreign] {
         let command = Command::AutomateExploration { unit: id };
-        assert!(!sim.decision().action_space.contains(&command));
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&command)
+        );
         assert!(sim.execute(OWNER, command).is_err());
     }
     assert_eq!(sim.snapshot_json().unwrap(), before);
@@ -2781,8 +2933,9 @@ fn automate_exploration_resumes_after_a_blocking_city_disposition() {
     sim.game.active_player = PlayerId(1);
     activate(&mut sim);
     assert!(
-        sim.decision()
-            .mandatory
+        sim.player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::CapturedCity(city))
     );
     let explorer = sim.game.units.get(unit).unwrap();

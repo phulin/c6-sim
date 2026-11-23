@@ -33,10 +33,14 @@ fn fixture(speed: GameSpeed) -> (Simulator, PlayerId, CityId) {
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let actor = sim.game.active_player;
     let founding = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, founding).unwrap();
     for (_, player) in sim.game.players.iter_mut() {
@@ -91,10 +95,14 @@ fn select(sim: &mut Simulator, actor: PlayerId, city: CityId, item: Production) 
 
 fn found_nearby_city(sim: &mut Simulator, owner: PlayerId, source: CityId) -> CityId {
     let command = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     let Command::FoundCity { settler, .. } = command else {
         unreachable!();
@@ -483,7 +491,13 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
             city,
             production: item.clone(),
         };
-        assert!(!sim.decision().legal_commands.contains(&select));
+        assert!(
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&select)
+        );
         assert!(sim.execute(actor, select.clone()).is_err());
 
         let district = install_project_district(&mut sim, actor, city, key);
@@ -491,7 +505,13 @@ fn bread_and_circuses_project_discovery_cost_and_repeatable_completion() {
         site.kind = wrong_district.into();
         assert!(sim.validate(actor, &select).is_err());
         sim.game.districts.get_mut(district).unwrap().kind = replacement.into();
-        assert!(sim.decision().legal_commands.contains(&select));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&select)
+        );
         sim.execute(actor, select.clone()).unwrap();
 
         let cost = |sim: &Simulator| {

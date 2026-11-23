@@ -247,7 +247,12 @@ fn completion_claims_foreign_and_neutral_once_and_replays_without_rng() {
     assert_eq!(sim.game.board.get(STOLEN).unwrap().owner, Some(FOREIGN));
     let before = sim.snapshot_json().unwrap();
     let rng = serde_json::to_string(&sim.game.rng).unwrap();
-    sim.decision();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     assert_eq!(sim.snapshot_json().unwrap(), before);
     let rules: Ruleset =
         serde_json::from_str(&serde_json::to_string(&*sim.rules).unwrap()).unwrap();

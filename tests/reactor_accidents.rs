@@ -37,10 +37,14 @@ fn fixture() -> (Simulator, PlayerId, CityId, DistrictId, PlotId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let founding = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|command| matches!(command, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, founding).unwrap();
     for (_, player) in sim.game.players.iter_mut() {
@@ -108,7 +112,13 @@ fn funded_order(sim: &mut Simulator, actor: PlayerId, city: CityId, order: Produ
         city,
         production: order.clone(),
     };
-    assert!(sim.decision().action_space.contains(&command));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     sim.execute(actor, command).unwrap();
     let cost = query::production_cost_in_city(&sim.rules, &sim.game, city, &order).unwrap();
     production::add(&sim.rules, &mut sim.game, city, cost).unwrap();
@@ -116,7 +126,7 @@ fn funded_order(sim: &mut Simulator, actor: PlayerId, city: CityId, order: Produ
     let next = sim.game.active_player;
     assert_ne!(actor, next);
     sim.execute(next, Command::EndTurn).unwrap();
-    assert_eq!(sim.decision().player, actor);
+    assert_eq!(sim.player_view().unwrap().player(), actor);
     assert_eq!(sim.game.cities.get(city).unwrap().production, None);
 }
 
@@ -330,7 +340,13 @@ fn age_trigger_and_recommission_follow_normal_cleanup_and_production_admission()
     let clean = Command::System(SystemCommand::Air(air::Command::CleanFallout {
         unit: worker,
     }));
-    assert!(sim.decision().action_space.contains(&clean));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&clean)
+    );
     sim.execute(actor, clean).unwrap();
     assert!(!air::fallout_at(&sim.game, plot));
     let district = sim.game.districts.get_mut(reactor).unwrap();

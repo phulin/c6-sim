@@ -54,18 +54,25 @@ fn fixture(mut rules: Ruleset) -> (Ruleset, c6_sim::model::Game, CityId) {
     let mut sim = Simulator::new(Arc::new(rules.clone()), game).unwrap();
     let actor = sim.game.active_player;
     if let Some(command) = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|c| matches!(c, Command::SetPolicies { .. }))
     {
         sim.execute(actor, command).unwrap();
     }
     let command = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, command).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -1180,8 +1187,11 @@ fn authored_pantheon_production_uses_live_city_conditions_at_activation() {
     game.players.get_mut(actor).unwrap().faith = 100_000;
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     if let Some(command) = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|command| matches!(command, Command::SetPolicies { .. }))
     {

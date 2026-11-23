@@ -417,8 +417,11 @@ fn nationalism_completion_assigns_only_the_completing_major() {
 
     fn settle(simulator: &mut Simulator) {
         let wait = simulator
-            .decision()
-            .legal_commands
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands()
             .into_iter()
             .find(|command| matches!(command, Command::SkipUnit { .. } | Command::WakeUnit { .. }))
             .expect("an opening unit can wait or wake");

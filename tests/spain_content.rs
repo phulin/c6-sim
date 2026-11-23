@@ -7,6 +7,7 @@ mod owner_activation;
 mod upgrade_replacement;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
+use c6_sim::action_space::resolves;
 use c6_sim::{
     MovementPoints,
     civilization::{self, Ability, ContentKind, traits::Trait},
@@ -896,10 +897,14 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
     .unwrap();
     let mut s = Simulator::new(Arc::new(r), g).unwrap();
     let command = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(A, command).unwrap();
     let city = s.game.players.get(A).unwrap().cities[0];
@@ -938,16 +943,21 @@ fn mission_snapshot_and_actual_turn_are_deterministic_and_anarchy_retains_tile_e
     assert_eq!(delta(&s.rules, &s.game, plot).science, 200);
     // Resolve mandatory external research/production decisions before this actual turn.
     for _ in 0..10 {
-        let decision = s.decision();
-        if decision.mandatory.is_empty() {
+        let view = s.player_view().unwrap();
+        if view.obligations().is_empty() {
             break;
         }
-        let command = decision
-            .legal_commands
-            .iter()
-            .find(|command| decision.is_required_command(command))
+        let command = view
+            .action_space()
             .unwrap()
-            .clone();
+            .representative_commands()
+            .into_iter()
+            .find(|command| {
+                view.obligations()
+                    .iter()
+                    .any(|need| resolves(need, command))
+            })
+            .unwrap();
         s.execute(A, command).unwrap();
     }
     let snapshot = s.snapshot_json().unwrap();
@@ -1335,10 +1345,14 @@ fn mission_resource_admission_and_revealed_deposit_repair_snapshot_continuation(
     .unwrap();
     let mut s = Simulator::new(Arc::new(r), g).unwrap();
     let founding = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(A, founding).unwrap();
     let city = s.game.players.get(A).unwrap().cities[0];
@@ -1509,16 +1523,17 @@ fn worked_mission_collected_in_actual_owner_settlement() {
     )
     .unwrap();
     for _ in 0..10 {
-        let decision = s.decision();
-        if decision.mandatory.is_empty() {
+        let view = s.player_view().unwrap();
+        if view.obligations().is_empty() {
             break;
         }
-        let cmd = decision
-            .legal_commands
-            .iter()
-            .find(|cmd| decision.is_required_command(cmd))
+        let cmd = view
+            .action_space()
             .unwrap()
-            .clone();
+            .representative_commands()
+            .into_iter()
+            .find(|cmd| view.obligations().iter().any(|need| resolves(need, cmd)))
+            .unwrap();
         s.execute(A, cmd).unwrap();
     }
     let mut control = Simulator {

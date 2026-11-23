@@ -25,10 +25,14 @@ fn fixture(occupied: u8) -> (Simulator, CityId, PlayerId) {
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -327,7 +331,13 @@ fn pillaged_museum_preserves_home_until_city_ownership_changes() {
     };
     assert!(culture::legal_commands(&sim.rules, &sim.game, actor).contains(&dig));
     let dig = Command::System(c6_sim::systems::SystemCommand::Culture(dig));
-    assert!(sim.decision().legal_commands.contains(&dig));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&dig)
+    );
     sim.execute(actor, dig).unwrap();
     assert_eq!(sim.game.systems.culture.works[1].location, slot(city, 1));
     assert_eq!(sim.game.units.get(id).unwrap().charges, 1);

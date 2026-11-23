@@ -161,10 +161,14 @@ mod tests {
         let mut sim = Simulator::new(Arc::clone(&rules), game).unwrap();
         let actor = sim.game.active_player;
         let founding = sim
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|command| matches!(command, Command::FoundCity { .. }))
+            .player_view()
+            .unwrap()
+            .founding_options()
+            .next()
+            .map(|option| Command::FoundCity {
+                settler: option.settler,
+                name: option.suggested_name,
+            })
             .unwrap();
         sim.execute(actor, founding).unwrap();
         let command = {

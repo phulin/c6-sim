@@ -32,10 +32,14 @@ fn fixture(mut rules: Ruleset) -> (Simulator, CityId, PlotId) {
     .unwrap();
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(ACTOR, found).unwrap();
     let city = s.game.players.get(ACTOR).unwrap().cities[0];
@@ -520,8 +524,10 @@ fn physical_uniqueness_reserves_placed_pillaged_sites_and_allows_same_site_resum
         .is_err()
     );
     assert!(
-        !s.decision()
-            .legal_commands
+        !s.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&Command::SetProduction {
                 city: second_city,
                 production: another.clone()

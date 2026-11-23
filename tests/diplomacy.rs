@@ -1650,8 +1650,11 @@ fn geneva_recurring_science_credits_the_preview_once_on_actual_turn_and_resume()
     game.players.get_mut(cs).unwrap().name = "Geneva".into();
     let mut s = Simulator::new(Arc::new(rules), game).unwrap();
     let found = s
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
         .unwrap();
@@ -2058,8 +2061,11 @@ fn early_empire_completion_enforces_the_researchers_borders_before_the_next_deci
     let (owner, visitor, enemy) = (PlayerId(0), PlayerId(1), PlayerId(2));
     let mut sim = Simulator::new(rules, game).unwrap();
     let found = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|command| matches!(command, EngineCommand::FoundCity { .. }))
         .unwrap();

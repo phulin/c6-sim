@@ -352,7 +352,7 @@ fn scoped_peer_and_deal_options_match_decision_and_leave_foreign_assets_unknown(
     actor.resources.insert("iron".into(), 10);
     sim.game.players.get_mut(PARTNER).unwrap().gold = 0;
 
-    let owned = sim.decision().action_space;
+    let owned = sim.player_view().unwrap().action_space().unwrap();
     let session = sim.decision_session();
     let view = session.player_view().unwrap();
     let borrowed = view.diplomatic_peer_options(PARTNER);

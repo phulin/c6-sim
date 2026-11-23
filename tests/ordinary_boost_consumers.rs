@@ -256,10 +256,14 @@ fn nationalism_uses_selected_casus_not_cyrus_penalty_or_defensive_participation(
 }
 fn found(s: &mut Simulator) -> CityId {
     let cmd = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(A, cmd).unwrap();
     s.game.players.get(A).unwrap().cities[0]

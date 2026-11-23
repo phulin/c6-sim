@@ -190,7 +190,12 @@ fn engineer_fort_converts_founded_faith_with_lifecycle_and_snapshot_determinism(
     era.dedications = [c6_sim::environment::Dedication::Exodus].into();
     let score = sim.game.players.get(POLAND).unwrap().era_score;
     let before = sim.snapshot_json().unwrap();
-    sim.decision();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     sim.validate(POLAND, &fort(engineer)).unwrap();
     assert_eq!(
         sim.snapshot_json().unwrap(),

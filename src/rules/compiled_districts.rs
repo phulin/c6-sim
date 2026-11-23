@@ -148,10 +148,14 @@ mod tests {
         };
         let actor = managed.game.active_player;
         let founding = managed
-            .decision()
-            .legal_commands
-            .into_iter()
-            .find(|command| matches!(command, Command::FoundCity { .. }))
+            .player_view()
+            .unwrap()
+            .founding_options()
+            .next()
+            .map(|option| Command::FoundCity {
+                settler: option.settler,
+                name: option.suggested_name,
+            })
             .unwrap();
 
         let (city, plot) = {

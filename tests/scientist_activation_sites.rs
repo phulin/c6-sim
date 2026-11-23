@@ -566,13 +566,15 @@ fn mead_research_completion_yields_next_external_decision() {
     assert!(player.research.selected.is_none());
     assert!(player.civic_research.selected.is_none());
     assert!(
-        sim.decision()
-            .mandatory
+        sim.player_view()
+            .unwrap()
+            .obligations()
             .contains(&c6_sim::engine::Obligation::Research)
     );
     assert!(
-        sim.decision()
-            .mandatory
+        sim.player_view()
+            .unwrap()
+            .obligations()
             .contains(&c6_sim::engine::Obligation::Civic)
     );
     // Code of Laws also yields an explicit policy configuration decision.

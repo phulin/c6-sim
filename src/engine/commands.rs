@@ -242,16 +242,6 @@ impl Obligation {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Decision {
-    pub player: PlayerId,
-    pub turn: u32,
-    pub mandatory: Vec<Obligation>,
-    /// Structured actor-knowledge choices; this is the primary policy contract.
-    pub action_space: crate::action_space::ActionSpace,
-    /// Deterministic representatives, not a complete parameter enumeration.
-    pub legal_commands: Vec<Command>,
-}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MovementResult {
     Moved { to: PlotId },
@@ -288,13 +278,6 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
-
-impl Decision {
-    /// Whether this command resolves a currently mandatory decision.
-    pub fn is_required_command(&self, command: &Command) -> bool {
-        self.mandatory.iter().any(|need| need.resolves(command))
-    }
-}
 
 impl From<crate::fortifications::FortifiedSiteId> for AttackTarget {
     fn from(site: crate::fortifications::FortifiedSiteId) -> Self {

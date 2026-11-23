@@ -982,7 +982,7 @@ fn invalid_military_proposal_blocks_its_key_until_the_round_tick() {
     assert_eq!(game.systems.congress.opportunities.len(), 1);
     let mut sim = Simulator::new(Arc::new(rules), game).unwrap();
     sim.execute(victim, EngineCommand::EndTurn)
-        .unwrap_or_else(|error| panic!("{error}: {:?}", sim.decision().mandatory));
+        .unwrap_or_else(|error| panic!("{error}: {:?}", sim.player_view().unwrap().obligations()));
     assert_eq!((sim.game.turn, sim.game.active_player), (20, observer));
 
     // The reason becomes valid again, but the activation has closed this opportunity.

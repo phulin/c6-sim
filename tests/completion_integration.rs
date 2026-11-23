@@ -1,4 +1,5 @@
 //! Cross-domain execution checks; these establish simulator consistency, not game parity.
+use c6_sim::action_space::resolves;
 use c6_sim::{
     Simulator,
     model::Phase,
@@ -34,15 +35,14 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
             executed < 1500,
             "external policy failed to advance the round"
         );
-        let actor = sim.game.active_player;
         let before = sim.snapshot_json().unwrap();
-        let decision = sim.decision();
         let view = sim.player_view().unwrap();
+        let actor = view.player();
+        let actions = view.action_space().unwrap();
+        let commands = actions.representative_commands();
         assert_eq!(sim.snapshot_json().unwrap(), before, "queries mutate state");
-        for command in &decision.legal_commands {
-            if decision.action_space.availability(command)
-                == Some(&c6_sim::action_space::Availability::Known)
-            {
+        for command in &commands {
+            if actions.availability(command) == Some(&c6_sim::action_space::Availability::Known) {
                 sim.validate(actor, command)
                     .unwrap_or_else(|e| panic!("Known action {command:?} rejects: {e}"));
             }
@@ -58,11 +58,29 @@ fn external_decisions_remain_pure_and_execution_snapshots_stay_valid() {
             let snapshot = sim.snapshot_json().unwrap();
             let resumed = Simulator::from_snapshot_json(rules.clone(), &snapshot).unwrap();
             assert_eq!(resumed.snapshot_json().unwrap(), snapshot);
-            assert_eq!(
-                serde_json::to_string(&sim.decision()).unwrap(),
-                serde_json::to_string(&resumed.decision()).unwrap(),
-                "snapshot loses pending decisions"
-            );
+            if sim.game.phase == Phase::Finished {
+                use c6_sim::engine::Error;
+                assert!(matches!(sim.player_view(), Err(Error::GameOver)));
+                assert!(matches!(resumed.player_view(), Err(Error::GameOver)));
+            } else {
+                let live = sim.player_view().unwrap();
+                let restored = resumed.player_view().unwrap();
+                assert_eq!(live.player(), restored.player());
+                assert_eq!(live.turn(), restored.turn());
+                assert_eq!(live.obligations(), restored.obligations());
+                let live_actions = live.action_space().unwrap();
+                let restored_actions = restored.action_space().unwrap();
+                assert_eq!(
+                    serde_json::to_string(&live_actions).unwrap(),
+                    serde_json::to_string(&restored_actions).unwrap(),
+                    "snapshot changes available actions"
+                );
+                assert_eq!(
+                    live_actions.representative_commands(),
+                    restored_actions.representative_commands(),
+                    "snapshot changes representative commands or their order"
+                );
+            }
         }
         executed += 1;
     }
@@ -96,10 +114,14 @@ fn city_capture_disposition_still_blocks_other_actions_after_resume() {
     let actor = sim.game.active_player;
     let opponent = PlayerId(1);
     let founding = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, founding).unwrap();
     let player = sim.game.players.get(actor).unwrap();
@@ -131,17 +153,15 @@ fn city_capture_disposition_still_blocks_other_actions_after_resume() {
         assert_eq!(sim.snapshot_json().unwrap(), snapshot);
     };
 
-    let decision = resumed.decision();
-    assert!(decision.mandatory.contains(&Obligation::CapturedCity(city)));
-    assert!(decision.is_required_command(&keep));
-    assert!(decision.action_space.contains(&keep));
-    assert_eq!(decision.legal_commands, vec![keep.clone()]);
-    assert_eq!(
-        decision.action_space.sample(&mut Rng::new(1)),
-        Some(keep.clone())
-    );
+    let view = resumed.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::CapturedCity(city)));
+    assert!(view.obligations().iter().any(|need| resolves(need, &keep)));
+    let actions = view.action_space().unwrap();
+    assert!(actions.contains(&keep));
+    assert_eq!(actions.representative_commands(), vec![keep.clone()]);
+    assert_eq!(actions.sample(&mut Rng::new(1)), Some(keep.clone()));
     for command in [&raze, &skip, &Command::EndTurn] {
-        assert!(!decision.action_space.contains(command));
+        assert!(!actions.contains(command));
         reject(&mut resumed, command);
     }
     resumed.validate(actor, &keep).unwrap();
@@ -153,9 +173,9 @@ fn city_capture_disposition_still_blocks_other_actions_after_resume() {
     assert_eq!(resumed.game.rng, rng);
     validate_game(&resumed.rules, &resumed.game).unwrap();
 
-    let decision = resumed.decision();
-    assert!(decision.mandatory.contains(&Obligation::Research));
-    assert!(decision.action_space.contains(&skip));
+    let view = resumed.player_view().unwrap();
+    assert!(view.obligations().contains(&Obligation::Research));
+    assert!(view.action_space().unwrap().contains(&skip));
     resumed.validate(actor, &skip).unwrap();
     reject(&mut resumed, &Command::EndTurn);
 }
@@ -177,10 +197,14 @@ fn foreign_views_do_not_fabricate_private_gameplay_fields() {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let founding = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, founding).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -295,10 +319,17 @@ fn hidden_obstruction_is_an_accepted_stopped_order_not_a_legal_list_probe() {
     let mut blocked = Simulator::new(rules, game).unwrap();
     let command = Command::MoveUnit { unit, to };
     assert_eq!(
-        serde_json::to_string(&free.decision().action_space).unwrap(),
-        serde_json::to_string(&blocked.decision().action_space).unwrap()
+        serde_json::to_string(&free.player_view().unwrap().action_space().unwrap()).unwrap(),
+        serde_json::to_string(&blocked.player_view().unwrap().action_space().unwrap()).unwrap()
     );
-    assert!(blocked.decision().action_space.contains(&command));
+    assert!(
+        blocked
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&command)
+    );
     blocked.validate(actor, &command).unwrap();
     let rng = blocked.game.rng.clone();
     let report = blocked.execute(actor, command).unwrap();

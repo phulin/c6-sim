@@ -29,7 +29,7 @@ pub mod validation;
 pub mod visibility;
 pub mod yields;
 
-pub use engine::{Command, Decision, Simulator};
+pub use engine::{Command, Simulator};
 pub use setup::{DifficultySettings, GameConfig, GameDifficulty};
 
 pub mod culture;

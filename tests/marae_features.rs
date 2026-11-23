@@ -297,10 +297,14 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
     let mut sim = Simulator::new(Arc::new(r), game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -360,8 +364,11 @@ fn activation_cycle_settles_worked_culture_faith_and_all_feature_tourism_once() 
     .unwrap();
     for civic in [false, true] {
         let command = sim
-            .decision()
-            .legal_commands
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .representative_commands()
             .into_iter()
             .find(|c| {
                 if civic {

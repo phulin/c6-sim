@@ -26,10 +26,14 @@ fn fixture() -> (Simulator, CityId, UnitId, PlayerId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -911,12 +915,14 @@ fn finish_activation(sim: &mut Simulator) {
             sim.execute(actor, Command::EndTurn).unwrap();
             return;
         }
-        let decision = sim.decision();
-        let choice = decision
-            .legal_commands
+        let view = sim.player_view().unwrap();
+        let choice = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
             .into_iter()
             .find(|c| {
-                decision.mandatory.iter().any(|need| {
+                view.obligations().iter().any(|need| {
                     matches!(
                         (need, c),
                         (

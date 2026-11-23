@@ -113,8 +113,7 @@ fn assert_extinction(sim: &Simulator, report: &Report, round: u32, loss_event: &
     let snapshot = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
     assert_eq!(restored.snapshot_json().unwrap(), snapshot);
-    assert_eq!(restored.decision().player, ACTOR);
-    assert!(restored.decision().legal_commands.is_empty());
+    assert_eq!(restored.game.active_player, ACTOR);
     assert!(matches!(restored.player_view(), Err(Error::GameOver)));
     assert!(matches!(
         restored.execute(ACTOR, Command::EndTurn),
@@ -179,8 +178,11 @@ fn incoming_loyalty_extinction_finishes_the_game_before_policy() {
     }
     let city = sim.game.players.get(ACTOR).unwrap().cities[0];
     let command = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|command| {
             matches!(

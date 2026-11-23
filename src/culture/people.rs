@@ -4226,11 +4226,17 @@ mod stock_timeline_tests {
         let mut sim = Simulator::new(rules.clone(), game).unwrap();
         let pass = system_command(Command::Pass { class });
         assert_eq!(
-            sim.decision().mandatory,
+            sim.player_view().unwrap().obligations(),
             [crate::engine::Obligation::GreatPerson(class)]
         );
         assert!(sim.validate(actor, &crate::Command::EndTurn).is_err());
-        assert!(sim.decision().legal_commands.contains(&pass));
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&pass)
+        );
 
         sim.execute(actor, pass.clone()).unwrap();
 
@@ -4247,12 +4253,25 @@ mod stock_timeline_tests {
             empire_bonus(&sim.game, actor, EmpireBonusKind::FreePeoplePoints),
             cost
         );
-        assert!(!sim.decision().legal_commands.contains(&pass));
-        sim.game.active_player = first_rival;
-        assert!(sim.decision().legal_commands.contains(&pass));
         assert!(
-            sim.decision()
-                .mandatory
+            !sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&pass)
+        );
+        sim.game.active_player = first_rival;
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .action_space()
+                .unwrap()
+                .contains(&pass)
+        );
+        assert!(
+            sim.player_view()
+                .unwrap()
+                .obligations()
                 .contains(&crate::engine::Obligation::GreatPerson(class))
         );
         for payment in [Payment::Gold, Payment::Faith] {

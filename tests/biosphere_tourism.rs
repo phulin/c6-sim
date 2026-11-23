@@ -35,10 +35,14 @@ fn fixture() -> (Simulator, CityId, Vec<PlotId>) {
     let mut s = Simulator::new(r, g).unwrap();
     let a = s.game.active_player;
     let found = s
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     s.execute(a, found).unwrap();
     let city = s.game.players.get(a).unwrap().cities[0];

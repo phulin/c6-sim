@@ -251,7 +251,7 @@ fn first_city_state_activation_credits_yields_and_production_once() {
     let after_food = sim.game.cities.get(city).unwrap().food;
     assert!(after_food > initial_food);
     assert_eq!(production::progress(&sim.game, city), production_rate);
-    assert_eq!(sim.decision().player, owner);
+    assert_eq!(sim.player_view().unwrap().player(), owner);
 
     let saved = sim.snapshot_json().unwrap();
     let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &saved).unwrap();
@@ -343,8 +343,9 @@ fn granary_food_and_housing_feed_growth_before_borders_and_loyalty() {
     assert_eq!(sim.game.systems.city_economy.cities[&city].culture_tiles, 1);
     assert_eq!(c.worked_plots.len(), 2);
     assert!(
-        sim.decision()
-            .mandatory
+        sim.player_view()
+            .unwrap()
+            .obligations()
             .contains(&Obligation::Production(city))
     );
 }
@@ -391,8 +392,11 @@ fn first_and_subsequent_npc_activations_reset_only_incoming_readiness() {
     // Spend movement on a real order: Skip alone preserves idle recovery.
     let allowance = sim.game.units.get(moved).unwrap().movement;
     let move_order = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|command| {
             matches!(command, Command::MoveUnit { unit, to }

@@ -29,8 +29,11 @@ fn fixture() -> (Simulator, CityId, DistrictId, DistrictId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|c| matches!(c, EngineCommand::FoundCity { .. }))
         .unwrap();
@@ -296,8 +299,18 @@ fn exhaustion_preserves_successful_activation_and_no_defeat_or_query_reward() {
     assert_eq!(sim.game.systems.culture.works.len(), 1);
     assert_eq!(sim.game.cities.get(city).unwrap().territory.len(), size);
     let before = sim.snapshot_json().unwrap();
-    sim.decision();
-    sim.decision();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
+    let _ = sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands();
     assert_eq!(sim.snapshot_json().unwrap(), before);
 
     // Defeat/elimination retires the actor without a successful expenditure.

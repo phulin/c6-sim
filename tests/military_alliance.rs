@@ -144,15 +144,24 @@ fn assert_settled_production(sim: &Simulator, city: CityId, unit: &str, percent:
 #[test]
 fn military_alliance_production_follows_either_partners_diplomatic_war() {
     let mut sim = fixture();
-    for action in sim.decision().legal_commands {
+    for action in sim
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
+    {
         if matches!(action, Action::SetPolicies { .. }) {
             sim.execute(ACTOR, action).unwrap();
             break;
         }
     }
     let found_city = sim
-        .decision()
-        .legal_commands
+        .player_view()
+        .unwrap()
+        .action_space()
+        .unwrap()
+        .representative_commands()
         .into_iter()
         .find(|action| matches!(action, Action::FoundCity { .. }))
         .unwrap();

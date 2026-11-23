@@ -3,6 +3,7 @@
 mod support;
 #[path = "support/upgrade_replacement.rs"]
 mod upgrade_replacement;
+use c6_sim::action_space::resolves;
 use c6_sim::{
     engine::{AttackMode, AttackTarget, Command, Simulator},
     fortifications::{self as f, FortifiedSiteId as S},
@@ -1481,18 +1482,19 @@ fn real_placed_shell_completion_preserves_inner_injury_and_inherits_outer_injury
 }
 fn finish_activation(s: &mut Simulator) {
     for _ in 0..50 {
-        let d = s.decision();
-        if d.mandatory.is_empty() {
-            s.execute(d.player, Command::EndTurn).unwrap();
+        let view = s.player_view().unwrap();
+        if view.obligations().is_empty() {
+            s.execute(view.player(), Command::EndTurn).unwrap();
             return;
         }
-        let c = d
-            .legal_commands
-            .iter()
-            .find(|c| d.is_required_command(c))
-            .expect("fixture required choice")
-            .clone();
-        s.execute(d.player, c).unwrap();
+        let c = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|c| view.obligations().iter().any(|need| resolves(need, c)))
+            .expect("fixture required choice");
+        s.execute(view.player(), c).unwrap();
     }
     panic!("fixture choice loop");
 }

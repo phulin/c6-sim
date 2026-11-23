@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use c6_sim::action_space::resolves;
 use c6_sim::{
     Command, MovementPoints, Simulator,
     engine::{Report, transfer_city},
@@ -134,17 +135,23 @@ fn found(sim: &mut Simulator, actor: PlayerId, settler: UnitId) {
 
 fn end_turn(sim: &mut Simulator, actor: PlayerId) -> Report {
     for _ in 0..16 {
-        let decision = sim.decision();
-        assert_eq!(decision.player, actor);
-        if decision.mandatory.is_empty() {
+        let view = sim.player_view().unwrap();
+        assert_eq!(view.player(), actor);
+        if view.obligations().is_empty() {
             return sim.execute(actor, Command::EndTurn).unwrap();
         }
-        let choice = decision
-            .legal_commands
-            .iter()
-            .find(|command| decision.is_required_command(command))
+        let choice = view
+            .action_space()
+            .unwrap()
+            .representative_commands()
+            .into_iter()
+            .find(|command| {
+                view.obligations()
+                    .iter()
+                    .any(|need| resolves(need, command))
+            })
             .unwrap();
-        sim.execute(actor, choice.clone()).unwrap();
+        sim.execute(actor, choice).unwrap();
     }
     panic!("mandatory choices failed to make progress");
 }

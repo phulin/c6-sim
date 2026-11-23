@@ -1,4 +1,5 @@
 //! Independently authored approximate harvest behavior and external-policy contract.
+use c6_sim::action_space::resolves;
 use c6_sim::{
     MovementPoints, Simulator, city_economy,
     engine::{Command, Obligation},
@@ -29,10 +30,14 @@ fn fixture(resource: &str) -> (Simulator, PlayerId, CityId, UnitId, PlotId) {
     let mut sim = Simulator::new(rules, game).unwrap();
     let actor = sim.game.active_player;
     let found = sim
-        .decision()
-        .legal_commands
-        .into_iter()
-        .find(|c| matches!(c, Command::FoundCity { .. }))
+        .player_view()
+        .unwrap()
+        .founding_options()
+        .next()
+        .map(|option| Command::FoundCity {
+            settler: option.settler,
+            name: option.suggested_name,
+        })
         .unwrap();
     sim.execute(actor, found).unwrap();
     let city = sim.game.players.get(actor).unwrap().cities[0];
@@ -344,8 +349,9 @@ fn production_finishes_immediately_with_item_bonus_and_only_raw_overflow() {
             assert!(c.production.is_none());
             assert_eq!(c.production_bank.overflow, (base - remaining).max(0));
             assert!(
-                sim.decision()
-                    .mandatory
+                sim.player_view()
+                    .unwrap()
+                    .obligations()
                     .contains(&Obligation::Production(city))
             );
             assert!(
@@ -509,7 +515,14 @@ fn decision_advertisement_uses_known_resource_without_neighbor_visibility_and_ro
     let view = hidden.player_view().unwrap();
     assert!(view.known_plot(plot).unwrap().resource.is_none());
     assert!(!view.worker_options(builder).contains(&action));
-    assert!(!hidden.decision().legal_commands.contains(&action));
+    assert!(
+        !hidden
+            .player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&action)
+    );
     assert_rejected(&mut hidden, actor, action);
 }
 
@@ -543,7 +556,7 @@ fn progression_uses_the_more_advanced_installed_research_tree() {
             .max(completed * 100 / sim.rules.civics.len());
         let expected = 40 * (100 + 9 * progress as i32) / 100 * 100;
         let gold = p.gold;
-        let choices = sim.decision().action_space;
+        let choices = sim.player_view().unwrap().action_space().unwrap();
         if let Some(policies) = choices.families.iter().find_map(|family| {
             if let c6_sim::action_space::ActionFamily::PolicyLoadout(options) = &family.choices {
                 options.first_change()
@@ -571,8 +584,10 @@ fn legacy_resource_metadata_defaults_to_unsupported_harvesting() {
     );
     sim.rules = Arc::new(rules);
     assert!(
-        !sim.decision()
-            .legal_commands
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
             .contains(&command(builder, city))
     );
     assert_rejected(&mut sim, actor, command(builder, city));
@@ -632,7 +647,13 @@ fn improvement_removal_is_charge_free_and_preserves_the_rest_of_the_tile() {
         let json = sim.snapshot_json().unwrap();
         let mut restored = Simulator::from_snapshot_json(sim.rules.clone(), &json).unwrap();
         for run in [&mut sim, &mut restored] {
-            assert!(run.decision().legal_commands.contains(&command));
+            assert!(
+                run.player_view()
+                    .unwrap()
+                    .action_space()
+                    .unwrap()
+                    .contains(&command)
+            );
             run.execute(actor, command.clone()).unwrap();
             let tile = run.game.board.get(plot).unwrap();
             assert!(tile.improvement.is_none());
@@ -660,16 +681,20 @@ fn next_activation(sim: &mut Simulator, actor: PlayerId) {
     let started = sim.game.turn;
     for _ in 0..40 {
         let current = sim.game.active_player;
-        let decision = sim.decision();
+        let view = sim.player_view().unwrap();
         let next = if sim.validate(current, &Command::EndTurn).is_ok() {
             Command::EndTurn
         } else {
-            decision
-                .legal_commands
-                .iter()
-                .find(|command| decision.is_required_command(command))
+            view.action_space()
                 .unwrap()
-                .clone()
+                .representative_commands()
+                .into_iter()
+                .find(|command| {
+                    view.obligations()
+                        .iter()
+                        .any(|need| resolves(need, command))
+                })
+                .unwrap()
         };
         sim.execute(current, next).unwrap();
         if sim.game.turn > started && sim.game.active_player == actor {
@@ -688,14 +713,26 @@ fn improved_resource_requires_two_explicit_actions_across_activations() {
     });
     visibility::refresh_visibility(&sim.rules, &mut sim.game);
     let harvest = command(builder, city);
-    assert!(!sim.decision().legal_commands.contains(&harvest));
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&harvest)
+    );
     assert_rejected(&mut sim, actor, harvest.clone());
     let charges = sim.game.units.get(builder).unwrap().charges;
     sim.execute(actor, remove_improvement(builder)).unwrap();
     assert_eq!(sim.game.units.get(builder).unwrap().charges, charges);
     assert_rejected(&mut sim, actor, harvest.clone());
     next_activation(&mut sim, actor);
-    assert!(sim.decision().legal_commands.contains(&harvest));
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .action_space()
+            .unwrap()
+            .contains(&harvest)
+    );
     let grant = amount(&sim, actor, "copper");
     let gold = sim.game.players.get(actor).unwrap().gold;
     sim.execute(actor, harvest).unwrap();
