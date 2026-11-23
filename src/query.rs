@@ -410,6 +410,7 @@ struct PlotYieldOwner<'a> {
 struct PlotYieldContext<'a, 'g> {
     improvements: Option<&'a CompiledImprovements<'g>>,
     owner: Option<&'a PlotYieldOwner<'g>>,
+    wonders: Option<&'a crate::geography::CityPlotWonders<'g>>,
 }
 
 fn plot_yields_blocked_by_hazards(game: &Game, plot: PlotId) -> bool {
@@ -440,6 +441,7 @@ fn tile_yields_inner(
         PlotYieldContext {
             improvements,
             owner: None,
+            wonders: None,
         },
     )
 }
@@ -468,11 +470,19 @@ fn tile_yields_after_hazards(
         ),
         None => civilization::traits::contextual_plot_yields(rules, game, plot),
     };
-    if let Some((_, wonder)) = crate::geography::natural_wonder_at(game, plot) {
+    let wonder = match context.wonders {
+        Some(wonders) => wonders.kind_at(plot),
+        None => crate::geography::natural_wonder_at(game, plot).map(|(_, kind)| kind),
+    };
+    let wonder_yields = |wonder| match context.wonders {
+        Some(wonders) => wonders.tile_yields(game, plot, wonder),
+        None => crate::geography::tile_yields_with_wonder(game, plot, wonder),
+    };
+    if let Some(wonder) = wonder {
         if flight {
             return Yields::ZERO;
         }
-        return crate::geography::tile_yields_with_wonder(game, plot, Some(wonder)) + contextual();
+        return wonder_yields(Some(wonder)) + contextual();
     }
     if p.terrain == Terrain::Mountain {
         return contextual();
@@ -521,7 +531,7 @@ fn tile_yields_after_hazards(
     }
     y += crate::culture::corporation_tile_yields(game, plot);
     if !flight {
-        y += crate::geography::tile_yields_with_wonder(game, plot, None);
+        y += wonder_yields(None);
         y += crate::environment::plot_yield_adjustment(game, plot);
     }
     y += contextual();
@@ -2659,6 +2669,7 @@ pub(crate) fn worked_plot_yields_with(
         PlotYieldContext {
             improvements,
             owner: None,
+            wonders: None,
         },
     )
 }
@@ -2681,6 +2692,7 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
             traits,
         }
     });
+    let wonders = crate::geography::CityPlotWonders::new(game, city);
     move |plot| {
         composed_plot_yields_in_city(
             rules,
@@ -2692,6 +2704,7 @@ pub(crate) fn worked_plot_yields_for_city<'a>(
             PlotYieldContext {
                 improvements,
                 owner: owner.as_ref(),
+                wonders: Some(&wonders),
             },
         )
     }
