@@ -474,6 +474,10 @@ fn setup_layout_does_not_change_geography_starts_or_map_policy_streams() {
         static_expected.below(100).unwrap();
         expected.below(100).unwrap();
     }
+    for (generated_ticket, static_ticket) in [(10, 10), (19, 4)] {
+        assert_eq!(expected.below(20), Some(generated_ticket));
+        assert_eq!(static_expected.below(20), Some(static_ticket));
+    }
     for size in ANCIENT_OPENING_POOL_SIZES {
         static_expected.below(size).unwrap();
         expected.below(size).unwrap();

@@ -1,4 +1,5 @@
 //! Approximate, deterministic diplomatic rules. Decisions are external commands.
+pub(crate) mod agendas;
 mod alliances;
 pub(crate) mod border_expulsion;
 mod citystates;
@@ -20,6 +21,7 @@ use crate::{
     systems::is_at_war,
     yields::Yields,
 };
+pub use agendas::{HiddenAgenda, HistoricalAgenda, LeaderAgendas};
 pub use alliances::*;
 pub use citystates::*;
 pub use governors::*;
@@ -34,6 +36,9 @@ pub use treaties::*;
 pub struct State {
     #[serde(skip_serializing_if = "first_impressions::FirstImpressions::is_empty")]
     pub(crate) first_impressions: first_impressions::FirstImpressions,
+    /// The agenda sampled for each opening major seat.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    hidden_agendas: BTreeMap<PlayerId, HiddenAgenda>,
     pub offers: Vec<Offer>,
     pub alliances: BTreeMap<u64, Alliance>,
     pub missions: BTreeMap<u64, DiplomaticMission>,
@@ -1383,6 +1388,7 @@ fn suzerain_at(game: &Game, city_state: PlayerId, turn: u32) -> Option<PlayerId>
 }
 pub fn validate_state(_rules: &Ruleset, game: &Game) -> Result<(), String> {
     first_impressions::validate(game)?;
+    agendas::validate(game)?;
     for (&cs, state) in &game.systems.diplomacy.city_states {
         for (&recipient, quest) in &state.quests {
             if let Quest::DestroyBarbarianOutpost(plot) = quest

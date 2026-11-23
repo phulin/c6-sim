@@ -5,13 +5,37 @@ use crate::{
         self, Alliance, AllianceProgress, ArmyLevy, BorrowedDiplomacy, CityStatePublicView,
         Command, ConquestReport, DecisionScope, Denouncement, DiplomaticIncident,
         DiplomaticMission, EnvoyInfluenceProgress, GoldInstallments, GossipKind, GossipReport,
-        GovernorKind, Grievance, LoyaltyBreakdown, Offer, Promise, Quest, Treaty,
+        GovernorKind, Grievance, LeaderAgendas, LoyaltyBreakdown, Offer, Promise, Quest, Treaty,
+        agendas::{OPEN_VISIBILITY, historical_agenda},
     },
     ids::{CityId, PlayerId},
-    model::{Diplomacy, Governor},
+    model::{Diplomacy, Governor, PlayerKind},
 };
 
 impl<'g> PlayerView<'g> {
+    /// Historical and Hidden Agendas currently disclosed for one major leader.
+    pub fn diplomatic_agendas(&self, subject: PlayerId) -> Option<LeaderAgendas> {
+        let owner = self.actor == subject;
+        if !owner && !self.player.met.contains(&subject) {
+            return None;
+        }
+        let leader = self.game.players.get(subject)?;
+        if leader.kind != PlayerKind::Major {
+            return None;
+        }
+        let hidden = if owner
+            || diplomacy::diplomatic_visibility(self.game, self.actor, subject) >= OPEN_VISIBILITY
+        {
+            diplomacy::agendas::hidden_agenda(self.game, subject)
+        } else {
+            None
+        };
+        Some(LeaderAgendas {
+            historical: historical_agenda(&leader.leader),
+            hidden,
+        })
+    }
+
     /// This player's current Diplomatic First Impression of a met major.
     pub fn diplomatic_first_impression(&self, peer: PlayerId) -> Option<i8> {
         if !self.player.met.contains(&peer) {

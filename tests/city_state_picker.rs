@@ -23,9 +23,12 @@ fn identities(game: &Game) -> Vec<&str> {
         .collect()
 }
 
-fn advance_opening_draws(expected: &mut Rng, majors: usize, city_states: usize) {
-    for _ in 0..(majors + city_states + 2) * 128 {
+fn advance_opening_draws(expected: &mut Rng, city_states: usize, agenda_tickets: [u32; 4]) {
+    for _ in 0..(4 + city_states + 2) * 128 {
         expected.below(100).unwrap();
+    }
+    for ticket in agenda_tickets {
+        assert_eq!(expected.below(20), Some(ticket));
     }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         expected.below(size).unwrap();
@@ -113,7 +116,7 @@ fn stock_picker_uses_the_dependent_count_permutation() {
         game.research_layout,
         layout::generate(&rules, &mut expected).unwrap()
     );
-    advance_opening_draws(&mut expected, 4, 5);
+    advance_opening_draws(&mut expected, 5, [15, 17, 11, 15]);
     assert_eq!(game.rng.gameplay, expected);
 
     game.rng.gameplay.next_u64();
@@ -141,7 +144,7 @@ fn picker_uses_gameplay_seed_and_is_independent_of_key_order_and_map_seed() {
         game.research_layout,
         layout::generate(&rules, &mut expected).unwrap()
     );
-    advance_opening_draws(&mut expected, config.major_players as usize, 3);
+    advance_opening_draws(&mut expected, 3, [9, 7, 19, 9]);
     assert_eq!(game.rng.gameplay, expected);
     let mut reordered = config.clone();
     reordered.city_state_pool.as_mut().unwrap().reverse();
@@ -179,11 +182,17 @@ fn picker_uses_gameplay_seed_and_is_independent_of_key_order_and_map_seed() {
 fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
     let mut rules = Ruleset::stock();
     rules.future_layout = Default::default();
-    for (count, pool, expected, state) in [
-        (u32::MAX, keys(&["geneva"]), vec!["geneva"], 3_425_959_115),
-        (3, keys(&[]), vec![], 591_941),
-        (0, keys(&["geneva"]), vec![], 2_931_538_842),
-        (0, None, vec![], 899_892_879),
+    for (count, pool, expected, state, agenda_tickets) in [
+        (
+            u32::MAX,
+            keys(&["geneva"]),
+            vec!["geneva"],
+            3_425_959_115,
+            [16, 7, 3, 18],
+        ),
+        (3, keys(&[]), vec![], 591_941, [14, 18, 17, 6]),
+        (0, keys(&["geneva"]), vec![], 2_931_538_842, [18, 17, 6, 1]),
+        (0, None, vec![], 899_892_879, [1, 1, 19, 15]),
     ] {
         let game = new_game(
             &rules,
@@ -197,7 +206,7 @@ fn picker_caps_the_physical_roster_and_validates_keys_even_at_zero_count() {
         .unwrap();
         assert_eq!(identities(&game), expected);
         let mut expected_rng = Rng::stock_gameplay(state);
-        advance_opening_draws(&mut expected_rng, 4, expected.len());
+        advance_opening_draws(&mut expected_rng, expected.len(), agenda_tickets);
         assert_eq!(game.rng.gameplay, expected_rng);
         assert_eq!(game.cities.len(), expected.len());
         assert_eq!(

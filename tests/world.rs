@@ -28,6 +28,9 @@ fn seeded_setup_is_reproducible_with_map_and_research_streams() {
     for _ in 0..(config.major_players + config.city_states + 2) * 128 {
         research_rng.below(100).unwrap();
     }
+    for ticket in [17, 9, 7, 12] {
+        assert_eq!(research_rng.below(20), Some(ticket));
+    }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         research_rng.below(size).unwrap();
     }

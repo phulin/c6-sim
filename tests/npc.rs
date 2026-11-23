@@ -143,6 +143,9 @@ fn ordinary_setup_keeps_map_objects_separate_from_research_and_diplomacy_rng() {
     for _ in 0..(cfg.major_players + cfg.city_states + 2) * 128 {
         expected.below(100).unwrap();
     }
+    for ticket in [0, 12, 0, 13] {
+        assert_eq!(expected.below(20), Some(ticket));
+    }
     for size in [3, 3, 3, 3, 6, 3, 4, 4, 5] {
         expected.below(size).unwrap();
     }
