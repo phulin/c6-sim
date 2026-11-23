@@ -201,11 +201,18 @@ fn stock_outpost_placement_uses_gameplay_rng_in_the_barbarian_activation() {
     assert_eq!(game.rng.map, opening_rng.map);
     assert_eq!(game.rng.policy, opening_rng.policy);
     assert_eq!(game.systems.npc.camp_history.len(), game.world.camps.len());
+    assert_eq!(
+        game.systems.npc.camp_tribe_names,
+        expected.systems.npc.camp_tribe_names
+    );
     for &unit in game.systems.npc.units.keys() {
         let spawned = game.units.get(unit).unwrap();
+        assert_eq!(spawned.movement, c6_sim::MovementPoints::ZERO);
         assert_eq!(spawned.movement, expected.units.get(unit).unwrap().movement);
     }
-    for plot in game.world.camps.keys() {
+    for (plot, camp) in &game.world.camps {
+        let tribe = npc::camp_tribe_name(game, *plot).expect("stock outpost has a tribe name");
+        assert_eq!(tribe.kind, camp.kind);
         assert!(game.board.get(*plot).unwrap().improvement.is_none());
         assert!(!game.systems.npc.villages.contains(plot));
         assert!(game.players.iter().all(|(_, player)| {
