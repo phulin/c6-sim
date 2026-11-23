@@ -2739,7 +2739,6 @@ mod tests {
                     Command::SkipUnit { unit: warrior },
                     Command::FortifyUnit { unit: warrior },
                     Command::FortifyUntilHealed { unit: warrior },
-                    Command::SleepUnit { unit: warrior },
                     Command::AlertUnit { unit: warrior },
                     Command::AutomateExploration { unit: warrior },
                 ],
@@ -2757,6 +2756,7 @@ mod tests {
             (
                 scout,
                 vec![
+                    Command::AlertUnit { unit: scout },
                     Command::WakeUnit { unit: scout },
                     Command::DisbandUnit { unit: scout },
                     Command::AutomateExploration { unit: scout },

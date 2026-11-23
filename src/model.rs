@@ -1075,7 +1075,7 @@ pub enum UnitActivity {
     Active,
     Attacked,
 }
-/// Policy attention intent, independent of movement and rest history.
+/// Waiting activity and continuing order, independent of movement and attack history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StandingOrder {
     #[default]
@@ -1090,7 +1090,30 @@ pub enum StandingOrder {
     AutomateExploration,
     /// Temporary attention order issued by Skip Turn.
     Hold,
+    /// Stock waiting activity with an independently retained operation.
+    Waiting {
+        activity: WaitingActivity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation: Option<WaitingOperation>,
+    },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WaitingActivity {
+    Awake,
+    Hold,
+    Operation,
+    Sentry,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WaitingOperation {
+    Alert,
+    Fortify,
+    FortifyUntilHealed,
+    RestAndRepair,
+}
+
 impl StandingOrder {
     pub(crate) fn automates_movement(self) -> bool {
         matches!(self, Self::MoveTo { .. } | Self::AutomateExploration)
@@ -1516,6 +1539,61 @@ impl Unit {
     /// Whether this unit requests policy attention; actual legal actions remain independent.
     pub fn needs_orders(&self) -> bool {
         self.standing_order == StandingOrder::None
+    }
+
+    pub(crate) fn can_wake(&self, stock: bool) -> bool {
+        !self.needs_orders()
+            && (!stock || self.is_waiting() || self.standing_order.automates_movement())
+    }
+
+    pub(crate) fn is_waiting(&self) -> bool {
+        matches!(
+            self.standing_order,
+            StandingOrder::Hold | StandingOrder::Sleep
+        ) || self.waiting().is_some_and(|(activity, _)| {
+            matches!(activity, WaitingActivity::Hold | WaitingActivity::Sentry)
+        })
+    }
+
+    pub(crate) fn is_on_sentry(&self) -> bool {
+        self.waiting()
+            .is_some_and(|(activity, _)| activity == WaitingActivity::Sentry)
+    }
+
+    pub(crate) fn waiting(&self) -> Option<(WaitingActivity, Option<WaitingOperation>)> {
+        use WaitingActivity::{Operation, Sentry};
+        match self.standing_order {
+            StandingOrder::Waiting {
+                activity,
+                operation,
+            } => Some((activity, operation)),
+            // Older snapshots kept these orders after reaching the cap.
+            StandingOrder::Fortify if self.fortified_turns >= 2 => Some((Sentry, None)),
+            StandingOrder::Alert if self.fortified_turns >= 2 => {
+                Some((Sentry, Some(WaitingOperation::Alert)))
+            }
+            StandingOrder::Fortify => Some((Operation, Some(WaitingOperation::Fortify))),
+            StandingOrder::Alert => Some((Operation, Some(WaitingOperation::Alert))),
+            StandingOrder::HealUntilFull => {
+                Some((Operation, Some(WaitingOperation::FortifyUntilHealed)))
+            }
+            _ => None,
+        }
+    }
+
+    /// A replacement inherits the waiting activity with an empty operation queue.
+    pub(crate) fn upgrade_waiting_order(&self) -> StandingOrder {
+        match self.standing_order {
+            StandingOrder::Hold | StandingOrder::Sleep => self.standing_order,
+            _ => match self.waiting() {
+                Some((WaitingActivity::Awake, _)) | None => StandingOrder::None,
+                Some((WaitingActivity::Hold, _)) => StandingOrder::Hold,
+                Some((activity, _)) => StandingOrder::Waiting {
+                    activity,
+                    operation: None,
+                },
+            },
+        }
     }
 
     /// An explicit unit order resumes attention without changing rest or allowances.

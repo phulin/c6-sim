@@ -1,10 +1,16 @@
 //! Unit attention and route orders.
+#[path = "support/fortified_sites.rs"]
+mod fortified_sites;
+
 use c6_sim::{
     MovementPoints,
     air::{self, Base},
     engine::{Command, Simulator},
     ids::{PlayerId, PlotId, UnitId},
-    model::{CitizenFocus, Improvement, Production, StandingOrder, Terrain, Unit, UnitActivity},
+    model::{
+        CitizenFocus, Improvement, Production, StandingOrder, Terrain, Unit, UnitActivity,
+        WaitingActivity, WaitingOperation,
+    },
     query,
     rules::Ruleset,
     setup::{GameConfig, new_game},
@@ -13,6 +19,13 @@ use c6_sim::{
 };
 use std::sync::Arc;
 const OWNER: PlayerId = PlayerId(0);
+
+fn operating(operation: WaitingOperation) -> StandingOrder {
+    StandingOrder::Waiting {
+        activity: WaitingActivity::Operation,
+        operation: Some(operation),
+    }
+}
 fn fixture() -> Simulator {
     fixture_with_majors(2)
 }
@@ -114,7 +127,12 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
     ] {
         let mut sim = fixture();
         let plot = center(&sim);
-        let id = add(&mut sim, OWNER, "warrior", plot);
+        let kind = if order == StandingOrder::Sleep {
+            "builder"
+        } else {
+            "warrior"
+        };
+        let id = add(&mut sim, OWNER, kind, plot);
         sim.game.units.get_mut(id).unwrap().hp = 50;
         let cmd = match order {
             StandingOrder::Sleep => Command::SleepUnit { unit: id },
@@ -128,14 +146,27 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
                 .unwrap()
                 .contains(&cmd)
         );
+        let movement = sim.game.units.get(id).unwrap().movement;
         sim.execute(OWNER, cmd).unwrap();
+        assert_eq!(sim.game.units.get(id).unwrap().movement, movement);
         assert_eq!(sim.game.units.get(id).unwrap().activity, UnitActivity::Idle);
         let snapshot = sim.snapshot_json().unwrap();
         sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
         activate(&mut sim);
         activate(&mut sim);
         let unit = sim.game.units.get(id).unwrap();
-        assert_eq!(unit.standing_order, order);
+        let expected = match order {
+            StandingOrder::Alert => StandingOrder::Waiting {
+                activity: WaitingActivity::Sentry,
+                operation: Some(WaitingOperation::Alert),
+            },
+            StandingOrder::Fortify => StandingOrder::Waiting {
+                activity: WaitingActivity::Sentry,
+                operation: None,
+            },
+            _ => order,
+        };
+        assert_eq!(unit.standing_order, expected);
         assert!(unit.hp > 50);
         assert!(!unit.movement.is_empty());
         assert!(!unit.needs_orders());
@@ -169,15 +200,14 @@ fn persistence_rest_and_wake_are_independent_of_activation_budgets() {
             ),
             old
         );
-        sim.execute(OWNER, Command::SleepUnit { unit: id }).unwrap();
-        sim.execute(OWNER, Command::WakeUnit { unit: id }).unwrap();
-        assert!(sim.game.units.get(id).unwrap().movement.is_empty());
     }
 }
 
 #[test]
-fn primitive_order_choices_track_budget_without_erasing_fortification() {
+fn authored_order_choices_track_budget_without_erasing_fortification() {
     let mut sim = fixture();
+    Arc::make_mut(&mut sim.rules).id = "authored-waiting-orders".into();
+    sim.game.ruleset_id = sim.rules.id.clone();
     let plot = center(&sim);
     let unit = add(&mut sim, OWNER, "warrior", plot);
     let skip = Command::SkipUnit { unit };
@@ -251,6 +281,152 @@ fn primitive_order_choices_track_budget_without_erasing_fortification() {
     let ended = replay.game.units.get(unit).unwrap();
     assert_eq!(ended.standing_order, StandingOrder::None);
     assert_eq!(ended.movement, fortified.movement);
+}
+
+#[test]
+fn stock_waiting_orders_are_available_without_movement() {
+    for (kind, operation) in [
+        ("builder", None),
+        ("warrior", Some(WaitingOperation::Alert)),
+        ("warrior", Some(WaitingOperation::Fortify)),
+        ("warrior", Some(WaitingOperation::FortifyUntilHealed)),
+        ("galley", Some(WaitingOperation::RestAndRepair)),
+    ] {
+        let mut sim = fixture();
+        let plot = center(&sim);
+        let unit = add(&mut sim, OWNER, kind, plot);
+        let state = sim.game.units.get_mut(unit).unwrap();
+        state.hp = 55;
+        state.movement_start = Some(state.movement);
+        state.movement = MovementPoints::ZERO;
+        let command = match operation {
+            None => Command::SleepUnit { unit },
+            Some(WaitingOperation::Alert) => Command::AlertUnit { unit },
+            Some(WaitingOperation::Fortify) => Command::FortifyUnit { unit },
+            Some(WaitingOperation::FortifyUntilHealed) => Command::FortifyUntilHealed { unit },
+            Some(WaitingOperation::RestAndRepair) => Command::RestAndRepair { unit },
+        };
+        let view = sim.player_view().unwrap();
+        assert!(view.allows(&command).unwrap());
+        assert!(
+            view.unit_order_options(unit)
+                .any(|candidate| candidate == command)
+        );
+        sim.execute(OWNER, command).unwrap();
+
+        let state = sim.game.units.get(unit).unwrap();
+        assert_eq!(state.movement, MovementPoints::ZERO);
+        assert_eq!(state.fortified_turns, 0);
+        assert_eq!(
+            state.standing_order,
+            operation.map_or(StandingOrder::Sleep, |operation| {
+                StandingOrder::Waiting {
+                    activity: WaitingActivity::Hold,
+                    operation: Some(operation),
+                }
+            })
+        );
+        let snapshot = sim.snapshot_json().unwrap();
+        let restored = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+        assert_eq!(standing_order(&restored, unit), state.standing_order);
+    }
+}
+
+#[test]
+fn stock_fortify_and_alert_use_distinct_movement_and_completion_checks() {
+    for operation in [WaitingOperation::Fortify, WaitingOperation::Alert] {
+        let mut sim = fixture();
+        let plot = center(&sim);
+        let unit = add(&mut sim, OWNER, "warrior", plot);
+        let state = sim.game.units.get_mut(unit).unwrap();
+        state.movement_start = Some(state.movement);
+        state.movement = MovementPoints::ONE;
+        let is_alert = operation == WaitingOperation::Alert;
+        let command = if is_alert {
+            Command::AlertUnit { unit }
+        } else {
+            Command::FortifyUnit { unit }
+        };
+        sim.execute(OWNER, command).unwrap();
+        let state = sim.game.units.get(unit).unwrap();
+        assert_eq!(state.movement, MovementPoints::ONE);
+        assert_eq!(state.fortified_turns, u8::from(is_alert));
+        assert_eq!(state.standing_order, operating(operation));
+
+        activate(&mut sim);
+        let state = sim.game.units.get(unit).unwrap();
+        assert_eq!(state.fortified_turns, if is_alert { 2 } else { 0 });
+        assert_eq!(state.standing_order, operating(operation));
+
+        activate(&mut sim);
+        let state = sim.game.units.get(unit).unwrap();
+        if is_alert {
+            assert_eq!(state.fortified_turns, 2);
+            assert_eq!(
+                state.standing_order,
+                StandingOrder::Waiting {
+                    activity: WaitingActivity::Sentry,
+                    operation: Some(operation),
+                }
+            );
+        } else {
+            assert_eq!(state.fortified_turns, 1);
+            assert_eq!(state.standing_order, operating(operation));
+        }
+    }
+}
+
+#[test]
+fn zero_move_fortify_keeps_its_queue_through_the_next_activation() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let unit = add(&mut sim, OWNER, "warrior", plot);
+    let state = sim.game.units.get_mut(unit).unwrap();
+    state.movement_start = Some(state.movement);
+    state.movement = MovementPoints::ZERO;
+    sim.execute(OWNER, Command::FortifyUnit { unit }).unwrap();
+    let wake = Command::WakeUnit { unit };
+    assert!(sim.player_view().unwrap().allows(&wake).unwrap());
+
+    let awake_with_queue = StandingOrder::Waiting {
+        activity: WaitingActivity::Awake,
+        operation: Some(WaitingOperation::Fortify),
+    };
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert_eq!(standing_order(&sim, unit), awake_with_queue);
+    sim.execute(PlayerId(1), Command::EndTurn).unwrap();
+    assert_eq!(standing_order(&sim, unit), awake_with_queue);
+    assert!(!sim.game.units.get(unit).unwrap().movement.is_empty());
+    assert!(sim.validate(OWNER, &wake).is_err());
+
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    let state = sim.game.units.get(unit).unwrap();
+    assert_eq!(state.standing_order, operating(WaitingOperation::Fortify));
+    assert_eq!(state.fortified_turns, 1);
+}
+
+#[test]
+fn fortification_checks_stacking_only_before_the_first_level_and_requires_waking_sentry() {
+    let mut sim = fixture();
+    let plot = center(&sim);
+    let unit = add(&mut sim, OWNER, "warrior", plot);
+    add(&mut sim, OWNER, "warrior", plot);
+    sim.game.units.get_mut(unit).unwrap().hp = 90;
+    let fortify = Command::FortifyUnit { unit };
+    let heal = Command::FortifyUntilHealed { unit };
+    for command in [&fortify, &heal] {
+        assert!(!sim.player_view().unwrap().allows(command).unwrap());
+        assert!(sim.validate(OWNER, command).is_err());
+    }
+    sim.game.units.get_mut(unit).unwrap().fortified_turns = 1;
+    for command in [&fortify, &heal] {
+        assert!(sim.player_view().unwrap().allows(command).unwrap());
+        sim.validate(OWNER, command).unwrap();
+    }
+    sim.execute(OWNER, fortify.clone()).unwrap();
+    assert!(sim.validate(OWNER, &fortify).is_err());
+    sim.execute(OWNER, Command::WakeUnit { unit }).unwrap();
+    sim.validate(OWNER, &fortify).unwrap();
 }
 
 #[test]
@@ -602,6 +778,7 @@ fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
     let unit = add(&mut sim, OWNER, "warrior", plot);
     sim.game.units.get_mut(unit).unwrap().hp = 55;
     let order = Command::FortifyUntilHealed { unit };
+    let movement = sim.game.units.get(unit).unwrap().movement;
     assert!(
         sim.player_view()
             .unwrap()
@@ -612,28 +789,33 @@ fn fortify_until_healed_uses_ordinary_recovery_and_wakes_at_full_health() {
     sim.execute(OWNER, order.clone()).unwrap();
 
     let state = sim.game.units.get(unit).unwrap();
-    assert_eq!(state.standing_order, StandingOrder::HealUntilFull);
+    assert_eq!(
+        state.standing_order,
+        operating(WaitingOperation::FortifyUntilHealed)
+    );
     assert!(state.fortified);
     assert_eq!(state.hp, 55);
     assert_eq!(state.activity, UnitActivity::Idle);
-    assert!(state.movement.is_empty());
+    assert_eq!(state.movement, movement);
     let snapshot = sim.snapshot_json().unwrap();
     let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
 
-    for (hp, fortified_turns) in [(75, 1), (95, 2)] {
+    for hp in [75, 95] {
         activate(&mut sim);
         let state = sim.game.units.get(unit).unwrap();
         assert_eq!(state.hp, hp);
-        assert_eq!(state.fortified_turns, fortified_turns);
-        assert_eq!(state.standing_order, StandingOrder::HealUntilFull);
+        assert_eq!(state.fortified_turns, 2);
+        assert_eq!(
+            state.standing_order,
+            operating(WaitingOperation::FortifyUntilHealed)
+        );
         assert!(!state.needs_orders());
         assert!(!state.movement.is_empty());
         assert!(
-            sim.player_view()
+            !sim.player_view()
                 .unwrap()
-                .action_space()
+                .allows(&Command::WakeUnit { unit })
                 .unwrap()
-                .contains(&Command::WakeUnit { unit })
         );
     }
 
@@ -679,15 +861,24 @@ fn recovery_orders_require_damage_and_the_corresponding_unit_ability() {
         Command::FortifyUntilHealed { unit: warrior },
         Command::RestAndRepair { unit: ship },
         Command::FortifyUntilHealed { unit: builder },
-        Command::RestAndRepair { unit: builder },
         Command::FortifyUntilHealed { unit: fighter },
-        Command::RestAndRepair { unit: fighter },
         Command::FortifyUntilHealed { unit: enemy },
     ] {
         assert!(!choices.contains(&rejected));
         assert!(sim.execute(OWNER, rejected).is_err());
     }
     assert_eq!(sim.snapshot_json().unwrap(), snapshot);
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .resources
+        .insert("aluminum".into(), 1);
+    for unit in [builder, fighter] {
+        let rest = Command::RestAndRepair { unit };
+        assert!(choices.contains(&rest));
+        sim.validate(OWNER, &rest).unwrap();
+    }
 
     sim.game.units.get_mut(warrior).unwrap().hp = 75;
     sim.game.units.get_mut(ship).unwrap().hp = 75;
@@ -701,15 +892,17 @@ fn recovery_orders_require_damage_and_the_corresponding_unit_ability() {
     for rejected in [
         Command::FortifyUntilHealed { unit: ship },
         Command::FortifyUntilHealed { unit: warrior },
-        Command::RestAndRepair { unit: warrior },
     ] {
         assert!(!choices.contains(&rejected));
         assert!(sim.execute(OWNER, rejected).is_err());
     }
+    let rest = Command::RestAndRepair { unit: warrior };
+    assert!(choices.contains(&rest));
+    sim.validate(OWNER, &rest).unwrap();
 }
 
 #[test]
-fn naval_rest_and_repair_waits_when_recovery_is_blocked_and_allows_manual_wake() {
+fn naval_rest_and_repair_waits_when_recovery_is_blocked() {
     let mut sim = fixture();
     let home = center(&sim);
     let plot = sim
@@ -733,18 +926,28 @@ fn naval_rest_and_repair_waits_when_recovery_is_blocked_and_allows_manual_wake()
             .unwrap()
             .contains(&order)
     );
+    let before = sim.snapshot_json().unwrap();
+    assert!(sim.execute(OWNER, order.clone()).is_err());
+    assert_eq!(sim.snapshot_json().unwrap(), before);
+    sim.game.board.get_mut(plot).unwrap().owner = Some(OWNER);
     sim.execute(OWNER, order.clone()).unwrap();
     let state = sim.game.units.get(unit).unwrap();
     assert_eq!(state.hp, 85);
     assert!(state.movement.is_empty());
     assert!(!state.fortified);
 
+    sim.game.board.get_mut(plot).unwrap().owner = None;
     activate(&mut sim);
     let state = sim.game.units.get(unit).unwrap();
     assert_eq!(state.hp, 85);
-    assert_eq!(state.standing_order, StandingOrder::HealUntilFull);
+    assert_eq!(
+        state.standing_order,
+        operating(WaitingOperation::RestAndRepair)
+    );
     let movement = state.movement;
     assert!(!movement.is_empty());
+    assert!(sim.validate(OWNER, &Command::WakeUnit { unit }).is_err());
+    sim.execute(OWNER, Command::SleepUnit { unit }).unwrap();
     sim.execute(OWNER, Command::WakeUnit { unit }).unwrap();
     let state = sim.game.units.get(unit).unwrap();
     assert_eq!(state.hp, 85);
@@ -756,15 +959,68 @@ fn naval_rest_and_repair_waits_when_recovery_is_blocked_and_allows_manual_wake()
     activate(&mut sim);
     let state = sim.game.units.get(unit).unwrap();
     assert_eq!(state.hp, 100);
-    assert!(state.needs_orders());
+    assert_eq!(
+        state.standing_order,
+        operating(WaitingOperation::RestAndRepair)
+    );
     assert!(!state.fortified);
     assert_eq!(state.fortified_turns, 0);
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert!(sim.game.units.get(unit).unwrap().needs_orders());
 }
 
 #[test]
-fn religious_rest_and_repair_wakes_when_a_guru_completes_recovery() {
+fn rest_and_repair_checks_strategic_access_before_starting_only() {
+    let mut sim = fixture();
+    Arc::make_mut(&mut sim.rules)
+        .units
+        .get_mut("galley")
+        .unwrap()
+        .resource_cost = Some(c6_sim::unit_economy::UnitResourceCost {
+        resource: "iron".into(),
+        acquisition: 1,
+        upkeep: 0,
+    });
+    let plot = center(&sim);
+    let unit = add(&mut sim, OWNER, "galley", plot);
+    sim.game.units.get_mut(unit).unwrap().hp = 55;
+    let rest = Command::RestAndRepair { unit };
+    assert!(sim.player_view().unwrap().allows(&rest).unwrap());
+    assert!(sim.validate(OWNER, &rest).is_err());
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .resources
+        .insert("iron".into(), 1);
+    sim.execute(OWNER, rest).unwrap();
+    sim.game
+        .players
+        .get_mut(OWNER)
+        .unwrap()
+        .resources
+        .remove("iron");
+    activate(&mut sim);
+    assert_eq!(
+        standing_order(&sim, unit),
+        operating(WaitingOperation::RestAndRepair)
+    );
+    assert_eq!(sim.game.units.get(unit).unwrap().hp, 55);
+}
+
+#[test]
+fn religious_rest_and_repair_checks_full_health_during_automation() {
     let mut sim = fixture();
     let plot = center(&sim);
+    let city = sim.game.players.get(OWNER).unwrap().cities[0];
+    let site = sim.game.board.neighbors(plot)[0];
+    let site = fortified_sites::district(&sim.rules, &mut sim.game, city, "holy_site", site, true);
+    sim.game
+        .districts
+        .get_mut(site)
+        .unwrap()
+        .buildings
+        .install("shrine".into());
     let religion = sim.game.world.religions.insert(c6_sim::model::Religion {
         founder: OWNER,
         name: "Test Faith".into(),
@@ -811,18 +1067,21 @@ fn religious_rest_and_repair_wakes_when_a_guru_completes_recovery() {
     for (id, hp) in [(apostle, 100), (missionary, 90)] {
         let state = sim.game.units.get(id).unwrap();
         assert_eq!(state.hp, hp);
-        assert_eq!(state.needs_orders(), hp == 100);
-        assert_eq!(choices.contains(&Command::WakeUnit { unit: id }), hp < 100);
+        assert!(!state.needs_orders());
+        assert!(!choices.contains(&Command::WakeUnit { unit: id }));
         assert!(state.movement.is_empty());
         assert!(!state.fortified);
     }
+    sim.execute(OWNER, Command::EndTurn).unwrap();
+    assert!(sim.game.units.get(apostle).unwrap().needs_orders());
+    assert!(!sim.game.units.get(missionary).unwrap().needs_orders());
 }
 
 #[test]
 fn direct_move_overrides_waiting_and_invalid_disband_is_atomic() {
     let mut sim = fixture();
     let plot = center(&sim);
-    let id = add(&mut sim, OWNER, "warrior", plot);
+    let id = add(&mut sim, OWNER, "builder", plot);
     sim.execute(OWNER, Command::SleepUnit { unit: id }).unwrap();
     activate(&mut sim);
     let to = sim
@@ -855,6 +1114,86 @@ fn direct_move_overrides_waiting_and_invalid_disband_is_atomic() {
     assert!(!sim.game.players.get(OWNER).unwrap().units.contains(&id));
     assert_eq!(sim.game.players.get(OWNER).unwrap().gold, gold);
 }
+
+#[test]
+fn defending_wakes_sentry_and_preserves_fortification() {
+    use c6_sim::engine::{AttackMode, AttackTarget};
+
+    for (kind, mode) in [
+        ("warrior", AttackMode::Melee),
+        ("archer", AttackMode::Ranged),
+    ] {
+        let (mut sim, line) = move_to_fixture();
+        let attacker = add(&mut sim, OWNER, kind, line[0]);
+        let defender = add(&mut sim, PlayerId(1), "warrior", line[1]);
+        let sentry = sim.game.units.get_mut(defender).unwrap();
+        sentry.standing_order = StandingOrder::Waiting {
+            activity: WaitingActivity::Sentry,
+            operation: None,
+        };
+        sentry.fortified_turns = 2;
+        sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
+        visibility::refresh_visibility(&sim.rules, &mut sim.game);
+        assert_eq!(
+            c6_sim::tactics::fortification_bonus(&sim.rules, &sim.game, defender),
+            6
+        );
+
+        sim.execute(
+            OWNER,
+            Command::Attack {
+                attacker,
+                target: AttackTarget::Unit(defender),
+                mode,
+            },
+        )
+        .unwrap();
+
+        let unit = sim.game.units.get(defender).unwrap();
+        assert!(unit.hp < 100);
+        assert!(unit.needs_orders());
+        assert_eq!(unit.fortified_turns, 2);
+        assert_eq!(
+            c6_sim::tactics::fortification_bonus(&sim.rules, &sim.game, defender),
+            6
+        );
+    }
+}
+
+#[test]
+fn city_and_encampment_shots_wake_sentry_without_removing_its_bonus() {
+    use c6_sim::tactics;
+
+    let city_owner = PlayerId(1);
+    for city_attack in [true, false] {
+        let (mut sim, _, city, district, _) = fortified_sites::fixture();
+        fortified_sites::walls(&mut sim.game, city, 1);
+        fortified_sites::unit(&mut sim, city_owner.0, "archer", PlotId(39));
+        let target = fortified_sites::unit(&mut sim, OWNER.0, "warrior", PlotId(54));
+        fortified_sites::activate(&mut sim, city_owner);
+        let unit = sim.game.units.get_mut(target).unwrap();
+        unit.standing_order = StandingOrder::Waiting {
+            activity: WaitingActivity::Sentry,
+            operation: None,
+        };
+        unit.fortified_turns = 2;
+        let command = if city_attack {
+            tactics::Command::CityRangedAttack { city, target }
+        } else {
+            tactics::Command::DistrictRangedAttack { district, target }
+        };
+        sim.execute(city_owner, Command::System(SystemCommand::Tactics(command)))
+            .unwrap();
+        let unit = sim.game.units.get(target).unwrap();
+        assert!(unit.hp < 100);
+        assert!(unit.needs_orders());
+        assert_eq!(
+            tactics::fortification_bonus(&sim.rules, &sim.game, target),
+            6
+        );
+    }
+}
+
 #[test]
 fn alert_uses_local_sight_not_shared_city_sight_and_rechecks_hostility() {
     let mut sim = fixture();
@@ -878,19 +1217,24 @@ fn alert_uses_local_sight_not_shared_city_sight_and_rechecks_hostility() {
     sim.execute(OWNER, Command::AlertUnit { unit: id }).unwrap();
     assert!(!sim.game.units.get(id).unwrap().needs_orders());
     assert!(sim.game.players.get(OWNER).unwrap().visible.contains(&far));
+    activate(&mut sim);
+    assert!(!sim.game.units.get(id).unwrap().needs_orders());
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = false;
     let near = sim.game.board.neighbors(home)[0];
     sim.game.units.get_mut(enemy).unwrap().plot = near;
-    sim.execute(OWNER, Command::WakeUnit { unit: id }).unwrap();
     activate(&mut sim);
-    sim.execute(OWNER, Command::AlertUnit { unit: id }).unwrap();
     assert!(!sim.game.units.get(id).unwrap().needs_orders());
     // Query's war state is authoritative, not mere foreign presence.
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
-    sim.execute(OWNER, Command::WakeUnit { unit: id }).unwrap();
+    assert!(!sim.game.units.get(id).unwrap().needs_orders());
     activate(&mut sim);
-    sim.execute(OWNER, Command::AlertUnit { unit: id }).unwrap();
     assert!(sim.game.units.get(id).unwrap().needs_orders());
+    let alert = Command::AlertUnit { unit: id };
+    assert!(sim.player_view().unwrap().allows(&alert).unwrap());
+    let before = sim.snapshot_json().unwrap();
+    let error = sim.execute(OWNER, alert).unwrap_err();
+    assert!(error.to_string().contains("sees a hostile unit"));
+    assert_eq!(sim.snapshot_json().unwrap(), before);
 }
 
 #[test]
@@ -1200,7 +1544,7 @@ fn based_fighter_support_sleep_and_deployed_air_are_distinct() {
         .unwrap();
     assert_eq!(
         sim.game.units.get(fighter).unwrap().standing_order,
-        StandingOrder::Alert
+        operating(WaitingOperation::Alert)
     );
     let support = add(&mut sim, OWNER, "mobile_sam", plot);
     assert!(
@@ -1294,7 +1638,10 @@ fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
     let owner = sim.game.players.get(OWNER).unwrap();
     assert!(!owner.visible.contains(&target));
     assert!(!owner.met.contains(&rival));
-    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    assert_eq!(
+        standing_order(&sim, fighter),
+        operating(WaitingOperation::Alert)
+    );
 
     // A concealed adjacent target can satisfy local Alert geometry without being disclosed.
     sim.game
@@ -1315,35 +1662,50 @@ fn grounded_fighter_alert_requires_both_local_and_disclosed_sight() {
             .contains(&blocker)
     );
     assert!(!enemy_disclosed(&sim, enemy));
-    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    assert_eq!(
+        standing_order(&sim, fighter),
+        operating(WaitingOperation::Alert)
+    );
 
     // An adjacent watcher discloses the unit, but the fighter needs its own detection.
     sim.game.units.get_mut(enemy).unwrap().plot = target;
     sim.game.units.get_mut(watcher).unwrap().plot = adjacent;
     publish_after_air_alert_fixture_change(&mut sim);
     assert!(enemy_disclosed(&sim, enemy));
-    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    assert_eq!(
+        standing_order(&sim, fighter),
+        operating(WaitingOperation::Alert)
+    );
 
     sim.game.units.get_mut(enemy).unwrap().promotions.clear();
     sim.game.board.get_mut(blocker).unwrap().terrain = Terrain::Mountain;
     publish_after_air_alert_fixture_change(&mut sim);
     assert!(enemy_disclosed(&sim, enemy));
-    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    assert_eq!(
+        standing_order(&sim, fighter),
+        operating(WaitingOperation::Alert)
+    );
 
     sim.game.board.get_mut(blocker).unwrap().terrain = Terrain::Grassland;
     publish_after_air_alert_fixture_change(&mut sim);
+    assert_eq!(
+        standing_order(&sim, fighter),
+        operating(WaitingOperation::Alert)
+    );
+    activate(&mut sim);
     assert_eq!(standing_order(&sim, fighter), StandingOrder::None);
     assert!(!visibility::unit_spots(
         &sim.rules, &sim.game, fighter, enemy
     ));
 
-    activate(&mut sim);
     let attacks = sim.game.units.get(fighter).unwrap().attacks_remaining;
-    sim.execute(OWNER, alert).unwrap();
+    let movement = sim.game.units.get(fighter).unwrap().movement;
+    assert!(sim.player_view().unwrap().allows(&alert).unwrap());
+    assert!(sim.execute(OWNER, alert).is_err());
     let unit = sim.game.units.get(fighter).unwrap();
     assert_eq!(unit.standing_order, StandingOrder::None);
     assert_eq!(unit.activity, UnitActivity::Idle);
-    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert_eq!(unit.movement, movement);
     assert_eq!(unit.attacks_remaining, attacks);
     assert_eq!(
         sim.game.systems.air.aircraft[&fighter],
@@ -1383,7 +1745,10 @@ fn carried_fighter_alert_follows_the_carrier_and_bombers_cannot_alert() {
 
     sim.execute(OWNER, Command::AlertUnit { unit: fighter })
         .unwrap();
-    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    assert_eq!(
+        standing_order(&sim, fighter),
+        operating(WaitingOperation::Alert)
+    );
     assert!(!enemy_disclosed(&sim, enemy));
     sim.execute(
         OWNER,
@@ -1399,33 +1764,45 @@ fn carried_fighter_alert_follows_the_carrier_and_bombers_cannot_alert() {
     ));
     let unit = sim.game.units.get(fighter).unwrap();
     assert_eq!(unit.plot, next);
-    assert_eq!(unit.standing_order, StandingOrder::None);
+    assert_eq!(unit.standing_order, operating(WaitingOperation::Alert));
     assert_eq!(unit.activity, UnitActivity::Idle);
     assert_eq!(
         sim.game.systems.air.aircraft[&fighter],
         air::Aircraft { base, patrol: None }
     );
+    activate(&mut sim);
+    assert_eq!(standing_order(&sim, fighter), StandingOrder::None);
 }
 
 #[test]
-fn explicit_wake_strike_and_patrol_clear_grounded_fighter_alert() {
+fn air_strike_and_patrol_override_grounded_fighter_alert() {
     let mut sim = fixture();
     let [home, patrol, _, _, _, target, watcher] =
         isolated_air_alert_line(&mut sim, Terrain::Grassland);
     add(&mut sim, OWNER, "warrior", patrol);
     add(&mut sim, OWNER, "warrior", watcher);
     let fighter = airstrip_fighter(&mut sim, home);
+    let movement = sim.game.units.get(fighter).unwrap().movement;
     let base = Base::Airstrip(home);
     let enemy = add(&mut sim, PlayerId(1), "warrior", target);
     sim.game.diplomacy.relation_mut(OWNER, PlayerId(1)).at_war = true;
     let alert = Command::AlertUnit { unit: fighter };
     sim.execute(OWNER, alert.clone()).unwrap();
-    assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+    assert_eq!(
+        standing_order(&sim, fighter),
+        operating(WaitingOperation::Alert)
+    );
+    assert!(
+        sim.validate(OWNER, &Command::WakeUnit { unit: fighter })
+            .is_err()
+    );
+    sim.execute(OWNER, Command::SleepUnit { unit: fighter })
+        .unwrap();
     sim.execute(OWNER, Command::WakeUnit { unit: fighter })
         .unwrap();
     let unit = sim.game.units.get(fighter).unwrap();
     assert_eq!(unit.standing_order, StandingOrder::None);
-    assert_eq!(unit.movement, MovementPoints::ZERO);
+    assert_eq!(unit.movement, movement);
     assert_eq!(unit.attacks_remaining, 1);
     assert_eq!(unit.activity, UnitActivity::Idle);
 
@@ -1450,7 +1827,10 @@ fn explicit_wake_strike_and_patrol_clear_grounded_fighter_alert() {
         activate(&mut sim);
         sim.execute(OWNER, alert.clone()).unwrap();
         activate(&mut sim);
-        assert_eq!(standing_order(&sim, fighter), StandingOrder::Alert);
+        assert_eq!(
+            standing_order(&sim, fighter),
+            operating(WaitingOperation::Alert)
+        );
         sim.execute(OWNER, Command::System(SystemCommand::Air(order)))
             .unwrap();
         let unit = sim.game.units.get(fighter).unwrap();
@@ -1710,7 +2090,7 @@ fn short_random_major_self_play_retains_explicit_terminal_decisions() {
 }
 
 #[test]
-fn hostile_movement_wakes_alert_without_choosing_a_response_or_ending_turn() {
+fn alert_checks_hostile_movement_at_the_owners_next_activation() {
     let mut sim = fixture();
     let home = center(&sim);
     let plots: Vec<_> = sim.game.board.ids().collect();
@@ -1748,11 +2128,14 @@ fn hostile_movement_wakes_alert_without_choosing_a_response_or_ending_turn() {
             },
         )
         .unwrap();
-    assert!(sim.game.units.get(observer).unwrap().needs_orders());
+    assert!(!sim.game.units.get(observer).unwrap().needs_orders());
     assert_eq!(sim.game.units.get(observer).unwrap().plot, home);
     assert_eq!(sim.game.units.get(observer).unwrap().hp, 100);
     assert_eq!(sim.game.active_player, PlayerId(1));
     assert_eq!(report.next_player, Some(PlayerId(1)));
+    sim.execute(PlayerId(1), Command::EndTurn).unwrap();
+    assert_eq!(sim.game.active_player, OWNER);
+    assert!(sim.game.units.get(observer).unwrap().needs_orders());
 }
 
 #[test]
@@ -1820,14 +2203,19 @@ fn explicit_worker_and_tactical_repairs_resume_attention_without_breaking_rest()
         sim.execute(OWNER, Command::FortifyUnit { unit: id })
             .unwrap();
         activate(&mut sim);
-        sim.execute(OWNER, Command::SleepUnit { unit: id }).unwrap();
         activate(&mut sim);
         sim.game.board.get_mut(plot).unwrap().improvement = Some(c6_sim::model::Improvement {
             kind: "farm".into(),
             pillaged: true,
         });
         let unit = sim.game.units.get(id).unwrap();
-        assert_eq!(unit.standing_order, StandingOrder::Sleep);
+        assert_eq!(
+            unit.standing_order,
+            StandingOrder::Waiting {
+                activity: WaitingActivity::Sentry,
+                operation: None,
+            }
+        );
         let old = (
             unit.activity,
             unit.fortified,

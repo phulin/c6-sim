@@ -33,7 +33,9 @@ type ActivationRules<'a, 'r> = (
     &'a Compiled,
     &'a crate::rules::compiled_improvements::CompiledImprovements<'r>,
 );
-pub(crate) use turn::{initialize_first_activation, preflight_end_turn};
+pub(crate) use turn::{
+    initialize_first_activation, naval_healing_base, ordinary_healing_amount, preflight_end_turn,
+};
 
 pub struct Simulator {
     pub rules: Arc<Ruleset>,

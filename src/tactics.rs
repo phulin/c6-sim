@@ -494,7 +494,9 @@ impl DefensiveStrikePlan {
         crate::diplomacy::record_battle(rules, game, actor, owner, location, false, lost);
         let shared = crate::civilization::enkidu::recipient(rules, game, target, actor);
         crate::air::mark_patrol_combat(game, target);
-        game.units.get_mut(target).unwrap().hp -= damage;
+        let defender = game.units.get_mut(target).unwrap();
+        defender.hp -= damage;
+        crate::unit_orders::wake_sentry_after_defense(rules, defender);
         let killed = if lost {
             crate::engine::defeat::resolve(
                 rules,

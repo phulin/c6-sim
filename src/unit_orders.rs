@@ -1,9 +1,11 @@
 //! Ordinary unit attention and route orders.
 use crate::{
+    content::STOCK_RULESET_ID,
     engine::Command,
     ids::{PlayerId, UnitId},
-    model::{Game, PlayerKind, StandingOrder, Unit},
+    model::{Game, PlayerKind, StandingOrder, Unit, WaitingActivity, WaitingOperation},
     rules::{Domain, Ruleset, UnitClass, UnitDef},
+    territory::{self, Territory},
     visibility,
 };
 
@@ -33,7 +35,7 @@ pub(crate) struct Plan {
 }
 
 enum OrderEffect {
-    Exhaust { order: StandingOrder, fortify: bool },
+    Wait { order: StandingOrder, fortify: bool },
     Hold,
     Wake,
     Disband,
@@ -65,7 +67,9 @@ impl Plan {
             Command::SkipUnit { .. } => prepare_hold(game, id, unit, || {
                 hold_placement::overstacked(rules, game, id)
             })?,
-            _ => prepare_attention(rules, game, id, unit, command)?,
+            _ => prepare_attention(rules, game, id, unit, command, true, || {
+                hold_placement::overstacked(rules, game, id)
+            })?,
         };
         Ok(Self { unit: id, effect })
     }
@@ -77,11 +81,19 @@ impl Plan {
     /// Returns the owner if disbanding eliminated their civilization.
     pub(crate) fn apply(self, rules: &Ruleset, game: &mut Game) -> Option<PlayerId> {
         match self.effect {
-            OrderEffect::Exhaust { order, fortify } => {
+            OrderEffect::Wait { order, fortify } => {
                 let unit = game.units.get_mut(self.unit).unwrap();
                 unit.standing_order = order;
-                unit.fortified |= fortify;
-                unit.movement = crate::MovementPoints::ZERO;
+                if rules.id != STOCK_RULESET_ID {
+                    unit.fortified |= fortify;
+                    unit.movement = crate::MovementPoints::ZERO;
+                } else if let StandingOrder::Waiting {
+                    activity: WaitingActivity::Operation,
+                    operation: Some(operation),
+                } = order
+                {
+                    continue_operation(rules, game, self.unit, operation);
+                }
             }
             OrderEffect::Hold => {
                 game.units.get_mut(self.unit).unwrap().standing_order = StandingOrder::Hold;
@@ -129,6 +141,10 @@ fn prepare_hold(
     {
         let reason = match unit.standing_order {
             StandingOrder::Hold => "unit has already used Skip Turn",
+            StandingOrder::Waiting {
+                activity: WaitingActivity::Hold,
+                ..
+            } => "unit has a held order",
             StandingOrder::Sleep => "sleeping unit cannot use Skip Turn",
             _ if unit.fortified_turns > 0 => "fortified unit cannot use Skip Turn",
             _ if overstacked() => "an overstacked unit or escort member cannot use Skip Turn",
@@ -186,12 +202,189 @@ fn require_movement(unit: &Unit) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn deactivate(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let orders: Vec<_> = game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .filter_map(|id| {
+            let unit = game.units.get(id).unwrap();
+            let (activity, operation) = waiting_operation(rules, unit)?;
+            Some((id, activity, operation?))
+        })
+        .collect();
+    for (id, activity, operation) in orders {
+        match activity {
+            WaitingActivity::Hold => {
+                game.units.get_mut(id).unwrap().standing_order = StandingOrder::Waiting {
+                    activity: WaitingActivity::Awake,
+                    operation: Some(operation),
+                };
+            }
+            WaitingActivity::Awake if !game.units.get(id).unwrap().movement.is_empty() => {
+                let unit = game.units.get(id).unwrap();
+                let command = match operation {
+                    WaitingOperation::Alert => Command::AlertUnit { unit: id },
+                    WaitingOperation::Fortify => Command::FortifyUnit { unit: id },
+                    WaitingOperation::FortifyUntilHealed => {
+                        Command::FortifyUntilHealed { unit: id }
+                    }
+                    WaitingOperation::RestAndRepair => Command::RestAndRepair { unit: id },
+                };
+                if Plan::prepare(rules, game, id, unit, &command).is_err() {
+                    game.units.get_mut(id).unwrap().resume_attention();
+                    continue;
+                }
+                game.units.get_mut(id).unwrap().standing_order = StandingOrder::Waiting {
+                    activity: WaitingActivity::Operation,
+                    operation: Some(operation),
+                };
+                continue_operation(rules, game, id, operation);
+            }
+            WaitingActivity::Operation => continue_operation(rules, game, id, operation),
+            _ => {}
+        }
+    }
+}
+
+fn continue_operation(rules: &Ruleset, game: &mut Game, id: UnitId, operation: WaitingOperation) {
+    let unit = game.units.get(id).unwrap();
+    if matches!(
+        operation,
+        WaitingOperation::FortifyUntilHealed | WaitingOperation::RestAndRepair
+    ) && (unit.hp >= 100
+        || recovery_forbidden(rules, game, unit, recovery_territory(game, unit)))
+    {
+        game.units.get_mut(id).unwrap().resume_attention();
+        return;
+    }
+    if operation == WaitingOperation::RestAndRepair {
+        game.units.get_mut(id).unwrap().movement = crate::MovementPoints::ZERO;
+        return;
+    }
+    if unit.embarked
+        || !rules
+            .units
+            .get_kind(&unit.kind)
+            .is_some_and(|definition| definition.can_fortify)
+    {
+        return;
+    }
+
+    let at_cap = unit.fortified_turns >= 2;
+    let can_increment = !at_cap
+        && (operation == WaitingOperation::Alert
+            || unit.movement
+                >= unit
+                    .movement_start
+                    .unwrap_or_else(|| crate::readiness::movement_allowance(rules, game, id)));
+    let unit = game.units.get_mut(id).unwrap();
+    if can_increment {
+        unit.fortified = true;
+        unit.fortified_turns += 1;
+    }
+    if operation == WaitingOperation::Fortify && unit.fortified_turns >= 2 {
+        unit.standing_order = StandingOrder::Waiting {
+            activity: WaitingActivity::Sentry,
+            operation: None,
+        };
+    } else if operation == WaitingOperation::Alert && at_cap {
+        unit.standing_order = StandingOrder::Waiting {
+            activity: WaitingActivity::Sentry,
+            operation: Some(operation),
+        };
+    }
+}
+
+fn waiting_operation(
+    rules: &Ruleset,
+    unit: &Unit,
+) -> Option<(WaitingActivity, Option<WaitingOperation>)> {
+    if unit.standing_order == StandingOrder::HealUntilFull
+        && rules.units.get_kind(&unit.kind).is_some_and(|definition| {
+            definition.domain == Domain::Sea || definition.class == UnitClass::Religious
+        })
+    {
+        return Some((
+            WaitingActivity::Operation,
+            Some(WaitingOperation::RestAndRepair),
+        ));
+    }
+    unit.waiting()
+}
+
+pub(crate) fn wake_sentry_after_defense(rules: &Ruleset, unit: &mut Unit) {
+    if rules.id == STOCK_RULESET_ID && unit.is_on_sentry() {
+        unit.resume_attention();
+    }
+}
+
+fn recovery_territory(game: &Game, unit: &Unit) -> Territory {
+    territory::from_game(
+        game,
+        unit.owner,
+        game.board.get(unit.plot).and_then(|tile| tile.owner),
+    )
+}
+
+fn recovery_forbidden(rules: &Ruleset, game: &Game, unit: &Unit, territory: Territory) -> bool {
+    !territory.is_friendly()
+        && crate::ordinary_content::active_policy_effects(rules, game, unit.owner).any(|effect| {
+            *effect == crate::ordinary_content::PolicyEffect::CannotHealOutsideTerritory
+        })
+}
+
+fn can_rest_and_repair(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    definition: &UnitDef,
+) -> bool {
+    let territory = recovery_territory(game, unit);
+    if recovery_forbidden(rules, game, unit, territory)
+        || !(crate::unit_economy::can_heal(rules, game, id)
+            || crate::civilization::complete::unit_resource_exempt(game, id))
+    {
+        return false;
+    }
+    let healing = if definition.class == UnitClass::Religious {
+        crate::religion::rest_healing_amount(rules, game, id, unit)
+    } else if unit.embarked && !territory.is_friendly() {
+        0
+    } else {
+        let base = if definition.domain == Domain::Sea {
+            crate::engine::naval_healing_base(rules, game, id, territory)
+        } else {
+            territory::land_healing_base(territory, false)
+        };
+        crate::engine::ordinary_healing_amount(rules, game, id, unit, base)
+    };
+    healing > 0
+        || (territory == Territory::Home
+            && game.cities.iter().any(|(id, city)| {
+                city.owner == unit.owner
+                    && city.territory.contains(&unit.plot)
+                    && crate::diplomacy::governor_has(
+                        game,
+                        id,
+                        crate::diplomacy::GovernorKind::Moksha,
+                        Some(crate::diplomacy::Promotion::LayingOnOfHands),
+                    )
+            }))
+}
+
 fn prepare_attention(
     rules: &Ruleset,
     game: &Game,
     id: UnitId,
     unit: &Unit,
     command: &Command,
+    check_execution: bool,
+    overstacked: impl FnOnce() -> bool,
 ) -> Result<OrderEffect, String> {
     let definition = rules
         .units
@@ -200,6 +393,8 @@ fn prepare_attention(
     if matches!(command, Command::WakeUnit { .. }) {
         return if unit.needs_orders() {
             Err("unit has no standing order".into())
+        } else if !unit.can_wake(rules.id == STOCK_RULESET_ID) {
+            Err("unit's current activity cannot be woken".into())
         } else {
             Ok(OrderEffect::Wake)
         };
@@ -223,7 +418,18 @@ fn prepare_attention(
         return Err("deployed aircraft require an explicit air order".into());
     }
     let can_fortify = definition.can_fortify && !unit.embarked;
-    let (order, fortify) = match command {
+    let stock = rules.id == STOCK_RULESET_ID;
+    let combat = || crate::tactics::military_kind(rules, &unit.kind);
+    let land_combat = || definition.domain == Domain::Land && !unit.embarked && combat();
+    let stacking_blocks = || {
+        unit.fortified_turns == 0
+            && game
+                .players
+                .get(unit.owner)
+                .is_some_and(|player| player.kind == PlayerKind::Major)
+            && overstacked()
+    };
+    let (legacy_order, fortify, operation) = match command {
         Command::DisbandUnit { .. } => {
             if game.systems.religion.promotion_choices.contains_key(&id)
                 || game
@@ -243,7 +449,12 @@ fn prepare_attention(
             }
             return Ok(OrderEffect::Disband);
         }
-        Command::SleepUnit { .. } => (StandingOrder::Sleep, false),
+        Command::SleepUnit { .. } => {
+            if stock && (unit.is_waiting() || land_combat()) {
+                return Err("unit cannot use Sleep in its current state".into());
+            }
+            (StandingOrder::Sleep, false, None)
+        }
         Command::AlertUnit { .. } => {
             if !definition.can_alert
                 || (definition.domain == Domain::Air
@@ -251,36 +462,111 @@ fn prepare_attention(
             {
                 return Err("unit cannot alert".into());
             }
-            (StandingOrder::Alert, can_fortify)
+            if stock {
+                if unit.embarked || !combat() {
+                    return Err("unit cannot alert here".into());
+                }
+                if stacking_blocks() {
+                    return Err("an overstacked unit or escort member cannot alert".into());
+                }
+                if check_execution && alert_spots_hostile(rules, game, id, unit) {
+                    return Err("unit sees a hostile unit".into());
+                }
+            }
+            (
+                StandingOrder::Alert,
+                can_fortify,
+                Some(WaitingOperation::Alert),
+            )
         }
         Command::FortifyUnit { .. } | Command::FortifyUntilHealed { .. } => {
             if !can_fortify {
                 return Err("unit cannot fortify here".into());
             }
-            if matches!(command, Command::FortifyUnit { .. }) {
-                (StandingOrder::Fortify, true)
-            } else {
-                if definition.domain != Domain::Land || definition.class == UnitClass::Religious {
-                    return Err("Fortify Until Healed requires a fortifying land unit".into());
+            let until_healed = matches!(command, Command::FortifyUntilHealed { .. });
+            if until_healed
+                && (definition.domain != Domain::Land || definition.class == UnitClass::Religious)
+            {
+                return Err("Fortify Until Healed requires a fortifying land unit".into());
+            }
+            if stock {
+                if unit.is_waiting() {
+                    return Err("wake the unit before ordering fortification".into());
                 }
-                (StandingOrder::HealUntilFull, true)
+                if stacking_blocks() {
+                    return Err("an overstacked unit or escort member cannot fortify".into());
+                }
+                if until_healed
+                    && check_execution
+                    && unit.hp < 100
+                    && recovery_forbidden(rules, game, unit, recovery_territory(game, unit))
+                {
+                    return Err("unit cannot heal in this territory".into());
+                }
+            }
+            if until_healed {
+                (
+                    StandingOrder::HealUntilFull,
+                    true,
+                    Some(WaitingOperation::FortifyUntilHealed),
+                )
+            } else {
+                (
+                    StandingOrder::Fortify,
+                    true,
+                    Some(WaitingOperation::Fortify),
+                )
             }
         }
         Command::RestAndRepair { .. } => {
-            if definition.domain != Domain::Sea
+            if stock {
+                if unit.kind == "great_prophet" || land_combat() {
+                    return Err("unit cannot use Rest and Repair".into());
+                }
+                if unit.is_waiting() {
+                    return Err("wake the unit before ordering Rest and Repair".into());
+                }
+                if check_execution
+                    && unit.hp < 100
+                    && !can_rest_and_repair(rules, game, id, unit, definition)
+                {
+                    return Err("unit cannot recover here with its current resource access".into());
+                }
+            } else if definition.domain != Domain::Sea
                 && !(definition.domain == Domain::Land && definition.class == UnitClass::Religious)
             {
                 return Err("Rest and Repair requires a naval or religious unit".into());
             }
-            (StandingOrder::HealUntilFull, false)
+            (
+                StandingOrder::HealUntilFull,
+                false,
+                Some(WaitingOperation::RestAndRepair),
+            )
         }
         _ => unreachable!("only attention orders reach their preparation"),
     };
-    if order == StandingOrder::HealUntilFull && unit.hp >= 100 {
+    if legacy_order == StandingOrder::HealUntilFull && unit.hp >= 100 {
         return Err("unit is already at full health".into());
     }
-    require_movement(unit)?;
-    Ok(OrderEffect::Exhaust { order, fortify })
+    let order = if stock {
+        operation.map_or(legacy_order, |operation| {
+            let activity = if unit.movement.is_empty()
+                && unit.waiting() != Some((WaitingActivity::Operation, None))
+            {
+                WaitingActivity::Hold
+            } else {
+                WaitingActivity::Operation
+            };
+            StandingOrder::Waiting {
+                activity,
+                operation: Some(operation),
+            }
+        })
+    } else {
+        require_movement(unit)?;
+        legacy_order
+    };
+    Ok(OrderEffect::Wait { order, fortify })
 }
 
 fn spots_hostile(
@@ -316,6 +602,26 @@ fn alert_spots_hostile(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) ->
     })
 }
 
+pub(crate) fn check_starting_alerts(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
+    let wake: Vec<_> = game
+        .players
+        .get(actor)
+        .unwrap()
+        .units
+        .iter()
+        .copied()
+        .filter(|&id| {
+            let unit = game.units.get(id).unwrap();
+            unit.waiting()
+                .is_some_and(|(_, operation)| operation == Some(WaitingOperation::Alert))
+                && alert_spots_hostile(rules, game, id, unit)
+        })
+        .collect();
+    for id in wake {
+        game.units.get_mut(id).unwrap().resume_attention();
+    }
+}
+
 /// Evaluate only danger or completion already disclosed to the owner.
 pub(crate) fn exploration_stop_reason(
     rules: &Ruleset,
@@ -338,12 +644,23 @@ pub(crate) fn exploration_stop_reason(
 }
 
 pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<String>) {
+    let stock = rules.id == STOCK_RULESET_ID;
     let wake: Vec<_> = game
         .units
         .iter()
         .filter_map(|(id, unit)| match unit.standing_order {
-            StandingOrder::Alert if alert_spots_hostile(rules, game, id, unit) => Some((id, None)),
-            StandingOrder::HealUntilFull if unit.hp >= 100 => Some((id, None)),
+            StandingOrder::Alert if !stock && alert_spots_hostile(rules, game, id, unit) => {
+                Some((id, None))
+            }
+            StandingOrder::HealUntilFull if !stock && unit.hp >= 100 => Some((id, None)),
+            _ if stock
+                && unit.hp >= 100
+                && waiting_operation(rules, unit).is_some_and(|(_, operation)| {
+                    operation == Some(WaitingOperation::FortifyUntilHealed)
+                }) =>
+            {
+                Some((id, None))
+            }
             StandingOrder::AutomateExploration => {
                 exploration_stop_reason(rules, game, id, unit).map(|reason| (id, Some(reason)))
             }
@@ -351,7 +668,18 @@ pub(crate) fn reconcile(rules: &Ruleset, game: &mut Game, events: &mut Vec<Strin
         })
         .collect();
     for (id, reason) in wake {
-        game.units.get_mut(id).unwrap().resume_attention();
+        let unit = game.units.get_mut(id).unwrap();
+        if matches!(
+            unit.standing_order,
+            StandingOrder::Waiting {
+                activity: WaitingActivity::Hold,
+                ..
+            }
+        ) {
+            unit.standing_order = StandingOrder::Hold;
+        } else {
+            unit.resume_attention();
+        }
         if let Some(reason) = reason {
             events.push(format!(
                 "Unit {} ended Automate Exploration because {reason}",

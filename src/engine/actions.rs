@@ -1730,8 +1730,6 @@ pub(super) fn consume_charge(rules: &Ruleset, game: &mut Game, id: UnitId) {
     }
 }
 fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, target: &str) -> UnitId {
-    use crate::model::StandingOrder;
-
     let old = game.units.get(old_id).unwrap().clone();
     let definition = &rules.units[target];
     let rank = crate::tactics::formation(game, old_id);
@@ -1766,12 +1764,7 @@ fn replace_upgraded_unit(rules: &Ruleset, game: &mut Game, old_id: UnitId, targe
     );
     let unit = game.units.get_mut(id).unwrap();
     if rules.id == crate::content::STOCK_RULESET_ID {
-        if matches!(
-            old.standing_order,
-            StandingOrder::Sleep | StandingOrder::Hold
-        ) {
-            unit.standing_order = old.standing_order;
-        }
+        unit.standing_order = old.upgrade_waiting_order();
     } else {
         unit.activity = old.activity;
     }
@@ -2320,6 +2313,7 @@ fn combat(
             crate::air::mark_patrol_combat(game, t);
             let u = game.units.get_mut(t).unwrap();
             u.hp -= damage;
+            crate::unit_orders::wake_sentry_after_defense(rules, u);
             let lost = u.hp <= 0;
             crate::culture::record_stock_combat(
                 game,

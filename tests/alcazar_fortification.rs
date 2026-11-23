@@ -117,6 +117,8 @@ fn pillage_repair_and_manual_fortification_do_not_stack() {
         .as_mut()
         .unwrap()
         .pillaged = true;
+    assert_eq!(tactics::fortification_bonus(&rules, &game, id), 6);
+    game.units.get_mut(id).unwrap().fortified_turns = 0;
     assert_eq!(tactics::fortification_bonus(&rules, &game, id), 0);
     assert_eq!(diplomacy::special_improvement_defense(&game, plot), 0);
     let mut sim = Simulator {

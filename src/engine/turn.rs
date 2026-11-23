@@ -16,6 +16,9 @@ pub(super) fn end_turn(
     events: &mut Vec<String>,
     compiled: Option<ActivationRules<'_, '_>>,
 ) {
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::unit_orders::deactivate(rules, game, actor);
+    }
     let player = game.players.get_mut(actor).unwrap();
     if !crate::government::uses_stock_access(rules) {
         crate::government::clear_configuration_access(player);
@@ -330,6 +333,9 @@ fn begin_activation(
     settle_semantic_effects(rules, game, events);
     crate::congress::refresh_stock_emergency_proposals(game, actor);
     ready_player(rules, game, actor);
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        crate::unit_orders::check_starting_alerts(rules, game, actor);
+    }
     if rules.id == crate::content::STOCK_RULESET_ID && crate::npc::barbarian(game) == Some(actor) {
         events.extend(crate::npc::begin_scout_activation(rules, game));
         settle_semantic_effects(rules, game, events);
@@ -840,6 +846,9 @@ fn settle_fortification(rules: &Ruleset, game: &mut Game, actor: PlayerId) {
             crate::fortifications::FortifiedSiteId::City(city),
         );
     }
+    if rules.id == crate::content::STOCK_RULESET_ID {
+        return;
+    }
     let units = &game.players.get(actor).unwrap().units;
     for &id in units {
         let unit = game.units.get_mut(id).unwrap();
@@ -870,7 +879,7 @@ fn settle_round_end_units(rules: &Ruleset, game: &mut Game) {
 
 fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32> {
     use crate::rules::{Domain, UnitClass};
-    use crate::territory::{self, Territory};
+    use crate::territory;
 
     let unit = game.units.get(id)?;
     let actor = unit.owner;
@@ -903,35 +912,55 @@ fn recovered_unit_health(rules: &Ruleset, game: &Game, id: UnitId) -> Option<i32
     }
     let heal_base = match definition.domain {
         Domain::Sea if city_naval_full_heal(rules, game, actor, unit.plot) => return Some(100),
-        Domain::Sea if friendly => 20,
-        Domain::Sea => {
-            let promotion = if crate::tactics::heals_outside_friendly_sea(game, id) {
-                territory::land_healing_base(territory, false)
-            } else {
-                0
-            };
-            let knarr = territory == Territory::Neutral
-                && crate::civilization::complete::heals_neutral_sea(rules, game, id);
-            promotion + i32::from(knarr) * 10
-        }
+        Domain::Sea => naval_healing_base(rules, game, id, territory),
         _ if unit.embarked && !friendly => 0,
         _ => territory::land_healing_base(territory, plot.city.is_some()),
     };
-    let healing = [
+    let healing = ordinary_healing_amount(rules, game, id, unit, heal_base);
+    if healing <= 0 {
+        return None;
+    }
+    Some((i64::from(unit.hp) + healing).min(100) as i32)
+}
+
+pub(crate) fn naval_healing_base(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    territory: crate::territory::Territory,
+) -> i32 {
+    use crate::territory::{self, Territory};
+    if territory.is_friendly() {
+        return 20;
+    }
+    let promotion = if crate::tactics::heals_outside_friendly_sea(game, id) {
+        territory::land_healing_base(territory, false)
+    } else {
+        0
+    };
+    let knarr = territory == Territory::Neutral
+        && crate::civilization::complete::heals_neutral_sea(rules, game, id);
+    promotion + i32::from(knarr) * 10
+}
+
+pub(crate) fn ordinary_healing_amount(
+    rules: &Ruleset,
+    game: &Game,
+    id: UnitId,
+    unit: &Unit,
+    heal_base: i32,
+) -> i64 {
+    [
         heal_base,
         crate::tactics::heal_bonus(rules, game, id),
         crate::religion::healing_bonus(rules, game, unit),
         crate::culture::healing_bonus(rules, game, id),
         crate::geography::healing_bonus(game, id),
-        crate::congress::emergency_healing(game, actor, unit.plot),
+        crate::congress::emergency_healing(game, unit.owner, unit.plot),
     ]
     .into_iter()
     .map(i64::from)
-    .sum::<i64>();
-    if healing <= 0 {
-        return None;
-    }
-    Some((i64::from(unit.hp) + healing).min(100) as i32)
+    .sum()
 }
 
 fn city_naval_full_heal(rules: &Ruleset, game: &Game, owner: PlayerId, plot: PlotId) -> bool {

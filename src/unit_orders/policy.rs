@@ -1,4 +1,4 @@
-use super::{Plan, hold_placement, prepare_hold};
+use super::{Plan, hold_placement, prepare_attention, prepare_hold};
 use crate::{
     engine::{Command, own_unit},
     ids::{PlayerId, PlotId, UnitId},
@@ -24,14 +24,13 @@ pub(crate) fn unit(command: &Command) -> Option<UnitId> {
 }
 
 pub(crate) fn choices(unit: UnitId, owned: &Unit) -> impl Iterator<Item = Command> + use<> {
-    let can_spend = !owned.movement.is_empty();
     [
         Some(Command::SkipUnit { unit }),
-        can_spend.then_some(Command::FortifyUnit { unit }),
-        can_spend.then_some(Command::FortifyUntilHealed { unit }),
-        can_spend.then_some(Command::RestAndRepair { unit }),
-        can_spend.then_some(Command::SleepUnit { unit }),
-        can_spend.then_some(Command::AlertUnit { unit }),
+        Some(Command::FortifyUnit { unit }),
+        Some(Command::FortifyUntilHealed { unit }),
+        Some(Command::RestAndRepair { unit }),
+        Some(Command::SleepUnit { unit }),
+        Some(Command::AlertUnit { unit }),
         (!owned.needs_orders()).then_some(Command::WakeUnit { unit }),
         (owned.hp == 100).then_some(Command::DisbandUnit { unit }),
         Some(Command::AutomateExploration { unit }),
@@ -143,20 +142,24 @@ impl<'g> Orders<'g> {
         command: &Command,
         units_at: impl Fn(PlotId) -> I,
     ) -> bool {
-        if matches!(command, Command::SkipUnit { .. }) {
-            // The player can attempt Skip Turn unless the known occupants already overstack
-            // this unit or its escort. The engine checks complete occupancy on execution.
-            let visible = &self.player.visible;
-            return prepare_hold(self.game, id, unit, || {
-                hold_placement::overstacked_with(
-                    self.rules,
-                    self.game,
-                    id,
-                    units_at,
-                    |owner, plot| owner == self.actor || visible.contains(&plot),
-                )
+        let overstacked = || {
+            hold_placement::overstacked_with(self.rules, self.game, id, units_at, |owner, plot| {
+                owner == self.actor || self.player.visible.contains(&plot)
             })
-            .is_ok();
+        };
+        if matches!(command, Command::SkipUnit { .. }) {
+            return prepare_hold(self.game, id, unit, overstacked).is_ok();
+        }
+        if matches!(
+            command,
+            Command::AlertUnit { .. }
+                | Command::FortifyUnit { .. }
+                | Command::FortifyUntilHealed { .. }
+                | Command::RestAndRepair { .. }
+        ) {
+            // Menu probing uses observed occupancy and defers execution-only checks.
+            return prepare_attention(self.rules, self.game, id, unit, command, false, overstacked)
+                .is_ok();
         }
         Plan::prepare(self.rules, self.game, id, unit, command).is_ok()
     }

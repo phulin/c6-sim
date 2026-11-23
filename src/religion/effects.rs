@@ -928,6 +928,57 @@ pub(super) fn grant_pending_units(rules: &Ruleset, game: &mut Game) {
         }
     }
 }
+fn holy_site_healing(rules: &Ruleset, game: &Game, unit: &Unit) -> i32 {
+    nearby_operating_holy_sites(rules, game, unit.plot)
+        .filter(|district| {
+            game.cities
+                .get(district.city)
+                .is_some_and(|city| city.owner == unit.owner)
+        })
+        .map(|district| {
+            let age = if district.building_operational("dar_e_mehr") {
+                game.systems
+                    .religion
+                    .dar_e_mehr_since
+                    .get(&district.city)
+                    .map_or(0, |era| (game.world.era as i32 - *era as i32).max(0) * 100)
+            } else {
+                0
+            };
+            crate::query::district_adjacency(rules, game, district.plot, &district.kind)
+                .faith
+                .saturating_add(intact_building_faith(rules, district))
+                .saturating_add(age)
+                .max(0)
+                .saturating_mul(3)
+                / 100
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+fn monastery_healing(game: &Game, unit: &Unit, allow_allied: bool) -> i32 {
+    i32::from(game.board.get(unit.plot).is_some_and(|plot| {
+        plot.owner.is_some_and(|owner| {
+            owner == unit.owner
+                || (allow_allied
+                    && game
+                        .diplomacy
+                        .relation(unit.owner, owner)
+                        .is_some_and(|relation| relation.alliance))
+        }) && plot
+            .improvement
+            .as_ref()
+            .is_some_and(|improvement| improvement.kind == "monastery" && !improvement.pillaged)
+    })) * 15
+}
+
+pub(crate) fn rest_healing_amount(rules: &Ruleset, game: &Game, id: UnitId, unit: &Unit) -> i64 {
+    i64::from(holy_site_healing(rules, game, unit).max(monastery_healing(game, unit, false)))
+        + i64::from(healing_bonus(rules, game, unit))
+        + i64::from(crate::geography::healing_bonus(game, id))
+}
+
 /// Religious healing runs before the owner's movement and attack counters reset.
 pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     let Some(u) = game.units.get(id) else { return };
@@ -938,51 +989,14 @@ pub fn on_unit_turn(rules: &Ruleset, game: &mut Game, id: UnitId) {
     {
         return;
     }
-    let owner = u.owner;
-    let plot = u.plot;
     let not_attacked = u.activity != crate::model::UnitActivity::Attacked;
     let stationary = u.activity == crate::model::UnitActivity::Idle;
     let holy = if stationary && not_attacked {
-        nearby_operating_holy_sites(rules, game, plot)
-            .filter(|d| game.cities.get(d.city).is_some_and(|c| c.owner == owner))
-            .map(|d| {
-                let age = if d.building_operational("dar_e_mehr") {
-                    game.systems
-                        .religion
-                        .dar_e_mehr_since
-                        .get(&d.city)
-                        .map_or(0, |e| (game.world.era as i32 - *e as i32).max(0) * 100)
-                } else {
-                    0
-                };
-                crate::query::district_adjacency(rules, game, d.plot, &d.kind)
-                    .faith
-                    .saturating_add(intact_building_faith(rules, d))
-                    .saturating_add(age)
-                    .max(0)
-                    .saturating_mul(3)
-                    / 100
-            })
-            .max()
-            .unwrap_or(0)
+        holy_site_healing(rules, game, u)
     } else {
         0
     };
-    let monastery = i32::from(
-        not_attacked
-            && game.board.get(plot).is_some_and(|p| {
-                p.owner.is_some_and(|other| {
-                    other == owner
-                        || game
-                            .diplomacy
-                            .relation(owner, other)
-                            .is_some_and(|r| r.alliance)
-                }) && p
-                    .improvement
-                    .as_ref()
-                    .is_some_and(|i| i.kind == "monastery" && !i.pillaged)
-            }),
-    ) * 15;
+    let monastery = i32::from(not_attacked) * monastery_healing(game, u, true);
     let bonuses = if not_attacked {
         healing_bonus(rules, game, u)
     } else {

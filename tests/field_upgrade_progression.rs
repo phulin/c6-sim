@@ -11,7 +11,7 @@ use c6_sim::{
     ids::{PlayerId, PlotId, UnitId},
     model::{
         OriginalVegetation, PermanentUnitAbility, PlayerKind, StandingOrder, Terrain, Unit,
-        UnitActivity,
+        UnitActivity, WaitingActivity, WaitingOperation,
     },
     rules::Ruleset,
     setup::new_game_with_roster,
@@ -272,22 +272,129 @@ fn stock_strategic_payment_uses_governing_city_territory() {
 }
 
 #[test]
-fn stock_replacement_restores_sleep_and_skip_turn_attention() {
-    for order in [StandingOrder::Sleep, StandingOrder::Hold] {
+fn stock_replacement_inherits_waiting_activity_with_an_empty_queue() {
+    use StandingOrder::*;
+    use WaitingActivity::{Hold as Holding, Operation, Sentry};
+
+    let detached = Waiting {
+        activity: Operation,
+        operation: Option::None,
+    };
+    let sentry = Waiting {
+        activity: Sentry,
+        operation: Option::None,
+    };
+    let queued = |activity, operation| Waiting {
+        activity,
+        operation: Some(operation),
+    };
+
+    for (order, fortified_turns, inherited) in [
+        (Sleep, 0, Sleep),
+        (Hold, 0, Hold),
+        (Fortify, 1, detached),
+        (Fortify, 2, sentry),
+        (Alert, 2, sentry),
+        (queued(Operation, WaitingOperation::Alert), 2, detached),
+        (queued(Sentry, WaitingOperation::Alert), 2, sentry),
+        (sentry, 2, sentry),
+        (
+            queued(Holding, WaitingOperation::FortifyUntilHealed),
+            0,
+            Hold,
+        ),
+        (HealUntilFull, 2, detached),
+        (
+            queued(Operation, WaitingOperation::RestAndRepair),
+            0,
+            detached,
+        ),
+    ] {
         let (mut sim, actor, old) = fixture();
         unlock(&mut sim, actor, &["swordsman"]);
         let source = sim.game.units.get_mut(old).unwrap();
         source.standing_order = order;
+        source.fortified = fortified_turns > 0;
+        source.fortified_turns = fortified_turns;
         source.activity = UnitActivity::Active;
         admitted(&sim, actor, old, true);
 
         let replacement = upgrade_replacement::upgrade(&mut sim, actor, old);
         let unit = sim.game.units.get(replacement).unwrap();
-        assert_eq!(unit.standing_order, order);
+        assert_eq!(unit.standing_order, inherited);
+        assert_eq!(unit.needs_orders(), inherited == None);
+        assert!(!unit.fortified);
+        assert_eq!(unit.fortified_turns, 0);
         assert_eq!(unit.activity, UnitActivity::Idle);
         assert_eq!(unit.movement, MovementPoints::ZERO);
         assert_eq!(unit.attacks_remaining, 1);
+        let wake = Command::WakeUnit { unit: replacement };
+        assert_eq!(sim.validate(actor, &wake).is_ok(), inherited != detached);
+        assert_eq!(
+            sim.player_view().unwrap().allows(&wake).unwrap(),
+            inherited != detached
+        );
     }
+}
+
+#[test]
+fn stock_upgrade_can_replace_a_unit_mid_fortify_and_move_the_replacement_later() {
+    let (mut sim, actor, old) = fixture();
+    unlock(&mut sim, actor, &["swordsman"]);
+    let city = sim.game.players.get(actor).unwrap().cities[0];
+    sim.execute(
+        actor,
+        Command::SetProduction {
+            city,
+            production: c6_sim::model::Production::Unit("scout".into()),
+        },
+    )
+    .unwrap();
+    let player = sim.game.players.get_mut(actor).unwrap();
+    player.research.selected = Some("pottery".into());
+    player.civic_research.selected = Some("code_of_laws".into());
+    sim.execute(actor, Command::FortifyUnit { unit: old })
+        .unwrap();
+    let source = sim.game.units.get(old).unwrap();
+    assert!(!source.movement.is_empty());
+    assert_eq!(source.fortified_turns, 1);
+    let from = source.plot;
+    let to = sim.game.board.neighbors(from)[0];
+    let tile = sim.game.board.get_mut(to).unwrap();
+    tile.terrain = Terrain::Grassland;
+    tile.hills = false;
+    tile.feature = None;
+    tile.original_vegetation = OriginalVegetation::Absent;
+    let replacement = upgrade_replacement::upgrade(&mut sim, actor, old);
+    let snapshot = sim.snapshot_json().unwrap();
+    let mut sim = Simulator::from_snapshot_json(sim.rules.clone(), &snapshot).unwrap();
+    let state = sim.game.units.get_mut(replacement).unwrap();
+    assert_eq!(
+        state.standing_order,
+        StandingOrder::Waiting {
+            activity: WaitingActivity::Operation,
+            operation: None,
+        }
+    );
+    assert_eq!(state.fortified_turns, 0);
+    assert!(state.movement.is_empty());
+    state.movement = MovementPoints::from_whole(2);
+    let wake = Command::WakeUnit { unit: replacement };
+    assert!(!sim.player_view().unwrap().allows(&wake).unwrap());
+    assert!(sim.validate(actor, &wake).is_err());
+
+    let report = sim
+        .execute(
+            actor,
+            Command::MoveTo {
+                unit: replacement,
+                destination: to,
+            },
+        )
+        .unwrap();
+    let state = sim.game.units.get(replacement).unwrap();
+    assert_eq!(state.plot, to, "{:?}", report.events);
+    assert!(state.needs_orders());
 }
 
 #[test]
@@ -661,7 +768,13 @@ fn chain_quotes_original_to_final_once_and_preserves_progression_and_rng() {
             ),
             (sim.rules.units[&selected].charges, original.embarked, 0, 0)
         );
-        assert_eq!(upgraded.standing_order, c6_sim::model::StandingOrder::None);
+        assert_eq!(
+            upgraded.standing_order,
+            StandingOrder::Waiting {
+                activity: WaitingActivity::Operation,
+                operation: None,
+            }
+        );
         assert!(upgraded.movement.is_empty());
         assert_eq!(upgraded.attacks_remaining, 1);
         assert_eq!(upgraded.activity, UnitActivity::Idle);

@@ -880,8 +880,8 @@ pub fn fortification_bonus(rules: &Ruleset, game: &Game, id: UnitId) -> i32 {
         .units
         .get(u.kind.as_str())
         .is_some_and(|d| d.can_fortify)
-        && u.fortified
-        && u.activity == crate::model::UnitActivity::Idle
+        && (rules.id == crate::content::STOCK_RULESET_ID
+            || (u.fortified && u.activity == crate::model::UnitActivity::Idle))
     {
         3 * i32::from(u.fortified_turns.min(2))
     } else {

@@ -141,7 +141,7 @@ fn activate(sim: &mut Simulator, owner: PlayerId) {
 }
 
 #[test]
-fn idle_skip_and_fortify_recover_and_stance_accumulates_only_on_idle_activation() {
+fn idle_skip_and_fortify_recover_and_fortify_accumulates_on_issue_and_deactivation() {
     for fortify in [false, true] {
         let (mut sim, _, _, plot) = fixture();
         let id = unit(&mut sim, OWNER, "warrior", plot, 40);
@@ -163,11 +163,15 @@ fn idle_skip_and_fortify_recover_and_stance_accumulates_only_on_idle_activation(
             sim.game.units.get(id).unwrap().activity,
             c6_sim::model::UnitActivity::Idle
         );
+        assert_eq!(
+            sim.game.units.get(id).unwrap().fortified_turns,
+            u8::from(fortify)
+        );
         activate(&mut sim, OWNER);
         assert_eq!(sim.game.units.get(id).unwrap().hp, 55);
         assert_eq!(
             sim.game.units.get(id).unwrap().fortified_turns,
-            u8::from(fortify)
+            2 * u8::from(fortify)
         );
         let skip = Command::SkipUnit { unit: id };
         if fortify {
@@ -524,8 +528,6 @@ fn move_then_fortify_cannot_restore_rest_and_snapshot_continues_identically() {
         (u.hp, u.fortified_turns, u.activity),
         (40, 0, c6_sim::model::UnitActivity::Idle)
     );
-    sim.execute(OWNER, Command::FortifyUnit { unit: id })
-        .unwrap();
     activate(&mut sim, OWNER);
     assert_eq!(sim.game.units.get(id).unwrap().hp, 55);
     assert_eq!(sim.game.units.get(id).unwrap().fortified_turns, 1);
