@@ -3774,6 +3774,7 @@ mod tests {
         }
         game.districts.get_mut(stadium).unwrap().pillaged = true;
         assert_eq!(environment::city_amenities(&rules, &game, second), 2);
+        environment::refresh_city_power(&rules, &mut game, shared_source);
         game.cities.get_mut(shared_source).unwrap().production = None;
         assert_eq!(environment::city_amenities(&rules, &game, second), 0);
         game.districts
