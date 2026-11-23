@@ -565,8 +565,11 @@ fn waypoint_sight_charts_a_plot_without_leaving_it_visible() {
         .find(|&plot| sim.game.board.distance(waypoint, plot) == Some(1))
         .unwrap();
     sim.game.board.get_mut(exit).unwrap().terrain = Terrain::Grassland;
-    // Force the lower cost route to bend through the waypoint.
+    // Railroad makes the passage cheaper than exhausting movement at the river.
     sim.game.board.set_river(origin, exit, true);
+    for plot in [origin, waypoint] {
+        sim.game.board.get_mut(plot).unwrap().road = RouteTier::Railroad;
+    }
     Arc::make_mut(&mut sim.rules)
         .units
         .get_mut("warrior")
@@ -590,6 +593,10 @@ fn waypoint_sight_charts_a_plot_without_leaving_it_visible() {
     let actor = sim.game.players.get_mut(ACTOR).unwrap();
     actor.discovered.remove(&discovered);
     actor.known_plots.remove(&discovered);
+    assert_eq!(
+        sim.player_view().unwrap().plan_move_to(mover, exit),
+        Some(vec![waypoint, exit]),
+    );
     move_to(&mut sim, mover, exit);
 
     let actor = sim.game.players.get(ACTOR).unwrap();
