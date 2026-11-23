@@ -70,7 +70,7 @@ pub(crate) fn repair_wonder(rules: &Ruleset, game: &mut Game, plot: PlotId) {
     let slots = crate::ordinary_content::policy_slots(rules, game, owner).ok();
     crate::ordinary_content::register_wonder_policy_slot_grants(rules, game, owner, &kind);
     game.world.pillaged_wonders.remove(&kind);
-    crate::government::slots_changed(rules, game, owner, slots);
+    crate::government::slots_changed(rules, game, owner, slots, false);
     if crate::environment::wonder_changes_free_power(rules, &kind) {
         crate::environment::refresh_owner_free_power(rules, game, owner);
     }
