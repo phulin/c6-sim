@@ -749,10 +749,10 @@ fn stock_founding_keeps_districts_and_queued_wonders_with_the_donor() {
     let museum = at(4, 5);
     let natural = at(5, 6);
     let park = [at(5, 3), at(6, 3), at(6, 2), at(5, 4)];
+    let neutral = at(4, 6);
     for plot in park {
         sim.game.board.get_mut(plot).unwrap().feature = Some(Feature::Woods);
     }
-    let neutral = at(4, 6);
     sim.game.units.get_mut(settler).unwrap().plot = site;
     let (donor, settler) = add_donor(&mut sim, settler, donor_center);
     use c6_sim::geography::{NaturalWonder, natural_wonder_at, place_wonder};
