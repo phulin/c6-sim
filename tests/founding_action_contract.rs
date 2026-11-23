@@ -406,6 +406,16 @@ fn place_unit(sim: &mut Simulator, owner: PlayerId, kind: &str, plot: PlotId) ->
     unit
 }
 
+fn close_borders(sim: &mut Simulator) {
+    sim.game
+        .players
+        .get_mut(ACTOR)
+        .unwrap()
+        .civics
+        .insert("early_empire".into());
+    configuration_fixture::repair(sim, ACTOR);
+}
+
 #[test]
 fn stock_founding_displaces_center_units_to_first_revealed_legal_landing() {
     let (mut sim, settler) = fixture();
@@ -415,12 +425,7 @@ fn stock_founding_displaces_center_units_to_first_revealed_legal_landing() {
     let first = at(3, 7);
     let second = at(7, 3);
     sim.game.units.get_mut(settler).unwrap().plot = center;
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .civics
-        .insert("early_empire".into());
+    close_borders(&mut sim);
     let visitor = place_unit(&mut sim, OWNER, "warrior", center);
     sim.game
         .players
@@ -442,12 +447,7 @@ fn stock_foundation_removes_trapped_center_units_and_leaves_trapped_ring_units()
     let center = geometry.id_at(Hex { q: 5, r: 5 }).unwrap();
     let ring = geometry.id_at(Hex { q: 5, r: 6 }).unwrap();
     sim.game.units.get_mut(settler).unwrap().plot = center;
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .civics
-        .insert("early_empire".into());
+    close_borders(&mut sim);
     let at_center = place_unit(&mut sim, OWNER, "warrior", center);
     let at_ring = place_unit(&mut sim, OWNER, "warrior", ring);
     sim.execute(ACTOR, command(settler)).unwrap();
@@ -466,12 +466,7 @@ fn stock_founding_displaces_an_escort_from_the_first_ring_together() {
     let ring = geometry.id_at(Hex { q: 5, r: 6 }).unwrap();
     let destination = geometry.id_at(Hex { q: 5, r: 7 }).unwrap();
     sim.game.units.get_mut(settler).unwrap().plot = center;
-    sim.game
-        .players
-        .get_mut(ACTOR)
-        .unwrap()
-        .civics
-        .insert("early_empire".into());
+    close_borders(&mut sim);
     let military = place_unit(&mut sim, OWNER, "warrior", ring);
     let civilian = place_unit(&mut sim, OWNER, "builder", ring);
     tactics::apply(
