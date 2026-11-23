@@ -6,6 +6,8 @@ use crate::{
     unit_economy::ResourcePayment,
 };
 
+pub(crate) mod pricing;
+
 pub fn orders(kind: impl Into<UnitKind> + Clone) -> impl Iterator<Item = UnitOrder> {
     [
         UnitFormation::Single,
@@ -116,7 +118,23 @@ pub(crate) fn has_formation_discount_facility(
         Domain::Sea => "seaport",
         Domain::Air => return false,
     };
-    crate::ordinary_content::has_building(rules, game, city, facility)
+    if rules.id != crate::content::STOCK_RULESET_ID {
+        return crate::ordinary_content::has_building(rules, game, city, facility);
+    }
+    game.cities
+        .get(city)
+        .into_iter()
+        .flat_map(|city| &city.districts)
+        .filter_map(|&district| game.districts.get(district))
+        .flat_map(District::intact_buildings)
+        .any(|key| {
+            crate::civilization::is_kind(
+                rules,
+                crate::civilization::ContentKind::Building,
+                key,
+                facility,
+            )
+        })
 }
 
 pub(crate) fn needs_seaport_resource_fact(rules: &Ruleset, order: &UnitOrder) -> bool {

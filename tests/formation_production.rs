@@ -18,7 +18,10 @@ use c6_sim::{
 };
 use std::sync::Arc;
 fn fixture() -> (Simulator, CityId, DistrictId) {
-    let rules = Ruleset::stock();
+    fixture_with_rules(Ruleset::stock())
+}
+
+fn fixture_with_rules(rules: Ruleset) -> (Simulator, CityId, DistrictId) {
     let game = new_game(
         &rules,
         GameConfig {
@@ -144,11 +147,11 @@ fn formation_gates_costs_and_atomic_purchase() {
     assert_ne!(corps, army);
     assert_eq!(
         query::production_cost(&s.rules, &corps),
-        Some(s.rules.units["warrior"].cost * 150 / 100)
+        Some(s.rules.units["warrior"].cost * 2)
     );
     assert_eq!(
         query::production_cost(&s.rules, &army),
-        Some(s.rules.units["warrior"].cost * 225 / 100)
+        Some(s.rules.units["warrior"].cost * 3)
     );
     assert_eq!(
         query::purchase_cost(&s.rules, &s.game, a, city, &corps, false),
@@ -491,16 +494,18 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
         setup::GameSpeed,
     };
 
-    let (mut s, city, _) = fixture();
+    let mut rules = Ruleset::stock();
+    rules.id = "authored_formation_currency".into();
+    let warrior = rules.units.get_mut("warrior").unwrap();
+    warrior.gold_cost = 101;
+    warrior.cost = 43;
+    let (mut s, city, _) = fixture_with_rules(rules);
     let actor = s.game.active_player;
     configuration_fixture::select(&mut s, actor, &[]);
     let player = s.game.players.get(actor).unwrap();
     let government = player.government.clone();
     let policy = player.policies.first().unwrap().clone();
     let rules = Arc::make_mut(&mut s.rules);
-    let warrior = rules.units.get_mut("warrior").unwrap();
-    warrior.gold_cost = 101;
-    warrior.cost = 43;
     let government = &mut rules.governments.get_mut(&government).unwrap().abilities;
     government.gold_purchase_discount = 15;
     government.faith_purchase_discount = 17;
@@ -599,6 +604,232 @@ fn formation_purchase_quotes_round_per_order_and_match_faith_debit() {
     };
     s.execute(actor, faith_purchase).unwrap();
     assert_eq!(s.game.players.get(actor).unwrap().faith, before - 160);
+}
+
+#[test]
+fn stock_formation_training_and_currency_share_the_city_production_basis() {
+    use c6_sim::player_view::{ConstructionCategory, ConstructionMethod};
+
+    for (kind, formation, production, gold, faith) in [
+        (
+            "infantry",
+            UnitFormation::CorpsOrFleet,
+            432,
+            1_725,
+            Some(860),
+        ),
+        ("frigate", UnitFormation::ArmyOrArmada, 421, 1_680, None),
+    ] {
+        let (mut s, city, _) = quick_formation_fixture(kind);
+        let actor = s.game.active_player;
+        let unit = UnitOrder::new(kind, formation);
+        let expected_rate = if kind == "infantry" { 150 } else { 200 };
+        assert_eq!(
+            c6_sim::production_rules::adapter::unit_order_production_rate(
+                &s.rules, &s.game, city, &unit, 100,
+            ),
+            expected_rate
+        );
+        let item = Production::Unit(unit);
+        let cost = production * 100;
+        assert_eq!(
+            query::production_cost_in_city(&s.rules, &s.game, city, &item),
+            Some(cost)
+        );
+
+        let initial_game = s.game.clone();
+        for (currency, price) in [(Currency::Gold, Some(gold)), (Currency::Faith, faith)] {
+            s.game = initial_game.clone();
+            let is_faith = currency == Currency::Faith;
+            let price = price.map(|amount| amount * 100);
+            let method = ConstructionMethod::Purchase(currency);
+            assert_eq!(
+                query::purchase_cost(&s.rules, &s.game, actor, city, &item, is_faith),
+                price
+            );
+            let view = s.player_view().unwrap();
+            assert_eq!(
+                view.construction_candidates(city, ConstructionCategory::Units, method)
+                    .unwrap()
+                    .into_iter()
+                    .find(|(order, _)| order == &item)
+                    .and_then(|(_, choice)| choice.purchase_cost),
+                price
+            );
+            let Some(price) = price else { continue };
+            let command = Command::Purchase {
+                city,
+                item: item.clone(),
+                currency,
+            };
+            let balance: fn(&mut Player) -> &mut i32 = if is_faith {
+                |player| &mut player.faith
+            } else {
+                |player| &mut player.gold
+            };
+            *balance(s.game.players.get_mut(actor).unwrap()) = price - 1;
+            assert!(!s.player_view().unwrap().allows(&command).unwrap());
+            assert!(s.execute(actor, command.clone()).is_err());
+            assert_eq!(*balance(s.game.players.get_mut(actor).unwrap()), price - 1);
+            *balance(s.game.players.get_mut(actor).unwrap()) = price;
+            assert_eq!(
+                s.player_view()
+                    .unwrap()
+                    .assess_construction(city, &item, method)
+                    .unwrap()
+                    .purchase_cost,
+                Some(price)
+            );
+            s.execute(actor, command).unwrap();
+            assert_eq!(*balance(s.game.players.get_mut(actor).unwrap()), 0);
+        }
+
+        s.game = initial_game;
+        s.execute(
+            actor,
+            Command::SetProduction {
+                city,
+                production: item,
+            },
+        )
+        .unwrap();
+        production::add(&s.rules, &mut s.game, city, cost - 1).unwrap();
+        assert!(!c6_sim::engine::complete_city_production(
+            &s.rules,
+            &mut s.game,
+            city,
+            &mut Vec::new()
+        ));
+        production::add(&s.rules, &mut s.game, city, 1).unwrap();
+        assert!(c6_sim::engine::complete_city_production(
+            &s.rules,
+            &mut s.game,
+            city,
+            &mut Vec::new()
+        ));
+    }
+}
+
+#[test]
+fn stock_formation_mercenary_yield_changes_the_threshold_or_quote_without_changing_progress() {
+    use c6_sim::congress::{Enactment, Resolution, Side, Target};
+
+    let (mut s, city, seaport) = quick_formation_fixture("frigate");
+    let actor = s.game.active_player;
+    let unit = UnitOrder::new("frigate", UnitFormation::ArmyOrArmada);
+    let item = Production::Unit(unit.clone());
+    assert_eq!(
+        c6_sim::production_rules::adapter::unit_order_production_rate(
+            &s.rules, &s.game, city, &unit, 100,
+        ),
+        200
+    );
+    for (side, yield_kind, expected_work, expected_gold) in [
+        (Side::B, "production", 211, 3_365),
+        (Side::A, "production", 842, 840),
+        (Side::B, "gold", 421, 840),
+        (Side::A, "gold", 421, 3_365),
+        (Side::B, "faith", 421, 1_680),
+        (Side::B, "science", 421, 1_680),
+    ] {
+        s.game.systems.congress.active = vec![Enactment {
+            resolution: Resolution::MercenaryCompanies,
+            side,
+            target: Target::Currency(yield_kind.into()),
+            expires: s.game.turn + 1,
+        }];
+        assert_eq!(
+            query::production_cost_in_city(&s.rules, &s.game, city, &item),
+            Some(expected_work * 100)
+        );
+        assert_eq!(
+            query::purchase_cost(&s.rules, &s.game, actor, city, &item, false),
+            Some(expected_gold * 100)
+        );
+        assert_eq!(
+            c6_sim::production_rules::adapter::unit_order_production_rate(
+                &s.rules, &s.game, city, &unit, 100,
+            ),
+            200
+        );
+    }
+    s.game.systems.congress.active[0] = Enactment {
+        resolution: Resolution::MercenaryCompanies,
+        side: Side::B,
+        target: Target::Currency("production".into()),
+        expires: s.game.turn,
+    };
+    s.game.districts.get_mut(seaport).unwrap().pillaged = true;
+    assert_eq!(
+        query::production_cost_in_city(&s.rules, &s.game, city, &item),
+        Some(42_100)
+    );
+    s.game
+        .districts
+        .get_mut(seaport)
+        .unwrap()
+        .buildings
+        .set_pillaged("seaport", true);
+    assert_eq!(
+        query::production_cost_in_city(&s.rules, &s.game, city, &item),
+        Some(56_100)
+    );
+    assert_eq!(
+        query::purchase_cost(&s.rules, &s.game, actor, city, &item, false),
+        Some(224_000)
+    );
+}
+
+fn quick_formation_fixture(kind: &str) -> (Simulator, CityId, DistrictId) {
+    use c6_sim::setup::GameSpeed;
+
+    let (mut s, city, facility) = fixture();
+    let actor = s.game.active_player;
+    s.game.systems.environment.speed_percent = GameSpeed::Quick.percent();
+    let player = s.game.players.get_mut(actor).unwrap();
+    player
+        .technologies
+        .extend(["replaceable_parts".into(), "square_rigging".into()]);
+    player
+        .civics
+        .extend(["rapid_deployment".into(), "cold_war".into()]);
+    player
+        .resources
+        .extend([("oil".into(), 100), ("niter".into(), 100)]);
+    let center = s.game.cities.get(city).unwrap().plot;
+    let neighbors = s.game.board.neighbors(center);
+    let facility_plot = s.game.districts.get(facility).unwrap().plot;
+    let reserve_plot = neighbors
+        .iter()
+        .copied()
+        .find(|&plot| {
+            plot != facility_plot && s.game.units.iter().all(|(_, unit)| unit.plot != plot)
+        })
+        .unwrap();
+    for (_, unit) in s.game.units.iter_mut().filter(|(_, unit)| {
+        unit.owner == actor && (unit.plot == center || unit.plot == facility_plot)
+    }) {
+        unit.plot = reserve_plot;
+    }
+    let policy = if kind == "frigate" {
+        let district = s.game.districts.get_mut(facility).unwrap();
+        district.kind = "harbor".into();
+        district.buildings = ["lighthouse".into(), "shipyard".into(), "seaport".into()].into();
+        for plot in neighbors.into_iter().filter(|&plot| plot != reserve_plot) {
+            s.game.board.get_mut(plot).unwrap().terrain = Terrain::Coast;
+        }
+        "international_waters"
+    } else {
+        "military_first"
+    };
+    install_training_district(
+        &mut s,
+        city,
+        "government_plaza",
+        ["grand_masters_chapel".into()].into(),
+    );
+    configuration_fixture::select(&mut s, actor, &[policy]);
+    (s, city, facility)
 }
 
 #[test]

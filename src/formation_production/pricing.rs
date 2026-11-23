@@ -1,24 +1,51 @@
-use crate::{engine::Currency, model::UnitFormation};
+use crate::{
+    congress::{Resolution, Side, Target},
+    engine::Currency,
+    model::{Game, UnitFormation},
+    rules::{Ruleset, UnitAcquisition, UnitDef},
+};
 
 const HUNDREDTHS: i128 = 100;
 const Q8_ONE: i128 = 256;
 const CURRENCY_INCREMENT: i128 = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FavoredYield {
+enum FavoredYield {
     Production,
     Currency(Currency),
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct MercenaryCompanies {
-    pub(crate) yield_kind: FavoredYield,
-    pub(crate) discount: bool,
+    favored_yield: FavoredYield,
+    side: Side,
 }
 
 impl MercenaryCompanies {
+    pub(crate) fn active(game: &Game) -> Option<Self> {
+        let enactment = game.systems.congress.active.iter().find(|enactment| {
+            enactment.resolution == Resolution::MercenaryCompanies && enactment.expires > game.turn
+        })?;
+        let Target::Currency(yield_key) = &enactment.target else {
+            return None;
+        };
+        let favored_yield = match yield_key.as_str() {
+            "production" => FavoredYield::Production,
+            "gold" => FavoredYield::Currency(Currency::Gold),
+            "faith" => FavoredYield::Currency(Currency::Faith),
+            _ => return None,
+        };
+        Some(Self {
+            favored_yield,
+            side: enactment.side,
+        })
+    }
+
     fn modifier(self) -> i128 {
-        if self.discount { Q8_ONE / 2 } else { -Q8_ONE }
+        match self.side {
+            Side::A => -Q8_ONE,
+            Side::B => Q8_ONE / 2,
+        }
     }
 
     fn modify(self, cost: i128) -> i128 {
@@ -26,11 +53,20 @@ impl MercenaryCompanies {
     }
 }
 
+pub(crate) fn uses_stock_formations(rules: &Ruleset, unit: &UnitDef) -> bool {
+    // Purchase-only units such as the Nihang use their own acquisition prices.
+    rules.id == crate::content::STOCK_RULESET_ID
+        && unit.acquisition == UnitAcquisition::Trainable
+        && super::eligible(unit)
+}
+
 /// Stock city Production before the acquisition yield's own modifiers.
 pub(crate) struct ProductionBasis(i128);
 
 impl ProductionBasis {
     pub(crate) fn new(base: i32, speed: u32, formation: UnitFormation, has_facility: bool) -> Self {
+        // Definitions use hundredths. Game Speed and the facility each round
+        // their adjustment in whole Production.
         let single = i128::from(base) * i128::from(speed) / (HUNDREDTHS * HUNDREDTHS);
         let full = single * i128::from(formation.size());
         let discount = if formation != UnitFormation::Single && has_facility {
@@ -43,7 +79,7 @@ impl ProductionBasis {
 
     pub(crate) fn production(self, percent: i32, mercenary: Option<MercenaryCompanies>) -> i32 {
         let mut cost = self.0 * (HUNDREDTHS + i128::from(percent)) / HUNDREDTHS;
-        if let Some(mercenary) = mercenary.filter(|m| m.yield_kind == FavoredYield::Production) {
+        if let Some(mercenary) = mercenary.filter(|m| m.favored_yield == FavoredYield::Production) {
             cost = mercenary.modify(cost);
         }
         to_hundredths(cost)
@@ -61,7 +97,8 @@ impl ProductionBasis {
         };
         let mut cost = self.0 * multiplier * i128::from(percent) / HUNDREDTHS;
         if let Some(mercenary) = mercenary {
-            cost = match mercenary.yield_kind {
+            cost = match mercenary.favored_yield {
+                // Favoring Production changes the currency exchange rate.
                 FavoredYield::Production => cost * Q8_ONE / (Q8_ONE - mercenary.modifier()),
                 FavoredYield::Currency(favored) if favored == currency => mercenary.modify(cost),
                 FavoredYield::Currency(_) => cost,

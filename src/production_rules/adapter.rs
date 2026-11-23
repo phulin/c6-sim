@@ -199,14 +199,19 @@ fn unit_production_total(
     }
     let mut penalty_enactments = 0;
     let mut boost_enactments = 0;
-    for enactment in &game.systems.congress.active {
-        if enactment.expires > game.turn
-            && enactment.resolution == Resolution::MercenaryCompanies
-            && enactment.target == CongressTarget::Currency("production".into())
-        {
-            match enactment.side {
-                Side::A => penalty_enactments += 1,
-                Side::B => boost_enactments += 1,
+    // Stock formation costs already include Mercenary Companies.
+    if formation == UnitFormation::Single
+        || !crate::formation_production::pricing::uses_stock_formations(rules, unit)
+    {
+        for enactment in &game.systems.congress.active {
+            if enactment.expires > game.turn
+                && enactment.resolution == Resolution::MercenaryCompanies
+                && matches!(&enactment.target, CongressTarget::Currency(key) if key == "production")
+            {
+                match enactment.side {
+                    Side::A => penalty_enactments += 1,
+                    Side::B => boost_enactments += 1,
+                }
             }
         }
     }

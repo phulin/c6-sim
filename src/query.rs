@@ -14,6 +14,10 @@ use std::{
 
 use crate::city_economy::{CityJobs, HappinessLevel, amenity_demand};
 use crate::civilization::{self, ContentKind};
+use crate::engine::Currency;
+use crate::formation_production::pricing::{
+    MercenaryCompanies, ProductionBasis, uses_stock_formations,
+};
 use crate::modifier::{
     Adjustments, Context, Effect, Modifier, PoweredBuildingAmenities, RegionalBuildingAmenities,
     Target, WonderChannel, city_modifiers,
@@ -2141,10 +2145,16 @@ pub(crate) fn research_requirements_met(player: &Player, r: &Requirements) -> bo
 /// Ruleset price before game speed and city or owner modifiers.
 pub fn production_cost(rules: &Ruleset, p: &Production) -> Option<i32> {
     match p {
-        Production::Unit(k) => rules
-            .units
-            .get(k.as_str())
-            .map(|d| crate::formation_production::production_cost(d.cost, k)),
+        Production::Unit(order) => {
+            let unit = rules.units.get_kind(&order.kind)?;
+            Some(
+                if order.formation != UnitFormation::Single && uses_stock_formations(rules, unit) {
+                    ProductionBasis::new(unit.cost, 100, order.formation, false).production(0, None)
+                } else {
+                    crate::formation_production::production_cost(unit.cost, order)
+                },
+            )
+        }
         Production::Building(k) => rules.buildings.get(k.as_str()).map(|d| d.cost),
         Production::District { kind, .. } => rules.districts.get(kind.as_str()).map(|d| d.cost),
         Production::Wonder { kind, .. } => rules.wonders.get(kind.as_str()).map(|d| d.cost),
@@ -2701,8 +2711,32 @@ pub fn production_cost_in_city(
         game.cities.get(city)?;
         return Some(crate::fortifications::remaining_work(rules, game, city));
     }
-    let cost = production_cost_basis(rules, game, city, item)?;
     let speed = crate::environment::speed_percent(game);
+    if let Production::Unit(order) = item
+        && order.formation != UnitFormation::Single
+    {
+        let unit = rules.units.get_kind(&order.kind)?;
+        if uses_stock_formations(rules, unit) {
+            let owner = game.cities.get(city)?.owner;
+            let percent = crate::ordinary_content::unit_production_cost_percent(
+                rules,
+                game,
+                owner,
+                order.as_str(),
+            );
+            let facility = crate::formation_production::has_formation_discount_facility(
+                rules,
+                game,
+                city,
+                unit.domain,
+            );
+            return Some(
+                ProductionBasis::new(unit.cost, speed, order.formation, facility)
+                    .production(percent, MercenaryCompanies::active(game)),
+            );
+        }
+    }
+    let cost = production_cost_basis(rules, game, city, item)?;
     if let Production::Project(key) = item
         && rules
             .projects
@@ -2942,8 +2976,13 @@ pub fn purchase_percent(
             let kind = order.as_str();
             let unit = rules.units.get_kind(&order.kind);
             let percent = city_quotes.unit_percent(kind, unit, faith);
-            let retained =
-                formation_purchase_retained(order, city_quotes.academy_gold_discount(unit, faith));
+            let facility_discount = match unit {
+                Some(unit) if uses_stock_formations(rules, unit) => {
+                    city_quotes.has_formation_discount_facility(unit.domain)
+                }
+                _ => city_quotes.academy_gold_discount(unit, faith),
+            };
+            let retained = formation_purchase_retained(order, facility_discount);
             apply_percent(percent, retained - 100)
         }
         Production::Building(kind) => city_quotes.non_unit_percent(Some(kind), faith),
@@ -2993,6 +3032,7 @@ struct PurchaseQuotes<'a> {
     policies: OnceCell<crate::ordinary_content::PurchasePolicyEffects>,
     land_faith_purchase: OnceCell<bool>,
     military_percent: [OnceCell<i32>; 2],
+    mercenary_companies: OnceCell<Option<MercenaryCompanies>>,
 }
 
 impl<'a> PurchaseQuotes<'a> {
@@ -3008,6 +3048,7 @@ impl<'a> PurchaseQuotes<'a> {
             policies: OnceCell::new(),
             land_faith_purchase: OnceCell::new(),
             military_percent: Default::default(),
+            mercenary_companies: OnceCell::new(),
         }
     }
 
@@ -3094,7 +3135,16 @@ enum UnitPurchaseTerms {
         base: i32,
         percent: i32,
         academy_discount: bool,
+        stock_formation: Option<StockFormationPurchaseTerms>,
     },
+}
+
+#[derive(Clone, Copy)]
+struct StockFormationPurchaseTerms {
+    unit_production: i32,
+    currency: Currency,
+    facility_discount: bool,
+    mercenary_companies: Option<MercenaryCompanies>,
 }
 
 impl UnitPurchaseTerms {
@@ -3105,7 +3155,23 @@ impl UnitPurchaseTerms {
                 base,
                 percent,
                 academy_discount,
+                stock_formation,
             } => {
+                if let Some(stock) = stock_formation
+                    && order.formation != UnitFormation::Single
+                {
+                    return ProductionBasis::new(
+                        stock.unit_production,
+                        speed,
+                        order.formation,
+                        stock.facility_discount,
+                    )
+                    .purchase(
+                        stock.currency,
+                        percent,
+                        stock.mercenary_companies,
+                    );
+                }
                 let base = crate::formation_production::purchase_cost(base, order);
                 let retained = formation_purchase_retained(order, academy_discount);
                 ordinary_purchase_cost(base, percent, retained, speed)
@@ -3187,6 +3253,14 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             }),
             has_military_academy: self.has_military_academy(),
             has_seaport: needs_seaport && self.has_seaport(),
+        }
+    }
+
+    fn has_formation_discount_facility(&self, domain: Domain) -> bool {
+        match domain {
+            Domain::Land => self.has_military_academy(),
+            Domain::Sea => self.has_seaport(),
+            Domain::Air => false,
         }
     }
 
@@ -3286,6 +3360,20 @@ impl<'q, 'a> CityPurchaseQuotes<'q, 'a> {
             base,
             percent: self.unit_percent(kind, Some(unit), faith),
             academy_discount: self.academy_gold_discount(Some(unit), faith),
+            stock_formation: uses_stock_formations(rules, unit).then(|| {
+                StockFormationPurchaseTerms {
+                    unit_production: unit.cost,
+                    currency: if faith {
+                        Currency::Faith
+                    } else {
+                        Currency::Gold
+                    },
+                    facility_discount: self.has_formation_discount_facility(unit.domain),
+                    mercenary_companies: *owner
+                        .mercenary_companies
+                        .get_or_init(|| MercenaryCompanies::active(game)),
+                }
+            }),
         })
     }
 
