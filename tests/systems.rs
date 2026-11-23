@@ -1,4 +1,5 @@
 use c6_sim::{
+    Simulator,
     content::stock_ruleset,
     ids::*,
     model::*,
@@ -6,6 +7,8 @@ use c6_sim::{
     space_race::{EXPEDITION_DESTINATION, Expedition, SpaceRacePhase},
     systems::{self, SystemCommand},
 };
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 #[path = "support/vegetation.rs"]
 mod vegetation_fixture;
 
@@ -101,9 +104,14 @@ fn persisted_advanced_state_is_json_safe() {
 
 #[test]
 fn legal_targets_do_not_reveal_hidden_foreign_cities() {
-    let (rules, mut game) = fixture();
+    let (mut rules, mut game) = fixture();
     let actor = PlayerId(0);
-    game.players.get_mut(actor).unwrap().civics.insert("foreign_trade".into());
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("foreign_trade".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
     let other = PlayerId(1);
     let a = game.cities.insert(City {
         owner: actor,
@@ -178,25 +186,57 @@ fn legal_targets_do_not_reveal_hidden_foreign_cities() {
         unit: missionary,
         city: b,
     };
-    assert!(systems::validate(&rules, &game, actor, &trade).is_err());
-    assert!(systems::validate(&rules, &game, actor, &spread).is_err());
-    let legal = systems::legal_commands(&rules, &game, actor);
-    assert!(!legal.contains(&trade));
-    assert!(!legal.contains(&spread));
-    let remembered = game.board.get(PlotId(1)).unwrap().clone();
-    game.players
+    let trade_option = c6_sim::trade::Command::Establish {
+        trader,
+        destination: b,
+    };
+    let spread_option = c6_sim::engine::Command::System(SystemCommand::Religion(
+        c6_sim::religion::Command::Spread {
+            unit: missionary,
+            city: b,
+        },
+    ));
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    assert!(systems::validate(&sim.rules, &sim.game, actor, &trade).is_err());
+    assert!(systems::validate(&sim.rules, &sim.game, actor, &spread).is_err());
+    let view = sim.player_view().unwrap();
+    assert!(!view.trade_options(trader).contains(&trade_option));
+    assert!(!view.allows(&spread_option).unwrap());
+
+    let remembered = sim.game.board.get(PlotId(1)).unwrap().clone();
+    sim.game
+        .players
         .get_mut(actor)
         .unwrap()
         .known_plots
         .insert(PlotId(1), remembered);
-    assert!(systems::validate(&rules, &game, actor, &trade).is_ok());
-    assert!(systems::validate(&rules, &game, actor, &spread).is_err());
-    game.players
+    assert!(systems::validate(&sim.rules, &sim.game, actor, &trade).is_ok());
+    assert!(systems::validate(&sim.rules, &sim.game, actor, &spread).is_err());
+    let view = sim.player_view().unwrap();
+    assert!(view.trade_options(trader).contains(&trade_option));
+    assert!(!view.allows(&spread_option).unwrap());
+    sim.game
+        .players
         .get_mut(actor)
         .unwrap()
         .visible
         .insert(PlotId(1));
-    assert!(systems::validate(&rules, &game, actor, &spread).is_ok());
+    assert!(systems::validate(&sim.rules, &sim.game, actor, &spread).is_ok());
+    let view = sim.player_view().unwrap();
+    assert!(view.allows(&spread_option).unwrap());
+    assert!(
+        !view
+            .allows(&c6_sim::engine::Command::System(trade))
+            .unwrap()
+    );
+    assert!(
+        !view
+            .allows(&c6_sim::engine::Command::System(spread))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -844,9 +884,14 @@ fn single_major_reaches_score_limit_without_trivial_competitive_victory() {
 #[test]
 fn trade_capacity_modifiers_change_command_eligibility() {
     use c6_sim::modifier::{Condition, Effect, Modifier, Target};
-    let (rules, mut game) = empty_world();
+    let (mut rules, mut game) = empty_world();
     let actor = PlayerId(0);
-    game.players.get_mut(actor).unwrap().civics.insert("foreign_trade".into());
+    game.players
+        .get_mut(actor)
+        .unwrap()
+        .civics
+        .insert("foreign_trade".into());
+    configuration_fixture::repair_state(&mut rules, &mut game, actor);
     let origin = add_city(&mut game, actor, actor, PlotId(0), true);
     let destination = add_city(&mut game, actor, actor, PlotId(4), false);
     let _ = returning_trade_fixture(&mut game, actor, origin, destination);
@@ -865,9 +910,24 @@ fn trade_capacity_modifiers_change_command_eligibility() {
         from: origin,
         to: second_destination,
     };
-    assert_eq!(systems::trade_capacity(&rules, &game, actor), 1);
-    assert!(systems::validate(&rules, &game, actor, &command).is_err());
-    game.players
+    let trade_option = c6_sim::trade::Command::Establish {
+        trader: unit,
+        destination: second_destination,
+    };
+    let mut sim = Simulator {
+        rules: rules.into(),
+        game,
+    };
+    assert_eq!(systems::trade_capacity(&sim.rules, &sim.game, actor), 1);
+    assert!(systems::validate(&sim.rules, &sim.game, actor, &command).is_err());
+    assert!(
+        !sim.player_view()
+            .unwrap()
+            .trade_options(unit)
+            .contains(&trade_option)
+    );
+    sim.game
+        .players
         .get_mut(actor)
         .unwrap()
         .modifiers
@@ -876,7 +936,12 @@ fn trade_capacity_modifiers_change_command_eligibility() {
             condition: Condition::Always,
             effect: Effect::TradeCapacity(1),
         });
-    assert_eq!(systems::trade_capacity(&rules, &game, actor), 2);
-    assert!(systems::validate(&rules, &game, actor, &command).is_ok());
-    assert!(systems::legal_commands(&rules, &game, actor).iter().any(|c|matches!(c,SystemCommand::Trade(c6_sim::trade::Command::Establish{trader,destination:to}) if *trader==unit && *to==second_destination)));
+    assert_eq!(systems::trade_capacity(&sim.rules, &sim.game, actor), 2);
+    assert!(systems::validate(&sim.rules, &sim.game, actor, &command).is_ok());
+    assert!(
+        sim.player_view()
+            .unwrap()
+            .trade_options(unit)
+            .contains(&trade_option)
+    );
 }

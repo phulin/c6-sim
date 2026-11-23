@@ -379,29 +379,6 @@ pub(crate) fn apply_plan(
     }
     events
 }
-pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let mut out = Vec::new();
-    for (trader, _) in game
-        .units
-        .iter()
-        .filter(|(id, u)| idle_owned_trader(game, actor, *id, u))
-    {
-        for (destination, c) in game.cities.iter() {
-            out.push(Command::Establish {
-                trader,
-                destination,
-            });
-            if c.owner == actor {
-                out.push(Command::ChangeOrigin {
-                    trader,
-                    city: destination,
-                });
-            }
-        }
-    }
-    out.retain(|c| validate(rules, game, actor, c).is_ok());
-    out
-}
 /// Cancelled routes return the original unit to a surviving owned city; no new unit is minted.
 pub fn cancel(game: &mut Game, id: TradeRouteId) {
     cancel_except(game, id, None);

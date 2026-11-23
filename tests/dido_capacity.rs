@@ -1,6 +1,6 @@
 //! Public-description simulator behavior, not native Civ VI parity.
 use c6_sim::{
-    MovementPoints,
+    MovementPoints, Simulator,
     civilization::{self, ContentKind, UniqueContent},
     engine,
     hex::Board,
@@ -10,14 +10,16 @@ use c6_sim::{
     query,
     rules::Ruleset,
     setup::{self, GameConfig},
-    systems::{self, SystemCommand},
+    systems::SystemCommand,
     trade,
 };
+#[path = "support/policy_configuration.rs"]
+mod configuration_fixture;
 
 const ACTOR: PlayerId = PlayerId(0);
 
 fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
-    let rules = Ruleset::stock();
+    let mut rules = Ruleset::stock();
     let mut game = setup::new_game_with_roster(
         &rules,
         GameConfig {
@@ -87,10 +89,13 @@ fn fixture() -> (Ruleset, Game, Vec<CityId>, DistrictId) {
         game.players.get_mut(ACTOR).unwrap().cities.push(city);
         cities.push(city);
     }
-    game.players.get_mut(ACTOR).unwrap().capital = Some(cities[0]);
-    game.players.get_mut(ACTOR).unwrap().government = "democracy".into();
-    game.players.get_mut(ACTOR).unwrap().government_history = c6_sim::government::initial_history(&game.players.get_mut(ACTOR).unwrap().government);
-    game.players.get_mut(ACTOR).unwrap().last_adopted_government_by_tier = c6_sim::government::initial_tier_history(&rules, &game.players.get_mut(ACTOR).unwrap().government);
+    let player = game.players.get_mut(ACTOR).unwrap();
+    player.capital = Some(cities[0]);
+    player.government = "democracy".into();
+    player.government_history = c6_sim::government::initial_history(&player.government);
+    player.last_adopted_government_by_tier =
+        c6_sim::government::initial_tier_history(&rules, &player.government);
+    configuration_fixture::repair_state(&mut rules, &mut game, ACTOR);
     let plaza_plot = PlotId(14);
     game.cities
         .get_mut(cities[0])
@@ -144,12 +149,18 @@ fn command(trader: UnitId, destination: CityId) -> trade::Command {
 
 fn admission(rules: &Ruleset, game: &Game, cmd: &trade::Command, allowed: bool) {
     assert_eq!(trade::validate(rules, game, ACTOR, cmd).is_ok(), allowed);
+    let trade::Command::Establish { trader, .. } = *cmd else {
+        panic!("expected a Trade Route establishment order");
+    };
+    let sim = Simulator {
+        rules: rules.clone().into(),
+        game: game.clone(),
+    };
+    let view = sim.player_view().unwrap();
+    assert_eq!(view.trade_options(trader).contains(cmd), allowed);
     assert_eq!(
-        trade::legal_commands(rules, game, ACTOR).contains(cmd),
-        allowed
-    );
-    assert_eq!(
-        systems::legal_commands(rules, game, ACTOR).contains(&SystemCommand::Trade(cmd.clone())),
+        view.allows(&engine::Command::System(SystemCommand::Trade(cmd.clone())))
+            .unwrap(),
         allowed
     );
 }

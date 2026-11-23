@@ -620,29 +620,6 @@ pub(crate) fn apply_plan(rules: &Ruleset, game: &mut Game, plan: Plan) -> Vec<St
     }
     vec!["Rock Band action completed".into()]
 }
-pub fn legal_commands(rules: &Ruleset, game: &Game, actor: PlayerId) -> Vec<Command> {
-    let Some(p) = game.players.get(actor) else {
-        return vec![];
-    };
-    let mut out = vec![];
-    for &city in &p.cities {
-        out.push(Command::Purchase {
-            city,
-            name: "Rock Band".into(),
-        });
-    }
-    for (&unit, b) in &state(game).bands {
-        if b.owner != actor {
-            continue;
-        }
-        for promotion in promotion_choices(rules, game, b) {
-            out.push(Command::Promote { unit, promotion });
-        }
-        out.push(Command::Concert { unit });
-    }
-    out.retain(|c| validate(rules, game, actor, c).is_ok());
-    out
-}
 pub fn install_rules(rules: &mut Ruleset) {
     rules.units.insert(
         "rock_band".into(),
